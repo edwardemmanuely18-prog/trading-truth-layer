@@ -42,52 +42,71 @@ def consume_open_window_request(paths: AgentPaths) -> bool:
 
 
 def persist_mt5_consent(state_store: AgentStateStore, enabled: bool) -> dict[str, Any]:
-    """Persist consent before changing the live gate, invalidating stale scans."""
+    """Apply revocation immediately; persist consent generations atomically.
+
+    Revocation closes the process-wide native MT5 gate before disk I/O, so a
+    new provider probe cannot attach during the persistence transition.
+    Enabling is the reverse: durable consent is written before opening the
+    process gate. Existing/in-flight probes are invalidated by the epoch.
+    """
     if not isinstance(enabled, bool):
         raise TypeError("MT5 consent must be an explicit boolean value.")
 
-    atomic_setter = getattr(state_store, "set_mt5_read_only_consent", None)
-    if callable(atomic_setter):
-        # The state-store lock serializes this change with inventory commits.
-        # A scan in the transition window sees the new epoch/flag and cannot
-        # persist an account preview from the previous consent generation.
-        state = atomic_setter(enabled)
-    else:
-        # Small fallback for lightweight test doubles; production uses the
-        # atomic AgentStateStore method above.
-        current = state_store.read() or {}
-        previous_enabled = current.get("mt5_read_only_session_discovery_enabled") is True
-        try:
-            epoch = max(0, int(current.get("mt5_consent_epoch") or 0))
-        except (TypeError, ValueError):
-            epoch = 0
-        changes: dict[str, Any] = {
-            "mt5_read_only_session_discovery_enabled": enabled,
-            "mt5_consent_epoch": epoch + (1 if previous_enabled != enabled else 0),
-        }
-        if not enabled:
-            projection = current.get("last_inventory_projection")
-            if isinstance(projection, dict):
-                projection = dict(projection)
-                providers = projection.get("providers")
-                if isinstance(providers, list):
-                    projection["providers"] = [
-                        {
-                            **provider,
-                            "accounts": [],
-                            "readiness": {
-                                "status": "native_session_consent_required",
-                                "reason_code": "mt5_local_session_discovery_not_enabled",
-                                "checked_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
-                            },
-                        } if isinstance(provider, dict) and provider.get("provider_key") == "mt5" else provider
-                        for provider in providers
-                    ]
-                changes["last_inventory_projection"] = projection
-        state = state_store.update(**changes)
-
+    current = state_store.read() or {}
+    previous_enabled = current.get("mt5_read_only_session_discovery_enabled") is True
     from .provider_plugins import configure_mt5_local_session_discovery
-    configure_mt5_local_session_discovery(enabled)
+
+    # Security-sensitive ordering:
+    # - revoke: disable local native access first, then persist/clear state;
+    # - enable: persist the new consent epoch first, then allow native access.
+    if previous_enabled and not enabled:
+        configure_mt5_local_session_discovery(False)
+
+    atomic_setter = getattr(state_store, "set_mt5_read_only_consent", None)
+    try:
+        if callable(atomic_setter):
+            state = atomic_setter(enabled)
+        else:
+            # Lightweight test-double fallback; production uses AgentStateStore's
+            # lock-serialized setter and inventory commit guard.
+            try:
+                epoch = max(0, int(current.get("mt5_consent_epoch") or 0))
+            except (TypeError, ValueError):
+                epoch = 0
+            changes: dict[str, Any] = {
+                "mt5_read_only_session_discovery_enabled": enabled,
+                "mt5_consent_epoch": epoch + (1 if previous_enabled != enabled else 0),
+            }
+            if not enabled:
+                projection = current.get("last_inventory_projection")
+                if isinstance(projection, dict):
+                    projection = dict(projection)
+                    providers = projection.get("providers")
+                    if isinstance(providers, list):
+                        projection["providers"] = [
+                            {
+                                **provider,
+                                "accounts": [],
+                                "readiness": {
+                                    "status": "native_session_consent_required",
+                                    "reason_code": "mt5_local_session_discovery_not_enabled",
+                                    "checked_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+                                },
+                            } if isinstance(provider, dict) and provider.get("provider_key") == "mt5" else provider
+                            for provider in providers
+                        ]
+                    changes["last_inventory_projection"] = projection
+            state = state_store.update(**changes)
+    except Exception:
+        # Never reopen the native gate after a failed revocation persistence.
+        if enabled or not previous_enabled:
+            configure_mt5_local_session_discovery(previous_enabled)
+        raise
+
+    if enabled:
+        configure_mt5_local_session_discovery(True)
+    elif not previous_enabled:
+        configure_mt5_local_session_discovery(False)
     return state
 
 
