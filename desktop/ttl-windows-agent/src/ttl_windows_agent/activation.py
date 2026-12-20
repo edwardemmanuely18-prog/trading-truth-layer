@@ -93,6 +93,39 @@ def _remaining_seconds(expires_at: datetime) -> int:
     return max(0, int((expires_at - datetime.now(timezone.utc)).total_seconds()))
 
 
+
+def _insert_disclosure_items(disclosure_text: Any, items: tuple[tuple[str, str], ...]) -> None:
+    """Render disclosure sections with actual line breaks in the read-only text control."""
+    for heading, body in items:
+        disclosure_text.insert("end", heading + "\n", "heading")
+        disclosure_text.insert("end", body + "\n\n", "body")
+
+
+def _clear_activation_code_from_clipboard(root: Any, activation_code: str | None) -> bool:
+    """Clear only this activation code; never overwrite a newer clipboard value."""
+    if not activation_code:
+        return False
+    try:
+        if root.clipboard_get() != activation_code:
+            return False
+        root.clipboard_clear()
+        return True
+    except Exception:
+        return False
+
+
+def _classify_activation_poll_response(payload: Any) -> tuple[str, dict[str, Any] | None]:
+    """Fail closed on malformed TTL responses and classify known authorization states."""
+    if not isinstance(payload, dict):
+        return "unavailable", None
+    state = str(payload.get("status") or "invalid")
+    if state == "consumed" and payload.get("agent_id"):
+        return "approved", payload
+    if state in {"expired", "invalid", "denied"}:
+        return "ended", None
+    return "waiting", None
+
+
 def run_first_launch_activation(
     *,
     api_base_url: str,
@@ -213,9 +246,7 @@ def run_first_launch_activation(
     disclosure_scroll.pack(side="right", fill="y")
     disclosure_text.tag_configure("heading", font=("Segoe UI", 9, "bold"), spacing1=5)
     disclosure_text.tag_configure("body", font=("Segoe UI", 9), spacing3=5)
-    for heading, body in items:
-        disclosure_text.insert("end", heading + "\\n", "heading")
-        disclosure_text.insert("end", body + "\\n\\n", "body")
+    _insert_disclosure_items(disclosure_text, items)
     disclosure_text.configure(state="disabled")
 
     ttk.Label(
@@ -244,6 +275,7 @@ def run_first_launch_activation(
         nonlocal closed
         closed = True
         stop_polling.set()
+        _clear_activation_code_from_clipboard(root, activation_context.get("user_code"))
         try:
             root.destroy()
         except Exception:
@@ -365,6 +397,8 @@ def run_first_launch_activation(
                 return
             remaining = _remaining_seconds(expires_at)
             if remaining <= 0:
+                stop_polling.set()
+                _clear_activation_code_from_clipboard(root, activation_context.get("user_code"))
                 expiry_var.set("Activation code expired.")
             else:
                 minutes, seconds = divmod(remaining, 60)
@@ -387,6 +421,7 @@ def run_first_launch_activation(
                 status_var.set("Waiting for approval in TTL. This window will update automatically.")
             elif kind == "ended":
                 stop_polling.set()
+                _clear_activation_code_from_clipboard(root, activation_context.get("user_code"))
                 status_var.set(
                     "This activation request expired or was denied. Close the window and start pairing again."
                 )
@@ -415,6 +450,7 @@ def run_first_launch_activation(
                     expiry_var.set("Local setup not completed")
                     return
                 stop_polling.set()
+                _clear_activation_code_from_clipboard(root, activation_context.get("user_code"))
                 status_var.set("Computer connected successfully. Starting the TTL Windows Agent…")
                 expiry_var.set("Activation approved")
                 try:
@@ -436,13 +472,7 @@ def run_first_launch_activation(
                         result = ("rate_limited", None)
                     elif poll_response.status_code == 200:
                         response_data = poll_response.json()
-                        state = str(response_data.get("status") or "invalid")
-                        if state == "consumed" and response_data.get("agent_id"):
-                            result = ("approved", response_data)
-                        elif state in {"expired", "invalid", "denied"}:
-                            result = ("ended", None)
-                        else:
-                            result = ("waiting", None)
+                        result = _classify_activation_poll_response(response_data)
                     else:
                         result = ("unavailable", None)
             except (httpx.HTTPError, ValueError, TypeError):
@@ -484,11 +514,11 @@ def run_first_launch_activation(
         continue_button.configure(state="disabled", text="Preparing secure pairing…")
         status_var.set("Preparing a one-time device authorization request…")
 
-        private_key, public_key_hex = generate_device_keypair()
-        device_code = secrets.token_urlsafe(48)
-        user_code = _new_user_code()
-        access_token = "ttlwa_dev_" + secrets.token_urlsafe(48)
         try:
+            private_key, public_key_hex = generate_device_keypair()
+            device_code = secrets.token_urlsafe(48)
+            user_code = _new_user_code()
+            access_token = "ttlwa_dev_" + secrets.token_urlsafe(48)
             request_payload = build_device_authorization_payload(
                 device_code=device_code,
                 user_code=user_code,
@@ -526,6 +556,8 @@ def run_first_launch_activation(
                 if response.status_code != 201:
                     raise ActivationError("TTL could not start device activation. Check your connection and retry.")
                 response_payload = response.json()
+                if not isinstance(response_payload, dict):
+                    raise ActivationError("TTL returned an invalid activation response.")
                 authorization_id = str(response_payload.get("authorization_id") or "").strip()
                 if not authorization_id:
                     raise ActivationError("TTL returned an incomplete activation response.")
