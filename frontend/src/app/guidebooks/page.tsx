@@ -256,7 +256,7 @@ export default function GuidebooksPage() {
               Documentation control
             </div>
             <p className="mt-2 text-xs leading-5 text-blue-950">
-              Guidebooks describe verified product behaviour. A page, engine, agent or system is documented under its actual owner; it is not automatically classified as an institutional domain.
+              Guidebooks describe verified product behaviour. A page, engine, agent or system is documented under its actual owner; it is not automatically classified as an institutional domain. Dashboard is the cross-domain workspace overview, while TVS is a verification system within Claim Operations—not a separate domain.
             </p>
           </div>
           <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
