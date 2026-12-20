@@ -399,10 +399,11 @@ def run_first_launch_activation(
             if remaining <= 0:
                 stop_polling.set()
                 _clear_activation_code_from_clipboard(root, activation_context.get("user_code"))
+                status_var.set("This activation request has expired. Close the window and start again.")
                 expiry_var.set("Activation code expired.")
-            else:
-                minutes, seconds = divmod(remaining, 60)
-                expiry_var.set(f"Code expires in {minutes}:{seconds:02d}.")
+                return
+            minutes, seconds = divmod(remaining, 60)
+            expiry_var.set(f"Code expires in {minutes}:{seconds:02d}.")
             try:
                 root.after(1000, update_expiry)
             except Exception:
