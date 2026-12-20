@@ -69,8 +69,18 @@ function Invoke-AgentVersionSmoke {
 function Invoke-UnpairedBackgroundStartupSmoke {
     param([string]$InstallLocation)
 
-    $launcher = Join-Path $InstallLocation "TTLWindowsAgentStartup.exe"
-    $process = Start-Process -FilePath $launcher -PassThru -Wait
+    # Windows protects executable files under the package install directory.
+    # The real startup task is launched by Windows as a packaged extension;
+    # direct Start-Process against its payload is not a valid activation test.
+    # Exercise the exact packaged binaries from a disposable user-writable
+    # directory so the frozen launcher can start its sibling Agent process.
+    $launcherSmokeRoot = Join-Path $testRoot "startup-launcher-smoke"
+    New-Item -ItemType Directory -Force -Path $launcherSmokeRoot | Out-Null
+    Copy-Item (Join-Path $InstallLocation "TTLWindowsAgentStartup.exe") $launcherSmokeRoot -Force
+    Copy-Item (Join-Path $InstallLocation "TTLWindowsAgent.exe") $launcherSmokeRoot -Force
+
+    $launcher = Join-Path $launcherSmokeRoot "TTLWindowsAgentStartup.exe"
+    $process = Start-Process -FilePath $launcher -WorkingDirectory $launcherSmokeRoot -PassThru -Wait
     Assert-Condition ($process.ExitCode -eq 0) "The packaged startup launcher returned exit code $($process.ExitCode)."
 
     $logFile = Join-Path $script:AgentDataRoot "logs\agent.log"
