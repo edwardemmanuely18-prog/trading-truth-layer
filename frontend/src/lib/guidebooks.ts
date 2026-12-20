@@ -1,59 +1,4 @@
-export type GuidebookPublicationStatus = "AVAILABLE" | "UNDER_REVIEW";
-
-export type PublicGuidebook = Readonly<{
-  volume: string;
-  title: string;
-  description: string;
-  status: GuidebookPublicationStatus;
-  statusLabel: string;
-  downloadUrl: string;
-  readUrl: string;
-}>;
-
-export const GUIDEBOOKS: readonly PublicGuidebook[] = [
-  {
-    volume: "VOLUME I",
-    title: "Institutional Trading Trust Infrastructure",
-    description:
-      "Introduces the institutional problems Trading Truth Layer exists to solve and establishes the foundations of institutional trading trust infrastructure.",
-    status: "AVAILABLE",
-    statusLabel: "Available",
-    downloadUrl: "/api/reports/guidebooks/volume-1/download",
-    readUrl: "/api/reports/guidebooks/volume-1/view",
-  },
-  {
-    volume: "VOLUME II",
-    title: "Institutional Verification Infrastructure",
-    description:
-      "Explains institutional verification standards, evidence systems and the workflows used to establish trust in trading performance.",
-    status: "AVAILABLE",
-    statusLabel: "Available",
-    downloadUrl: "/api/reports/guidebooks/volume-2/download",
-    readUrl: "/api/reports/guidebooks/volume-2/view",
-  },
-  {
-    volume: "VOLUME III",
-    title: "Trading Verification Infrastructure",
-    description:
-      "Documents trading verification concepts, institutional trust artifacts and the foundations of allocator-ready verification.",
-    status: "AVAILABLE",
-    statusLabel: "Available",
-    downloadUrl: "/api/reports/guidebooks/volume-3/download",
-    readUrl: "/api/reports/guidebooks/volume-3/view",
-  },
-  {
-    volume: "VOLUME IV",
-    title: "Institutional Capital Allocation Infrastructure",
-    description:
-      "The current edition is being reconciled against the implemented V2 architecture. Its domain taxonomy and system ownership references must be corrected before this edition is reissued.",
-    status: "UNDER_REVIEW",
-    statusLabel: "Architecture review",
-    downloadUrl: "/api/reports/guidebooks/volume-4/download",
-    readUrl: "/api/reports/guidebooks/volume-4/view",
-  },
-] as const;
-
-export type V2DomainGuidebook = Readonly<{
+export type GuidebookDomain = Readonly<{
   number: string;
   title: string;
   descriptor: string;
@@ -63,18 +8,20 @@ export type V2DomainGuidebook = Readonly<{
 }>;
 
 /**
- * These are the eight canonical institutional domains in the V2 access
- * catalogue. Dashboard is intentionally excluded: it is the cross-domain
- * workspace overview. Systems, engines and agents are documented under
- * their owning domain rather than promoted to additional domains.
+ * Canonical V2 institutional domains. The registry follows the implemented
+ * workspace navigation and authorization catalogue.
+ *
+ * Dashboard is a cross-domain overview, not a ninth domain. TVS is a
+ * verification system owned by Claim Operations. Engines, agents and shared
+ * services remain documented under their actual owning domain.
  */
-export const V2_DOMAIN_GUIDEBOOKS: readonly V2DomainGuidebook[] = [
+export const V2_DOMAIN_GUIDEBOOKS: readonly GuidebookDomain[] = [
   {
     number: "01",
     title: "Evidence Acquisition",
     descriptor: "External & internal data",
     description:
-      "Source registration, provider connections, institutional connectivity, adapter governance, agent-assisted acquisition and operational diagnostics.",
+      "Source registration, provider connections, acquisition engines, institutional connectivity, adapter governance, agent-assisted acquisition and operational diagnostics.",
     route: "evidence-acquisition",
     auditState: "AWAITING_AUDIT",
   },
@@ -83,8 +30,8 @@ export const V2_DOMAIN_GUIDEBOOKS: readonly V2DomainGuidebook[] = [
     title: "Evidence Registry",
     descriptor: "Canonical records",
     description:
-      "Canonical evidence objects, record classes, provenance, relationships, integrity controls, evidence packages and auditability.",
-    route: "evidence-registry",
+      "Canonical evidence records, source provenance, record classes, relationships, integrity controls, evidence packages and auditability.",
+    route: "evidence-explorer",
     auditState: "AWAITING_AUDIT",
   },
   {
@@ -92,7 +39,7 @@ export const V2_DOMAIN_GUIDEBOOKS: readonly V2DomainGuidebook[] = [
     title: "Claim Operations",
     descriptor: "Build, verify & govern",
     description:
-      "Canonical claim authoring, lifecycle, evidence review, verification context, schema governance, templates and claim history.",
+      "Canonical claim authoring, lifecycle, evidence review, claim-specific verification through the Trading Verification System (TVS), schema governance and templates.",
     route: "claim-operations",
     auditState: "AWAITING_AUDIT",
   },
@@ -101,7 +48,7 @@ export const V2_DOMAIN_GUIDEBOOKS: readonly V2DomainGuidebook[] = [
     title: "Market Environment",
     descriptor: "Macro & market conditions",
     description:
-      "Source authority, provider datasets, series, observations, releases, deterministic analytics, dimension states and claim-scoped market context.",
+      "Source authority, provider connectors, datasets, series, observations, releases, deterministic analytics, dimension states, acquisition and claim-scoped market context.",
     route: "market-environment",
     auditState: "AWAITING_AUDIT",
   },
@@ -110,7 +57,7 @@ export const V2_DOMAIN_GUIDEBOOKS: readonly V2DomainGuidebook[] = [
     title: "Trust Intelligence",
     descriptor: "Institutional trust synthesis",
     description:
-      "The governed synthesis of lower-pillar state, confidence, readiness, stability, trend, temporal change, verification context and reliance limitations.",
+      "Governed institutional synthesis across lower-pillar states, confidence, readiness, stability, trend, temporal change, material events, revalidation and decision context.",
     route: "trust-intelligence",
     auditState: "AWAITING_AUDIT",
   },
@@ -119,7 +66,7 @@ export const V2_DOMAIN_GUIDEBOOKS: readonly V2DomainGuidebook[] = [
     title: "Investigation Centre",
     descriptor: "Institutional Investigation System (IIS)",
     description:
-      "Matter intake, triage, authority and scope, case governance, evidence preservation, analysis, findings, recommendations and closure.",
+      "Matter intake, triage, case authorization, authority and scope, case governance, evidence preservation, temporal reconstruction, analysis, findings, recommendations and closure.",
     route: "institutional-investigation-v2",
     auditState: "AWAITING_AUDIT",
   },
@@ -128,7 +75,7 @@ export const V2_DOMAIN_GUIDEBOOKS: readonly V2DomainGuidebook[] = [
     title: "Public Trust Layer",
     descriptor: "External verification & reliance",
     description:
-      "Institutional profiles, permitted claim and evidence disclosure, trust intelligence disclosure, reports, publication and sharing governance.",
+      "Institutional profiles, authorized public claims, evidence transparency, Trust Intelligence disclosure, reports, certificates, evidence packages and publication governance.",
     route: "public-trust-layer",
     auditState: "AWAITING_AUDIT",
   },
@@ -137,35 +84,59 @@ export const V2_DOMAIN_GUIDEBOOKS: readonly V2DomainGuidebook[] = [
     title: "Administration",
     descriptor: "Workspace & access governance",
     description:
-      "Membership, role and access profiles, scoped assignments, elevated permissions, external participants, billing and workspace controls.",
+      "Membership, access profiles, scoped assignments, permission areas, elevated actions, external participants, billing and workspace settings.",
     route: "administration",
     auditState: "AWAITING_AUDIT",
   },
 ] as const;
 
-export const GUIDEBOOK_RELEASE_WORKFLOW = [
+export const GUIDEBOOK_FAMILIES = [
+  {
+    id: "domains",
+    label: "Domain guidebooks",
+    title: "Understand each TTL domain",
+    description:
+      "Explain domain purpose, architecture, pages, systems, data ownership, operational controls, dependencies and verified procedures.",
+  },
+  {
+    id: "workflows",
+    label: "Institutional workflows",
+    title: "Understand the institutional process",
+    description:
+      "Explain institutional problems, participating functions, evidence requirements, domain handoffs, decision gates, outputs and exceptions.",
+  },
+  {
+    id: "roles",
+    label: "Role-based guidebooks",
+    title: "Understand professional responsibilities",
+    description:
+      "Map professional responsibilities to actual TTL membership, access profiles, page permissions, authorized operations and handoffs.",
+  },
+] as const;
+
+export const GUIDEBOOK_DELIVERY_WORKFLOW = [
   {
     number: "01",
     title: "Audit",
     description:
-      "Inspect the live pages, modules, records, lifecycle states, ownership, integrations and effective access controls.",
+      "Inspect the live domain pages, system modules, records, lifecycle states, integrations and effective authorization boundaries.",
   },
   {
     number: "02",
     title: "Reconcile",
     description:
-      "Record gaps, stale descriptions, duplicated responsibilities, missing controls and evidence required for acceptance.",
+      "Compare observed behaviour with intended architecture, identify gaps and assign ownership for each required correction.",
   },
   {
     number: "03",
     title: "Implement",
     description:
-      "Correct the product or workflow where required, then update the guidebook to match the implemented behaviour.",
+      "Correct the product or workflow in a bounded change set, preserving canonical data ownership and access controls.",
   },
   {
     number: "04",
-    title: "Validate & publish",
+    title: "Validate & document",
     description:
-      "Run focused tests and role checks, verify the resulting interface and release the version-controlled guidebook only after acceptance.",
+      "Run focused tests and role checks, confirm acceptance evidence, then write and version the guidebook against the validated result.",
   },
 ] as const;
