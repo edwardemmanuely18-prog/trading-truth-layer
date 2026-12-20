@@ -8,9 +8,6 @@ const appRoot = resolve(here, "..");
 const registry = readFileSync(resolve(appRoot, "src/lib/guidebooks.ts"), "utf8");
 const page = readFileSync(resolve(appRoot, "src/app/guidebooks/page.tsx"), "utf8");
 
-assert.equal((registry.match(/volume: "VOLUME /g) ?? []).length, 4,
-  "The public publication catalogue must contain four volumes.");
-
 const domainBlock = registry.match(
   /export const V2_DOMAIN_GUIDEBOOKS[\s\S]*?= \[([\s\S]*?)\] as const;/,
 )?.[1];
@@ -26,18 +23,30 @@ assert.doesNotMatch(domainBlock, /title: "Dashboard"/,
 assert.doesNotMatch(domainBlock, /title: "TVS"|title: "Trading Verification System"/,
   "TVS is a system, not a top-level domain.");
 
-const volumeFour = registry.match(/volume: "VOLUME IV"[\s\S]*?\n  },/)?.[0];
-assert.ok(volumeFour, "Volume IV must be present.");
-assert.match(volumeFour, /status: "UNDER_REVIEW"/,
-  "Volume IV must remain under architecture review until its taxonomy is reconciled.");
+assert.doesNotMatch(registry, /VOLUME I|VOLUME II|VOLUME III|VOLUME IV|PublicGuidebook|downloadUrl|readUrl/,
+  "The V2 guidebook registry must not contain the legacy V1 publication catalogue.");
 
-assert.match(page, /guidebook\.status === "AVAILABLE"/,
-  "Only available public volumes may expose publication links.");
+assert.equal((registry.match(/id: "(domains|workflows|roles)"/g) ?? []).length, 3,
+  "The V2 guidebook model must expose exactly three guidebook families.");
+assert.match(registry, /Domain guidebooks/);
+assert.match(registry, /Institutional workflows/);
+assert.match(registry, /Role-based guidebooks/);
+
+assert.match(page, /<Navbar workspaceId=/,
+  "The guidebook page must use the native TTL navigation shell.");
+assert.match(page, /Guidebook Centre/,
+  "The page must be presented as the V2 Guidebook Centre.");
+assert.match(page, /GUIDEBOOK_FAMILIES\.map/,
+  "The three guidebook families must be selectable.");
+assert.match(page, /V2_DOMAIN_GUIDEBOOKS\.map/,
+  "The eight domain guidebook cards must be rendered from the canonical registry.");
+assert.match(page, /GUIDEBOOK_DELIVERY_WORKFLOW\.map/,
+  "The audit-to-validation workflow must be visible.");
 assert.match(page, /isAuthenticated && activeWorkspaceId/,
   "Domain audit links must respect authenticated workspace context.");
-assert.match(page, /Audit, implement, validate, publish/,
-  "The controlled audit-to-release workflow must be visible.");
-assert.match(page, /TVS is a verification system within Claim Operations/,
-  "The guidebooks page must explain TVS ownership accurately.");
+assert.match(page, /TVS is a system owned by Claim Operations/,
+  "The page must explain TVS ownership accurately.");
+assert.doesNotMatch(page, /VOLUME I|VOLUME II|VOLUME III|VOLUME IV|Public guidebook volumes|Publications|Download PDF|Read online/,
+  "The Guidebooks V2 page must not display legacy publication volumes or links.");
 
-console.log("PASS: Guidebooks V2 hub taxonomy, publication gating and workflow contract.");
+console.log("PASS: Guidebooks V2 native page, eight-domain taxonomy, three families, workspace routing and legacy-volume removal.");
