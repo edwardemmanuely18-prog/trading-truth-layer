@@ -101,6 +101,27 @@ Keep this path unchanged during the initial MSIX packaging pass to avoid an unne
 
 Treat these as live acceptance gates; a successful package build or unpack test is not proof of Store certification or real terminal compatibility.
 
+## Controlled first Store publication and tester acceptance
+
+For the first actual Store submission, use **Private audience**, not Public audience and not merely "available but not discoverable".
+
+Microsoft documents that a Private audience listing is visible and acquirable only by the selected known user group, including when a non-member knows the listing URL. The tester must sign in to Microsoft Store with the personal Microsoft account associated with the group entry. This provides a Store-signed installation route for a controlled group without making the listing public.
+
+Important: Microsoft states that after a product has been submitted with Public audience, a later submission cannot change it to Private audience. Choose the initial audience deliberately before the first submission. The private audience can later be changed to Public audience in a separate submission after acceptance and release approval.
+
+Recommended sequence:
+
+1. Complete Partner Center verification and reserve the exact product identity.
+2. Create the first submission with **Private audience** and a known user group containing only approved test accounts.
+3. Select markets and availability deliberately; do not enable public discoverability.
+4. Submit the base package for certification and publish it only to that private audience.
+5. Install from the Store listing on a clean Windows 10/11 x64 device using a tester account in the private group. Do not use the unsigned internal artifact.
+6. Complete first-run activation, Windows Startup Apps enable/disable and sign-in, SmartScreen/Smart App Control observation, MT5 discovery, account authorization, revocation, upgrade, uninstall and reinstall.
+7. After the base submission is published, use a Package flight for subsequent controlled beta packages. Microsoft requires a published base submission before the Package flights section becomes available.
+8. Keep the listing private until all acceptance evidence is reviewed. Move to Public audience only in a separately approved submission after the private test passes.
+
+A Package flight does not replace the first base submission. It distributes different packages to a selected tester group while the regular package remains available to other audiences. The initial private-audience submission is the first controlled Store distribution boundary.
+
 ## Store submission procedure
 
 1. Complete the Microsoft Store developer account verification.
@@ -120,6 +141,7 @@ Use a Company developer account when the Store publication is related to the Tra
 ## Release restrictions
 
 - Do not create a Store submission package until Partner Center has supplied the exact product identity.
+- The first Partner Center submission must use Private audience; do not use Public audience for the initial controlled test.
 - Do not upload the internal test package to Partner Center.
 - Do not distribute an unsigned package by direct link or instruct customers to enable sideloading.
 - Do not create a version tag or draft customer release for the existing unsigned Inno Setup installer.
