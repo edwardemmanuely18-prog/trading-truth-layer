@@ -15,6 +15,8 @@ on:
       - "backend/tests/test_a0_3_route_policy_registry.py"
       - "backend/tests/test_workspace_rls_session_context_visibility.py"
       - "backend/tests/test_security_audit_provenance.py"
+      - "frontend/src/lib/api.ts"
+      - "frontend/src/app/workspace/**/evidence-graph/**"
       - ".github/workflows/batch-d-product-wide-acceptance.yml"
 
 permissions:
@@ -66,3 +68,32 @@ jobs:
             tests/test_a0_3_route_policy_registry.py \
             tests/test_workspace_rls_session_context_visibility.py \
             tests/test_security_audit_provenance.py \
+
+  frontend-evidence-graph-validation:
+    name: Batch D Evidence Graph frontend typecheck and lint
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Type-check frontend
+        run: npx tsc --noEmit --pretty false
+
+      - name: Lint Evidence Graph API and page
+        run: |
+          npx eslint \
+            src/lib/api.ts \
+            "src/app/workspace/[workspaceId]/evidence-graph/page.tsx"
