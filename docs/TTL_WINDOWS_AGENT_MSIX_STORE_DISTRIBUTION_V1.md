@@ -73,7 +73,7 @@ The automated sequence verifies:
 2. Installed package identity, publisher, family name, x64 executable and startup launcher.
 3. Installed manifest startup task is present and disabled by default.
 4. The packaged Agent executable starts and returns its version.
-5. The packaged startup launcher takes the quiet background-exit path for an unpaired user.
+5. The packaged startup launcher binary takes the quiet background-exit path for an unpaired user when exercised from a disposable user-writable directory (the installed payload itself remains package-protected; Windows launches the registered startup task through package activation).
 6. A synthetic identity encrypted with the current user's DPAPI survives an in-place package upgrade.
 7. The package can be uninstalled while the user's per-user identity and consent state remain intact.
 8. Reinstall preserves the same DPAPI identity, state and package family identity.
