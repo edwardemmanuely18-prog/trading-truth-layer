@@ -16,6 +16,11 @@ from sqlalchemy.orm import Session
 
 from app.models.audit_event import AuditEvent
 from app.models.institutional_evidence_connectivity import IECInstitutionalProfileModel
+from app.services.institutional_source_topology.persistence import (
+    WorkspaceAccountModel,
+    WorkspaceAccountSourceBindingModel,
+)
+
 from app.models.public_trust_layer_v2 import (
     PTLProfileConfigurationV2,
     PTLPublicationSnapshotV2,
@@ -98,6 +103,7 @@ def _serialize_subject(row: PTLSubjectV2) -> dict[str, Any]:
         "workspace_id": int(row.workspace_id),
         "subject_type": row.subject_type,
         "iec_institutional_profile_id": row.iec_institutional_profile_id,
+        "workspace_account_id": getattr(row, "workspace_account_id", None),
         "subject_code": row.subject_code,
         "display_name": row.display_name,
         "legal_name": row.legal_name,
@@ -191,6 +197,10 @@ def get_subject(db: Session, *, workspace_id: int, subject_id: UUID | str) -> di
     ).first()
     result = _serialize_subject(row)
     result["profile_configuration"] = _serialize_configuration(config, subject_type=row.subject_type)
+    if row.subject_type == "ACCOUNT":
+        result["account_identity"] = _get_account_identity_projection(
+            db, workspace_id=workspace_id, workspace_account_id=row.workspace_account_id
+        )
     return result
 
 
@@ -243,8 +253,8 @@ def create_subject(
     iec_institutional_profile_id: str | None = None,
 ) -> dict[str, Any]:
     normalized_type = str(subject_type or "").strip().upper()
-    if normalized_type not in PROFILE_SECTIONS:
-        raise PTLValidationError("Subject type must be Institution, Fund or Strategy.")
+    if normalized_type not in {"INSTITUTION", "FUND", "STRATEGY"}:
+        raise PTLValidationError("Generic subject creation supports Institution, Fund or Strategy only. Use the canonical account-subject operation for accounts.")
     try:
         normalized_code = normalize_subject_code(subject_code)
         normalized_website = validate_website_url(website_url)
