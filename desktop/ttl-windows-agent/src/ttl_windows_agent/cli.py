@@ -189,7 +189,7 @@ def _run_agent(*, paths: AgentPaths, use_tray: bool, background: bool = False) -
             activated = run_first_launch_activation(
                 api_base_url=api_base_url,
                 identity_store=identity_store,
-                agent_label="TTL Windows Agent — " + os.environ.get("COMPUTERNAME", "Workstation")[:48],
+                agent_label="TTL Windows Agent — Workstation",
             )
         except ActivationError as exc:
             logger.error("First-run activation failed; error_code=%s", type(exc).__name__)
