@@ -4,7 +4,7 @@ import re
 from urllib.parse import urlsplit
 from uuid import UUID
 
-SUBJECT_TYPES = frozenset({"INSTITUTION", "FUND", "STRATEGY"})
+SUBJECT_TYPES = frozenset({"INSTITUTION", "FUND", "STRATEGY", "ACCOUNT"})
 SUBJECT_STATUSES = frozenset({"DRAFT", "ACTIVE", "ARCHIVED"})
 
 # Section labels and boundaries follow the PTL profile content model. These
@@ -31,6 +31,9 @@ PROFILE_SECTIONS: dict[str, tuple[str, ...]] = {
         "claims_and_representations",
         "institutional_assessment",
         "historical_development",
+    ),
+    "ACCOUNT": (
+        "account_identity",
     ),
     "STRATEGY": (
         "strategy_identity",
