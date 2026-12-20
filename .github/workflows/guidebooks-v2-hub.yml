@@ -1,0 +1,47 @@
+name: Guidebooks V2 hub validation
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "frontend/src/app/guidebooks/**"
+      - "frontend/src/lib/guidebooks.ts"
+      - "frontend/tests/guidebooksV2Hub.regression.mjs"
+      - ".github/workflows/guidebooks-v2-hub.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  guidebooks-hub:
+    name: Guidebooks V2 hub typecheck, lint and regression
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Check guidebooks hub taxonomy and release gates
+        run: node tests/guidebooksV2Hub.regression.mjs
+
+      - name: Type-check frontend
+        run: npx tsc --noEmit --pretty false
+
+      - name: Lint guidebooks hub
+        run: npx eslint src/app/guidebooks/page.tsx src/lib/guidebooks.ts
+
+      - name: Build frontend
+        run: npm run build
