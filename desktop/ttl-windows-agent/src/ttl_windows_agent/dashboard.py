@@ -199,11 +199,16 @@ class AgentDashboard:
             security_box,
             text=(
                 "The Agent runs as your signed-in Windows user; it does not install a Windows service "
-                "or request administrator elevation. After pairing, it sends a limited provider inventory "
-                "and Agent health information to the TTL workspace that approved this device over outbound "
-                "encrypted connections. It does not read process command lines, process memory, browser profiles "
-                "or password stores. MT5 account access remains separately disabled until you enable the "
-                "read-only permission below. Device identity material is protected with Windows DPAPI for this user."
+                "or request administrator elevation. After pairing, it sends supported provider/application "
+                "names, publishers, versions, installed and running counts, plus Agent health and connection "
+                "status, to the TTL workspace that approved this device over encrypted outbound connections. "
+                "Local executable paths and process IDs may be used on this computer to verify discovered "
+                "applications, but they are not included in the inventory projection sent to TTL. MT5 account "
+                "metadata is separate and is sent only after you enable the read-only permission below: masked "
+                "account label, broker, server, trading environment, currency and connection status. Broker "
+                "passwords and raw account numbers are not sent. The Agent does not read process command lines, "
+                "process memory, browser profiles or password stores. Device identity material is protected "
+                "with Windows DPAPI for this user."
             ),
             wraplength=690,
             justify="left",
@@ -232,8 +237,9 @@ class AgentDashboard:
             consent_box,
             text=(
                 "When enabled, the Agent attaches to an already-running MT5 terminal to read its connected account metadata. "
-                "A masked account preview and opaque reference may be synchronized to your approved TTL workspace. "
-                "Broker passwords and raw account numbers are not sent to the website. The Agent does not place orders or trades. "
+                "The metadata that may be synchronized to your approved TTL workspace is limited to a masked account label, "
+                "broker, server, trading environment, currency, connection status and an opaque account reference. "
+                "Broker passwords and raw account numbers are not sent. The Agent does not place orders or trades. "
                 "You can revoke this permission at any time."
             ),
             wraplength=690,
@@ -248,10 +254,10 @@ class AgentDashboard:
             inventory_box,
             text="Only masked account labels and non-secret provider metadata are shown here.",
         ).pack(anchor="w", pady=(0, 7))
-        columns = ("account", "broker", "server", "environment", "session")
+        columns = ("account", "broker", "server", "environment", "currency", "session")
         self.account_tree = ttk.Treeview(inventory_box, columns=columns, show="headings", height=5)
-        headings = {"account": "Account", "broker": "Broker", "server": "Server", "environment": "Environment", "session": "Session"}
-        widths = {"account": 125, "broker": 130, "server": 145, "environment": 85, "session": 90}
+        headings = {"account": "Account", "broker": "Broker", "server": "Server", "environment": "Environment", "currency": "Currency", "session": "Connection"}
+        widths = {"account": 115, "broker": 120, "server": 135, "environment": 85, "currency": 75, "session": 95}
         for column in columns:
             self.account_tree.heading(column, text=headings[column])
             self.account_tree.column(column, width=widths[column], minwidth=70, stretch=True)
@@ -394,6 +400,7 @@ class AgentDashboard:
                 str(item.get("broker_name") or "—"),
                 str(item.get("server_name") or "—"),
                 str(item.get("environment") or "unknown").title(),
+                str(item.get("currency") or item.get("account_currency") or "—"),
                 str(item.get("connection_state") or "unknown").replace("_", " ").title(),
             )
             for item in accounts[:20] if isinstance(item, dict)
