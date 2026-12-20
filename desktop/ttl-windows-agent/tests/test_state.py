@@ -161,3 +161,71 @@ def test_mt5_consent_state_setter_rejects_non_boolean_values(tmp_path):
     with pytest.raises(TypeError, match="explicit boolean"):
         store.set_mt5_read_only_consent("yes")
     assert store.read() is None
+
+
+def test_inventory_send_guard_rejects_revoked_or_stale_projection(tmp_path):
+    import hashlib
+    import json
+
+    store = AgentStateStore(tmp_path / "agent-state.json")
+    state = store.set_mt5_read_only_consent(True)
+    projection = {
+        "providers": [{
+            "provider_key": "mt5",
+            "accounts": [{"account_label": "Account ••••1234"}],
+        }]
+    }
+    state = store.commit_inventory_projection(
+        projection,
+        expected_mt5_consent_epoch=state["mt5_consent_epoch"],
+    )
+    canonical = json.dumps(
+        state["last_inventory_projection"],
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    )
+    digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    epoch = state["mt5_consent_epoch"]
+
+    with store.inventory_projection_send_guard(
+        expected_mt5_consent_epoch=epoch,
+        expected_sha256=digest,
+    ) as current:
+        assert current is not None
+
+    store.set_mt5_read_only_consent(False)
+    with store.inventory_projection_send_guard(
+        expected_mt5_consent_epoch=epoch,
+        expected_sha256=digest,
+    ) as current:
+        assert current is None
+
+
+def test_inventory_ack_cannot_mark_a_newer_projection_as_delivered(tmp_path):
+    import hashlib
+    import json
+
+    store = AgentStateStore(tmp_path / "agent-state.json")
+    state = store.set_mt5_read_only_consent(False)
+    projection = {"providers": [{"provider_key": "mt5", "accounts": []}]}
+    state = store.commit_inventory_projection(
+        projection,
+        expected_mt5_consent_epoch=state["mt5_consent_epoch"],
+    )
+    old_epoch = state["mt5_consent_epoch"]
+    old_digest = hashlib.sha256(
+        json.dumps(
+            state["last_inventory_projection"],
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+        ).encode("utf-8")
+    ).hexdigest()
+
+    store.set_mt5_read_only_consent(True)
+    assert store.mark_inventory_projection_acknowledged(
+        expected_mt5_consent_epoch=old_epoch,
+        expected_sha256=old_digest,
+    ) is False
+    assert store.read().get("last_inventory_sha256") is None
