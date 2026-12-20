@@ -153,7 +153,7 @@ def configure_embedded_processor_database(database_url: str):
         pool_recycle=300,
         pool_reset_on_return="rollback",
         pool_size=1,
-        max_overflow=1,
+        max_overflow=0,
         pool_timeout=10,
         pool_use_lifo=True,
         future=True,
@@ -2302,11 +2302,14 @@ def run_forever(
     worker_id: str | None = None,
     poll_seconds: float | None = None,
     stop_event=None,
+    on_cycle=None,
 ) -> None:
     _require_processor_process()
     poll = max(1.0, min(float(poll_seconds or getattr(settings, "TTL_BILLING_PROCESSOR_POLL_SECONDS", 5.0)), 60.0))
     while stop_event is None or not stop_event.is_set():
         result = run_batch(worker_id=worker_id)
+        if callable(on_cycle):
+            on_cycle()
         if result["processed"] == 0:
             if stop_event is None:
                 time.sleep(poll)
