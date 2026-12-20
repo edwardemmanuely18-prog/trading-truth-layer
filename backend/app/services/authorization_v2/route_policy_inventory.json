@@ -3334,14 +3334,25 @@
       "router_alias": "router",
       "source_file": "app/api/routes/evidence_graph.py",
       "dependencies": [
-        "get_db"
+        "_EVIDENCE_GRAPH_READ",
+        "get_db",
+        "with_workspace_rls_context"
       ],
       "policy_id": null,
       "required_domain": "evidence_registry",
       "minimum_level": "read_only",
-      "security_class": "no_declared_auth",
-      "coverage_status": "no_explicit_route_auth_review_required",
-      "route_id": "GET|/api/evidence-graph/claim/{claim_id}/critical-path|app.api.routes.evidence_graph.get_claim_critical_path"
+      "security_class": "v2_dependency_alias_review_required",
+      "coverage_status": "v2_dependency_alias_resolved_review_required",
+      "route_id": "GET|/api/evidence-graph/claim/{claim_id}/critical-path|app.api.routes.evidence_graph.get_claim_critical_path",
+      "dependency_aliases": [
+        "_EVIDENCE_GRAPH_READ"
+      ],
+      "resolved_dependency_names": [
+        "require_v2_domain_evidence_registry_read_only"
+      ],
+      "dependency_scope": "workspace",
+      "authorization_scope": "workspace",
+      "review_note": "Requires Evidence Registry read-only workspace domain access, verified internal member authorization, workspace RLS context, and claim/workspace-paired retrieval. All graph datasets are filtered by workspace_id."
     },
     {
       "method": "GET",
@@ -3351,14 +3362,25 @@
       "router_alias": "router",
       "source_file": "app/api/routes/evidence_graph.py",
       "dependencies": [
-        "get_db"
+        "_EVIDENCE_GRAPH_READ",
+        "get_db",
+        "with_workspace_rls_context"
       ],
       "policy_id": null,
       "required_domain": "evidence_registry",
       "minimum_level": "read_only",
-      "security_class": "no_declared_auth",
-      "coverage_status": "no_explicit_route_auth_review_required",
-      "route_id": "GET|/api/evidence-graph/claim/{claim_id}/full|app.api.routes.evidence_graph.get_claim_full_graph"
+      "security_class": "v2_dependency_alias_review_required",
+      "coverage_status": "v2_dependency_alias_resolved_review_required",
+      "route_id": "GET|/api/evidence-graph/claim/{claim_id}/full|app.api.routes.evidence_graph.get_claim_full_graph",
+      "dependency_aliases": [
+        "_EVIDENCE_GRAPH_READ"
+      ],
+      "resolved_dependency_names": [
+        "require_v2_domain_evidence_registry_read_only"
+      ],
+      "dependency_scope": "workspace",
+      "authorization_scope": "workspace",
+      "review_note": "Requires Evidence Registry read-only workspace domain access, verified internal member authorization, workspace RLS context, and claim/workspace-paired retrieval. All graph datasets are filtered by workspace_id."
     },
     {
       "method": "GET",
@@ -3368,14 +3390,25 @@
       "router_alias": "router",
       "source_file": "app/api/routes/evidence_graph.py",
       "dependencies": [
-        "get_db"
+        "_EVIDENCE_GRAPH_READ",
+        "get_db",
+        "with_workspace_rls_context"
       ],
       "policy_id": null,
       "required_domain": "evidence_registry",
       "minimum_level": "read_only",
-      "security_class": "no_declared_auth",
-      "coverage_status": "no_explicit_route_auth_review_required",
-      "route_id": "GET|/api/evidence-graph/claim/{claim_id}|app.api.routes.evidence_graph.get_claim_graph"
+      "security_class": "v2_dependency_alias_review_required",
+      "coverage_status": "v2_dependency_alias_resolved_review_required",
+      "route_id": "GET|/api/evidence-graph/claim/{claim_id}|app.api.routes.evidence_graph.get_claim_graph",
+      "dependency_aliases": [
+        "_EVIDENCE_GRAPH_READ"
+      ],
+      "resolved_dependency_names": [
+        "require_v2_domain_evidence_registry_read_only"
+      ],
+      "dependency_scope": "workspace",
+      "authorization_scope": "workspace",
+      "review_note": "Requires Evidence Registry read-only workspace domain access, verified internal member authorization, workspace RLS context, and claim/workspace-paired retrieval. All graph datasets are filtered by workspace_id."
     },
     {
       "method": "GET",
@@ -3385,14 +3418,25 @@
       "router_alias": "router",
       "source_file": "app/api/routes/evidence_graph.py",
       "dependencies": [
-        "get_db"
+        "_EVIDENCE_GRAPH_READ",
+        "get_db",
+        "with_workspace_rls_context"
       ],
       "policy_id": null,
       "required_domain": "evidence_registry",
       "minimum_level": "read_only",
-      "security_class": "no_declared_auth",
-      "coverage_status": "no_explicit_route_auth_review_required",
-      "route_id": "GET|/api/evidence-graph/claim/{claim_id}/risk|app.api.routes.evidence_graph.get_claim_risk_graph"
+      "security_class": "v2_dependency_alias_review_required",
+      "coverage_status": "v2_dependency_alias_resolved_review_required",
+      "route_id": "GET|/api/evidence-graph/claim/{claim_id}/risk|app.api.routes.evidence_graph.get_claim_risk_graph",
+      "dependency_aliases": [
+        "_EVIDENCE_GRAPH_READ"
+      ],
+      "resolved_dependency_names": [
+        "require_v2_domain_evidence_registry_read_only"
+      ],
+      "dependency_scope": "workspace",
+      "authorization_scope": "workspace",
+      "review_note": "Requires Evidence Registry read-only workspace domain access, verified internal member authorization, workspace RLS context, and claim/workspace-paired retrieval. All graph datasets are filtered by workspace_id."
     },
     {
       "method": "GET",
@@ -3402,14 +3446,25 @@
       "router_alias": "router",
       "source_file": "app/api/routes/evidence_graph.py",
       "dependencies": [
-        "get_db"
+        "_EVIDENCE_GRAPH_READ",
+        "get_db",
+        "with_workspace_rls_context"
       ],
       "policy_id": null,
       "required_domain": "evidence_registry",
       "minimum_level": "read_only",
-      "security_class": "no_declared_auth",
-      "coverage_status": "no_explicit_route_auth_review_required",
-      "route_id": "GET|/api/evidence-graph/workspace/{workspace_id}|app.api.routes.evidence_graph.get_evidence_graph"
+      "security_class": "v2_dependency_alias_review_required",
+      "coverage_status": "v2_dependency_alias_resolved_review_required",
+      "route_id": "GET|/api/evidence-graph/workspace/{workspace_id}|app.api.routes.evidence_graph.get_evidence_graph",
+      "dependency_aliases": [
+        "_EVIDENCE_GRAPH_READ"
+      ],
+      "resolved_dependency_names": [
+        "require_v2_domain_evidence_registry_read_only"
+      ],
+      "dependency_scope": "workspace",
+      "authorization_scope": "workspace",
+      "review_note": "Requires Evidence Registry read-only workspace domain access, verified internal member authorization, workspace RLS context, and claim/workspace-paired retrieval. All graph datasets are filtered by workspace_id."
     },
     {
       "method": "GET",
@@ -19400,6 +19455,42 @@
         "Desktop Agent binding reuses workspace.provider_connections.desktop_create.manage; no new route policy is introduced.",
         "Three stale Import Center V1 route records are retired from active route inventory and retained as historical compatibility metadata only.",
         "No production database, workspace data, environment variable or production deployment is changed by this inventory reconciliation."
+      ]
+    },
+    {
+      "date": "2026-12-19",
+      "change": "batch_d_evidence_graph_tenant_scope_and_authorization_closure",
+      "source_artifact": "Batch D Evidence Graph authorization and tenant-isolation patch",
+      "prior_router_registration_count": 65,
+      "router_registration_count": 65,
+      "prior_route_registration_count": 713,
+      "route_registration_count": 713,
+      "prior_unique_method_path_count": 709,
+      "unique_method_path_count": 709,
+      "known_duplicate_method_path_groups": 4,
+      "added_active_routes": [],
+      "updated_active_routes": [
+        "GET|/api/evidence-graph/claim/{claim_id}/critical-path|app.api.routes.evidence_graph.get_claim_critical_path",
+        "GET|/api/evidence-graph/claim/{claim_id}/full|app.api.routes.evidence_graph.get_claim_full_graph",
+        "GET|/api/evidence-graph/claim/{claim_id}|app.api.routes.evidence_graph.get_claim_graph",
+        "GET|/api/evidence-graph/claim/{claim_id}/risk|app.api.routes.evidence_graph.get_claim_risk_graph",
+        "GET|/api/evidence-graph/workspace/{workspace_id}|app.api.routes.evidence_graph.get_evidence_graph"
+      ],
+      "policy_bindings": {
+        "evidence_graph_read": {
+          "dependency_alias": "_EVIDENCE_GRAPH_READ",
+          "resolved_dependency_name": "require_v2_domain_evidence_registry_read_only",
+          "required_domain": "evidence_registry",
+          "minimum_level": "read_only",
+          "workspace_rls_context": true
+        }
+      },
+      "notes": [
+        "All five existing Evidence Graph routes now require Evidence Registry read-only access and verified workspace RLS context.",
+        "Claim-specific reads require workspace_id and query claims by the claim_id/workspace_id pair, returning the same 404 for absent or cross-workspace claims.",
+        "Broker accounts, review statements and claim disputes are filtered to the authorized workspace in both workspace and claim graph builders.",
+        "Frontend Evidence Graph callers send the active workspace ID on every claim-specific graph request.",
+        "No route was added, no authorization catalogue entry or grant was created, and no production data or deployment was changed."
       ]
     }
   ]

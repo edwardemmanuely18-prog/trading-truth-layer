@@ -146,7 +146,7 @@ def test_registry_inventory_covers_every_registered_endpoint_and_records_securit
             row["route_id"], policy_id, sorted(dependencies), sorted(accepted_bindings)
         )
     assert sum(row["coverage_status"] == "existing_v2_dependency_review" for row in ROUTE_INVENTORY) == 118
-    assert sum(row["coverage_status"] == "v2_dependency_alias_resolved_review_required" for row in ROUTE_INVENTORY) == 166
+    assert sum(row["coverage_status"] == "v2_dependency_alias_resolved_review_required" for row in ROUTE_INVENTORY) == 171
     assert sum(row.get("lifecycle_class") == "legacy_compatibility" for row in ROUTE_INVENTORY) == 6
     assert sum(row["coverage_status"] == "account_session_guard_verified" for row in ROUTE_INVENTORY) == 8
     assert sum(row["coverage_status"] == "authenticated_user_bootstrap_identity_verified" for row in ROUTE_INVENTORY) == 1
@@ -169,7 +169,7 @@ def test_registry_inventory_covers_every_registered_endpoint_and_records_securit
             "public_bearer_contract_verified",
         }
         for row in ROUTE_INVENTORY
-    ) == 420  # Includes unresolved Agent bearer-token and device-code contract reviews.
+    ) == 423  # Includes unresolved Agent bearer-token and device-code contract reviews.
 
 
 def test_workspace_settings_routes_are_accounted_for_without_rewriting_their_current_rollout_status():
@@ -386,8 +386,8 @@ def test_live_fastapi_route_graph_matches_the_source_controlled_inventory():
     # overview entitlement gate. IIS Action Oversight retains _IIS_READ and the
     # purpose-bound case authorization service. Neither adds a new route-policy grant.
     # WLC lifecycle routes remain policy-registry coverage, not dependency-alias guards.
-    assert report.existing_v2_guard_route_count == 293
-    assert report.v2_dependency_alias_route_count == 166
+    assert report.existing_v2_guard_route_count == 289
+    assert report.v2_dependency_alias_route_count == 171
     assert report.dependency_alias_bindings_missing == ()
     assert report.account_session_guard_route_count == 8
     assert report.authenticated_user_bootstrap_route_count == 1
@@ -396,7 +396,7 @@ def test_live_fastapi_route_graph_matches_the_source_controlled_inventory():
     assert report.resource_scope_review_required_count == 0
     assert report.policy_bindings_missing == ()
     assert report.legacy_compatibility_route_count == 6
-    assert report.security_review_required_count == 245
+    assert report.security_review_required_count == 422
     assert report.platform_owner_guard_route_count == 1
     assert report.platform_owner_guard_bindings_missing == ()
     assert report.public_verification_access_gate_route_count == 2
@@ -653,7 +653,7 @@ def test_provider_connections_operations_are_policy_bound_and_deletion_is_govern
         row for row in ROUTE_INVENTORY
         if row.get("module") == "app.api.routes.provider_connections"
     ]
-    assert len(provider_rows) == 19
+    assert len(provider_rows) == 20
     assert all(row["policy_id"] for row in provider_rows)
     assert all(row["coverage_status"] == "v2_route_policy_registry" for row in provider_rows)
     assert len({row["policy_id"] for row in provider_rows}) == 15
