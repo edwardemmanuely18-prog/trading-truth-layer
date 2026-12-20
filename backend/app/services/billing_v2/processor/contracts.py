@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any
+import re
 
 
 class ProcessorError(RuntimeError):
@@ -11,6 +12,14 @@ class ProcessorError(RuntimeError):
     code = "billing_processor_error"
     retryable = False
     review_required = False
+
+    def __init__(self, code: str | None = None) -> None:
+        # Preserve stable internal error tokens supplied by processor call sites.
+        # Bound and sanitize values before they reach logs or ledger columns.
+        raw_code = str(code if code is not None else type(self).code).strip().lower()
+        safe_code = re.sub(r"[^a-z0-9_.:-]+", "_", raw_code)[:80].strip("_")
+        self.code = safe_code or str(type(self).code)
+        super().__init__(self.code)
 
 
 class RetryableProcessorError(ProcessorError):
