@@ -126,7 +126,7 @@ def test_embedded_processor_uses_a_separate_pool_and_verifies_role(monkeypatch):
     assert captured["kwargs"]["max_overflow"] == 1
     assert worker._EMBEDDED_PROCESSOR_ACTIVE is True
     assert worker._PROCESSOR_ENGINE is engine
-    assert worker._session() is not "api-session"
+    assert worker._session() != "api-session"
     assert worker.SessionLocal() == "api-session"
 
     worker.dispose_embedded_processor_database()
