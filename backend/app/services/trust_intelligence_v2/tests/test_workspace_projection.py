@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from datetime import timezone
 
 from types import SimpleNamespace
 from typing import Any
@@ -482,7 +483,7 @@ def test_workspace_projection_transport_returns_compact_blob_without_expanding(m
         },
     }
     compressed, digest, uncompressed_bytes = projection.encode_workspace_projection(payload)
-    built_at = projection.datetime.now(projection.timezone.utc)
+    built_at = projection.datetime.now(timezone.utc)
     row = {
         "generation": 1,
         "projection_schema_version": 1,
