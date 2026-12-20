@@ -14,6 +14,10 @@ on:
       - "backend/app/api/routes/billing_v2.py"
       - "backend/app/services/billing_v2/readiness.py"
       - "backend/app/core/config.py"
+      - "backend/app/main.py"
+      - "backend/app/services/billing_v2/processor/worker.py"
+      - "backend/app/services/billing_v2/processor/embedded_runtime.py"
+      - "backend/tests/billing_v2/test_embedded_processor_runtime.py"
       - "backend/app/services/billing_v2/live_acceptance.py"
       - "backend/tests/billing_v2/test_live_acceptance_workspace_gate.py"
       - "backend/app/api/routes/entitlements_v2.py"
@@ -96,6 +100,7 @@ jobs:
             tests/test_workspace_provisioning_service.py \
             tests/test_public_legal_registration_consent.py \
             tests/billing_v2/test_paddle_v2_client.py \
+            tests/billing_v2/test_embedded_processor_runtime.py \
             tests/billing_v2/test_live_acceptance_workspace_gate.py \
             tests/billing_v2_batch_2_2/test_usage_enforcement.py \
             tests/test_event_intelligence_v2_contract.py \
