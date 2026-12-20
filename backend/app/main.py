@@ -91,6 +91,7 @@ from app.api.routes.invites import router as invites_router, workspace_invites_r
 from app.api.routes.members_v2 import router as members_v2_router
 from app.api.routes.roles_v2 import router as roles_v2_router
 from app.api.routes.billing_v2 import router as billing_v2_router
+from app.api.routes.billing_v2 import paddle_webhook_compat_router
 from app.api.routes.entitlements_v2 import router as entitlements_v2_router
 from app.api.routes.platform import router as platform_router
 from app.api.routes.claim_disputes import router as claim_disputes_router
@@ -718,6 +719,9 @@ app.include_router(audit_router, prefix="/api")
 if bool(getattr(settings, "TTL_BILLING_V1_COMPATIBILITY_ENABLED", False)):
     from app.api.routes.billing import router as billing_router
     app.include_router(billing_router, prefix="/api")
+# Keep Paddle's pre-V2 configured webhook URL alive, but dispatch it to the
+# V2 signature-verified event inbox. This does not enable the legacy billing API.
+app.include_router(paddle_webhook_compat_router, prefix="/api")
 app.include_router(billing_v2_router, prefix="/api")
 app.include_router(entitlements_v2_router, prefix="/api")
 app.include_router(platform_router, prefix="/api")
