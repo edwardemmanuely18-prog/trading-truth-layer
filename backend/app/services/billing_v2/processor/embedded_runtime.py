@@ -23,23 +23,35 @@ def _processor_database_url() -> str:
     return str(value or "").strip()
 
 
-def _supervise_worker(stop_event: threading.Event) -> None:
+def _supervise_worker(app, stop_event: threading.Event) -> None:
+    global _RUNTIME_READY
     backoff_seconds = 5
     poll_seconds = max(
         15.0,
         min(float(getattr(settings, "TTL_BILLING_FREE_PLAN_PROCESSOR_POLL_SECONDS", 30.0)), 60.0),
     )
+
+    def mark_cycle_ready() -> None:
+        global _RUNTIME_READY
+        _RUNTIME_READY = True
+        app.state.ttl_billing_v2_processor_status = "running"
+
     while not stop_event.is_set():
         try:
+            _RUNTIME_READY = False
+            app.state.ttl_billing_v2_processor_status = "starting"
             worker.run_forever(
                 worker_id=f"billing-processor-embedded-{os.getpid()}",
                 poll_seconds=poll_seconds,
                 stop_event=stop_event,
+                on_cycle=mark_cycle_ready,
             )
             if stop_event.is_set():
                 break
             logger.error("Billing V2 processor loop exited unexpectedly; restarting.")
         except Exception as exc:
+            _RUNTIME_READY = False
+            app.state.ttl_billing_v2_processor_status = "degraded"
             # Do not log exception text: database/provider exceptions can contain
             # connection metadata. The exception class is sufficient for triage.
             logger.error(
@@ -98,7 +110,7 @@ def start_embedded_billing_processor(app) -> bool:
     stop_event = threading.Event()
     supervisor = threading.Thread(
         target=_supervise_worker,
-        args=(stop_event,),
+        args=(app, stop_event),
         name="ttl-billing-v2-processor-supervisor",
         daemon=True,
     )
@@ -106,8 +118,8 @@ def start_embedded_billing_processor(app) -> bool:
     app.state.ttl_billing_v2_processor_thread = supervisor
     app.state.ttl_billing_v2_processor_status = "starting"
     supervisor.start()
-    _RUNTIME_READY = True
-    app.state.ttl_billing_v2_processor_status = "running"
+    _RUNTIME_READY = False
+    app.state.ttl_billing_v2_processor_status = "starting"
     logger.info("Billing V2 embedded processor supervisor started with dedicated DB role.")
     return True
 
