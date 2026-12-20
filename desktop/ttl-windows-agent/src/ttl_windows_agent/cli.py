@@ -156,6 +156,10 @@ def _run_agent(*, paths: AgentPaths, use_tray: bool, background: bool = False) -
             print(message, file=sys.stderr)
         return 0
 
+    initial_state = state_store.read() or {}
+    configure_mt5_local_session_discovery(
+        initial_state.get("mt5_read_only_session_discovery_enabled") is True
+    )
     runtime = AgentRuntime(state_store=state_store, logger=logger)
     transport_stop = threading.Event()
     transport_worker: threading.Thread | None = None
