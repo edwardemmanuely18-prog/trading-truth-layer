@@ -230,7 +230,19 @@ function MarkdownContent({ source }: { source: string }) {
   );
 }
 
-export default function Domain01GuidebookReader({ documentText }: { documentText: string }) {
+export default function Domain01GuidebookReader({
+  documentText,
+  domainNumber = "01",
+  domainTitle = "Evidence Acquisition",
+  operationalPath = "evidence-acquisition",
+  publicReaderPath = "/guidebooks/domains/evidence-acquisition",
+}: {
+  documentText: string;
+  domainNumber?: string;
+  domainTitle?: string;
+  operationalPath?: string;
+  publicReaderPath?: string;
+}) {
   const { isAuthenticated, workspaces } = useAuth();
   const workspaceId = workspaces[0]?.workspace_id;
 
@@ -252,11 +264,11 @@ export default function Domain01GuidebookReader({ documentText }: { documentText
           </Link>
           <div className="flex items-center gap-2">
             {isAuthenticated && workspaceId ? (
-              <Link href={`/workspace/${workspaceId}/evidence-acquisition`} className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-[10px] font-semibold text-slate-700 transition hover:border-slate-300 hover:bg-slate-50">
+              <Link href={`/workspace/${workspaceId}/${operationalPath}`} className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-[10px] font-semibold text-slate-700 transition hover:border-slate-300 hover:bg-slate-50">
                 Open operational domain <ArrowUpRight className="h-3.5 w-3.5" />
               </Link>
             ) : (
-              <Link href="/login?redirect=%2Fguidebooks%2Fdomains%2Fevidence-acquisition" className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-[10px] font-semibold text-slate-700 transition hover:border-slate-300 hover:bg-slate-50">
+              <Link href={`/login?redirect=${encodeURIComponent(publicReaderPath)}`} className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-[10px] font-semibold text-slate-700 transition hover:border-slate-300 hover:bg-slate-50">
                 Sign in for workspace access <ArrowUpRight className="h-3.5 w-3.5" />
               </Link>
             )}
@@ -266,7 +278,7 @@ export default function Domain01GuidebookReader({ documentText }: { documentText
 
       <main className="mx-auto w-full max-w-[1440px] px-4 pb-20 pt-6 sm:px-6 lg:px-8">
         <div className="mb-5 flex flex-wrap items-center gap-2 text-[9px] font-bold uppercase tracking-[0.15em] text-slate-400">
-          <span>Guidebooks</span><ChevronRight className="h-3 w-3" /><span>Domain 01</span><ChevronRight className="h-3 w-3" /><span className="text-slate-700">Evidence Acquisition</span>
+          <span>Guidebooks</span><ChevronRight className="h-3 w-3" /><span>Domain {domainNumber}</span><ChevronRight className="h-3 w-3" /><span className="text-slate-700">{domainTitle}</span>
         </div>
 
         <section className="mb-6 rounded-xl border border-slate-200 bg-slate-50 p-4 sm:p-5">
@@ -274,7 +286,7 @@ export default function Domain01GuidebookReader({ documentText }: { documentText
             <FileText className="h-4 w-4" /> Guidebook preview
           </div>
           <p className="mt-2 max-w-5xl text-xs leading-6 text-slate-600 sm:text-sm">
-            This guidebook is being reviewed. Available actions may vary by workspace and provider.
+            This guidebook is being reviewed. Available pages and record details may vary by workspace access.
           </p>
         </section>
 
