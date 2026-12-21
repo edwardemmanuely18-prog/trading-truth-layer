@@ -269,12 +269,12 @@ export default function Domain01GuidebookReader({ documentText }: { documentText
           <span>Guidebooks</span><ChevronRight className="h-3 w-3" /><span>Domain 01</span><ChevronRight className="h-3 w-3" /><span className="text-slate-700">Evidence Acquisition</span>
         </div>
 
-        <section className="mb-6 rounded-xl border border-amber-200 bg-amber-50/70 p-4 sm:p-5">
-          <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.14em] text-amber-900">
-            <FileText className="h-4 w-4" /> Public review preview · Draft
+        <section className="mb-6 rounded-xl border border-slate-200 bg-slate-50 p-4 sm:p-5">
+          <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.14em] text-slate-700">
+            <FileText className="h-4 w-4" /> Guidebook preview
           </div>
-          <p className="mt-2 max-w-5xl text-xs leading-6 text-amber-950 sm:text-sm">
-            This is the Domain 01 customer-facing candidate for product-owner review. It is available here for word-by-word review, but it has not yet been approved as the authoritative customer guidebook. Internal audit findings and reviewer appendices are kept out of this reader.
+          <p className="mt-2 max-w-5xl text-xs leading-6 text-slate-600 sm:text-sm">
+            This guidebook is being reviewed. Available actions may vary by workspace and provider.
           </p>
         </section>
 
