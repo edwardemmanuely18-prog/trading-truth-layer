@@ -29,7 +29,7 @@ RelationshipType = Literal[
 class PTLSubjectCreate(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    subject_type: SubjectType
+    subject_type: Literal["INSTITUTION", "FUND", "STRATEGY"]
     subject_code: str = Field(min_length=1, max_length=96)
     display_name: str = Field(min_length=1, max_length=200)
     legal_name: str | None = Field(default=None, max_length=200)
