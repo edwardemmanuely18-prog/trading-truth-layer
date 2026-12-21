@@ -441,14 +441,10 @@ def list_subjects(
         .limit(page_size)
         .all()
     )
-    items = []
-    for row in rows:
-        item = _serialize_subject(row)
-        if row.subject_type == "ACCOUNT":
-            item["account_identity"] = _get_account_identity_projection(
-                db, workspace_id=workspace_id, workspace_account_id=row.workspace_account_id
-            )
-        items.append(item)
+    # Keep the workspace directory bounded to PTL subject records. Account
+    # identity/binding detail is fetched only for the selected Account subject
+    # through get_subject; do not issue one topology lookup per directory row.
+    items = [_serialize_subject(row) for row in rows]
     return {
         "items": items,
         "page": page,
