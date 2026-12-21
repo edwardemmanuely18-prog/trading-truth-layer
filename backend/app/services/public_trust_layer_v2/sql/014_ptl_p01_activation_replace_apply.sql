@@ -1,6 +1,6 @@
 -- PTL-P01 account-aware controlled activation function replacement.
--- Additive function-body replacement only. No tables, grants or RLS policies
--- are created, dropped or altered by this migration.
+-- Function-body replacement and function EXECUTE ACL reset only.
+-- No tables or RLS policies are created, dropped or altered by this migration.
 
 BEGIN;
 
