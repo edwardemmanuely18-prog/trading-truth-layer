@@ -1,15 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
 import {
   ArrowLeft,
   ArrowRight,
-  BadgeCheck,
   BookOpen,
   CalendarClock,
   ChartNoAxesCombined,
-  CircleAlert,
   ClipboardList,
   FileCheck2,
   GitBranch,
@@ -33,7 +31,6 @@ import {
   formatPTLPillarLayer,
   getPTLPillarBySlug,
   getPTLPillarDirectoryHref,
-  getPTLPillarProfileHref,
   type PTLPillarProfileSection,
 } from "@/lib/ptl-pillar-profiles";
 
@@ -48,7 +45,7 @@ const SECTION_ICONS = {
   "claim-governance": FileCheck2,
 } as const;
 
-function StatusPill({ children, tone = "slate" }: { children: React.ReactNode; tone?: "slate" | "green" | "amber" | "violet" }) {
+function StatusPill({ children, tone = "slate" }: { children: ReactNode; tone?: "slate" | "green" | "amber" | "violet" }) {
   const styles = {
     slate: "border-slate-200 bg-slate-50 text-slate-700",
     green: "border-emerald-200 bg-emerald-50 text-emerald-800",
