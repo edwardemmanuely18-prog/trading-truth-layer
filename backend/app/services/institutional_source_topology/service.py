@@ -638,6 +638,103 @@ class InstitutionalAccountTopologyService:
             reason=reason,
         )
 
+    def list_workspace_account_profile_projections(
+        self,
+        workspace_id: int,
+        *,
+        page: int = 1,
+        page_size: int = 50,
+        workspace_account_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Return a safe, bounded identity projection for PTL account profiles.
+
+        Pagination and binding selection are applied in the owning repository.
+        Native account identifiers and raw metadata never leave this method.
+        """
+        if page < 1 or page_size < 1 or page_size > 100:
+            raise ValueError("Account projection page must be positive and page size must be between 1 and 100.")
+        if workspace_account_id:
+            accounts = self.repository.list_workspace_accounts(
+                int(workspace_id), workspace_account_id=str(workspace_account_id)
+            )
+            total = len(accounts)
+        else:
+            total = self.repository.count_workspace_accounts(int(workspace_id))
+            accounts = self.repository.list_workspace_accounts(
+                int(workspace_id),
+                offset=(page - 1) * page_size,
+                limit=page_size,
+            )
+        account_ids = [str(account.workspace_account_id) for account in accounts]
+        bindings = self.repository.list_bindings(
+            int(workspace_id),
+            workspace_account_ids=account_ids,
+        ) if account_ids else []
+        binding_rows: dict[str, list[AccountSourceBinding]] = {}
+        for binding in bindings:
+            if int(binding.workspace_id) != int(workspace_id):
+                continue
+            binding_rows.setdefault(str(binding.workspace_account_id), []).append(binding)
+
+        items = []
+        for account in accounts:
+            if int(account.workspace_id) != int(workspace_id):
+                continue
+            rows = binding_rows.get(str(account.workspace_account_id), [])
+            active = [
+                item for item in rows
+                if str(item.state.value if hasattr(item.state, "value") else item.state).upper() == "ACTIVE"
+            ]
+            active_connections = sum(
+                1 for item in active
+                if str(item.source_type.value if hasattr(item.source_type, "value") else item.source_type).upper()
+                == AccountSourceType.PROVIDER_CONNECTION.value
+            )
+            active_psc = sum(
+                1 for item in active
+                if str(item.source_type.value if hasattr(item.source_type, "value") else item.source_type).upper()
+                == AccountSourceType.PROVIDER_SOURCE_CONTEXT.value
+            )
+            native_id = str(account.provider_account_id or "")
+            masked_native_id = (
+                f"…{native_id[-4:]}" if len(native_id) > 4
+                else ("Present" if native_id else "Not recorded")
+            )
+            items.append({
+                "workspace_id": int(workspace_id),
+                "workspace_account_id": str(account.workspace_account_id),
+                "provider_id": str(account.provider_id),
+                "provider_name": str(account.provider_name),
+                "platform": account.platform,
+                "environment": str(account.environment),
+                "provider_account_id_masked": masked_native_id,
+                "account_name": account.account_name,
+                "account_type": account.account_type,
+                "currency": account.currency,
+                "identity_state": str(account.identity_state.value if hasattr(account.identity_state, "value") else account.identity_state).upper(),
+                "first_seen_at": account.first_seen_at.isoformat() if account.first_seen_at else None,
+                "last_seen_at": account.last_seen_at.isoformat() if account.last_seen_at else None,
+                "source_count": len(rows),
+                "active_source_count": len(active),
+                "active_provider_connection_count": active_connections,
+                "active_provider_source_context_count": active_psc,
+                "active_authoritative_binding_count": active_connections + active_psc,
+                "broker_account_reconciliation": {
+                    "state": "NOT_RECONCILED",
+                    "notice": "BrokerAccount identities remain separate until an explicit server/environment reconciliation contract is established.",
+                },
+            })
+        return {
+            "workspace_id": int(workspace_id),
+            "items": items,
+            "page": page,
+            "page_size": page_size,
+            "total": total,
+            "has_more": False if workspace_account_id else page * page_size < total,
+            "source_of_truth": "INSTITUTIONAL_SOURCE_TOPOLOGY",
+            "broker_account_reconciliation": "NOT_RECONCILED",
+        }
+
     def list_workspace_accounts(self, workspace_id: int) -> dict[str, Any]:
         accounts = self.repository.list_workspace_accounts(workspace_id)
         bindings = self.repository.list_bindings(workspace_id)

@@ -5,17 +5,23 @@ from app.services.public_trust_layer_v2.commercial_entitlements import (
     ptl_operation_entitlement_pending,
 )
 
+import hashlib
 import json
 from datetime import date, datetime, timezone
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import and_, or_, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.rls_context import verified_workspace_rls_scope
 from app.models.audit_event import AuditEvent
 from app.models.institutional_evidence_connectivity import IECInstitutionalProfileModel
+from app.services.institutional_source_topology.service import (
+    institutional_account_topology_service,
+)
+
 from app.models.public_trust_layer_v2 import (
     PTLProfileConfigurationV2,
     PTLPublicationSnapshotV2,
@@ -92,12 +98,225 @@ def _commit(db: Session) -> None:
         raise
 
 
+def _account_identity_projections(
+    db: Session,
+    *,
+    workspace_id: int,
+    page: int = 1,
+    page_size: int = 50,
+    workspace_account_id: str | None = None,
+) -> dict[str, Any]:
+    """Resolve a bounded safe account projection through the topology service."""
+    with verified_workspace_rls_scope(db, workspace_id=workspace_id):
+        result = institutional_account_topology_service.list_workspace_account_profile_projections(
+            int(workspace_id),
+            page=page,
+            page_size=page_size,
+            workspace_account_id=workspace_account_id,
+        )
+    if int(result.get("workspace_id") or 0) != int(workspace_id):
+        raise PTLConflict("Institutional Source Topology returned a different workspace.")
+    items = result.get("items")
+    if not isinstance(items, list):
+        raise PTLConflict("Institutional Source Topology returned an invalid account projection.")
+    safe_items = [
+        item for item in items
+        if isinstance(item, dict)
+        and int(item.get("workspace_id") or 0) == int(workspace_id)
+        and str(item.get("workspace_account_id") or "").strip()
+    ]
+    return {
+        "workspace_id": int(workspace_id),
+        "items": safe_items,
+        "page": int(result.get("page") or page),
+        "page_size": int(result.get("page_size") or page_size),
+        "total": int(result.get("total") or 0),
+        "has_more": bool(result.get("has_more")),
+        "source_of_truth": "INSTITUTIONAL_SOURCE_TOPOLOGY",
+        "broker_account_reconciliation": "NOT_RECONCILED",
+    }
+
+
+def _get_account_identity_projection(
+    db: Session,
+    *,
+    workspace_id: int,
+    workspace_account_id: str | None,
+) -> dict[str, Any]:
+    if not workspace_account_id:
+        raise PTLConflict("The account profile is missing its canonical workspace-account reference.")
+    result = _account_identity_projections(
+        db,
+        workspace_id=workspace_id,
+        page=1,
+        page_size=1,
+        workspace_account_id=str(workspace_account_id),
+    )
+    if not result["items"]:
+        raise PTLNotFound("The canonical workspace account is unavailable in this workspace.")
+    projection = result["items"][0]
+    if str(projection.get("workspace_account_id")) != str(workspace_account_id):
+        raise PTLConflict("Institutional Source Topology returned a different account identity.")
+    return dict(projection)
+
+
+@ptl_features_required('feature.public_trust.page.fund_institution_strategy_profile.access')
+def list_account_subject_candidates(
+    db: Session,
+    *,
+    workspace_id: int,
+    page: int = 1,
+    page_size: int = 50,
+) -> dict[str, Any]:
+    if page < 1 or page_size < 1 or page_size > 100:
+        raise PTLValidationError("Page must be positive and page size must be between 1 and 100.")
+    projection_result = _account_identity_projections(
+        db,
+        workspace_id=workspace_id,
+        page=page,
+        page_size=page_size,
+    )
+    rows = projection_result["items"]
+    total = projection_result["total"]
+    account_ids = [str(row["workspace_account_id"]) for row in rows]
+    linked = set()
+    if account_ids:
+        linked = {
+            str(value[0])
+            for value in db.query(PTLSubjectV2.workspace_account_id).filter(
+                PTLSubjectV2.workspace_id == workspace_id,
+                PTLSubjectV2.subject_type == "ACCOUNT",
+                PTLSubjectV2.workspace_account_id.in_(account_ids),
+            ).all()
+        }
+    items = []
+    for projection in rows:
+        account_id = str(projection["workspace_account_id"])
+        already_linked = account_id in linked
+        identity_verified = str(projection.get("identity_state") or "").upper() == "VERIFIED"
+        has_active_source = int(projection.get("active_authoritative_binding_count") or 0) > 0
+        items.append({
+            **projection,
+            "already_linked": already_linked,
+            "available_for_profile": identity_verified and has_active_source and not already_linked,
+            "eligibility_state": (
+                "ALREADY_LINKED" if already_linked else
+                "AVAILABLE" if identity_verified and has_active_source else
+                "IDENTITY_NOT_VERIFIED" if not identity_verified else
+                "AUTHORITATIVE_SOURCE_BINDING_REQUIRED"
+            ),
+        })
+    return {
+        "workspace_id": int(workspace_id),
+        "items": items,
+        "page": page,
+        "page_size": page_size,
+        "total": total,
+        "has_more": projection_result["has_more"],
+        "source_of_truth": "INSTITUTIONAL_SOURCE_TOPOLOGY",
+        "broker_account_reconciliation": "NOT_RECONCILED",
+    }
+
+
+@ptl_operation_entitlement_pending("PTL-P01 account subject creation commercial capability not mapped")
+@ptl_features_required('feature.public_trust.page.fund_institution_strategy_profile.access')
+def create_account_subject(
+    db: Session,
+    *,
+    workspace_id: int,
+    actor_user_id: int,
+    workspace_account_id: str,
+) -> dict[str, Any]:
+    normalized_account_id = str(workspace_account_id or "").strip()
+    if not normalized_account_id or len(normalized_account_id) > 255:
+        raise PTLValidationError("A valid canonical workspace-account identifier is required.")
+    identity = _get_account_identity_projection(
+        db, workspace_id=workspace_id, workspace_account_id=normalized_account_id
+    )
+    if identity["identity_state"] != "VERIFIED":
+        raise PTLConflict("Only a VERIFIED canonical workspace account can receive an internal PTL account profile.")
+    if identity["active_authoritative_binding_count"] < 1:
+        raise PTLConflict("An active provider-connection or provider-source-context binding is required; Evidence Registry backfill alone is not sufficient.")
+    existing = db.query(PTLSubjectV2.subject_id).filter(
+        PTLSubjectV2.workspace_id == workspace_id,
+        PTLSubjectV2.subject_type == "ACCOUNT",
+        PTLSubjectV2.workspace_account_id == normalized_account_id,
+    ).first()
+    if existing is not None:
+        raise PTLConflict("A PTL account profile already exists for this canonical workspace account.")
+    digest = hashlib.sha256(
+        f"{int(workspace_id)}:{normalized_account_id}".encode("utf-8")
+    ).hexdigest()[:32]
+    subject_code = f"account-{digest}"
+    masked_native_id = str(identity["provider_account_id_masked"])
+    display_name = str(identity.get("account_name") or "").strip()
+    if not display_name:
+        display_name = f"{identity['provider_name']} account {masked_native_id}"
+    subject_id = uuid4()
+    row = PTLSubjectV2(
+        subject_id=subject_id,
+        workspace_id=workspace_id,
+        subject_type="ACCOUNT",
+        iec_institutional_profile_id=None,
+        workspace_account_id=normalized_account_id,
+        subject_code=subject_code,
+        display_name=display_name[:200],
+        legal_name=None,
+        jurisdiction=None,
+        website_url=None,
+        description="Internal account profile anchored to the verified Institutional Source Topology workspace account. BrokerAccount reconciliation remains unestablished.",
+        profile_status="DRAFT",
+        created_by_user_id=actor_user_id,
+        updated_by_user_id=actor_user_id,
+    )
+    configuration = PTLProfileConfigurationV2(
+        workspace_id=workspace_id,
+        subject_id=subject_id,
+        included_sections_json=["account_identity"],
+        section_order_json=["account_identity"],
+        version=1,
+        updated_by_user_id=actor_user_id,
+    )
+    try:
+        db.add(row)
+        db.add(configuration)
+        db.flush()
+        _record_audit(
+            db,
+            workspace_id=workspace_id,
+            actor_user_id=actor_user_id,
+            event_type="ptl.account_subject.created",
+            entity_type="ptl_subject",
+            entity_id=str(row.subject_id),
+            new_state={
+                "subject_type": "ACCOUNT",
+                "subject_code": subject_code,
+                "workspace_account_id": normalized_account_id,
+                "identity_state": identity["identity_state"],
+                "source_of_truth": "INSTITUTIONAL_SOURCE_TOPOLOGY",
+                "broker_account_reconciliation": "NOT_RECONCILED",
+            },
+        )
+        _commit(db)
+        db.refresh(row)
+    except IntegrityError as exc:
+        db.rollback()
+        raise PTLConflict("A PTL account profile already exists or the account identity changed during creation.") from exc
+    result = _serialize_subject(row)
+    result["account_identity"] = _get_account_identity_projection(
+        db, workspace_id=workspace_id, workspace_account_id=normalized_account_id
+    )
+    result["profile_configuration"] = _serialize_configuration(configuration, subject_type="ACCOUNT")
+    return result
+
+
 def _serialize_subject(row: PTLSubjectV2) -> dict[str, Any]:
     return {
         "subject_id": str(row.subject_id),
         "workspace_id": int(row.workspace_id),
         "subject_type": row.subject_type,
         "iec_institutional_profile_id": row.iec_institutional_profile_id,
+        "workspace_account_id": getattr(row, "workspace_account_id", None),
         "subject_code": row.subject_code,
         "display_name": row.display_name,
         "legal_name": row.legal_name,
@@ -191,6 +410,10 @@ def get_subject(db: Session, *, workspace_id: int, subject_id: UUID | str) -> di
     ).first()
     result = _serialize_subject(row)
     result["profile_configuration"] = _serialize_configuration(config, subject_type=row.subject_type)
+    if row.subject_type == "ACCOUNT":
+        result["account_identity"] = _get_account_identity_projection(
+            db, workspace_id=workspace_id, workspace_account_id=row.workspace_account_id
+        )
     return result
 
 
@@ -218,8 +441,12 @@ def list_subjects(
         .limit(page_size)
         .all()
     )
+    # Keep the workspace directory bounded to PTL subject records. Account
+    # identity/binding detail is fetched only for the selected Account subject
+    # through get_subject; do not issue one topology lookup per directory row.
+    items = [_serialize_subject(row) for row in rows]
     return {
-        "items": [_serialize_subject(row) for row in rows],
+        "items": items,
         "page": page,
         "page_size": page_size,
         "total": total,
@@ -243,8 +470,8 @@ def create_subject(
     iec_institutional_profile_id: str | None = None,
 ) -> dict[str, Any]:
     normalized_type = str(subject_type or "").strip().upper()
-    if normalized_type not in PROFILE_SECTIONS:
-        raise PTLValidationError("Subject type must be Institution, Fund or Strategy.")
+    if normalized_type not in {"INSTITUTION", "FUND", "STRATEGY"}:
+        raise PTLValidationError("Generic subject creation supports Institution, Fund or Strategy only. Use the canonical account-subject operation for accounts.")
     try:
         normalized_code = normalize_subject_code(subject_code)
         normalized_website = validate_website_url(website_url)
@@ -428,6 +655,12 @@ def activate_subject(
         raise PTLNotFound("Profile subject not found.")
     if int(row.version) != int(expected_version):
         raise PTLConflict("Profile subject changed after it was loaded. Refresh and retry.")
+    if row.subject_type == "ACCOUNT":
+        identity = _get_account_identity_projection(
+            db, workspace_id=workspace_id, workspace_account_id=row.workspace_account_id
+        )
+        if identity["identity_state"] != "VERIFIED" or identity["active_authoritative_binding_count"] < 1:
+            raise PTLConflict("Account profile activation requires a VERIFIED identity and an active provider-connection or provider-source-context binding.")
     if row.profile_status != "DRAFT":
         if row.profile_status == "ACTIVE":
             raise PTLConflict("Profile subject is already active.")
@@ -904,11 +1137,16 @@ def create_draft_snapshot(
             db, workspace_id=workspace_id, subject_id=subject.subject_id,
         )
     next_version = int(publication.publication_version) + 1
+    subject_projection = _serialize_subject(subject)
+    if subject.subject_type == "ACCOUNT":
+        subject_projection["account_identity"] = _get_account_identity_projection(
+            db, workspace_id=workspace_id, workspace_account_id=subject.workspace_account_id
+        )
     payload = build_draft_snapshot(
         publication_id=publication.publication_id,
         publication_version=next_version,
         workspace_id=workspace_id,
-        subject=_serialize_subject(subject),
+        subject=subject_projection,
         profile_configuration=configuration,
         relationships=relationships,
         created_by_user_id=actor_user_id,

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime, timezone
 from uuid import UUID
 
 import pytest
@@ -11,6 +11,10 @@ from app.core.db import Base
 from app.models.user import User
 from app.models.workspace import Workspace
 from app.models.institutional_evidence_connectivity import IECInstitutionalProfileModel
+from app.services.institutional_source_topology.persistence import (
+    WorkspaceAccountModel,
+    WorkspaceAccountSourceBindingModel,
+)
 from app.models.public_trust_layer_v2 import (
     PTLProfileConfigurationV2,
     PTLPublicationSnapshotV2,
@@ -34,7 +38,9 @@ from app.services.public_trust_layer_v2.services.profile_service import (
     PTLNotFound,
     PTLValidationError,
     create_draft_snapshot,
+    create_account_subject,
     create_publication_draft,
+    list_account_subject_candidates,
     create_relationship,
     create_subject,
     end_relationship,
@@ -60,6 +66,8 @@ def db(monkeypatch: pytest.MonkeyPatch):
         Workspace.__table__,
         User.__table__,
         IECInstitutionalProfileModel.__table__,
+        WorkspaceAccountModel.__table__,
+        WorkspaceAccountSourceBindingModel.__table__,
         PTLSubjectV2.__table__,
         PTLSubjectRelationshipV2.__table__,
         PTLProfileConfigurationV2.__table__,
@@ -591,3 +599,263 @@ def test_subject_activation_rejects_archived_cross_workspace_and_blank_reason(db
     persisted = db.query(PTLSubjectV2).filter(PTLSubjectV2.subject_id == UUID(draft["subject_id"])).one()
     assert persisted.profile_status == "DRAFT"
     assert persisted.version == draft["version"]
+
+
+def _workspace_account(
+    db: Session,
+    *,
+    account_id: str = "workspace-account-001",
+    workspace_id: int = 11,
+    identity_state: str = "VERIFIED",
+):
+    now = datetime(2026, 12, 21, 9, 0, tzinfo=timezone.utc)
+    row = WorkspaceAccountModel(
+        workspace_account_id=account_id,
+        workspace_id=workspace_id,
+        account_key=f"provider|{account_id}|DEMO",
+        provider_id="provider:mt5",
+        provider_name="MetaTrader 5",
+        platform="MT5",
+        environment="DEMO",
+        provider_account_id="123456789",
+        account_name="QA Account",
+        account_type="HEDGING",
+        currency="USD",
+        identity_state=identity_state,
+        first_seen_at=now,
+        last_seen_at=now,
+        metadata_json={"must_not_be_projected": "sensitive-provider-metadata"},
+        created_at=now,
+        updated_at=now,
+    )
+    db.add(row)
+    db.commit()
+    return row
+
+
+def _account_projection(
+    account_id: str,
+    *,
+    workspace_id: int = 11,
+    identity_state: str = "VERIFIED",
+    active_bindings: int = 1,
+):
+    return {
+        "workspace_id": workspace_id,
+        "workspace_account_id": account_id,
+        "provider_id": "provider:mt5",
+        "provider_name": "MetaTrader 5",
+        "platform": "MT5",
+        "environment": "DEMO",
+        "provider_account_id_masked": "…6789",
+        "account_name": "QA Account",
+        "account_type": "HEDGING",
+        "currency": "USD",
+        "identity_state": identity_state,
+        "first_seen_at": "2026-12-21T09:00:00+00:00",
+        "last_seen_at": "2026-12-21T09:00:00+00:00",
+        "source_count": active_bindings,
+        "active_source_count": active_bindings,
+        "active_provider_connection_count": active_bindings,
+        "active_provider_source_context_count": 0,
+        "active_authoritative_binding_count": active_bindings,
+        "broker_account_reconciliation": {
+            "state": "NOT_RECONCILED",
+            "notice": "BrokerAccount identities remain separate until explicit reconciliation.",
+        },
+    }
+
+
+def test_account_subject_creation_uses_verified_workspace_identity_and_is_draft(
+    db: Session, monkeypatch: pytest.MonkeyPatch
+):
+    _workspace_account(db)
+    projection = _account_projection("workspace-account-001")
+    monkeypatch.setattr(
+        profile_service,
+        "_get_account_identity_projection",
+        lambda _db, **_kwargs: dict(projection),
+    )
+
+    result = create_account_subject(
+        db,
+        workspace_id=11,
+        actor_user_id=21,
+        workspace_account_id="workspace-account-001",
+    )
+
+    assert result["subject_type"] == "ACCOUNT"
+    assert result["workspace_account_id"] == "workspace-account-001"
+    assert result["profile_status"] == "DRAFT"
+    assert result["account_identity"]["identity_state"] == "VERIFIED"
+    assert result["account_identity"]["provider_account_id_masked"] == "…6789"
+    assert "provider_account_id" not in result["account_identity"]
+    assert "metadata_json" not in result["account_identity"]
+    assert result["profile_configuration"]["included_sections"] == ["account_identity"]
+    assert result["account_identity"]["broker_account_reconciliation"]["state"] == "NOT_RECONCILED"
+
+
+def test_account_subject_creation_rejects_unverified_identity_and_missing_authoritative_binding(
+    db: Session, monkeypatch: pytest.MonkeyPatch
+):
+    _workspace_account(db, account_id="workspace-account-unverified")
+    _workspace_account(db, account_id="workspace-account-no-binding")
+    projections = {
+        "workspace-account-unverified": _account_projection(
+            "workspace-account-unverified", identity_state="DISCOVERED", active_bindings=1
+        ),
+        "workspace-account-no-binding": _account_projection(
+            "workspace-account-no-binding", identity_state="VERIFIED", active_bindings=0
+        ),
+    }
+    monkeypatch.setattr(
+        profile_service,
+        "_get_account_identity_projection",
+        lambda _db, **kwargs: dict(projections[kwargs["workspace_account_id"]]),
+    )
+
+    with pytest.raises(PTLConflict, match="VERIFIED"):
+        create_account_subject(
+            db, workspace_id=11, actor_user_id=21,
+            workspace_account_id="workspace-account-unverified",
+        )
+    with pytest.raises(PTLConflict, match="active provider-connection"):
+        create_account_subject(
+            db, workspace_id=11, actor_user_id=21,
+            workspace_account_id="workspace-account-no-binding",
+        )
+    assert db.query(PTLSubjectV2).filter(PTLSubjectV2.subject_type == "ACCOUNT").count() == 0
+
+
+def test_account_subject_reference_is_workspace_scoped_and_unique(db: Session):
+    _workspace_account(db)
+    foreign_account = _workspace_account(
+        db, account_id="workspace-account-foreign", workspace_id=12
+    )
+    assert foreign_account.workspace_id == 12
+
+    invalid = PTLSubjectV2(
+        workspace_id=11,
+        subject_type="ACCOUNT",
+        workspace_account_id="workspace-account-foreign",
+        subject_code="foreign-account-reference",
+        display_name="Must not link foreign workspace account",
+        profile_status="DRAFT",
+        created_by_user_id=21,
+        updated_by_user_id=21,
+    )
+    db.add(invalid)
+    with pytest.raises(Exception):
+        db.flush()
+    db.rollback()
+
+
+def test_account_subject_candidates_report_readiness_and_existing_links(
+    db: Session, monkeypatch: pytest.MonkeyPatch
+):
+    _workspace_account(db, account_id="workspace-account-ready")
+    _workspace_account(db, account_id="workspace-account-unverified")
+    _workspace_account(db, account_id="workspace-account-no-binding")
+    existing = PTLSubjectV2(
+        workspace_id=11,
+        subject_type="ACCOUNT",
+        workspace_account_id="workspace-account-ready",
+        subject_code="existing-account-subject",
+        display_name="Existing account subject",
+        profile_status="DRAFT",
+        created_by_user_id=21,
+        updated_by_user_id=21,
+    )
+    db.add(existing)
+    db.commit()
+    rows = [
+        _account_projection("workspace-account-ready"),
+        _account_projection("workspace-account-unverified", identity_state="DISCOVERED"),
+        _account_projection("workspace-account-no-binding", active_bindings=0),
+    ]
+    monkeypatch.setattr(
+        profile_service,
+        "_account_identity_projections",
+        lambda _db, **kwargs: {
+            "workspace_id": 11,
+            "items": rows,
+            "page": kwargs["page"],
+            "page_size": kwargs["page_size"],
+            "total": len(rows),
+            "has_more": False,
+            "source_of_truth": "INSTITUTIONAL_SOURCE_TOPOLOGY",
+        },
+    )
+
+    result = list_account_subject_candidates(db, workspace_id=11, page=1, page_size=50)
+
+    by_id = {item["workspace_account_id"]: item for item in result["items"]}
+    assert by_id["workspace-account-ready"]["eligibility_state"] == "ALREADY_LINKED"
+    assert by_id["workspace-account-unverified"]["eligibility_state"] == "IDENTITY_NOT_VERIFIED"
+    assert by_id["workspace-account-no-binding"]["eligibility_state"] == "AUTHORITATIVE_SOURCE_BINDING_REQUIRED"
+    assert result["source_of_truth"] == "INSTITUTIONAL_SOURCE_TOPOLOGY"
+    assert result["broker_account_reconciliation"] == "NOT_RECONCILED"
+
+
+def test_account_subject_activation_rechecks_identity_and_binding_state(
+    db: Session, monkeypatch: pytest.MonkeyPatch
+):
+    _workspace_account(db)
+    verified_projection = _account_projection("workspace-account-001")
+    monkeypatch.setattr(
+        profile_service,
+        "_get_account_identity_projection",
+        lambda _db, **_kwargs: dict(verified_projection),
+    )
+    draft = create_account_subject(
+        db,
+        workspace_id=11,
+        actor_user_id=21,
+        workspace_account_id="workspace-account-001",
+    )
+    stale_projection = _account_projection(
+        "workspace-account-001", identity_state="REVOKED", active_bindings=0
+    )
+    monkeypatch.setattr(
+        profile_service,
+        "_get_account_identity_projection",
+        lambda _db, **_kwargs: dict(stale_projection),
+    )
+
+    with pytest.raises(PTLConflict, match="VERIFIED identity"):
+        profile_service.activate_subject(
+            db,
+            workspace_id=11,
+            subject_id=draft["subject_id"],
+            actor_user_id=21,
+            expected_version=draft["version"],
+            reason="Account identity is revalidated before activation.",
+        )
+    persisted = db.query(PTLSubjectV2).filter(
+        PTLSubjectV2.subject_id == UUID(draft["subject_id"])
+    ).one()
+    assert persisted.profile_status == "DRAFT"
+
+
+def test_account_profile_configuration_is_identity_only():
+    included, order = validate_profile_sections(
+        "ACCOUNT",
+        ["account_identity"],
+        ["account_identity"],
+    )
+    assert included == ["account_identity"]
+    assert order == ["account_identity"]
+    with pytest.raises(ValueError):
+        validate_profile_sections("ACCOUNT", ["institutional_identity"], ["institutional_identity"])
+
+
+def test_generic_subject_creation_does_not_accept_account_type(db: Session):
+    with pytest.raises(PTLValidationError, match="supports Institution, Fund or Strategy only"):
+        create_subject(
+            db,
+            workspace_id=11,
+            actor_user_id=21,
+            subject_type="ACCOUNT",
+            subject_code="generic-account-create",
+            display_name="Must use dedicated account operation",
+        )

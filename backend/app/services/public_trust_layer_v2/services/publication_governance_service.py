@@ -129,6 +129,10 @@ def build_disclosure_projection(
     if not isinstance(identity, Mapping) or not isinstance(scope, Mapping) or not isinstance(subject, Mapping):
         raise PTLGovernanceValidationError("The source draft snapshot is incomplete.")
     subject_type = str(identity.get("subject_type") or "").upper()
+    if subject_type == "ACCOUNT":
+        raise PTLGovernanceValidationError(
+            "External disclosure for account profiles is not supported by the current PTL publication contract."
+        )
     identity_section = "strategy_identity" if subject_type == "STRATEGY" else "institutional_identity"
     included_sections = list(scope.get("included_sections") or [])
     section_order = list(scope.get("section_order") or [])
@@ -372,6 +376,8 @@ def evaluate_eligibility(
         PTLPublicationSnapshotV2.snapshot_kind == "DRAFT_PREVIEW",
     ).first()
     reasons: list[str] = []
+    if subject.subject_type == "ACCOUNT":
+        reasons.append("Account profile external disclosure is not supported by the current PTL publication contract.")
     if publication.lifecycle_state != "DRAFT":
         reasons.append("Publication must be in DRAFT state before disclosure preparation.")
     if subject.profile_status != "ACTIVE":
