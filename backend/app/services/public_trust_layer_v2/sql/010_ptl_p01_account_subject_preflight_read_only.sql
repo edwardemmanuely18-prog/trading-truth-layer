@@ -52,11 +52,12 @@ ORDER BY conname;
 
 -- Required before apply:
 -- 1. Both upstream account tables and the PTL subject table exist.
--- 2. Both account tables already have ENABLE + FORCE RLS and workspace-scoped
---    policies based on transaction-local ttl.workspace_id. This migration will
---    not create, replace, disable or weaken those policies.
+-- 2. The upstream topology schema does not declare RLS on these two tables.
+--    Existing reads must continue through the authenticated topology service,
+--    whose repository filters both account and binding reads by workspace_id.
+--    This migration will not add or alter upstream RLS policies.
 -- 3. Workspace-account IDs have no (workspace_id, workspace_account_id)
---    duplicates; the column is already globally primary-key unique.
+--    duplicates; workspace_account_id is also globally primary-key unique.
 -- 4. Existing PTL subject types contain only INSTITUTION, FUND or STRATEGY.
 -- 5. Controlled activation function is installed.
 -- Stop if any prerequisite is absent or ambiguous; do not apply.
