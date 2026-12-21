@@ -294,5 +294,10 @@ assert.match(domain04PublicContent, /explicit, reviewed market-scope applicabili
 assert.match(domain04PublicContent, /Claim Operations/);
 assert.match(domain04PublicContent, /source publication time/);
 assert.match(domain04PublicContent, /dedicated worker/);
+assert.match(domain04PublicContent, /provider-readiness and current-observation summaries are platform-wide/);
+assert.match(domain04PublicContent, /acquisition-run history is limited to the selected workspace/);
+assert.match(domain04PublicContent, /no separate canonical sample catalogue/i);
+assert.match(domain04PublicContent, /blocks access to the shared live observation catalogue/i);
+assert.match(domain04PublicContent, /does not produce a universal market score/i);
 
 console.log("PASS: Guidebook Centre, eight-domain taxonomy, public Domain 01, Domain 02, Domain 03 and Domain 04 readers, customer/internal publication boundaries and version-neutral assets.");
