@@ -64,6 +64,7 @@ for (const id of ["analytics", "events-timeline", "evidence-market-dependencies"
 
 // Directory is scoped to an existing ACTIVE PTL subject.
 check(directory.includes("getPTLSubject(workspaceId, subjectId)"), "directory reads an existing PTL subject");
+check(directory.includes('loadedSubject.subject_type === "ACCOUNT"'), "directory denies Account subjects from institutional pillar profiles");
 check(directory.includes("loadedSubject.profile_status !== \"ACTIVE\""), "directory denies non-ACTIVE subjects");
 check(directory.includes("loadedSubject.workspace_id !== workspaceId"), "directory verifies workspace identity");
 check(directory.includes("loadedSubject.subject_id !== subjectId"), "directory verifies subject identity");
@@ -77,6 +78,7 @@ check(directory.includes("claimsUnavailable"), "directory handles unavailable cl
 check(workspace.includes("getPTLSubject(workspaceId, subjectId)"), "profile shell reads canonical PTL subject");
 check(workspace.includes("getPTLInstitutionalClaims(workspaceId, subjectId)"), "profile shell reads the exact-subject claims projection");
 check(workspace.includes("selected.workspace_id !== workspaceId") && workspace.includes("selected.subject_id !== subjectId"), "profile shell rejects a cross-workspace or cross-subject projection");
+check(workspace.includes('selected.subject_type === "ACCOUNT"'), "pillar workspace denies Account subjects from institutional pillar profiles");
 check(workspace.includes("selected.profile_status !== \"ACTIVE\""), "profile shell requires ACTIVE subject");
 check(workspace.includes("PTL_PILLAR_PROFILE_SECTIONS.map"), "profile shell renders shared section navigation");
 check(workspace.includes("pillarClaims?.claims"), "Claim Governance uses canonical claims returned for the selected pillar");
