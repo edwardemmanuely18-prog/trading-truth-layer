@@ -11,12 +11,12 @@ const reader = readFileSync(resolve(appRoot, "src/components/guidebooks/Domain01
 const readerRoute = readFileSync(resolve(appRoot, "src/app/guidebooks/domains/evidence-acquisition/page.tsx"), "utf8");
 const publicContent = readFileSync(resolve(appRoot, "public/guidebooks/v2/domain-01-evidence-acquisition.md"), "utf8");
 const sourceDocument = readFileSync(resolve(appRoot, "../docs/guidebooks/v2/domain-01-evidence-acquisition.md"), "utf8");
-const publicBoundary = sourceDocument.indexOf("\\n## 10. Internal reviewer appendix — audit findings and unresolved product decisions");
+const publicBoundary = sourceDocument.indexOf("\n## 10. Internal reviewer appendix — audit findings and unresolved product decisions");
 assert.ok(publicBoundary > 0, "The master guidebook must mark the internal appendix boundary.");
 const canonicalPublicSource = sourceDocument
   .slice(0, publicBoundary)
   .trimEnd()
-  .replace(/\\n---\\n\\n\\*\\*End of draft — Domain 01\\.\\*\\*[\\s\\S]*$/, "")
+  .replace(/\n---\n\n\*\*End of draft — Domain 01\.\*\*[\s\S]*$/, "")
   .trimEnd();
 
 const domainBlock = registry.match(
@@ -69,12 +69,12 @@ assert.match(page, /Guidebook Centre is intentionally public/,
   "The Guidebook Centre must remain publicly readable regardless of authentication.");
 assert.match(page, /isAuthenticated && activeWorkspaceId/,
   "Only workspace-audit links may depend on authenticated workspace context.");
-assert.match(page, /Open workspace audit/,
-  "Authenticated users must have a clearly labelled route into workspace audit.");
+assert.match(page, /Open operational domain/,
+  "Authenticated users must have a clearly labelled route into the workspace's operational domain.");
 assert.doesNotMatch(page, /Sign in to inspect|Sign in to select a workspace/,
   "Public guidebook previews must not present sign-in as a prerequisite to reading.");
-assert.match(page, /public preview is readable without an account/i,
-  "The public preview's access boundary must be explicit.");
+assert.match(page, /Read guidebook/,
+  "The public guidebook reader must be directly accessible without workspace sign-in.");
 assert.match(page, /domain\.publicationState/,
   "Publication badges must be driven by the canonical registry state.");
 assert.match(page, /domain\.guidebookPath/,
