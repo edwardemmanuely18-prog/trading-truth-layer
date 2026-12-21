@@ -7,6 +7,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const frontendRoot = path.resolve(here, "..");
 const read = (p) => fs.readFileSync(path.join(frontendRoot, p), "utf8");
 const navbar = read("src/components/Navbar.tsx");
+const rootLayout = read("src/app/layout.tsx");
 const placeholder = read("src/components/WorkspaceV2Placeholder.tsx");
 
 const retiredLabels = [
@@ -51,7 +52,8 @@ for (const label of publicTrustLabels) {
   assert.ok(navbar.includes(`label: "${label}"`), `Public Trust Layer V2 navigation missing: ${label}`);
 }
 
-assert.ok(navbar.includes('["public_trust_layer"]'), "PTL top-level navigation must use the canonical domain key.");
+assert.ok(navbar.includes('"feature.public_trust.page.fund_institution_strategy_profile.access"'), "PTL top-level navigation must use canonical Public Trust Layer access capabilities.");
+assert.ok(navbar.includes("publicClaimsHref,"), "PTL top-level navigation must use the canonical Public Trust Layer landing route variable.");
 assert.ok(navbar.includes('`${base}/public-trust-layer`'), "PTL top-level link must target the V2 landing route.");
 assert.ok(navbar.includes('`${base}/evidence-acquisition`'), "Evidence Acquisition top-level link must not target Import Center.");
 assert.equal(navbar.includes('href: `${base}/import-center`'), false, "Import Center must not remain a visible navbar link.");
@@ -83,25 +85,37 @@ assert.ok(workspaceSegment, "Workspace route segment must exist in the frontend 
 for (const p of expectedPages) {
   const resolvedPath = p.replace("src/app/workspace/*/", `src/app/workspace/${workspaceSegment}/`);
   const source = read(resolvedPath);
-  const isImplementedPtlPage = resolvedPath.includes("/public-trust-layer/");
-
-  if (isImplementedPtlPage) {
-    assert.equal(
-      source.includes("WorkspaceV2Placeholder"),
-      false,
-      `Implemented PTL page must not render a placeholder: ${resolvedPath}`
-    );
-    assert.equal(
-      /Implementation pending/i.test(source),
-      false,
-      `Implemented PTL page must not declare implementation pending: ${resolvedPath}`
-    );
-  } else {
-    assert.ok(source.includes("WorkspaceV2Placeholder"), `V2 placeholder component missing from ${resolvedPath}`);
-    assert.ok(source.includes("Implementation pending") || source.includes("implementation pending"), `Explicit pending status missing from ${resolvedPath}`);
-  }
+  assert.equal(
+    source.includes("WorkspaceV2Placeholder"),
+    false,
+    `Implemented V2 page must not render a placeholder: ${resolvedPath}`
+  );
+  assert.equal(
+    /Implementation pending/i.test(source),
+    false,
+    `Implemented V2 page must not declare implementation pending: ${resolvedPath}`
+  );
 }
 assert.ok(placeholder.includes("does not create, modify, verify, publish or expose institutional records"), "Placeholder must explicitly disclaim live operations.");
 assert.ok(placeholder.includes("No operational data, metrics or actions"), "Placeholder must not imply live metrics or actions.");
 
-console.log("TTL V2 navigation retirement and placeholder regression: PASS (" + (retiredLabels.length + dashboardLabels.length + publicTrustLabels.length + 7 + expectedPages.length * 2 + 2) + " assertions)");
+const platformLinksStart = rootLayout.indexOf("const platformLinks = [");
+const platformLinksEnd = rootLayout.indexOf("] as const;", platformLinksStart);
+assert.ok(platformLinksStart >= 0 && platformLinksEnd > platformLinksStart, "Root layout platform links must be discoverable.");
+const platformLinksSource = rootLayout.slice(platformLinksStart, platformLinksEnd);
+assert.equal(
+  platformLinksSource.includes('["Public Verification", "/leaderboard"]'),
+  false,
+  "Homepage footer must not expose the legacy V1 Public Verification leaderboard link.",
+);
+assert.equal(
+  platformLinksSource.includes("/leaderboard"),
+  false,
+  "Homepage footer must not point to the retired V1 leaderboard route.",
+);
+assert.ok(
+  platformLinksSource.includes('["Workspace Sign In", "/login"]'),
+  "Removing Public Verification must preserve Workspace Sign In navigation.",
+);
+
+console.log("TTL V2 navigation retirement and placeholder regression: PASS (" + (retiredLabels.length + dashboardLabels.length + publicTrustLabels.length + 7 + expectedPages.length * 2 + 5) + " assertions)");

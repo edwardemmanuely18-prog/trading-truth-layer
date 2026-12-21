@@ -48,6 +48,8 @@ on:
       - "frontend/src/components/Navbar.tsx"
       - "frontend/src/components/billing/WorkspaceBillingConsole.tsx"
       - "frontend/tests/billingUiCopy.regression.mjs"
+      - "frontend/src/app/layout.tsx"
+      - "frontend/tests/ttlV2NavigationRetirement.regression.mjs"
       - "frontend/src/components/billing/PricingCatalogue.tsx"
       - "frontend/src/app/workspaces/select/**"
       - "frontend/tests/activeWorkspaceContext.regression.mjs"
@@ -146,6 +148,7 @@ jobs:
           node tests/publicPricingProjection.regression.mjs
           node tests/billingV2AvailabilityState.regression.mjs
           node tests/billingUiCopy.regression.mjs
+          node tests/ttlV2NavigationRetirement.regression.mjs
 
       - name: Lint changed billing and navigation surfaces
         run: |
