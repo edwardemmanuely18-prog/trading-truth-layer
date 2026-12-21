@@ -511,9 +511,9 @@ async def receive_paddle_webhook(request: Request, db: Session = Depends(get_db)
     )
 
 
-# Paddle's existing legacy-path destination has its own notification secret.
-# Verify with that destination-specific secret, but write only to the V2 inbox.
-# This does not mount or call the V1 workspace-mutating billing webhook.
+# Transitional URL alias only. It accepts the same V2 signature as the canonical
+# V2 destination; obsolete V1/legacy destinations with different secrets must be
+# retired in Paddle rather than broadening this endpoint's accepted secrets.
 paddle_webhook_compat_router = APIRouter(prefix="/billing", tags=["billing-v2"])
 
 
@@ -525,5 +525,5 @@ async def receive_legacy_path_paddle_webhook(
     return await _receive_paddle_webhook_to_v2_inbox(
         request,
         db,
-        signing_secret=getattr(settings, "PADDLE_WEBHOOK_SECRET", None),
+        signing_secret=getattr(settings, "PADDLE_V2_WEBHOOK_SECRET", None),
     )
