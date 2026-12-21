@@ -631,8 +631,11 @@ class EvidenceAcquisitionService:
             if certification_registry is not None
             else []
         )
-        certification_by_provider = {
-            str(result.provider).strip().casefold(): result
+        certification_by_provider_engine = {
+            (
+                str(result.provider).strip().casefold(),
+                self._overview_engine_key(result.engine),
+            ): result
             for result in certification_results
         }
 
@@ -641,7 +644,8 @@ class EvidenceAcquisitionService:
             name = str(getattr(provider, "name", "") or "").strip()
             if not name:
                 continue
-            result = certification_by_provider.get(name.casefold())
+            engine_name = self._overview_engine_key(getattr(provider, "engine", None))
+            result = certification_by_provider_engine.get((name.casefold(), engine_name))
             summary = getattr(result, "summary", None) if result is not None else None
             result_summary = (
                 {
@@ -657,7 +661,7 @@ class EvidenceAcquisitionService:
             items.append(
                 {
                     "provider": name,
-                    "engine": str(getattr(provider, "engine", "") or "unclassified"),
+                    "engine": engine_name if engine_name != "unclassified" else "unclassified",
                     "runtime_state": self._safe_state(getattr(provider, "state", None)),
                     "runtime_certified_flag": bool(getattr(provider, "certified", False)),
                     "active": bool(getattr(provider, "active", False)),
