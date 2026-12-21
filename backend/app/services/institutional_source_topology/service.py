@@ -638,15 +638,38 @@ class InstitutionalAccountTopologyService:
             reason=reason,
         )
 
-    def list_workspace_account_profile_projections(self, workspace_id: int) -> dict[str, Any]:
-        """Return a safe read-only identity projection for PTL profile discovery.
+    def list_workspace_account_profile_projections(
+        self,
+        workspace_id: int,
+        *,
+        page: int = 1,
+        page_size: int = 50,
+        workspace_account_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Return a safe, bounded identity projection for PTL account profiles.
 
-        This method intentionally excludes native account identifiers and raw
-        metadata. The topology service remains the owner of account persistence
-        and source-binding lifecycle; callers receive only a masked projection.
+        Pagination and binding selection are applied in the owning repository.
+        Native account identifiers and raw metadata never leave this method.
         """
-        accounts = self.repository.list_workspace_accounts(int(workspace_id))
-        bindings = self.repository.list_bindings(int(workspace_id))
+        if page < 1 or page_size < 1 or page_size > 100:
+            raise ValueError("Account projection page must be positive and page size must be between 1 and 100.")
+        if workspace_account_id:
+            accounts = self.repository.list_workspace_accounts(
+                int(workspace_id), workspace_account_id=str(workspace_account_id)
+            )
+            total = len(accounts)
+        else:
+            total = self.repository.count_workspace_accounts(int(workspace_id))
+            accounts = self.repository.list_workspace_accounts(
+                int(workspace_id),
+                offset=(page - 1) * page_size,
+                limit=page_size,
+            )
+        account_ids = [str(account.workspace_account_id) for account in accounts]
+        bindings = self.repository.list_bindings(
+            int(workspace_id),
+            workspace_account_ids=account_ids,
+        ) if account_ids else []
         binding_rows: dict[str, list[AccountSourceBinding]] = {}
         for binding in bindings:
             if int(binding.workspace_id) != int(workspace_id):
@@ -701,15 +724,13 @@ class InstitutionalAccountTopologyService:
                     "notice": "BrokerAccount identities remain separate until an explicit server/environment reconciliation contract is established.",
                 },
             })
-        items.sort(key=lambda item: (
-            str(item.get("provider_name") or "").casefold(),
-            str(item.get("account_name") or item.get("provider_account_id_masked") or "").casefold(),
-            str(item.get("workspace_account_id") or ""),
-        ))
         return {
             "workspace_id": int(workspace_id),
             "items": items,
-            "count": len(items),
+            "page": page,
+            "page_size": page_size,
+            "total": total,
+            "has_more": False if workspace_account_id else page * page_size < total,
             "source_of_truth": "INSTITUTIONAL_SOURCE_TOPOLOGY",
             "broker_account_reconciliation": "NOT_RECONCILED",
         }
