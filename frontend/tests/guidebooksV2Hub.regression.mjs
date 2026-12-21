@@ -169,6 +169,11 @@ assert.match(reader, /domainNumber\?: string/);
 assert.match(reader, /domainTitle\?: string/);
 assert.match(reader, /operationalPath\?: string/);
 assert.match(reader, /publicReaderPath\?: string/);
+assert.match(reader, /publicReaderPath = "\/guidebooks\/domains\/evidence-acquisition"/,
+  "Domain 01 must retain its original public login redirect by default.");
+assert.match(reader, /domainNumber = "01"/);
+assert.match(reader, /domainTitle = "Evidence Acquisition"/);
+assert.match(reader, /operationalPath = "evidence-acquisition"/);
 assert.match(domain02PublicContent, /^# Domain 02 — Evidence Registry$/m,
   "The customer article must begin directly with the Domain 02 title.");
 assert.equal((domain02PublicContent.match(/^## \d+\. /gm) ?? []).length, 9,
@@ -181,7 +186,7 @@ assert.doesNotMatch(domain02PublicContent, /Source audit snapshot|Post-snapshot 
   "Internal audit and source-control details must not appear in the public Domain 02 article.");
 assert.doesNotMatch(domain02PublicContent, /\b(?:PostgreSQL|SQLAlchemy|JWT|RLS|UEA|PSC|IEC|B4\.2)\b|workspace_id|canonical_payload|provenance_payload|payload_hash|registry persistence|API route|entitlement key/i,
   "Internal implementation and access-control terminology must not appear in the public Domain 02 article.");
-assert.doesNotMatch(domain02PublicContent, /Digital Signatures|signature registry|downloadable evidence bundle|document vault/i,
+assert.doesNotMatch(domain02PublicContent, /Digital Signatures|signature registry|document vault/i,
   "The public article must not imply that placeholder or unavailable Registry functions are available.");
 assert.match(domain02PublicContent, /category overview/);
 assert.match(domain02PublicContent, /not a downloadable evidence bundle/);
