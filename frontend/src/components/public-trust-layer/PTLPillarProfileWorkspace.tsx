@@ -10,7 +10,6 @@ import {
   ChartNoAxesCombined,
   ClipboardList,
   FileCheck2,
-  GitBranch,
   Layers3,
   LoaderCircle,
   Network,
