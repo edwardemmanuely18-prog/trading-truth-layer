@@ -676,7 +676,7 @@ export default function WorkspaceBillingConsole() {
                 <div className="rounded-xl border border-slate-200 bg-slate-50 p-5 text-sm leading-6 text-slate-600">{catalogueUnavailable ? "Published subscription offers could not be retrieved. No checkout can be started from this page until billing information is available." : "There are currently no paid subscription offers available to purchase. Only offers that have completed publication are displayed here."} Review the <Link href="/pricing" className="font-semibold text-blue-800 underline">pricing page</Link> for the current publication state.</div>
               ) : (
                 <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(260px,0.75fr)]">
-                  <div className="grid gap-3 sm:grid-cols-1 xl:grid-cols-3">
+                  <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
                     {publishedPlans.map((plan) => {
                       const active = selectedPlan === plan.planKey;
                       const price = plan.prices.find((item) => item.billing_interval === billingInterval);
@@ -861,14 +861,15 @@ export default function WorkspaceBillingConsole() {
                             <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">{quota.label}</div>
                             <div className="mt-2 text-xl font-semibold text-slate-950">{formatQuotaValue(quota.limit, quota.key, quota.unitLabel)}</div>
                             <div className="mt-1 text-xs text-slate-500">{quota.window}</div>
-                            {quota.usage?.status === "available" ? (() => {
+                            {Number(quota.limit) === 0 ? (
+                              <div className="mt-3 border-t border-slate-100 pt-3">
+                                <div className="rounded-md bg-slate-100 px-2.5 py-2 text-xs font-medium text-slate-500">Not included in this plan</div>
+                              </div>
+                            ) : quota.usage?.status === "available" ? (() => {
                               const progress = getUsagePercent(quota.usage.used, quota.usage.reserved, quota.limit);
-                              const disabledQuota = Number(quota.limit) === 0;
                               return (
                                 <div className="mt-3 border-t border-slate-100 pt-3 text-xs leading-5 text-slate-600">
-                                  {disabledQuota ? (
-                                    <div className="rounded-md bg-slate-100 px-2.5 py-2 text-xs font-medium text-slate-500">Not included in this plan</div>
-                                  ) : progress == null ? (
+                                  {progress == null ? (
                                     <div className="rounded-md bg-slate-100 px-2.5 py-2 text-xs text-slate-500">Usage percentage unavailable</div>
                                   ) : (
                                     <div className="mb-3">
