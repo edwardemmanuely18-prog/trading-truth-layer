@@ -85,9 +85,6 @@ DECLARE
     v_context_actor_id integer;
     v_old_status varchar(16);
     v_old_version integer;
-    v_subject_type varchar(24);
-    v_workspace_account_id varchar(255);
-    v_account_identity_state varchar(32);
     v_reason text;
     v_updated_rows integer;
 BEGIN
@@ -124,8 +121,8 @@ BEGIN
         RAISE EXCEPTION 'PTL_ACTIVATION_ACTIVE_VERIFIED_MEMBERSHIP_REQUIRED' USING ERRCODE='42501';
     END IF;
 
-    SELECT s.profile_status, s.version, s.subject_type, s.workspace_account_id
-      INTO v_old_status, v_old_version, v_subject_type, v_workspace_account_id
+    SELECT s.profile_status, s.version
+      INTO v_old_status, v_old_version
       FROM public.ttl_ptl_subjects_v2 AS s
      WHERE s.workspace_id=p_workspace_id
        AND s.subject_id=p_subject_id
@@ -142,30 +139,6 @@ BEGIN
         RAISE EXCEPTION 'PTL_ARCHIVED_SUBJECT_CANNOT_BE_ACTIVATED' USING ERRCODE='55000';
     ELSIF v_old_status IS DISTINCT FROM 'DRAFT' THEN
         RAISE EXCEPTION 'PTL_SUBJECT_STATE_NOT_ACTIVATABLE' USING ERRCODE='55000';
-    END IF;
-
-    IF v_subject_type = 'ACCOUNT' THEN
-        IF v_workspace_account_id IS NULL THEN
-            RAISE EXCEPTION 'PTL_ACCOUNT_SUBJECT_CANONICAL_IDENTITY_REQUIRED' USING ERRCODE='55000';
-        END IF;
-        SELECT a.identity_state
-          INTO v_account_identity_state
-          FROM public.workspace_accounts AS a
-         WHERE a.workspace_id = p_workspace_id
-           AND a.workspace_account_id = v_workspace_account_id;
-        IF NOT FOUND OR v_account_identity_state IS DISTINCT FROM 'VERIFIED' THEN
-            RAISE EXCEPTION 'PTL_ACCOUNT_SUBJECT_IDENTITY_NOT_VERIFIED' USING ERRCODE='55000';
-        END IF;
-        IF NOT EXISTS (
-            SELECT 1
-              FROM public.workspace_account_source_bindings AS b
-             WHERE b.workspace_id = p_workspace_id
-               AND b.workspace_account_id = v_workspace_account_id
-               AND b.state = 'ACTIVE'
-               AND b.source_type IN ('PROVIDER_CONNECTION','PROVIDER_SOURCE_CONTEXT')
-        ) THEN
-            RAISE EXCEPTION 'PTL_ACCOUNT_SUBJECT_ACTIVE_AUTHORITATIVE_BINDING_REQUIRED' USING ERRCODE='55000';
-        END IF;
     END IF;
 
     RETURN QUERY
