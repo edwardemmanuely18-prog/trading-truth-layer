@@ -3,8 +3,9 @@
 **Document status:** Draft for product-owner review  
 **Audit basis:** `main` at `5bea1053e99c24d5c742a77bfb0ab9043a4276c6`  
 **Prepared:** 21 December 2026  
-**Publication state:** Not approved for customer publication  
-**Scope:** Implemented product surfaces, source/API contracts, lifecycle ownership, access boundaries, operational procedures and audit findings.
+**Publication state:** Draft; not approved for customer publication  
+**Scope:** Implemented product surfaces, lifecycle ownership, access boundaries and operational procedures.  
+**Review structure:** Sections 1–9 are the customer-facing guidebook candidate. Sections 10–12 are internal review appendices and must be excluded from the public publication build.
 
 > **Audit qualification.** This is a source-code and repository-documentation audit. It describes what the reviewed `main` source implements or declares. It is not a production workspace acceptance report: no live tenant data, provider credentials, external provider session, Windows machine, production database or signed customer installer was exercised during this audit. Behaviours that require live provider or tenant confirmation are identified as such.
 
@@ -237,16 +238,7 @@ The provider matrix documents ten Agent Desktop providers and explicitly exclude
 
 All operational routes are workspace-scoped. The reviewed APIs enforce workspace membership and route/capability policies. Provider Connections reads require membership and the Provider Connections page capability/entitlement. Connection changes and source I/O require workspace operator/owner rights. Separate engine entitlements govern Desktop, Gateway and Financial operations; a mapped standard-connector entitlement gates connection creation where configured.
 
-Important route/feature identifiers observed include:
-
-- `feature.evidence.acquisition.access` — Evidence Acquisition overview.
-- `feature.evidence.acquisition.sources.read` — Sources read surface.
-- `feature.evidence.acquisition.provider_connections.access` — Provider Connections page.
-- `feature.evidence.acquisition.engine.desktop_trading`, `.gateway`, `.financial` — engine operation entitlements.
-- `feature.evidence.acquisition.provider_connections.manage` — saved connection lifecycle operations.
-- `feature.evidence.acquisition.institutional_connectivity.access` — IEC page.
-- `feature.evidence.acquisition.engine.iec` — IEC General Acquisition capability.
-- `feature.evidence.acquisition.adapter_registry.read` and `feature.evidence.acquisition.diagnostics.read` — gated surfaces that currently have the UI limitations recorded below.
+The UI exposes only the operations available to the user's workspace role and effective subscription/feature entitlements. Read access to workspace projections is distinct from permission to create, verify, synchronize or delete a connection. IEC source registration, grant administration and General Acquisition have their own capability/entitlement controls. The internal reviewer appendix records the exact implementation keys; they are not part of the customer-facing explanation.
 
 Security operating rules:
 
@@ -328,9 +320,11 @@ Common conditions to recognize:
 - **Diagnostics UI placeholder:** do not use the current Diagnostics page as evidence that runtime checks have completed.
 - **No signed Agent release:** do not distribute internal test builds. Use only the release page's signed-release path once a qualifying release is published.
 
-## 10. Audit findings and unresolved product decisions
+## 10. Internal reviewer appendix — audit findings and unresolved product decisions
 
-These findings are intentionally separated from the guidebook narrative. They are not implementation authorization.
+<em>Internal review material — exclude this section from the customer-facing guidebook.</em>
+
+These findings are intentionally separated from the public-facing guidebook narrative. They are not implementation authorization.
 
 | ID | Severity | Finding observed on audited `main` | Documentation / product consequence |
 |---|---|---|---|
@@ -349,7 +343,9 @@ These findings are intentionally separated from the guidebook narrative. They ar
 - PR #49 is the separate Guidebook Centre public-access review. Its successful validation does not complete this Domain 01 audit or publish this guidebook.
 - No production deployment or data/schema change is part of this documentation deliverable.
 
-## 11. Acceptance checklist for this guidebook
+## 11. Internal reviewer appendix — acceptance checklist
+
+<em>Internal review material — exclude this section from the customer-facing guidebook.</em>
 
 This draft can proceed to product-owner review when the following are confirmed:
 
@@ -366,7 +362,9 @@ This draft can proceed to product-owner review when the following are confirmed:
 
 ---
 
-## 12. Source register
+## 12. Internal reviewer appendix — source register
+
+<em>Internal review material — exclude this section from the customer-facing guidebook.</em>
 
 The source links below are pinned to the reviewed `main` snapshot or to repository documentation. They are included so a reviewer can inspect the source of each product statement.
 
@@ -419,4 +417,4 @@ The source links below are pinned to the reviewed `main` snapshot or to reposito
 ---
 
 **End of draft — Domain 01.**  
-No implementation work is authorized by this document. Product findings remain separate until explicitly approved for remediation.
+For a future customer publication, use only Sections 1–9 after the product owner approves the wording and validates the live workflows. Omit Sections 10–12. No implementation work is authorized by this document. Product findings remain separate until explicitly approved for remediation.
