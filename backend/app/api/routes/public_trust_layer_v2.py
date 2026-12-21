@@ -26,6 +26,7 @@ from app.services.artifact_integrity_v2.verification import (
 from app.services.entitlements_v2.resource_mappings import PTL_ENTITLEMENT_RESOURCE_MAPPINGS
 from app.services.authorization_v2.capabilities import EVIDENCE_ACQUISITION_READ, CLAIMS_READ
 from app.core.db import get_db
+from app.core.rls_context import verified_workspace_rls_scope
 from app.api.deps import get_ucs_service
 from app.services.claim_operations_v2 import ClaimOperationsService
 from app.services.market_environment.api.dependencies import require_market_environment_page_access
@@ -213,9 +214,13 @@ def get_ptl_account_subject_candidates(
 ):
     """List canonical workspace accounts that may receive an internal PTL profile."""
     try:
-        return list_account_subject_candidates(
-            db, workspace_id=workspace_id, page=page, page_size=page_size
-        )
+        # The topology repository owns independent Sessions. Propagate only
+        # the already-verified user/workspace context established by V2 route
+        # authorization; never set an unverified workspace GUC here.
+        with verified_workspace_rls_scope(db, workspace_id=workspace_id):
+            return list_account_subject_candidates(
+                db, workspace_id=workspace_id, page=page, page_size=page_size
+            )
     except (PTLNotFound, PTLConflict, PTLValidationError) as exc:
         _raise_domain_error(exc)
 
@@ -230,12 +235,13 @@ def post_ptl_account_subject(
 ):
     """Create a PTL ACCOUNT subject from a verified canonical workspace account."""
     try:
-        return create_account_subject(
-            db,
-            workspace_id=workspace_id,
-            actor_user_id=access.user_id,
-            workspace_account_id=payload.workspace_account_id,
-        )
+        with verified_workspace_rls_scope(db, workspace_id=workspace_id):
+            return create_account_subject(
+                db,
+                workspace_id=workspace_id,
+                actor_user_id=access.user_id,
+                workspace_account_id=payload.workspace_account_id,
+            )
     except (PTLNotFound, PTLConflict, PTLValidationError) as exc:
         _raise_domain_error(exc)
 
