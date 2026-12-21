@@ -1,7 +1,8 @@
 # Domain 01 — Evidence Acquisition
 
 **Document status:** Draft for product-owner review  
-**Product audit baseline:** `main` at `9dfd05aa9f224d60eccc5d2ed1577b6a6602a428` (the product-code commit before this guidebook was added)  
+**Source audit snapshot:** `main` at `5bea1053e99c24d5c742a77bfb0ab9043a4276c6`  
+**Post-audit source review:** compared through `main` at `9dfd05aa9f224d60eccc5d2ed1577b6a6602a428`; no Domain 01 product-code changes were identified in the intervening commit.  
 **Prepared:** 21 December 2026  
 **Publication state:** Draft; not approved for customer publication  
 **Scope:** Implemented product surfaces, lifecycle ownership, access boundaries and operational procedures.  
