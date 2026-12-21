@@ -70,7 +70,9 @@ _CLAIM_CHECKOUT_SQL = text(
            c.provider_custom_data, c.expires_at,
            c.processor_attempts, c.provider_request_started_at,
            p.paddle_product_id,
-           pr.paddle_price_id, pr.lifecycle_status AS price_status,
+           pr.paddle_price_id, pr.amount_minor, pr.currency,
+           pr.billing_interval,
+           pr.lifecycle_status AS price_status,
            p.lifecycle_status AS plan_status,
            product.lifecycle_status AS product_status
     FROM public.ttl_checkout_attempts_v2 c
@@ -798,6 +800,68 @@ def _complete_checkout(
         _close_session(db)
 
 
+def _assert_paddle_price_matches_catalogue(
+    client: PaddleV2Client,
+    checkout: dict[str, Any],
+) -> None:
+    """Fail closed if Paddle's live recurring price diverges from TTL's snapshot."""
+    paddle_price_id = str(checkout.get("paddle_price_id") or "").strip()
+    expected_product_id = str(checkout.get("paddle_product_id") or "").strip()
+    expected_currency = str(checkout.get("currency") or "").strip().upper()
+    expected_interval = str(checkout.get("billing_interval") or "").strip().lower()
+
+    try:
+        expected_amount_minor = parse_minor_units(
+            checkout.get("amount_minor"),
+            field="catalogue_amount_minor",
+        )
+    except PermanentProcessorError as exc:
+        raise ManualReviewRequired("checkout_catalogue_amount_invalid") from exc
+
+    try:
+        response = client.get_price(paddle_price_id)
+    except PaddleV2APIError as exc:
+        if exc.status_code and 400 <= exc.status_code < 500 and exc.status_code != 429:
+            raise ManualReviewRequired("provider_price_lookup_rejected") from exc
+        raise RetryableProcessorError("provider_price_lookup_unavailable") from exc
+
+    price = _paddle_data(response)
+    if str(price.get("id") or "") != paddle_price_id:
+        raise ManualReviewRequired("provider_price_identity_mismatch")
+    if str(price.get("product_id") or "") != expected_product_id:
+        raise ManualReviewRequired("provider_price_product_mismatch")
+    if str(price.get("status") or "").strip().lower() != "active":
+        raise ManualReviewRequired("provider_price_not_active")
+
+    unit_price = price.get("unit_price")
+    if not isinstance(unit_price, dict):
+        raise ManualReviewRequired("provider_price_unit_price_missing")
+    provider_currency = str(unit_price.get("currency_code") or "").strip().upper()
+    if not expected_currency or provider_currency != expected_currency:
+        raise ManualReviewRequired("provider_price_currency_mismatch")
+
+    try:
+        provider_amount_minor = parse_minor_units(
+            unit_price.get("amount"),
+            field="provider_price_amount_minor",
+        )
+    except PermanentProcessorError as exc:
+        raise ManualReviewRequired("provider_price_amount_invalid") from exc
+    if provider_amount_minor != expected_amount_minor:
+        raise ManualReviewRequired("provider_price_amount_mismatch")
+
+    billing_cycle = price.get("billing_cycle")
+    if not isinstance(billing_cycle, dict):
+        raise ManualReviewRequired("provider_price_billing_cycle_missing")
+    provider_interval = str(billing_cycle.get("interval") or "").strip().lower()
+    try:
+        provider_frequency = int(billing_cycle.get("frequency"))
+    except (TypeError, ValueError):
+        provider_frequency = -1
+    if provider_interval != expected_interval or provider_frequency != 1:
+        raise ManualReviewRequired("provider_price_billing_cycle_mismatch")
+
+
 def process_checkout(
     client: PaddleV2Client,
     checkout: dict[str, Any],
@@ -824,6 +888,10 @@ def process_checkout(
         if not re.fullmatch(r"pri_[a-z0-9]{26}", paddle_price_id):
             raise PermanentProcessorError("checkout_paddle_price_id_invalid")
 
+        # Provider price identity, amount, currency and recurring interval must
+        # match the exact published TTL catalogue snapshot before creating or
+        # adopting a customer and before any Paddle transaction POST.
+        _assert_paddle_price_matches_catalogue(client, checkout)
         customer_id = _ensure_paddle_customer(client, checkout)
         started_at = checkout.get("provider_request_started_at")
         if started_at is not None:
