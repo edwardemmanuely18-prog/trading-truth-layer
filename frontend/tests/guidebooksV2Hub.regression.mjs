@@ -238,7 +238,7 @@ assert.match(domain03PublicContent, /Plane A/);
 assert.match(domain03PublicContent, /Plane B/);
 assert.match(domain03PublicContent, /Claim Governance/);
 assert.match(domain03PublicContent, /eligible institutional parent connections/);
-assert.match(domain03PublicContent, /selected subset/);
+assert.match(domain03PublicContent, /select a defined subset/);
 for (const chapter of ["Claim Identity", "Institutional Purpose", "Evidence Provenance", "Evidence Scope", "Verification", "Claim Findings", "Trust Intelligence", "Analytics", "Governance", "Relationships", "Public Trust", "Governance History"]) {
   assert.ok(domain03PublicContent.includes(chapter), `Domain 03 must document the canonical claim chapter: ${chapter}.`);
 }
