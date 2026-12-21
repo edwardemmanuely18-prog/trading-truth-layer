@@ -389,6 +389,7 @@ def synchronizations(
     dependencies=[Depends(_EVIDENCE_ACQUISITION_READ), Depends(_EVIDENCE_ACQUISITION_DIAGNOSTICS_READ)],
 )
 
+@with_workspace_rls_context
 def diagnostics(
 
     workspace_id: int,
@@ -412,6 +413,7 @@ def diagnostics(
         Depends(_EVIDENCE_ACQUISITION_ADAPTER_REGISTRY_READ),
     ],
 )
+@with_workspace_rls_context
 def adapter_registry(
     workspace_id: int,
     service: EvidenceAcquisitionService = Depends(get_evidence_acquisition_service),
