@@ -11,6 +11,10 @@ from app.core.db import Base
 from app.models.user import User
 from app.models.workspace import Workspace
 from app.models.institutional_evidence_connectivity import IECInstitutionalProfileModel
+from app.services.institutional_source_topology.persistence import (
+    WorkspaceAccountModel,
+    WorkspaceAccountSourceBindingModel,
+)
 from app.models.public_trust_layer_v2 import (
     PTLProfileConfigurationV2,
     PTLPublicationSnapshotV2,
@@ -60,6 +64,8 @@ def db(monkeypatch: pytest.MonkeyPatch):
         Workspace.__table__,
         User.__table__,
         IECInstitutionalProfileModel.__table__,
+        WorkspaceAccountModel.__table__,
+        WorkspaceAccountSourceBindingModel.__table__,
         PTLSubjectV2.__table__,
         PTLSubjectRelationshipV2.__table__,
         PTLProfileConfigurationV2.__table__,
