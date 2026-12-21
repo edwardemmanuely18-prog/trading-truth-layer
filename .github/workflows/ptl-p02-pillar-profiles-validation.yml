@@ -1,0 +1,62 @@
+name: PTL P02 twelve-pillar profile validation
+
+on:
+  push:
+    branches:
+      - ptl-p02-twelve-pillar-profiles
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "frontend/src/lib/ptl-pillar-profiles.ts"
+      - "frontend/src/components/public-trust-layer/PTLPillarProfileDirectory.tsx"
+      - "frontend/src/components/public-trust-layer/PTLPillarProfileWorkspace.tsx"
+      - "frontend/src/components/public-trust-layer/InstitutionalProfilePresentation.tsx"
+      - "frontend/src/components/public-trust-layer/InstitutionalProfileAccessWorkspace.tsx"
+      - "frontend/src/app/workspace/**/public-trust-layer/institutional-profile-access/**"
+      - "frontend/tests/ptlPillarProfiles.regression.mjs"
+      - ".github/workflows/ptl-p02-pillar-profiles-validation.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  frontend-p02:
+    name: PTL P02 frontend contracts, regression and production build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Type-check frontend
+        run: npx tsc --noEmit --pretty false
+
+      - name: Lint PTL P02 frontend surfaces
+        run: |
+          npx eslint \
+            src/lib/ptl-pillar-profiles.ts \
+            src/components/public-trust-layer/PTLPillarProfileDirectory.tsx \
+            src/components/public-trust-layer/PTLPillarProfileWorkspace.tsx \
+            src/components/public-trust-layer/InstitutionalProfilePresentation.tsx \
+            src/components/public-trust-layer/InstitutionalProfileAccessWorkspace.tsx \
+            "src/app/workspace/[workspaceId]/public-trust-layer/institutional-profile-access/[subjectId]/pillars/page.tsx" \
+            "src/app/workspace/[workspaceId]/public-trust-layer/institutional-profile-access/[subjectId]/pillars/[pillarSlug]/page.tsx"
+
+      - name: Run twelve-pillar profile regression
+        run: node tests/ptlPillarProfiles.regression.mjs
+
+      - name: Build Next.js production application
+        run: npm run build
