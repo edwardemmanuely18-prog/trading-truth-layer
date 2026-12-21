@@ -388,7 +388,7 @@ for (const module of [
 assert.match(domain06PublicContent, /Intake registration alone does not create an investigation case/i);
 assert.match(domain06PublicContent, /Registration records the matter; it does not authorize investigative activity/i);
 assert.match(domain06PublicContent, /Workspace membership alone does not grant access to every investigation/i);
-assert.match(domain06PublicContent, /current approved investigation scope/i);
+assert.match(domain06PublicContent, /currently approved investigation scope/i);
 assert.match(domain06PublicContent, /exact registered records/i);
 assert.match(domain06PublicContent, /Chronological association does not establish causation/i);
 assert.match(domain06PublicContent, /current approved workplan/i);
