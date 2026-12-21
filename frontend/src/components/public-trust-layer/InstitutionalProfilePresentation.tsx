@@ -1070,11 +1070,9 @@ export default function InstitutionalProfilePresentation({
           </div>
           <div className="flex flex-wrap gap-2 lg:justify-end">
             <Link href={accessHref} className="inline-flex items-center gap-2 rounded-xl border border-white/25 bg-white/10 px-4 py-2.5 text-xs font-semibold text-white hover:bg-white/15"><ArrowLeft className="h-3.5 w-3.5" /> Profile Access</Link>
-            {subject.subject_type !== "ACCOUNT" ? (
-              <Link href={pillarProfilesHref} className="inline-flex items-center gap-2 rounded-xl border border-cyan-200/40 bg-cyan-300/15 px-4 py-2.5 text-xs font-semibold text-white hover:bg-cyan-300/25">
-                <Layers3 className="h-3.5 w-3.5" /> Twelve pillar profiles
-              </Link>
-            ) : null}
+            <Link href={pillarProfilesHref} className="inline-flex items-center gap-2 rounded-xl border border-cyan-200/40 bg-cyan-300/15 px-4 py-2.5 text-xs font-semibold text-white hover:bg-cyan-300/25">
+              <Layers3 className="h-3.5 w-3.5" /> Twelve pillar profiles
+            </Link>
             <Link href={foundationHref} className="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-xs font-semibold text-slate-950 hover:bg-blue-50">Edit Foundation <ArrowRight className="h-3.5 w-3.5" /></Link>
           </div>
         </div>
