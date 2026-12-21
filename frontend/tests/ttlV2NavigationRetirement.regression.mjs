@@ -85,23 +85,16 @@ assert.ok(workspaceSegment, "Workspace route segment must exist in the frontend 
 for (const p of expectedPages) {
   const resolvedPath = p.replace("src/app/workspace/*/", `src/app/workspace/${workspaceSegment}/`);
   const source = read(resolvedPath);
-  const isImplementedPtlPage = resolvedPath.includes("/public-trust-layer/");
-
-  if (isImplementedPtlPage) {
-    assert.equal(
-      source.includes("WorkspaceV2Placeholder"),
-      false,
-      `Implemented PTL page must not render a placeholder: ${resolvedPath}`
-    );
-    assert.equal(
-      /Implementation pending/i.test(source),
-      false,
-      `Implemented PTL page must not declare implementation pending: ${resolvedPath}`
-    );
-  } else {
-    assert.ok(source.includes("WorkspaceV2Placeholder"), `V2 placeholder component missing from ${resolvedPath}`);
-    assert.ok(source.includes("Implementation pending") || source.includes("implementation pending"), `Explicit pending status missing from ${resolvedPath}`);
-  }
+  assert.equal(
+    source.includes("WorkspaceV2Placeholder"),
+    false,
+    `Implemented V2 page must not render a placeholder: ${resolvedPath}`
+  );
+  assert.equal(
+    /Implementation pending/i.test(source),
+    false,
+    `Implemented V2 page must not declare implementation pending: ${resolvedPath}`
+  );
 }
 assert.ok(placeholder.includes("does not create, modify, verify, publish or expose institutional records"), "Placeholder must explicitly disclaim live operations.");
 assert.ok(placeholder.includes("No operational data, metrics or actions"), "Placeholder must not imply live metrics or actions.");
