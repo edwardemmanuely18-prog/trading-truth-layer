@@ -499,7 +499,7 @@ export default function WorkspaceBillingConsole() {
             <div className="mt-5 flex flex-wrap items-center gap-2 text-xs">
               <span className="rounded-lg border border-white/15 bg-white/10 px-3 py-1.5 text-slate-100">{currentWorkspace?.workspace_name || `Workspace #${workspaceId}`}</span>
               <span className="rounded-lg border border-white/15 bg-white/10 px-3 py-1.5 text-slate-100">Workspace ID {workspaceId}</span>
-              <span className={`rounded-lg px-3 py-1.5 font-semibold ${checkoutEnabled ? "bg-emerald-400/15 text-emerald-200" : "bg-amber-300/15 text-amber-100"}`}>{checkoutEnabled ? checkoutMode === "restricted_live_acceptance" ? "Restricted Live acceptance" : "Checkout operational" : "Checkout activation pending"}</span>
+              <span className={`rounded-lg px-3 py-1.5 font-semibold ${checkoutEnabled ? "bg-emerald-400/15 text-emerald-200" : "bg-amber-300/15 text-amber-100"}`}>{checkoutEnabled && checkoutMode === "product_wide" ? "Checkout operational" : "Checkout not ready"}</span>
             </div>
           </div>
           <Link href="/pricing" className="inline-flex w-fit items-center rounded-xl border border-white/25 bg-white/5 px-4 py-2.5 text-sm font-semibold text-white hover:bg-white/10">View published plans</Link>
@@ -640,7 +640,7 @@ export default function WorkspaceBillingConsole() {
                     </div>
                     <div className="mt-4 text-2xl font-semibold">{selectedPublishedPrice ? formatMinorAmount(selectedPublishedPrice.amount_minor, selectedPublishedPrice.currency) : "Not published"}</div>
                     <div className="mt-1 text-xs text-slate-300">{selectedPublishedPrice ? `Billed ${billingInterval === "month" ? "monthly" : "annually"}` : "This plan and interval are not currently purchasable."}</div>
-                    <button type="button" disabled={!selectedPublishedPrice || checkoutBlocked || checkoutBusy || checkoutPolling} onClick={() => void beginCheckout()} className="mt-6 w-full rounded-xl bg-white px-4 py-3 text-sm font-semibold text-slate-950 hover:bg-slate-100 disabled:cursor-not-allowed disabled:bg-slate-500 disabled:text-slate-300">{checkoutBusy || checkoutPolling ? "Preparing secure checkout…" : checkoutEnabled ? "Continue with Paddle checkout" : "Checkout activation pending"}</button>
+                    <button type="button" disabled={!selectedPublishedPrice || checkoutBlocked || checkoutBusy || checkoutPolling} onClick={() => void beginCheckout()} className="mt-6 w-full rounded-xl bg-white px-4 py-3 text-sm font-semibold text-slate-950 hover:bg-slate-100 disabled:cursor-not-allowed disabled:bg-slate-500 disabled:text-slate-300">{checkoutBusy || checkoutPolling ? "Preparing secure checkout…" : checkoutEnabled && checkoutMode === "product_wide" ? "Continue with Paddle checkout" : "Checkout currently unavailable"}</button>
                     <p className="mt-3 text-xs leading-5 text-slate-300">The checkout request is recorded by TTL and fulfilled asynchronously by the Paddle processor. No payment is taken until you complete Paddle checkout.</p>
                   </div>
                 </div>
