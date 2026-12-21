@@ -162,6 +162,9 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
       if (selected.workspace_id !== workspaceId || selected.subject_id !== subjectId) {
         throw new Error("The returned PTL subject does not match the requested workspace and subject.");
       }
+      if (selected.subject_type === "ACCOUNT") {
+        throw new Error("The twelve-pillar institutional profile is available for Institution, Fund and Strategy subjects. Account subjects use their dedicated account presentation.");
+      }
       if (selected.profile_status !== "ACTIVE") {
         throw new Error("Pillar profiles are available only for ACTIVE PTL subjects.");
       }
