@@ -14,6 +14,16 @@ const domainBlock = registry.match(
 assert.ok(domainBlock, "The canonical V2 domain guidebook registry must exist.");
 assert.equal((domainBlock.match(/number: "/g) ?? []).length, 8,
   "The operational guidebook programme must contain exactly eight domains.");
+assert.equal((domainBlock.match(/publicationState: "PUBLIC_PREVIEW"/g) ?? []).length, 1,
+  "Exactly one domain must be marked as the available public preview.");
+assert.equal((domainBlock.match(/publicationState: "IN_PREPARATION"/g) ?? []).length, 7,
+  "The remaining seven domains must remain in preparation.");
+assert.equal((domainBlock.match(/auditState: "AWAITING_AUDIT"/g) ?? []).length, 8,
+  "Internal audit state must remain separately recorded for every domain.");
+assert.match(domainBlock, /number: "01"[\\s\\S]*?publicationState: "PUBLIC_PREVIEW"/,
+  "Evidence Acquisition must be the first public preview.");
+assert.doesNotMatch(domainBlock, /auditState: "PUBLIC_PREVIEW"|publicationState: "AWAITING_AUDIT"/,
+  "Publication availability and internal audit state must not be conflated.");
 assert.match(domainBlock, /title: "Market Environment"/,
   "Market Environment must be a first-class operational domain.");
 assert.match(domainBlock, /title: "Trust Intelligence"/,
