@@ -5,6 +5,7 @@ export type GuidebookDomain = Readonly<{
   description: string;
   slug: string;
   auditState: "AWAITING_AUDIT";
+  publicationState: "PREVIEW_AVAILABLE" | "IN_PREPARATION";
 }>;
 
 /**
@@ -24,6 +25,9 @@ export const V2_DOMAIN_GUIDEBOOKS: readonly GuidebookDomain[] = [
       "Source registration, provider connections, acquisition engines, institutional connectivity, adapter governance, agent-assisted acquisition and operational diagnostics.",
     slug: "evidence-acquisition",
     auditState: "AWAITING_AUDIT",
+    publicationState: "IN_PREPARATION",
+    publicationState: "PREVIEW_AVAILABLE",
+    publicationState: "PREVIEW_AVAILABLE",
   },
   {
     number: "02",
@@ -33,6 +37,7 @@ export const V2_DOMAIN_GUIDEBOOKS: readonly GuidebookDomain[] = [
       "Canonical evidence records, source provenance, record classes, relationships, integrity controls, evidence packages and auditability.",
     slug: "evidence-registry",
     auditState: "AWAITING_AUDIT",
+    publicationState: "IN_PREPARATION",
   },
   {
     number: "03",
@@ -42,6 +47,7 @@ export const V2_DOMAIN_GUIDEBOOKS: readonly GuidebookDomain[] = [
       "Canonical claim authoring, lifecycle, evidence review, claim-specific verification through the Trading Verification System (TVS), schema governance and templates.",
     slug: "claim-operations",
     auditState: "AWAITING_AUDIT",
+    publicationState: "IN_PREPARATION",
   },
   {
     number: "04",
@@ -51,6 +57,7 @@ export const V2_DOMAIN_GUIDEBOOKS: readonly GuidebookDomain[] = [
       "Source authority, provider connectors, datasets, series, observations, releases, deterministic analytics, dimension states, acquisition and claim-scoped market context.",
     slug: "market-environment",
     auditState: "AWAITING_AUDIT",
+    publicationState: "IN_PREPARATION",
   },
   {
     number: "05",
@@ -60,6 +67,7 @@ export const V2_DOMAIN_GUIDEBOOKS: readonly GuidebookDomain[] = [
       "Governed institutional synthesis across lower-pillar states, confidence, readiness, stability, trend, temporal change, material events, revalidation and decision context.",
     slug: "trust-intelligence",
     auditState: "AWAITING_AUDIT",
+    publicationState: "IN_PREPARATION",
   },
   {
     number: "06",
@@ -69,6 +77,7 @@ export const V2_DOMAIN_GUIDEBOOKS: readonly GuidebookDomain[] = [
       "Matter intake, triage, case authorization, authority and scope, case governance, evidence preservation, temporal reconstruction, analysis, findings, recommendations and closure.",
     slug: "investigation-centre",
     auditState: "AWAITING_AUDIT",
+    publicationState: "IN_PREPARATION",
   },
   {
     number: "07",
@@ -78,6 +87,7 @@ export const V2_DOMAIN_GUIDEBOOKS: readonly GuidebookDomain[] = [
       "Institutional profiles, authorized public claims, evidence transparency, Trust Intelligence disclosure, reports, certificates, evidence packages and publication governance.",
     slug: "public-trust-layer",
     auditState: "AWAITING_AUDIT",
+    publicationState: "IN_PREPARATION",
   },
   {
     number: "08",
@@ -87,6 +97,7 @@ export const V2_DOMAIN_GUIDEBOOKS: readonly GuidebookDomain[] = [
       "Membership, access profiles, scoped assignments, permission areas, elevated actions, external participants, billing and workspace settings.",
     slug: "administration",
     auditState: "AWAITING_AUDIT",
+    publicationState: "IN_PREPARATION",
   },
 ] as const;
 
