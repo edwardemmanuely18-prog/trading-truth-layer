@@ -54,8 +54,18 @@ assert.match(page, /filteredDomains\.map/,
   "The eight domain guidebook cards must render the filtered canonical registry.");
 assert.match(page, /GUIDEBOOK_DELIVERY_WORKFLOW\.map/,
   "The audit-to-validation workflow must be visible.");
+assert.match(page, /Guidebook Centre is intentionally public/,
+  "The Guidebook Centre must remain publicly readable regardless of authentication.");
 assert.match(page, /isAuthenticated && activeWorkspaceId/,
-  "Domain audit links must respect authenticated workspace context.");
+  "Only workspace-audit links may depend on authenticated workspace context.");
+assert.match(page, /Open workspace audit/,
+  "Authenticated users must have a clearly labelled route into workspace audit.");
+assert.doesNotMatch(page, /Sign in to inspect|Sign in to select a workspace/,
+  "Public guidebook previews must not present sign-in as a prerequisite to reading.");
+assert.match(page, /public preview is readable without an account/i,
+  "The public preview's access boundary must be explicit.");
+assert.match(page, /domain\\.publicationState/,
+  "Publication badges must be driven by the canonical registry state.");
 assert.match(page, /TVS is a verification system within Claim Operations/,
   "The page must explain TVS ownership accurately.");
 assert.doesNotMatch(page, /VOLUME I|VOLUME II|VOLUME III|VOLUME IV|Public guidebook volumes|Publications|Download PDF|Read online/,
