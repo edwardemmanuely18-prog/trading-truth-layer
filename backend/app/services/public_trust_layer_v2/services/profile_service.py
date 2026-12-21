@@ -9,7 +9,7 @@ import hashlib
 import json
 from datetime import date, datetime, timezone
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import and_, or_, text
 from sqlalchemy.exc import IntegrityError
@@ -227,7 +227,9 @@ def create_account_subject(
     display_name = str(identity.get("account_name") or "").strip()
     if not display_name:
         display_name = f"{identity['provider_name']} account {masked_native_id}"
+    subject_id = uuid4()
     row = PTLSubjectV2(
+        subject_id=subject_id,
         workspace_id=workspace_id,
         subject_type="ACCOUNT",
         iec_institutional_profile_id=None,
@@ -244,7 +246,7 @@ def create_account_subject(
     )
     configuration = PTLProfileConfigurationV2(
         workspace_id=workspace_id,
-        subject_id=row.subject_id,
+        subject_id=subject_id,
         included_sections_json=["account_identity"],
         section_order_json=["account_identity"],
         version=1,
