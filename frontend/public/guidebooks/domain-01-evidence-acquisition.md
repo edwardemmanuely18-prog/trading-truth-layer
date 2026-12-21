@@ -1,7 +1,8 @@
-# TTL V2 Domain Guidebook — 01. Evidence Acquisition
+# Domain 01 — Evidence Acquisition
 
 **Document status:** Draft for product-owner review  
-**Audit basis:** `main` at `5bea1053e99c24d5c742a77bfb0ab9043a4276c6`  
+**Source audit snapshot:** `main` at `5bea1053e99c24d5c742a77bfb0ab9043a4276c6`  
+**Post-audit source review:** compared through `main` at `a57acdd7f61f5a08aab7c45ce6a64be6624c61cd`; the intervening changes affect Guidebook Centre/reader publication and Billing UI, with no additional Domain 01 acquisition implementation changes identified.  
 **Prepared:** 21 December 2026  
 **Publication state:** Draft; not approved for customer publication  
 **Scope:** Implemented product surfaces, lifecycle ownership, access boundaries and operational procedures.  
@@ -67,10 +68,10 @@ The routes below are workspace routes. Access is subject to workspace membership
 | Provider detail | `/workspace/{workspaceId}/provider-connections/{connectionId}` | Saved connection state, verification/synchronization actions, persisted details and, for Desktop, Agent binding. | Read and operate, by permission |
 | Windows Agent | `/workspace/{workspaceId}/provider-connections/windows-agent` | Installer/release availability, device enrolment and device lifecycle/inventory visibility. | Workspace-authorized control plane |
 | Institutional Connectivity | `/workspace/{workspaceId}/institutional-evidence-connectivity` | Institution profiles, source topology, institution-owned system connections, capability declarations, authorization grants and events. | Workspace-authorized control plane |
-| Adapter Registry | `/workspace/{workspaceId}/adapter-registry` | Existing page still reads the legacy broker-adapters model. | **Legacy page; do not use as V2 source of truth** |
+| Adapter Registry | `/workspace/{workspaceId}/adapter-registry` | Existing page still reads the legacy broker-adapters model. | **Legacy page; not the authoritative adapter register** |
 | Diagnostics | `/workspace/{workspaceId}/diagnostics` | Existing UI page is a reserved placeholder, although a backend diagnostics read route exists. | **Placeholder UI; not an operational diagnostics console** |
 
-The Guidebooks V2 registry places this as Domain 01 — Evidence Acquisition. Earlier PDF guidebook material called a related surface “Domain II — Institutional Evidence Infrastructure (Evidence Intake)”. That earlier numbering and terminology do not match the current eight-domain V2 register and must not be copied into this guidebook as the current domain taxonomy.
+The Guidebook Centre classifies this area as Domain 01 — Evidence Acquisition. Earlier PDF guidebook material called a related surface “Domain II — Institutional Evidence Infrastructure (Evidence Intake)”. That earlier numbering and terminology belongs to a retired documentation structure and should not be used as the current domain taxonomy.
 
 ## 4. Core subsystems and their responsibilities
 
@@ -319,102 +320,3 @@ Common conditions to recognize:
 - **Adapter certification unavailable:** do not bypass the certification gate for acquisition. A pre-create verification path may exist without the later synchronization certification gate; these are intentionally distinct.
 - **Diagnostics UI placeholder:** do not use the current Diagnostics page as evidence that runtime checks have completed.
 - **No signed Agent release:** do not distribute internal test builds. Use only the release page's signed-release path once a qualifying release is published.
-
-## 10. Internal reviewer appendix — audit findings and unresolved product decisions
-
-<em>Internal review material — exclude this section from the customer-facing guidebook.</em>
-
-These findings are intentionally separated from the public-facing guidebook narrative. They are not implementation authorization.
-
-| ID | Severity | Finding observed on audited `main` | Documentation / product consequence |
-|---|---|---|---|
-| EA-01 | High | Diagnostics page renders “Institutional Module / Reserved for future implementation”, although a gated backend diagnostics read endpoint exists. | Do not document Diagnostics as an available operational console. The UI/endpoint projection needs a separately approved product backlog item. |
-| EA-02 | High | Adapter Registry UI calls the legacy broker-adapters API and displays fixed “3 Operational • 7 Planned” labels, hard-coded sync/import/status rules and a static three-tier trust hierarchy. | It is not a reliable V2 adapter/source-of-truth register. Do not repeat those operational counts or tier labels as current product facts. PR #47 proposes a replacement but remains isolated and unmerged. |
-| EA-03 | High | Evidence Acquisition bootstrap registers Desktop and Financial engines; its code comment says Gateway registration is intentionally deferred. Gateway Engine components and Provider Connections test/create/synchronize routes nevertheless exist. | The global overview can report a different runtime registration posture from Gateway Provider Connections availability. Domain documentation must describe the split until a product decision and verified acceptance reconcile it. |
-| EA-04 | High | Desktop provider catalogue currently includes Interactive Brokers, while the Windows Agent provider matrix excludes IBKR and says it is Gateway-owned; the Agent selection UI directs IBKR to Gateway, and Gateway setup includes IBKR. | The authoritative engine/provider ownership map needs a product-owner decision. Do not treat the Windows Agent's ten-provider matrix as the full Desktop Engine catalogue or label IBKR unambiguously without resolving the conflicting paths. |
-| EA-05 | Medium | Windows Agent Stage 4 provider plugins exist, but its provider matrix lists provider-native live acceptance still outstanding for multiple providers. The Stage 5 checklist remains unchecked even though Agent inventory binding API/UI and contract tests exist. | Describe the current binding as a partial/explicit discovery-binding capability. Do not declare full Stage 5 completion or general provider acceptance based only on code presence. |
-| EA-06 | High | No published GitHub Releases were returned for the repository at the audit point; the Windows Agent page exposes the customer download only after release tag, installer, checksum and signed-release marker checks pass. | Customer installer is not evidenced as generally available on this source audit. Do not document the internal validation build as a customer download. |
-| EA-07 | Medium | Existing Volume III/Volume IV PDF material calls the area “Institutional Evidence Infrastructure / Evidence Intake”, uses old subdomains such as Broker Connections, Import Center, Sync Center and Adapter Registry, and describes Tier I live broker API / Tier II historical broker file / Tier III manual evidence. | This legacy taxonomy and trust-tier wording do not map directly to the current V2 UI/API ownership model. Retain as historical publication content until each assertion has been reconciled; do not carry forward as current operational truth. |
-
-### Findings explicitly not changed in this work
-
-- No Diagnostics UI, Adapter Registry, engine bootstrap, provider taxonomy, Agent release, provider adapter, authorization, billing or backend code has been modified.
-- PR #47 remains a separate draft implementation. Its changes are not treated as part of `main`.
-- PR #49 now integrates the public Guidebook Centre, the Domain 01 reader route and this Domain 01 source/publication asset. The guidebook remains a draft until product-owner review and witnessed live-workflow acceptance are complete.
-- No production deployment or data/schema change is part of this documentation deliverable.
-
-## 11. Internal reviewer appendix — acceptance checklist
-
-<em>Internal review material — exclude this section from the customer-facing guidebook.</em>
-
-This draft can proceed to product-owner review when the following are confirmed:
-
-- [ ] Domain name and boundary are accepted as **Domain 01 — Evidence Acquisition**.
-- [ ] The separation between overview/Sources projections and operational Provider Connections workflows is accepted.
-- [ ] Desktop, Gateway and Financial engine descriptions reflect the intended and actual runtime boundaries.
-- [ ] The IBKR/Desktop/Gateway ownership conflict is resolved or explicitly retained as an open decision.
-- [ ] The Windows Agent's current release and provider acceptance status is rechecked before public publication.
-- [ ] The IEC source authorization and General Acquisition handoff is accepted as described.
-- [ ] EA-01 through EA-07 are accepted into a separate product audit/backlog, not silently folded into documentation.
-- [ ] A live workspace walkthrough validates page names, labels and step-by-step procedures using approved test connections and non-sensitive data.
-- [ ] Appropriate operator/member access checks and at least one supported provider lifecycle are witnessed.
-- [ ] Reviewers approve the final wording and version before the guidebook is marked published.
-
----
-
-## 12. Internal reviewer appendix — source register
-
-<em>Internal review material — exclude this section from the customer-facing guidebook.</em>
-
-The source links below are pinned to the reviewed `main` snapshot or to repository documentation. They are included so a reviewer can inspect the source of each product statement.
-
-### Frontend surfaces
-
-- [Evidence Acquisition overview](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/frontend/src/app/workspace/%5BworkspaceId%5D/evidence-acquisition/page.tsx)
-- [Evidence Acquisition page entitlement](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/frontend/src/app/workspace/%5BworkspaceId%5D/evidence-acquisition/layout.tsx)
-- [Sources page](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/frontend/src/components/evidence-acquisition/EvidenceSourcesClient.tsx)
-- [Provider Connections engine view](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/frontend/src/components/provider-connections/ProviderConnectionsEngineClient.tsx)
-- [Provider Connections overview](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/frontend/src/components/provider-connections/ProviderConnectionsOverviewClient.tsx)
-- [Desktop provider setup](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/frontend/src/app/workspace/%5BworkspaceId%5D/provider-connections/desktop/new/page.tsx)
-- [Provider connection detail](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/frontend/src/app/workspace/%5BworkspaceId%5D/provider-connections/%5BconnectionId%5D/page.tsx)
-- [Windows Agent control-plane page](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/frontend/src/app/workspace/%5BworkspaceId%5D/provider-connections/windows-agent/page.tsx)
-- [Windows Agent enrolment panel](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/frontend/src/components/provider-connections/DesktopAgentEnrollmentPanel.tsx)
-- [Windows Agent provider selection panel](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/frontend/src/components/provider-connections/DesktopAgentProviderSelectionPanel.tsx)
-- [Institutional Connectivity page](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/frontend/src/app/workspace/%5BworkspaceId%5D/institutional-evidence-connectivity/page.tsx)
-- [Legacy Adapter Registry page](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/frontend/src/app/workspace/%5BworkspaceId%5D/adapter-registry/page.tsx)
-- [Diagnostics placeholder page](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/frontend/src/app/workspace/%5BworkspaceId%5D/diagnostics/page.tsx)
-- [Domain 01 entry in the V2 Guidebook registry](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/frontend/src/lib/guidebooks.ts)
-
-### Backend and lifecycle owners
-
-- [Evidence Acquisition API routes](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/backend/app/api/routes/evidence_acquisition.py)
-- [Evidence Acquisition read-only projection and overview service](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/backend/app/services/evidence_acquisition/service.py)
-- [Evidence Acquisition engine bootstrap](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/backend/app/services/evidence_acquisition/bootstrap.py)
-- [Runtime provider registry](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/backend/app/services/evidence_acquisition/provider_registry.py)
-- [Provider Connections API routes and policy boundaries](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/backend/app/api/routes/provider_connections.py)
-- [Provider Connections application service](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/backend/app/services/provider_connections/service.py)
-- [Desktop Agent binding contract](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/backend/app/services/provider_connections/desktop_agent_binding.py)
-- [TTL Windows Agent API](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/backend/app/api/routes/ttl_windows_agent_v1.py)
-- [Institutional Evidence Connectivity API](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/backend/app/api/routes/institutional_evidence_connectivity.py)
-- [IEC General Acquisition API](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/backend/app/api/routes/iec_general_acquisition.py)
-- [Evidence Acquisition overview contract test](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/backend/tests/test_evidence_acquisition_overview_contract.py)
-- [Desktop Agent binding contract tests](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/backend/tests/provider_connections/test_desktop_agent_binding.py)
-
-### Windows Agent product documentation
-
-- [TTL Windows Agent README](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/desktop/ttl-windows-agent/README.md)
-- [Windows Agent implementation stages](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/desktop/ttl-windows-agent/docs/IMPLEMENTATION_STAGES.md)
-- [Windows Agent Desktop provider matrix](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/desktop/ttl-windows-agent/docs/PROVIDER_MATRIX.md)
-- [Windows Agent security model](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/desktop/ttl-windows-agent/docs/SECURITY_MODEL.md)
-
-### Legacy guidebook material reviewed for reconciliation
-
-- [Volume IV documentation methodology](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/backend/app/services/pdf/guidebooks/volume_4/documentation_methodology.py)
-- [Volume IV domain register](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/backend/app/services/pdf/guidebooks/volume_4/ttl_domains.py)
-- [Volume IV Domain II — Evidence Intake](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/backend/app/services/pdf/guidebooks/volume_4/domain_2_evidence_intake.py)
-- [Volume III — Institutional Evidence Acquisition](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/backend/app/services/pdf/guidebooks/volume_3/evidence_acquisition.py)
-
----
-
-**End of draft — Domain 01.**  
-For a future customer publication, use only Sections 1–9 after the product owner approves the wording and validates the live workflows. Omit Sections 10–12. No implementation work is authorized by this document. Product findings remain separate until explicitly approved for remediation.
