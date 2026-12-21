@@ -21,6 +21,7 @@ import {
 import WorkspaceRequestFailureNotice from "@/components/WorkspaceRequestFailureNotice";
 import {
   getPTLProfileConfiguration,
+  getPTLSubject,
   listPTLEntityDiscoveryCandidates,
   listPTLEntityDiscoveryRuns,
   listPTLRelationships,
@@ -181,12 +182,24 @@ export default function InstitutionalProfileAccessWorkspace({ workspaceId }: { w
     setDiscoveryLoading(selectedSubject.subject_type === "INSTITUTION" && Boolean(selectedSubject.iec_institutional_profile_id));
 
     Promise.all([
-      listPTLRelationships(workspaceId, selectedSubject.subject_id),
+      selectedSubject.subject_type === "ACCOUNT"
+        ? Promise.resolve({ items: [] as PTLRelationship[] })
+        : listPTLRelationships(workspaceId, selectedSubject.subject_id),
       getPTLProfileConfiguration(workspaceId, selectedSubject.subject_id),
-    ]).then(([relationResult, configResult]) => {
+      selectedSubject.subject_type === "ACCOUNT" && !selectedSubject.account_identity
+        ? getPTLSubject(workspaceId, selectedSubject.subject_id)
+        : Promise.resolve(null),
+    ]).then(([relationResult, configResult, accountDetail]) => {
       if (!current) return;
       setRelationships(relationResult.items);
       setConfiguration(configResult);
+      if (accountDetail?.account_identity) {
+        setSubjects((items) => items.map((item) => (
+          item.subject_id === selectedSubject.subject_id
+            ? { ...item, account_identity: accountDetail.account_identity }
+            : item
+        )));
+      }
     }).catch((failure) => {
       if (current) setDetailError(failure);
     }).finally(() => {
@@ -434,8 +447,9 @@ export default function InstitutionalProfileAccessWorkspace({ workspaceId }: { w
                 {detailError ? <WorkspaceRequestFailureNotice error={detailError} areaLabel="selected profile context" onRetry={() => void refreshSubjects(selectedSubject.subject_id)} /> : null}
 
                 <div className="grid gap-4 lg:grid-cols-2">
+                  {selectedSubject.subject_type !== "ACCOUNT" ? (
                   <section className="rounded-xl border border-slate-200 bg-white p-4">
-                    <div className="flex items-center gap-2"><Network className="h-4 w-4 text-blue-700" /><h4 className="text-xs font-semibold text-slate-900">{selectedSubject.subject_type === "ACCOUNT" ? "Account relationships" : "Subject relationships"}</h4></div>
+                    <div className="flex items-center gap-2"><Network className="h-4 w-4 text-blue-700" /><h4 className="text-xs font-semibold text-slate-900">Subject relationships</h4></div>
                     {detailLoading ? <p className="mt-3 text-[11px] text-slate-500">Loading governed relationships…</p> : activeRelationships.length === 0 ? <p className="mt-3 text-[11px] leading-5 text-slate-500">No active relationships are recorded for this subject.</p> : (
                       <div className="mt-3 space-y-2">
                         {activeRelationships.slice(0, 5).map((relationship) => {
@@ -452,6 +466,7 @@ export default function InstitutionalProfileAccessWorkspace({ workspaceId }: { w
                     )}
                     <Link href={`/workspace/${workspaceId}/public-trust-layer/fund-institution-strategy-profile`} className="mt-3 inline-flex items-center gap-1 text-[10px] font-semibold text-blue-700 hover:underline">Manage relationships in Profile Foundation <ArrowRight className="h-3 w-3" /></Link>
                   </section>
+                  ) : null}
 
                   <section className="rounded-xl border border-slate-200 bg-white p-4">
                     <div className="flex items-center gap-2"><FileSearch className="h-4 w-4 text-blue-700" /><h4 className="text-xs font-semibold text-slate-900">{selectedSubject.subject_type === "ACCOUNT" ? "Account source topology" : "Entity discovery context"}</h4></div>
@@ -488,7 +503,9 @@ export default function InstitutionalProfileAccessWorkspace({ workspaceId }: { w
                         ) : <p className="mt-2 text-[10px] leading-5 text-slate-500">No discovery candidates are currently returned for this institution.</p>}
                       </>
                     )}
-                    <Link href={`/workspace/${workspaceId}/public-trust-layer/fund-institution-strategy-profile`} className="mt-3 inline-flex items-center gap-1 text-[10px] font-semibold text-blue-700 hover:underline">Open discovery management <ArrowRight className="h-3 w-3" /></Link>
+                    {selectedSubject.subject_type === "INSTITUTION" ? (
+                      <Link href={`/workspace/${workspaceId}/public-trust-layer/fund-institution-strategy-profile`} className="mt-3 inline-flex items-center gap-1 text-[10px] font-semibold text-blue-700 hover:underline">Open discovery management <ArrowRight className="h-3 w-3" /></Link>
+                    ) : null}
                   </section>
                 </div>
 
