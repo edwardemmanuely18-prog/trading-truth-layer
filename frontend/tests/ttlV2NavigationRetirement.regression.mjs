@@ -52,7 +52,8 @@ for (const label of publicTrustLabels) {
   assert.ok(navbar.includes(`label: "${label}"`), `Public Trust Layer V2 navigation missing: ${label}`);
 }
 
-assert.ok(navbar.includes('["public_trust_layer"]'), "PTL top-level navigation must use the canonical domain key.");
+assert.ok(navbar.includes('"feature.public_trust.page.fund_institution_strategy_profile.access"'), "PTL top-level navigation must use canonical Public Trust Layer access capabilities.");
+assert.ok(navbar.includes("publicClaimsHref,"), "PTL top-level navigation must use the canonical Public Trust Layer landing route variable.");
 assert.ok(navbar.includes('`${base}/public-trust-layer`'), "PTL top-level link must target the V2 landing route.");
 assert.ok(navbar.includes('`${base}/evidence-acquisition`'), "Evidence Acquisition top-level link must not target Import Center.");
 assert.equal(navbar.includes('href: `${base}/import-center`'), false, "Import Center must not remain a visible navbar link.");
