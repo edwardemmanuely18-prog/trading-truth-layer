@@ -113,6 +113,7 @@ def build_draft_snapshot(
             "jurisdiction": subject.get("jurisdiction"),
             "website_url": subject.get("website_url"),
             "description": subject.get("description"),
+            **({"account_identity": subject.get("account_identity")} if str(subject.get("subject_type") or "").upper() == "ACCOUNT" and isinstance(subject.get("account_identity"), dict) else {}),
             **({"ownership_and_structure": ownership_projection} if ownership_projection is not None else {}),
         },
         "subject_relationships": list(relationships),
