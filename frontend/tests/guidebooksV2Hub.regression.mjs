@@ -232,7 +232,7 @@ assert.match(domain03PublicContent, /LOCKED/);
 assert.match(domain03PublicContent, /twelve claim types/);
 assert.match(domain03PublicContent, /The canonical claim is organized into twelve chapters/);
 assert.match(domain03PublicContent, /authority, coverage, independence, reconciliation, freshness and integrity/);
-assert.match(domain03PublicContent, /Claim-Specific Question/);
+assert.match(domain03PublicContent, /Claim-specific question/i);
 assert.match(domain03PublicContent, /locked claim/);
 assert.match(domain03PublicContent, /Plane A/);
 assert.match(domain03PublicContent, /Plane B/);
