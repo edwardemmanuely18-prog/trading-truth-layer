@@ -15,6 +15,7 @@ from sqlalchemy import and_, or_, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.rls_context import verified_workspace_rls_scope
 from app.models.audit_event import AuditEvent
 from app.models.institutional_evidence_connectivity import IECInstitutionalProfileModel
 from app.services.institutional_source_topology.service import (
@@ -98,13 +99,15 @@ def _commit(db: Session) -> None:
 
 
 def _account_identity_projections(
+    db: Session,
     *,
     workspace_id: int,
 ) -> dict[str, dict[str, Any]]:
     """Resolve safe account projections through the canonical topology service."""
-    result = institutional_account_topology_service.list_workspace_account_profile_projections(
-        int(workspace_id)
-    )
+    with verified_workspace_rls_scope(db, workspace_id=workspace_id):
+        result = institutional_account_topology_service.list_workspace_account_profile_projections(
+            int(workspace_id)
+        )
     if int(result.get("workspace_id") or 0) != int(workspace_id):
         raise PTLConflict("Institutional Source Topology returned a different workspace.")
     items = result.get("items")
@@ -126,10 +129,9 @@ def _get_account_identity_projection(
     workspace_id: int,
     workspace_account_id: str | None,
 ) -> dict[str, Any]:
-    del db  # Account identity and binding persistence is owned by Institutional Source Topology.
     if not workspace_account_id:
         raise PTLConflict("The account profile is missing its canonical workspace-account reference.")
-    projection = _account_identity_projections(workspace_id=workspace_id).get(str(workspace_account_id))
+    projection = _account_identity_projections(db, workspace_id=workspace_id).get(str(workspace_account_id))
     if projection is None:
         raise PTLNotFound("The canonical workspace account is unavailable in this workspace.")
     return dict(projection)
