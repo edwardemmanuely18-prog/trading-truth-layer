@@ -25,8 +25,6 @@ export const V2_DOMAIN_GUIDEBOOKS: readonly GuidebookDomain[] = [
       "Source registration, provider connections, acquisition engines, institutional connectivity, adapter governance, agent-assisted acquisition and operational diagnostics.",
     slug: "evidence-acquisition",
     auditState: "AWAITING_AUDIT",
-    publicationState: "IN_PREPARATION",
-    publicationState: "PREVIEW_AVAILABLE",
     publicationState: "PREVIEW_AVAILABLE",
   },
   {
