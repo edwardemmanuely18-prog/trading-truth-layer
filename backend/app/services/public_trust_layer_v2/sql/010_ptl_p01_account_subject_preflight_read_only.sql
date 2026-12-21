@@ -28,6 +28,33 @@ WHERE schemaname='public'
   AND tablename IN ('workspace_accounts','workspace_account_source_bindings','ttl_ptl_subjects_v2')
 ORDER BY tablename, policyname;
 
+-- The upstream account tables are expected to have RLS enabled. Confirm that
+-- each has a runtime SELECT policy bound to ttl.workspace_id.
+SELECT expected.table_name,
+       COALESCE(c.relrowsecurity, false) AS rls_enabled,
+       EXISTS (
+           SELECT 1
+           FROM pg_policies p
+           WHERE p.schemaname='public'
+             AND p.tablename=expected.table_name
+             AND p.cmd='SELECT'
+             AND 'ttl_app_runtime' = ANY(p.roles)
+             AND COALESCE(p.qual, '') LIKE '%ttl.workspace_id%'
+       ) AS runtime_select_policy_is_workspace_scoped
+FROM (VALUES
+    ('workspace_accounts'),
+    ('workspace_account_source_bindings')
+) AS expected(table_name)
+LEFT JOIN pg_class c
+  ON c.oid=to_regclass('public.' || expected.table_name)
+ORDER BY expected.table_name;
+
+SELECT workspace_id, workspace_account_id, count(*) AS duplicate_count
+FROM public.workspace_accounts
+GROUP BY workspace_id, workspace_account_id
+HAVING count(*) > 1
+ORDER BY workspace_id, workspace_account_id;
+
 SELECT conname, pg_get_constraintdef(oid) AS definition
 FROM pg_constraint
 WHERE conrelid = to_regclass('public.workspace_accounts')
@@ -57,12 +84,16 @@ ORDER BY conname;
 
 -- Required before apply:
 -- 1. Both upstream account tables and the PTL subject table exist.
--- 2. The upstream topology schema does not declare RLS on these two tables.
---    Existing reads must continue through the authenticated topology service,
---    whose repository filters both account and binding reads by workspace_id.
+-- 2. Both upstream account tables have RLS enabled and an authenticated runtime
+--    SELECT policy scoped to ttl.workspace_id. Review the policy output above.
+--    P01 reads these records only through Institutional Source Topology while
+--    verified_workspace_rls_scope is active. The SQLAlchemy after_begin hook
+--    propagates that verified user/workspace context into the repository's
+--    independent SessionLocal sessions. Do not disable or relax upstream RLS.
 --    This migration will not add or alter upstream RLS policies.
--- 3. Workspace-account IDs have no (workspace_id, workspace_account_id)
---    duplicates; workspace_account_id is also globally primary-key unique.
+-- 3. The duplicate-reference query above returns no rows. The existing
+--    workspace_account_id primary key is globally unique; the apply script
+--    adds the composite (workspace_id, workspace_account_id) key for the FK.
 -- 4. Existing PTL subject types contain only INSTITUTION, FUND or STRATEGY.
--- 5. Controlled activation function is installed.
+-- 5. The controlled activation function is installed.
 -- Stop if any prerequisite is absent or ambiguous; do not apply.
