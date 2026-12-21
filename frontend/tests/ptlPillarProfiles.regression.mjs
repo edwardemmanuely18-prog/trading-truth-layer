@@ -64,7 +64,7 @@ for (const id of ["analytics", "events-timeline", "evidence-market-dependencies"
 
 // Directory is scoped to an existing ACTIVE PTL subject.
 check(directory.includes("getPTLSubject(workspaceId, subjectId)"), "directory reads an existing PTL subject");
-check(directory.includes("selected.profile_status !== \"ACTIVE\""), "directory denies non-ACTIVE subjects");
+check(directory.includes("loadedSubject.profile_status !== \"ACTIVE\""), "directory denies non-ACTIVE subjects");
 check(directory.includes("loadedSubject.workspace_id !== workspaceId"), "directory verifies workspace identity");
 check(directory.includes("loadedSubject.subject_id !== subjectId"), "directory verifies subject identity");
 check(directory.includes("getPTLInstitutionalClaims(workspaceId, subjectId)"), "directory reads existing subject-scoped canonical claims");
