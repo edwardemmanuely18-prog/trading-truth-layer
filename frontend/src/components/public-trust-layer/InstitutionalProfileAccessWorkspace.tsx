@@ -8,6 +8,7 @@ import {
   Building2,
   CheckCircle2,
   CircleAlert,
+  Database,
   FileSearch,
   Landmark,
   LoaderCircle,
@@ -38,12 +39,14 @@ const SUBJECT_TYPES: Array<{ value: "ALL" | PTLSubjectType; label: string }> = [
   { value: "INSTITUTION", label: "Institutions" },
   { value: "FUND", label: "Funds" },
   { value: "STRATEGY", label: "Strategies" },
+  { value: "ACCOUNT", label: "Accounts" },
 ];
 
 function typeLabel(value: PTLSubjectType): string {
   if (value === "INSTITUTION") return "Institution";
   if (value === "FUND") return "Fund";
-  return "Strategy";
+  if (value === "STRATEGY") return "Strategy";
+  return "Account";
 }
 
 function statusClass(status: PTLSubject["profile_status"]): string {
@@ -61,7 +64,8 @@ function formatDate(value: string | null | undefined): string {
 function subjectIcon(type: PTLSubjectType) {
   if (type === "INSTITUTION") return <Landmark className="h-4 w-4 text-teal-700" aria-hidden="true" />;
   if (type === "FUND") return <Wallet className="h-4 w-4 text-blue-700" aria-hidden="true" />;
-  return <Target className="h-4 w-4 text-amber-700" aria-hidden="true" />;
+  if (type === "STRATEGY") return <Target className="h-4 w-4 text-amber-700" aria-hidden="true" />;
+  return <Database className="h-4 w-4 text-violet-700" aria-hidden="true" />;
 }
 
 function SectionFrame({
@@ -150,6 +154,7 @@ export default function InstitutionalProfileAccessWorkspace({ workspaceId }: { w
     institution: subjects.filter((subject) => subject.subject_type === "INSTITUTION").length,
     fund: subjects.filter((subject) => subject.subject_type === "FUND").length,
     strategy: subjects.filter((subject) => subject.subject_type === "STRATEGY").length,
+    account: subjects.filter((subject) => subject.subject_type === "ACCOUNT").length,
   }), [subjects]);
 
   useEffect(() => {
@@ -226,7 +231,7 @@ export default function InstitutionalProfileAccessWorkspace({ workspaceId }: { w
             </div>
             <h1 className="mt-3 text-2xl font-semibold tracking-tight sm:text-3xl">Institutional Profile Access</h1>
             <p className="mt-2 max-w-2xl text-sm leading-6 text-blue-100/90">
-              Select an existing institution, fund or strategy profile to inspect its governed identity and open its internal presentation.
+              Select an existing institution, fund, strategy or account profile to inspect its governed identity and open its internal presentation.
             </p>
           </div>
           <Link href={`/workspace/${workspaceId}/public-trust-layer/fund-institution-strategy-profile`} className="inline-flex items-center gap-2 rounded-xl border border-white/25 bg-white/10 px-3 py-2 text-xs font-semibold text-white hover:bg-white/15">
@@ -245,10 +250,10 @@ export default function InstitutionalProfileAccessWorkspace({ workspaceId }: { w
       <SectionFrame
         number="01"
         eyebrow="Subject architecture"
-        title="Three distinct subjects. Shared governed infrastructure."
-        description="Each institution, fund and strategy remains its own PTL subject record. Profile identity is not merged across subject types."
+        title="Four distinct subjects. Shared governed infrastructure."
+        description="Institution, fund, strategy and account identities remain separate PTL subject records. Account identity is anchored to Institutional Source Topology; BrokerAccount reconciliation is not inferred."
       >
-        <div className="grid gap-3 md:grid-cols-3">
+        <div className="grid gap-3 md:grid-cols-4">
           <article className="rounded-xl border border-slate-200 border-l-4 border-l-teal-600 bg-white p-4">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-sm font-semibold text-slate-900"><Landmark className="h-4 w-4 text-teal-700" /> Institution</div>
@@ -262,6 +267,13 @@ export default function InstitutionalProfileAccessWorkspace({ workspaceId }: { w
               <span className="text-2xl font-semibold tabular-nums text-slate-950">{loading ? "—" : subjectCounts.fund}</span>
             </div>
             <p className="mt-2 text-xs leading-5 text-slate-500">Vehicle structure, investment operations and fund context.</p>
+          </article>
+          <article className="rounded-xl border border-slate-200 border-l-4 border-l-violet-600 bg-white p-4">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-sm font-semibold text-slate-900"><Database className="h-4 w-4 text-violet-700" /> Account</div>
+              <span className="text-2xl font-semibold tabular-nums text-slate-950">{loading ? "—" : subjectCounts.account}</span>
+            </div>
+            <p className="mt-2 text-xs leading-5 text-slate-500">Canonical workspace identity, provider context and authoritative source bindings.</p>
           </article>
           <article className="rounded-xl border border-slate-200 border-l-4 border-l-amber-500 bg-white p-4">
             <div className="flex items-center justify-between gap-2">
@@ -336,7 +348,7 @@ export default function InstitutionalProfileAccessWorkspace({ workspaceId }: { w
               <div className="rounded-lg border border-dashed border-slate-300 bg-white px-4 py-8 text-center">
                 <CircleAlert className="mx-auto h-5 w-5 text-slate-400" />
                 <p className="mt-2 text-xs font-semibold text-slate-800">No matching profile subjects</p>
-                <p className="mt-1 text-[11px] leading-5 text-slate-500">Create the institution, fund or strategy in Profile Foundation first.</p>
+                <p className="mt-1 text-[11px] leading-5 text-slate-500">Create or authorize the relevant subject in Profile Foundation first.</p>
               </div>
             ) : (
               <div className="max-h-[34rem] space-y-2 overflow-y-auto pr-1">
@@ -373,10 +385,28 @@ export default function InstitutionalProfileAccessWorkspace({ workspaceId }: { w
                   </div>
                   <div className="grid gap-3 p-4 sm:grid-cols-2 xl:grid-cols-4">
                     <div className="rounded-lg bg-slate-50 p-3"><div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Subject type</div><div className="mt-1 text-xs font-semibold text-slate-900">{typeLabel(selectedSubject.subject_type)}</div></div>
-                    <div className="rounded-lg bg-slate-50 p-3"><div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Jurisdiction</div><div className="mt-1 break-words text-xs font-semibold text-slate-900">{selectedSubject.jurisdiction || "Not declared"}</div></div>
-                    <div className="rounded-lg bg-slate-50 p-3"><div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">IEC association</div><div className="mt-1 text-xs font-semibold text-slate-900">{selectedSubject.iec_institutional_profile_id ? "Identity linked" : "Not linked"}</div></div>
-                    <div className="rounded-lg bg-slate-50 p-3"><div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Active relationships</div><div className="mt-1 text-xs font-semibold tabular-nums text-slate-900">{detailLoading ? "—" : activeRelationships.length}</div></div>
+                    {selectedSubject.subject_type === "ACCOUNT" ? (
+                      <>
+                        <div className="rounded-lg bg-slate-50 p-3"><div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Provider</div><div className="mt-1 break-words text-xs font-semibold text-slate-900">{selectedSubject.account_identity?.provider_name ?? "Not available"}</div></div>
+                        <div className="rounded-lg bg-slate-50 p-3"><div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Environment</div><div className="mt-1 text-xs font-semibold text-slate-900">{formatPtlDisplayLabel(selectedSubject.account_identity?.environment ?? "UNKNOWN")}</div></div>
+                        <div className="rounded-lg bg-slate-50 p-3"><div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Identity state</div><div className="mt-1 text-xs font-semibold text-slate-900">{formatPtlDisplayLabel(selectedSubject.account_identity?.identity_state ?? "NOT AVAILABLE")}</div></div>
+                      </>
+                    ) : (
+                      <>
+                        <div className="rounded-lg bg-slate-50 p-3"><div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Jurisdiction</div><div className="mt-1 break-words text-xs font-semibold text-slate-900">{selectedSubject.jurisdiction || "Not declared"}</div></div>
+                        <div className="rounded-lg bg-slate-50 p-3"><div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">IEC association</div><div className="mt-1 text-xs font-semibold text-slate-900">{selectedSubject.iec_institutional_profile_id ? "Identity linked" : "Not linked"}</div></div>
+                        <div className="rounded-lg bg-slate-50 p-3"><div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Active relationships</div><div className="mt-1 text-xs font-semibold tabular-nums text-slate-900">{detailLoading ? "—" : activeRelationships.length}</div></div>
+                      </>
+                    )}
                   </div>
+                  {selectedSubject.subject_type === "ACCOUNT" ? (
+                    <div className="grid gap-3 border-t border-slate-100 p-4 sm:grid-cols-2 xl:grid-cols-4">
+                      <div><div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Provider account reference</div><div className="mt-1 font-mono text-xs font-semibold text-slate-900">{selectedSubject.account_identity?.provider_account_id_masked ?? "Not available"}</div></div>
+                      <div><div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Platform / currency</div><div className="mt-1 text-xs font-semibold text-slate-900">{selectedSubject.account_identity?.platform ?? "Not declared"} / {selectedSubject.account_identity?.currency ?? "Not declared"}</div></div>
+                      <div><div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Active authoritative bindings</div><div className="mt-1 text-xs font-semibold tabular-nums text-slate-900">{selectedSubject.account_identity?.active_authoritative_binding_count ?? "—"}</div></div>
+                      <div><div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Broker account reconciliation</div><div className="mt-1 text-xs font-semibold text-slate-900">Not established</div></div>
+                    </div>
+                  ) : null}
                   <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 px-4 py-3">
                     <p className="max-w-xl text-[10px] leading-5 text-slate-500">Opening a profile is an internal viewing action. It does not activate, verify, approve, publish or grant external access to the subject.</p>
                     {selectedSubject.profile_status === "ACTIVE" ? (
@@ -405,7 +435,7 @@ export default function InstitutionalProfileAccessWorkspace({ workspaceId }: { w
 
                 <div className="grid gap-4 lg:grid-cols-2">
                   <section className="rounded-xl border border-slate-200 bg-white p-4">
-                    <div className="flex items-center gap-2"><Network className="h-4 w-4 text-blue-700" /><h4 className="text-xs font-semibold text-slate-900">Subject relationships</h4></div>
+                    <div className="flex items-center gap-2"><Network className="h-4 w-4 text-blue-700" /><h4 className="text-xs font-semibold text-slate-900">{selectedSubject.subject_type === "ACCOUNT" ? "Account relationships" : "Subject relationships"}</h4></div>
                     {detailLoading ? <p className="mt-3 text-[11px] text-slate-500">Loading governed relationships…</p> : activeRelationships.length === 0 ? <p className="mt-3 text-[11px] leading-5 text-slate-500">No active relationships are recorded for this subject.</p> : (
                       <div className="mt-3 space-y-2">
                         {activeRelationships.slice(0, 5).map((relationship) => {
@@ -424,8 +454,14 @@ export default function InstitutionalProfileAccessWorkspace({ workspaceId }: { w
                   </section>
 
                   <section className="rounded-xl border border-slate-200 bg-white p-4">
-                    <div className="flex items-center gap-2"><FileSearch className="h-4 w-4 text-blue-700" /><h4 className="text-xs font-semibold text-slate-900">Entity discovery context</h4></div>
-                    {selectedSubject.subject_type !== "INSTITUTION" ? (
+                    <div className="flex items-center gap-2"><FileSearch className="h-4 w-4 text-blue-700" /><h4 className="text-xs font-semibold text-slate-900">{selectedSubject.subject_type === "ACCOUNT" ? "Account source topology" : "Entity discovery context"}</h4></div>
+                    {selectedSubject.subject_type === "ACCOUNT" ? (
+                      <div className="mt-3 space-y-2 text-[11px] leading-5 text-slate-600">
+                        <p>Account identity and source bindings are read from Institutional Source Topology. PTL does not infer parent institutions, merge broker account identifiers, or expose connection credentials.</p>
+                        <p>{selectedSubject.account_identity?.active_provider_connection_count ?? 0} active provider-connection bindings · {selectedSubject.account_identity?.active_provider_source_context_count ?? 0} active provider-source-context bindings.</p>
+                        <p>Native provider/server reconciliation with BrokerAccount remains unestablished.</p>
+                      </div>
+                    ) : selectedSubject.subject_type !== "INSTITUTION" ? (
                       <p className="mt-3 text-[11px] leading-5 text-slate-500">Fund and strategy candidates are discovered from an IEC-linked institution subject. Select the governing institution to inspect its discovery context.</p>
                     ) : !selectedSubject.iec_institutional_profile_id ? (
                       <p className="mt-3 text-[11px] leading-5 text-slate-500">No IEC identity is linked to this institution subject. Link an existing IEC institutional identity in Profile Foundation to make its read-only registry discovery context available.</p>
@@ -472,7 +508,7 @@ export default function InstitutionalProfileAccessWorkspace({ workspaceId }: { w
               <div className="flex min-h-80 flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-slate-50 px-5 text-center">
                 <CircleAlert className="h-7 w-7 text-slate-400" />
                 <h3 className="mt-3 text-sm font-semibold text-slate-900">Select a profile subject</h3>
-                <p className="mt-1 max-w-sm text-xs leading-5 text-slate-500">Choose an existing institution, fund or strategy to inspect its profile context and access eligibility.</p>
+                <p className="mt-1 max-w-sm text-xs leading-5 text-slate-500">Choose an existing institution, fund, strategy or account to inspect its profile context and access eligibility.</p>
               </div>
             )}
           </div>
@@ -480,7 +516,7 @@ export default function InstitutionalProfileAccessWorkspace({ workspaceId }: { w
       </SectionFrame>
 
       <footer className="rounded-xl border border-blue-200 bg-blue-50/60 px-4 py-3 text-[11px] leading-5 text-blue-950">
-        <div className="flex items-start gap-2"><ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" /><p>Institutional Profile Access is an internal presentation entry point. A PTL subject record, IEC identity association, evidence discovery candidate, active lifecycle state, Trust Intelligence assessment and public publication are separate governance facts.</p></div>
+        <div className="flex items-start gap-2"><ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" /><p>Profile Access is an internal presentation entry point. PTL account identity is anchored to Institutional Source Topology; BrokerAccount reconciliation, evidence discovery, active lifecycle state, Trust Intelligence assessment and public publication remain separate governance facts.</p></div>
       </footer>
     </div>
   );
