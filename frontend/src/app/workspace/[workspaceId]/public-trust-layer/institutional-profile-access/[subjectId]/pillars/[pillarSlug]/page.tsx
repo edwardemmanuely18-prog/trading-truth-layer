@@ -1,7 +1,6 @@
 "use client";
 
 import { useParams } from "next/navigation";
-import { Layers3 } from "lucide-react";
 import Navbar from "@/components/Navbar";
 import EntitlementPageGate from "@/components/entitlement/EntitlementPageGate";
 import WorkspaceRequestFailureNotice from "@/components/WorkspaceRequestFailureNotice";
