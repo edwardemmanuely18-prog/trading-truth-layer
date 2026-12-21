@@ -80,13 +80,15 @@ type RelatedStrategyPath = {
 function typeLabel(type: PTLSubject["subject_type"]): string {
   if (type === "INSTITUTION") return "Institution";
   if (type === "FUND") return "Fund";
-  return "Strategy";
+  if (type === "STRATEGY") return "Strategy";
+  return "Account";
 }
 
 function typeIcon(type: PTLSubject["subject_type"]) {
   if (type === "INSTITUTION") return <Landmark className="h-5 w-5" />;
   if (type === "FUND") return <Wallet className="h-5 w-5" />;
-  return <Target className="h-5 w-5" />;
+  if (type === "STRATEGY") return <Target className="h-5 w-5" />;
+  return <Database className="h-5 w-5" />;
 }
 
 function safeExternalUrl(value: string | null | undefined): string | null {
@@ -923,6 +925,98 @@ export default function InstitutionalProfilePresentation({
           <Link href={accessHref} className="rounded-xl border border-slate-300 px-4 py-2.5 text-xs font-semibold text-slate-700">Back to Profile Access</Link>
         </div>
       </section>
+    );
+  }
+
+  if (subject.subject_type === "ACCOUNT") {
+    const account = subject.account_identity;
+    const accountFields = [
+      ["Provider", account?.provider_name ?? "Not available"],
+      ["Provider identifier", account?.provider_id ?? "Not available"],
+      ["Platform", account?.platform ?? "Not declared"],
+      ["Environment", formatPtlDisplayLabel(account?.environment ?? "UNKNOWN")],
+      ["Identity state", formatPtlDisplayLabel(account?.identity_state ?? "NOT AVAILABLE")],
+      ["Account reference", account?.provider_account_id_masked ?? "Not available"],
+      ["Account type", account?.account_type ?? "Not declared"],
+      ["Currency", account?.currency ?? "Not declared"],
+      ["First observed", displayDate(account?.first_seen_at ?? null)],
+      ["Last observed", displayDate(account?.last_seen_at ?? null)],
+      ["Active provider-connection bindings", String(account?.active_provider_connection_count ?? 0)],
+      ["Active provider-source-context bindings", String(account?.active_provider_source_context_count ?? 0)],
+      ["Total source bindings", String(account?.source_count ?? 0)],
+    ] as const;
+
+    return (
+      <div className="space-y-5">
+        <header className="overflow-hidden rounded-2xl bg-gradient-to-br from-slate-950 via-blue-950 to-[#063b70] text-white shadow-md">
+          <div className="border-b border-white/10 px-5 py-3 sm:px-7">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-xs font-semibold"><ShieldCheck className="h-4 w-4 text-cyan-300" /> TTL <span className="text-blue-200">Public Trust Layer</span></div>
+              <div className="flex flex-wrap gap-2 text-[10px] font-semibold text-blue-100">
+                <span className="rounded-full border border-white/20 px-2.5 py-1">Workspace {workspaceId}</span>
+                <span className="rounded-full border border-emerald-300/30 bg-emerald-400/10 px-2.5 py-1 text-emerald-100">Internal account profile</span>
+                <span className="rounded-full border border-white/20 px-2.5 py-1">External disclosure unavailable</span>
+              </div>
+            </div>
+          </div>
+          <div className="p-5 sm:p-7">
+            <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.17em] text-cyan-200"><Database className="h-4 w-4" /> Account · Active PTL subject</div>
+            <h1 className="mt-3 break-words text-2xl font-semibold tracking-tight sm:text-4xl [overflow-wrap:anywhere]">{subject.display_name}</h1>
+            <p className="mt-2 max-w-3xl text-sm leading-6 text-blue-100">Canonical account identity presentation from Institutional Source Topology. This profile does not infer parent institution, account ownership, trading performance, financial position, risk outcomes or verification status beyond explicitly materialized source fields.</p>
+            <div className="mt-4 flex flex-wrap gap-2">
+              <span className="rounded-full border border-white/20 bg-white/10 px-3 py-1.5 text-[10px] font-semibold">Profile version {subject.version}</span>
+              <span className="rounded-full border border-white/20 bg-white/10 px-3 py-1.5 text-[10px] font-semibold">{formatPtlDisplayLabel(account?.identity_state ?? "NOT AVAILABLE")}</span>
+              <span className="rounded-full border border-white/20 bg-white/10 px-3 py-1.5 text-[10px] font-semibold">BrokerAccount link not reconciled</span>
+            </div>
+          </div>
+        </header>
+
+        <nav aria-label="Account profile sections" className="flex flex-wrap gap-2">
+          <a href="#account-overview" className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-[11px] font-semibold text-slate-700">Overview</a>
+          <a href="#account-identity" className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-[11px] font-semibold text-slate-700">Identity & Source Connections</a>
+        </nav>
+
+        <section id="account-overview" className="scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+          <SectionHeading eyebrow="Account profile · Overview" title="Canonical account identity" detail="This PTL account subject references one workspace-scoped Institutional Source Topology account. The provider registry remains the identity authority." />
+          {account ? (
+            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+              {accountFields.map(([label, value]) => (
+                <article key={label} className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                  <div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">{label}</div>
+                  <div className="mt-1 break-words text-sm font-semibold text-slate-900 [overflow-wrap:anywhere]">{value}</div>
+                </article>
+              ))}
+            </div>
+          ) : (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs leading-5 text-amber-950">The canonical account identity projection is unavailable. No account values have been inferred.</div>
+          )}
+        </section>
+
+        <section id="account-identity" className="scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+          <SectionHeading eyebrow="Account profile · Identity & source connections" title="Provider and source-binding state" detail="Only safe identity metadata and source-binding counts are presented. Connection credentials, raw provider metadata, source payloads and secrets are never part of this PTL profile." />
+          <div className="grid gap-3 sm:grid-cols-2">
+            <article className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+              <div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Active authoritative bindings</div>
+              <div className="mt-2 text-2xl font-semibold tabular-nums text-slate-950">{account?.active_authoritative_binding_count ?? "—"}</div>
+              <p className="mt-1 text-[10px] leading-5 text-slate-500">Provider connection and provider source context bindings.</p>
+            </article>
+            <article className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+              <div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">BrokerAccount reconciliation</div>
+              <div className="mt-2 text-sm font-semibold text-slate-900">NOT RECONCILED</div>
+              <p className="mt-1 text-[10px] leading-5 text-slate-500">The BrokerAccount identity contains server/environment dimensions not represented by an equivalent explicit workspace-account link. No automatic identity merge is performed.</p>
+            </article>
+          </div>
+          <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-[11px] leading-5 text-amber-950">
+            <div className="font-semibold">Internal identity presentation only</div>
+            <p className="mt-1">This account profile does not currently expose account-scoped analytics, event timelines, evidence, market dependencies, investigations, claim governance or external publication. Those projections must be implemented against their authoritative domain contracts and exact account scope before being displayed.</p>
+          </div>
+        </section>
+
+        <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
+          <p className="text-[10px] leading-5 text-slate-600">Opening this account profile is read-only. It does not activate a provider connection, alter source bindings, reconcile BrokerAccount identities, publish data or grant recipient access.</p>
+          <Link href={accessHref} className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-[10px] font-semibold text-slate-700 hover:bg-slate-100"><ArrowLeft className="h-3.5 w-3.5" /> Back to Profile Access</Link>
+        </section>
+      </div>
     );
   }
 
