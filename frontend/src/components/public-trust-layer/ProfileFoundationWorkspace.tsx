@@ -103,7 +103,8 @@ function todayLocal(): string {
 }
 
 function subjectTypeLabel(value: string): string {
-  return SUBJECT_LABELS[value as PTLSubjectType] ?? formatPtlDisplayLabel(value);
+  if (value === "ACCOUNT") return "Account";
+  return SUBJECT_LABELS[value as PTLFoundationalSubjectType] ?? formatPtlDisplayLabel(value);
 }
 
 function formatDate(value: string | null | undefined): string {
@@ -142,7 +143,10 @@ function SectionCard({ title, description, children, className }: {
 export default function ProfileFoundationWorkspace({ workspaceId }: { workspaceId: number }) {
   const [subjects, setSubjects] = useState<PTLSubject[]>([]);
   const [accountCandidates, setAccountCandidates] = useState<PTLAccountSubjectCandidate[]>([]);
+  const [accountCandidateTotal, setAccountCandidateTotal] = useState(0);
+  const [accountCandidatesHasMore, setAccountCandidatesHasMore] = useState(false);
   const [accountCandidatesLoading, setAccountCandidatesLoading] = useState(true);
+  const [accountCandidatesLoadingMore, setAccountCandidatesLoadingMore] = useState(false);
   const [accountCandidatesError, setAccountCandidatesError] = useState<string | null>(null);
   const [selectedSubjectId, setSelectedSubjectId] = useState<string | null>(null);
   const [relationships, setRelationships] = useState<PTLRelationship[]>([]);
@@ -241,8 +245,12 @@ export default function ProfileFoundationWorkspace({ workspaceId }: { workspaceI
           throw new Error("Institutional Account Registry returned a different workspace.");
         }
         setAccountCandidates(candidateResult.items);
+        setAccountCandidateTotal(candidateResult.total);
+        setAccountCandidatesHasMore(candidateResult.has_more);
       } catch {
         setAccountCandidates([]);
+        setAccountCandidateTotal(0);
+        setAccountCandidatesHasMore(false);
         setAccountCandidatesError("Canonical account candidates are unavailable. No account identities were inferred or created.");
       } finally {
         setAccountCandidatesLoading(false);
@@ -266,6 +274,29 @@ export default function ProfileFoundationWorkspace({ workspaceId }: { workspaceI
     if (!newSubjectOpen) return;
     newSubjectFormRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   }, [newSubjectOpen]);
+
+  const loadMoreAccountCandidates = useCallback(async () => {
+    if (accountCandidatesLoadingMore || accountCandidatesLoading || !accountCandidatesHasMore) return;
+    setAccountCandidatesLoadingMore(true);
+    setAccountCandidatesError(null);
+    try {
+      const nextPage = Math.floor(accountCandidates.length / 100) + 1;
+      const result = await listPTLAccountSubjectCandidates(workspaceId, nextPage, 100);
+      if (result.workspace_id !== workspaceId) {
+        throw new Error("Institutional Account Registry returned a different workspace.");
+      }
+      setAccountCandidates((current) => {
+        const existing = new Set(current.map((item) => item.workspace_account_id));
+        return [...current, ...result.items.filter((item) => !existing.has(item.workspace_account_id))];
+      });
+      setAccountCandidateTotal(result.total);
+      setAccountCandidatesHasMore(result.has_more);
+    } catch {
+      setAccountCandidatesError("Additional canonical account candidates could not be loaded.");
+    } finally {
+      setAccountCandidatesLoadingMore(false);
+    }
+  }, [accountCandidates, accountCandidatesHasMore, accountCandidatesLoading, accountCandidatesLoadingMore, workspaceId]);
 
   const refreshIecProfiles = useCallback(async () => {
     setIecProfilesLoading(true);
@@ -661,7 +692,7 @@ export default function ProfileFoundationWorkspace({ workspaceId }: { workspaceI
   }), [subjects]);
 
   const accountCandidateCounts = useMemo(() => ({
-    total: accountCandidates.length,
+    loaded: accountCandidates.length,
     available: accountCandidates.filter((candidate) => candidate.available_for_profile).length,
     linked: accountCandidates.filter((candidate) => candidate.already_linked).length,
     blocked: accountCandidates.filter((candidate) => !candidate.available_for_profile && !candidate.already_linked).length,
@@ -764,10 +795,10 @@ export default function ProfileFoundationWorkspace({ workspaceId }: { workspaceI
       >
         <div className="grid gap-3 sm:grid-cols-4">
           {[
-            ["Registry accounts", accountCandidatesLoading ? "—" : String(accountCandidateCounts.total), "Canonical workspace account records"],
-            ["Eligible identities", accountCandidatesLoading ? "—" : String(accountCandidateCounts.available), "Verified with an active authoritative source binding"],
-            ["Already profiled", accountCandidatesLoading ? "—" : String(accountCandidateCounts.linked), "Existing PTL account subjects"],
-            ["Not yet eligible", accountCandidatesLoading ? "—" : String(accountCandidateCounts.blocked), "Unverified or without an active authoritative binding"],
+            ["Registry accounts", accountCandidatesLoading ? "—" : String(accountCandidateTotal), "Total canonical workspace account records"],
+            ["Eligible identities", accountCandidatesLoading ? "—" : String(accountCandidateCounts.available), "Eligible in the loaded rows"],
+            ["Already profiled", accountCandidatesLoading ? "—" : String(accountCandidateCounts.linked), "Linked in the loaded rows"],
+            ["Not yet eligible", accountCandidatesLoading ? "—" : String(accountCandidateCounts.blocked), "Blocked in the loaded rows"],
           ].map(([label, value, detail]) => (
             <article key={label} className="rounded-xl border border-slate-200 bg-white p-3">
               <div className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-500">{label}</div>
@@ -823,8 +854,14 @@ export default function ProfileFoundationWorkspace({ workspaceId }: { workspaceI
                 ))}
               </tbody>
             </table>
-            <div className="border-t border-slate-100 px-3 py-2 text-[10px] leading-5 text-slate-500">
-              Source of truth: Institutional Source Topology. Evidence Registry backfill alone does not qualify an account for profile creation. BrokerAccount reconciliation: not established.
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 px-3 py-2 text-[10px] leading-5 text-slate-500">
+              <span>Showing {accountCandidates.length} of {accountCandidateTotal} · Source: Institutional Source Topology. Evidence Registry backfill alone is insufficient. BrokerAccount reconciliation: not established.</span>
+              {accountCandidatesHasMore ? (
+                <button type="button" onClick={() => void loadMoreAccountCandidates()} disabled={accountCandidatesLoadingMore} className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-[10px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+                  {accountCandidatesLoadingMore ? <LoaderCircle className="h-3 w-3 animate-spin" /> : null}
+                  Load more accounts
+                </button>
+              ) : null}
             </div>
           </div>
         )}
