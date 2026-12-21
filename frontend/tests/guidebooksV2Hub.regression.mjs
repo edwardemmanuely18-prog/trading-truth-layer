@@ -12,6 +12,8 @@ const readerRoute = readFileSync(resolve(appRoot, "src/app/guidebooks/domains/ev
 const domain02ReaderRoute = readFileSync(resolve(appRoot, "src/app/guidebooks/domains/evidence-registry/page.tsx"), "utf8");
 const publicContent = readFileSync(resolve(appRoot, "public/guidebooks/domain-01-evidence-acquisition.md"), "utf8");
 const sourceDocument = readFileSync(resolve(appRoot, "../docs/guidebooks/domain-01-evidence-acquisition.md"), "utf8");
+const publicStartMarker = "<!-- CUSTOMER_GUIDEBOOK_START -->";
+const publicEndMarker = "<!-- CUSTOMER_GUIDEBOOK_END -->";
 const domain02PublicContent = readFileSync(resolve(appRoot, "public/guidebooks/domain-02-evidence-registry.md"), "utf8");
 const domain02SourceDocument = readFileSync(resolve(appRoot, "../docs/guidebooks/domain-02-evidence-registry.md"), "utf8");
 const domain02PublicStart = domain02SourceDocument.indexOf(publicStartMarker);
@@ -20,8 +22,6 @@ assert.ok(domain02PublicStart >= 0 && domain02PublicEnd > domain02PublicStart, "
 const domain02CanonicalPublicSource = domain02SourceDocument
   .slice(domain02PublicStart + publicStartMarker.length, domain02PublicEnd)
   .trim();
-const publicStartMarker = "<!-- CUSTOMER_GUIDEBOOK_START -->";
-const publicEndMarker = "<!-- CUSTOMER_GUIDEBOOK_END -->";
 const publicStart = sourceDocument.indexOf(publicStartMarker);
 const publicEnd = sourceDocument.indexOf(publicEndMarker, publicStart + publicStartMarker.length);
 assert.ok(publicStart >= 0 && publicEnd > publicStart, "The master source must clearly mark the public guidebook content.");
