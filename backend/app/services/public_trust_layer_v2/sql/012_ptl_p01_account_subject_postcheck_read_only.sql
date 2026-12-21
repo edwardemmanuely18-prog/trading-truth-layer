@@ -39,9 +39,12 @@ SELECT has_table_privilege('ttl_app_runtime','public.workspace_accounts','SELECT
        has_table_privilege('ttl_app_runtime','public.workspace_account_source_bindings','SELECT') AS runtime_can_read_account_bindings,
        has_column_privilege('ttl_app_runtime','public.ttl_ptl_subjects_v2','workspace_account_id','INSERT') AS runtime_can_insert_account_reference,
        has_column_privilege('ttl_app_runtime','public.ttl_ptl_subjects_v2','workspace_account_id','UPDATE') AS runtime_can_change_account_reference,
-       has_column_privilege('ttl_app_runtime','public.ttl_ptl_subjects_v2','profile_status','UPDATE') AS runtime_cannot_directly_activate;
+       has_column_privilege('ttl_app_runtime','public.ttl_ptl_subjects_v2','profile_status','UPDATE') AS runtime_can_directly_update_profile_status;
 
--- Expected: both upstream account tables retain ENABLE+FORCE RLS and their
--- original workspace policies; PTL has the composite FK/check/index; runtime
--- may read the account registry through its original RLS policy, may insert a
--- PTL account reference, cannot rewrite it, and cannot directly activate a subject.
+-- Review the output against the actual topology service contract:
+-- upstream account tables are workspace-filtered by the authenticated
+-- Institutional Source Topology service; this migration must not create or
+-- modify their RLS policies. PTL should have the composite FK/check/index.
+-- The new reference must be insertable but not directly updatable by runtime.
+-- profile_status must remain non-updatable directly and use the controlled
+-- SECURITY DEFINER transition function.
