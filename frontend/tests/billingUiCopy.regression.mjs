@@ -12,10 +12,15 @@ for (const [name, source] of [["billing console", billing], ["pricing catalogue"
 }
 assert.doesNotMatch(billing, /reason\.message|\{error\}/, "billing console must not render raw API error details");
 assert.match(billing, /function checkoutFailureMessage\(error: unknown\)/, "checkout failures must have a dedicated safe diagnostic formatter");
-assert.match(billing, /catch \(error\) \{\s*setCheckoutMessage\(checkoutFailureMessage\(error\)\);/, "checkout UI must surface the typed API failure instead of a generic message");
+assert.match(billing, /catch \(error\) \{\s*setCheckoutBusy\(false\);\s*setCheckoutMessage\(checkoutFailureMessage\(error\)\);/, "checkout UI must clear the request lock and surface the typed API failure when creation is rejected");
 assert.match(billing, /HTTP \\?\$\{error\.status\}/, "checkout diagnostics must include the HTTP status");
 assert.match(billing, /error\.payload\?\.code/, "checkout diagnostics must include a safe provider/API error code");
 assert.match(billing, /error\.payload\?\.request_id/, "checkout diagnostics must include a request reference when available");
+assert.match(billing, /disabled=\{!selectedPublishedPrice \|\| checkoutBlocked \|\| checkoutBusy \|\| checkoutPolling\}/, "checkout must remain disabled while Paddle prepares the hosted session");
+assert.match(billing, /checkoutBusy \|\| checkoutPolling \? "Preparing secure checkout…"/, "checkout UI must communicate that secure checkout preparation is still running");
+assert.match(billing, /if \(action === "completed"\) \{\s*setCheckoutPolling\(false\);\s*setCheckoutBusy\(false\);/, "checkout request lock must be released after confirmed completion");
+assert.match(billing, /if \(action === "failed"\) \{\s*setCheckoutPolling\(false\);\s*setCheckoutBusy\(false\);/, "checkout request lock must be released after a terminal processor failure");
+assert.match(billing, /: "Cancel subscription"/, "active subscriptions must expose the customer-facing cancellation action");
 assert.doesNotMatch(billing, /effective entitlements|billing and entitlement records/i, "billing console must use customer-facing plan language");
 assert.match(billing, /Subscription information is temporarily unavailable/, "missing summary must not be represented as no subscription");
 assert.match(billing, /Published subscription offers could not be retrieved/, "catalogue failure must not be represented as an empty published catalogue");
