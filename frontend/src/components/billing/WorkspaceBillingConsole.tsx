@@ -639,13 +639,16 @@ export default function WorkspaceBillingConsole() {
                     </div>
                   ) : null}
                   <div className="grid gap-6 lg:grid-cols-[1fr_auto]">
-                  <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                  <div className="space-y-3">
+                    <p className="text-xs text-slate-500">All dates and times use your workspace timezone: <span className="font-semibold text-slate-700">{workspaceTimezone}</span>.</p>
+                    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                     <div><div className="text-xs text-slate-500">Plan</div><div className="mt-1 font-semibold text-slate-950">{subscription.plan_label}</div></div>
                     <div><div className="text-xs text-slate-500">Recurring price</div><div className="mt-1 font-semibold text-slate-950">{subscription.amount_minor != null && subscription.currency ? formatMinorAmount(subscription.amount_minor, subscription.currency) : "Not available"} <span className="text-xs font-normal text-slate-500">/ {subscription.billing_interval === "year" ? "year" : "month"}</span></div></div>
                     <div><div className="text-xs text-slate-500">Current period ends</div><div className="mt-1 font-semibold text-slate-950">{formatBillingDate(subscription.current_period_end)}</div></div>
                     <div><div className="text-xs text-slate-500">Current period begins</div><div className="mt-1 font-semibold text-slate-950">{formatBillingDate(subscription.current_period_start)}</div></div>
                     <div><div className="text-xs text-slate-500">Subscription created</div><div className="mt-1 font-semibold text-slate-950">{formatBillingDate(subscription.created_at)}</div></div>
                     <div><div className="text-xs text-slate-500">Scheduled cancellation</div><div className="mt-1 font-semibold text-slate-950">{subscription.cancel_at_period_end ? "Yes — period end" : "No"}</div></div>
+                    </div>
                   </div>
                   <div className="lg:min-w-52 lg:border-l lg:border-slate-100 lg:pl-6">
                     <button type="button" disabled={!canCancel || cancellationBusy} onClick={() => void cancelSubscription()} className="w-full rounded-xl border border-rose-300 px-4 py-3 text-sm font-semibold text-rose-800 hover:bg-rose-50 disabled:cursor-not-allowed disabled:border-slate-200 disabled:text-slate-400">{cancellationBusy ? "Submitting…" : subscription.cancel_at_period_end ? "Cancellation scheduled" : "Cancel subscription"}</button>
@@ -696,7 +699,7 @@ export default function WorkspaceBillingConsole() {
               {publishedPlans.length === 0 ? (
                 <div className="rounded-xl border border-slate-200 bg-slate-50 p-5 text-sm leading-6 text-slate-600">{catalogueUnavailable ? "Published subscription offers could not be retrieved. No checkout can be started from this page until billing information is available." : "There are currently no paid subscription offers available to purchase. Only offers that have completed publication are displayed here."} Review the <Link href="/pricing" className="font-semibold text-blue-800 underline">pricing page</Link> for the current publication state.</div>
               ) : (
-                <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(260px,0.75fr)]">
+                <div className="grid gap-5 lg:grid-cols-[minmax(0,1.35fr)_minmax(260px,0.65fr)]">
                   <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
                     {publishedPlans.map((plan) => {
                       const active = selectedPlan === plan.planKey;
@@ -749,7 +752,7 @@ export default function WorkspaceBillingConsole() {
                             ].map(([label, value]) => (
                               <div key={label} className="flex min-w-0 items-center justify-between gap-3 rounded-lg bg-slate-100/80 px-3 py-2">
                                 <dt className="min-w-0 break-words text-[11px] leading-4 text-slate-600">{label}</dt>
-                                <dd className="shrink-0 text-right text-xs font-semibold leading-4 text-slate-900">{value}</dd>
+                                <dd className="min-w-0 max-w-[55%] break-words text-right text-xs font-semibold leading-4 text-slate-900">{value}</dd>
                               </div>
                             ))}
                           </dl>
@@ -787,6 +790,9 @@ export default function WorkspaceBillingConsole() {
             </Panel>
 
             <div className="grid gap-6 xl:grid-cols-2">
+              <p className="col-span-full -mb-3 text-xs text-slate-500">
+                Invoice and transaction timestamps are displayed in the workspace timezone: <span className="font-semibold text-slate-700">{workspaceTimezone}</span>.
+              </p>
               <Panel title="Invoices">
                 {optionalErrors.includes("Invoice history is temporarily unavailable.") ? <p className="text-sm text-slate-500">Invoice history is temporarily unavailable.</p> : invoices.length === 0 ? subscriptionStatus === "trialing" ? <div className="rounded-xl border border-blue-100 bg-blue-50/60 p-4"><div className="font-semibold text-slate-950">Your free trial is active</div><p className="mt-2 text-sm leading-6 text-slate-700">No paid invoice has been issued during the trial. Your first invoice is expected when the trial ends, provided the subscription remains active.</p><div className="mt-3 flex flex-wrap gap-x-5 gap-y-2 text-sm"><span><strong>Trial ends:</strong> {formatBillingDate(subscription?.current_period_end)}</span><span><strong>After trial:</strong> {subscription?.amount_minor != null ? formatMinorAmount(subscription.amount_minor, subscription.currency ?? "USD") : "See subscription terms"} {subscription?.billing_interval === "year" ? "/year" : "/month"}</span></div></div> : isBillingReconciliationPending ? <p className="text-sm leading-6 text-slate-600">No invoice is recorded yet because the subscription notification has not been reconciled into TTL. Paddle issues the first paid invoice after the free trial ends, if the subscription remains active.</p> : <p className="text-sm text-slate-500">No invoice has been issued for this billing account yet. Invoice documents appear here after the provider issues them.</p> : <div className="overflow-x-auto"><table className="w-full min-w-[560px] text-left text-sm"><thead className="text-xs uppercase tracking-wide text-slate-500"><tr><th className="pb-3 pr-4">Invoice</th><th className="pb-3 pr-4">Issued (workspace time)</th><th className="pb-3 pr-4">Total</th><th className="pb-3 pr-4">Status</th><th className="pb-3">Document</th></tr></thead><tbody className="divide-y divide-slate-100">{invoices.map((invoice) => <tr key={invoice.billing_invoice_id}><td className="py-3 pr-4 font-mono text-xs text-slate-700">{invoice.billing_invoice_id.slice(0, 12)}</td><td className="py-3 pr-4 text-slate-600">{formatBillingDate(invoice.issued_at ?? invoice.created_at)}</td><td className="py-3 pr-4 font-medium text-slate-900">{formatMinorAmount(invoice.total_minor, invoice.currency)}</td><td className="py-3 pr-4"><StatusPill value={invoice.invoice_status} /></td><td className="py-3">{isSecureExternalUrl(invoice.invoice_url) ? <button type="button" onClick={() => openInvoice(invoice)} className="font-semibold text-blue-800 underline underline-offset-4">Open invoice</button> : <span className="text-xs text-slate-400">Unavailable</span>}</td></tr>)}</tbody></table></div>}
               </Panel>
