@@ -85,7 +85,7 @@ _EVIDENCE_ACQUISITION_SOURCES_READ = require_v2_capability_and_optional_entitlem
     EVIDENCE_ACQUISITION_READ, "feature.evidence.acquisition.sources.read"
 )
 _EVIDENCE_ACQUISITION_DIAGNOSTICS_READ = require_v2_capability_and_optional_entitlement(
-    EVIDENCE_ACQUISITION_MANAGE, "feature.evidence.acquisition.diagnostics.read"
+    EVIDENCE_ACQUISITION_READ, "feature.evidence.acquisition.diagnostics.read"
 )
 _EVIDENCE_ACQUISITION_ADAPTER_REGISTRY_READ = require_v2_capability_and_optional_entitlement(
     EVIDENCE_ACQUISITION_READ, "feature.evidence.acquisition.adapter_registry.read"
