@@ -324,7 +324,7 @@ export default function GuidebooksPage() {
 
             <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
               {filteredDomains.map((domain) => (
-                <article key={domain.number} className="flex min-h-[245px] min-w-0 flex-col rounded-xl border border-slate-200 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition hover:border-slate-300">
+                <article key={domain.number} className="flex min-h-[285px] min-w-0 flex-col rounded-xl border border-slate-200 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition hover:border-slate-300">
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-mono text-[9px] font-semibold tracking-[0.16em] text-slate-400">DOMAIN {domain.number}</span>
                     <span className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[8px] font-bold uppercase tracking-[0.09em] ${domain.publicationState === "PUBLIC_PREVIEW" ? "border-blue-200 bg-blue-50 text-blue-800" : "border-slate-200 bg-slate-50 text-slate-600"}`}>
@@ -335,19 +335,30 @@ export default function GuidebooksPage() {
                   <h3 className="mt-4 text-base font-semibold tracking-tight text-slate-950">{domain.title}</h3>
                   <p className="mt-1 text-[9px] font-bold uppercase tracking-[0.13em] text-blue-700">{domain.descriptor}</p>
                   <p className="mt-3 flex-1 text-xs leading-5 text-slate-600">{domain.description}</p>
-                  {isAuthenticated && activeWorkspaceId ? (
+                  {domain.guidebookPath ? (
                     <Link
-                      href={domainHref(domain.route)}
-                      className="mt-5 inline-flex min-h-10 items-center justify-between gap-2 rounded-lg border border-slate-200 px-3 py-2 text-[10px] font-semibold text-slate-700 transition hover:border-slate-300 hover:bg-slate-50"
+                      href={domain.guidebookPath}
+                      className="mt-5 inline-flex min-h-10 items-center justify-between gap-2 rounded-lg border border-slate-900 bg-slate-950 px-3 py-2 text-[10px] font-semibold text-white transition hover:bg-slate-800"
                     >
-                      Open workspace audit
+                      Read guidebook
                       <ArrowRight className="h-3.5 w-3.5" />
                     </Link>
                   ) : (
                     <p className="mt-5 rounded-lg border border-slate-100 bg-slate-50 px-3 py-2 text-[10px] leading-5 text-slate-500">
-                      {domain.publicationState === "PUBLIC_PREVIEW"
-                        ? "This public preview is readable without an account. Sign-in is required only for workspace-specific audit pages."
-                        : "This guidebook is in preparation. Published guidebook content will be publicly readable without an account."}
+                      This guidebook is in preparation. Its reader will be added after its domain audit is complete.
+                    </p>
+                  )}
+                  {isAuthenticated && activeWorkspaceId ? (
+                    <Link
+                      href={domainHref(domain.route)}
+                      className="mt-2 inline-flex min-h-10 items-center justify-between gap-2 rounded-lg border border-slate-200 px-3 py-2 text-[10px] font-semibold text-slate-700 transition hover:border-slate-300 hover:bg-slate-50"
+                    >
+                      Open operational domain
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </Link>
+                  ) : (
+                    <p className="mt-2 text-[10px] leading-5 text-slate-400">
+                      Sign in and select a workspace to open its operational domain.
                     </p>
                   )}
                 </article>
