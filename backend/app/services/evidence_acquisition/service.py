@@ -549,13 +549,14 @@ class EvidenceAcquisitionService:
             EvidenceAcquisitionService._safe_state(getattr(check, "status", None))
             for check in checks
         }
-        if "unhealthy" in statuses:
+        observed = statuses - {"unknown"}
+        if "unhealthy" in observed:
             return "unhealthy"
-        if "degraded" in statuses:
+        if "degraded" in observed:
             return "degraded"
-        if not statuses or "unknown" in statuses:
+        if not observed:
             return "unknown"
-        if statuses == {"healthy"}:
+        if observed == {"healthy"}:
             return "healthy"
         return "unknown"
 
