@@ -13,8 +13,11 @@ on:
       - "backend/app/services/evidence_acquisition/**"
       - "backend/app/services/provider_connections/persistence/**"
       - "backend/tests/test_evidence_acquisition_overview_contract.py"
+      - "backend/tests/test_evidence_acquisition_runtime_diagnostics_contract.py"
       - "backend/tests/provider_connections/test_workspace_connection_summary_readonly.py"
       - "frontend/src/app/workspace/**/evidence-acquisition/**"
+      - "frontend/src/app/workspace/**/diagnostics/**"
+      - "frontend/src/app/workspace/**/adapter-registry/**"
       - "frontend/src/app/workspace/**/sources/**"
       - "frontend/src/components/evidence-acquisition/**"
       - "frontend/src/app/workspace/**/institutional-evidence-connectivity/**"
@@ -59,6 +62,7 @@ jobs:
         run: |
           python -m pytest \
             tests/test_evidence_acquisition_overview_contract.py \
+            tests/test_evidence_acquisition_runtime_diagnostics_contract.py \
             tests/provider_connections/test_workspace_connection_summary_readonly.py \
             -q
 
