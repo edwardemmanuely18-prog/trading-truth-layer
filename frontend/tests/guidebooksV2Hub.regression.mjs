@@ -237,5 +237,10 @@ assert.match(domain03PublicContent, /locked claim/);
 assert.match(domain03PublicContent, /Plane A/);
 assert.match(domain03PublicContent, /Plane B/);
 assert.match(domain03PublicContent, /Claim Governance/);
+assert.match(domain03PublicContent, /eligible parent connections/);
+assert.match(domain03PublicContent, /selected subset/);
+for (const chapter of ["Claim Identity", "Institutional Purpose", "Evidence Provenance", "Evidence Scope", "Verification", "Claim Findings", "Trust Intelligence", "Analytics", "Governance", "Relationships", "Public Trust", "Governance History"]) {
+  assert.ok(domain03PublicContent.includes(chapter), `Domain 03 must document the canonical claim chapter: ${chapter}.`);
+}
 
 console.log("PASS: Guidebook Centre, eight-domain taxonomy, public Domain 01, Domain 02 and Domain 03 readers, customer/internal publication boundaries and version-neutral assets.");
