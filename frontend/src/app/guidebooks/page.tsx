@@ -11,7 +11,7 @@ import {
   Users,
   Workflow,
 } from "lucide-react";
-import Navbar from "@/components/Navbar";
+import GuidebooksPublicNavbar from "@/components/guidebooks/GuidebooksPublicNavbar";
 import {
   GUIDEBOOK_FAMILIES,
   V2_DOMAIN_GUIDEBOOKS,
@@ -192,7 +192,7 @@ export default function GuidebooksPage() {
 
   return (
     <div className="min-h-screen bg-[#f5f7fa] text-slate-950">
-      <Navbar />
+      <GuidebooksPublicNavbar />
 
       <main className="mx-auto w-full max-w-[1480px] px-4 pb-16 sm:px-6 lg:px-8">
         <header className="relative overflow-hidden border-b border-slate-200 py-7 sm:py-9">
