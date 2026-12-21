@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import Navbar from "@/components/Navbar";
 import PlanComparison from "@/components/billing/PlanComparison";
-import { getApiErrorCode } from "@/lib/api";
+import { getApiErrorCode, isApiError } from "@/lib/api";
 import { useAuth } from "@/components/AuthProvider";
 import {
   createWorkspaceCheckout,
@@ -46,6 +46,24 @@ function formatDate(value?: string | null): string {
 
 function displayLabel(value: unknown): string {
   return String(value ?? "—").replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim();
+}
+
+
+function checkoutFailureMessage(error: unknown): string {
+  if (!isApiError(error)) {
+    return "The checkout request could not reach the billing service. No Paddle checkout was confirmed. Retry once the connection is restored.";
+  }
+
+  const parts = [`Checkout request rejected (HTTP ${error.status}).`];
+  const code = error.payload?.code;
+  const message = error.payload?.message || error.payload?.detail;
+  const reference = error.payload?.request_id || error.payload?.cf_ray_id;
+
+  if (code) parts.push(`Code: ${displayLabel(code)}.`);
+  if (message) parts.push(message);
+  if (reference) parts.push(`Support reference: ${reference}.`);
+
+  return parts.join(" ");
 }
 
 
@@ -327,8 +345,8 @@ export default function WorkspaceBillingConsole() {
       });
       setCheckoutPolling(true);
       setCheckoutMessage("Checkout request accepted. Waiting for the Paddle billing processor to create a secure checkout session.");
-    } catch {
-      setCheckoutMessage("Checkout could not be started. Please try again later or contact your workspace administrator.");
+    } catch (error) {
+      setCheckoutMessage(checkoutFailureMessage(error));
     } finally {
       setCheckoutBusy(false);
     }
