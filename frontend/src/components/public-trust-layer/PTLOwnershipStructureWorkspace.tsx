@@ -87,6 +87,7 @@ export default function PTLOwnershipStructureWorkspace({
   const [evidenceVersion, setEvidenceVersion] = useState("1");
   const [evidenceHash, setEvidenceHash] = useState("");
   const [evidenceRole, setEvidenceRole] = useState<PTLOwnershipStructurePayload["evidence_references"][number]["evidentiary_role"]>("SUPPORTS_OWNERSHIP");
+  const [evidenceReferencesExpanded, setEvidenceReferencesExpanded] = useState(false);
   const [declarantCapacity, setDeclarantCapacity] = useState("");
   const [attestationStatement, setAttestationStatement] = useState("I confirm that this ownership declaration is complete and accurate to the best of my knowledge and authority.");
   const [reviewReason, setReviewReason] = useState("");
@@ -348,16 +349,39 @@ export default function PTLOwnershipStructureWorkspace({
           </div>
 
           <div className="mt-4 rounded-xl border border-slate-200 p-4">
-            <h3 className="text-xs font-semibold text-slate-900">Evidence Registry references</h3>
-            <p className="mt-1 text-[10px] leading-4 text-slate-500">Optional references are bound to an exact workspace Registry ID, version and hash. TTL verifies the reference identity; this does not establish the evidence&apos;s legal sufficiency.</p>
-            <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
-              <label className={labelClass}>Canonical evidence ID<input className={inputClass} value={evidenceId} onChange={(event) => setEvidenceId(event.target.value)} /></label>
-              <label className={labelClass}>Evidence version<input className={inputClass} type="number" min="1" step="1" value={evidenceVersion} onChange={(event) => setEvidenceVersion(event.target.value)} /></label>
-              <label className={labelClass}>Evidence SHA-256<input className={inputClass} value={evidenceHash} onChange={(event) => setEvidenceHash(event.target.value)} maxLength={64} /></label>
-              <label className={labelClass}>Evidentiary role<select className={inputClass} value={evidenceRole} onChange={(event) => setEvidenceRole(event.target.value as typeof evidenceRole)}><option value="SUPPORTS_IDENTITY">Supports identity</option><option value="SUPPORTS_OWNERSHIP">Supports ownership</option><option value="SUPPORTS_CONTROL">Supports control</option><option value="SUPPORTS_EFFECTIVE_PERIOD">Supports effective period</option><option value="OTHER">Other</option></select></label>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="text-xs font-semibold text-slate-900">Supporting Evidence Registry links <span className="font-normal text-slate-500">· Optional</span></h3>
+                <p className="mt-1 max-w-3xl text-[10px] leading-4 text-slate-500">
+                  This is not a second evidence register. Attach an existing canonical record to support the ownership, control or effective-period statements in this declaration. The source record remains owned by Evidence Registry.
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-expanded={evidenceReferencesExpanded}
+                aria-controls="ptl-ownership-evidence-reference-fields"
+                onClick={() => setEvidenceReferencesExpanded((expanded) => !expanded)}
+                className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-[10px] font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                {evidenceReferencesExpanded ? "Hide evidence links" : "Add / view evidence links"}
+                {payload.evidence_references.length ? <span className="rounded-full bg-slate-100 px-2 py-0.5 tabular-nums">{payload.evidence_references.length}</span> : null}
+              </button>
             </div>
-            <div className="mt-3 flex justify-end"><button type="button" onClick={addEvidenceReference} disabled={!evidenceId.trim() || !evidenceHash.trim() || busy} className="rounded-lg border border-slate-300 px-3 py-2 text-[11px] font-semibold text-slate-700 disabled:opacity-50">Add Registry reference</button></div>
-            {payload.evidence_references.length ? <ul className="mt-3 space-y-1">{payload.evidence_references.map((reference) => <li key={reference.canonical_evidence_id} className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2 text-[10px]"><span className="min-w-0 break-all text-slate-700">{reference.canonical_evidence_id} · v{reference.evidence_version} · {reference.evidence_hash.slice(0, 12)}… · {displayLabel(reference.evidentiary_role)}</span><button type="button" onClick={() => markDirty({ ...payload, evidence_references: payload.evidence_references.filter((item) => item.canonical_evidence_id !== reference.canonical_evidence_id) })} className="shrink-0 text-rose-700">Remove</button></li>)}</ul> : <p className="mt-2 text-[10px] text-slate-500">No Evidence Registry references attached.</p>}
+            {evidenceReferencesExpanded ? (
+              <div id="ptl-ownership-evidence-reference-fields" className="mt-4 border-t border-slate-100 pt-4">
+                <p className="mb-3 text-[10px] leading-4 text-slate-500">
+                  Links are bound to the exact workspace Evidence Registry ID, version and SHA-256. This verifies record identity only; it does not determine legal sufficiency or independently verify the declaration.
+                </p>
+                <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+                  <label className={labelClass}>Canonical evidence ID<input className={inputClass} value={evidenceId} onChange={(event) => setEvidenceId(event.target.value)} /></label>
+                  <label className={labelClass}>Evidence version<input className={inputClass} type="number" min="1" step="1" value={evidenceVersion} onChange={(event) => setEvidenceVersion(event.target.value)} /></label>
+                  <label className={labelClass}>Evidence SHA-256<input className={inputClass} value={evidenceHash} onChange={(event) => setEvidenceHash(event.target.value)} maxLength={64} /></label>
+                  <label className={labelClass}>Evidentiary role<select className={inputClass} value={evidenceRole} onChange={(event) => setEvidenceRole(event.target.value as typeof evidenceRole)}><option value="SUPPORTS_IDENTITY">Supports identity</option><option value="SUPPORTS_OWNERSHIP">Supports ownership</option><option value="SUPPORTS_CONTROL">Supports control</option><option value="SUPPORTS_EFFECTIVE_PERIOD">Supports effective period</option><option value="OTHER">Other</option></select></label>
+                </div>
+                <div className="mt-3 flex justify-end"><button type="button" onClick={addEvidenceReference} disabled={!evidenceId.trim() || !evidenceHash.trim() || busy} className="rounded-lg border border-slate-300 px-3 py-2 text-[11px] font-semibold text-slate-700 disabled:opacity-50">Add Registry reference</button></div>
+                {payload.evidence_references.length ? <ul className="mt-3 space-y-1">{payload.evidence_references.map((reference) => <li key={reference.canonical_evidence_id} className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2 text-[10px]"><span className="min-w-0 break-all text-slate-700">{reference.canonical_evidence_id} · v{reference.evidence_version} · {reference.evidence_hash.slice(0, 12)}… · {displayLabel(reference.evidentiary_role)}</span><button type="button" onClick={() => markDirty({ ...payload, evidence_references: payload.evidence_references.filter((item) => item.canonical_evidence_id !== reference.canonical_evidence_id) })} className="shrink-0 text-rose-700">Remove</button></li>)}</ul> : <p className="mt-2 text-[10px] text-slate-500">No supporting evidence references attached.</p>}
+              </div>
+            ) : null}
           </div>
 
           <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
