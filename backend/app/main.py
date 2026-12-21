@@ -91,6 +91,7 @@ from app.api.routes.invites import router as invites_router, workspace_invites_r
 from app.api.routes.members_v2 import router as members_v2_router
 from app.api.routes.roles_v2 import router as roles_v2_router
 from app.api.routes.billing_v2 import router as billing_v2_router
+from app.api.routes.billing_v2 import paddle_webhook_compat_router
 from app.api.routes.entitlements_v2 import router as entitlements_v2_router
 from app.api.routes.platform import router as platform_router
 from app.api.routes.claim_disputes import router as claim_disputes_router
@@ -712,6 +713,10 @@ app.include_router(ptl_recipient_access_v2_router, prefix="/api")
 
 app.include_router(imports_router, prefix="/api")
 app.include_router(audit_router, prefix="/api")
+# Keep Paddle's pre-V2 configured webhook URL alive, but dispatch it to the
+# V2 signature-verified event inbox. Register it before optional V1 routes so
+# the configured callback URL always resolves to V2 signature verification.
+app.include_router(paddle_webhook_compat_router, prefix="/api")
 # V1 Billing is opt-in compatibility only. It contains a legacy unauthenticated
 # workspace billing read and must remain disabled unless an explicitly reviewed
 # migration requires it temporarily.
