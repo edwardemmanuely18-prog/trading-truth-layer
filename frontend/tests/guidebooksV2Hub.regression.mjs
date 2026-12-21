@@ -9,8 +9,17 @@ const registry = readFileSync(resolve(appRoot, "src/lib/guidebooks.ts"), "utf8")
 const page = readFileSync(resolve(appRoot, "src/app/guidebooks/page.tsx"), "utf8");
 const reader = readFileSync(resolve(appRoot, "src/components/guidebooks/Domain01GuidebookReader.tsx"), "utf8");
 const readerRoute = readFileSync(resolve(appRoot, "src/app/guidebooks/domains/evidence-acquisition/page.tsx"), "utf8");
+const domain02ReaderRoute = readFileSync(resolve(appRoot, "src/app/guidebooks/domains/evidence-registry/page.tsx"), "utf8");
 const publicContent = readFileSync(resolve(appRoot, "public/guidebooks/domain-01-evidence-acquisition.md"), "utf8");
 const sourceDocument = readFileSync(resolve(appRoot, "../docs/guidebooks/domain-01-evidence-acquisition.md"), "utf8");
+const domain02PublicContent = readFileSync(resolve(appRoot, "public/guidebooks/domain-02-evidence-registry.md"), "utf8");
+const domain02SourceDocument = readFileSync(resolve(appRoot, "../docs/guidebooks/domain-02-evidence-registry.md"), "utf8");
+const domain02PublicStart = domain02SourceDocument.indexOf(publicStartMarker);
+const domain02PublicEnd = domain02SourceDocument.indexOf(publicEndMarker, domain02PublicStart + publicStartMarker.length);
+assert.ok(domain02PublicStart >= 0 && domain02PublicEnd > domain02PublicStart, "The Domain 02 master source must clearly mark its public guidebook content.");
+const domain02CanonicalPublicSource = domain02SourceDocument
+  .slice(domain02PublicStart + publicStartMarker.length, domain02PublicEnd)
+  .trim();
 const publicStartMarker = "<!-- CUSTOMER_GUIDEBOOK_START -->";
 const publicEndMarker = "<!-- CUSTOMER_GUIDEBOOK_END -->";
 const publicStart = sourceDocument.indexOf(publicStartMarker);
@@ -26,14 +35,16 @@ const domainBlock = registry.match(
 assert.ok(domainBlock, "The canonical V2 domain guidebook registry must exist.");
 assert.equal((domainBlock.match(/number: "/g) ?? []).length, 8,
   "The operational guidebook programme must contain exactly eight domains.");
-assert.equal((domainBlock.match(/publicationState: "PUBLIC_PREVIEW"/g) ?? []).length, 1,
-  "Exactly one domain must be marked as the available public preview.");
-assert.equal((domainBlock.match(/publicationState: "IN_PREPARATION"/g) ?? []).length, 7,
-  "The remaining seven domains must remain in preparation.");
+assert.equal((domainBlock.match(/publicationState: "PUBLIC_PREVIEW"/g) ?? []).length, 2,
+  "Exactly two domains must be marked as available public previews.");
+assert.equal((domainBlock.match(/publicationState: "IN_PREPARATION"/g) ?? []).length, 6,
+  "The remaining six domains must remain in preparation.");
 assert.equal((domainBlock.match(/auditState: "AWAITING_AUDIT"/g) ?? []).length, 8,
   "Internal audit state must remain separately recorded for every domain.");
 assert.match(domainBlock, /number: "01"[\s\S]*?guidebookPath: "\/guidebooks\/domains\/evidence-acquisition"[\s\S]*?publicationState: "PUBLIC_PREVIEW"/,
-  "Evidence Acquisition must be the first public preview and have a dedicated reader route.");
+  "Evidence Acquisition must remain the first public preview and have a dedicated reader route.");
+assert.match(domainBlock, /number: "02"[\s\S]*?title: "Evidence Registry"[\s\S]*?guidebookPath: "\/guidebooks\/domains\/evidence-registry"[\s\S]*?publicationState: "PUBLIC_PREVIEW"/,
+  "Evidence Registry must be the second public preview and have a dedicated reader route.");
 assert.doesNotMatch(domainBlock, /auditState: "PUBLIC_PREVIEW"|publicationState: "AWAITING_AUDIT"/,
   "Publication availability and internal audit state must not be conflated.");
 assert.match(domainBlock, /title: "Market Environment"/,
@@ -136,7 +147,7 @@ assert.equal((publicContent.match(/^## \d+\. /gm) ?? []).length, 8,
 assert.doesNotMatch(publicContent, /^## 10\.|^## 11\.|^## 12\.|EA-0[1-7]|Internal reviewer appendix/m,
   "Internal audit findings, acceptance checklist and source register must not be in the public asset.");
 assert.equal(publicContent.trim(), canonicalPublicSource,
-  "The public asset must exactly match Sections 1–9 of the master guidebook.");
+  "The Domain 01 public asset must exactly match the marked customer section in its master source.");
 assert.match(readerRoute, /alternates:[\s\S]*canonical:/,
   "The reader must declare its canonical URL for search indexing.");
 assert.match(page, /TVS is a verification system within Claim Operations/,
@@ -144,4 +155,38 @@ assert.match(page, /TVS is a verification system within Claim Operations/,
 assert.doesNotMatch(page, /VOLUME I|VOLUME II|VOLUME III|VOLUME IV|Public guidebook volumes|Publications|Download PDF|Read online/,
   "The Guidebooks V2 page must not display legacy publication volumes or links.");
 
-console.log("PASS: Guidebook Centre, eight-domain taxonomy, three families, workspace routing and version-neutral publication.");
+
+assert.match(domain02ReaderRoute, /Domain01GuidebookReader/,
+  "The Domain 02 reader route must mount the shared guidebook reader.");
+assert.match(domain02ReaderRoute, /readFile\(/,
+  "The Domain 02 markdown must be loaded on the server for first-response rendering.");
+assert.match(domain02ReaderRoute, /domain-02-evidence-registry\.md/);
+assert.match(domain02ReaderRoute, /domainNumber="02"/);
+assert.match(domain02ReaderRoute, /domainTitle="Evidence Registry"/);
+assert.match(domain02ReaderRoute, /operationalPath="evidence-explorer"/);
+assert.match(domain02ReaderRoute, /canonical:/);
+assert.match(reader, /domainNumber\?: string/);
+assert.match(reader, /domainTitle\?: string/);
+assert.match(reader, /operationalPath\?: string/);
+assert.match(reader, /publicReaderPath\?: string/);
+assert.match(domain02PublicContent, /^# Domain 02 — Evidence Registry$/m,
+  "The customer article must begin directly with the Domain 02 title.");
+assert.equal((domain02PublicContent.match(/^## \d+\. /gm) ?? []).length, 9,
+  "The Domain 02 public reader must contain exactly nine customer-facing sections.");
+assert.equal(domain02PublicContent.trim(), domain02CanonicalPublicSource,
+  "The Domain 02 public asset must exactly match the marked customer section in the master source.");
+assert.doesNotMatch(domain02SourceDocument, /\bV2\b/i,
+  "The Domain 02 master must remain version-neutral.");
+assert.doesNotMatch(domain02PublicContent, /Source audit snapshot|Post-snapshot comparison|Internal reviewer appendix|Audit qualification|commit [0-9a-f]{7,}/i,
+  "Internal audit and source-control details must not appear in the public Domain 02 article.");
+assert.doesNotMatch(domain02PublicContent, /\b(?:PostgreSQL|SQLAlchemy|JWT|RLS|UEA|PSC|IEC|B4\.2)\b|workspace_id|canonical_payload|provenance_payload|payload_hash|registry persistence|API route|entitlement key/i,
+  "Internal implementation and access-control terminology must not appear in the public Domain 02 article.");
+assert.doesNotMatch(domain02PublicContent, /Digital Signatures|signature registry|downloadable evidence bundle|document vault/i,
+  "The public article must not imply that placeholder or unavailable Registry functions are available.");
+assert.match(domain02PublicContent, /category overview/);
+assert.match(domain02PublicContent, /not a downloadable evidence bundle/);
+assert.match(domain02PublicContent, /does not, by itself, mean that a claim has been verified/);
+assert.match(domain02PublicContent, /person who opened a case cannot act as its independent reviewer/);
+assert.match(domain02PublicContent, /ordinary browsing pages do not change the original source record/);
+
+console.log("PASS: Guidebook Centre, eight-domain taxonomy, public Domain 01 and Domain 02 readers, customer/internal publication boundaries and version-neutral assets.");
