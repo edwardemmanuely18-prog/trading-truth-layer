@@ -32,7 +32,7 @@ assert.doesNotMatch(billing, /Restricted Live acceptance|this workspace only/i, 
 assert.match(billing, /isBillingReconciliationPending/, "billing page must distinguish provider activity awaiting subscription reconciliation");
 assert.match(billing, /Paddle subscription confirmation is still being reconciled/, "billing page must explain pending subscription reconciliation");
 assert.match(billing, /Your free trial is active/, "trialing subscriptions must have a clear invoice-empty state");
-assert.match(billing, /first paid invoice is expected when the trial ends/, "trial invoice messaging must explain when the first paid invoice is expected");
+assert.match(billing, /Paddle issues the first paid invoice after the free trial ends/, "trial invoice messaging must explain when the first paid invoice is expected");
 assert.match(billing, /Domain access/, "plan access must use readable domain access cards");
 assert.match(billing, /Usage allowances/, "usage details must be grouped into readable allowance cards");
 assert.doesNotMatch(billing, /JSON\.stringify\(row\.value\)/, "billing UI must not expose raw configuration JSON values");
