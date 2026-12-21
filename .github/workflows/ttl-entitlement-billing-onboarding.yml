@@ -107,6 +107,7 @@ jobs:
             tests/test_workspace_provisioning_service.py \
             tests/test_public_legal_registration_consent.py \
             tests/billing_v2/test_paddle_v2_client.py \
+            tests/billing_v2_batch_2_1/test_paddle_webhook_compat_route.py \
             tests/billing_v2/test_paddle_live_price_guard.py \
             tests/billing_v2/test_paddle_price_catalogue_guard.py \
             tests/billing_v2/test_paddle_free_trial_price_validation.py \
