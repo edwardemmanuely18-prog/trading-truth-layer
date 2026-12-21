@@ -283,10 +283,10 @@ assert.match(domain04PublicContent, /Bureau of Economic Analysis/);
 assert.match(domain04PublicContent, /European Central Bank/);
 assert.match(domain04PublicContent, /Bank for International Settlements/);
 for (const method of ["Observed level", "Absolute change", "Percentage change", "Year-over-year change"]) {
-  assert.ok(domain04PublicContent.includes(method), \`Domain 04 must document registered deterministic method: \${method}.\`);
+  assert.ok(domain04PublicContent.includes(method), "Domain 04 must document registered deterministic method: " + method + ".");
 }
 for (const dimension of ["Monetary policy", "Sovereign rates", "Real rates and inflation expectations", "Inflation and price pressure", "Growth and activity", "Labor market", "Credit and financial conditions", "Funding-market liquidity", "Volatility and risk appetite", "FX conditions", "Commodities and supply", "Systemic cross-market stress"]) {
-  assert.ok(domain04PublicContent.includes(dimension), \`Domain 04 must document the market-context dimension: \${dimension}.\`);
+  assert.ok(domain04PublicContent.includes(dimension), "Domain 04 must document the market-context dimension: " + dimension + ".");
 }
 assert.match(domain04PublicContent, /no universal market score/i);
 assert.match(domain04PublicContent, /not a directional judgement/i);
