@@ -36,6 +36,7 @@ import {
   listPTLPublicationDrafts,
   listPTLRelationships,
   listPTLSubjects,
+  listPTLAccountSubjectCandidates,
   listPTLEntityDiscoveryCandidates,
   listPTLEntityDiscoveryRuns,
   dispatchPTLEntityDiscoveryRun,
@@ -52,9 +53,12 @@ import {
   type PTLRelationship,
   type PTLSubject,
   type PTLSubjectType,
+  type PTLAccountSubjectCandidate,
 } from "@/lib/public-trust-layer-api";
 
-const SUBJECT_LABELS: Record<PTLSubjectType, string> = {
+type PTLFoundationalSubjectType = Exclude<PTLSubjectType, "ACCOUNT">;
+
+const SUBJECT_LABELS: Record<PTLFoundationalSubjectType, string> = {
   INSTITUTION: "Institution",
   FUND: "Fund",
   STRATEGY: "Strategy",
@@ -137,6 +141,9 @@ function SectionCard({ title, description, children, className }: {
 
 export default function ProfileFoundationWorkspace({ workspaceId }: { workspaceId: number }) {
   const [subjects, setSubjects] = useState<PTLSubject[]>([]);
+  const [accountCandidates, setAccountCandidates] = useState<PTLAccountSubjectCandidate[]>([]);
+  const [accountCandidatesLoading, setAccountCandidatesLoading] = useState(true);
+  const [accountCandidatesError, setAccountCandidatesError] = useState<string | null>(null);
   const [selectedSubjectId, setSelectedSubjectId] = useState<string | null>(null);
   const [relationships, setRelationships] = useState<PTLRelationship[]>([]);
   const [configuration, setConfiguration] = useState<PTLProfileConfiguration | null>(null);
@@ -157,7 +164,7 @@ export default function ProfileFoundationWorkspace({ workspaceId }: { workspaceI
   const [iecProfilesError, setIecProfilesError] = useState<string | null>(null);
   const [selectedIecInstitutionalProfileId, setSelectedIecInstitutionalProfileId] = useState("");
   const [newSubject, setNewSubject] = useState({
-    subject_type: "INSTITUTION" as PTLSubjectType,
+    subject_type: "INSTITUTION" as PTLFoundationalSubjectType,
     subject_code: "",
     display_name: "",
     legal_name: "",
@@ -226,6 +233,20 @@ export default function ProfileFoundationWorkspace({ workspaceId }: { workspaceI
     try {
       const result = await listPTLSubjects(workspaceId);
       setSubjects(result.items);
+      setAccountCandidatesLoading(true);
+      setAccountCandidatesError(null);
+      try {
+        const candidateResult = await listPTLAccountSubjectCandidates(workspaceId, 1, 100);
+        if (candidateResult.workspace_id !== workspaceId) {
+          throw new Error("Institutional Account Registry returned a different workspace.");
+        }
+        setAccountCandidates(candidateResult.items);
+      } catch {
+        setAccountCandidates([]);
+        setAccountCandidatesError("Canonical account candidates are unavailable. No account identities were inferred or created.");
+      } finally {
+        setAccountCandidatesLoading(false);
+      }
       const nextId = preferredSubjectId && result.items.some((item) => item.subject_id === preferredSubjectId)
         ? preferredSubjectId
         : (result.items[0]?.subject_id ?? null);
@@ -636,7 +657,15 @@ export default function ProfileFoundationWorkspace({ workspaceId }: { workspaceI
     institution: subjects.filter((subject) => subject.subject_type === "INSTITUTION").length,
     fund: subjects.filter((subject) => subject.subject_type === "FUND").length,
     strategy: subjects.filter((subject) => subject.subject_type === "STRATEGY").length,
+    account: subjects.filter((subject) => subject.subject_type === "ACCOUNT").length,
   }), [subjects]);
+
+  const accountCandidateCounts = useMemo(() => ({
+    total: accountCandidates.length,
+    available: accountCandidates.filter((candidate) => candidate.available_for_profile).length,
+    linked: accountCandidates.filter((candidate) => candidate.already_linked).length,
+    blocked: accountCandidates.filter((candidate) => !candidate.available_for_profile && !candidate.already_linked).length,
+  }), [accountCandidates]);
 
   return (
     <div className="space-y-6">
@@ -648,7 +677,7 @@ export default function ProfileFoundationWorkspace({ workspaceId }: { workspaceI
           </div>
           <h1 className="mt-2 text-2xl font-semibold tracking-[-0.035em] text-slate-950">Fund / Institution &amp; Strategy Profile</h1>
           <p className="mt-2 text-sm leading-6 text-slate-600">
-            Define distinct institution, fund and strategy subjects, preserve their effective-dated relationships and prepare internal profile drafts.
+            Define institution, fund and strategy subjects, inspect canonical workspace accounts and prepare internal profile drafts.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -728,6 +757,81 @@ export default function ProfileFoundationWorkspace({ workspaceId }: { workspaceI
           </div>
         </div>
       </section>
+
+      <SectionCard
+        title="Canonical workspace account inventory"
+        description="Accounts are sourced from Institutional Source Topology. PTL does not create provider identities, reconcile broker records automatically, or expose credentials."
+      >
+        <div className="grid gap-3 sm:grid-cols-4">
+          {[
+            ["Registry accounts", accountCandidatesLoading ? "—" : String(accountCandidateCounts.total), "Canonical workspace account records"],
+            ["Eligible identities", accountCandidatesLoading ? "—" : String(accountCandidateCounts.available), "Verified with an active authoritative source binding"],
+            ["Already profiled", accountCandidatesLoading ? "—" : String(accountCandidateCounts.linked), "Existing PTL account subjects"],
+            ["Not yet eligible", accountCandidatesLoading ? "—" : String(accountCandidateCounts.blocked), "Unverified or without an active authoritative binding"],
+          ].map(([label, value, detail]) => (
+            <article key={label} className="rounded-xl border border-slate-200 bg-white p-3">
+              <div className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-500">{label}</div>
+              <div className="mt-2 text-xl font-semibold tabular-nums text-slate-950">{value}</div>
+              <p className="mt-1 text-[11px] leading-5 text-slate-500">{detail}</p>
+            </article>
+          ))}
+        </div>
+        {accountCandidatesLoading ? (
+          <p className="mt-3 flex items-center gap-2 text-xs text-slate-500"><LoaderCircle className="h-3.5 w-3.5 animate-spin" /> Reading workspace-scoped account identities…</p>
+        ) : accountCandidatesError ? (
+          <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">{accountCandidatesError}</p>
+        ) : accountCandidates.length === 0 ? (
+          <p className="mt-3 text-xs text-slate-500">No canonical workspace account records were returned for this workspace.</p>
+        ) : (
+          <div className="mt-4 overflow-x-auto rounded-xl border border-slate-200">
+            <table className="w-full min-w-[760px] text-left text-xs">
+              <thead className="bg-slate-50 text-[10px] uppercase tracking-[0.1em] text-slate-500">
+                <tr>
+                  <th className="px-3 py-2.5 font-semibold">Account</th>
+                  <th className="px-3 py-2.5 font-semibold">Provider / platform</th>
+                  <th className="px-3 py-2.5 font-semibold">Environment</th>
+                  <th className="px-3 py-2.5 font-semibold">Identity</th>
+                  <th className="px-3 py-2.5 font-semibold">Source bindings</th>
+                  <th className="px-3 py-2.5 font-semibold">PTL profile eligibility</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {accountCandidates.map((candidate) => (
+                  <tr key={candidate.workspace_account_id}>
+                    <td className="px-3 py-3">
+                      <div className="font-semibold text-slate-900">{candidate.account_name || (candidate.provider_name + " account")}</div>
+                      <div className="mt-1 font-mono text-[10px] text-slate-500">{candidate.provider_account_id_masked}</div>
+                    </td>
+                    <td className="px-3 py-3 text-slate-700">
+                      <div>{candidate.provider_name}</div>
+                      <div className="mt-1 text-[10px] text-slate-500">{candidate.platform || "Platform not declared"}</div>
+                    </td>
+                    <td className="px-3 py-3 text-slate-700">{formatPtlDisplayLabel(candidate.environment)}</td>
+                    <td className="px-3 py-3">
+                      <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-1 text-[10px] font-semibold text-slate-700">{formatPtlDisplayLabel(candidate.identity_state)}</span>
+                    </td>
+                    <td className="px-3 py-3 text-slate-700">
+                      <div>{candidate.active_authoritative_binding_count} active authoritative</div>
+                      <div className="mt-1 text-[10px] text-slate-500">{candidate.active_source_count} active of {candidate.source_count} total</div>
+                    </td>
+                    <td className="px-3 py-3">
+                      <span className={candidate.available_for_profile ? "rounded-full border border-emerald-200 bg-emerald-50 px-2 py-1 text-[10px] font-semibold text-emerald-800" : candidate.already_linked ? "rounded-full border border-blue-200 bg-blue-50 px-2 py-1 text-[10px] font-semibold text-blue-800" : "rounded-full border border-amber-200 bg-amber-50 px-2 py-1 text-[10px] font-semibold text-amber-800"}>
+                        {candidate.eligibility_state === "AVAILABLE" ? "Eligible — awaiting commercial operation" : candidate.eligibility_state === "ALREADY_LINKED" ? "Profile already exists" : candidate.eligibility_state === "IDENTITY_NOT_VERIFIED" ? "Identity not verified" : "Authoritative binding required"}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <div className="border-t border-slate-100 px-3 py-2 text-[10px] leading-5 text-slate-500">
+              Source of truth: Institutional Source Topology. Evidence Registry backfill alone does not qualify an account for profile creation. BrokerAccount reconciliation: not established.
+            </div>
+          </div>
+        )}
+        <p className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-[11px] leading-5 text-slate-600">
+          Account profiles are visible here only after a PTL subject is created through its separately authorized operation. This inventory is read-only; no account profile is created or activated from this screen.
+        </p>
+      </SectionCard>
 
       <SectionCard title="Profile review depth" description="Three complementary inspection lenses can inform a profile. They are not completion states, scores or verification outcomes.">
         <div className="grid gap-3 md:grid-cols-3">
