@@ -45,7 +45,6 @@ const platformLinks = [
   ["How It Works", "/how-it-works"],
   ["Guidebooks", "/guidebooks"],
   ["Pricing", "/pricing"],
-  ["Public Verification", "/leaderboard"],
   ["Workspace Sign In", "/login"],
 ] as const;
 
