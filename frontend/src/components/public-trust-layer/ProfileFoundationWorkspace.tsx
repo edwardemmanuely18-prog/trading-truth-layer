@@ -6,6 +6,8 @@ import {
   Building2,
   Camera,
   Check,
+  ChevronDown,
+  ChevronUp,
   CircleAlert,
   FileClock,
   GitBranch,
@@ -57,12 +59,13 @@ import {
   type PTLAccountSubjectCandidate,
 } from "@/lib/public-trust-layer-api";
 
-type PTLFoundationalSubjectType = Exclude<PTLSubjectType, "ACCOUNT">;
+type PTLCreateSubjectType = PTLSubjectType;
 
-const SUBJECT_LABELS: Record<PTLFoundationalSubjectType, string> = {
+const SUBJECT_LABELS: Record<PTLCreateSubjectType, string> = {
   INSTITUTION: "Institution",
   FUND: "Fund",
   STRATEGY: "Strategy",
+  ACCOUNT: "Account",
 };
 
 const SECTION_LABELS: Record<string, string> = {
@@ -105,7 +108,7 @@ function todayLocal(): string {
 
 function subjectTypeLabel(value: string): string {
   if (value === "ACCOUNT") return "Account";
-  return SUBJECT_LABELS[value as PTLFoundationalSubjectType] ?? formatPtlDisplayLabel(value);
+  return SUBJECT_LABELS[value as PTLCreateSubjectType] ?? formatPtlDisplayLabel(value);
 }
 
 function formatDate(value: string | null | undefined): string {
@@ -148,6 +151,8 @@ export default function ProfileFoundationWorkspace({ workspaceId }: { workspaceI
   const [accountCandidatesHasMore, setAccountCandidatesHasMore] = useState(false);
   const [accountCandidatesLoading, setAccountCandidatesLoading] = useState(true);
   const [accountCandidatesLoadingMore, setAccountCandidatesLoadingMore] = useState(false);
+  const [accountInventoryExpanded, setAccountInventoryExpanded] = useState(false);
+  const [selectedWorkspaceAccountId, setSelectedWorkspaceAccountId] = useState("");
   const [accountCandidatesError, setAccountCandidatesError] = useState<string | null>(null);
   const [selectedSubjectId, setSelectedSubjectId] = useState<string | null>(null);
   const [relationships, setRelationships] = useState<PTLRelationship[]>([]);
@@ -169,7 +174,7 @@ export default function ProfileFoundationWorkspace({ workspaceId }: { workspaceI
   const [iecProfilesError, setIecProfilesError] = useState<string | null>(null);
   const [selectedIecInstitutionalProfileId, setSelectedIecInstitutionalProfileId] = useState("");
   const [newSubject, setNewSubject] = useState({
-    subject_type: "INSTITUTION" as PTLFoundationalSubjectType,
+    subject_type: "INSTITUTION" as PTLCreateSubjectType,
     subject_code: "",
     display_name: "",
     legal_name: "",
@@ -566,6 +571,10 @@ export default function ProfileFoundationWorkspace({ workspaceId }: { workspaceI
 
   const submitNewSubject = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (newSubject.subject_type === "ACCOUNT") {
+      setActionError(new Error("Account profile linking is pending its dedicated commercial-operation entitlement. The canonical account inventory remains read-only."));
+      return;
+    }
     await runAction("create-subject", async () => {
       const subjectPayload = {
         subject_type: newSubject.subject_type,
@@ -699,6 +708,16 @@ export default function ProfileFoundationWorkspace({ workspaceId }: { workspaceI
     blocked: accountCandidates.filter((candidate) => !candidate.available_for_profile && !candidate.already_linked).length,
   }), [accountCandidates]);
 
+  const eligibleAccountCandidates = useMemo(
+    () => accountCandidates.filter((candidate) => candidate.available_for_profile && !candidate.already_linked),
+    [accountCandidates],
+  );
+
+  const selectedAccountCandidate = useMemo(
+    () => eligibleAccountCandidates.find((candidate) => candidate.workspace_account_id === selectedWorkspaceAccountId) ?? null,
+    [eligibleAccountCandidates, selectedWorkspaceAccountId],
+  );
+
   return (
     <div className="space-y-6">
       <header className="flex flex-col gap-4 border-b border-slate-200 pb-5 lg:flex-row lg:items-end lg:justify-between">
@@ -815,67 +834,86 @@ export default function ProfileFoundationWorkspace({ workspaceId }: { workspaceI
             </article>
           ))}
         </div>
-        {accountCandidatesLoading ? (
-          <p className="mt-3 flex items-center gap-2 text-xs text-slate-500"><LoaderCircle className="h-3.5 w-3.5 animate-spin" /> Reading workspace-scoped account identities…</p>
-        ) : accountCandidatesError ? (
-          <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">{accountCandidatesError}</p>
-        ) : accountCandidates.length === 0 ? (
-          <p className="mt-3 text-xs text-slate-500">No canonical workspace account records were returned for this workspace.</p>
-        ) : (
-          <div className="mt-4 overflow-x-auto rounded-xl border border-slate-200">
-            <table className="w-full min-w-[760px] text-left text-xs">
-              <thead className="bg-slate-50 text-[10px] uppercase tracking-[0.1em] text-slate-500">
-                <tr>
-                  <th className="px-3 py-2.5 font-semibold">Account</th>
-                  <th className="px-3 py-2.5 font-semibold">Provider / platform</th>
-                  <th className="px-3 py-2.5 font-semibold">Environment</th>
-                  <th className="px-3 py-2.5 font-semibold">Identity</th>
-                  <th className="px-3 py-2.5 font-semibold">Source bindings</th>
-                  <th className="px-3 py-2.5 font-semibold">PTL profile eligibility</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {accountCandidates.map((candidate) => (
-                  <tr key={candidate.workspace_account_id}>
-                    <td className="px-3 py-3">
-                      <div className="font-semibold text-slate-900">{candidate.account_name || (candidate.provider_name + " account")}</div>
-                      <div className="mt-1 font-mono text-[10px] text-slate-500">{candidate.provider_account_id_masked}</div>
-                    </td>
-                    <td className="px-3 py-3 text-slate-700">
-                      <div>{candidate.provider_name}</div>
-                      <div className="mt-1 text-[10px] text-slate-500">{candidate.platform || "Platform not declared"}</div>
-                    </td>
-                    <td className="px-3 py-3 text-slate-700">{formatPtlDisplayLabel(candidate.environment)}</td>
-                    <td className="px-3 py-3">
-                      <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-1 text-[10px] font-semibold text-slate-700">{formatPtlDisplayLabel(candidate.identity_state)}</span>
-                    </td>
-                    <td className="px-3 py-3 text-slate-700">
-                      <div>{candidate.active_authoritative_binding_count} active authoritative</div>
-                      <div className="mt-1 text-[10px] text-slate-500">{candidate.active_source_count} active of {candidate.source_count} total</div>
-                    </td>
-                    <td className="px-3 py-3">
-                      <span className={candidate.available_for_profile ? "rounded-full border border-emerald-200 bg-emerald-50 px-2 py-1 text-[10px] font-semibold text-emerald-800" : candidate.already_linked ? "rounded-full border border-blue-200 bg-blue-50 px-2 py-1 text-[10px] font-semibold text-blue-800" : "rounded-full border border-amber-200 bg-amber-50 px-2 py-1 text-[10px] font-semibold text-amber-800"}>
-                        {candidate.eligibility_state === "AVAILABLE" ? "Eligible — awaiting commercial operation" : candidate.eligibility_state === "ALREADY_LINKED" ? "Profile already exists" : candidate.eligibility_state === "IDENTITY_NOT_VERIFIED" ? "Identity not verified" : "Authoritative binding required"}
-                      </span>
-                    </td>
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+          <p className="text-[11px] leading-5 text-slate-500">
+            {accountInventoryExpanded
+              ? `Showing the account-level detail for ${accountCandidates.length} of ${accountCandidateTotal} canonical records.`
+              : `Summary remains visible. ${accountCandidateTotal} canonical account records are available in this workspace.`}
+          </p>
+          <button
+            type="button"
+            aria-expanded={accountInventoryExpanded}
+            aria-controls="ptl-canonical-account-inventory-details"
+            onClick={() => setAccountInventoryExpanded((expanded) => !expanded)}
+            className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            {accountInventoryExpanded ? <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" /> : <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />}
+            {accountInventoryExpanded ? "Collapse account inventory" : "Expand account inventory"}
+          </button>
+        </div>
+        <div id="ptl-canonical-account-inventory-details" hidden={!accountInventoryExpanded}>
+          {accountCandidatesLoading ? (
+            <p className="mt-3 flex items-center gap-2 text-xs text-slate-500"><LoaderCircle className="h-3.5 w-3.5 animate-spin" /> Reading workspace-scoped account identities…</p>
+          ) : accountCandidatesError ? (
+            <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">{accountCandidatesError}</p>
+          ) : accountCandidates.length === 0 ? (
+            <p className="mt-3 text-xs text-slate-500">No canonical workspace account records were returned for this workspace.</p>
+          ) : (
+            <div className="mt-4 overflow-x-auto rounded-xl border border-slate-200">
+              <table className="w-full min-w-[760px] text-left text-xs">
+                <thead className="bg-slate-50 text-[10px] uppercase tracking-[0.1em] text-slate-500">
+                  <tr>
+                    <th className="px-3 py-2.5 font-semibold">Account</th>
+                    <th className="px-3 py-2.5 font-semibold">Provider / platform</th>
+                    <th className="px-3 py-2.5 font-semibold">Environment</th>
+                    <th className="px-3 py-2.5 font-semibold">Identity</th>
+                    <th className="px-3 py-2.5 font-semibold">Source bindings</th>
+                    <th className="px-3 py-2.5 font-semibold">PTL profile eligibility</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 px-3 py-2 text-[10px] leading-5 text-slate-500">
-              <span>Showing {accountCandidates.length} of {accountCandidateTotal} · Source: Institutional Source Topology. Evidence Registry backfill alone is insufficient. BrokerAccount reconciliation: not established.</span>
-              {accountCandidatesHasMore ? (
-                <button type="button" onClick={() => void loadMoreAccountCandidates()} disabled={accountCandidatesLoadingMore} className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-[10px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
-                  {accountCandidatesLoadingMore ? <LoaderCircle className="h-3 w-3 animate-spin" /> : null}
-                  Load more accounts
-                </button>
-              ) : null}
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {accountCandidates.map((candidate) => (
+                    <tr key={candidate.workspace_account_id}>
+                      <td className="px-3 py-3">
+                        <div className="font-semibold text-slate-900">{candidate.account_name || (candidate.provider_name + " account")}</div>
+                        <div className="mt-1 font-mono text-[10px] text-slate-500">{candidate.provider_account_id_masked}</div>
+                      </td>
+                      <td className="px-3 py-3 text-slate-700">
+                        <div>{candidate.provider_name}</div>
+                        <div className="mt-1 text-[10px] text-slate-500">{candidate.platform || "Platform not declared"}</div>
+                      </td>
+                      <td className="px-3 py-3 text-slate-700">{formatPtlDisplayLabel(candidate.environment)}</td>
+                      <td className="px-3 py-3">
+                        <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-1 text-[10px] font-semibold text-slate-700">{formatPtlDisplayLabel(candidate.identity_state)}</span>
+                      </td>
+                      <td className="px-3 py-3 text-slate-700">
+                        <div>{candidate.active_authoritative_binding_count} active authoritative</div>
+                        <div className="mt-1 text-[10px] text-slate-500">{candidate.active_source_count} active of {candidate.source_count} total</div>
+                      </td>
+                      <td className="px-3 py-3">
+                        <span className={candidate.available_for_profile ? "rounded-full border border-emerald-200 bg-emerald-50 px-2 py-1 text-[10px] font-semibold text-emerald-800" : candidate.already_linked ? "rounded-full border border-blue-200 bg-blue-50 px-2 py-1 text-[10px] font-semibold text-blue-800" : "rounded-full border border-amber-200 bg-amber-50 px-2 py-1 text-[10px] font-semibold text-amber-800"}>
+                          {candidate.eligibility_state === "AVAILABLE" ? "Eligible — awaiting commercial operation" : candidate.eligibility_state === "ALREADY_LINKED" ? "Profile already exists" : candidate.eligibility_state === "IDENTITY_NOT_VERIFIED" ? "Identity not verified" : "Authoritative binding required"}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 px-3 py-2 text-[10px] leading-5 text-slate-500">
+                <span>Showing {accountCandidates.length} of {accountCandidateTotal} · Source: Institutional Source Topology. Evidence Registry backfill alone is insufficient. BrokerAccount reconciliation: not established.</span>
+                {accountCandidatesHasMore ? (
+                  <button type="button" onClick={() => void loadMoreAccountCandidates()} disabled={accountCandidatesLoadingMore} className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-[10px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+                    {accountCandidatesLoadingMore ? <LoaderCircle className="h-3 w-3 animate-spin" /> : null}
+                    Load more accounts
+                  </button>
+                ) : null}
+              </div>
             </div>
-          </div>
-        )}
-        <p className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-[11px] leading-5 text-slate-600">
-          Account profiles are visible here only after a PTL subject is created through its separately authorized operation. This inventory is read-only; no account profile is created or activated from this screen.
-        </p>
+          )}
+          <p className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-[11px] leading-5 text-slate-600">
+            This is a read-only inventory. An account profile is created only by linking an eligible canonical account through the separately authorized operation.
+          </p>
+        </div>
       </SectionCard>
 
       <SectionCard title="Profile review depth" description="Three complementary inspection lenses can inform a profile. They are not completion states, scores or verification outcomes.">
@@ -901,26 +939,72 @@ export default function ProfileFoundationWorkspace({ workspaceId }: { workspaceI
 
       {newSubjectOpen ? (
         <div ref={newSubjectFormRef} id="ptl-new-subject-form" className="scroll-mt-6">
-          <SectionCard title="Create a profile subject" description="Create one distinct institution, fund or strategy at a time. Identity details remain manager-declared until their source and evidence are separately established.">
+          <SectionCard title="Create a profile subject" description="Create an Institution, Fund or Strategy from declared details, or prepare to link an Account to an existing canonical workspace identity.">
             <form onSubmit={submitNewSubject} className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
               <label className="space-y-1 text-xs font-medium text-slate-700">
                 Subject type
                 <select value={newSubject.subject_type} onChange={(event) => {
-                  const subjectType = event.target.value as PTLFoundationalSubjectType;
+                  const subjectType = event.target.value as PTLCreateSubjectType;
                   setNewSubject((old) => ({ ...old, subject_type: subjectType }));
                   if (subjectType !== "INSTITUTION") setSelectedIecInstitutionalProfileId("");
+                  if (subjectType !== "ACCOUNT") setSelectedWorkspaceAccountId("");
                 }} className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm">
-                  <option value="INSTITUTION">Institution</option><option value="FUND">Fund</option><option value="STRATEGY">Strategy</option>
+                  <option value="INSTITUTION">Institution</option><option value="FUND">Fund</option><option value="STRATEGY">Strategy</option><option value="ACCOUNT">Account</option>
                 </select>
               </label>
-              <label className="space-y-1 text-xs font-medium text-slate-700">
-                Subject code
-                <input required maxLength={96} value={newSubject.subject_code} onChange={(event) => setNewSubject((old) => ({ ...old, subject_code: event.target.value }))} placeholder="e.g. aurum-global-fund" className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm" />
-              </label>
-              <label className="space-y-1 text-xs font-medium text-slate-700">
-                Display name
-                <input required maxLength={200} value={newSubject.display_name} onChange={(event) => setNewSubject((old) => ({ ...old, display_name: event.target.value }))} placeholder="Name shown in the profile workspace" className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm" />
-              </label>
+              {newSubject.subject_type !== "ACCOUNT" ? (
+                <>
+                  <label className="space-y-1 text-xs font-medium text-slate-700">
+                    Subject code
+                    <input required maxLength={96} value={newSubject.subject_code} onChange={(event) => setNewSubject((old) => ({ ...old, subject_code: event.target.value }))} placeholder="e.g. aurum-global-fund" className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm" />
+                  </label>
+                  <label className="space-y-1 text-xs font-medium text-slate-700">
+                    Display name
+                    <input required maxLength={200} value={newSubject.display_name} onChange={(event) => setNewSubject((old) => ({ ...old, display_name: event.target.value }))} placeholder="Name shown in the profile workspace" className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm" />
+                  </label>
+                </>
+              ) : null}
+              {newSubject.subject_type === "ACCOUNT" ? (
+                <div className="rounded-xl border border-violet-200 bg-violet-50/50 p-4 md:col-span-2 xl:col-span-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-xs font-semibold text-slate-950">Link a canonical workspace account</div>
+                    <span className="rounded-full border border-violet-200 bg-white px-2.5 py-1 text-[10px] font-semibold text-violet-800">Existing identity only</span>
+                  </div>
+                  <p className="mt-1 text-xs leading-5 text-slate-600">
+                    Account profiles are linked to an existing Institutional Source Topology identity. They are not manually declared and do not create a new provider or broker account.
+                  </p>
+                  {accountCandidatesLoading ? (
+                    <div className="mt-3 flex items-center gap-2 text-xs text-slate-600"><LoaderCircle className="h-3.5 w-3.5 animate-spin" /> Loading eligible workspace accounts…</div>
+                  ) : accountCandidatesError ? (
+                    <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">{accountCandidatesError}</p>
+                  ) : eligibleAccountCandidates.length === 0 ? (
+                    <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">No unlinked account currently meets the VERIFIED identity and active authoritative-binding requirements.</p>
+                  ) : (
+                    <label className="mt-3 block space-y-1 text-xs font-medium text-slate-700">
+                      Eligible account
+                      <select value={selectedWorkspaceAccountId} onChange={(event) => setSelectedWorkspaceAccountId(event.target.value)} className="w-full rounded-xl border border-violet-200 bg-white px-3 py-2.5 text-sm">
+                        <option value="">Select a canonical account</option>
+                        {eligibleAccountCandidates.map((candidate) => (
+                          <option key={candidate.workspace_account_id} value={candidate.workspace_account_id}>
+                            {(candidate.account_name || `${candidate.provider_name} account`)} · {candidate.provider_name} · {formatPtlDisplayLabel(candidate.environment)} · {candidate.provider_account_id_masked}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                  {selectedAccountCandidate ? (
+                    <div className="mt-3 grid gap-2 rounded-xl border border-violet-200 bg-white p-3 text-xs sm:grid-cols-3">
+                      <div><div className="text-[10px] font-bold uppercase tracking-wide text-slate-500">Canonical account</div><div className="mt-1 font-semibold text-slate-900">{selectedAccountCandidate.account_name || `${selectedAccountCandidate.provider_name} account`}</div></div>
+                      <div><div className="text-[10px] font-bold uppercase tracking-wide text-slate-500">Provider / platform</div><div className="mt-1 text-slate-800">{selectedAccountCandidate.provider_name} · {selectedAccountCandidate.platform || "Not declared"}</div></div>
+                      <div><div className="text-[10px] font-bold uppercase tracking-wide text-slate-500">Verified source bindings</div><div className="mt-1 text-slate-800">{selectedAccountCandidate.active_authoritative_binding_count} active authoritative</div></div>
+                      <div className="sm:col-span-3 text-[10px] text-slate-500">Masked provider reference: {selectedAccountCandidate.provider_account_id_masked} · {formatPtlDisplayLabel(selectedAccountCandidate.environment)} · Identity {formatPtlDisplayLabel(selectedAccountCandidate.identity_state)}</div>
+                    </div>
+                  ) : null}
+                  <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] leading-5 text-amber-950" role="note">
+                    Account linking is not enabled yet. Its dedicated commercial-operation entitlement mapping is pending approval. You can inspect eligible canonical identities here, but no PTL account subject will be created until that operation is authorized.
+                  </div>
+                </div>
+              ) : null}
               {newSubject.subject_type === "INSTITUTION" ? (
                 <div className="rounded-xl border border-blue-200 bg-blue-50/60 p-3 md:col-span-2 xl:col-span-3">
                   <div className="flex items-center justify-between gap-2"><div className="text-xs font-semibold text-slate-900">Existing IEC institutional identity <span className="font-normal text-slate-500">(optional)</span></div><span className="rounded-full border border-blue-200 bg-white px-2.5 py-1 text-[10px] font-semibold text-blue-800">Institution only</span></div>
@@ -967,29 +1051,39 @@ export default function ProfileFoundationWorkspace({ workspaceId }: { workspaceI
                   )}
                 </div>
               ) : null}
-              <label className="space-y-1 text-xs font-medium text-slate-700">
-                Legal name <span className="font-normal text-slate-400">(optional)</span>
-                <input maxLength={200} value={newSubject.legal_name} onChange={(event) => setNewSubject((old) => ({ ...old, legal_name: event.target.value }))} className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm" />
-              </label>
-              <label className="space-y-1 text-xs font-medium text-slate-700">
-                Jurisdiction <span className="font-normal text-slate-400">(optional)</span>
-                <input maxLength={120} value={newSubject.jurisdiction} onChange={(event) => setNewSubject((old) => ({ ...old, jurisdiction: event.target.value }))} placeholder="Declared jurisdiction" className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm" />
-              </label>
-              <label className="space-y-1 text-xs font-medium text-slate-700">
-                Website URL <span className="font-normal text-slate-400">(optional)</span>
-                <input type="url" maxLength={320} value={newSubject.website_url} onChange={(event) => setNewSubject((old) => ({ ...old, website_url: event.target.value }))} placeholder="https://example.com" className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm" />
-              </label>
-              <label className="space-y-1 text-xs font-medium text-slate-700 md:col-span-2 xl:col-span-3">
-                Description <span className="font-normal text-slate-400">(optional, max 2,000 characters)</span>
-                <textarea maxLength={2000} rows={3} value={newSubject.description} onChange={(event) => setNewSubject((old) => ({ ...old, description: event.target.value }))} className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm" />
-              </label>
+              {newSubject.subject_type !== "ACCOUNT" ? (
+                <>
+                  <label className="space-y-1 text-xs font-medium text-slate-700">
+                    Legal name <span className="font-normal text-slate-400">(optional)</span>
+                    <input maxLength={200} value={newSubject.legal_name} onChange={(event) => setNewSubject((old) => ({ ...old, legal_name: event.target.value }))} className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm" />
+                  </label>
+                  <label className="space-y-1 text-xs font-medium text-slate-700">
+                    Jurisdiction <span className="font-normal text-slate-400">(optional)</span>
+                    <input maxLength={120} value={newSubject.jurisdiction} onChange={(event) => setNewSubject((old) => ({ ...old, jurisdiction: event.target.value }))} placeholder="Declared jurisdiction" className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm" />
+                  </label>
+                  <label className="space-y-1 text-xs font-medium text-slate-700">
+                    Website URL <span className="font-normal text-slate-400">(optional)</span>
+                    <input type="url" maxLength={320} value={newSubject.website_url} onChange={(event) => setNewSubject((old) => ({ ...old, website_url: event.target.value }))} placeholder="https://example.com" className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm" />
+                  </label>
+                  <label className="space-y-1 text-xs font-medium text-slate-700 md:col-span-2 xl:col-span-3">
+                    Description <span className="font-normal text-slate-400">(optional, max 2,000 characters)</span>
+                    <textarea maxLength={2000} rows={3} value={newSubject.description} onChange={(event) => setNewSubject((old) => ({ ...old, description: event.target.value }))} className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm" />
+                  </label>
+                </>
+              ) : null}
               <div className="flex flex-wrap justify-end gap-2 md:col-span-2 xl:col-span-3">
                 <button type="button" onClick={() => setNewSubjectOpen(false)} className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700">Cancel</button>
-                <PTLOperationPendingGate workspaceId={workspaceId} entitlementKey="feature.public_trust.page.fund_institution_strategy_profile.access" operationLabel="Profile subject creation">
-                  <button type="submit" disabled={busyAction !== null} className="inline-flex items-center gap-2 rounded-xl bg-slate-950 px-4 py-2 text-xs font-semibold text-white disabled:opacity-50">
-                    {busyAction === "create-subject" ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />} Create subject
+                {newSubject.subject_type === "ACCOUNT" ? (
+                  <button type="button" disabled className="inline-flex cursor-not-allowed items-center gap-2 rounded-xl border border-slate-300 bg-slate-100 px-4 py-2 text-xs font-semibold text-slate-500" title="Dedicated account-subject commercial authorization is pending">
+                    <ShieldCheck className="h-3.5 w-3.5" /> Account linking pending authorization
                   </button>
-                </PTLOperationPendingGate>
+                ) : (
+                  <PTLOperationPendingGate workspaceId={workspaceId} entitlementKey="feature.public_trust.page.fund_institution_strategy_profile.access" operationLabel="Profile subject creation">
+                    <button type="submit" disabled={busyAction !== null} className="inline-flex items-center gap-2 rounded-xl bg-slate-950 px-4 py-2 text-xs font-semibold text-white disabled:opacity-50">
+                      {busyAction === "create-subject" ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />} Create subject
+                    </button>
+                  </PTLOperationPendingGate>
+                )}
               </div>
             </form>
           </SectionCard>
