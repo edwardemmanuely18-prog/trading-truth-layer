@@ -5289,20 +5289,88 @@ export interface EvidenceAcquisitionSynchronization {
 
 }
 
+export interface EvidenceAcquisitionHealthCheck {
+    component: string;
+    status: string;
+    checked_at: string | null;
+}
+
 export interface EvidenceAcquisitionDiagnostics {
-
+    scope: "runtime_process" | string;
     runtime_state: string;
-
     runtime_health: string;
-
+    runtime_version: string;
+    started_at: string | null;
+    last_health_check: string | null;
+    last_certification: string | null;
     registered_engines: number;
-
+    running_engines: number;
+    failed_engines: number;
     registered_providers: number;
-
+    certified_providers: number;
+    active_providers: number;
+    synchronizing_providers: number;
+    failed_providers: number;
     active_connections: number;
-
     synchronization_jobs: number;
+    bridge: {
+        statistics: Record<string, boolean | number>;
+        health: Record<string, boolean>;
+    };
+    health_checks: EvidenceAcquisitionHealthCheck[];
+    certification_engine: {
+        attached: boolean;
+        results_recorded: number;
+        summary: {
+            providers: number;
+            passed: number;
+            failed: number;
+            warnings: number;
+            pending: number;
+            running: number;
+        } | null;
+    };
+}
 
+export interface EvidenceAcquisitionAdapterCertification {
+    engine: string;
+    level: string;
+    mode: string;
+    status: string;
+    started_at: string | null;
+    completed_at: string | null;
+    summary: {
+        total_checks: number;
+        passed_checks: number;
+        failed_checks: number;
+        warning_checks: number;
+        total_duration_ms: number;
+    } | null;
+}
+
+export interface EvidenceAcquisitionAdapterRecord {
+    provider: string;
+    engine: string;
+    runtime_state: string;
+    runtime_certified_flag: boolean;
+    active: boolean;
+    connected: boolean;
+    certification_result: EvidenceAcquisitionAdapterCertification | null;
+}
+
+export interface EvidenceAcquisitionAdapterRegistry {
+    scope: "runtime_process" | string;
+    runtime_state: string;
+    certification_engine_attached: boolean;
+    certification_summary: {
+        providers: number;
+        passed: number;
+        failed: number;
+        warnings: number;
+        pending: number;
+        running: number;
+    } | null;
+    providers: EvidenceAcquisitionAdapterRecord[];
 }
 
 /* -----------------------------------------------------------
@@ -5359,6 +5427,14 @@ export async function getEvidenceAcquisitionDiagnostics(
         `/workspaces/${workspaceId}/evidence-acquisition/diagnostics`,
     );
 
+}
+
+export async function getEvidenceAcquisitionAdapterRegistry(
+    workspaceId: number,
+): Promise<EvidenceAcquisitionAdapterRegistry> {
+    return apiFetch<EvidenceAcquisitionAdapterRegistry>(
+        `/workspaces/${workspaceId}/evidence-acquisition/adapter-registry`,
+    );
 }
 
 export async function testDesktopConnection(

@@ -1,9 +1,9 @@
 {
   "schema_version": 2,
-  "source": "Source-controlled inventory updated for Batch 2.4.4-A2-B Provider Connections Authorization V2 route-policy binding and governed deletion. All fifteen Provider Connections operations now bind one workspace-scoped policy; the existing workspace membership, operator, capability, page-entitlement and engine-entitlement guards remain additional controls. Provider quota enforcement remains gated pending draft catalogue definition, validated resource mapping and plan grants. Notifications V2 01D-01 adds six recipient-self and Settings-policy API operations; every route remains pending acceptance and deployment is deferred. Batch 2.4.4 B2B2 adds one workspace-scoped shared billing-account workspace creation operation requiring Administration Operating and a separately approved administer action. Workspace quota remains fail-closed until the approved catalogue grant and production activation gates are completed. Derived Artifact approval access now supports case-scoped elevated IIS approval requests and independent Reviewer access projection The 26 November 2026 live FastAPI graph reconciliation adds eighteen already-mounted Public Trust Layer route handlers to the inventory. Their observed workspace and domain dependencies are recorded, but all eighteen remain in existing dependency-review debt; no route-policy grants or authorization-ready status are inferred. The 26 November 2026 live FastAPI graph reconciliation also adds four already-mounted Public Trust Layer artifact handlers (list, create, detail and download). Their exact observed dependency sets, including elevated publish dependency, are recorded; all four remain in existing dependency-review debt with policy_id null and no new authorization grant. PTL-08 route-inventory reconciliation on 2026-11-27 preserves the four existing PTL-07 artifact registrations and adds seventeen PTL-08 governance and recipient-access registrations. PTL-01 IEC institutional identity-link route registration on 2026-11-27 adds one workspace-scoped linked-institution creation operation. Pre-DG03 totals: 60 router registrations, 600 route registrations and 596 unique method/path pairs. DG-03 adds four Settings V2 Data Governance routes; current totals: 60 router registrations, 604 route registrations and 600 unique method/path pairs. The four established legacy duplicate exemptions remain unchanged. Batch 2.4.3.7 adds staged PTL commercial guard metadata to 39 internal PTL routes; recipient bearer and standalone verification paths remain separate. DG-03 adds four Data Governance registry and retention draft Settings V2 operations guarded by dedicated Authorization V2 capabilities and the existing Settings page entitlement. Provider Connections now has nineteen route records across fifteen unique policy IDs; the four cTrader OAuth routes deliberately reuse the existing verify.manage policy. 30 November 2026 live-route reconciliation adds two already-mounted IIS report verification/recovery handlers and four already-mounted cTrader OAuth handlers. The four OAuth handlers retain the existing workspace.provider_connections.verify.manage policy dependency as a shared policy contract; the registry validates that all routes sharing a policy have identical domain, minimum-level and workspace-scope requirements. Current totals: 60 router registrations, 610 route registrations and 606 unique method/path pairs. The four legacy duplicate exemptions are unchanged. WLC-01 Batch 1 adds two workspace-scoped read-only lifecycle status/history routes guarded by the Administration read-only route policy; lifecycle mutation remains deferred to WLC Batch 2. Batch 3.1 Public Artifact Verification adds two workspace-scoped, elevated PTL proof-grant issue/revocation operations. The grant authorizes only a sanitized integrity-verification projection for an exact locked/public TVS certificate; it does not publish, share, or download the PTL preview document.\n B4.3 Operations Batch 2 adds four workspace-scoped assurance review, disposition proposal, independent disposition decision and case-closure routes. All reuse artifact_integrity.assurance.operate in the existing evidence_registry domain; actor identity is resolved from Authorization V2 and the assurance service enforces opener/reviewer/proposer/approver independence. No new permission catalogue entry or automatic object disposition is introduced. B4.3 Operations Batch 3 adds workspace-scoped event-chain verification and canonical assurance report snapshot list/create/read operations. Reports remain immutable JSON snapshots; PDF rendering and Artifact Integrity provider registration are deferred because the production provider/reader runtime is not configured. Existing evidence_registry read_only/operating policies are reused; no permission catalogue or B1-B4.2 foundation is changed. PTL Entity Discovery B2 adds five workspace-scoped, policy-bound Registry-only run and candidate API operations. These routes reuse the existing PTL profile page and IEC Evidence Acquisition read gates; they do not introduce provider acquisition, IEC grant mutation, canonical subject creation, or accepted relationship creation. PTL Subject Activation Fix 1.0.0 adds one workspace-scoped operating DRAFT-to-ACTIVE subject activation route, reusing the existing Profile Foundation page entitlement and adding no router registration. This reconciled state retains the ten B2.4.4-B2B2 API-client management routes; totals are 63 router registrations, 648 route registrations and 644 unique method/path pairs. Domain 03 Dashboard upgrade adds one workspace-scoped, read-only Claims & Verification Oversight projection route under the existing workspace.dashboard.read policy and Claims read capability/feature entitlement; current logical-claim identity and persisted current hash-matched TVS projections only. PTL-01-B1 adds three workspace-scoped read-only institutional intelligence projections for evidence, explicitly IEC-source-connection-scoped canonical claims and case-authorized IIS investigations. All three reuse ptl.subjects.read and retain their own domain authorization/entitlement guards; the IIS route also retains X-IIS-Access-Purpose and case-level READ checks. No schema migration or data mutation is introduced. The 8 December 2026 live FastAPI route-graph reconciliation adds seven already-mounted handlers omitted from the prior inventory snapshot: two DG-04 bounded source-acquisition read routes, four PTL report-publication review routes under the existing PTL governance router, and the public report-verification QR locator. The PTL child router is already included by ptl_governance_v2; router registration count remains 65. No route handlers, authorization dependencies, or production configuration were changed. The 9 December 2026 PTL B3.1 route-contract correction adds the already-mounted IIS case-events GET route to close the live route-inventory gap and reconciles the two finding/conclusion decision records to their actual _IIS_FINDING_APPROVAL_ACCESS dependency. Final decision endpoints retain the IIS read_only domain guard, existing IIS feature entitlements and service-owned exact case-scoped APPROVER control; no independent-review capability or workspace-wide IIS approve elevation is added. No route handlers, authorization code, router registrations, formal route-policy grants or database objects are changed. Updated totals: 65 router registrations, 680 route registrations and 676 unique method/path pairs; the four legacy duplicate exemptions remain unchanged. Domain 05 Market Environment Context Dashboard adds one workspace-scoped read-only source-attributed projection route under the existing workspace.dashboard.read policy, preserving the canonical Market Environment overview page and analytics-core entitlements. It separates platform-global catalogue/observation/release measures, GLOBAL dimension-state snapshots and workspace-scoped acquisition runs; no new route-policy grant or domain entitlement is introduced. PTL Ownership & Structure V1.0.0 adds five source-mapped ownership API routes using existing ptl.subjects.read and ptl.subjects.update policies; no new policy ID, capability, grant, or entitlement is added.",
+  "source": "Source-controlled inventory updated for Batch 2.4.4-A2-B Provider Connections Authorization V2 route-policy binding and governed deletion. All fifteen Provider Connections operations now bind one workspace-scoped policy; the existing workspace membership, operator, capability, page-entitlement and engine-entitlement guards remain additional controls. Provider quota enforcement remains gated pending draft catalogue definition, validated resource mapping and plan grants. Notifications V2 01D-01 adds six recipient-self and Settings-policy API operations; every route remains pending acceptance and deployment is deferred. Batch 2.4.4 B2B2 adds one workspace-scoped shared billing-account workspace creation operation requiring Administration Operating and a separately approved administer action. Workspace quota remains fail-closed until the approved catalogue grant and production activation gates are completed. Derived Artifact approval access now supports case-scoped elevated IIS approval requests and independent Reviewer access projection The 26 November 2026 live FastAPI graph reconciliation adds eighteen already-mounted Public Trust Layer route handlers to the inventory. Their observed workspace and domain dependencies are recorded, but all eighteen remain in existing dependency-review debt; no route-policy grants or authorization-ready status are inferred. The 26 November 2026 live FastAPI graph reconciliation also adds four already-mounted Public Trust Layer artifact handlers (list, create, detail and download). Their exact observed dependency sets, including elevated publish dependency, are recorded; all four remain in existing dependency-review debt with policy_id null and no new authorization grant. PTL-08 route-inventory reconciliation on 2026-11-27 preserves the four existing PTL-07 artifact registrations and adds seventeen PTL-08 governance and recipient-access registrations. PTL-01 IEC institutional identity-link route registration on 2026-11-27 adds one workspace-scoped linked-institution creation operation. Pre-DG03 totals: 60 router registrations, 600 route registrations and 596 unique method/path pairs. DG-03 adds four Settings V2 Data Governance routes; current totals: 60 router registrations, 604 route registrations and 600 unique method/path pairs. The four established legacy duplicate exemptions remain unchanged. Batch 2.4.3.7 adds staged PTL commercial guard metadata to 39 internal PTL routes; recipient bearer and standalone verification paths remain separate. DG-03 adds four Data Governance registry and retention draft Settings V2 operations guarded by dedicated Authorization V2 capabilities and the existing Settings page entitlement. Provider Connections now has nineteen route records across fifteen unique policy IDs; the four cTrader OAuth routes deliberately reuse the existing verify.manage policy. 30 November 2026 live-route reconciliation adds two already-mounted IIS report verification/recovery handlers and four already-mounted cTrader OAuth handlers. The four OAuth handlers retain the existing workspace.provider_connections.verify.manage policy dependency as a shared policy contract; the registry validates that all routes sharing a policy have identical domain, minimum-level and workspace-scope requirements. Current totals: 60 router registrations, 610 route registrations and 606 unique method/path pairs. The four legacy duplicate exemptions are unchanged. WLC-01 Batch 1 adds two workspace-scoped read-only lifecycle status/history routes guarded by the Administration read-only route policy; lifecycle mutation remains deferred to WLC Batch 2. Batch 3.1 Public Artifact Verification adds two workspace-scoped, elevated PTL proof-grant issue/revocation operations. The grant authorizes only a sanitized integrity-verification projection for an exact locked/public TVS certificate; it does not publish, share, or download the PTL preview document.\n B4.3 Operations Batch 2 adds four workspace-scoped assurance review, disposition proposal, independent disposition decision and case-closure routes. All reuse artifact_integrity.assurance.operate in the existing evidence_registry domain; actor identity is resolved from Authorization V2 and the assurance service enforces opener/reviewer/proposer/approver independence. No new permission catalogue entry or automatic object disposition is introduced. B4.3 Operations Batch 3 adds workspace-scoped event-chain verification and canonical assurance report snapshot list/create/read operations. Reports remain immutable JSON snapshots; PDF rendering and Artifact Integrity provider registration are deferred because the production provider/reader runtime is not configured. Existing evidence_registry read_only/operating policies are reused; no permission catalogue or B1-B4.2 foundation is changed. PTL Entity Discovery B2 adds five workspace-scoped, policy-bound Registry-only run and candidate API operations. These routes reuse the existing PTL profile page and IEC Evidence Acquisition read gates; they do not introduce provider acquisition, IEC grant mutation, canonical subject creation, or accepted relationship creation. PTL Subject Activation Fix 1.0.0 adds one workspace-scoped operating DRAFT-to-ACTIVE subject activation route, reusing the existing Profile Foundation page entitlement and adding no router registration. This reconciled state retains the ten B2.4.4-B2B2 API-client management routes; totals are 63 router registrations, 648 route registrations and 644 unique method/path pairs. Domain 03 Dashboard upgrade adds one workspace-scoped, read-only Claims & Verification Oversight projection route under the existing workspace.dashboard.read policy and Claims read capability/feature entitlement; current logical-claim identity and persisted current hash-matched TVS projections only. PTL-01-B1 adds three workspace-scoped read-only institutional intelligence projections for evidence, explicitly IEC-source-connection-scoped canonical claims and case-authorized IIS investigations. All three reuse ptl.subjects.read and retain their own domain authorization/entitlement guards; the IIS route also retains X-IIS-Access-Purpose and case-level READ checks. No schema migration or data mutation is introduced. The 8 December 2026 live FastAPI route-graph reconciliation adds seven already-mounted handlers omitted from the prior inventory snapshot: two DG-04 bounded source-acquisition read routes, four PTL report-publication review routes under the existing PTL governance router, and the public report-verification QR locator. The PTL child router is already included by ptl_governance_v2; router registration count remains 65. No route handlers, authorization dependencies, or production configuration were changed. The 9 December 2026 PTL B3.1 route-contract correction adds the already-mounted IIS case-events GET route to close the live route-inventory gap and reconciles the two finding/conclusion decision records to their actual _IIS_FINDING_APPROVAL_ACCESS dependency. Final decision endpoints retain the IIS read_only domain guard, existing IIS feature entitlements and service-owned exact case-scoped APPROVER control; no independent-review capability or workspace-wide IIS approve elevation is added. No route handlers, authorization code, router registrations, formal route-policy grants or database objects are changed. Updated totals: 65 router registrations, 680 route registrations and 676 unique method/path pairs; the four legacy duplicate exemptions remain unchanged. Domain 05 Market Environment Context Dashboard adds one workspace-scoped read-only source-attributed projection route under the existing workspace.dashboard.read policy, preserving the canonical Market Environment overview page and analytics-core entitlements. It separates platform-global catalogue/observation/release measures, GLOBAL dimension-state snapshots and workspace-scoped acquisition runs; no new route-policy grant or domain entitlement is introduced. PTL Ownership & Structure V1.0.0 adds five source-mapped ownership API routes using existing ptl.subjects.read and ptl.subjects.update policies; no new policy ID, capability, grant, or entitlement is added. Domain 01 Evidence Acquisition diagnostics and adapter-registry V2 adds one read-only workspace-context GET projection and updates the dependency contract for the existing Diagnostics route; both are inventoried under existing V2 dependency review with exact page entitlements and no new route-policy grants. Domain 01 Evidence Acquisition diagnostics and adapter-registry V2 reconciles the missing Adapter Registry read endpoint and the already-mounted legacy Paddle signature-verified callback alias; the existing Diagnostics record is updated to its actual read-capability dependency contract.",
   "router_registration_count": 65,
-  "route_registration_count": 715,
-  "unique_method_path_count": 711,
+  "route_registration_count": 717,
+  "unique_method_path_count": 713,
   "routes": [
     {
       "method": "POST",
@@ -1732,6 +1732,24 @@
     },
     {
       "method": "POST",
+      "path": "/api/billing/webhook/paddle",
+      "module": "app.api.routes.billing_v2",
+      "endpoint": "receive_legacy_path_paddle_webhook",
+      "router_alias": "paddle_webhook_compat_router",
+      "source_file": "app/api/routes/billing_v2.py",
+      "dependencies": [
+        "get_db"
+      ],
+      "policy_id": null,
+      "required_domain": "administration",
+      "minimum_level": "operating",
+      "security_class": "provider_webhook",
+      "coverage_status": "signature_and_tenant_review_required",
+      "review_note": "Legacy Paddle callback URL retained for configured production webhook compatibility. Handler delegates directly to receive_paddle_webhook, which verifies the raw Paddle-Signature before durable inbox persistence. This alias does not enable the V1 workspace mutation handler.",
+      "route_id": "POST|/api/billing/webhook/paddle|app.api.routes.billing_v2.receive_legacy_path_paddle_webhook"
+    },
+    {
+      "method": "POST",
       "path": "/api/billing/v2/workspaces/{workspace_id}/subscriptions/{subscription_id}/cancel",
       "module": "app.api.routes.billing_v2",
       "endpoint": "request_subscription_cancellation",
@@ -3193,21 +3211,47 @@
     },
     {
       "method": "GET",
+      "path": "/api/workspaces/{workspace_id}/evidence-acquisition/adapter-registry",
+      "module": "app.api.routes.evidence_acquisition",
+      "endpoint": "adapter_registry",
+      "router_alias": "router",
+      "source_file": "app/api/routes/evidence_acquisition.py",
+      "dependencies": [
+        "_EVIDENCE_ACQUISITION_READ",
+        "_EVIDENCE_ACQUISITION_ADAPTER_REGISTRY_READ",
+        "get_evidence_acquisition_service"
+      ],
+      "policy_id": null,
+      "required_domain": "evidence_acquisition",
+      "minimum_level": "read_only",
+      "security_class": "workspace_user",
+      "coverage_status": "existing_v2_dependency_review",
+      "required_entitlement_key": "feature.evidence.acquisition.adapter_registry.read",
+      "commercial_gate_mode": "optional_until_TTL_ENTITLEMENTS_V2_ENABLED",
+      "review_note": "Read-only process-local adapter and certification registry projection. Requires Evidence Acquisition read capability, the Adapter Registry read entitlement, and workspace RLS context. It exposes no provider objects, credentials or raw metadata; workspace connection verification and synchronization remain separately governed by Provider Connections.",
+      "route_id": "GET|/api/workspaces/{workspace_id}/evidence-acquisition/adapter-registry|app.api.routes.evidence_acquisition.adapter_registry"
+    },
+    {
+      "method": "GET",
       "path": "/api/workspaces/{workspace_id}/evidence-acquisition/diagnostics",
       "module": "app.api.routes.evidence_acquisition",
       "endpoint": "diagnostics",
       "router_alias": "router",
       "source_file": "app/api/routes/evidence_acquisition.py",
       "dependencies": [
-        "_EVIDENCE_ACQUISITION_MANAGE",
+        "_EVIDENCE_ACQUISITION_READ",
+        "_EVIDENCE_ACQUISITION_DIAGNOSTICS_READ",
         "get_evidence_acquisition_service"
       ],
       "policy_id": null,
       "required_domain": "evidence_acquisition",
       "minimum_level": "read_only",
-      "security_class": "no_declared_auth",
-      "coverage_status": "no_explicit_route_auth_review_required",
-      "route_id": "GET|/api/workspaces/{workspace_id}/evidence-acquisition/diagnostics|app.api.routes.evidence_acquisition.diagnostics"
+      "security_class": "workspace_user",
+      "coverage_status": "existing_v2_dependency_review",
+      "route_id": "GET|/api/workspaces/{workspace_id}/evidence-acquisition/diagnostics|app.api.routes.evidence_acquisition.diagnostics",
+      "required_entitlement_key": "feature.evidence.acquisition.diagnostics.read",
+      "commercial_gate_mode": "optional_until_TTL_ENTITLEMENTS_V2_ENABLED",
+      "review_note": "Read-only runtime-process diagnostics. Requires Evidence Acquisition read capability, the diagnostics-read entitlement, and workspace RLS context. Returned metrics describe the API process; they are not workspace-persisted provider connection facts."
     },
     {
       "method": "POST",
@@ -19576,6 +19620,100 @@
         "Adds two Trust Intelligence routes already mounted on current main to the active Authorization V2 inventory.",
         "Both use existing Intelligence access and mapped Trust Intelligence Core entitlement; Market Context additionally retains Claim Operations and Market Environment claim-context access.",
         "No authorization policy catalogue entries or grants were created."
+      ]
+    },
+    {
+      "date": "2026-12-21",
+      "change": "evidence_acquisition_runtime_diagnostics_and_adapter_registry_v2_route_reconciliation",
+      "source_artifact": "TTL Domain 01 PR #47 — runtime diagnostics and adapter registry V2",
+      "prior_router_registration_count": 65,
+      "router_registration_count": 65,
+      "prior_route_registration_count": 715,
+      "route_registration_count": 716,
+      "prior_unique_method_path_count": 711,
+      "unique_method_path_count": 712,
+      "known_duplicate_method_path_groups": 4,
+      "added_active_routes": [
+        "GET|/api/workspaces/{workspace_id}/evidence-acquisition/adapter-registry|app.api.routes.evidence_acquisition.adapter_registry"
+      ],
+      "updated_active_routes": [
+        "GET|/api/workspaces/{workspace_id}/evidence-acquisition/diagnostics|app.api.routes.evidence_acquisition.diagnostics"
+      ],
+      "policy_bindings": {
+        "diagnostics": {
+          "policy_id": null,
+          "required_domain": "evidence_acquisition",
+          "minimum_level": "read_only",
+          "entitlement": "feature.evidence.acquisition.diagnostics.read",
+          "workspace_rls_context": true,
+          "formal_route_policy_added": false
+        },
+        "adapter_registry": {
+          "policy_id": null,
+          "required_domain": "evidence_acquisition",
+          "minimum_level": "read_only",
+          "entitlement": "feature.evidence.acquisition.adapter_registry.read",
+          "workspace_rls_context": true,
+          "formal_route_policy_added": false
+        }
+      },
+      "notes": [
+        "Adds the Adapter Registry GET route and updates the already-inventoried Diagnostics route dependency set to match the current capability and page-entitlement guards.",
+        "Both projections are read-only and process-local. They do not perform provider I/O, evidence acquisition or synchronization.",
+        "Both routes are classified as existing_v2_dependency_review; no formal route-policy grants are introduced.",
+        "The current main branch has two separate billing/webhook route registrations not yet represented in the pre-existing inventory. Those routes are intentionally not reclassified or concealed by this Domain 01 reconciliation."
+      ]
+    },
+    {
+      "date": "2026-12-21",
+      "change": "evidence_acquisition_v2_and_paddle_callback_alias_route_reconciliation",
+      "source_artifact": "TTL Domain 01 PR #47 and merged Billing V2 Paddle webhook compatibility route",
+      "prior_router_registration_count": 65,
+      "router_registration_count": 65,
+      "prior_route_registration_count": 715,
+      "route_registration_count": 717,
+      "prior_unique_method_path_count": 711,
+      "unique_method_path_count": 713,
+      "known_duplicate_method_path_groups": 4,
+      "added_active_routes": [
+        "GET|/api/workspaces/{workspace_id}/evidence-acquisition/adapter-registry|app.api.routes.evidence_acquisition.adapter_registry",
+        "POST|/api/billing/webhook/paddle|app.api.routes.billing_v2.receive_legacy_path_paddle_webhook"
+      ],
+      "updated_active_routes": [
+        "GET|/api/workspaces/{workspace_id}/evidence-acquisition/diagnostics|app.api.routes.evidence_acquisition.diagnostics"
+      ],
+      "policy_bindings": {
+        "diagnostics": {
+          "policy_id": null,
+          "required_domain": "evidence_acquisition",
+          "minimum_level": "read_only",
+          "entitlement": "feature.evidence.acquisition.diagnostics.read",
+          "workspace_rls_context": true,
+          "formal_route_policy_added": false
+        },
+        "adapter_registry": {
+          "policy_id": null,
+          "required_domain": "evidence_acquisition",
+          "minimum_level": "read_only",
+          "entitlement": "feature.evidence.acquisition.adapter_registry.read",
+          "workspace_rls_context": true,
+          "formal_route_policy_added": false
+        },
+        "paddle_legacy_callback": {
+          "policy_id": null,
+          "required_domain": "administration",
+          "minimum_level": "operating",
+          "security_class": "provider_webhook",
+          "signature_verification": "delegates_to_receive_paddle_webhook",
+          "formal_route_policy_added": false
+        }
+      },
+      "notes": [
+        "Adds the read-only Adapter Registry workspace GET route and inventories the already-mounted legacy Paddle callback alias.",
+        "Updates the existing Diagnostics route dependency list to the current Evidence Acquisition read capability and diagnostics-read entitlement.",
+        "Both new Acquisition projections carry workspace RLS context and are classified as existing V2 dependency review; no route-policy grants are introduced.",
+        "The legacy Paddle callback remains a signature-verified provider webhook alias; it is not the V1 billing workspace mutation endpoint.",
+        "Route inventory totals now match the latest FastAPI route graph: 65 router registrations, 717 route registrations and 713 unique method/path pairs, with the four known legacy duplicate groups unchanged."
       ]
     }
   ]

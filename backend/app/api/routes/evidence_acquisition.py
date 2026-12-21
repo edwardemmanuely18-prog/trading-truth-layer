@@ -85,7 +85,10 @@ _EVIDENCE_ACQUISITION_SOURCES_READ = require_v2_capability_and_optional_entitlem
     EVIDENCE_ACQUISITION_READ, "feature.evidence.acquisition.sources.read"
 )
 _EVIDENCE_ACQUISITION_DIAGNOSTICS_READ = require_v2_capability_and_optional_entitlement(
-    EVIDENCE_ACQUISITION_MANAGE, "feature.evidence.acquisition.diagnostics.read"
+    EVIDENCE_ACQUISITION_READ, "feature.evidence.acquisition.diagnostics.read"
+)
+_EVIDENCE_ACQUISITION_ADAPTER_REGISTRY_READ = require_v2_capability_and_optional_entitlement(
+    EVIDENCE_ACQUISITION_READ, "feature.evidence.acquisition.adapter_registry.read"
 )
 _EVIDENCE_ACQUISITION_MANAGE = require_v2_capability(EVIDENCE_ACQUISITION_MANAGE)
 
@@ -386,6 +389,7 @@ def synchronizations(
     dependencies=[Depends(_EVIDENCE_ACQUISITION_READ), Depends(_EVIDENCE_ACQUISITION_DIAGNOSTICS_READ)],
 )
 
+@with_workspace_rls_context
 def diagnostics(
 
     workspace_id: int,
@@ -399,6 +403,23 @@ def diagnostics(
 ):
 
     return service.diagnostics()
+
+
+@router.get(
+    "/adapter-registry",
+    summary="Evidence Acquisition Adapter Registry",
+    dependencies=[
+        Depends(_EVIDENCE_ACQUISITION_READ),
+        Depends(_EVIDENCE_ACQUISITION_ADAPTER_REGISTRY_READ),
+    ],
+)
+@with_workspace_rls_context
+def adapter_registry(
+    workspace_id: int,
+    service: EvidenceAcquisitionService = Depends(get_evidence_acquisition_service),
+):
+    """Read the process provider catalogue and completed certification summaries."""
+    return service.adapter_registry()
 
 
 @bridge_router.post(
