@@ -1013,40 +1013,6 @@ export default function Navbar({ workspaceId }: Props) {
       </button>
     );
   }
-  if (currentPath === "/guidebooks") {
-    return (
-      <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex w-full max-w-[1500px] flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-6 lg:px-8">
-          <Link href="/" className="flex min-w-0 items-center gap-3" aria-label="Trading Truth Layer home">
-            <span className="grid h-11 w-[74px] shrink-0 place-items-center">
-              <Image
-                src="/ttl-brand-mark.png"
-                alt="TTL"
-                width={74}
-                height={42}
-                className="h-auto w-[74px] object-contain"
-                priority
-              />
-            </span>
-            <span className="min-w-0">
-              <span className="block truncate text-[15px] font-bold tracking-tight text-slate-950">Trading Truth Layer</span>
-              <span className="mt-0.5 block truncate text-[9px] font-semibold uppercase tracking-[0.22em] text-slate-500">Institutional Trading Trust Infrastructure</span>
-            </span>
-          </Link>
-          <nav aria-label="Public website navigation" className="flex flex-wrap items-center gap-2">
-            <Link href="/" className={utilityNavClass(false)}>Home</Link>
-            <Link href="/how-it-works" className={utilityNavClass(false)}>How It Works</Link>
-            <Link href="/guidebooks" aria-current="page" className={utilityNavClass(true)}>Guidebooks</Link>
-          </nav>
-          <span className="hidden items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-[9px] font-bold uppercase tracking-[0.14em] text-emerald-700 sm:inline-flex">
-            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-            Public knowledge
-          </span>
-        </div>
-      </header>
-    );
-  }
-
   return (
     <>
       <header data-ttl-iis-navbar="true" data-iis-case-shell-aware="true" className="border-b border-slate-200 bg-white">
