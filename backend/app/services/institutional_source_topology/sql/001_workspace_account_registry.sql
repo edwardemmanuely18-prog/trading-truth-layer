@@ -27,7 +27,6 @@ CREATE TABLE IF NOT EXISTS workspace_accounts (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     CONSTRAINT uq_workspace_account_key UNIQUE (workspace_id, account_key),
-    CONSTRAINT uq_workspace_account_workspace_id UNIQUE (workspace_id, workspace_account_id),
     CONSTRAINT ck_workspace_account_identity_state CHECK (
         identity_state IN ('DISCOVERED','VERIFIED','STALE','REVOKED','UNKNOWN')
     )
