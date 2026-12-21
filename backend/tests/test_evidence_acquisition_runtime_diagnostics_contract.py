@@ -110,7 +110,7 @@ def _service(*, providers=None, certification_results=None, health_checks=None):
     return EvidenceAcquisitionService(runtime=runtime, bridge=bridge)
 
 
-def test_diagnostics_is_a_read_only_process_projection_and_preserves_unknown_health():
+def test_diagnostics_is_read_only_and_reports_observed_health_without_hiding_unknown_components():
     service = _service(
         providers=[
             ProviderRecord(
@@ -148,7 +148,7 @@ def test_diagnostics_is_a_read_only_process_projection_and_preserves_unknown_hea
     assert result["last_health_check"] == "2026-12-20T09:30:00+00:00"
     assert result["scope"] == "runtime_process"
     assert result["runtime_state"] == "running"
-    assert result["runtime_health"] == "unknown"
+    assert result["runtime_health"] == "healthy"
     assert result["registered_engines"] == 3
     assert result["running_engines"] == 2
     assert result["failed_engines"] == 1
@@ -164,6 +164,32 @@ def test_diagnostics_is_a_read_only_process_projection_and_preserves_unknown_hea
     assert result["certification_engine"]["results_recorded"] == 1
     assert "must-not-leak" not in repr(result)
     assert "metadata" not in repr(result)
+
+
+def test_diagnostics_health_precedence_is_unhealthy_then_degraded_then_healthy():
+    unhealthy = _service(
+        health_checks=[
+            HealthCheck(component="runtime", status=HealthStatus.HEALTHY),
+            HealthCheck(component="provider", status=HealthStatus.UNHEALTHY),
+        ],
+    ).diagnostics()
+    degraded = _service(
+        health_checks=[
+            HealthCheck(component="runtime", status=HealthStatus.HEALTHY),
+            HealthCheck(component="optional", status=HealthStatus.UNKNOWN),
+            HealthCheck(component="provider", status=HealthStatus.DEGRADED),
+        ],
+    ).diagnostics()
+    healthy_with_unknown_optional = _service(
+        health_checks=[
+            HealthCheck(component="runtime", status=HealthStatus.HEALTHY),
+            HealthCheck(component="optional", status=HealthStatus.UNKNOWN),
+        ],
+    ).diagnostics()
+
+    assert unhealthy["runtime_health"] == "unhealthy"
+    assert degraded["runtime_health"] == "degraded"
+    assert healthy_with_unknown_optional["runtime_health"] == "healthy"
 
 
 def test_diagnostics_reports_unknown_when_no_health_checks_are_registered():
