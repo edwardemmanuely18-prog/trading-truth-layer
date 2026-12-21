@@ -32,6 +32,7 @@ from app.services.public_trust_layer_v2.domain.subject_rules import (
     validate_subject_relationship,
     validate_website_url,
 )
+from app.services.public_trust_layer_v2 import commercial_entitlements
 from app.services.public_trust_layer_v2.services import profile_service
 from app.services.public_trust_layer_v2.services.profile_service import (
     PTLConflict,
@@ -75,6 +76,9 @@ def db(monkeypatch: pytest.MonkeyPatch):
         PTLPublicationSnapshotV2.__table__,
     ]
     Base.metadata.create_all(engine, tables=tables)
+    # Exercise PTL profile-domain behavior independently of commercial gating.
+    # This SQLite fixture intentionally does not provision Entitlements V2 tables or mappings.
+    monkeypatch.setattr(commercial_entitlements, "entitlements_v2_enabled", lambda: False)
     factory = sessionmaker(bind=engine, expire_on_commit=False)
     session: Session = factory()
     session.add(Workspace(id=11, name="PTL test workspace"))
