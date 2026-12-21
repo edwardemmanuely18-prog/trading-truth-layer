@@ -23,11 +23,6 @@ from sqlalchemy import Uuid
 from uuid import uuid4
 
 from app.core.db import Base
-# Register the canonical workspace-account table in shared SQLAlchemy metadata
-# before PTLSubjectV2 declares its composite workspace/account foreign key.
-from app.services.institutional_source_topology.persistence import WorkspaceAccountModel as _WorkspaceAccountModel
-
-
 _PTL_JSON = JSON().with_variant(JSONB, "postgresql")
 
 
@@ -38,12 +33,6 @@ class PTLSubjectV2(Base):
     __table_args__ = (
         UniqueConstraint("workspace_id", "subject_id", name="uq_ttl_ptl_subject_workspace_id_v2"),
         UniqueConstraint("workspace_id", "subject_code", name="uq_ttl_ptl_subject_workspace_code_v2"),
-        ForeignKeyConstraint(
-            ["workspace_id", "workspace_account_id"],
-            ["workspace_accounts.workspace_id", "workspace_accounts.workspace_account_id"],
-            ondelete="RESTRICT",
-            name="fk_ttl_ptl_subject_workspace_account_v2",
-        ),
         ForeignKeyConstraint(
             ["workspace_id", "iec_institutional_profile_id"],
             ["iec_institutional_profiles.workspace_id", "iec_institutional_profiles.institutional_profile_id"],
