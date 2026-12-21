@@ -837,6 +837,12 @@ export default function Navbar({ workspaceId }: Props) {
   const adminLinks = resolvedWorkspaceId
     ? [
         {
+          href: `${base}/billing`,
+          label: "Billing",
+          active: startsWithPath(currentPath, `${base}/billing`),
+          feature: "feature.administration.page.billings.access",
+        },
+        {
           href: administrationHref,
           label: "IEAN",
           active: ieanActive,
@@ -855,12 +861,6 @@ export default function Navbar({ workspaceId }: Props) {
           feature: "feature.administration.page.roles_permissions.access",
         },
         {
-          href: `${base}/billing`,
-          label: "Billings",
-          active: startsWithPath(currentPath, `${base}/billing`),
-          feature: "feature.administration.page.billings.access",
-        },
-        {
           href: settingsHref,
           label: "Settings",
           active: settingsActive,
@@ -868,15 +868,14 @@ export default function Navbar({ workspaceId }: Props) {
         },
       ]
     : [];
-  // Domains can be visible because one child page is included while their
-  // legacy/default landing route is not. Route the domain entry to the first
-  // included page instead of sending a Sandbox workspace into the IEAN gate.
-  const administrationLandingHref = pageEnabled("feature.administration.iean.access")
-    ? administrationHref
-    : pageEnabled("feature.administration.page.settings.access")
-      ? settingsHref
-      : pageEnabled("feature.administration.page.billings.access")
-        ? `${base}/billing`
+  // Billing is the default Administration landing page. IEAN, Members,
+  // Roles and Settings remain secondary modules in the same domain.
+  const administrationLandingHref = pageEnabled("feature.administration.page.billings.access")
+    ? `${base}/billing`
+    : pageEnabled("feature.administration.iean.access")
+      ? administrationHref
+      : pageEnabled("feature.administration.page.settings.access")
+        ? settingsHref
         : administrationHref;
   const marketEnvironmentLinks: NavItem[] = resolvedWorkspaceId
     ? [
