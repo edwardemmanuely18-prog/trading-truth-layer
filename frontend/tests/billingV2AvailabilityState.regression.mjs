@@ -45,7 +45,11 @@ assert.match(billing, /entitlementUnavailableMessage/);
 assert.match(billing, /checkoutEnabled/);
 assert.match(billing, /Checkout currently unavailable/i, "checkout must explain that the product-wide activation state is not ready");
 assert.match(billing, /No paid subscription/);
-assert.match(billing, /No invoice records are currently available/);
+assert.match(billing, /Your free trial is active/, "trialing subscriptions must explain the current free-trial state");
+assert.match(billing, /No paid invoice has been issued during the trial/, "trial invoices must not be represented as missing billing data");
+assert.match(billing, /Your first invoice is expected when the trial ends/, "trial billing copy must explain when the first paid invoice is expected");
+assert.match(billing, /No invoice is recorded yet because the subscription notification has not been reconciled into TTL/, "unreconciled subscriptions must explain why invoice records are not present");
+assert.match(billing, /No invoice has been issued for this billing account yet/, "invoice empty state must remain accurate outside trial reconciliation");
 assert.match(billing, /No transaction records are currently available/);
 
 console.log("Billing V2 availability-state regressions passed.");
