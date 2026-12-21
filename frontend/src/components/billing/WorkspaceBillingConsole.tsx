@@ -684,7 +684,7 @@ export default function WorkspaceBillingConsole() {
                     <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
                       <div>
                         <h3 className="text-sm font-semibold text-slate-950">Domain access</h3>
-                        <p className="mt-1 text-xs leading-5 text-slate-500">Access reflects your active plan, workspace role and the platform's operational controls.</p>
+                        <p className="mt-1 text-xs leading-5 text-slate-500">Access reflects your active plan, workspace role and the platform&apos;s operational controls.</p>
                       </div>
                     </div>
                     {domainCards.length === 0 ? (
