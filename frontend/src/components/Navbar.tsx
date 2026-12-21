@@ -837,12 +837,6 @@ export default function Navbar({ workspaceId }: Props) {
   const adminLinks = resolvedWorkspaceId
     ? [
         {
-          href: `${base}/billing`,
-          label: "Billing",
-          active: startsWithPath(currentPath, `${base}/billing`),
-          feature: "feature.administration.page.billings.access",
-        },
-        {
           href: administrationHref,
           label: "IEAN",
           active: ieanActive,
@@ -859,6 +853,12 @@ export default function Navbar({ workspaceId }: Props) {
           label: "Roles & Permissions",
           active: startsWithPath(currentPath, `${base}/roles`),
           feature: "feature.administration.page.roles_permissions.access",
+        },
+        {
+          href: `${base}/billing`,
+          label: "Billing",
+          active: startsWithPath(currentPath, `${base}/billing`),
+          feature: "feature.administration.page.billings.access",
         },
         {
           href: settingsHref,
