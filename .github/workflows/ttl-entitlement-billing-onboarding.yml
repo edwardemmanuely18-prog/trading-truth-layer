@@ -18,6 +18,7 @@ on:
       - "backend/app/main.py"
       - "backend/app/services/billing_v2/processor/worker.py"
       - "backend/tests/billing_v2/test_paddle_live_price_guard.py"
+      - "backend/tests/billing_v2/test_paddle_price_catalogue_guard.py"
       - "backend/tests/billing_v2/test_paddle_free_trial_price_validation.py"
       - "backend/tests/billing_v2/test_legacy_paddle_customer_adoption.py"
       - "backend/app/services/billing_v2/processor/contracts.py"
@@ -107,6 +108,7 @@ jobs:
             tests/test_public_legal_registration_consent.py \
             tests/billing_v2/test_paddle_v2_client.py \
             tests/billing_v2/test_paddle_live_price_guard.py \
+            tests/billing_v2/test_paddle_price_catalogue_guard.py \
             tests/billing_v2/test_paddle_free_trial_price_validation.py \
             tests/billing_v2/test_live_acceptance_workspace_gate.py \
             tests/billing_v2_batch_2_2/test_usage_enforcement.py \
