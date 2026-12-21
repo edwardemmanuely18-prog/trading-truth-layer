@@ -81,9 +81,10 @@ export const V2_DOMAIN_GUIDEBOOKS: readonly GuidebookDomain[] = [
     title: "Investigation Centre",
     descriptor: "Institutional Investigation System (IIS)",
     description:
-      "Matter intake, triage, case authorization, authority and scope, case governance, evidence preservation, temporal reconstruction, analysis, findings, recommendations and closure.",
+      "Understand governed intake, mandate and scope, case access, evidence coordination, temporal reconstruction, analysis, findings, corrective actions, reporting and closure.",
     route: "institutional-investigation-v2",
-    publicationState: "IN_PREPARATION",
+    guidebookPath: "/guidebooks/domains/investigation-centre",
+    publicationState: "PUBLIC_PREVIEW",
     auditState: "AWAITING_AUDIT",
   },
   {
