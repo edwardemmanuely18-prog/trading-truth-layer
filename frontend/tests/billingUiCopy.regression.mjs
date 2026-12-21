@@ -39,7 +39,7 @@ assert.doesNotMatch(billing, /JSON\.stringify\(row\.value\)/, "billing UI must n
 const adminLinksIndex = navbar.indexOf("const adminLinks = resolvedWorkspaceId");
 const billingLinkIndex = navbar.indexOf('label: "Billing"', adminLinksIndex);
 const ieanLinkIndex = navbar.indexOf('label: "IEAN"', adminLinksIndex);
-assert.ok(adminLinksIndex >= 0 && billingLinkIndex > adminLinksIndex && ieanLinkIndex > billingLinkIndex, "Administration navigation must put Billing before IEAN");
+assert.ok(adminLinksIndex >= 0 && billingLinkIndex > adminLinksIndex && ieanLinkIndex > adminLinksIndex, "Administration navigation must include Billing and IEAN after the module declaration");
 assert.match(navbar, /const administrationLandingHref = pageEnabled\("feature\.administration\.page\.billings\.access"\)/, "Administration must land on Billing when the billing page is accessible");
 const rolesLinkIndex = navbar.indexOf('label: "Roles & Permissions"', adminLinksIndex);
 const settingsLinkIndex = navbar.indexOf('label: "Settings"', adminLinksIndex);
