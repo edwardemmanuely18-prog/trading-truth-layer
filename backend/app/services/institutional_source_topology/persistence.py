@@ -187,18 +187,44 @@ class WorkspaceAccountRepository:
         finally:
             db.close()
 
-    def list_workspace_accounts(self, workspace_id: int) -> list[WorkspaceAccount]:
+    def count_workspace_accounts(self, workspace_id: int) -> int:
         db = self._session()
         try:
-            rows = (
+            return int(
                 db.query(WorkspaceAccountModel)
                 .filter(WorkspaceAccountModel.workspace_id == workspace_id)
-                .order_by(
-                    WorkspaceAccountModel.provider_name.asc(),
-                    WorkspaceAccountModel.provider_account_id.asc(),
-                )
-                .all()
+                .count()
             )
+        finally:
+            db.close()
+
+    def list_workspace_accounts(
+        self,
+        workspace_id: int,
+        *,
+        offset: int = 0,
+        limit: int | None = None,
+        workspace_account_id: str | None = None,
+    ) -> list[WorkspaceAccount]:
+        if offset < 0 or (limit is not None and limit < 1):
+            raise ValueError("Workspace account pagination values are invalid.")
+        db = self._session()
+        try:
+            query = db.query(WorkspaceAccountModel).filter(
+                WorkspaceAccountModel.workspace_id == workspace_id
+            )
+            if workspace_account_id:
+                query = query.filter(
+                    WorkspaceAccountModel.workspace_account_id == workspace_account_id
+                )
+            query = query.order_by(
+                WorkspaceAccountModel.provider_name.asc(),
+                WorkspaceAccountModel.provider_account_id.asc(),
+                WorkspaceAccountModel.workspace_account_id.asc(),
+            ).offset(offset)
+            if limit is not None:
+                query = query.limit(limit)
+            rows = query.all()
             return [self._account_from_model(row) for row in rows]
         finally:
             db.close()
@@ -207,6 +233,7 @@ class WorkspaceAccountRepository:
         self,
         workspace_id: int,
         workspace_account_id: str | None = None,
+        workspace_account_ids: list[str] | None = None,
     ) -> list[AccountSourceBinding]:
         db = self._session()
         try:
@@ -216,6 +243,12 @@ class WorkspaceAccountRepository:
             if workspace_account_id:
                 query = query.filter(
                     WorkspaceAccountSourceBindingModel.workspace_account_id == workspace_account_id
+                )
+            elif workspace_account_ids is not None:
+                if not workspace_account_ids:
+                    return []
+                query = query.filter(
+                    WorkspaceAccountSourceBindingModel.workspace_account_id.in_(workspace_account_ids)
                 )
             rows = query.order_by(
                 WorkspaceAccountSourceBindingModel.last_observed_at.desc()
