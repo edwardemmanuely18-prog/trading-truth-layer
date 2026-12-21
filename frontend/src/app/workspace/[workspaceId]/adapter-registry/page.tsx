@@ -7,7 +7,6 @@ import {
   AlertTriangle,
   CheckCircle2,
   Filter,
-  Layers3,
   RefreshCw,
   Search,
   ShieldCheck,
