@@ -87,8 +87,10 @@ assert.match(readerRoute, /Domain01GuidebookReader/,
   "The Domain 01 guidebook route must mount its reader component.");
 assert.match(readerRoute, /readFile\(/,
   "The guidebook markdown must be loaded on the server for first-response rendering.");
-assert.match(readerRoute, /public.*guidebooks.*domain-01-evidence-acquisition\.md/,
+assert.match(readerRoute, /domain-01-evidence-acquisition\.md/,
   "The server route must load the version-neutral publication asset.");
+assert.match(readerRoute, /"public",\s*"guidebooks"/,
+  "The server route must resolve the article from the deployed public guidebook directory.");
 assert.match(reader, /<Navbar workspaceId=\{workspaceId\} \/>/,
   "The reader must use the native TTL navigation shell.");
 assert.doesNotMatch(reader, /useEffect|Loading Domain 01 guidebook/,
