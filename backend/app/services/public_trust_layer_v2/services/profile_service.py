@@ -17,9 +17,8 @@ from sqlalchemy.orm import Session
 
 from app.models.audit_event import AuditEvent
 from app.models.institutional_evidence_connectivity import IECInstitutionalProfileModel
-from app.services.institutional_source_topology.persistence import (
-    WorkspaceAccountModel,
-    WorkspaceAccountSourceBindingModel,
+from app.services.institutional_source_topology.service import (
+    institutional_account_topology_service,
 )
 
 from app.models.public_trust_layer_v2 import (
@@ -98,29 +97,27 @@ def _commit(db: Session) -> None:
         raise
 
 
-def _account_binding_counts(
-    db: Session,
+def _account_identity_projections(
     *,
     workspace_id: int,
-    workspace_account_id: str,
-) -> dict[str, int]:
-    rows = db.query(
-        WorkspaceAccountSourceBindingModel.source_type,
-        WorkspaceAccountSourceBindingModel.state,
-    ).filter(
-        WorkspaceAccountSourceBindingModel.workspace_id == workspace_id,
-        WorkspaceAccountSourceBindingModel.workspace_account_id == workspace_account_id,
-    ).all()
-    active = [str(source_type).upper() for source_type, state in rows if str(state).upper() == "ACTIVE"]
-    return {
-        "source_count": len(rows),
-        "active_source_count": len(active),
-        "active_provider_connection_count": sum(1 for item in active if item == "PROVIDER_CONNECTION"),
-        "active_provider_source_context_count": sum(1 for item in active if item == "PROVIDER_SOURCE_CONTEXT"),
-        "active_authoritative_binding_count": sum(
-            1 for item in active if item in {"PROVIDER_CONNECTION", "PROVIDER_SOURCE_CONTEXT"}
-        ),
-    }
+) -> dict[str, dict[str, Any]]:
+    """Resolve safe account projections through the canonical topology service."""
+    result = institutional_account_topology_service.list_workspace_account_profile_projections(
+        int(workspace_id)
+    )
+    if int(result.get("workspace_id") or 0) != int(workspace_id):
+        raise PTLConflict("Institutional Source Topology returned a different workspace.")
+    items = result.get("items")
+    if not isinstance(items, list):
+        raise PTLConflict("Institutional Source Topology returned an invalid account projection.")
+    projections: dict[str, dict[str, Any]] = {}
+    for item in items:
+        if not isinstance(item, dict) or int(item.get("workspace_id") or 0) != int(workspace_id):
+            continue
+        account_id = str(item.get("workspace_account_id") or "").strip()
+        if account_id:
+            projections[account_id] = item
+    return projections
 
 
 def _get_account_identity_projection(
@@ -129,41 +126,13 @@ def _get_account_identity_projection(
     workspace_id: int,
     workspace_account_id: str | None,
 ) -> dict[str, Any]:
+    del db  # Account identity and binding persistence is owned by Institutional Source Topology.
     if not workspace_account_id:
         raise PTLConflict("The account profile is missing its canonical workspace-account reference.")
-    row = db.query(WorkspaceAccountModel).filter(
-        WorkspaceAccountModel.workspace_id == workspace_id,
-        WorkspaceAccountModel.workspace_account_id == workspace_account_id,
-    ).first()
-    if row is None:
+    projection = _account_identity_projections(workspace_id=workspace_id).get(str(workspace_account_id))
+    if projection is None:
         raise PTLNotFound("The canonical workspace account is unavailable in this workspace.")
-    bindings = _account_binding_counts(
-        db, workspace_id=workspace_id, workspace_account_id=workspace_account_id
-    )
-    return {
-        "workspace_id": int(workspace_id),
-        "workspace_account_id": str(row.workspace_account_id),
-        "provider_id": str(row.provider_id),
-        "provider_name": str(row.provider_name),
-        "platform": row.platform,
-        "environment": str(row.environment),
-        "provider_account_id_masked": (
-            f"…{str(row.provider_account_id)[-4:]}"
-            if len(str(row.provider_account_id or "")) > 4
-            else ("Present" if row.provider_account_id else "Not recorded")
-        ),
-        "account_name": row.account_name,
-        "account_type": row.account_type,
-        "currency": row.currency,
-        "identity_state": str(row.identity_state).upper(),
-        "first_seen_at": row.first_seen_at.isoformat() if row.first_seen_at else None,
-        "last_seen_at": row.last_seen_at.isoformat() if row.last_seen_at else None,
-        **bindings,
-        "broker_account_reconciliation": {
-            "state": "NOT_RECONCILED",
-            "notice": "BrokerAccount identities remain separate until an explicit server/environment reconciliation contract is established.",
-        },
-    }
+    return dict(projection)
 
 
 @ptl_features_required('feature.public_trust.page.fund_institution_strategy_profile.access')
@@ -176,15 +145,15 @@ def list_account_subject_candidates(
 ) -> dict[str, Any]:
     if page < 1 or page_size < 1 or page_size > 100:
         raise PTLValidationError("Page must be positive and page size must be between 1 and 100.")
-    query = db.query(WorkspaceAccountModel).filter(
-        WorkspaceAccountModel.workspace_id == workspace_id,
-    )
-    total = query.count()
-    rows = query.order_by(
-        WorkspaceAccountModel.last_seen_at.desc(),
-        WorkspaceAccountModel.workspace_account_id,
-    ).offset((page - 1) * page_size).limit(page_size).all()
-    account_ids = [str(row.workspace_account_id) for row in rows]
+    projections = list(_account_identity_projections(workspace_id=workspace_id).values())
+    projections.sort(key=lambda item: (
+        str(item.get("provider_name") or "").casefold(),
+        str(item.get("account_name") or item.get("provider_account_id_masked") or "").casefold(),
+        str(item.get("workspace_account_id") or ""),
+    ))
+    total = len(projections)
+    rows = projections[(page - 1) * page_size: page * page_size]
+    account_ids = [str(row["workspace_account_id"]) for row in rows]
     linked = set()
     if account_ids:
         linked = {
@@ -196,13 +165,11 @@ def list_account_subject_candidates(
             ).all()
         }
     items = []
-    for row in rows:
-        projection = _get_account_identity_projection(
-            db, workspace_id=workspace_id, workspace_account_id=row.workspace_account_id
-        )
-        already_linked = str(row.workspace_account_id) in linked
-        identity_verified = projection["identity_state"] == "VERIFIED"
-        has_active_source = projection["active_authoritative_binding_count"] > 0
+    for projection in rows:
+        account_id = str(projection["workspace_account_id"])
+        already_linked = account_id in linked
+        identity_verified = str(projection.get("identity_state") or "").upper() == "VERIFIED"
+        has_active_source = int(projection.get("active_authoritative_binding_count") or 0) > 0
         items.append({
             **projection,
             "already_linked": already_linked,
@@ -238,13 +205,6 @@ def create_account_subject(
     normalized_account_id = str(workspace_account_id or "").strip()
     if not normalized_account_id or len(normalized_account_id) > 255:
         raise PTLValidationError("A valid canonical workspace-account identifier is required.")
-    account = db.query(WorkspaceAccountModel).filter(
-        WorkspaceAccountModel.workspace_id == workspace_id,
-        WorkspaceAccountModel.workspace_account_id == normalized_account_id,
-    ).with_for_update().first()
-    if account is None:
-        # Do not reveal whether the identifier exists in another workspace.
-        raise PTLNotFound("The canonical workspace account was not found in this workspace.")
     identity = _get_account_identity_projection(
         db, workspace_id=workspace_id, workspace_account_id=normalized_account_id
     )
