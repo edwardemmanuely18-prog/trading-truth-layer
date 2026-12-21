@@ -181,7 +181,7 @@ def test_registry_inventory_covers_every_registered_endpoint_and_records_securit
     )
     ptl_p01_reconciliation = next(
         event for event in reversed(inventory_payload["reconciliation_history"])
-        if event.get("change") == "ptl_p01_account_subject_route_reconciliation"
+        if event.get("change") == "ptl_p01_account_subject_foundation_route_reconciliation"
     )
     assert set(ptl_p01_reconciliation["added_active_routes"]) == {
         row["route_id"] for row in ptl_account_routes
