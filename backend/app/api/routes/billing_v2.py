@@ -413,9 +413,13 @@ def request_subscription_cancellation(
     }
 
 
-@router.post("/webhooks/paddle", status_code=status.HTTP_200_OK)
-async def receive_paddle_webhook(request: Request, db: Session = Depends(get_db)):
-    """Verify raw Paddle signatures and persist an inbox event; never processes it inline."""
+async def _receive_paddle_webhook_to_v2_inbox(
+    request: Request,
+    db: Session,
+    *,
+    signing_secret: str | None,
+) -> dict[str, Any]:
+    """Verify one destination-specific signature and persist to the V2 inbox."""
     _ensure_v2_enabled()
     body_limit = max(1024, min(int(getattr(settings, "TTL_PADDLE_WEBHOOK_BODY_MAX_BYTES", 262144)), 1048576))
     chunks: list[bytes] = []
@@ -430,7 +434,7 @@ async def receive_paddle_webhook(request: Request, db: Session = Depends(get_db)
         signature_timestamp = verify_paddle_signature(
             raw_body=raw_body,
             signature_header=request.headers.get("paddle-signature"),
-            secret=getattr(settings, "PADDLE_V2_WEBHOOK_SECRET", None),
+            secret=signing_secret,
             tolerance_seconds=int(getattr(settings, "TTL_PADDLE_WEBHOOK_TOLERANCE_SECONDS", 5)),
         )
         event = parse_verified_event(raw_body=raw_body, signature_timestamp=signature_timestamp)
@@ -438,8 +442,9 @@ async def receive_paddle_webhook(request: Request, db: Session = Depends(get_db)
         raise HTTPException(status_code=exc.http_status, detail={"code": exc.code}) from exc
 
     try:
-        # Batch 1.2's RLS INSERT policy authorizes this path only after the raw
-        # body signature has been validated in this request process.
+        # Both destinations use the same V2 inbox ownership and deduplication
+        # policy. The database authorizes INSERT only after raw signature
+        # verification in this request process.
         db.execute(
             text("SELECT set_config('ttl.paddle_webhook_verified', 'true', true)")
         )
@@ -495,10 +500,19 @@ async def receive_paddle_webhook(request: Request, db: Session = Depends(get_db)
     return {"accepted": True, "duplicate": not inserted, "event_id": event.event_id}
 
 
-# Paddle dashboard still has the pre-V2 callback URL configured in production.
-# Keep that URL operational by forwarding it to the same V2 signature-verifying
-# inbox handler. This is not the V1 workspace mutation handler: all signatures,
-# raw-body checks, event deduplication and RLS authorization remain V2-owned.
+@router.post("/webhooks/paddle", status_code=status.HTTP_200_OK)
+async def receive_paddle_webhook(request: Request, db: Session = Depends(get_db)):
+    """V2 destination: use its dedicated Paddle notification secret."""
+    return await _receive_paddle_webhook_to_v2_inbox(
+        request,
+        db,
+        signing_secret=getattr(settings, "PADDLE_V2_WEBHOOK_SECRET", None),
+    )
+
+
+# Paddle's existing legacy-path destination has its own notification secret.
+# Verify with that destination-specific secret, but write only to the V2 inbox.
+# This does not mount or call the V1 workspace-mutating billing webhook.
 paddle_webhook_compat_router = APIRouter(prefix="/billing", tags=["billing-v2"])
 
 
@@ -507,4 +521,8 @@ async def receive_legacy_path_paddle_webhook(
     request: Request,
     db: Session = Depends(get_db),
 ):
-    return await receive_paddle_webhook(request, db)
+    return await _receive_paddle_webhook_to_v2_inbox(
+        request,
+        db,
+        signing_secret=getattr(settings, "PADDLE_WEBHOOK_SECRET", None),
+    )
