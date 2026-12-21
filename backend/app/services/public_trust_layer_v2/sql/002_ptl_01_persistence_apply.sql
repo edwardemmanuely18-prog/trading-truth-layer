@@ -73,7 +73,7 @@ CREATE TABLE public.ttl_ptl_subjects_v2 (
         REFERENCES public.users(id) ON DELETE RESTRICT,
     CONSTRAINT ck_ttl_ptl_subject_type_v2 CHECK (subject_type IN ('INSTITUTION','FUND','STRATEGY','ACCOUNT')),
     CONSTRAINT ck_ttl_ptl_subject_account_identity_v2 CHECK (
-        (subject_type = 'ACCOUNT' AND workspace_account_id IS NOT NULL AND iec_institutional_profile_id IS NULL)
+        (subject_type = 'ACCOUNT' AND workspace_account_id IS NOT NULL)
         OR (subject_type <> 'ACCOUNT' AND workspace_account_id IS NULL)
     ),
     CONSTRAINT ck_ttl_ptl_subject_profile_status_v2 CHECK (profile_status IN ('DRAFT','ACTIVE','ARCHIVED')),
