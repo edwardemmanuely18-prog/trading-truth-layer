@@ -371,49 +371,49 @@ The source links below are pinned to the reviewed `main` snapshot or to reposito
 
 ### Frontend surfaces
 
-- [Evidence Acquisition overview](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/frontend/src/app/workspace/%5BworkspaceId%5D/evidence-acquisition/page.tsx)
-- [Evidence Acquisition page entitlement](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/frontend/src/app/workspace/%5BworkspaceId%5D/evidence-acquisition/layout.tsx)
-- [Sources page](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/frontend/src/components/evidence-acquisition/EvidenceSourcesClient.tsx)
-- [Provider Connections engine view](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/frontend/src/components/provider-connections/ProviderConnectionsEngineClient.tsx)
-- [Provider Connections overview](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/frontend/src/components/provider-connections/ProviderConnectionsOverviewClient.tsx)
-- [Desktop provider setup](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/frontend/src/app/workspace/%5BworkspaceId%5D/provider-connections/desktop/new/page.tsx)
-- [Provider connection detail](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/frontend/src/app/workspace/%5BworkspaceId%5D/provider-connections/%5BconnectionId%5D/page.tsx)
-- [Windows Agent control-plane page](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/frontend/src/app/workspace/%5BworkspaceId%5D/provider-connections/windows-agent/page.tsx)
-- [Windows Agent enrolment panel](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/frontend/src/components/provider-connections/DesktopAgentEnrollmentPanel.tsx)
-- [Windows Agent provider selection panel](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/frontend/src/components/provider-connections/DesktopAgentProviderSelectionPanel.tsx)
-- [Institutional Connectivity page](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/frontend/src/app/workspace/%5BworkspaceId%5D/institutional-evidence-connectivity/page.tsx)
-- [Legacy Adapter Registry page](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/frontend/src/app/workspace/%5BworkspaceId%5D/adapter-registry/page.tsx)
-- [Diagnostics placeholder page](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/frontend/src/app/workspace/%5BworkspaceId%5D/diagnostics/page.tsx)
-- [Domain 01 entry in the Guidebook registry](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/frontend/src/lib/guidebooks.ts)
+- [Evidence Acquisition overview](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/5bea1053e99c24d5c742a77bfb0ab9043a4276c6/frontend/src/app/workspace/%5BworkspaceId%5D/evidence-acquisition/page.tsx)
+- [Evidence Acquisition page entitlement](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/5bea1053e99c24d5c742a77bfb0ab9043a4276c6/frontend/src/app/workspace/%5BworkspaceId%5D/evidence-acquisition/layout.tsx)
+- [Sources page](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/5bea1053e99c24d5c742a77bfb0ab9043a4276c6/frontend/src/components/evidence-acquisition/EvidenceSourcesClient.tsx)
+- [Provider Connections engine view](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/5bea1053e99c24d5c742a77bfb0ab9043a4276c6/frontend/src/components/provider-connections/ProviderConnectionsEngineClient.tsx)
+- [Provider Connections overview](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/5bea1053e99c24d5c742a77bfb0ab9043a4276c6/frontend/src/components/provider-connections/ProviderConnectionsOverviewClient.tsx)
+- [Desktop provider setup](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/5bea1053e99c24d5c742a77bfb0ab9043a4276c6/frontend/src/app/workspace/%5BworkspaceId%5D/provider-connections/desktop/new/page.tsx)
+- [Provider connection detail](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/5bea1053e99c24d5c742a77bfb0ab9043a4276c6/frontend/src/app/workspace/%5BworkspaceId%5D/provider-connections/%5BconnectionId%5D/page.tsx)
+- [Windows Agent control-plane page](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/5bea1053e99c24d5c742a77bfb0ab9043a4276c6/frontend/src/app/workspace/%5BworkspaceId%5D/provider-connections/windows-agent/page.tsx)
+- [Windows Agent enrolment panel](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/5bea1053e99c24d5c742a77bfb0ab9043a4276c6/frontend/src/components/provider-connections/DesktopAgentEnrollmentPanel.tsx)
+- [Windows Agent provider selection panel](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/5bea1053e99c24d5c742a77bfb0ab9043a4276c6/frontend/src/components/provider-connections/DesktopAgentProviderSelectionPanel.tsx)
+- [Institutional Connectivity page](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/5bea1053e99c24d5c742a77bfb0ab9043a4276c6/frontend/src/app/workspace/%5BworkspaceId%5D/institutional-evidence-connectivity/page.tsx)
+- [Legacy Adapter Registry page](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/5bea1053e99c24d5c742a77bfb0ab9043a4276c6/frontend/src/app/workspace/%5BworkspaceId%5D/adapter-registry/page.tsx)
+- [Diagnostics placeholder page](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/5bea1053e99c24d5c742a77bfb0ab9043a4276c6/frontend/src/app/workspace/%5BworkspaceId%5D/diagnostics/page.tsx)
+- [Domain 01 entry in the Guidebook registry](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/5bea1053e99c24d5c742a77bfb0ab9043a4276c6/frontend/src/lib/guidebooks.ts)
 
 ### Backend and lifecycle owners
 
-- [Evidence Acquisition API routes](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/backend/app/api/routes/evidence_acquisition.py)
-- [Evidence Acquisition read-only projection and overview service](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/backend/app/services/evidence_acquisition/service.py)
-- [Evidence Acquisition engine bootstrap](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/backend/app/services/evidence_acquisition/bootstrap.py)
-- [Runtime provider registry](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/backend/app/services/evidence_acquisition/provider_registry.py)
-- [Provider Connections API routes and policy boundaries](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/backend/app/api/routes/provider_connections.py)
-- [Provider Connections application service](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/backend/app/services/provider_connections/service.py)
-- [Desktop Agent binding contract](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/backend/app/services/provider_connections/desktop_agent_binding.py)
-- [TTL Windows Agent API](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/backend/app/api/routes/ttl_windows_agent_v1.py)
-- [Institutional Evidence Connectivity API](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/backend/app/api/routes/institutional_evidence_connectivity.py)
-- [IEC General Acquisition API](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/backend/app/api/routes/iec_general_acquisition.py)
-- [Evidence Acquisition overview contract test](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/backend/tests/test_evidence_acquisition_overview_contract.py)
-- [Desktop Agent binding contract tests](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/backend/tests/provider_connections/test_desktop_agent_binding.py)
+- [Evidence Acquisition API routes](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/5bea1053e99c24d5c742a77bfb0ab9043a4276c6/backend/app/api/routes/evidence_acquisition.py)
+- [Evidence Acquisition read-only projection and overview service](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/5bea1053e99c24d5c742a77bfb0ab9043a4276c6/backend/app/services/evidence_acquisition/service.py)
+- [Evidence Acquisition engine bootstrap](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/5bea1053e99c24d5c742a77bfb0ab9043a4276c6/backend/app/services/evidence_acquisition/bootstrap.py)
+- [Runtime provider registry](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/5bea1053e99c24d5c742a77bfb0ab9043a4276c6/backend/app/services/evidence_acquisition/provider_registry.py)
+- [Provider Connections API routes and policy boundaries](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/5bea1053e99c24d5c742a77bfb0ab9043a4276c6/backend/app/api/routes/provider_connections.py)
+- [Provider Connections application service](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/5bea1053e99c24d5c742a77bfb0ab9043a4276c6/backend/app/services/provider_connections/service.py)
+- [Desktop Agent binding contract](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/5bea1053e99c24d5c742a77bfb0ab9043a4276c6/backend/app/services/provider_connections/desktop_agent_binding.py)
+- [TTL Windows Agent API](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/5bea1053e99c24d5c742a77bfb0ab9043a4276c6/backend/app/api/routes/ttl_windows_agent_v1.py)
+- [Institutional Evidence Connectivity API](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/5bea1053e99c24d5c742a77bfb0ab9043a4276c6/backend/app/api/routes/institutional_evidence_connectivity.py)
+- [IEC General Acquisition API](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/5bea1053e99c24d5c742a77bfb0ab9043a4276c6/backend/app/api/routes/iec_general_acquisition.py)
+- [Evidence Acquisition overview contract test](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/5bea1053e99c24d5c742a77bfb0ab9043a4276c6/backend/tests/test_evidence_acquisition_overview_contract.py)
+- [Desktop Agent binding contract tests](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/5bea1053e99c24d5c742a77bfb0ab9043a4276c6/backend/tests/provider_connections/test_desktop_agent_binding.py)
 
 ### Windows Agent product documentation
 
-- [TTL Windows Agent README](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/desktop/ttl-windows-agent/README.md)
-- [Windows Agent implementation stages](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/desktop/ttl-windows-agent/docs/IMPLEMENTATION_STAGES.md)
-- [Windows Agent Desktop provider matrix](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/desktop/ttl-windows-agent/docs/PROVIDER_MATRIX.md)
-- [Windows Agent security model](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/desktop/ttl-windows-agent/docs/SECURITY_MODEL.md)
+- [TTL Windows Agent README](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/5bea1053e99c24d5c742a77bfb0ab9043a4276c6/desktop/ttl-windows-agent/README.md)
+- [Windows Agent implementation stages](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/5bea1053e99c24d5c742a77bfb0ab9043a4276c6/desktop/ttl-windows-agent/docs/IMPLEMENTATION_STAGES.md)
+- [Windows Agent Desktop provider matrix](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/5bea1053e99c24d5c742a77bfb0ab9043a4276c6/desktop/ttl-windows-agent/docs/PROVIDER_MATRIX.md)
+- [Windows Agent security model](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/5bea1053e99c24d5c742a77bfb0ab9043a4276c6/desktop/ttl-windows-agent/docs/SECURITY_MODEL.md)
 
 ### Legacy guidebook material reviewed for reconciliation
 
-- [Volume IV documentation methodology](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/backend/app/services/pdf/guidebooks/volume_4/documentation_methodology.py)
-- [Volume IV domain register](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/backend/app/services/pdf/guidebooks/volume_4/ttl_domains.py)
-- [Volume IV Domain II — Evidence Intake](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/backend/app/services/pdf/guidebooks/volume_4/domain_2_evidence_intake.py)
-- [Volume III — Institutional Evidence Acquisition](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/main/backend/app/services/pdf/guidebooks/volume_3/evidence_acquisition.py)
+- [Volume IV documentation methodology](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/5bea1053e99c24d5c742a77bfb0ab9043a4276c6/backend/app/services/pdf/guidebooks/volume_4/documentation_methodology.py)
+- [Volume IV domain register](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/5bea1053e99c24d5c742a77bfb0ab9043a4276c6/backend/app/services/pdf/guidebooks/volume_4/ttl_domains.py)
+- [Volume IV Domain II — Evidence Intake](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/5bea1053e99c24d5c742a77bfb0ab9043a4276c6/backend/app/services/pdf/guidebooks/volume_4/domain_2_evidence_intake.py)
+- [Volume III — Institutional Evidence Acquisition](https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/5bea1053e99c24d5c742a77bfb0ab9043a4276c6/backend/app/services/pdf/guidebooks/volume_3/evidence_acquisition.py)
 
 ---
 
