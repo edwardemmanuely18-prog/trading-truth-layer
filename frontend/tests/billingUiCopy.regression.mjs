@@ -47,7 +47,7 @@ assert.ok(rolesLinkIndex > adminLinksIndex && billingLinkIndex > rolesLinkIndex 
 assert.match(billing, /iis: "Investigation Center"/, "IIS domain label must display as Investigation Center");
 assert.match(billing, /const PLAN_CARD_PROFILES/, "published plan cards must show differentiated plan descriptions and highlights");
 assert.match(billing, /For independent operators|For growing teams|Complete platform coverage/, "plan cards must identify their intended customer tier");
-assert.match(billing, /Seats|Workspaces|Provider links/, "plan cards must show useful capacity details");
+assert.match(billing, /Seats|Workspaces|Provider connections/, "plan cards must show useful capacity details");
 assert.match(billing, /max-h-\[360px\] overflow-auto/, "transaction history must scroll inside a bounded panel");
 assert.match(billing, /<thead className="sticky top-0/, "transaction history headers must remain sticky while scrolling");
 assert.match(billing, /role="progressbar"/, "usage allowances must display accessible progress bars");
