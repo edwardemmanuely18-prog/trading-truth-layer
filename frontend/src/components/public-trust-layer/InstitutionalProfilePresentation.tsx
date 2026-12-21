@@ -430,7 +430,12 @@ export default function InstitutionalProfilePresentation({
       setConfiguration(match.profile_configuration);
       setLoading(false);
 
-      if (match.profile_status !== "ACTIVE") return;
+      if (match.subject_type === "ACCOUNT" || match.profile_status !== "ACTIVE") {
+        setRelationships([]);
+        setWorkspaceSubjects([]);
+        setRelationshipPathLoading(false);
+        return;
+      }
 
       // One bounded two-hop graph request replaces the institution relationship
       // request followed by one additional relationship request per fund.
