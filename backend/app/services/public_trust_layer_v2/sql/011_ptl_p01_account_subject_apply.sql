@@ -27,12 +27,39 @@ BEGIN
         RAISE EXCEPTION 'PTL_P01_RUNTIME_ROLE_SECURITY_ATTRIBUTES_INVALID';
     END IF;
 
-    -- Institutional Source Topology owns these tables and currently enforces
-    -- workspace filtering in its repository queries after verified request
-    -- authorization. Do not introduce or modify upstream RLS here.
+    -- Institutional Source Topology owns these tables. Preserve their
+    -- existing workspace-scoped RLS SELECT policies; do not create, drop or
+    -- relax upstream policies in the PTL migration.
     IF NOT has_table_privilege('ttl_app_runtime','public.workspace_accounts','SELECT')
        OR NOT has_table_privilege('ttl_app_runtime','public.workspace_account_source_bindings','SELECT') THEN
         RAISE EXCEPTION 'PTL_P01_TOPOLOGY_RUNTIME_READ_PRIVILEGE_REQUIRED';
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1
+          FROM pg_class c
+         WHERE c.oid='public.workspace_accounts'::regclass
+           AND c.relrowsecurity IS TRUE
+    ) OR NOT EXISTS (
+        SELECT 1 FROM pg_policies p
+         WHERE p.schemaname='public'
+           AND p.tablename='workspace_accounts'
+           AND p.cmd='SELECT'
+           AND 'ttl_app_runtime'=ANY(p.roles)
+           AND COALESCE(p.qual,'') LIKE '%ttl.workspace_id%'
+    ) OR NOT EXISTS (
+        SELECT 1
+          FROM pg_class c
+         WHERE c.oid='public.workspace_account_source_bindings'::regclass
+           AND c.relrowsecurity IS TRUE
+    ) OR NOT EXISTS (
+        SELECT 1 FROM pg_policies p
+         WHERE p.schemaname='public'
+           AND p.tablename='workspace_account_source_bindings'
+           AND p.cmd='SELECT'
+           AND 'ttl_app_runtime'=ANY(p.roles)
+           AND COALESCE(p.qual,'') LIKE '%ttl.workspace_id%'
+    ) THEN
+        RAISE EXCEPTION 'PTL_P01_TOPOLOGY_WORKSPACE_RLS_POLICY_REQUIRED';
     END IF;
 
     IF EXISTS (
