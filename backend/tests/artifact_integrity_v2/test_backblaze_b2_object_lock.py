@@ -113,9 +113,48 @@ def test_lifecycle_read_permission_failure_fails_closed():
         raise ClientError({"Error": {"Code": "AccessDenied", "Message": "denied"},
                            "ResponseMetadata": {"HTTPStatusCode": 403}}, "GetBucketLifecycleConfiguration")
     client.get_bucket_lifecycle_configuration = denied
-    with pytest.raises(PreservationStorageError, match="could not be inspected"):
+    with pytest.raises(
+        PreservationStorageError,
+        match=r"could not be inspected.*operation=GetBucketLifecycleConfiguration.*provider_code=AccessDenied.*http_status=403",
+    ):
         BackblazeB2ObjectLockBlobStore(client, bucket_name="ttl-artifact-integrity-prod",
                                        region_name="us-west-004", retention_days=30)
+
+
+@pytest.mark.parametrize(
+    "method,operation",
+    [
+        ("get_bucket_versioning", "GetBucketVersioning"),
+        ("get_object_lock_configuration", "GetObjectLockConfiguration"),
+        ("get_bucket_acl", "GetBucketAcl"),
+    ],
+)
+def test_bucket_preflight_reports_safe_stage_and_provider_status(method, operation):
+    client = FakeB2()
+
+    def denied(**kwargs):
+        raise ClientError(
+            {
+                "Error": {"Code": "AccessDenied", "Message": "private-test-secret-must-not-appear"},
+                "ResponseMetadata": {"HTTPStatusCode": 403},
+            },
+            operation,
+        )
+
+    setattr(client, method, denied)
+    with pytest.raises(PreservationStorageError) as exc_info:
+        BackblazeB2ObjectLockBlobStore(
+            client,
+            bucket_name="ttl-artifact-integrity-prod",
+            region_name="us-west-004",
+            retention_days=30,
+        )
+
+    message = str(exc_info.value)
+    assert f"operation={operation}" in message
+    assert "provider_code=AccessDenied" in message
+    assert "http_status=403" in message
+    assert "private-test-secret" not in message
 
 
 def test_arbitrary_404_does_not_become_no_lifecycle_configuration():
