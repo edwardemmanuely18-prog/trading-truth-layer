@@ -289,12 +289,14 @@ export default function WorkspaceBillingConsole() {
         }
         if (action === "completed") {
           setCheckoutPolling(false);
+          setCheckoutBusy(false);
           setCheckoutMessage("Paddle has confirmed checkout completion. Refreshing the workspace billing record.");
           await load();
           return;
         }
         if (action === "failed") {
           setCheckoutPolling(false);
+          setCheckoutBusy(false);
           setCheckoutMessage("The payment processor could not complete this checkout. Please try again or contact support.");
           return;
         }
@@ -346,9 +348,8 @@ export default function WorkspaceBillingConsole() {
       setCheckoutPolling(true);
       setCheckoutMessage("Checkout request accepted. Waiting for the Paddle billing processor to create a secure checkout session.");
     } catch (error) {
-      setCheckoutMessage(checkoutFailureMessage(error));
-    } finally {
       setCheckoutBusy(false);
+      setCheckoutMessage(checkoutFailureMessage(error));
     }
   };
 
@@ -473,7 +474,7 @@ export default function WorkspaceBillingConsole() {
                     <div><div className="text-xs text-slate-500">Scheduled cancellation</div><div className="mt-1 font-semibold text-slate-950">{subscription.cancel_at_period_end ? "Yes — period end" : "No"}</div></div>
                   </div>
                   <div className="lg:min-w-52 lg:border-l lg:border-slate-100 lg:pl-6">
-                    <button type="button" disabled={!canCancel || cancellationBusy} onClick={() => void cancelSubscription()} className="w-full rounded-xl border border-rose-300 px-4 py-3 text-sm font-semibold text-rose-800 hover:bg-rose-50 disabled:cursor-not-allowed disabled:border-slate-200 disabled:text-slate-400">{cancellationBusy ? "Submitting…" : subscription.cancel_at_period_end ? "Cancellation scheduled" : "Schedule cancellation"}</button>
+                    <button type="button" disabled={!canCancel || cancellationBusy} onClick={() => void cancelSubscription()} className="w-full rounded-xl border border-rose-300 px-4 py-3 text-sm font-semibold text-rose-800 hover:bg-rose-50 disabled:cursor-not-allowed disabled:border-slate-200 disabled:text-slate-400">{cancellationBusy ? "Submitting…" : subscription.cancel_at_period_end ? "Cancellation scheduled" : "Cancel subscription"}</button>
                     <p className="mt-2 text-xs leading-5 text-slate-500">Cancellation is scheduled for the next billing period. Immediate cancellation and self-service plan changes are not available in this release.</p>
                   </div>
                   </div>
@@ -539,7 +540,7 @@ export default function WorkspaceBillingConsole() {
                     </div>
                     <div className="mt-4 text-2xl font-semibold">{selectedPublishedPrice ? formatMinorAmount(selectedPublishedPrice.amount_minor, selectedPublishedPrice.currency) : "Not published"}</div>
                     <div className="mt-1 text-xs text-slate-300">{selectedPublishedPrice ? `Billed ${billingInterval === "month" ? "monthly" : "annually"}` : "This plan and interval are not currently purchasable."}</div>
-                    <button type="button" disabled={!selectedPublishedPrice || checkoutBlocked || checkoutBusy} onClick={() => void beginCheckout()} className="mt-6 w-full rounded-xl bg-white px-4 py-3 text-sm font-semibold text-slate-950 hover:bg-slate-100 disabled:cursor-not-allowed disabled:bg-slate-500 disabled:text-slate-300">{checkoutBusy ? "Creating request…" : checkoutEnabled ? "Continue with Paddle checkout" : "Checkout activation pending"}</button>
+                    <button type="button" disabled={!selectedPublishedPrice || checkoutBlocked || checkoutBusy || checkoutPolling} onClick={() => void beginCheckout()} className="mt-6 w-full rounded-xl bg-white px-4 py-3 text-sm font-semibold text-slate-950 hover:bg-slate-100 disabled:cursor-not-allowed disabled:bg-slate-500 disabled:text-slate-300">{checkoutBusy || checkoutPolling ? "Preparing secure checkout…" : checkoutEnabled ? "Continue with Paddle checkout" : "Checkout activation pending"}</button>
                     <p className="mt-3 text-xs leading-5 text-slate-300">The checkout request is recorded by TTL and fulfilled asynchronously by the Paddle processor. No payment is taken until you complete Paddle checkout.</p>
                   </div>
                 </div>
