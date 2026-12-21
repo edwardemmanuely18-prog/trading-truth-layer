@@ -9,8 +9,8 @@ const registry = readFileSync(resolve(appRoot, "src/lib/guidebooks.ts"), "utf8")
 const page = readFileSync(resolve(appRoot, "src/app/guidebooks/page.tsx"), "utf8");
 const reader = readFileSync(resolve(appRoot, "src/components/guidebooks/Domain01GuidebookReader.tsx"), "utf8");
 const readerRoute = readFileSync(resolve(appRoot, "src/app/guidebooks/domains/evidence-acquisition/page.tsx"), "utf8");
-const publicContent = readFileSync(resolve(appRoot, "public/guidebooks/v2/domain-01-evidence-acquisition.md"), "utf8");
-const sourceDocument = readFileSync(resolve(appRoot, "../docs/guidebooks/v2/domain-01-evidence-acquisition.md"), "utf8");
+const publicContent = readFileSync(resolve(appRoot, "public/guidebooks/domain-01-evidence-acquisition.md"), "utf8");
+const sourceDocument = readFileSync(resolve(appRoot, "../docs/guidebooks/domain-01-evidence-acquisition.md"), "utf8");
 const publicBoundary = sourceDocument.indexOf("\n## 10. Internal reviewer appendix — audit findings and unresolved product decisions");
 assert.ok(publicBoundary > 0, "The master guidebook must mark the internal appendix boundary.");
 const canonicalPublicSource = sourceDocument
@@ -85,21 +85,33 @@ assert.match(page, /Open operational domain/,
   "The workspace product surface must remain a separate destination.");
 assert.match(readerRoute, /Domain01GuidebookReader/,
   "The Domain 01 guidebook route must mount its reader component.");
-assert.match(reader, /\/guidebooks\/v2\/domain-01-evidence-acquisition\.md/,
-  "The reader must load the public Domain 01 content asset.");
+assert.match(reader, /\/guidebooks\/domain-01-evidence-acquisition\.md/,
+  "The reader must load the version-neutral public Domain 01 content asset.");
+assert.doesNotMatch(reader, /Guidebooks V2|\/guidebooks\/v2\//,
+  "The public reader must not expose release-version branding or versioned asset URLs.");
+assert.doesNotMatch(readerRoute, /V2/i,
+  "The reader metadata must not expose release-version branding.");
+assert.doesNotMatch(page, /V2 documentation programme/,
+  "The Guidebook Centre must not expose internal programme versioning.");
+assert.doesNotMatch(sourceDocument, /\bV2\b/i,
+  "The complete guidebook master document must not contain version labels.");
 assert.match(reader, /aria-label="Guidebook contents"/,
   "The reader must expose section-based table-of-contents navigation.");
 assert.match(reader, /parseMarkdown/,
   "The reader must format Markdown content as semantic page elements.");
-assert.match(publicContent, /^# TTL V2 Domain Guidebook — 01\. Evidence Acquisition$/m,
-  "The public asset must contain the complete Domain 01 guidebook heading.");
+assert.match(publicContent, /^# Domain 01 — Evidence Acquisition$/m,
+  "The public asset must use the customer-facing Domain 01 heading.");
+assert.doesNotMatch(publicContent, /\bV2\b|_v2|\/v2\b/i,
+  "The public guidebook must not contain version labels or versioned asset references.");
 assert.equal((publicContent.match(/^## \d+\. /gm) ?? []).length, 9,
   "The public reader must include exactly the nine customer-facing sections.");
 assert.doesNotMatch(publicContent, /^## 10\.|^## 11\.|^## 12\.|EA-0[1-7]|Internal reviewer appendix/m,
   "Internal audit findings, acceptance checklist and source register must not be in the public asset.");
+assert.equal(publicContent.trim(), canonicalPublicSource,
+  "The public asset must exactly match Sections 1–9 of the master guidebook.");
 assert.match(page, /TVS is a verification system within Claim Operations/,
   "The page must explain TVS ownership accurately.");
 assert.doesNotMatch(page, /VOLUME I|VOLUME II|VOLUME III|VOLUME IV|Public guidebook volumes|Publications|Download PDF|Read online/,
   "The Guidebooks V2 page must not display legacy publication volumes or links.");
 
-console.log("PASS: Guidebooks V2 native page, eight-domain taxonomy, three families, workspace routing and legacy-volume removal.");
+console.log("PASS: Guidebook Centre, eight-domain taxonomy, three families, workspace routing and version-neutral publication.");
