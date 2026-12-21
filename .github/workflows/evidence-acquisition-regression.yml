@@ -86,5 +86,11 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
+      - name: Lint Evidence Acquisition Diagnostics and Adapter Registry
+        run: |
+          npx eslint \
+            "src/app/workspace/[workspaceId]/diagnostics/page.tsx" \
+            "src/app/workspace/[workspaceId]/adapter-registry/page.tsx"
+
       - name: Build frontend
         run: npm run build
