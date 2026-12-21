@@ -2,7 +2,7 @@
 
 **Document status:** Draft for product-owner review  
 **Source audit snapshot:** `main` at `5bea1053e99c24d5c742a77bfb0ab9043a4276c6`  
-**Post-audit source review:** compared through `main` at `9dfd05aa9f224d60eccc5d2ed1577b6a6602a428`; no Domain 01 product-code changes were identified in the intervening commit.  
+**Post-audit source review:** compared through `main` at `a57acdd7f61f5a08aab7c45ce6a64be6624c61cd`; the intervening changes affect Guidebook Centre/reader publication and Billing UI, with no additional Domain 01 acquisition implementation changes identified.  
 **Prepared:** 21 December 2026  
 **Publication state:** Draft; not approved for customer publication  
 **Scope:** Implemented product surfaces, lifecycle ownership, access boundaries and operational procedures.  
