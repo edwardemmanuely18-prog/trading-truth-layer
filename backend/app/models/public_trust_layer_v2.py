@@ -23,7 +23,8 @@ from sqlalchemy import Uuid
 from uuid import uuid4
 
 from app.core.db import Base
-
+# Import the owning topology model so SQLAlchemy can resolve the composite FK.
+from app.services.institutional_source_topology.persistence import WorkspaceAccountModel as _WorkspaceAccountModel
 
 _PTL_JSON = JSON().with_variant(JSONB, "postgresql")
 
@@ -36,6 +37,12 @@ class PTLSubjectV2(Base):
         UniqueConstraint("workspace_id", "subject_id", name="uq_ttl_ptl_subject_workspace_id_v2"),
         UniqueConstraint("workspace_id", "subject_code", name="uq_ttl_ptl_subject_workspace_code_v2"),
         ForeignKeyConstraint(
+            ["workspace_id", "workspace_account_id"],
+            ["workspace_accounts.workspace_id", "workspace_accounts.workspace_account_id"],
+            ondelete="RESTRICT",
+            name="fk_ttl_ptl_subject_workspace_account_v2",
+        ),
+        ForeignKeyConstraint(
             ["workspace_id", "iec_institutional_profile_id"],
             ["iec_institutional_profiles.workspace_id", "iec_institutional_profiles.institutional_profile_id"],
             ondelete="RESTRICT",
@@ -46,8 +53,21 @@ class PTLSubjectV2(Base):
             name="ck_ttl_ptl_subject_iec_link_institution_only_v2",
         ),
         CheckConstraint(
-            "subject_type IN ('INSTITUTION','FUND','STRATEGY')",
+            "subject_type IN ('INSTITUTION','FUND','STRATEGY','ACCOUNT')",
             name="ck_ttl_ptl_subject_type_v2",
+        ),
+        CheckConstraint(
+            "(subject_type = 'ACCOUNT' AND workspace_account_id IS NOT NULL AND iec_institutional_profile_id IS NULL) "
+            "OR (subject_type <> 'ACCOUNT' AND workspace_account_id IS NULL)",
+            name="ck_ttl_ptl_subject_account_identity_v2",
+        ),
+        Index(
+            "uq_ttl_ptl_subject_workspace_account_v2",
+            "workspace_id",
+            "workspace_account_id",
+            unique=True,
+            postgresql_where=text("workspace_account_id IS NOT NULL"),
+            sqlite_where=text("workspace_account_id IS NOT NULL"),
         ),
         CheckConstraint(
             "profile_status IN ('DRAFT','ACTIVE','ARCHIVED')",
@@ -70,6 +90,7 @@ class PTLSubjectV2(Base):
     subject_id = Column(Uuid(as_uuid=True), primary_key=True, default=uuid4, server_default=text("gen_random_uuid()"), nullable=False)
     workspace_id = Column(Integer, ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False)
     iec_institutional_profile_id = Column(String(128), nullable=True)
+    workspace_account_id = Column(String(255), nullable=True)
     subject_type = Column(String(24), nullable=False)
     subject_code = Column(String(96), nullable=False)
     display_name = Column(String(200), nullable=False)

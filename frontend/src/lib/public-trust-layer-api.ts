@@ -1,7 +1,7 @@
 import { apiFetch, browserFetch } from "./api";
 import { isIISAccessPurposeHeaderByteSafe, normalizeIISAccessPurposeHeaderValue } from "./iis-text-integrity";
 
-export type PTLSubjectType = "INSTITUTION" | "FUND" | "STRATEGY";
+export type PTLSubjectType = "INSTITUTION" | "FUND" | "STRATEGY" | "ACCOUNT";
 export type PTLSubjectStatus = "DRAFT" | "ACTIVE" | "ARCHIVED";
 
 export type PTLSubject = {
@@ -9,7 +9,9 @@ export type PTLSubject = {
   workspace_id: number;
   subject_type: PTLSubjectType;
   iec_institutional_profile_id: string | null;
+  workspace_account_id: string | null;
   subject_code: string;
+  account_identity?: PTLAccountIdentityProjection | null;
   display_name: string;
   legal_name: string | null;
   jurisdiction: string | null;
@@ -19,6 +21,52 @@ export type PTLSubject = {
   version: number;
   created_at: string | null;
   updated_at: string | null;
+};
+
+export type PTLAccountIdentityProjection = {
+  workspace_id: number;
+  workspace_account_id: string;
+  provider_id: string;
+  provider_name: string;
+  platform: string | null;
+  environment: string;
+  provider_account_id_masked: string;
+  account_name: string | null;
+  account_type: string | null;
+  currency: string | null;
+  identity_state: "DISCOVERED" | "VERIFIED" | "STALE" | "REVOKED" | "UNKNOWN" | string;
+  first_seen_at: string | null;
+  last_seen_at: string | null;
+  source_count: number;
+  active_source_count: number;
+  active_provider_connection_count: number;
+  active_provider_source_context_count: number;
+  active_authoritative_binding_count: number;
+  broker_account_reconciliation: {
+    state: "NOT_RECONCILED" | string;
+    notice: string;
+  };
+};
+
+export type PTLAccountSubjectCandidate = PTLAccountIdentityProjection & {
+  already_linked: boolean;
+  available_for_profile: boolean;
+  eligibility_state: "ALREADY_LINKED" | "AVAILABLE" | "IDENTITY_NOT_VERIFIED" | "AUTHORITATIVE_SOURCE_BINDING_REQUIRED" | string;
+};
+
+export type PTLAccountSubjectCandidateList = {
+  workspace_id: number;
+  items: PTLAccountSubjectCandidate[];
+  page: number;
+  page_size: number;
+  total: number;
+  has_more: boolean;
+  source_of_truth: "INSTITUTIONAL_SOURCE_TOPOLOGY" | string;
+  broker_account_reconciliation: "NOT_RECONCILED" | string;
+};
+
+export type PTLAccountSubjectCreate = {
+  workspace_account_id: string;
 };
 
 export type PTLSubjectList = {
@@ -190,6 +238,31 @@ export function listPTLSubjects(workspaceId: number): Promise<PTLSubjectList> {
     method: "GET",
     cache: "no-store",
   });
+}
+
+export function listPTLAccountSubjectCandidates(
+  workspaceId: number,
+  page = 1,
+  pageSize = 50,
+): Promise<PTLAccountSubjectCandidateList> {
+  const params = new URLSearchParams({
+    page: String(page),
+    page_size: String(pageSize),
+  });
+  return apiFetch<PTLAccountSubjectCandidateList>(
+    `${workspaceRoot(workspaceId)}/account-subject-candidates?${params.toString()}`,
+    { method: "GET", cache: "no-store" },
+  );
+}
+
+export function createPTLAccountSubject(
+  workspaceId: number,
+  payload: PTLAccountSubjectCreate,
+): Promise<PTLSubjectDetail> {
+  return apiFetch<PTLSubjectDetail>(
+    `${workspaceRoot(workspaceId)}/subjects/account`,
+    { method: "POST", body: JSON.stringify(payload) },
+  );
 }
 
 export function getPTLSubject(workspaceId: number, subjectId: string): Promise<PTLSubjectDetail> {

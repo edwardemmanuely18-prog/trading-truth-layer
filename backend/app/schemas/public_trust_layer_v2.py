@@ -9,7 +9,16 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from app.services.public_trust_layer_v2.domain.subject_rules import validate_website_url
 
 
-SubjectType = Literal["INSTITUTION", "FUND", "STRATEGY"]
+SubjectType = Literal["INSTITUTION", "FUND", "STRATEGY", "ACCOUNT"]
+
+
+class PTLAccountSubjectCreate(BaseModel):
+    """Create an internal PTL account subject from a canonical workspace account."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    workspace_account_id: str = Field(min_length=1, max_length=255)
+
 RelationshipType = Literal[
     "INSTITUTION_MANAGES_FUND",
     "INSTITUTION_MANAGES_STRATEGY",
@@ -20,7 +29,7 @@ RelationshipType = Literal[
 class PTLSubjectCreate(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    subject_type: SubjectType
+    subject_type: Literal["INSTITUTION", "FUND", "STRATEGY"]
     subject_code: str = Field(min_length=1, max_length=96)
     display_name: str = Field(min_length=1, max_length=200)
     legal_name: str | None = Field(default=None, max_length=200)

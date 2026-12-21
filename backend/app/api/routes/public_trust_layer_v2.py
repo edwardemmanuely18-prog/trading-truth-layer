@@ -39,6 +39,7 @@ from app.schemas.public_trust_layer_v2 import (
     PTLLinkedInstitutionSubjectCreate,
     PTLSubjectUpdate,
     PTLSubjectActivationRequest,
+    PTLAccountSubjectCreate,
     PTLOwnershipStructureUpsert,
     PTLOwnershipStructureSubmit,
     PTLOwnershipStructureReview,
@@ -83,6 +84,8 @@ from app.services.public_trust_layer_v2.services import (
     create_publication_draft,
     create_relationship,
     create_subject,
+    create_account_subject,
+    list_account_subject_candidates,
     end_relationship,
     get_profile_configuration,
     get_relationship_graph,
@@ -194,6 +197,44 @@ def post_ptl_linked_institution_subject(
             workspace_id=workspace_id,
             actor_user_id=access.user_id,
             **payload.model_dump(),
+        )
+    except (PTLNotFound, PTLConflict, PTLValidationError) as exc:
+        _raise_domain_error(exc)
+
+
+@router.get("/account-subject-candidates")
+def get_ptl_account_subject_candidates(
+    workspace_id: int,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=50, ge=1, le=100),
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.subjects.list")),
+    commercial_entitlement_access_1: V2WorkspaceAuthorization = Depends(_PTL_PROFILE_PAGE),
+):
+    """List canonical workspace accounts that may receive an internal PTL profile."""
+    try:
+        return list_account_subject_candidates(
+            db, workspace_id=workspace_id, page=page, page_size=page_size
+        )
+    except (PTLNotFound, PTLConflict, PTLValidationError) as exc:
+        _raise_domain_error(exc)
+
+
+@router.post("/subjects/account", status_code=201)
+def post_ptl_account_subject(
+    workspace_id: int,
+    payload: PTLAccountSubjectCreate,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.subjects.create")),
+    commercial_entitlement_access_1: V2WorkspaceAuthorization = Depends(_PTL_PROFILE_PAGE),
+):
+    """Create a PTL ACCOUNT subject from a verified canonical workspace account."""
+    try:
+        return create_account_subject(
+            db,
+            workspace_id=workspace_id,
+            actor_user_id=access.user_id,
+            workspace_account_id=payload.workspace_account_id,
         )
     except (PTLNotFound, PTLConflict, PTLValidationError) as exc:
         _raise_domain_error(exc)

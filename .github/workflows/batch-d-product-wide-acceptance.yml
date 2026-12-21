@@ -10,13 +10,21 @@ on:
       - main
     paths:
       - "backend/app/api/routes/verify.py"
+      - "backend/app/api/routes/public_trust_layer_v2.py"
+      - "backend/app/models/public_trust_layer_v2.py"
+      - "backend/app/schemas/public_trust_layer_v2.py"
+      - "backend/app/services/institutional_source_topology/**"
+      - "backend/app/services/public_trust_layer_v2/**"
       - "backend/app/services/authorization_v2/**"
       - "backend/app/services/claim_governance_service.py"
       - "backend/tests/test_batch_d_*.py"
       - "backend/tests/test_a0_3_route_policy_registry.py"
       - "backend/tests/test_workspace_rls_session_context_visibility.py"
       - "backend/tests/test_security_audit_provenance.py"
+      - "backend/app/services/public_trust_layer_v2/tests/test_ptl_01_profile_foundation.py"
       - "frontend/src/lib/api.ts"
+      - "frontend/src/lib/public-trust-layer-api.ts"
+      - "frontend/src/components/public-trust-layer/**"
       - "frontend/src/app/workspace/**/evidence-graph/**"
       - ".github/workflows/batch-d-product-wide-acceptance.yml"
 
@@ -59,6 +67,11 @@ jobs:
           python -m compileall -q \
             app/api/routes/verify.py \
             app/api/routes/evidence_graph.py \
+            app/api/routes/public_trust_layer_v2.py \
+            app/models/public_trust_layer_v2.py \
+            app/schemas/public_trust_layer_v2.py \
+            app/services/institutional_source_topology \
+            app/services/public_trust_layer_v2 \
             app/services/authorization_v2
 
       - name: Run Batch D public-verification and authorization regressions
@@ -69,6 +82,7 @@ jobs:
             tests/test_a0_3_route_policy_registry.py \
             tests/test_workspace_rls_session_context_visibility.py \
             tests/test_security_audit_provenance.py \
+            app/services/public_trust_layer_v2/tests/test_ptl_01_profile_foundation.py
 
   frontend-evidence-graph-validation:
     name: Batch D Evidence Graph frontend typecheck and lint
