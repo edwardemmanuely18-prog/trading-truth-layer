@@ -176,8 +176,11 @@ def test_registry_inventory_covers_every_registered_endpoint_and_records_securit
     assert sum(row["coverage_status"] == "existing_v2_dependency_review" for row in ROUTE_INVENTORY) == 120
     assert sum(row["coverage_status"] == "v2_dependency_alias_resolved_review_required" for row in ROUTE_INVENTORY) == 171
     assert sum(row.get("lifecycle_class") == "legacy_compatibility" for row in ROUTE_INVENTORY) == 7
+    inventory_payload = json.loads(
+        (BACKEND_ROOT / "app/services/authorization_v2/route_policy_inventory.json").read_text(encoding="utf-8")
+    )
     ptl_p01_reconciliation = next(
-        event for event in reversed(ROUTE_INVENTORY_PAYLOAD["reconciliation_history"])
+        event for event in reversed(inventory_payload["reconciliation_history"])
         if event.get("change") == "ptl_p01_account_subject_route_reconciliation"
     )
     assert set(ptl_p01_reconciliation["added_active_routes"]) == {
