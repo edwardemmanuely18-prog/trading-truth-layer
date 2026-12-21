@@ -37,9 +37,10 @@ export const V2_DOMAIN_GUIDEBOOKS: readonly GuidebookDomain[] = [
     title: "Evidence Registry",
     descriptor: "Canonical records",
     description:
-      "Canonical evidence records, source provenance, record classes, relationships, integrity controls, evidence packages and auditability.",
+      "Find and review records received from approved sources, inspect source and collection details, and follow audit and assurance activity.",
     route: "evidence-explorer",
-    publicationState: "IN_PREPARATION",
+    guidebookPath: "/guidebooks/domains/evidence-registry",
+    publicationState: "PUBLIC_PREVIEW",
     auditState: "AWAITING_AUDIT",
   },
   {
