@@ -42,7 +42,10 @@ SELECT p.oid::regprocedure AS function_signature,
        p.prosecdef AS security_definer,
        p.proconfig AS function_settings,
        has_function_privilege('ttl_app_runtime',p.oid,'EXECUTE') AS runtime_can_execute,
-       has_function_privilege('PUBLIC',p.oid,'EXECUTE') AS public_can_execute
+       EXISTS (
+           SELECT 1 FROM aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) acl
+           WHERE acl.grantee=0 AND acl.privilege_type='EXECUTE'
+       ) AS public_can_execute
 FROM pg_proc p
 WHERE p.oid=to_regprocedure('public.ttl_ptl_activate_subject_v2(integer,uuid,integer,integer,text)');
 
