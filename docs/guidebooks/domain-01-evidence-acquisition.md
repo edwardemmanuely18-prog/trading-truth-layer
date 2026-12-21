@@ -359,7 +359,7 @@ This draft can proceed to product-owner review when the following are confirmed:
 - [ ] EA-01 through EA-07 are accepted into a separate product audit/backlog, not silently folded into documentation.
 - [ ] A live workspace walkthrough validates page names, labels and step-by-step procedures using approved test connections and non-sensitive data.
 - [ ] Appropriate operator/member access checks and at least one supported provider lifecycle are witnessed.
-- [ ] Reviewers approve the final wording and version before the guidebook is marked published.
+- [ ] Reviewers approve the final wording and publication state before the guidebook is marked published.
 
 ---
 
