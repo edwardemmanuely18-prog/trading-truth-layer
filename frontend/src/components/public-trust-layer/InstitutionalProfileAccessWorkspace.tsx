@@ -12,7 +12,6 @@ import {
   FileSearch,
   Landmark,
   Layers3,
-  Layers3,
   LoaderCircle,
   Network,
   RefreshCw,
