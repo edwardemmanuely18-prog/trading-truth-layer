@@ -8,7 +8,7 @@ on:
       - "frontend/src/app/guidebooks/**"
       - "frontend/src/components/guidebooks/**"
       - "frontend/public/guidebooks/**"
-      - "docs/guidebooks/v2/**"
+      - "docs/guidebooks/**"
       - "frontend/src/lib/guidebooks.ts"
       - "frontend/tests/guidebooksV2Hub.regression.mjs"
       - ".github/workflows/guidebooks-v2-hub.yml"
