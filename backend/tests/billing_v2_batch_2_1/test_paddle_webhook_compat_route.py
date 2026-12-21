@@ -6,26 +6,26 @@ from pathlib import Path
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
 
 
-def test_legacy_paddle_callback_path_uses_shared_v2_inbox_with_legacy_secret() -> None:
+def test_legacy_paddle_callback_path_uses_shared_v2_inbox_and_v2_secret() -> None:
     routes = (BACKEND_ROOT / "app/api/routes/billing_v2.py").read_text(encoding="utf-8")
 
     assert 'paddle_webhook_compat_router = APIRouter(prefix="/billing"' in routes
     assert '@paddle_webhook_compat_router.post("/webhook/paddle"' in routes
     assert "async def receive_legacy_path_paddle_webhook(" in routes
-    assert "async def _receive_paddle_webhook_to_v2_inbox(" in routes
     assert "return await _receive_paddle_webhook_to_v2_inbox(" in routes
 
     compat_start = routes.index("async def receive_legacy_path_paddle_webhook(")
-    compat_end = routes.find("\n\n", compat_start)
-    compat_handler = routes[compat_start:compat_end]
-    assert 'signing_secret=getattr(settings, "PADDLE_WEBHOOK_SECRET", None)' in compat_handler
+    compat_handler = routes[compat_start:]
+    assert 'signing_secret=getattr(settings, "PADDLE_V2_WEBHOOK_SECRET", None)' in compat_handler
+    assert 'signing_secret=getattr(settings, "PADDLE_WEBHOOK_SECRET", None)' not in compat_handler
 
 
 def test_canonical_v2_paddle_callback_keeps_its_dedicated_secret() -> None:
     routes = (BACKEND_ROOT / "app/api/routes/billing_v2.py").read_text(encoding="utf-8")
 
     v2_start = routes.index('async def receive_paddle_webhook(')
-    v2_end = routes.index("# Paddle's existing legacy-path destination", v2_start)
+    compat_marker = "# Transitional URL alias only."
+    v2_end = routes.index(compat_marker, v2_start)
     v2_handler = routes[v2_start:v2_end]
 
     assert 'signing_secret=getattr(settings, "PADDLE_V2_WEBHOOK_SECRET", None)' in v2_handler
