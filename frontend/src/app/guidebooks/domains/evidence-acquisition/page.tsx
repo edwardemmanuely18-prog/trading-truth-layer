@@ -3,7 +3,7 @@ import Domain01GuidebookReader from "@/components/guidebooks/Domain01GuidebookRe
 
 export const metadata: Metadata = {
   title: "Domain 01 — Evidence Acquisition | TTL Guidebooks",
-  description: "Public review preview of the Trading Truth Layer V2 Evidence Acquisition domain guidebook.",
+  description: "Evidence Acquisition guidebook for the Trading Truth Layer platform.",
 };
 
 export default function EvidenceAcquisitionGuidebookPage() {
