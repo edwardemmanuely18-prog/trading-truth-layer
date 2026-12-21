@@ -82,6 +82,7 @@ DECLARE
     v_subject_type varchar(24);
     v_workspace_account_id varchar(255);
     v_account_identity_state varchar(32);
+    v_active_binding_id text;
     v_reason text;
     v_updated_rows integer;
 BEGIN
@@ -142,22 +143,33 @@ BEGIN
         IF v_workspace_account_id IS NULL THEN
             RAISE EXCEPTION 'PTL_ACCOUNT_SUBJECT_CANONICAL_IDENTITY_REQUIRED' USING ERRCODE='55000';
         END IF;
+        -- Hold a shared row lock until this transaction commits so a
+        -- concurrent identity-state change cannot invalidate the decision
+        -- between verification and the PTL activation write.
         SELECT a.identity_state
           INTO v_account_identity_state
           FROM public.workspace_accounts AS a
          WHERE a.workspace_id = p_workspace_id
-           AND a.workspace_account_id = v_workspace_account_id;
+           AND a.workspace_account_id = v_workspace_account_id
+         FOR SHARE;
         IF NOT FOUND OR v_account_identity_state IS DISTINCT FROM 'VERIFIED' THEN
             RAISE EXCEPTION 'PTL_ACCOUNT_SUBJECT_IDENTITY_NOT_VERIFIED' USING ERRCODE='55000';
         END IF;
-        IF NOT EXISTS (
-            SELECT 1
-              FROM public.workspace_account_source_bindings AS b
-             WHERE b.workspace_id = p_workspace_id
-               AND b.workspace_account_id = v_workspace_account_id
-               AND b.state = 'ACTIVE'
-               AND b.source_type IN ('PROVIDER_CONNECTION','PROVIDER_SOURCE_CONTEXT')
-        ) THEN
+
+        -- Lock one qualifying authoritative binding for the same reason.
+        -- Its state cannot be revoked/deactivated until this activation
+        -- transaction completes.
+        SELECT b.binding_id
+          INTO v_active_binding_id
+          FROM public.workspace_account_source_bindings AS b
+         WHERE b.workspace_id = p_workspace_id
+           AND b.workspace_account_id = v_workspace_account_id
+           AND b.state = 'ACTIVE'
+           AND b.source_type IN ('PROVIDER_CONNECTION','PROVIDER_SOURCE_CONTEXT')
+         ORDER BY b.binding_id
+         LIMIT 1
+         FOR SHARE;
+        IF NOT FOUND THEN
             RAISE EXCEPTION 'PTL_ACCOUNT_SUBJECT_ACTIVE_AUTHORITATIVE_BINDING_REQUIRED' USING ERRCODE='55000';
         END IF;
     END IF;
