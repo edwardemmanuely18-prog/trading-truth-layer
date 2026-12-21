@@ -103,3 +103,6 @@ jobs:
 
       - name: Run PTL profile foundation UX regressions
         run: node tests/ptlProfileFoundationUx.regression.mjs
+
+      - name: Build Next.js production application
+        run: npm run build
