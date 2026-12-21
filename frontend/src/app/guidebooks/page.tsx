@@ -210,7 +210,7 @@ export default function GuidebooksPage() {
                   Institutional knowledge surface
                 </div>
                 <div className="text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-400">
-                  V2 documentation programme
+                  Institutional documentation programme
                 </div>
               </div>
 
