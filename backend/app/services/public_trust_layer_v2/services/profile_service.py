@@ -117,6 +117,9 @@ def _account_binding_counts(
         "active_source_count": len(active),
         "active_provider_connection_count": sum(1 for item in active if item == "PROVIDER_CONNECTION"),
         "active_provider_source_context_count": sum(1 for item in active if item == "PROVIDER_SOURCE_CONTEXT"),
+        "active_authoritative_binding_count": sum(
+            1 for item in active if item in {"PROVIDER_CONNECTION", "PROVIDER_SOURCE_CONTEXT"}
+        ),
     }
 
 
@@ -144,7 +147,11 @@ def _get_account_identity_projection(
         "provider_name": str(row.provider_name),
         "platform": row.platform,
         "environment": str(row.environment),
-        "provider_account_id": str(row.provider_account_id),
+        "provider_account_id_masked": (
+            f"…{str(row.provider_account_id)[-4:]}"
+            if len(str(row.provider_account_id or "")) > 4
+            else ("Present" if row.provider_account_id else "Not recorded")
+        ),
         "account_name": row.account_name,
         "account_type": row.account_type,
         "currency": row.currency,
@@ -195,7 +202,7 @@ def list_account_subject_candidates(
         )
         already_linked = str(row.workspace_account_id) in linked
         identity_verified = projection["identity_state"] == "VERIFIED"
-        has_active_source = projection["active_source_count"] > 0
+        has_active_source = projection["active_authoritative_binding_count"] > 0
         items.append({
             **projection,
             "already_linked": already_linked,
@@ -204,7 +211,7 @@ def list_account_subject_candidates(
                 "ALREADY_LINKED" if already_linked else
                 "AVAILABLE" if identity_verified and has_active_source else
                 "IDENTITY_NOT_VERIFIED" if not identity_verified else
-                "ACTIVE_SOURCE_BINDING_REQUIRED"
+                "AUTHORITATIVE_SOURCE_BINDING_REQUIRED"
             ),
         })
     return {
@@ -243,8 +250,8 @@ def create_account_subject(
     )
     if identity["identity_state"] != "VERIFIED":
         raise PTLConflict("Only a VERIFIED canonical workspace account can receive an internal PTL account profile.")
-    if identity["active_source_count"] < 1:
-        raise PTLConflict("An active provider-connection or provider-source-context binding is required.")
+    if identity["active_authoritative_binding_count"] < 1:
+        raise PTLConflict("An active provider-connection or provider-source-context binding is required; Evidence Registry backfill alone is not sufficient.")
     existing = db.query(PTLSubjectV2.subject_id).filter(
         PTLSubjectV2.workspace_id == workspace_id,
         PTLSubjectV2.subject_type == "ACCOUNT",
