@@ -288,7 +288,7 @@ for (const method of ["Observed level", "Absolute change", "Percentage change", 
 for (const dimension of ["Monetary policy", "Sovereign rates", "Real rates and inflation expectations", "Inflation and price pressure", "Growth and activity", "Labor market", "Credit and financial conditions", "Funding-market liquidity", "Volatility and risk appetite", "FX conditions", "Commodities and supply", "Systemic cross-market stress"]) {
   assert.ok(domain04PublicContent.includes(dimension), "Domain 04 must document the market-context dimension: " + dimension + ".");
 }
-assert.match(domain04PublicContent, /no universal market score/i);
+assert.match(domain04PublicContent, /does not produce a universal market score/i);
 assert.match(domain04PublicContent, /not a directional judgement/i);
 assert.match(domain04PublicContent, /explicit, reviewed market-scope applicability mapping/i);
 assert.match(domain04PublicContent, /Claim Operations/);
