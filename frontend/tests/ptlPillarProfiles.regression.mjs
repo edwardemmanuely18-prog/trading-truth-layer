@@ -98,7 +98,11 @@ check(directoryRoute.includes("subjectId"), "directory route requires a subject 
 check(pillarRoute.includes("pillarSlug"), "pillar route requires a canonical pillar slug");
 check(access.includes("/pillars") && access.includes("Twelve pillar profiles"), "Institutional Profile Access links into pillar directory");
 check(presentation.includes("pillarProfilesHref") && presentation.includes("Twelve pillar profiles"), "institutional presentation links into pillar directory");
-check(presentation.includes('subject.subject_type !== "ACCOUNT"'), "Account profiles do not expose the twelve-pillar institution directory");
+check(presentation.includes('if (subject.subject_type === "ACCOUNT")'), "Account subjects retain their dedicated profile early-return");
+check(
+  presentation.indexOf('if (subject.subject_type === "ACCOUNT")') < presentation.indexOf("Twelve pillar profiles"),
+  "The twelve-pillar CTA is reached only after Account subjects have returned to their dedicated profile",
+);
 check(api.includes("getPTLInstitutionalClaims(") && api.includes("institutionalIntelligencePath(workspaceId, subjectId, \"claims\")"), "P02 reuses exact subject-scoped Claim Operations API");
 
 console.log(`PTL-P02 twelve-pillar profile regression: PASS (${assertions} assertions)`);
