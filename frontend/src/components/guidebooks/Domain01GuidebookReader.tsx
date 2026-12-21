@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { ArrowLeft, ArrowUpRight, BookOpen, ChevronRight, CircleAlert, FileText } from "lucide-react";
 import { useAuth } from "@/components/AuthProvider";
 
@@ -119,7 +119,7 @@ function parseMarkdown(source: string): MarkdownBlock[] {
 
 function renderInline(value: string, keyPrefix: string) {
   const pattern = /(\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*)/g;
-  const output: React.ReactNode[] = [];
+  const output: ReactNode[] = [];
   let cursor = 0;
   let match: RegExpExecArray | null;
   let tokenIndex = 0;
