@@ -17269,7 +17269,7 @@
       "security_class": "provider_webhook",
       "coverage_status": "signature_and_tenant_review_required",
       "route_id": "POST|/api/billing/webhook/paddle|app.api.routes.billing_v2.receive_legacy_path_paddle_webhook",
-      "lifecycle_class": "canonical_v2",
+      "lifecycle_class": "legacy_compatibility",
       "review_note": "Transitional compatibility URL for the V2 Paddle webhook inbox. It validates the same PADDLE_V2_WEBHOOK_SECRET and signature verification contract as /api/billing/v2/webhooks/paddle; it does not accept retired V1 secrets or bypass signature verification."
     }
   ],
