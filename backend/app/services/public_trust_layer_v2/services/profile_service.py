@@ -265,7 +265,6 @@ def create_account_subject(
         jurisdiction=None,
         website_url=None,
         description="Internal account profile anchored to the verified Institutional Source Topology workspace account. BrokerAccount reconciliation remains unestablished.",
-        profile_status="DRAFT",
         created_by_user_id=actor_user_id,
         updated_by_user_id=actor_user_id,
     )
