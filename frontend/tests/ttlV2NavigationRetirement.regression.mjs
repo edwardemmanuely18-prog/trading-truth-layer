@@ -7,6 +7,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const frontendRoot = path.resolve(here, "..");
 const read = (p) => fs.readFileSync(path.join(frontendRoot, p), "utf8");
 const navbar = read("src/components/Navbar.tsx");
+const rootLayout = read("src/app/layout.tsx");
 const placeholder = read("src/components/WorkspaceV2Placeholder.tsx");
 
 const retiredLabels = [
@@ -103,5 +104,24 @@ for (const p of expectedPages) {
 }
 assert.ok(placeholder.includes("does not create, modify, verify, publish or expose institutional records"), "Placeholder must explicitly disclaim live operations.");
 assert.ok(placeholder.includes("No operational data, metrics or actions"), "Placeholder must not imply live metrics or actions.");
+
+const platformLinksStart = rootLayout.indexOf("const platformLinks = [");
+const platformLinksEnd = rootLayout.indexOf("] as const;", platformLinksStart);
+assert.ok(platformLinksStart >= 0 && platformLinksEnd > platformLinksStart, "Root layout platform links must be discoverable.");
+const platformLinksSource = rootLayout.slice(platformLinksStart, platformLinksEnd);
+assert.equal(
+  platformLinksSource.includes('["Public Verification", "/leaderboard"]'),
+  false,
+  "Homepage footer must not expose the legacy V1 Public Verification leaderboard link.",
+);
+assert.equal(
+  platformLinksSource.includes("/leaderboard"),
+  false,
+  "Homepage footer must not point to the retired V1 leaderboard route.",
+);
+assert.ok(
+  platformLinksSource.includes('["Workspace Sign In", "/login"]'),
+  "Removing Public Verification must preserve Workspace Sign In navigation.",
+);
 
 console.log("TTL V2 navigation retirement and placeholder regression: PASS (" + (retiredLabels.length + dashboardLabels.length + publicTrustLabels.length + 7 + expectedPages.length * 2 + 2) + " assertions)");
