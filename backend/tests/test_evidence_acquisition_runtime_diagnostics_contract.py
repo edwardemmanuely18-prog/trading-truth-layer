@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 from app.api.routes import evidence_acquisition
@@ -137,8 +137,15 @@ def test_diagnostics_is_a_read_only_process_projection_and_preserves_unknown_hea
         ],
     )
 
+    service.runtime.information.started_at = datetime(2026, 12, 20, 9, 30, 0)
+    service.runtime.information.last_health_check = datetime(
+        2026, 12, 20, 12, 30, 0,
+        tzinfo=timezone(timedelta(hours=3)),
+    )
     result = service.diagnostics()
 
+    assert result["started_at"] == "2026-12-20T09:30:00+00:00"
+    assert result["last_health_check"] == "2026-12-20T09:30:00+00:00"
     assert result["scope"] == "runtime_process"
     assert result["runtime_state"] == "running"
     assert result["runtime_health"] == "unknown"
