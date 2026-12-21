@@ -7,6 +7,10 @@ on:
     paths:
       - "backend/app/services/artifact_integrity_v2/database.py"
       - "backend/tests/artifact_integrity_v2/test_database_isolation.py"
+      - "backend/app/services/artifact_integrity_v2/b2_cloudflare_provider_factory.py"
+      - "backend/app/services/artifact_integrity_v2/cloudflare_worker_key_provider.py"
+      - "backend/tests/artifact_integrity_v2/test_b2_cloudflare_provider_factory.py"
+      - "backend/tests/artifact_integrity_v2/test_cloudflare_worker_key_provider.py"
       - ".github/workflows/aiv2-render-production-runtime.yml"
 
 permissions:
@@ -46,3 +50,43 @@ jobs:
 
       - name: Run focused production database isolation tests
         run: python -m pytest -q tests/artifact_integrity_v2/test_database_isolation.py
+
+  cloudflare-signing-preflight:
+    name: AIV2 Cloudflare signing preflight diagnostics
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      DATABASE_URL: sqlite:///./aiv2-runtime-ci.db
+      TTL_DATABASE_SERVICE: api
+      APP_ENV: test
+      SECRET_KEY: ttl-aiv2-runtime-ci-only
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install backend requirements
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m pip install pytest
+
+      - name: Compile Cloudflare signing provider and composition
+        run: >-
+          python -m compileall -q
+          app/services/artifact_integrity_v2/b2_cloudflare_provider_factory.py
+          app/services/artifact_integrity_v2/cloudflare_worker_key_provider.py
+
+      - name: Run focused Cloudflare signing preflight tests
+        run: >-
+          python -m pytest -q
+          tests/artifact_integrity_v2/test_b2_cloudflare_provider_factory.py
+          tests/artifact_integrity_v2/test_cloudflare_worker_key_provider.py
