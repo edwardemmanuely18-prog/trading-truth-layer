@@ -93,8 +93,8 @@ assert.match(reader, /<Navbar workspaceId=\{workspaceId\} \/>/,
   "The reader must use the native TTL navigation shell.");
 assert.doesNotMatch(reader, /useEffect|Loading Domain 01 guidebook/,
   "The reader must not wait for a client-side content fetch before showing the article.");
-assert.match(reader, /\/guidebooks\/domain-01-evidence-acquisition\.md/,
-  "The reader must load the version-neutral public Domain 01 content asset.");
+assert.match(readerRoute, /domain-01-evidence-acquisition\\.md/,
+  "The server route must load the version-neutral public Domain 01 content asset.");
 assert.doesNotMatch(reader, /Guidebooks V2|\/guidebooks\/v2\//,
   "The public reader must not expose release-version branding or versioned asset URLs.");
 assert.doesNotMatch(readerRoute, /V2/i,
