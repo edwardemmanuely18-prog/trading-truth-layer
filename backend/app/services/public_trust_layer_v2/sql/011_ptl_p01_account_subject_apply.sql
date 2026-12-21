@@ -1,7 +1,7 @@
 -- PTL-P01 account subject schema extension.
 -- Additive only. Apply as neondb_owner on the explicitly approved Neon branch.
 -- No account records are created, reconciled or modified by this migration.
--- Existing account RLS policies and provider synchronization lifecycle are preserved.
+-- Existing topology read/write authorization and provider synchronization lifecycle are preserved.
 
 BEGIN;
 
@@ -9,12 +9,6 @@ DO $ptl_p01_preconditions$
 DECLARE
     v_runtime_super boolean;
     v_runtime_bypass boolean;
-    v_accounts_rls boolean;
-    v_accounts_force boolean;
-    v_bindings_rls boolean;
-    v_bindings_force boolean;
-    v_accounts_policy boolean;
-    v_bindings_policy boolean;
 BEGIN
     IF current_user <> 'neondb_owner' THEN
         RAISE EXCEPTION 'PTL_P01_APPLY_REQUIRES_NEONDB_OWNER';
@@ -33,28 +27,12 @@ BEGIN
         RAISE EXCEPTION 'PTL_P01_RUNTIME_ROLE_SECURITY_ATTRIBUTES_INVALID';
     END IF;
 
-    SELECT relrowsecurity, relforcerowsecurity INTO v_accounts_rls, v_accounts_force
-      FROM pg_class WHERE oid='public.workspace_accounts'::regclass;
-    SELECT relrowsecurity, relforcerowsecurity INTO v_bindings_rls, v_bindings_force
-      FROM pg_class WHERE oid='public.workspace_account_source_bindings'::regclass;
-    IF NOT v_accounts_rls OR NOT v_accounts_force OR NOT v_bindings_rls OR NOT v_bindings_force THEN
-        RAISE EXCEPTION 'PTL_P01_UPSTREAM_ACCOUNT_RLS_MUST_ALREADY_BE_ENABLED_AND_FORCED';
-    END IF;
-
-    SELECT EXISTS (
-        SELECT 1 FROM pg_policies
-        WHERE schemaname='public' AND tablename='workspace_accounts'
-          AND qual ILIKE '%ttl.workspace_id%'
-          AND qual ILIKE '%workspace_id%'
-    ) INTO v_accounts_policy;
-    SELECT EXISTS (
-        SELECT 1 FROM pg_policies
-        WHERE schemaname='public' AND tablename='workspace_account_source_bindings'
-          AND qual ILIKE '%ttl.workspace_id%'
-          AND qual ILIKE '%workspace_id%'
-    ) INTO v_bindings_policy;
-    IF NOT v_accounts_policy OR NOT v_bindings_policy THEN
-        RAISE EXCEPTION 'PTL_P01_UPSTREAM_ACCOUNT_WORKSPACE_POLICIES_NOT_CONFIRMED';
+    -- Institutional Source Topology owns these tables and currently enforces
+    -- workspace filtering in its repository queries after verified request
+    -- authorization. Do not introduce or modify upstream RLS here.
+    IF NOT has_table_privilege('ttl_app_runtime','public.workspace_accounts','SELECT')
+       OR NOT has_table_privilege('ttl_app_runtime','public.workspace_account_source_bindings','SELECT') THEN
+        RAISE EXCEPTION 'PTL_P01_TOPOLOGY_RUNTIME_READ_PRIVILEGE_REQUIRED';
     END IF;
 
     IF EXISTS (
@@ -141,9 +119,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_ttl_ptl_subject_workspace_account_v2
     ON public.ttl_ptl_subjects_v2(workspace_id, workspace_account_id)
     WHERE workspace_account_id IS NOT NULL;
 
--- RLS remains on the existing upstream account tables. We grant only SELECT;
--- row visibility still depends on their pre-existing forced workspace policies.
-GRANT SELECT ON public.workspace_accounts, public.workspace_account_source_bindings TO ttl_app_runtime;
+-- No upstream account RLS or grants are changed by this PTL migration.
 GRANT INSERT (workspace_account_id) ON public.ttl_ptl_subjects_v2 TO ttl_app_runtime;
 
 COMMIT;
