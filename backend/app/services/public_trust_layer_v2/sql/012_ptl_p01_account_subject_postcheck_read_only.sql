@@ -28,7 +28,7 @@ WHERE (conrelid='public.workspace_accounts'::regclass AND conname='uq_workspace_
        'ck_ttl_ptl_subject_type_v2',
        'ck_ttl_ptl_subject_account_identity_v2'
    ))
-ORDER BY table_name::text, conname;
+ORDER BY conrelid::regclass::text, conname;
 
 SELECT column_name, data_type, character_maximum_length
 FROM information_schema.columns
