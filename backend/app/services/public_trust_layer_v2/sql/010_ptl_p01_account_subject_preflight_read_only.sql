@@ -42,6 +42,11 @@ ORDER BY column_name;
 
 SELECT conname, pg_get_constraintdef(oid) AS definition
 FROM pg_constraint
+WHERE conrelid='public.ttl_ptl_subjects_v2'::regclass
+  AND conname='ck_ttl_ptl_subject_iec_link_institution_only_v2';
+
+SELECT conname, pg_get_constraintdef(oid) AS definition
+FROM pg_constraint
 WHERE conrelid=to_regclass('public.ttl_ptl_subjects_v2')
   AND conname IN (
       'ck_ttl_ptl_subject_type_v2',
