@@ -16,6 +16,7 @@ import {
   Save,
   ShieldCheck,
   Target,
+  Database,
 } from "lucide-react";
 import WorkspaceRequestFailureNotice from "@/components/WorkspaceRequestFailureNotice";
 import PTLEntityDiscoveryReviewWorkspace from "@/components/public-trust-layer/PTLEntityDiscoveryReviewWorkspace";
@@ -750,12 +751,12 @@ export default function ProfileFoundationWorkspace({ workspaceId }: { workspaceI
       <section aria-labelledby="ptl-subject-model-heading" className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
         <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
           <div>
-            <h2 id="ptl-subject-model-heading" className="text-sm font-semibold text-slate-950">Three distinct subjects. Shared governed infrastructure.</h2>
-            <p className="mt-1 text-xs leading-5 text-slate-500">Each institution, fund and strategy remains its own record. Their profile information is not merged into one identity.</p>
+            <h2 id="ptl-subject-model-heading" className="text-sm font-semibold text-slate-950">Four distinct subjects. Shared governed infrastructure.</h2>
+            <p className="mt-1 text-xs leading-5 text-slate-500">Institution, fund, strategy and account remain separate PTL subjects. Account identity is anchored to the canonical workspace account registry.</p>
           </div>
           <span className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400">Workspace profile register</span>
         </div>
-        <div className="grid gap-3 md:grid-cols-3">
+        <div className="grid gap-3 md:grid-cols-4">
           <article className="rounded-xl border border-slate-200 border-l-4 border-l-teal-600 bg-white p-3">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs font-semibold text-slate-900"><Landmark className="h-4 w-4 text-teal-700" /> Institution</div>
@@ -769,6 +770,13 @@ export default function ProfileFoundationWorkspace({ workspaceId }: { workspaceI
               <span className="text-xl font-semibold tabular-nums text-slate-950">{subjectCounts.fund}</span>
             </div>
             <p className="mt-2 text-[11px] leading-5 text-slate-500">Vehicle structure, investment operations and fund context.</p>
+          </article>
+          <article className="rounded-xl border border-slate-200 border-l-4 border-l-violet-600 bg-white p-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-semibold text-slate-900"><Database className="h-4 w-4 text-violet-700" /> Account</div>
+              <span className="text-xl font-semibold tabular-nums text-slate-950">{subjectCounts.account}</span>
+            </div>
+            <p className="mt-2 text-[11px] leading-5 text-slate-500">Workspace account identity and provider source-binding context.</p>
           </article>
           <article className="rounded-xl border border-slate-200 border-l-4 border-l-amber-500 bg-white p-3">
             <div className="flex items-center justify-between gap-2">
