@@ -85,6 +85,14 @@ assert.match(page, /Open operational domain/,
   "The workspace product surface must remain a separate destination.");
 assert.match(readerRoute, /Domain01GuidebookReader/,
   "The Domain 01 guidebook route must mount its reader component.");
+assert.match(readerRoute, /readFile\(/,
+  "The guidebook markdown must be loaded on the server for first-response rendering.");
+assert.match(readerRoute, /public.*guidebooks.*domain-01-evidence-acquisition\.md/,
+  "The server route must load the version-neutral publication asset.");
+assert.match(reader, /<Navbar workspaceId=\{workspaceId\} \/>/,
+  "The reader must use the native TTL navigation shell.");
+assert.doesNotMatch(reader, /useEffect|Loading Domain 01 guidebook/,
+  "The reader must not wait for a client-side content fetch before showing the article.");
 assert.match(reader, /\/guidebooks\/domain-01-evidence-acquisition\.md/,
   "The reader must load the version-neutral public Domain 01 content asset.");
 assert.doesNotMatch(reader, /Guidebooks V2|\/guidebooks\/v2\//,
@@ -109,6 +117,8 @@ assert.doesNotMatch(publicContent, /^## 10\.|^## 11\.|^## 12\.|EA-0[1-7]|Interna
   "Internal audit findings, acceptance checklist and source register must not be in the public asset.");
 assert.equal(publicContent.trim(), canonicalPublicSource,
   "The public asset must exactly match Sections 1–9 of the master guidebook.");
+assert.match(readerRoute, /alternates:[\s\S]*canonical:/,
+  "The reader must declare its canonical URL for search indexing.");
 assert.match(page, /TVS is a verification system within Claim Operations/,
   "The page must explain TVS ownership accurately.");
 assert.doesNotMatch(page, /VOLUME I|VOLUME II|VOLUME III|VOLUME IV|Public guidebook volumes|Publications|Download PDF|Read online/,
