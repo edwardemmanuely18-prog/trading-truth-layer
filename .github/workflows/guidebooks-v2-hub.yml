@@ -6,6 +6,7 @@ on:
       - main
     paths:
       - "frontend/src/app/guidebooks/**"
+      - "frontend/src/components/guidebooks/**"
       - "frontend/src/lib/guidebooks.ts"
       - "frontend/tests/guidebooksV2Hub.regression.mjs"
       - ".github/workflows/guidebooks-v2-hub.yml"
@@ -40,8 +41,14 @@ jobs:
       - name: Type-check frontend
         run: npx tsc --noEmit --pretty false
 
-      - name: Lint guidebooks hub
-        run: npx eslint src/app/guidebooks/page.tsx src/lib/guidebooks.ts
+      - name: Lint public guidebook pages and navigation
+        run: |
+          npx eslint \
+            src/app/guidebooks/page.tsx \
+            src/app/guidebooks/layout.tsx \
+            src/app/guidebooks/domains/evidence-acquisition/page.tsx \
+            src/components/guidebooks/GuidebooksPublicNavbar.tsx \
+            src/lib/guidebooks.ts
 
       - name: Build frontend
         run: npm run build
