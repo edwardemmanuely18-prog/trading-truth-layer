@@ -104,6 +104,9 @@ export default function PTLPillarProfileDirectory({ workspaceId, subjectId }: Pr
       if (loadedSubject.workspace_id !== workspaceId || loadedSubject.subject_id !== subjectId) {
         throw new Error("The returned PTL subject does not match this workspace and subject route.");
       }
+      if (loadedSubject.subject_type === "ACCOUNT") {
+        throw new Error("The twelve-pillar institutional directory is available for Institution, Fund and Strategy subjects. Account subjects use their dedicated account presentation.");
+      }
       if (loadedSubject.profile_status !== "ACTIVE") {
         throw new Error("Pillar profiles are available only for an ACTIVE PTL subject.");
       }
