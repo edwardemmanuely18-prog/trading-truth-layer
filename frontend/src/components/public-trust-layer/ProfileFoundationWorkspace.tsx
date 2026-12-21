@@ -906,7 +906,7 @@ export default function ProfileFoundationWorkspace({ workspaceId }: { workspaceI
               <label className="space-y-1 text-xs font-medium text-slate-700">
                 Subject type
                 <select value={newSubject.subject_type} onChange={(event) => {
-                  const subjectType = event.target.value as PTLSubjectType;
+                  const subjectType = event.target.value as PTLFoundationalSubjectType;
                   setNewSubject((old) => ({ ...old, subject_type: subjectType }));
                   if (subjectType !== "INSTITUTION") setSelectedIecInstitutionalProfileId("");
                 }} className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm">
