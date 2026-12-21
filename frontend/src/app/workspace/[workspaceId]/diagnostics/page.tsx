@@ -7,13 +7,15 @@ import {
   AlertTriangle,
   CheckCircle2,
   Clock3,
+  Layers3,
+  Network,
   RefreshCw,
   Server,
   ShieldCheck,
   XCircle,
+  type LucideIcon,
 } from "lucide-react";
 import Navbar from "../../../../components/Navbar";
-import WorkspacePageStateBanner from "../../../../components/WorkspacePageStateBanner";
 import {
   getEvidenceAcquisitionDiagnostics,
   type EvidenceAcquisitionDiagnostics,
@@ -64,7 +66,7 @@ function MetricCard({ label, value, detail, icon: Icon }: {
   label: string;
   value: string | number;
   detail: string;
-  icon: typeof Activity;
+  icon: LucideIcon;
 }) {
   return (
     <article className="min-w-0 rounded-xl border border-slate-200 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
@@ -172,9 +174,18 @@ export default function EvidenceAcquisitionDiagnosticsPage() {
         </div>
 
         {error ? (
-          <div className="mt-4">
-            <WorkspacePageStateBanner state={{ state: "service_unavailable", message: error, onRetry: () => setAttempt((value) => value + 1) }} />
-          </div>
+          <section className="mt-4 rounded-xl border border-rose-200 bg-rose-50 p-4" role="alert">
+            <p className="text-xs font-semibold text-rose-900">Diagnostics could not be refreshed</p>
+            <p className="mt-1 text-xs leading-5 text-rose-800">{error}</p>
+            <button
+              type="button"
+              onClick={() => setAttempt((value) => value + 1)}
+              disabled={loading}
+              className="mt-3 min-h-9 rounded-lg border border-rose-300 bg-white px-3 py-2 text-xs font-semibold text-rose-900 hover:bg-rose-100 disabled:opacity-50"
+            >
+              Retry diagnostics
+            </button>
+          </section>
         ) : null}
 
         {loading && !data ? (
@@ -189,8 +200,8 @@ export default function EvidenceAcquisitionDiagnosticsPage() {
             <section className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
               <MetricCard label="Registered engines" value={data.registered_engines} detail="Acquisition engines registered in this process." icon={Server} />
               <MetricCard label="Running engines" value={data.running_engines} detail="Engines currently reporting as running." icon={Activity} />
-              <MetricCard label="Registered providers" value={data.registered_providers} detail="Provider records in the process registry." icon={Layers3Icon} />
-              <MetricCard label="Active connections" value={data.active_connections} detail="Runtime provider connections reported active." icon={NetworkIcon} />
+              <MetricCard label="Registered providers" value={data.registered_providers} detail="Provider records in the process registry." icon={Layers3} />
+              <MetricCard label="Active connections" value={data.active_connections} detail="Runtime provider connections reported active." icon={Network} />
               <MetricCard label="Synchronizing providers" value={data.synchronizing_providers} detail="Runtime providers currently synchronizing." icon={RefreshCw} />
               <MetricCard label="Failed providers" value={data.failed_providers} detail="Runtime provider records with failed state." icon={AlertTriangle} />
               <MetricCard label="Failed engines" value={data.failed_engines} detail="Engines reporting a failed runtime state." icon={XCircle} />
@@ -217,8 +228,17 @@ export default function EvidenceAcquisitionDiagnosticsPage() {
                   {(["desktop", "financial", "gateway", "reporting"] as const).map((engine) => (
                     <div key={engine} className="rounded-lg border border-slate-100 bg-slate-50 p-3">
                       <p className="text-[9px] font-bold uppercase text-slate-500">{engine}</p>
-                      <p className="mt-2 text-[10px] font-semibold text-slate-800">{bridge?.statistics[`${engine}_registered`] ? "Registered" : "Not registered"}</p>
-                      <div className="mt-2"><StateBadge value={bridge?.health[engine] ? "healthy" : "unknown"} /></div>
+                      {bridge?.statistics[`${engine}_registered`] === true ? (
+                        <>
+                          <p className="mt-2 text-[10px] font-semibold text-slate-800">Registered</p>
+                          <div className="mt-2"><StateBadge value={bridge.health[engine] === true ? "healthy" : "unhealthy"} /></div>
+                        </>
+                      ) : (
+                        <>
+                          <p className="mt-2 text-[10px] font-semibold text-slate-500">Not registered</p>
+                          <div className="mt-2"><StateBadge value="not applicable" /></div>
+                        </>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -252,10 +272,3 @@ export default function EvidenceAcquisitionDiagnosticsPage() {
   );
 }
 
-function Layers3Icon(props: React.ComponentProps<typeof Activity>) {
-  return <Activity {...props} />;
-}
-
-function NetworkIcon(props: React.ComponentProps<typeof Activity>) {
-  return <Activity {...props} />;
-}
