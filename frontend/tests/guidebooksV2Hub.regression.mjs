@@ -337,9 +337,9 @@ for (const page of ["Cross-Pillar State", "Institutional Trust State", "Composit
 }
 assert.match(domain05PublicContent, /Temporal Trust/i);
 assert.match(domain05PublicContent, /five dimensions/i);
-assert.match(domain05PublicContent, /not a universal numeric trust score/i);
+assert.match(domain05PublicContent, /does not produce a universal numeric trust score/i);
 assert.match(domain05PublicContent, /does not issue an investment recommendation/i);
 assert.match(domain05PublicContent, /not established.*not be read as/i);
-assert.match(domain05PublicContent, /does not assess event materiality.*does not create a Temporal Trust revalidation request/i);
+assert.match(domain05PublicContent, /does not assess event materiality.*or create a Temporal Trust revalidation request/i);
 
 console.log("PASS: Guidebook Centre, eight-domain taxonomy, public Domain 01–05 readers, customer/internal publication boundaries and version-neutral assets.");
