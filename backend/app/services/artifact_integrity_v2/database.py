@@ -1,8 +1,10 @@
 ﻿"""Dedicated database provider for Artifact Integrity V2 persistence.
 
-The main application database remains owned by app.core.db. This provider only
-accepts the explicitly approved local Gate 6 target and the existing runtime role.
-It never reads or changes DATABASE_URL, .env files, or DPAPI material.
+The main application database remains owned by app.core.db. Local acceptance
+uses its explicitly approved isolated branch. Hosted production may use a
+separate SQLAlchemy engine/session against the same production Neon branch,
+but only when all production-colocation and low-privilege identity markers match.
+This provider never rewrites DATABASE_URL, .env files, or DPAPI material.
 """
 from __future__ import annotations
 
@@ -99,10 +101,12 @@ def validate_artifact_integrity_database_url(
 
     if target_name == _PRODUCTION_TARGET:
         approved = (
-            os.name == "nt"
-            and os.environ.get("TTL_ARTIFACT_INTEGRITY_PRODUCTION_COLOCATION") == "1"
+            os.environ.get("TTL_ARTIFACT_INTEGRITY_PRODUCTION_COLOCATION") == "1"
             and os.environ.get("TTL_DATABASE_SERVICE") == "api"
             and os.environ.get("TTL_DATABASE_TARGET") == _PRODUCTION_TARGET
+            and _normalized_neon_host(os.environ.get("TTL_EXPECTED_NEON_HOST", "")) == _PRODUCTION_HOST
+            and os.environ.get("TTL_EXPECTED_DATABASE_NAME") == _PRODUCTION_DATABASE
+            and os.environ.get("TTL_EXPECTED_DATABASE_ROLE") == _PRODUCTION_ROLE
             and _normalized_neon_host(expected_host) == _PRODUCTION_HOST
             and expected_database == _PRODUCTION_DATABASE
             and expected_role == _PRODUCTION_ROLE
