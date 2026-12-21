@@ -11,6 +11,7 @@ import {
   Database,
   FileSearch,
   Landmark,
+  Layers3,
   LoaderCircle,
   Network,
   RefreshCw,
@@ -422,6 +423,14 @@ export default function InstitutionalProfileAccessWorkspace({ workspaceId }: { w
                   ) : null}
                   <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 px-4 py-3">
                     <p className="max-w-xl text-[10px] leading-5 text-slate-500">Opening a profile is an internal viewing action. It does not activate, verify, approve, publish or grant external access to the subject.</p>
+                    {selectedSubject.profile_status === "ACTIVE" && selectedSubject.subject_type !== "ACCOUNT" ? (
+                      <Link
+                        href={`/workspace/${workspaceId}/public-trust-layer/institutional-profile-access/${encodeURIComponent(selectedSubject.subject_id)}/pillars`}
+                        className="inline-flex items-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2.5 text-[10px] font-semibold text-blue-800 hover:bg-blue-100"
+                      >
+                        <Layers3 className="h-3.5 w-3.5" aria-hidden="true" /> Twelve pillar profiles
+                      </Link>
+                    ) : null}
                     {selectedSubject.profile_status === "ACTIVE" ? (
                       <button
                         type="button"
