@@ -278,7 +278,11 @@ def create_account_subject(
         updated_by_user_id=actor_user_id,
     )
     try:
+        # Persist the composite-FK parent first. SQLAlchemy cannot infer insert
+        # ordering between these two mapped classes from the composite constraint
+        # alone because no ORM relationship is declared between them.
         db.add(row)
+        db.flush()
         db.add(configuration)
         db.flush()
         _record_audit(
