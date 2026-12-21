@@ -124,4 +124,4 @@ assert.ok(
   "Removing Public Verification must preserve Workspace Sign In navigation.",
 );
 
-console.log("TTL V2 navigation retirement and placeholder regression: PASS (" + (retiredLabels.length + dashboardLabels.length + publicTrustLabels.length + 7 + expectedPages.length * 2 + 2) + " assertions)");
+console.log("TTL V2 navigation retirement and placeholder regression: PASS (" + (retiredLabels.length + dashboardLabels.length + publicTrustLabels.length + 7 + expectedPages.length * 2 + 5) + " assertions)");
