@@ -11,6 +11,8 @@ on:
     paths:
       - "backend/app/api/routes/evidence_acquisition.py"
       - "backend/app/services/evidence_acquisition/**"
+      - "backend/app/services/authorization_v2/route_policy_inventory.json"
+      - "backend/tests/test_a0_3_route_policy_registry.py"
       - "backend/app/services/provider_connections/persistence/**"
       - "backend/tests/test_evidence_acquisition_overview_contract.py"
       - "backend/tests/test_evidence_acquisition_runtime_diagnostics_contract.py"
@@ -63,6 +65,7 @@ jobs:
           python -m pytest \
             tests/test_evidence_acquisition_overview_contract.py \
             tests/test_evidence_acquisition_runtime_diagnostics_contract.py \
+            tests/test_a0_3_route_policy_registry.py \
             tests/provider_connections/test_workspace_connection_summary_readonly.py \
             -q
 
