@@ -59,6 +59,8 @@ assert.match(billing, /useWorkspaceTime\(\)/, "billing timestamps must use the w
 assert.match(billing, /formatWorkspaceDateTime\(/, "billing timestamps must use the shared workspace date-time formatter");
 assert.match(billing, /timeZoneName: "short"/, "billing timestamps must include an explicit timezone abbreviation or offset");
 assert.match(billing, /workspaceTimezone/, "subscription, invoice and transaction sections must identify the active workspace timezone");
+assert.match(billing, /UTC fallback — workspace regional settings unavailable/, "a failed workspace time lookup must not imply UTC is the saved workspace timezone");
+assert.match(billing, /Loading workspace time…/, "billing timestamps must not render until regional settings finish loading");
 assert.match(billing, /Issued \(workspace time\)/, "invoice issue timestamps must be labelled as workspace time");
 assert.match(billing, /Date \(workspace time\)/, "transaction timestamps must be labelled as workspace time");
 assert.match(billing, /min-w-0 max-w-\[55%\] break-words/, "plan capacity values must wrap within their card");
