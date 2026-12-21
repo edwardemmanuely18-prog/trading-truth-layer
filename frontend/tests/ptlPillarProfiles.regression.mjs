@@ -84,7 +84,9 @@ check(workspace.includes("claim_scan.may_have_more"), "bounded canonical claim r
 check(workspace.includes("version_number") && workspace.includes("claim.claim_id"), "claim links preserve canonical claim and version identity");
 check(workspace.includes("tvs_verification"), "Claim Governance displays the existing TVS availability projection");
 check(workspace.includes("claim_evidence_intelligence"), "Claim Governance displays the existing exact-version CEI availability projection");
-check(workspace.includes("P03_INTEGRATION"), "profile shell preserves the P03 integration boundary");
+check(catalog.includes('integration: "P03_INTEGRATION"'), "canonical section contract marks P03-owned domains as pending integration");
+check(workspace.includes('section.integration === "P03_INTEGRATION"'), "profile shell renders the P03 integration state from the canonical section contract");
+check(workspace.includes("P03 domain integration"), "profile shell labels unavailable P03 domain projections explicitly");
 check(workspace.includes("not create evidence, compute pillar analytics, issue verification"), "PTL profile shell is explicitly read-only");
 check(!/\b(createPTLSubject|createPTLAccountSubject|activatePTLSubject|updatePTLSubject|createPTLRelationship|savePTLProfileConfiguration|createPTLPublicationDraft|savePTLOwnershipStructureDraft)\s*\(/.test(workspace), "pillar profile shell performs no PTL mutations");
 
