@@ -840,7 +840,7 @@ export default function InstitutionalProfilePresentation({
 
   const accessHref = `/workspace/${workspaceId}/public-trust-layer/institutional-profile-access`;
   const foundationHref = `/workspace/${workspaceId}/public-trust-layer/fund-institution-strategy-profile`;
-  const pillarProfilesHref = `${accessHref}/${encodeURIComponent(subject.subject_id)}/pillars`;
+  const pillarProfilesHref = subject ? `${accessHref}/${encodeURIComponent(subject.subject_id)}/pillars` : accessHref;
   const publicationsHref = `/workspace/${workspaceId}/public-trust-layer/publication-sharing-disclosure-governance`;
   const websiteHref = safeExternalUrl(subject?.website_url);
 
