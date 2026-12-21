@@ -44,7 +44,7 @@ jobs:
         run: npx tsc --noEmit --pretty false
 
       - name: Lint guidebooks hub and reader
-        run: npx eslint src/app/guidebooks/page.tsx src/app/guidebooks/domains/evidence-acquisition/page.tsx src/app/guidebooks/domains/evidence-registry/page.tsx src/components/guidebooks/Domain01GuidebookReader.tsx src/lib/guidebooks.ts
+        run: npx eslint src/app/guidebooks/page.tsx src/app/guidebooks/domains/evidence-acquisition/page.tsx src/app/guidebooks/domains/evidence-registry/page.tsx src/app/guidebooks/domains/claim-operations/page.tsx src/components/guidebooks/Domain01GuidebookReader.tsx src/lib/guidebooks.ts
 
       - name: Build frontend
         run: npm run build
