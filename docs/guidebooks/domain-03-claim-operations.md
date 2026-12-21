@@ -80,9 +80,10 @@ The builder asks you to define the parts that are specific to your claim:
 5. **Intended consumers and reliance limitations** — identify who may use the result and any conditions or limitations that should accompany it.
 6. **Evidence observation window** — define a historical period, a point-in-time assessment, a lookback window or an ongoing/event-driven scope.
 7. **Account scope** — choose all currently eligible accounts or select an explicit account allowlist.
-8. **Additional scope notes** — record boundaries such as symbols, strategies, jurisdictions or other conditions where relevant.
+8. **Institutional source scope, where applicable** — include all eligible institutional parent connections or select a defined subset.
+9. **Additional scope notes** — record boundaries such as symbols, strategies, jurisdictions or other conditions where relevant.
 
-When selected-account scope is used, choose accounts from the available institutional account list. If the account list or required institutional connection context cannot be loaded, the builder pauses creation rather than treating an unverified selection as valid.
+When selected-account scope is used, choose accounts from the available institutional account list. Where institutional-source topology applies, the builder also requires the eligible parent-connection hierarchy to load before it can save the claim. You can keep all eligible parent connections in scope or select a defined subset. If a required account list or parent-connection hierarchy cannot be loaded, the builder pauses creation rather than treating an unverified selection as valid.
 
 The builder intentionally does not ask you to invent the formal evidence classes, authority rules, verification rules, sufficiency thresholds, materiality or freshness policy. These are derived from the canonical claim-type contract and managed by the responsible TTL systems.
 
@@ -95,6 +96,23 @@ The Internal Claim View separates the claim definition from its materialized ins
 **Plane A — Claim Definition** is the persisted Universal Claim Specification. It exists after the draft is created and contains the claim's identity, question, purpose, scope, requirements, authority model, verification method, consumers and other authored or system-defined policy.
 
 **Plane B — Materialized State** is the claim-specific state assembled from the Evidence Registry, applicable analytical systems such as TPS and DAS, TVS, Trust Intelligence and governed downstream systems. It contains only information actually supplied by those systems for the selected claim and version.
+
+The canonical claim is organized into twelve chapters:
+
+1. Claim Identity
+2. Institutional Purpose
+3. Evidence Provenance
+4. Evidence Scope
+5. Verification
+6. Claim Findings
+7. Trust Intelligence
+8. Analytics
+9. Governance
+10. Relationships
+11. Public Trust
+12. Governance History
+
+These chapters organize the information held for a claim. They are not twelve additional claim types or separate navigation domains.
 
 A newly created draft can therefore have a complete definition while its materialized state is still pending. Use the materialization action in the Internal Claim View when the claim needs its current downstream state assembled or refreshed.
 
@@ -247,6 +265,7 @@ Claim Operations provides a governed way to establish what an institutional clai
 - [ ] Confirm navigation names for Overview, Builder, Library, Evidence Review, Governance, Schema Registry and Templates against the live workspace.
 - [ ] Confirm all twelve claim type labels and their four-layer grouping.
 - [ ] Confirm the twelve UCS chapter names and their order in the Internal Claim View.
+- [ ] Confirm all/selected eligible institutional parent-connection scope and that the builder pauses when required connection topology cannot be loaded.
 - [ ] Confirm Claim Builder fields and account/parent-connection scope behavior with an authorized workspace.
 - [ ] Confirm a new draft is private and editable and that the persisted definition is present before materialized state is loaded.
 - [ ] Confirm the Internal Claim View reports materialized state/progress and does not fabricate unavailable outputs.
