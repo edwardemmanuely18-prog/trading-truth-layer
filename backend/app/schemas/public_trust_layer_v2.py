@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from app.services.public_trust_layer_v2.domain.subject_rules import validate_website_url
 
 
-SubjectType = Literal["INSTITUTION", "FUND", "STRATEGY"]
+SubjectType = Literal["INSTITUTION", "FUND", "STRATEGY", "ACCOUNT"]
 
 
 class PTLAccountSubjectCreate(BaseModel):
