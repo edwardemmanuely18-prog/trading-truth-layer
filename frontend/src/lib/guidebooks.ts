@@ -57,11 +57,12 @@ export const V2_DOMAIN_GUIDEBOOKS: readonly GuidebookDomain[] = [
   {
     number: "04",
     title: "Market Environment",
-    descriptor: "Macro & market conditions",
+    descriptor: "Governed macro & market data",
     description:
-      "Source authority, provider connectors, datasets, series, observations, releases, deterministic analytics, dimension states, acquisition and claim-scoped market context.",
+      "Review market-data authority, provider configuration, datasets, observations and releases; run controlled acquisition and deterministic analytics; and preserve scoped market context for institutional claims.",
     route: "market-environment",
-    publicationState: "IN_PREPARATION",
+    guidebookPath: "/guidebooks/domains/market-environment",
+    publicationState: "PUBLIC_PREVIEW",
     auditState: "AWAITING_AUDIT",
   },
   {
