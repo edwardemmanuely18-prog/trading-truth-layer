@@ -6,12 +6,17 @@ from app.services.evidence_acquisition.gateway_engine.adapters.tradestation_adap
     TRADESTATION_SIM_API,
     TRADESTATION_TOKEN_URL,
 )
+from app.services.evidence_acquisition.desktop_trading_engine.adapters.tradestation_adapter import (
+    TradeStationAdapter as DesktopTradeStationAdapter,
+)
 from app.services.evidence_acquisition.desktop_trading_engine.clients.tradestation import (
     TradeStationAccountSelectionRequired,
     TradeStationAccountUnavailable,
     TradeStationDesktopClient,
     TradeStationDesktopError,
 )
+from app.services.provider_connections.service import ProviderConnectionsService
+from app.services.provider_connections.tradestation_oauth_authorization import TradeStationOAuthError
 
 
 class FakeGatewayAdapter:
@@ -207,3 +212,39 @@ def test_rotated_refresh_token_is_exposed_from_the_existing_gateway_adapter():
     client._gateway.refresh_token = "rotated-refresh-token"
 
     assert client.refresh_token == "rotated-refresh-token"
+
+def test_pending_oauth_connection_is_constructible_without_agent_or_account_selection():
+    service = object.__new__(ProviderConnectionsService)
+
+    adapter = service._resolve_desktop_adapter(
+        provider="TradeStation",
+        environment="live",
+        credentials={
+            "client_id": "ttl-managed-client",
+            "client_secret": "ttl-managed-server-secret",
+            "_ttl_tradestation_oauth_pending": True,
+        },
+        require_runtime=True,
+    )
+
+    assert isinstance(adapter, DesktopTradeStationAdapter)
+    assert isinstance(adapter.client, TradeStationDesktopClient)
+    assert adapter.client.selected_account_id is None
+    assert adapter.is_connected() is False
+
+
+def test_tradestation_runtime_requires_selected_account_after_oauth_pending_marker_is_removed():
+    service = object.__new__(ProviderConnectionsService)
+
+    with pytest.raises(TradeStationOAuthError) as error:
+        service._resolve_desktop_adapter(
+            provider="TradeStation",
+            environment="live",
+            credentials={
+                "client_id": "ttl-managed-client",
+                "client_secret": "ttl-managed-server-secret",
+            },
+            require_runtime=True,
+        )
+
+    assert error.value.code == "oauth_account_selection_required"

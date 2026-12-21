@@ -48,6 +48,16 @@ from app.services.evidence_acquisition.desktop_trading_engine.engine import (
     desktop_trading_engine,
 )
 from app.core.config import settings
+from app.services.provider_connections.tradestation_oauth_authorization import (
+    TradeStationOAuthError,
+    build_authorization_url as build_tradestation_authorization_url,
+    create_signed_state as create_tradestation_signed_state,
+    exchange_authorization_code as exchange_tradestation_authorization_code,
+    select_redirect_uri as select_tradestation_redirect_uri,
+    state_digest as tradestation_state_digest,
+    validate_requested_scopes as validate_tradestation_scopes,
+    verify_signed_state as verify_tradestation_signed_state,
+)
 from app.services.provider_connections.ctrader_oauth_authorization import (
     CTraderOAuthAuthorizationError,
     build_ctrader_authorization_url,
@@ -1920,6 +1930,484 @@ class ProviderConnectionsService:
             )
 
     
+
+    @staticmethod
+    def _is_tradestation_provider(provider: Any) -> bool:
+        normalized = " ".join(str(provider or "").strip().lower().replace("_", " ").split())
+        return normalized in {"tradestation", "trade station"}
+
+    @staticmethod
+    def _tradestation_application_credentials() -> tuple[str | None, str | None]:
+        """Resolve the TTL-owned confidential TradeStation OAuth application."""
+        client_id_value = getattr(settings, "TRADESTATION_CLIENT_ID", None)
+        client_secret_value = getattr(settings, "TRADESTATION_CLIENT_SECRET", None)
+        client_id = str(client_id_value).strip() if client_id_value not in (None, "") else None
+        getter = getattr(client_secret_value, "get_secret_value", None)
+        client_secret = getter().strip() if callable(getter) else (
+            str(client_secret_value).strip() if client_secret_value not in (None, "") else None
+        )
+        client_id = client_id or (os.getenv("TRADESTATION_CLIENT_ID") or "").strip() or None
+        client_secret = client_secret or (os.getenv("TRADESTATION_CLIENT_SECRET") or "").strip() or None
+        return client_id, client_secret
+
+    @staticmethod
+    def _tradestation_oauth_signing_secret() -> str:
+        configured = getattr(settings, "TRADESTATION_OAUTH_STATE_SIGNING_KEY", None)
+        getter = getattr(configured, "get_secret_value", None)
+        value = getter() if callable(getter) else configured
+        value = str(value or "").strip()
+        if len(value) < 32:
+            raise TradeStationOAuthError(
+                "oauth_state_signing_unavailable",
+                "Configure TRADESTATION_OAUTH_STATE_SIGNING_KEY with at least 32 characters on the backend.",
+            )
+        return value
+
+    def _tradestation_oauth_redirect_uri(self, browser_origin: str | None = None) -> str:
+        environment = str(getattr(settings, "environment_name", "production") or "production").strip().lower()
+        return select_tradestation_redirect_uri(
+            redirect_uris=getattr(settings, "TRADESTATION_OAUTH_REDIRECT_URIS", None),
+            fallback_redirect_uri=getattr(settings, "TRADESTATION_OAUTH_REDIRECT_URI", None),
+            browser_origin=browser_origin,
+            environment=environment,
+        )
+
+    @staticmethod
+    def _tradestation_oauth_cookie_name(connection_id: str) -> str:
+        suffix = __import__("hashlib").sha256(str(connection_id).encode("utf-8")).hexdigest()[:20]
+        return f"ttl_tradestation_oauth_state_{suffix}"
+
+    def _workspace_tradestation_connection(self, *, workspace_id: int, connection_id: str) -> ProviderConnection:
+        rows = self.persistence.workspace_connections(int(workspace_id))
+        connection = next((item for item in rows if str(item.id) == str(connection_id)), None)
+        if connection is None:
+            raise KeyError("TradeStation Provider Connection was not found in the requested workspace.")
+        if not self._is_tradestation_provider(connection.provider):
+            raise ValueError("TradeStation OAuth is supported only for TradeStation Provider Connections.")
+        if str(connection.engine).strip().lower() != "desktop_trading_engine":
+            raise ValueError("TradeStation OAuth requires a Desktop Trading Engine connection.")
+        return connection
+
+    def begin_tradestation_oauth_authorization(
+        self, *, workspace_id: int, connection_id: str, user_id: int, browser_origin: str | None = None
+    ) -> dict[str, Any]:
+        """Begin a one-time confidential OAuth grant bound to this connection and member."""
+        connection = self._workspace_tradestation_connection(workspace_id=workspace_id, connection_id=connection_id)
+        client_id, client_secret = self._tradestation_application_credentials()
+        if not client_id or not client_secret:
+            raise TradeStationOAuthError(
+                "oauth_app_not_configured",
+                "TTL's TradeStation OAuth application credentials are not configured on the backend.",
+            )
+        ensure_provider_credential_override_encryption_ready()
+        redirect_uri = self._tradestation_oauth_redirect_uri(browser_origin=browser_origin)
+        signing_secret = self._tradestation_oauth_signing_secret()
+        state = create_tradestation_signed_state(signing_secret=signing_secret)
+        configured_scopes = getattr(settings, "TRADESTATION_OAUTH_SCOPES", None)
+        scopes = configured_scopes or "openid offline_access ReadAccount MarketData"
+        authorization_url = build_tradestation_authorization_url(
+            client_id=client_id, redirect_uri=redirect_uri, state=state, scopes=scopes
+        )
+        claims = verify_tradestation_signed_state(signing_secret=signing_secret, state=state)
+        now = datetime.now(timezone.utc)
+        pending = {
+            "status": "PENDING",
+            "state_hash": tradestation_state_digest(state),
+            "workspace_id": int(workspace_id),
+            "connection_id": str(connection_id),
+            "initiated_by_user_id": int(user_id),
+            "redirect_uri": redirect_uri,
+            "environment": str(getattr(connection.environment, "value", connection.environment)),
+            "created_at": now.isoformat(),
+            "expires_at": datetime.fromtimestamp(int(claims["exp"]), tz=now.tzinfo).isoformat(),
+        }
+
+        def transform(configuration: dict[str, Any]):
+            updated = dict(configuration or {})
+            authorization = dict(updated.get("tradestation_oauth_authorization") or {})
+            owner = (
+                authorization.get("authorized_by_user_id")
+                or authorization.get("initiated_by_user_id")
+                or authorization.get("connection_created_by_user_id")
+            )
+            if owner not in (None, "") and int(owner) != int(user_id):
+                raise PermissionError(
+                    "This TradeStation connection is owned by another workspace member. Create a separate connection for your TradeStation identity."
+                )
+            existing = updated.get("tradestation_oauth_pending")
+            if isinstance(existing, Mapping) and str(existing.get("status")) == "PROCESSING":
+                consumed = str(existing.get("consumed_at") or "")
+                try:
+                    processing_is_stale = datetime.fromisoformat(consumed) <= now - timedelta(minutes=10)
+                except (TypeError, ValueError):
+                    processing_is_stale = False
+                if not processing_is_stale:
+                    raise TradeStationOAuthError(
+                        "oauth_authorization_in_progress",
+                        "A TradeStation authorization is already being completed for this connection. Retry after it finishes.",
+                        retryable=True,
+                    )
+            elif isinstance(existing, Mapping) and str(existing.get("status")) == "PENDING":
+                existing_user = int(existing.get("initiated_by_user_id", -1))
+                if existing_user != int(user_id):
+                    raise PermissionError(
+                        "Another workspace member has already started authorization for this TradeStation connection."
+                    )
+            account = updated.get("tradestation_account")
+            previous_active = (
+                str(authorization.get("status") or "").upper() == "ACTIVE"
+                and isinstance(account, Mapping)
+                and bool(account.get("account_id"))
+            )
+            updated["tradestation_oauth_pending"] = pending
+            authorization.update({
+                "status": "ACTIVE" if previous_active else "AUTHORIZATION_PENDING",
+                "initiated_by_user_id": int(user_id),
+                "authorized_by_user_id": int(user_id),
+                "scope": list(validate_tradestation_scopes(scopes)),
+                "environment": pending["environment"],
+                "authorization_attempt_started_at": now.isoformat(),
+            })
+            updated["tradestation_oauth_authorization"] = authorization
+            return updated, {"status": "PENDING"}
+
+        self.persistence.transform_configuration_for_workspace(
+            workspace_id=int(workspace_id), connection_id=str(connection_id), transform=transform
+        )
+        return {
+            "authorization_url": authorization_url,
+            "status": "PENDING",
+            "expires_at": pending["expires_at"],
+            "_oauth_cookie_secure": redirect_uri.lower().startswith("https://"),
+        }
+
+    def complete_tradestation_oauth_authorization(
+        self, *, workspace_id: int, connection_id: str, user_id: int, code: str, state: str
+    ) -> dict[str, Any]:
+        """Consume the callback once and persist only its encrypted refresh token."""
+        signing_secret = self._tradestation_oauth_signing_secret()
+        verify_tradestation_signed_state(signing_secret=signing_secret, state=state)
+        self._workspace_tradestation_connection(workspace_id=workspace_id, connection_id=connection_id)
+        client_id, client_secret = self._tradestation_application_credentials()
+        if not client_id or not client_secret:
+            raise TradeStationOAuthError("oauth_app_not_configured", "TTL's TradeStation OAuth application credentials are unavailable.")
+        ensure_provider_credential_override_encryption_ready()
+        digest = tradestation_state_digest(state)
+        now = datetime.now(timezone.utc)
+        context: dict[str, Any] = {}
+
+        def consume(configuration: dict[str, Any]):
+            updated = dict(configuration or {})
+            pending = updated.get("tradestation_oauth_pending")
+            if not isinstance(pending, Mapping):
+                raise TradeStationOAuthError("oauth_state_replayed", "This TradeStation authorization request is no longer pending. Start again.")
+            if (
+                str(pending.get("status")) != "PENDING"
+                or not hmac.compare_digest(str(pending.get("state_hash") or ""), digest)
+                or int(pending.get("workspace_id", -1)) != int(workspace_id)
+                or str(pending.get("connection_id") or "") != str(connection_id)
+                or int(pending.get("initiated_by_user_id", -1)) != int(user_id)
+            ):
+                raise TradeStationOAuthError("oauth_state_invalid", "The TradeStation authorization state is invalid, belongs to another member or has already been used.")
+            try:
+                expired = datetime.fromisoformat(str(pending.get("expires_at") or "")) <= now
+            except (TypeError, ValueError):
+                expired = True
+            if expired:
+                raise TradeStationOAuthError("oauth_state_expired", "The TradeStation authorization session expired. Start again.")
+            authorization = dict(updated.get("tradestation_oauth_authorization") or {})
+            owner = authorization.get("authorized_by_user_id") or authorization.get("initiated_by_user_id")
+            if owner not in (None, "") and int(owner) != int(user_id):
+                raise PermissionError("Only the member who initiated this TradeStation authorization may complete it.")
+            context.update({
+                "redirect_uri": str(pending.get("redirect_uri") or ""),
+                "environment": str(pending.get("environment") or ""),
+                "requested_scopes": list(
+                    validate_tradestation_scopes(
+                        authorization.get("scope") or "openid offline_access ReadAccount MarketData"
+                    )
+                ),
+            })
+            updated["tradestation_oauth_pending"] = {
+                "status": "PROCESSING",
+                "state_hash": digest,
+                "workspace_id": int(workspace_id),
+                "connection_id": str(connection_id),
+                "initiated_by_user_id": int(user_id),
+                "consumed_at": now.isoformat(),
+            }
+            return updated, {"consumed": True}
+
+        self.persistence.transform_configuration_for_workspace(
+            workspace_id=int(workspace_id), connection_id=str(connection_id), transform=consume
+        )
+        try:
+            token_pair = exchange_tradestation_authorization_code(
+                code=code,
+                client_id=client_id,
+                client_secret=client_secret,
+                redirect_uri=context["redirect_uri"],
+                expected_scopes=context["requested_scopes"],
+            )
+            refresh_token = str(token_pair["refresh_token"])
+        except Exception as exc:
+            failure_code = getattr(exc, "code", "oauth_exchange_failed")
+
+            def fail(configuration: dict[str, Any]):
+                updated = dict(configuration or {})
+                active = updated.get("tradestation_oauth_pending")
+                if not (
+                    isinstance(active, Mapping)
+                    and str(active.get("status")) == "PROCESSING"
+                    and hmac.compare_digest(str(active.get("state_hash") or ""), digest)
+                    and int(active.get("initiated_by_user_id", -1)) == int(user_id)
+                ):
+                    return updated, {"superseded": True}
+                updated.pop("tradestation_oauth_pending", None)
+                authorization = dict(updated.get("tradestation_oauth_authorization") or {})
+                previous_account = updated.get("tradestation_account")
+                previous_active = (
+                    str(authorization.get("status") or "").upper() == "ACTIVE"
+                    and isinstance(previous_account, Mapping)
+                    and bool(previous_account.get("account_id"))
+                    and bool(resolve_connection_credentials(updated).get("refresh_token"))
+                )
+                authorization.update({
+                    "status": "ACTIVE" if previous_active else "REAUTHORIZATION_REQUIRED",
+                    "last_authorization_failure_code": str(failure_code),
+                    "last_authorization_failed_at": datetime.now(timezone.utc).isoformat(),
+                })
+                updated["tradestation_oauth_authorization"] = authorization
+                return updated, {"failed": True}
+            self.persistence.transform_configuration_for_workspace(
+                workspace_id=int(workspace_id), connection_id=str(connection_id), transform=fail
+            )
+            raise
+
+        stored_refresh: dict[str, Any] = {}
+
+        def store(configuration: dict[str, Any]):
+            updated = dict(configuration or {})
+            active = updated.get("tradestation_oauth_pending")
+            if not (
+                isinstance(active, Mapping)
+                and str(active.get("status")) == "PROCESSING"
+                and hmac.compare_digest(str(active.get("state_hash") or ""), digest)
+                and int(active.get("workspace_id", -1)) == int(workspace_id)
+                and str(active.get("connection_id") or "") == str(connection_id)
+                and int(active.get("initiated_by_user_id", -1)) == int(user_id)
+            ):
+                raise TradeStationOAuthError("oauth_state_superseded", "A newer TradeStation authorization replaced this callback.")
+            updated_config = persist_provider_credential_overrides(updated, {"refresh_token": refresh_token})
+            updated = dict(updated_config)
+            updated.pop("tradestation_oauth_pending", None)
+            updated.pop("tradestation_account", None)
+            authorization = dict(updated.get("tradestation_oauth_authorization") or {})
+            authorization.update({
+                "status": "ACCOUNT_SELECTION_REQUIRED",
+                "authorized_by_user_id": int(user_id),
+                "initiated_by_user_id": int(user_id),
+                "scope": list(token_pair["scopes"]),
+                "environment": context["environment"],
+                "authorized_at": datetime.now(timezone.utc).isoformat(),
+                "access_token_expires_at": (
+                    datetime.now(timezone.utc) + timedelta(seconds=int(token_pair["expires_in"]))
+                ).isoformat(),
+            })
+            updated["tradestation_oauth_authorization"] = authorization
+            stored_refresh["stored"] = True
+            return updated, {"status": "ACCOUNT_SELECTION_REQUIRED"}
+
+        self.persistence.transform_configuration_for_workspace(
+            workspace_id=int(workspace_id), connection_id=str(connection_id), transform=store
+        )
+        return {
+            "status": "ACCOUNT_SELECTION_REQUIRED",
+            "scope": list(token_pair["scopes"]),
+            "access_token_expires_in": int(token_pair["expires_in"]),
+            "_oauth_cookie_secure": context["redirect_uri"].lower().startswith("https://"),
+        }
+
+    def list_tradestation_authorized_accounts(
+        self, *, workspace_id: int, connection_id: str, user_id: int
+    ) -> list[dict[str, Any]]:
+        connection = self._workspace_tradestation_connection(workspace_id=workspace_id, connection_id=connection_id)
+        configuration = dict(connection.configuration or {})
+        authorization = configuration.get("tradestation_oauth_authorization") or {}
+        owner = authorization.get("authorized_by_user_id") or authorization.get("initiated_by_user_id") or authorization.get("connection_created_by_user_id")
+        if owner in (None, "") or int(owner) != int(user_id):
+            raise PermissionError("Only the member who authorized this TradeStation connection may retrieve and select its accounts.")
+        if str(authorization.get("status") or "").upper() not in {"ACCOUNT_SELECTION_REQUIRED", "ACTIVE"}:
+            raise TradeStationOAuthError("oauth_account_selection_not_ready", "Complete TradeStation authorization before retrieving accounts.")
+        credentials = resolve_connection_credentials(configuration)
+        client_id, client_secret = self._tradestation_application_credentials()
+        refresh_token = credentials.get("refresh_token")
+        if not client_id or not client_secret or not refresh_token:
+            raise TradeStationOAuthError("oauth_credentials_unavailable", "TradeStation authorization credentials are unavailable. Reauthorize this connection.")
+        from app.services.evidence_acquisition.desktop_trading_engine.clients.tradestation import TradeStationDesktopClient
+        runtime_credentials = {
+            **credentials,
+            "client_id": client_id,
+            "client_secret": client_secret,
+            "refresh_token": str(refresh_token),
+        }
+        client = TradeStationDesktopClient.from_connection_config(
+            credentials=runtime_credentials,
+            environment=str(getattr(connection.environment, "value", connection.environment)),
+        )
+        raw_accounts: list[dict[str, Any]] = []
+        discovery_error: Exception | None = None
+        rotated_refresh: str | None = None
+        try:
+            client.connect()
+            raw_accounts = list(client.available_accounts)
+        except Exception as exc:
+            discovery_error = exc
+        finally:
+            # The OAuth adapter can rotate the refresh token during token
+            # refresh even if account enumeration fails. Capture it before
+            # disconnect so the durable token is not lost.
+            rotated_refresh = client.refresh_token
+            try:
+                client.disconnect()
+            except Exception:
+                pass
+
+        if rotated_refresh and str(rotated_refresh) != str(refresh_token):
+            def persist_discovered_refresh_token(current: dict[str, Any]):
+                updated = dict(current or {})
+                current_auth = dict(updated.get("tradestation_oauth_authorization") or {})
+                current_owner = (
+                    current_auth.get("authorized_by_user_id")
+                    or current_auth.get("initiated_by_user_id")
+                )
+                if current_owner in (None, "") or int(current_owner) != int(user_id):
+                    raise PermissionError(
+                        "The TradeStation authorization owner changed during account discovery."
+                    )
+                if str(current_auth.get("status") or "").upper() not in {
+                    "ACCOUNT_SELECTION_REQUIRED",
+                    "ACTIVE",
+                }:
+                    raise TradeStationOAuthError(
+                        "oauth_authorization_superseded",
+                        "The TradeStation authorization changed during account discovery. Refresh the connection state and retry.",
+                        retryable=True,
+                    )
+                current_refresh = resolve_connection_credentials(updated).get("refresh_token")
+                if str(current_refresh or "") not in {str(refresh_token), str(rotated_refresh)}:
+                    raise TradeStationOAuthError(
+                        "oauth_refresh_token_superseded",
+                        "A newer TradeStation refresh token was already saved. Retry account discovery.",
+                        retryable=True,
+                    )
+                updated = persist_provider_credential_overrides(
+                    updated,
+                    {"refresh_token": str(rotated_refresh)},
+                )
+                return updated, {"rotated": True}
+
+            self.persistence.transform_configuration_for_workspace(
+                workspace_id=int(workspace_id),
+                connection_id=str(connection_id),
+                transform=persist_discovered_refresh_token,
+            )
+
+        if discovery_error is not None or not raw_accounts:
+            raise TradeStationOAuthError(
+                "oauth_account_discovery_failed",
+                "TTL could not retrieve accounts granted to this TradeStation identity. Retry account discovery or reauthorize the intended customer account.",
+                retryable=True,
+            ) from None
+
+        result: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        environment = str(getattr(connection.environment, "value", connection.environment)).strip().lower()
+        for row in raw_accounts:
+            account_id = None
+            for key in ("AccountID", "account_id", "accountId", "id"):
+                value = row.get(key) if isinstance(row, Mapping) else None
+                if value not in (None, ""):
+                    account_id = str(value).strip()
+                    break
+            if not account_id or account_id in seen:
+                continue
+            seen.add(account_id)
+            result.append({
+                "account_id": account_id,
+                "account_name": next((str(row.get(k)).strip() for k in ("AccountName", "Name", "name", "account_name") if row.get(k) not in (None, "")), None),
+                "account_type": next((str(row.get(k)).strip() for k in ("AccountType", "Type", "type", "account_type") if row.get(k) not in (None, "")), None),
+                "currency": next((str(row.get(k)).strip() for k in ("Currency", "currency") if row.get(k) not in (None, "")), None),
+                "status": next((str(row.get(k)).strip() for k in ("Status", "status") if row.get(k) not in (None, "")), None),
+                "environment": environment,
+                "eligible": True,
+            })
+        return result
+
+    def select_tradestation_authorized_account(
+        self, *, workspace_id: int, connection_id: str, user_id: int, account_id: str
+    ) -> dict[str, Any]:
+        requested = str(account_id or "").strip()
+        if not requested or len(requested) > 64:
+            raise TradeStationOAuthError("oauth_account_id_invalid", "Select a valid TradeStation account ID.")
+        accounts = self.list_tradestation_authorized_accounts(
+            workspace_id=workspace_id, connection_id=connection_id, user_id=user_id
+        )
+        selected = next((item for item in accounts if item["account_id"] == requested), None)
+        if selected is None:
+            raise TradeStationOAuthError(
+                "oauth_account_not_granted",
+                "The selected TradeStation account is not among the accounts granted to this OAuth identity.",
+            )
+        connection = self._workspace_tradestation_connection(workspace_id=workspace_id, connection_id=connection_id)
+
+        def transform(configuration: dict[str, Any]):
+            updated = dict(configuration or {})
+            current_auth = dict(updated.get("tradestation_oauth_authorization") or {})
+            owner = current_auth.get("authorized_by_user_id") or current_auth.get("initiated_by_user_id")
+            if owner in (None, "") or int(owner) != int(user_id):
+                raise PermissionError("The TradeStation authorization owner changed before account selection.")
+            if not resolve_connection_credentials(updated).get("refresh_token"):
+                raise TradeStationOAuthError("oauth_refresh_token_missing", "Reauthorize TradeStation before selecting an account.")
+            updated["tradestation_account"] = {
+                "account_id": selected["account_id"],
+                "account_name": selected.get("account_name"),
+                "account_type": selected.get("account_type"),
+                "currency": selected.get("currency"),
+                "environment": selected["environment"],
+                "selected_by_user_id": int(user_id),
+                "selected_at": datetime.now(timezone.utc).isoformat(),
+            }
+            current_auth.update({
+                "status": "ACTIVE",
+                "selected_account_id": selected["account_id"],
+                "selected_at": datetime.now(timezone.utc).isoformat(),
+            })
+            updated["tradestation_oauth_authorization"] = current_auth
+            return updated, {"selected": True}
+
+        updated_connection, _ = self.persistence.transform_configuration_for_workspace(
+            workspace_id=int(workspace_id), connection_id=str(connection_id), transform=transform
+        )
+        updated_connection.status = ConnectionStatus.DISCONNECTED
+        updated_connection.health = ConnectionHealth.UNKNOWN
+        updated_connection.connected = False
+        updated_connection.verified = False
+        updated_connection.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
+        self.persistence.update(updated_connection)
+        try:
+            self.registry.unregister(str(connection_id))
+        except KeyError:
+            pass
+        self._load_workspace_connections(int(workspace_id), connect=False)
+        return {
+            "status": "ACTIVE",
+            "connection_id": str(connection_id),
+            "account_id": selected["account_id"],
+            "account_name": selected.get("account_name"),
+            "environment": selected["environment"],
+        }
+
     @staticmethod
     def _is_ctrader_provider(provider: Any) -> bool:
         normalized = " ".join(str(provider or "").strip().lower().split())
@@ -2921,6 +3409,24 @@ class ProviderConnectionsService:
             )
 
         ctrader_bundle: dict[str, str] | None = None
+        if connect and self._is_tradestation_provider(connection.provider):
+            configuration = connection.configuration or {}
+            authorization = configuration.get("tradestation_oauth_authorization") or {}
+            selected_account = configuration.get("tradestation_account")
+            has_oauth_selection = (
+                str(authorization.get("status") or "").strip().upper() == "ACTIVE"
+                and isinstance(selected_account, Mapping)
+                and bool(selected_account.get("account_id"))
+            )
+            if not has_oauth_selection:
+                resolved = resolve_connection_credentials(configuration)
+                legacy_ready = not authorization and bool(resolved.get("refresh_token")) and bool(resolved.get("account_id"))
+                if not legacy_ready:
+                    raise TradeStationOAuthError(
+                        "oauth_account_selection_required",
+                        "Complete TradeStation authorization and explicitly select the account before verification or synchronization.",
+                    )
+
         if connect and self._is_ctrader_provider(connection.provider):
             connection, ctrader_bundle, _token_rotated = self._ensure_ctrader_oauth_fresh(
                 connection, require_selected_account=True
@@ -5343,6 +5849,36 @@ class ProviderConnectionsService:
         # configurations remain readable while their onboarding contracts are
         # migrated. Resolution failures fail closed and are not logged with data.
         credentials = resolve_connection_credentials(connection.configuration or {})
+        if self._is_tradestation_provider(connection.provider):
+            configuration = connection.configuration or {}
+            authorization = configuration.get("tradestation_oauth_authorization") or {}
+            selected_account = configuration.get("tradestation_account")
+            authorization_status = str(authorization.get("status") or "").strip().upper()
+            selected_account_id = (
+                selected_account.get("account_id") if isinstance(selected_account, Mapping) else None
+            ) or configuration.get("account_id")
+            client_id, client_secret = self._tradestation_application_credentials()
+            if client_id:
+                credentials["client_id"] = client_id
+            if client_secret:
+                credentials["client_secret"] = client_secret
+            legacy_credentials_ready = (
+                not authorization
+                and bool(credentials.get("refresh_token"))
+                and bool(selected_account_id)
+            )
+            oauth_credentials_ready = (
+                authorization_status == "ACTIVE"
+                and bool(credentials.get("refresh_token"))
+                and bool(selected_account_id)
+            )
+            if not legacy_credentials_ready and not oauth_credentials_ready:
+                credentials.pop("refresh_token", None)
+                credentials.pop("account_id", None)
+                credentials["_ttl_tradestation_oauth_pending"] = True
+            else:
+                credentials["account_id"] = str(selected_account_id)
+
         if self._is_ctrader_provider(connection.provider):
             configuration = connection.configuration or {}
             selected_account = configuration.get("ctrader_account")
@@ -6416,13 +6952,14 @@ class ProviderConnectionsService:
         provider_key = " ".join(str(provider or "").strip().lower().split())
         adapter_credentials = dict(credentials or {})
 
-        if require_runtime and provider_key in {"tradestation", "trade station", "trade_station"}:
+        is_tradestation = provider_key in {"tradestation", "trade station", "trade_station"}
+        if require_runtime and is_tradestation:
             selected_account_id = str(adapter_credentials.get("account_id") or "").strip()
-            if not selected_account_id:
-                raise ValueError(
-                    "TradeStation requires an explicit account_id. Enter the exact account "
-                    "ID issued by TradeStation; TTL will verify it against the accounts "
-                    "permitted to the server-managed OAuth identity before connecting."
+            oauth_pending = bool(adapter_credentials.get("_ttl_tradestation_oauth_pending"))
+            if not selected_account_id and not oauth_pending:
+                raise TradeStationOAuthError(
+                    "oauth_account_selection_required",
+                    "Complete TradeStation OAuth authorization and explicitly select an account before verification or synchronization."
                 )
 
         # cTrader application credentials belong to TTL, not the customer.
@@ -6607,7 +7144,10 @@ class ProviderConnectionsService:
         if adapter_type is None:
             raise ValueError(f"Unsupported desktop provider '{provider}'.")
 
-        if require_runtime:
+        if require_runtime and not is_tradestation:
+            # TradeStation is an OAuth/API integration; it does not require a
+            # local Windows Agent process. Keep Agent enforcement for the
+            # providers whose native runtime actually depends on that Agent.
             _require_hosted_desktop_agent(provider, adapter_credentials)
 
         connection_factory = getattr(
@@ -7979,6 +8519,52 @@ class ProviderConnectionsService:
             # credential write-back cannot be guaranteed.
             ensure_provider_credential_override_encryption_ready()
 
+        tradestation_oauth_pending = False
+        if provider_key in {"tradestation", "trade station", "trade_station"}:
+            client_id, client_secret = self._tradestation_application_credentials()
+            if not client_id or not client_secret:
+                raise TradeStationOAuthError(
+                    "oauth_app_not_configured",
+                    "TTL's TradeStation OAuth application credentials must be configured before a new connection can be created.",
+                )
+            ensure_provider_credential_override_encryption_ready()
+            ts_configuration = dict(persisted_credential_config or {})
+            ts_authorization = dict(ts_configuration.get("tradestation_oauth_authorization") or {})
+            ts_account = ts_configuration.get("tradestation_account")
+            ts_legacy_authorized = bool(
+                desktop_credentials.get("refresh_token")
+                and desktop_credentials.get("account_id")
+                and not ts_authorization
+            )
+            ts_oauth_active = (
+                str(ts_authorization.get("status") or "").upper() == "ACTIVE"
+                and isinstance(ts_account, Mapping)
+                and bool(ts_account.get("account_id"))
+            )
+            if not ts_legacy_authorized and not ts_oauth_active:
+                tradestation_oauth_pending = True
+                desktop_credentials["client_id"] = client_id
+                desktop_credentials["client_secret"] = client_secret
+                desktop_credentials["_ttl_tradestation_oauth_pending"] = True
+                if ts_configuration.get("credential_reference"):
+                    ts_configuration.pop("credentials", None)
+                else:
+                    ts_configuration.pop("credentials", None)
+                    ts_configuration.pop("provider_settings", None)
+                initial_authorization = {"status": "NOT_AUTHORIZED"}
+                if actor_user_id is not None:
+                    initial_authorization["connection_created_by_user_id"] = int(actor_user_id)
+                    initial_authorization["initiated_by_user_id"] = int(actor_user_id)
+                ts_configuration["tradestation_oauth_authorization"] = initial_authorization
+                persisted_credential_config = ts_configuration
+            elif ts_oauth_active:
+                desktop_credentials["client_id"] = client_id
+                desktop_credentials["client_secret"] = client_secret
+                desktop_credentials["account_id"] = str(ts_account["account_id"])
+            else:
+                desktop_credentials.setdefault("client_id", client_id)
+                desktop_credentials.setdefault("client_secret", client_secret)
+
         ctrader_oauth_pending = False
         if provider_key == "ctrader":
             access_token = desktop_credentials.get("access_token") or desktop_credentials.get("accessToken")
@@ -8118,7 +8704,7 @@ class ProviderConnectionsService:
                 raise
 
         runtime = RuntimeConnection(connection=runtime_connection, provider=desktop_provider)
-        if not waiting_for_bridge and not ctrader_oauth_pending and not agent_native_mt5 and not desktop_provider.connected:
+        if not waiting_for_bridge and not ctrader_oauth_pending and not tradestation_oauth_pending and not agent_native_mt5 and not desktop_provider.connected:
             try:
                 desktop_provider.connect()
             except Exception:
@@ -8137,7 +8723,7 @@ class ProviderConnectionsService:
             runtime_connection.status = ConnectionStatus.WAITING_FOR_BRIDGE
             runtime_connection.health = ConnectionHealth.UNKNOWN
             runtime_connection.connected = False
-        elif ctrader_oauth_pending or agent_native_mt5:
+        elif ctrader_oauth_pending or tradestation_oauth_pending or agent_native_mt5:
             runtime_connection.status = ConnectionStatus.DISCONNECTED
             runtime_connection.health = ConnectionHealth.UNKNOWN
             runtime_connection.connected = False
@@ -8162,7 +8748,7 @@ class ProviderConnectionsService:
         if registered_connection is not runtime_connection:
             return self._existing_desktop_create_response(registered_connection, workspace_id=workspace_id)
 
-        if provider_key in {"tradestation", "trade station", "trade_station"}:
+        if provider_key in {"tradestation", "trade station", "trade_station"} and not tradestation_oauth_pending:
             # The client exposes the existing Gateway adapter's rotated token;
             # persist it only after the ProviderConnection exists durably.
             self._persist_gateway_runtime_credentials(

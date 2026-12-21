@@ -5,12 +5,14 @@ on:
     branches:
       - feat/provider-runtime-parity-desktop-gateway-20261212
       - feat/provider-connections-secure-workflow-upgrade-20261213
+      - feat/provider-connection-enrollment-v2-20261221
   pull_request:
     branches:
       - main
     paths:
       - "backend/app/services/provider_connections/**"
       - "backend/app/api/acquisition_entitlement.py"
+      - "backend/app/core/config.py"
       - "backend/app/api/routes/provider_connections.py"
       - "backend/app/services/evidence_acquisition/desktop_trading_engine/**"
       - "backend/app/services/evidence_acquisition/gateway_engine/**"
@@ -19,6 +21,7 @@ on:
       - "backend/tests/billing_v2_batch_2_4_3_2/test_acquisition_entitlement_guard.py"
       - "backend/tests/provider_connections/**"
       - "frontend/src/app/workspace/**/provider-connections/**"
+      - "frontend/src/app/tradestation/oauth/**"
       - "frontend/src/components/provider-connections/**"
       - "frontend/src/lib/api.ts"
       - ".github/workflows/provider-connections-regression.yml"
@@ -67,6 +70,8 @@ jobs:
             tests/provider_connections/test_credential_references.py \
             tests/provider_connections/test_provider_credential_rotation_persistence.py \
             tests/provider_connections/test_tradestation_desktop_client.py \
+            tests/provider_connections/test_tradestation_oauth_authorization.py \
+            tests/provider_connections/test_tradestation_oauth_service.py \
             tests/gateway_engine/test_provider_runtime_parity.py \
             -q
 
@@ -83,12 +88,18 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: "24"
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
       - name: Install frontend dependencies
         run: npm ci
+
+      - name: Run ESLint
+        run: npm run lint
+
+      - name: Run TypeScript validation
+        run: npx tsc --noEmit
 
       - name: Build frontend
         run: npm run build

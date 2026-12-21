@@ -93,6 +93,12 @@ class Settings(BaseSettings):
     CTRADER_CLIENT_SECRET: SecretStr | None = None
     # Comma-separated exact cTrader callbacks. Local loopback HTTP entries are
     # eligible only when the effective environment is local/development.
+    TRADESTATION_CLIENT_ID: str | None = None
+    TRADESTATION_CLIENT_SECRET: SecretStr | None = None
+    TRADESTATION_OAUTH_REDIRECT_URIS: str | None = None
+    TRADESTATION_OAUTH_REDIRECT_URI: str | None = None
+    TRADESTATION_OAUTH_SCOPES: str | None = "openid offline_access ReadAccount MarketData"
+    TRADESTATION_OAUTH_STATE_SIGNING_KEY: SecretStr | None = None
     CTRADER_OAUTH_REDIRECT_URIS: str | None = None
     # Backward-compatible single-callback fallback when the plural allowlist is unset.
     CTRADER_OAUTH_REDIRECT_URI: str | None = None

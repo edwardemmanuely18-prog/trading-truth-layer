@@ -296,7 +296,8 @@ export default function ProviderConnectionDetailPage() {
                     <div className={"mt-4 rounded-xl border p-3 text-xs " + (feedback.tone === "success" ? "border-emerald-200 bg-emerald-50 text-emerald-800" : "border-rose-200 bg-rose-50 text-rose-800")} role="status">{feedback.message}</div>
                 ) : null}
 
-                {connection.engine.toLowerCase() === "desktop_trading_engine" ? (
+                {connection.engine.toLowerCase() === "desktop_trading_engine"
+                    && !["tradestation", "trade station", "trade_station"].includes(String(connection.provider || "").trim().toLowerCase()) ? (
                     <section className="mt-6 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
                         <div className="flex flex-wrap items-start justify-between gap-3">
                             <div>

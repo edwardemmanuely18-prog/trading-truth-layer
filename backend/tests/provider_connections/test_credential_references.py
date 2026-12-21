@@ -133,27 +133,36 @@ class CredentialReferenceTests(unittest.TestCase):
                 })
 
 
-    def test_secret_bearing_desktop_providers_require_server_side_references(self):
-        for provider in ("TradeStation", "Trading Technologies"):
-            with self.subTest(provider=provider):
-                with self.assertRaisesRegex(
-                    CredentialReferenceError,
-                    "must use a server-side credential_reference",
-                ):
-                    prepare_desktop_connection_credentials(
-                        provider=provider,
-                        credentials={"account_id": "synthetic-account"},
-                        credential_reference=None,
-                    )
+    def test_trading_technologies_requires_server_side_reference(self):
+        with self.assertRaisesRegex(
+            CredentialReferenceError,
+            "must use a server-side credential_reference",
+        ):
+            prepare_desktop_connection_credentials(
+                provider="Trading Technologies",
+                credentials={"account_id": "synthetic-account"},
+                credential_reference=None,
+            )
+
+    def test_tradestation_oauth_creation_requires_no_customer_credentials_or_reference(self):
+        runtime, persisted = prepare_desktop_connection_credentials(
+            provider="TradeStation",
+            credentials={},
+            credential_reference=None,
+        )
+        self.assertEqual(runtime, {})
+        self.assertEqual(persisted, {})
+
+    def test_tradestation_rejects_customer_submitted_secret_material(self):
+        with self.assertRaisesRegex(CredentialReferenceError, "Inline secret credential fields are not accepted"):
+            prepare_desktop_connection_credentials(
+                provider="TradeStation",
+                credentials={"refresh_token": "customer-token", "client_secret": "customer-secret"},
+                credential_reference=None,
+            )
 
     def test_desktop_provider_reference_resolves_secrets_without_persisting_them(self):
         cases = (
-            (
-                "TradeStation",
-                "TTL_TEST_DESKTOP_TRADE_STATION",
-                {"client_secret": "synthetic-fixture-client-secret", "refresh_token": "synthetic-fixture-refresh-token"},
-                {"client_id": "synthetic-public-client-id"},
-            ),
             (
                 "Trading Technologies",
                 "TTL_TEST_DESKTOP_TT",
