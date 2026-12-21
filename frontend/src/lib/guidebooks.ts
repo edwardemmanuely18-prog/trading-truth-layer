@@ -48,9 +48,10 @@ export const V2_DOMAIN_GUIDEBOOKS: readonly GuidebookDomain[] = [
     title: "Claim Operations",
     descriptor: "Build, verify & govern",
     description:
-      "Canonical claim authoring, lifecycle, evidence review, claim-specific verification through the Trading Verification System (TVS), schema governance and templates.",
+      "Define institutional claims, review their evidence and verification, record governance decisions, and manage the gated claim lifecycle.",
     route: "claim-operations",
-    publicationState: "IN_PREPARATION",
+    guidebookPath: "/guidebooks/domains/claim-operations",
+    publicationState: "PUBLIC_PREVIEW",
     auditState: "AWAITING_AUDIT",
   },
   {
