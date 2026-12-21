@@ -62,7 +62,7 @@ Connector status should be interpreted carefully:
 - **Last successful acquisition** is recorded evidence that a collection completed successfully.
 - **Not tested, not configured or recent failure** describe the available configuration and run history; they are not a live provider connectivity probe.
 
-The overview does not make test requests to every provider. It reports configuration and recorded operational evidence. A connector can be enabled while its endpoint is unavailable, its credentials are rejected or its latest acquisition has failed.
+The overview does not make test requests to every provider. Its provider-readiness and current-observation summaries are platform-wide, while the acquisition-run history is limited to the selected workspace. Do not interpret every overview counter as a workspace-local count. It reports configuration and recorded operational evidence. A connector can be enabled while its endpoint is unavailable, its credentials are rejected or its latest acquisition has failed.
 
 Credential values are not displayed in the Market Environment interface. Connector configuration changes and licensing administration may require platform-level authority. The connector page is not a general-purpose secret manager.
 
@@ -218,6 +218,8 @@ Use the Claim Context page to inspect the market information TTL selected and th
 Market Environment is a governed workspace domain. Access is evaluated across the user's domain role, the individual page, the requested operation, the workspace's data-access mode and any required commercial entitlement.
 
 Reading a source or dataset record does not grant permission to change connector configuration, request provider acquisition, run advanced analytics, create a state snapshot or materialize claim context. Audit access is also restricted. Some connector and licensing controls require platform-level authority; acquisition and recomputation require operating authority; advanced analytical recomputation requires the advanced mode and associated entitlement.
+
+Sample-only access mode currently has no separate canonical sample catalogue. Market Environment therefore blocks access to the shared live observation catalogue in that mode rather than presenting live observations as sample data.
 
 Provider licensing is a separate control from technical connectivity. A credential being present does not authorize a restricted dataset, and a registered adapter does not establish that TTL or your organization has the contractual right to use the data. Review the provider terms and confirm the relevant entitlement before requesting licensed data. Follow any attribution, internal-use, research-only, redistribution or retention restrictions that apply.
 
