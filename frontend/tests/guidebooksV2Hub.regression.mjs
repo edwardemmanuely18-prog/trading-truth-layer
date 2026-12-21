@@ -52,8 +52,8 @@ assert.match(page, /V2_DOMAIN_GUIDEBOOKS\.filter/,
   "The searchable domain list must be derived from the canonical registry.");
 assert.match(page, /filteredDomains\.map/,
   "The eight domain guidebook cards must render the filtered canonical registry.");
-assert.match(page, /GUIDEBOOK_DELIVERY_WORKFLOW\.map/,
-  "The audit-to-validation workflow must be visible.");
+assert.doesNotMatch(page, /GUIDEBOOK_DELIVERY_WORKFLOW|Controlled delivery|Audit, reconcile, implement, validate/i,
+  "Internal controlled-delivery methodology must not appear in the customer-facing Guidebook Centre.");
 assert.match(page, /Guidebook Centre is intentionally public/,
   "The Guidebook Centre must remain publicly readable regardless of authentication.");
 assert.match(page, /isAuthenticated && activeWorkspaceId/,
