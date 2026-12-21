@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - ptl-p01-account-subject-foundation-clean
+      - ptl-profile-foundation-ux-upgrade
   pull_request:
     branches:
       - main
@@ -96,5 +97,12 @@ jobs:
           npx eslint \
             src/components/public-trust-layer/InstitutionalProfileAccessWorkspace.tsx \
             src/components/public-trust-layer/InstitutionalProfilePresentation.tsx \
+            src/components/public-trust-layer/PTLOwnershipStructureWorkspace.tsx \
             src/components/public-trust-layer/ProfileFoundationWorkspace.tsx \
             src/lib/public-trust-layer-api.ts
+
+      - name: Run PTL profile foundation UX regressions
+        run: node tests/ptlProfileFoundationUx.regression.mjs
+
+      - name: Build Next.js production application
+        run: npm run build
