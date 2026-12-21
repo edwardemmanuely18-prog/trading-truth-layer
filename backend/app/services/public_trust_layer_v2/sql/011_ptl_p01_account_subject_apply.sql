@@ -42,6 +42,21 @@ BEGIN
     ) THEN
         RAISE EXCEPTION 'PTL_P01_DUPLICATE_WORKSPACE_ACCOUNT_REFERENCE';
     END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema='public'
+          AND table_name='ttl_ptl_subjects_v2'
+          AND column_name='iec_institutional_profile_id'
+    ) THEN
+        RAISE EXCEPTION 'PTL_P01_REQUIRES_EXISTING_IEC_SUBJECT_LINK_MIGRATION';
+    END IF;
+    IF EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid='public.ttl_ptl_subjects_v2'::regclass
+          AND conname='ck_ttl_ptl_subject_iec_link_institution_only_v2'
+    ) IS FALSE THEN
+        RAISE EXCEPTION 'PTL_P01_REQUIRES_EXISTING_IEC_SUBJECT_LINK_CONSTRAINT';
+    END IF;
     IF EXISTS (
         SELECT 1 FROM public.ttl_ptl_subjects_v2
         WHERE subject_type NOT IN ('INSTITUTION','FUND','STRATEGY')
