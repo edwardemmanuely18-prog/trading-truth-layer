@@ -7,6 +7,17 @@ const here = dirname(fileURLToPath(import.meta.url));
 const appRoot = resolve(here, "..");
 const registry = readFileSync(resolve(appRoot, "src/lib/guidebooks.ts"), "utf8");
 const page = readFileSync(resolve(appRoot, "src/app/guidebooks/page.tsx"), "utf8");
+const reader = readFileSync(resolve(appRoot, "src/components/guidebooks/Domain01GuidebookReader.tsx"), "utf8");
+const readerRoute = readFileSync(resolve(appRoot, "src/app/guidebooks/domains/evidence-acquisition/page.tsx"), "utf8");
+const publicContent = readFileSync(resolve(appRoot, "public/guidebooks/v2/domain-01-evidence-acquisition.md"), "utf8");
+const sourceDocument = readFileSync(resolve(appRoot, "../docs/guidebooks/v2/domain-01-evidence-acquisition.md"), "utf8");
+const publicBoundary = sourceDocument.indexOf("\n## 10. Internal reviewer appendix — audit findings and unresolved product decisions");
+assert.ok(publicBoundary > 0, "The master guidebook must mark the internal appendix boundary.");
+const canonicalPublicSource = sourceDocument
+  .slice(0, publicBoundary)
+  .trimEnd()
+  .replace(/\n---\n\n\*\*End of draft — Domain 01\.\*\*[\s\S]*$/, "")
+  .trimEnd();
 
 const domainBlock = registry.match(
   /export const V2_DOMAIN_GUIDEBOOKS[\s\S]*?= \[([\s\S]*?)\] as const;/,
@@ -14,6 +25,16 @@ const domainBlock = registry.match(
 assert.ok(domainBlock, "The canonical V2 domain guidebook registry must exist.");
 assert.equal((domainBlock.match(/number: "/g) ?? []).length, 8,
   "The operational guidebook programme must contain exactly eight domains.");
+assert.equal((domainBlock.match(/publicationState: "PUBLIC_PREVIEW"/g) ?? []).length, 1,
+  "Exactly one domain must be marked as the available public preview.");
+assert.equal((domainBlock.match(/publicationState: "IN_PREPARATION"/g) ?? []).length, 7,
+  "The remaining seven domains must remain in preparation.");
+assert.equal((domainBlock.match(/auditState: "AWAITING_AUDIT"/g) ?? []).length, 8,
+  "Internal audit state must remain separately recorded for every domain.");
+assert.match(domainBlock, /number: "01"[\s\S]*?guidebookPath: "\/guidebooks\/domains\/evidence-acquisition"[\s\S]*?publicationState: "PUBLIC_PREVIEW"/,
+  "Evidence Acquisition must be the first public preview and have a dedicated reader route.");
+assert.doesNotMatch(domainBlock, /auditState: "PUBLIC_PREVIEW"|publicationState: "AWAITING_AUDIT"/,
+  "Publication availability and internal audit state must not be conflated.");
 assert.match(domainBlock, /title: "Market Environment"/,
   "Market Environment must be a first-class operational domain.");
 assert.match(domainBlock, /title: "Trust Intelligence"/,
@@ -42,10 +63,40 @@ assert.match(page, /V2_DOMAIN_GUIDEBOOKS\.filter/,
   "The searchable domain list must be derived from the canonical registry.");
 assert.match(page, /filteredDomains\.map/,
   "The eight domain guidebook cards must render the filtered canonical registry.");
-assert.match(page, /GUIDEBOOK_DELIVERY_WORKFLOW\.map/,
-  "The audit-to-validation workflow must be visible.");
+assert.doesNotMatch(page, /GUIDEBOOK_DELIVERY_WORKFLOW|Controlled delivery|Audit, reconcile, implement, validate/i,
+  "Internal controlled-delivery methodology must not appear in the customer-facing Guidebook Centre.");
+assert.match(page, /Guidebook Centre is intentionally public/,
+  "The Guidebook Centre must remain publicly readable regardless of authentication.");
 assert.match(page, /isAuthenticated && activeWorkspaceId/,
-  "Domain audit links must respect authenticated workspace context.");
+  "Only workspace-audit links may depend on authenticated workspace context.");
+assert.match(page, /Open operational domain/,
+  "Authenticated users must have a clearly labelled route into the workspace's operational domain.");
+assert.doesNotMatch(page, /Sign in to inspect|Sign in to select a workspace/,
+  "Public guidebook previews must not present sign-in as a prerequisite to reading.");
+assert.match(page, /Read guidebook/,
+  "The public guidebook reader must be directly accessible without workspace sign-in.");
+assert.match(page, /domain\.publicationState/,
+  "Publication badges must be driven by the canonical registry state.");
+assert.match(page, /domain\.guidebookPath/,
+  "Published domain readers must be linked from the canonical domain registry.");
+assert.match(page, /Read guidebook/,
+  "The domain card must expose a dedicated guidebook reader link.");
+assert.match(page, /Open operational domain/,
+  "The workspace product surface must remain a separate destination.");
+assert.match(readerRoute, /Domain01GuidebookReader/,
+  "The Domain 01 guidebook route must mount its reader component.");
+assert.match(reader, /\/guidebooks\/v2\/domain-01-evidence-acquisition\.md/,
+  "The reader must load the public Domain 01 content asset.");
+assert.match(reader, /aria-label="Guidebook contents"/,
+  "The reader must expose section-based table-of-contents navigation.");
+assert.match(reader, /parseMarkdown/,
+  "The reader must format Markdown content as semantic page elements.");
+assert.match(publicContent, /^# TTL V2 Domain Guidebook — 01\. Evidence Acquisition$/m,
+  "The public asset must contain the complete Domain 01 guidebook heading.");
+assert.equal((publicContent.match(/^## \d+\. /gm) ?? []).length, 9,
+  "The public reader must include exactly the nine customer-facing sections.");
+assert.doesNotMatch(publicContent, /^## 10\.|^## 11\.|^## 12\.|EA-0[1-7]|Internal reviewer appendix/m,
+  "Internal audit findings, acceptance checklist and source register must not be in the public asset.");
 assert.match(page, /TVS is a verification system within Claim Operations/,
   "The page must explain TVS ownership accurately.");
 assert.doesNotMatch(page, /VOLUME I|VOLUME II|VOLUME III|VOLUME IV|Public guidebook volumes|Publications|Download PDF|Read online/,

@@ -4,6 +4,11 @@ export type GuidebookDomain = Readonly<{
   descriptor: string;
   description: string;
   route: string;
+  /** Public reader route; absent while the domain guidebook is in preparation. */
+  guidebookPath?: string;
+  /** Public availability of the guidebook preview; independent from internal audit progress. */
+  publicationState: "PUBLIC_PREVIEW" | "IN_PREPARATION";
+  /** Internal product-audit state; never used as a public access gate. */
   auditState: "AWAITING_AUDIT";
 }>;
 
@@ -23,6 +28,8 @@ export const V2_DOMAIN_GUIDEBOOKS: readonly GuidebookDomain[] = [
     description:
       "Source registration, provider connections, acquisition engines, institutional connectivity, adapter governance, agent-assisted acquisition and operational diagnostics.",
     route: "evidence-acquisition",
+    guidebookPath: "/guidebooks/domains/evidence-acquisition",
+    publicationState: "PUBLIC_PREVIEW",
     auditState: "AWAITING_AUDIT",
   },
   {
@@ -32,6 +39,7 @@ export const V2_DOMAIN_GUIDEBOOKS: readonly GuidebookDomain[] = [
     description:
       "Canonical evidence records, source provenance, record classes, relationships, integrity controls, evidence packages and auditability.",
     route: "evidence-explorer",
+    publicationState: "IN_PREPARATION",
     auditState: "AWAITING_AUDIT",
   },
   {
@@ -41,6 +49,7 @@ export const V2_DOMAIN_GUIDEBOOKS: readonly GuidebookDomain[] = [
     description:
       "Canonical claim authoring, lifecycle, evidence review, claim-specific verification through the Trading Verification System (TVS), schema governance and templates.",
     route: "claim-operations",
+    publicationState: "IN_PREPARATION",
     auditState: "AWAITING_AUDIT",
   },
   {
@@ -50,6 +59,7 @@ export const V2_DOMAIN_GUIDEBOOKS: readonly GuidebookDomain[] = [
     description:
       "Source authority, provider connectors, datasets, series, observations, releases, deterministic analytics, dimension states, acquisition and claim-scoped market context.",
     route: "market-environment",
+    publicationState: "IN_PREPARATION",
     auditState: "AWAITING_AUDIT",
   },
   {
@@ -59,6 +69,7 @@ export const V2_DOMAIN_GUIDEBOOKS: readonly GuidebookDomain[] = [
     description:
       "Governed institutional synthesis across lower-pillar states, confidence, readiness, stability, trend, temporal change, material events, revalidation and decision context.",
     route: "trust-intelligence",
+    publicationState: "IN_PREPARATION",
     auditState: "AWAITING_AUDIT",
   },
   {
@@ -68,6 +79,7 @@ export const V2_DOMAIN_GUIDEBOOKS: readonly GuidebookDomain[] = [
     description:
       "Matter intake, triage, case authorization, authority and scope, case governance, evidence preservation, temporal reconstruction, analysis, findings, recommendations and closure.",
     route: "institutional-investigation-v2",
+    publicationState: "IN_PREPARATION",
     auditState: "AWAITING_AUDIT",
   },
   {
@@ -77,6 +89,7 @@ export const V2_DOMAIN_GUIDEBOOKS: readonly GuidebookDomain[] = [
     description:
       "Institutional profiles, authorized public claims, evidence transparency, Trust Intelligence disclosure, reports, certificates, evidence packages and publication governance.",
     route: "public-trust-layer",
+    publicationState: "IN_PREPARATION",
     auditState: "AWAITING_AUDIT",
   },
   {
@@ -86,6 +99,7 @@ export const V2_DOMAIN_GUIDEBOOKS: readonly GuidebookDomain[] = [
     description:
       "Membership, access profiles, scoped assignments, permission areas, elevated actions, external participants, billing and workspace settings.",
     route: "administration",
+    publicationState: "IN_PREPARATION",
     auditState: "AWAITING_AUDIT",
   },
 ] as const;
@@ -111,32 +125,5 @@ export const GUIDEBOOK_FAMILIES = [
     title: "Understand professional responsibilities",
     description:
       "Map professional responsibilities to actual TTL membership, access profiles, page permissions, authorized operations and handoffs.",
-  },
-] as const;
-
-export const GUIDEBOOK_DELIVERY_WORKFLOW = [
-  {
-    number: "01",
-    title: "Audit",
-    description:
-      "Inspect the live domain pages, system modules, records, lifecycle states, integrations and effective authorization boundaries.",
-  },
-  {
-    number: "02",
-    title: "Reconcile",
-    description:
-      "Compare observed behaviour with intended architecture, identify gaps and assign ownership for each required correction.",
-  },
-  {
-    number: "03",
-    title: "Implement",
-    description:
-      "Correct the product or workflow in a bounded change set, preserving canonical data ownership and access controls.",
-  },
-  {
-    number: "04",
-    title: "Validate & document",
-    description:
-      "Run focused tests and role checks, confirm acceptance evidence, then write and version the guidebook against the validated result.",
   },
 ] as const;

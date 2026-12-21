@@ -4,12 +4,8 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 import {
   ArrowRight,
-  CheckCircle2,
-  ClipboardCheck,
-  FileSearch,
   Layers3,
   LockKeyhole,
-  Network,
   Search,
   ShieldCheck,
   Users,
@@ -18,7 +14,6 @@ import {
 import Navbar from "@/components/Navbar";
 import { useAuth } from "@/components/AuthProvider";
 import {
-  GUIDEBOOK_DELIVERY_WORKFLOW,
   GUIDEBOOK_FAMILIES,
   V2_DOMAIN_GUIDEBOOKS,
 } from "@/lib/guidebooks";
@@ -165,6 +160,7 @@ function SectionTitle({
 }
 
 export default function GuidebooksPage() {
+  // The Guidebook Centre is intentionally public. Authentication is used only for optional workspace-audit links.
   const { isAuthenticated, loading, workspaces } = useAuth();
   const [selectedWorkspaceId, setSelectedWorkspaceId] = useState("");
   const [activeFamily, setActiveFamily] = useState<GuidebookFamily>("domains");
@@ -186,10 +182,7 @@ export default function GuidebooksPage() {
     );
   }, [search]);
 
-  const domainHref = (route: string) =>
-    isAuthenticated && activeWorkspaceId
-      ? `/workspace/${activeWorkspaceId}/${route}`
-      : "/login";
+  const domainHref = (route: string) => `/workspace/${activeWorkspaceId}/${route}`;
 
   return (
     <div className="min-h-screen bg-[#f5f7fa] text-slate-950">
@@ -252,10 +245,10 @@ export default function GuidebooksPage() {
           <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
             <div className="flex items-center gap-2 text-[9px] font-bold uppercase tracking-[0.16em] text-slate-500">
               <LockKeyhole className="h-4 w-4" />
-              Workspace context
+              Optional workspace audit context
             </div>
             <label htmlFor="guidebook-workspace" className="mt-2 block text-[9px] font-semibold uppercase tracking-[0.12em] text-slate-500">
-              Audit workspace
+              Optional audit workspace
             </label>
             <select
               id="guidebook-workspace"
@@ -264,7 +257,7 @@ export default function GuidebooksPage() {
               disabled={loading || !isAuthenticated || workspaces.length === 0}
               className="mt-1.5 min-h-10 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 outline-none transition focus:border-slate-400 focus:ring-2 focus:ring-slate-100 disabled:bg-slate-50 disabled:text-slate-400"
             >
-              {!isAuthenticated ? <option value="">Sign in to select a workspace</option> : null}
+              {!isAuthenticated ? <option value="">Sign in to open a workspace audit</option> : null}
               {workspaces.map((workspace) => (
                 <option key={workspace.workspace_id} value={String(workspace.workspace_id)}>
                   {workspace.workspace_name || `Workspace #${workspace.workspace_id}`}
@@ -276,7 +269,7 @@ export default function GuidebooksPage() {
                 ? `Audit context: ${selectedWorkspace.workspace_name || `Workspace #${selectedWorkspace.workspace_id}`}`
                 : isAuthenticated
                   ? "No accessible workspace was returned for this account."
-                  : "Sign in to open internal domain pages for audit."}
+                  : "The Guidebook Centre is public. Sign in only to open internal workspace audit pages."}
             </p>
           </div>
         </section>
@@ -331,24 +324,43 @@ export default function GuidebooksPage() {
 
             <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
               {filteredDomains.map((domain) => (
-                <article key={domain.number} className="flex min-h-[245px] min-w-0 flex-col rounded-xl border border-slate-200 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition hover:border-slate-300">
+                <article key={domain.number} className="flex min-h-[285px] min-w-0 flex-col rounded-xl border border-slate-200 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition hover:border-slate-300">
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-mono text-[9px] font-semibold tracking-[0.16em] text-slate-400">DOMAIN {domain.number}</span>
-                    <span className="inline-flex items-center gap-1.5 rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-[8px] font-bold uppercase tracking-[0.09em] text-amber-800">
-                      <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
-                      Audit pending
+                    <span className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[8px] font-bold uppercase tracking-[0.09em] ${domain.publicationState === "PUBLIC_PREVIEW" ? "border-blue-200 bg-blue-50 text-blue-800" : "border-slate-200 bg-slate-50 text-slate-600"}`}>
+                      <span className={`h-1.5 w-1.5 rounded-full ${domain.publicationState === "PUBLIC_PREVIEW" ? "bg-blue-600" : "bg-slate-400"}`} />
+                      {domain.publicationState === "PUBLIC_PREVIEW" ? "Public preview" : "In preparation"}
                     </span>
                   </div>
                   <h3 className="mt-4 text-base font-semibold tracking-tight text-slate-950">{domain.title}</h3>
                   <p className="mt-1 text-[9px] font-bold uppercase tracking-[0.13em] text-blue-700">{domain.descriptor}</p>
                   <p className="mt-3 flex-1 text-xs leading-5 text-slate-600">{domain.description}</p>
-                  <Link
-                    href={domainHref(domain.route)}
-                    className="mt-5 inline-flex min-h-10 items-center justify-between gap-2 rounded-lg border border-slate-200 px-3 py-2 text-[10px] font-semibold text-slate-700 transition hover:border-slate-300 hover:bg-slate-50"
-                  >
-                    {isAuthenticated && activeWorkspaceId ? "Open domain for audit" : "Sign in to inspect"}
-                    <ArrowRight className="h-3.5 w-3.5" />
-                  </Link>
+                  {domain.guidebookPath ? (
+                    <Link
+                      href={domain.guidebookPath}
+                      className="mt-5 inline-flex min-h-10 items-center justify-between gap-2 rounded-lg border border-slate-900 bg-slate-950 px-3 py-2 text-[10px] font-semibold text-white transition hover:bg-slate-800"
+                    >
+                      Read guidebook
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </Link>
+                  ) : (
+                    <p className="mt-5 rounded-lg border border-slate-100 bg-slate-50 px-3 py-2 text-[10px] leading-5 text-slate-500">
+                      This guidebook is in preparation. Its reader will be added after its domain audit is complete.
+                    </p>
+                  )}
+                  {isAuthenticated && activeWorkspaceId ? (
+                    <Link
+                      href={domainHref(domain.route)}
+                      className="mt-2 inline-flex min-h-10 items-center justify-between gap-2 rounded-lg border border-slate-200 px-3 py-2 text-[10px] font-semibold text-slate-700 transition hover:border-slate-300 hover:bg-slate-50"
+                    >
+                      Open operational domain
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </Link>
+                  ) : (
+                    <p className="mt-2 text-[10px] leading-5 text-slate-400">
+                      Sign in and select a workspace to open its operational domain.
+                    </p>
+                  )}
                 </article>
               ))}
             </div>
@@ -405,40 +417,6 @@ export default function GuidebooksPage() {
             </div>
           </section>
         ) : null}
-
-        <section className="mt-9 rounded-xl border border-slate-200 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:p-6">
-          <SectionTitle
-            eyebrow="Controlled delivery"
-            title="Audit, reconcile, implement, validate"
-            description="The same release cycle is repeated for each domain and its related cross-domain workflows."
-          />
-          <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            {GUIDEBOOK_DELIVERY_WORKFLOW.map((step, index) => {
-              const icons = [FileSearch, ClipboardCheck, Network, CheckCircle2];
-              const Icon = icons[index];
-              return (
-                <article key={step.number} className="rounded-lg border border-slate-100 bg-slate-50/70 p-4">
-                  <div className="flex items-center justify-between">
-                    <span className="font-mono text-[9px] font-semibold tracking-[0.15em] text-slate-400">STEP {step.number}</span>
-                    <Icon className="h-4 w-4 text-slate-500" />
-                  </div>
-                  <h3 className="mt-3 text-sm font-semibold text-slate-950">{step.title}</h3>
-                  <p className="mt-1.5 text-[10px] leading-5 text-slate-600">{step.description}</p>
-                </article>
-              );
-            })}
-          </div>
-          <div className="mt-4 flex flex-col gap-2 border-t border-slate-100 pt-4 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <p className="text-xs font-semibold text-slate-900">Documentation is accepted after product validation</p>
-              <p className="mt-1 text-[10px] leading-4 text-slate-500">Draft text does not become an authoritative guidebook until the corresponding workflow and access boundaries are verified.</p>
-            </div>
-            <span className="inline-flex items-center gap-1.5 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[9px] font-bold uppercase tracking-[0.1em] text-amber-800">
-              <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
-              Audit programme
-            </span>
-          </div>
-        </section>
 
         <footer className="mt-7 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-4 text-[9px] font-medium text-slate-400">
           <span>Trading Truth Layer · Guidebook Centre</span>
