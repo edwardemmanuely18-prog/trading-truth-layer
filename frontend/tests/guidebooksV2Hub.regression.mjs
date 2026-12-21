@@ -11,13 +11,14 @@ const reader = readFileSync(resolve(appRoot, "src/components/guidebooks/Domain01
 const readerRoute = readFileSync(resolve(appRoot, "src/app/guidebooks/domains/evidence-acquisition/page.tsx"), "utf8");
 const publicContent = readFileSync(resolve(appRoot, "public/guidebooks/domain-01-evidence-acquisition.md"), "utf8");
 const sourceDocument = readFileSync(resolve(appRoot, "../docs/guidebooks/domain-01-evidence-acquisition.md"), "utf8");
-const publicBoundary = sourceDocument.indexOf("\n## 10. Internal reviewer appendix — audit findings and unresolved product decisions");
-assert.ok(publicBoundary > 0, "The master guidebook must mark the internal appendix boundary.");
+const publicStartMarker = "<!-- CUSTOMER_GUIDEBOOK_START -->";
+const publicEndMarker = "<!-- CUSTOMER_GUIDEBOOK_END -->";
+const publicStart = sourceDocument.indexOf(publicStartMarker);
+const publicEnd = sourceDocument.indexOf(publicEndMarker, publicStart + publicStartMarker.length);
+assert.ok(publicStart >= 0 && publicEnd > publicStart, "The master source must clearly mark the public guidebook content.");
 const canonicalPublicSource = sourceDocument
-  .slice(0, publicBoundary)
-  .trimEnd()
-  .replace(/\n---\n\n\*\*End of draft — Domain 01\.\*\*[\s\S]*$/, "")
-  .trimEnd();
+  .slice(publicStart + publicStartMarker.length, publicEnd)
+  .trim();
 
 const domainBlock = registry.match(
   /export const V2_DOMAIN_GUIDEBOOKS[\s\S]*?= \[([\s\S]*?)\] as const;/,
@@ -110,11 +111,28 @@ assert.match(reader, /aria-label="Guidebook contents"/,
 assert.match(reader, /parseMarkdown/,
   "The reader must format Markdown content as semantic page elements.");
 assert.match(publicContent, /^# Domain 01 — Evidence Acquisition$/m,
+  "The customer article must start directly with its title, without internal audit metadata.");
+assert.doesNotMatch(publicContent, /Source audit snapshot|Post-audit source review|Audit qualification|product-owner review|commit [0-9a-f]{7,}/i,
+  "Internal audit history and source-control details must not appear in the public article.");
+assert.doesNotMatch(publicContent, /Adapter Registry|Diagnostics|Domain II|Volume III|Volume IV|retired documentation|legacy guidebook/i,
+  "Retired pages and earlier guidebook history must not appear in the customer article.");
+assert.doesNotMatch(publicContent, /\b(?:UEA|PSC|IEC|JWT|DPAPI|RawEvidence)\b|process-local|binding_status|provider_verification_status|canonicalization|source topology/i,
+  "Internal implementation terminology must not appear in the customer article.");
+assert.match(publicContent, /test does not collect records|test.*does not collect/i,
+  "The article must distinguish connection testing from evidence collection.");
+assert.match(publicContent, /does not mean a collection has completed/i,
+  "The article must distinguish connection verification from evidence collection.");
+assert.match(publicContent, /Evidence Registry/,
+  "The article must explain where collected records are recorded.");
+assert.match(reader, /Guidebook preview/);
+assert.doesNotMatch(reader, /Public review preview · Draft|product-owner review|Internal audit findings and reviewer appendices/);
+
+assert.match(publicContent, /^# Domain 01 — Evidence Acquisition$/m,
   "The public asset must use the customer-facing Domain 01 heading.");
 assert.doesNotMatch(publicContent, /\bV2\b|_v2|\/v2\b/i,
   "The public guidebook must not contain version labels or versioned asset references.");
-assert.equal((publicContent.match(/^## \d+\. /gm) ?? []).length, 9,
-  "The public reader must include exactly the nine customer-facing sections.");
+assert.equal((publicContent.match(/^## \d+\. /gm) ?? []).length, 8,
+  "The public reader must include exactly the eight customer-facing sections.");
 assert.doesNotMatch(publicContent, /^## 10\.|^## 11\.|^## 12\.|EA-0[1-7]|Internal reviewer appendix/m,
   "Internal audit findings, acceptance checklist and source register must not be in the public asset.");
 assert.equal(publicContent.trim(), canonicalPublicSource,
