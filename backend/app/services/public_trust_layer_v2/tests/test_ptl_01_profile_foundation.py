@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timezone
+from pathlib import Path
 from uuid import UUID
 
 import pytest
@@ -851,6 +852,21 @@ def test_account_profile_configuration_is_identity_only():
     assert order == ["account_identity"]
     with pytest.raises(ValueError):
         validate_profile_sections("ACCOUNT", ["institutional_identity"], ["institutional_identity"])
+
+
+def test_account_activation_sql_locks_canonical_identity_and_active_binding_rows():
+    sql_path = Path(__file__).resolve().parent / "sql" / "014_ptl_p01_activation_replace_apply.sql"
+    sql = sql_path.read_text(encoding="utf-8")
+    account_guard = sql.split("SELECT a.identity_state", 1)[1].split(
+        "IF NOT FOUND OR v_account_identity_state", 1
+    )[0]
+    binding_guard = sql.split("SELECT b.binding_id", 1)[1].split(
+        "IF NOT FOUND THEN", 1
+    )[0]
+    assert "FOR SHARE" in account_guard
+    assert "FOR SHARE" in binding_guard
+    assert "b.state = 'ACTIVE'" in binding_guard
+    assert "b.source_type IN ('PROVIDER_CONNECTION','PROVIDER_SOURCE_CONTEXT')" in binding_guard
 
 
 def test_generic_subject_creation_does_not_accept_account_type(db: Session):
