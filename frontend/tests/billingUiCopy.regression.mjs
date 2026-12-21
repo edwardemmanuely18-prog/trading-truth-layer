@@ -55,5 +55,14 @@ assert.match(billing, /aria-valuenow=\{progress\}/, "usage progress bars must ex
 assert.match(billing, /\{progress\}% used/, "usage progress bars must show their percentage label");
 assert.match(billing, /Not included in this plan/, "zero-allowance quotas must be clearly identified");
 assert.match(billing, /function getUsagePercent/, "quota progress must use a bounded, safe percentage calculation");
+assert.match(billing, /useWorkspaceTime\(\)/, "billing timestamps must use the workspace regional settings context");
+assert.match(billing, /formatWorkspaceDateTime\(/, "billing timestamps must use the shared workspace date-time formatter");
+assert.match(billing, /timeZoneName: "short"/, "billing timestamps must include an explicit timezone abbreviation or offset");
+assert.match(billing, /workspaceTimezone/, "subscription, invoice and transaction sections must identify the active workspace timezone");
+assert.match(billing, /Issued \(workspace time\)/, "invoice issue timestamps must be labelled as workspace time");
+assert.match(billing, /Date \(workspace time\)/, "transaction timestamps must be labelled as workspace time");
+assert.match(billing, /min-w-0 max-w-\[55%\] break-words/, "plan capacity values must wrap within their card");
+assert.match(billing, /grid-cols-1 gap-1\.5/, "plan capacity indicators must use readable full-width rows rather than narrow three-column chips");
+assert.match(billing, /lg:grid-cols-\[minmax\(0,1\.35fr\)_minmax\(260px,0\.65fr\)\]/, "plan cards must receive more width relative to checkout selection");
 
 console.log("Billing customer-facing copy regressions passed.");
