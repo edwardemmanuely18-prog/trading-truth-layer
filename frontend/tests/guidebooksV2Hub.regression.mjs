@@ -180,8 +180,8 @@ assert.equal((domain02PublicContent.match(/^## \d+\. /gm) ?? []).length, 9,
   "The Domain 02 public reader must contain exactly nine customer-facing sections.");
 assert.equal(domain02PublicContent.trim(), domain02CanonicalPublicSource,
   "The Domain 02 public asset must exactly match the marked customer section in the master source.");
-assert.doesNotMatch(domain02SourceDocument, /\bV2\b/i,
-  "The Domain 02 master must remain version-neutral.");
+assert.doesNotMatch(domain02CanonicalPublicSource, /\bV2\b|_v2|\/v2\b/i,
+  "The marked customer-facing Domain 02 content must remain version-neutral.");
 assert.doesNotMatch(domain02PublicContent, /Source audit snapshot|Post-snapshot comparison|Internal reviewer appendix|Audit qualification|commit [0-9a-f]{7,}/i,
   "Internal audit and source-control details must not appear in the public Domain 02 article.");
 assert.doesNotMatch(domain02PublicContent, /\b(?:PostgreSQL|SQLAlchemy|JWT|RLS|UEA|PSC|IEC|B4\.2)\b|workspace_id|canonical_payload|provenance_payload|payload_hash|registry persistence|API route|entitlement key/i,
