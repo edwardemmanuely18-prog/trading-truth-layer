@@ -12,6 +12,7 @@ const readerRoute = readFileSync(resolve(appRoot, "src/app/guidebooks/domains/ev
 const domain02ReaderRoute = readFileSync(resolve(appRoot, "src/app/guidebooks/domains/evidence-registry/page.tsx"), "utf8");
 const domain03ReaderRoute = readFileSync(resolve(appRoot, "src/app/guidebooks/domains/claim-operations/page.tsx"), "utf8");
 const domain04ReaderRoute = readFileSync(resolve(appRoot, "src/app/guidebooks/domains/market-environment/page.tsx"), "utf8");
+const domain05ReaderRoute = readFileSync(resolve(appRoot, "src/app/guidebooks/domains/trust-intelligence/page.tsx"), "utf8");
 const publicContent = readFileSync(resolve(appRoot, "public/guidebooks/domain-01-evidence-acquisition.md"), "utf8");
 const sourceDocument = readFileSync(resolve(appRoot, "../docs/guidebooks/domain-01-evidence-acquisition.md"), "utf8");
 const publicStartMarker = "<!-- CUSTOMER_GUIDEBOOK_START -->";
@@ -19,9 +20,17 @@ const publicEndMarker = "<!-- CUSTOMER_GUIDEBOOK_END -->";
 const domain02PublicContent = readFileSync(resolve(appRoot, "public/guidebooks/domain-02-evidence-registry.md"), "utf8");
 const domain03PublicContent = readFileSync(resolve(appRoot, "public/guidebooks/domain-03-claim-operations.md"), "utf8");
 const domain04PublicContent = readFileSync(resolve(appRoot, "public/guidebooks/domain-04-market-environment.md"), "utf8");
+const domain05PublicContent = readFileSync(resolve(appRoot, "public/guidebooks/domain-05-trust-intelligence.md"), "utf8");
 const domain02SourceDocument = readFileSync(resolve(appRoot, "../docs/guidebooks/domain-02-evidence-registry.md"), "utf8");
 const domain03SourceDocument = readFileSync(resolve(appRoot, "../docs/guidebooks/domain-03-claim-operations.md"), "utf8");
 const domain04SourceDocument = readFileSync(resolve(appRoot, "../docs/guidebooks/domain-04-market-environment.md"), "utf8");
+const domain05SourceDocument = readFileSync(resolve(appRoot, "../docs/guidebooks/domain-05-trust-intelligence.md"), "utf8");
+const domain05PublicStart = domain05SourceDocument.indexOf(publicStartMarker);
+const domain05PublicEnd = domain05SourceDocument.indexOf(publicEndMarker, domain05PublicStart + publicStartMarker.length);
+assert.ok(domain05PublicStart >= 0 && domain05PublicEnd > domain05PublicStart, "The Domain 05 master source must clearly mark its public guidebook content.");
+const domain05CanonicalPublicSource = domain05SourceDocument
+  .slice(domain05PublicStart + publicStartMarker.length, domain05PublicEnd)
+  .trim();
 const domain04PublicStart = domain04SourceDocument.indexOf(publicStartMarker);
 const domain04PublicEnd = domain04SourceDocument.indexOf(publicEndMarker, domain04PublicStart + publicStartMarker.length);
 assert.ok(domain04PublicStart >= 0 && domain04PublicEnd > domain04PublicStart, "The Domain 04 master source must clearly mark its public guidebook content.");
@@ -53,10 +62,10 @@ const domainBlock = registry.match(
 assert.ok(domainBlock, "The canonical V2 domain guidebook registry must exist.");
 assert.equal((domainBlock.match(/number: "/g) ?? []).length, 8,
   "The operational guidebook programme must contain exactly eight domains.");
-assert.equal((domainBlock.match(/publicationState: "PUBLIC_PREVIEW"/g) ?? []).length, 4,
-  "Exactly four domains must be marked as available public previews.");
-assert.equal((domainBlock.match(/publicationState: "IN_PREPARATION"/g) ?? []).length, 4,
-  "The remaining four domains must remain in preparation.");
+assert.equal((domainBlock.match(/publicationState: "PUBLIC_PREVIEW"/g) ?? []).length, 5,
+  "Exactly five domains must be marked as available public previews.");
+assert.equal((domainBlock.match(/publicationState: "IN_PREPARATION"/g) ?? []).length, 3,
+  "The remaining three domains must remain in preparation.");
 assert.equal((domainBlock.match(/auditState: "AWAITING_AUDIT"/g) ?? []).length, 8,
   "Internal audit state must remain separately recorded for every domain.");
 assert.match(domainBlock, /number: "01"[\s\S]*?guidebookPath: "\/guidebooks\/domains\/evidence-acquisition"[\s\S]*?publicationState: "PUBLIC_PREVIEW"/,
@@ -217,6 +226,8 @@ assert.match(domainBlock, /number: "03"[\s\S]*?title: "Claim Operations"[\s\S]*?
   "Claim Operations must be the third public preview and have a dedicated reader route.");
 assert.match(domainBlock, /number: "04"[\s\S]*?title: "Market Environment"[\s\S]*?guidebookPath: "\/guidebooks\/domains\/market-environment"[\s\S]*?publicationState: "PUBLIC_PREVIEW"/,
   "Market Environment must be the fourth public preview and have a dedicated reader route.");
+assert.match(domainBlock, /number: "05"[\s\S]*?title: "Trust Intelligence"[\s\S]*?guidebookPath: "\/guidebooks\/domains\/trust-intelligence"[\s\S]*?publicationState: "PUBLIC_PREVIEW"/,
+  "Trust Intelligence must be the fifth public preview and have a dedicated reader route.");
 assert.match(domain03ReaderRoute, /Domain01GuidebookReader/);
 assert.match(domain03ReaderRoute, /readFile\(/);
 assert.match(domain03ReaderRoute, /domain-03-claim-operations\.md/);
@@ -300,4 +311,35 @@ assert.match(domain04PublicContent, /no separate canonical sample catalogue/i);
 assert.match(domain04PublicContent, /blocks access to the shared live observation catalogue/i);
 assert.match(domain04PublicContent, /does not produce a universal market score/i);
 
-console.log("PASS: Guidebook Centre, eight-domain taxonomy, public Domain 01, Domain 02, Domain 03 and Domain 04 readers, customer/internal publication boundaries and version-neutral assets.");
+assert.match(domain05ReaderRoute, /Domain01GuidebookReader/);
+assert.match(domain05ReaderRoute, /readFile\(/);
+assert.match(domain05ReaderRoute, /domain-05-trust-intelligence\.md/);
+assert.match(domain05ReaderRoute, /domainNumber="05"/);
+assert.match(domain05ReaderRoute, /domainTitle="Trust Intelligence"/);
+assert.match(domain05ReaderRoute, /operationalPath="trust-intelligence"/);
+assert.match(domain05ReaderRoute, /canonical:/);
+assert.match(domain05PublicContent, /^# Domain 05 — Trust Intelligence$/m,
+  "The customer article must begin directly with the Domain 05 title.");
+assert.equal((domain05PublicContent.match(/^## \d+\. /gm) ?? []).length, 11,
+  "The Domain 05 public reader must contain exactly eleven customer-facing sections.");
+assert.equal(domain05PublicContent.trim(), domain05CanonicalPublicSource,
+  "The Domain 05 public asset must exactly match the marked customer section in the master source.");
+assert.doesNotMatch(domain05CanonicalPublicSource, /\bV2\b|_v2|\/v2\b/i,
+  "The marked customer-facing Domain 05 content must remain version-neutral.");
+assert.doesNotMatch(domain05PublicContent, /Source audit snapshot|Internal reviewer appendix|Audit qualification|commit [0-9a-f]{7,}|backend\/app\//i,
+  "Internal audit, source-control and source-path details must not appear in the public Domain 05 article.");
+assert.match(domain05PublicContent, /eleven lower trust pillars/i);
+for (const pillar of ["Identity", "Infrastructure", "Financial", "Trading", "Risk", "Governance", "Due Diligence", "Transparency", "Integrity", "Compliance", "Reputation"]) {
+  assert.ok(domain05PublicContent.includes(pillar), "Domain 05 must document lower trust pillar: " + pillar + ".");
+}
+for (const page of ["Cross-Pillar State", "Institutional Trust State", "Composition & Drivers", "Coverage, Confidence & Readiness", "Stability & Trend", "Material Change & Trust Events", "Revalidation", "Decision Context"]) {
+  assert.ok(domain05PublicContent.includes(page), "Domain 05 must document its specialist page: " + page + ".");
+}
+assert.match(domain05PublicContent, /Temporal Trust/i);
+assert.match(domain05PublicContent, /five dimensions/i);
+assert.match(domain05PublicContent, /not a universal numeric trust score/i);
+assert.match(domain05PublicContent, /does not issue an investment recommendation/i);
+assert.match(domain05PublicContent, /not established.*not be read as/i);
+assert.match(domain05PublicContent, /does not assess event materiality.*does not create a Temporal Trust revalidation request/i);
+
+console.log("PASS: Guidebook Centre, eight-domain taxonomy, public Domain 01–05 readers, customer/internal publication boundaries and version-neutral assets.");
