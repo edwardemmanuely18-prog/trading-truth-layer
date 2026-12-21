@@ -855,7 +855,7 @@ def test_account_profile_configuration_is_identity_only():
 
 
 def test_account_activation_sql_locks_canonical_identity_and_active_binding_rows():
-    sql_path = Path(__file__).resolve().parent / "sql" / "014_ptl_p01_activation_replace_apply.sql"
+    sql_path = Path(__file__).resolve().parent.parent / "sql" / "014_ptl_p01_activation_replace_apply.sql"
     sql = sql_path.read_text(encoding="utf-8")
     account_guard = sql.split("SELECT a.identity_state", 1)[1].split(
         "IF NOT FOUND OR v_account_identity_state", 1
