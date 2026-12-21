@@ -79,23 +79,4 @@ CREATE INDEX IF NOT EXISTS ix_workspace_account_binding_connection
 CREATE INDEX IF NOT EXISTS ix_workspace_account_binding_psc
     ON workspace_account_source_bindings (workspace_id, psc_id);
 
--- Account identity and source-binding reads/writes are isolated by the
--- verified workspace scope inherited by Institutional Source Topology sessions.
-ALTER TABLE workspace_accounts ENABLE ROW LEVEL SECURITY;
-ALTER TABLE workspace_accounts FORCE ROW LEVEL SECURITY;
-ALTER TABLE workspace_account_source_bindings ENABLE ROW LEVEL SECURITY;
-ALTER TABLE workspace_account_source_bindings FORCE ROW LEVEL SECURITY;
-
-CREATE POLICY workspace_accounts_workspace_scope_v2
-ON workspace_accounts FOR ALL TO ttl_app_runtime
-USING (workspace_id = NULLIF(current_setting('ttl.workspace_id', true), '')::integer)
-WITH CHECK (workspace_id = NULLIF(current_setting('ttl.workspace_id', true), '')::integer);
-
-CREATE POLICY workspace_account_bindings_workspace_scope_v2
-ON workspace_account_source_bindings FOR ALL TO ttl_app_runtime
-USING (workspace_id = NULLIF(current_setting('ttl.workspace_id', true), '')::integer)
-WITH CHECK (workspace_id = NULLIF(current_setting('ttl.workspace_id', true), '')::integer);
-
-GRANT SELECT ON workspace_accounts, workspace_account_source_bindings TO ttl_app_runtime;
-
 COMMIT;
