@@ -211,7 +211,9 @@ export default function WorkspaceBillingConsole() {
   const currentWorkspace = workspaces.find((workspace) => workspace.workspace_id === workspaceId) ?? null;
   const subscription = summary?.subscription ?? null;
   const workspacePlanKey = String(summary?.workspace_plan_key ?? "").toLowerCase();
-  const isSandboxActive = workspacePlanKey === "sandbox" && !subscription;
+  const hasProviderBillingActivity = transactions.length > 0;
+  const isBillingReconciliationPending = !subscription && hasProviderBillingActivity;
+  const isSandboxActive = workspacePlanKey === "sandbox" && !subscription && !hasProviderBillingActivity;
   const subscriptionStatus = String(subscription?.subscription_status ?? "").toLowerCase();
   const checkoutBlocked = BLOCKED_CHECKOUT_STATUSES.has(subscriptionStatus) || !checkoutEnabled;
   const canCancel = Boolean(
@@ -529,18 +531,17 @@ export default function WorkspaceBillingConsole() {
                 <p className="mt-1 text-xs text-slate-500">Type: {summary ? displayLabel(summary.billing_account_type) : "Not available"}</p>
               </div>
               <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Subscription</div>
-                <div className="mt-2 text-lg font-semibold text-slate-950">{summary ? (subscription?.plan_label ?? summary.workspace_plan_label ?? "No plan selected") : "Unavailable"}</div>
-                <div className="mt-2">{subscription ? <StatusPill value={subscription.subscription_status} /> : <span className="text-xs text-slate-500">{summary ? (workspacePlanKey === "sandbox" ? "Free Sandbox plan" : "No paid subscription recorded") : "Subscription status could not be retrieved"}</span>}</div>
+                <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Workspace billing record</div>
+                <div className="mt-2 text-lg font-semibold text-slate-950">{subscription?.plan_label ?? (isBillingReconciliationPending ? "Awaiting subscription confirmation" : summary?.workspace_plan_label ?? "No plan selected")}</div>
+                <div className="mt-2">{subscription ? <StatusPill value={subscription.subscription_status} /> : <span className="text-xs text-slate-500">{isBillingReconciliationPending ? "Paddle activity received · subscription not reconciled" : summary ? (workspacePlanKey === "sandbox" ? "Free Sandbox plan" : "No paid subscription recorded") : "Billing status could not be retrieved"}</span>}</div>
               </div>
               <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
                 <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Checkout posture</div>
                 <div className="mt-2 text-lg font-semibold text-slate-950">
-                  {checkoutEnabled ? checkoutMode === "restricted_live_acceptance" ? "Restricted Live" : "Operational" : "Activation pending"}
+                  {checkoutEnabled && checkoutMode === "product_wide" ? "Operational" : "Not yet available"}
                 </div>
                 <p className="mt-1 text-xs text-slate-500">
                   {processorEnvironment === "production" ? "Paddle Live environment" : processorEnvironment === "sandbox" ? "Paddle Sandbox environment" : "Processor environment not confirmed"}
-                  {checkoutMode === "restricted_live_acceptance" ? " · this workspace only" : ""}
                 </p>
               </div>
             </div>
@@ -575,6 +576,14 @@ export default function WorkspaceBillingConsole() {
                   </div>
                   </div>
                 </div>
+              ) : isBillingReconciliationPending ? (
+                <div className="space-y-3">
+                  <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-4">
+                    <div className="font-semibold text-amber-950">Paddle subscription confirmation is still being reconciled</div>
+                    <p className="mt-2 text-sm leading-6 text-amber-900">TTL has received transaction activity, but the signed subscription lifecycle notification and subscription record have not yet been confirmed. The latest recorded transaction status is {displayLabel(transactions[0]?.transaction_status ?? "pending")}.</p>
+                    <p className="mt-2 text-sm leading-6 text-amber-900">Until the subscription ID is recorded, TTL cannot safely show a cancellation action or assign the paid plan entitlements. Use the subscription-management link in your Paddle confirmation email to manage or cancel the trial in the meantime.</p>
+                  </div>
+                </div>
               ) : (
                 <div className="space-y-3"><p className="text-sm leading-6 text-slate-600">{isSandboxActive ? "Sandbox is currently the recorded workspace plan. If you have just completed a Paddle checkout, the subscription will appear here after Paddle's signed subscription notification has been processed." : "No paid subscription is currently recorded for this workspace. The baseline workspace plan is " + (summary?.workspace_plan_label ?? "not confirmed") + "."}</p>{isSandboxActive ? <Link href={`/workspace/${workspaceId}/dashboard`} className="inline-flex items-center justify-center rounded-xl bg-slate-950 px-5 py-3 text-sm font-semibold text-white transition hover:bg-slate-800">Continue with Sandbox</Link> : null}</div>
               )}
@@ -605,12 +614,7 @@ export default function WorkspaceBillingConsole() {
                 <div className="mb-5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-900">This workspace already has a {subscriptionStatus.replace(/_/g, " ")} subscription. A second checkout and self-service plan changes are blocked until the current subscription state has been reconciled.</div>
               ) : null}
               {publishedPlans.length > 0 && !checkoutEnabled && !catalogueUnavailable ? (
-                <div className="mb-5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-900">Published offers may be displayed for reference, but checkout is not operational until the commercial catalogue, entitlement and usage controls, Paddle processor configuration and controlled activation are accepted.</div>
-              ) : null}
-              {checkoutEnabled && checkoutMode === "restricted_live_acceptance" ? (
-                <div role="status" className="mb-5 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm leading-6 text-blue-950">
-                  <strong>Restricted Live acceptance:</strong> checkout is enabled only for this approved test workspace. Public pricing and checkout remain disabled for other workspaces.
-                </div>
+                <div className="mb-5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-900">Published offers can be viewed, but checkout is temporarily unavailable until every required billing, entitlement, usage and processor readiness check passes.</div>
               ) : null}
               {publishedPlans.length === 0 ? (
                 <div className="rounded-xl border border-slate-200 bg-slate-50 p-5 text-sm leading-6 text-slate-600">{catalogueUnavailable ? "Published subscription offers could not be retrieved. No checkout can be started from this page until billing information is available." : "There are currently no paid subscription offers available to purchase. Only offers that have completed publication are displayed here."} Review the <Link href="/pricing" className="font-semibold text-blue-800 underline">pricing page</Link> for the current publication state.</div>
@@ -646,7 +650,7 @@ export default function WorkspaceBillingConsole() {
 
             <div className="grid gap-6 xl:grid-cols-2">
               <Panel title="Invoices">
-                {optionalErrors.includes("Invoice history is temporarily unavailable.") ? <p className="text-sm text-slate-500">Invoice history is temporarily unavailable.</p> : invoices.length === 0 ? subscriptionStatus === "trialing" ? <div className="rounded-xl border border-blue-100 bg-blue-50/60 p-4"><div className="font-semibold text-slate-950">Your free trial is active</div><p className="mt-2 text-sm leading-6 text-slate-700">No paid invoice has been issued during the trial. Your first invoice is expected when the trial ends, provided the subscription remains active.</p><div className="mt-3 flex flex-wrap gap-x-5 gap-y-2 text-sm"><span><strong>Trial ends:</strong> {formatDate(subscription?.current_period_end)}</span><span><strong>After trial:</strong> {subscription?.amount_minor != null ? formatMinorAmount(subscription.amount_minor, subscription.currency ?? "USD") : "See subscription terms"} {subscription?.billing_interval === "year" ? "/year" : "/month"}</span></div></div> : <p className="text-sm text-slate-500">No invoice has been issued for this billing account yet. Invoice documents appear here after the provider issues them.</p> : <div className="overflow-x-auto"><table className="w-full min-w-[560px] text-left text-sm"><thead className="text-xs uppercase tracking-wide text-slate-500"><tr><th className="pb-3 pr-4">Invoice</th><th className="pb-3 pr-4">Issued</th><th className="pb-3 pr-4">Total</th><th className="pb-3 pr-4">Status</th><th className="pb-3">Document</th></tr></thead><tbody className="divide-y divide-slate-100">{invoices.map((invoice) => <tr key={invoice.billing_invoice_id}><td className="py-3 pr-4 font-mono text-xs text-slate-700">{invoice.billing_invoice_id.slice(0, 12)}</td><td className="py-3 pr-4 text-slate-600">{formatDate(invoice.issued_at ?? invoice.created_at)}</td><td className="py-3 pr-4 font-medium text-slate-900">{formatMinorAmount(invoice.total_minor, invoice.currency)}</td><td className="py-3 pr-4"><StatusPill value={invoice.invoice_status} /></td><td className="py-3">{isSecureExternalUrl(invoice.invoice_url) ? <button type="button" onClick={() => openInvoice(invoice)} className="font-semibold text-blue-800 underline underline-offset-4">Open invoice</button> : <span className="text-xs text-slate-400">Unavailable</span>}</td></tr>)}</tbody></table></div>}
+                {optionalErrors.includes("Invoice history is temporarily unavailable.") ? <p className="text-sm text-slate-500">Invoice history is temporarily unavailable.</p> : invoices.length === 0 ? subscriptionStatus === "trialing" ? <div className="rounded-xl border border-blue-100 bg-blue-50/60 p-4"><div className="font-semibold text-slate-950">Your free trial is active</div><p className="mt-2 text-sm leading-6 text-slate-700">No paid invoice has been issued during the trial. Your first invoice is expected when the trial ends, provided the subscription remains active.</p><div className="mt-3 flex flex-wrap gap-x-5 gap-y-2 text-sm"><span><strong>Trial ends:</strong> {formatDate(subscription?.current_period_end)}</span><span><strong>After trial:</strong> {subscription?.amount_minor != null ? formatMinorAmount(subscription.amount_minor, subscription.currency ?? "USD") : "See subscription terms"} {subscription?.billing_interval === "year" ? "/year" : "/month"}</span></div></div> : isBillingReconciliationPending ? <p className="text-sm leading-6 text-slate-600">No invoice is recorded yet because the subscription notification has not been reconciled into TTL. Paddle issues the first paid invoice after the free trial ends, if the subscription remains active.</p> : <p className="text-sm text-slate-500">No invoice has been issued for this billing account yet. Invoice documents appear here after the provider issues them.</p> : <div className="overflow-x-auto"><table className="w-full min-w-[560px] text-left text-sm"><thead className="text-xs uppercase tracking-wide text-slate-500"><tr><th className="pb-3 pr-4">Invoice</th><th className="pb-3 pr-4">Issued</th><th className="pb-3 pr-4">Total</th><th className="pb-3 pr-4">Status</th><th className="pb-3">Document</th></tr></thead><tbody className="divide-y divide-slate-100">{invoices.map((invoice) => <tr key={invoice.billing_invoice_id}><td className="py-3 pr-4 font-mono text-xs text-slate-700">{invoice.billing_invoice_id.slice(0, 12)}</td><td className="py-3 pr-4 text-slate-600">{formatDate(invoice.issued_at ?? invoice.created_at)}</td><td className="py-3 pr-4 font-medium text-slate-900">{formatMinorAmount(invoice.total_minor, invoice.currency)}</td><td className="py-3 pr-4"><StatusPill value={invoice.invoice_status} /></td><td className="py-3">{isSecureExternalUrl(invoice.invoice_url) ? <button type="button" onClick={() => openInvoice(invoice)} className="font-semibold text-blue-800 underline underline-offset-4">Open invoice</button> : <span className="text-xs text-slate-400">Unavailable</span>}</td></tr>)}</tbody></table></div>}
               </Panel>
               <Panel title="Transactions">
                 {optionalErrors.includes("Transaction history is temporarily unavailable.") ? <p className="text-sm text-slate-500">Transaction history is temporarily unavailable.</p> : transactions.length === 0 ? <p className="text-sm text-slate-500">No transaction records are currently available for this billing account.</p> : <div className="overflow-x-auto"><table className="w-full min-w-[560px] text-left text-sm"><thead className="text-xs uppercase tracking-wide text-slate-500"><tr><th className="pb-3 pr-4">Transaction</th><th className="pb-3 pr-4">Date</th><th className="pb-3 pr-4">Total</th><th className="pb-3">Status</th></tr></thead><tbody className="divide-y divide-slate-100">{transactions.map((transaction: BillingTransactionV2) => <tr key={transaction.billing_transaction_id}><td className="py-3 pr-4 font-mono text-xs text-slate-700">{transaction.billing_transaction_id.slice(0, 12)}</td><td className="py-3 pr-4 text-slate-600">{formatDate(transaction.provider_occurred_at ?? transaction.created_at)}</td><td className="py-3 pr-4 font-medium text-slate-900">{formatMinorAmount(transaction.total_minor, transaction.currency)}</td><td className="py-3"><StatusPill value={transaction.transaction_status} /></td></tr>)}</tbody></table></div>}
