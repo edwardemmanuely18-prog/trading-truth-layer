@@ -43,7 +43,7 @@ assert.match(billing, /Published subscription offers could not be retrieved/);
 assert.doesNotMatch(billing, /coreErrors\.push\("catalogue_unavailable"\)/);
 assert.match(billing, /entitlementUnavailableMessage/);
 assert.match(billing, /checkoutEnabled/);
-assert.match(billing, /checkout activation pending/i);
+assert.match(billing, /Checkout currently unavailable/i, "checkout must explain that the product-wide activation state is not ready");
 assert.match(billing, /No paid subscription/);
 assert.match(billing, /No invoice records are currently available/);
 assert.match(billing, /No transaction records are currently available/);
