@@ -340,7 +340,7 @@ These findings are intentionally separated from the public-facing guidebook narr
 
 - No Diagnostics UI, Adapter Registry, engine bootstrap, provider taxonomy, Agent release, provider adapter, authorization, billing or backend code has been modified.
 - PR #47 remains a separate draft implementation. Its changes are not treated as part of `main`.
-- PR #49 is the separate Guidebook Centre public-access review. Its successful validation does not complete this Domain 01 audit or publish this guidebook.
+- PR #49 now integrates the public Guidebook Centre, the Domain 01 reader route and this Domain 01 source/publication asset. The guidebook remains a draft until product-owner review and witnessed live-workflow acceptance are complete.
 - No production deployment or data/schema change is part of this documentation deliverable.
 
 ## 11. Internal reviewer appendix — acceptance checklist
