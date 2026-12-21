@@ -10,6 +10,14 @@ const page = readFileSync(resolve(appRoot, "src/app/guidebooks/page.tsx"), "utf8
 const reader = readFileSync(resolve(appRoot, "src/components/guidebooks/Domain01GuidebookReader.tsx"), "utf8");
 const readerRoute = readFileSync(resolve(appRoot, "src/app/guidebooks/domains/evidence-acquisition/page.tsx"), "utf8");
 const publicContent = readFileSync(resolve(appRoot, "public/guidebooks/v2/domain-01-evidence-acquisition.md"), "utf8");
+const sourceDocument = readFileSync(resolve(appRoot, "../docs/guidebooks/v2/domain-01-evidence-acquisition.md"), "utf8");
+const publicBoundary = sourceDocument.indexOf("\\n## 10. Internal reviewer appendix — audit findings and unresolved product decisions");
+assert.ok(publicBoundary > 0, "The master guidebook must mark the internal appendix boundary.");
+const canonicalPublicSource = sourceDocument
+  .slice(0, publicBoundary)
+  .trimEnd()
+  .replace(/\\n---\\n\\n\\*\\*End of draft — Domain 01\\.\\*\\*[\\s\\S]*$/, "")
+  .trimEnd();
 
 const domainBlock = registry.match(
   /export const V2_DOMAIN_GUIDEBOOKS[\s\S]*?= \[([\s\S]*?)\] as const;/,
