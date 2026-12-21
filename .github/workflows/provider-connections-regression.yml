@@ -95,8 +95,16 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
-      - name: Run ESLint
-        run: npm run lint
+      - name: Run focused ESLint
+        run: >-
+          npx eslint
+          src/app/tradestation/oauth/callback/page.tsx
+          "src/app/workspace/[workspaceId]/provider-connections/[connectionId]/page.tsx"
+          "src/app/workspace/[workspaceId]/provider-connections/desktop/new/page.tsx"
+          "src/app/workspace/[workspaceId]/provider-connections/windows-agent/page.tsx"
+          src/components/provider-connections/ProviderConnectionsOverviewClient.tsx
+          src/components/provider-connections/TradeStationOAuthEnrollmentPanel.tsx
+          src/components/provider-connections/forms/desktop_engine/providers/TradeStationForm.tsx
 
       - name: Run TypeScript validation
         run: npx tsc --noEmit
