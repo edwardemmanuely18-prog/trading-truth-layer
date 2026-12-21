@@ -11,14 +11,23 @@ const reader = readFileSync(resolve(appRoot, "src/components/guidebooks/Domain01
 const readerRoute = readFileSync(resolve(appRoot, "src/app/guidebooks/domains/evidence-acquisition/page.tsx"), "utf8");
 const domain02ReaderRoute = readFileSync(resolve(appRoot, "src/app/guidebooks/domains/evidence-registry/page.tsx"), "utf8");
 const domain03ReaderRoute = readFileSync(resolve(appRoot, "src/app/guidebooks/domains/claim-operations/page.tsx"), "utf8");
+const domain04ReaderRoute = readFileSync(resolve(appRoot, "src/app/guidebooks/domains/market-environment/page.tsx"), "utf8");
 const publicContent = readFileSync(resolve(appRoot, "public/guidebooks/domain-01-evidence-acquisition.md"), "utf8");
 const sourceDocument = readFileSync(resolve(appRoot, "../docs/guidebooks/domain-01-evidence-acquisition.md"), "utf8");
 const publicStartMarker = "<!-- CUSTOMER_GUIDEBOOK_START -->";
 const publicEndMarker = "<!-- CUSTOMER_GUIDEBOOK_END -->";
 const domain02PublicContent = readFileSync(resolve(appRoot, "public/guidebooks/domain-02-evidence-registry.md"), "utf8");
 const domain03PublicContent = readFileSync(resolve(appRoot, "public/guidebooks/domain-03-claim-operations.md"), "utf8");
+const domain04PublicContent = readFileSync(resolve(appRoot, "public/guidebooks/domain-04-market-environment.md"), "utf8");
 const domain02SourceDocument = readFileSync(resolve(appRoot, "../docs/guidebooks/domain-02-evidence-registry.md"), "utf8");
 const domain03SourceDocument = readFileSync(resolve(appRoot, "../docs/guidebooks/domain-03-claim-operations.md"), "utf8");
+const domain04SourceDocument = readFileSync(resolve(appRoot, "../docs/guidebooks/domain-04-market-environment.md"), "utf8");
+const domain04PublicStart = domain04SourceDocument.indexOf(publicStartMarker);
+const domain04PublicEnd = domain04SourceDocument.indexOf(publicEndMarker, domain04PublicStart + publicStartMarker.length);
+assert.ok(domain04PublicStart >= 0 && domain04PublicEnd > domain04PublicStart, "The Domain 04 master source must clearly mark its public guidebook content.");
+const domain04CanonicalPublicSource = domain04SourceDocument
+  .slice(domain04PublicStart + publicStartMarker.length, domain04PublicEnd)
+  .trim();
 const domain03PublicStart = domain03SourceDocument.indexOf(publicStartMarker);
 const domain03PublicEnd = domain03SourceDocument.indexOf(publicEndMarker, domain03PublicStart + publicStartMarker.length);
 assert.ok(domain03PublicStart >= 0 && domain03PublicEnd > domain03PublicStart, "The Domain 03 master source must clearly mark its public guidebook content.");
@@ -44,10 +53,10 @@ const domainBlock = registry.match(
 assert.ok(domainBlock, "The canonical V2 domain guidebook registry must exist.");
 assert.equal((domainBlock.match(/number: "/g) ?? []).length, 8,
   "The operational guidebook programme must contain exactly eight domains.");
-assert.equal((domainBlock.match(/publicationState: "PUBLIC_PREVIEW"/g) ?? []).length, 3,
-  "Exactly three domains must be marked as available public previews.");
-assert.equal((domainBlock.match(/publicationState: "IN_PREPARATION"/g) ?? []).length, 5,
-  "The remaining five domains must remain in preparation.");
+assert.equal((domainBlock.match(/publicationState: "PUBLIC_PREVIEW"/g) ?? []).length, 4,
+  "Exactly four domains must be marked as available public previews.");
+assert.equal((domainBlock.match(/publicationState: "IN_PREPARATION"/g) ?? []).length, 4,
+  "The remaining four domains must remain in preparation.");
 assert.equal((domainBlock.match(/auditState: "AWAITING_AUDIT"/g) ?? []).length, 8,
   "Internal audit state must remain separately recorded for every domain.");
 assert.match(domainBlock, /number: "01"[\s\S]*?guidebookPath: "\/guidebooks\/domains\/evidence-acquisition"[\s\S]*?publicationState: "PUBLIC_PREVIEW"/,
@@ -206,6 +215,8 @@ assert.match(domain02PublicContent, /ordinary browsing pages do not change the o
 
 assert.match(domainBlock, /number: "03"[\s\S]*?title: "Claim Operations"[\s\S]*?guidebookPath: "\/guidebooks\/domains\/claim-operations"[\s\S]*?publicationState: "PUBLIC_PREVIEW"/,
   "Claim Operations must be the third public preview and have a dedicated reader route.");
+assert.match(domainBlock, /number: "04"[\s\S]*?title: "Market Environment"[\s\S]*?guidebookPath: "\/guidebooks\/domains\/market-environment"[\s\S]*?publicationState: "PUBLIC_PREVIEW"/,
+  "Market Environment must be the fourth public preview and have a dedicated reader route.");
 assert.match(domain03ReaderRoute, /Domain01GuidebookReader/);
 assert.match(domain03ReaderRoute, /readFile\(/);
 assert.match(domain03ReaderRoute, /domain-03-claim-operations\.md/);
@@ -243,4 +254,50 @@ for (const chapter of ["Claim Identity", "Institutional Purpose", "Evidence Prov
   assert.ok(domain03PublicContent.includes(chapter), `Domain 03 must document the canonical claim chapter: ${chapter}.`);
 }
 
-console.log("PASS: Guidebook Centre, eight-domain taxonomy, public Domain 01, Domain 02 and Domain 03 readers, customer/internal publication boundaries and version-neutral assets.");
+
+assert.match(domain04ReaderRoute, /Domain01GuidebookReader/);
+assert.match(domain04ReaderRoute, /readFile\(/);
+assert.match(domain04ReaderRoute, /domain-04-market-environment\.md/);
+assert.match(domain04ReaderRoute, /domainNumber="04"/);
+assert.match(domain04ReaderRoute, /domainTitle="Market Environment"/);
+assert.match(domain04ReaderRoute, /operationalPath="market-environment"/);
+assert.match(domain04ReaderRoute, /canonical:/);
+assert.match(domain04PublicContent, /^# Domain 04 — Market Environment$/m,
+  "The customer article must begin directly with the Domain 04 title.");
+assert.equal((domain04PublicContent.match(/^## \d+\. /gm) ?? []).length, 10,
+  "The Domain 04 public reader must contain exactly ten customer-facing sections.");
+assert.equal(domain04PublicContent.trim(), domain04CanonicalPublicSource,
+  "The Domain 04 public asset must exactly match the marked customer section in the master source.");
+assert.doesNotMatch(domain04CanonicalPublicSource, /\bV2\b|_v2|\/v2\b/i,
+  "The marked customer-facing Domain 04 content must remain version-neutral.");
+assert.doesNotMatch(domain04PublicContent, /Source audit snapshot|Internal reviewer appendix|Audit qualification|commit [0-9a-f]{7,}/i,
+  "Internal audit and source-control details must not appear in the public Domain 04 article.");
+assert.doesNotMatch(domain04PublicContent, /\b(?:PostgreSQL|SQLAlchemy|JWT|RLS|workspace_id|Idempotency-Key|ThreadPoolExecutor|CBOE_LICENSE_ENV|market_environment_dimensions)\b|API route|entitlement key|environment variable name/i,
+  "Internal implementation, credential and authorization details must not appear in the public Domain 04 article.");
+assert.match(domain04PublicContent, /Observation period/);
+assert.match(domain04PublicContent, /TTL ingestion time/);
+assert.match(domain04PublicContent, /FRED/);
+assert.match(domain04PublicContent, /U\.S\. Treasury/);
+assert.match(domain04PublicContent, /Bureau of Labor Statistics/);
+assert.match(domain04PublicContent, /Bureau of Economic Analysis/);
+assert.match(domain04PublicContent, /European Central Bank/);
+assert.match(domain04PublicContent, /Bank for International Settlements/);
+for (const method of ["Observed level", "Absolute change", "Percentage change", "Year-over-year change"]) {
+  assert.ok(domain04PublicContent.includes(method), "Domain 04 must document registered deterministic method: " + method + ".");
+}
+for (const dimension of ["Monetary policy", "Sovereign rates", "Real rates and inflation expectations", "Inflation and price pressure", "Growth and activity", "Labor market", "Credit and financial conditions", "Funding-market liquidity", "Volatility and risk appetite", "FX conditions", "Commodities and supply", "Systemic cross-market stress"]) {
+  assert.ok(domain04PublicContent.includes(dimension), "Domain 04 must document the market-context dimension: " + dimension + ".");
+}
+assert.match(domain04PublicContent, /does not produce a universal market score/i);
+assert.match(domain04PublicContent, /not a directional judgement/i);
+assert.match(domain04PublicContent, /explicit, reviewed market-scope applicability mapping/i);
+assert.match(domain04PublicContent, /Claim Operations/);
+assert.match(domain04PublicContent, /source publication time/);
+assert.match(domain04PublicContent, /dedicated worker/);
+assert.match(domain04PublicContent, /provider-readiness and current-observation summaries are platform-wide/);
+assert.match(domain04PublicContent, /acquisition-run history is limited to the selected workspace/);
+assert.match(domain04PublicContent, /no separate canonical sample catalogue/i);
+assert.match(domain04PublicContent, /blocks access to the shared live observation catalogue/i);
+assert.match(domain04PublicContent, /does not produce a universal market score/i);
+
+console.log("PASS: Guidebook Centre, eight-domain taxonomy, public Domain 01, Domain 02, Domain 03 and Domain 04 readers, customer/internal publication boundaries and version-neutral assets.");
