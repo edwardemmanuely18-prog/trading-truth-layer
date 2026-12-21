@@ -4,6 +4,8 @@ export type GuidebookDomain = Readonly<{
   descriptor: string;
   description: string;
   route: string;
+  /** Public reader route; absent while the domain guidebook is in preparation. */
+  guidebookPath?: string;
   /** Public availability of the guidebook preview; independent from internal audit progress. */
   publicationState: "PUBLIC_PREVIEW" | "IN_PREPARATION";
   /** Internal product-audit state; never used as a public access gate. */
@@ -26,6 +28,7 @@ export const V2_DOMAIN_GUIDEBOOKS: readonly GuidebookDomain[] = [
     description:
       "Source registration, provider connections, acquisition engines, institutional connectivity, adapter governance, agent-assisted acquisition and operational diagnostics.",
     route: "evidence-acquisition",
+    guidebookPath: "/guidebooks/domains/evidence-acquisition",
     publicationState: "PUBLIC_PREVIEW",
     auditState: "AWAITING_AUDIT",
   },
