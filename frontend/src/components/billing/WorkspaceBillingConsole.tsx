@@ -58,8 +58,9 @@ const DOMAIN_LABELS: Record<string, string> = {
   claims: "Claim Operations",
   market_environment: "Market Environment",
   trust_intelligence: "Trust Intelligence",
-  investigation: "Investigation Centre",
-  investigation_center: "Investigation Centre",
+  investigation: "Investigation Center",
+  investigation_center: "Investigation Center",
+  iis: "Investigation Center",
   public_trust: "Public Trust Layer",
   public_trust_layer: "Public Trust Layer",
   administration: "Administration",
@@ -102,6 +103,61 @@ function quotaWindowLabel(value?: string | null): string {
   if (normalized.includes("day")) return "per day";
   if (normalized.includes("year")) return "per year";
   return "total allowance";
+}
+
+type PlanCardProfile = {
+  eyebrow: string;
+  description: string;
+  seats: string;
+  workspaces: string;
+  providerConnections: string;
+  highlights: string[];
+};
+
+const PLAN_CARD_PROFILES: Record<string, PlanCardProfile> = {
+  professional: {
+    eyebrow: "For independent operators",
+    description: "A focused workspace for governed evidence, claims and core trading-trust workflows.",
+    seats: "3 seats",
+    workspaces: "1 workspace",
+    providerConnections: "3 connections",
+    highlights: [
+      "Core dashboard analytics",
+      "Standard evidence connectors",
+      "Claim creation and verification",
+    ],
+  },
+  firm: {
+    eyebrow: "For growing teams",
+    description: "A collaborative operating layer with advanced analytics and team review workflows.",
+    seats: "10 seats",
+    workspaces: "3 workspaces",
+    providerConnections: "10 connections",
+    highlights: [
+      "Advanced dashboard analytics",
+      "Team review workflows",
+      "Extended evidence lineage",
+    ],
+  },
+  institutional: {
+    eyebrow: "Complete platform coverage",
+    description: "Full published page coverage with investigation and institutional connectivity capabilities.",
+    seats: "25 seats",
+    workspaces: "10 workspaces",
+    providerConnections: "25 connections",
+    highlights: [
+      "All 53 published plan pages",
+      "Investigation Center access",
+      "Institutional connectivity",
+    ],
+  },
+};
+
+function getUsagePercent(used: unknown, reserved: unknown, limit: unknown): number | null {
+  const total = Number(limit);
+  const consumed = Number(used ?? 0) + Number(reserved ?? 0);
+  if (!Number.isFinite(total) || total <= 0 || !Number.isFinite(consumed)) return null;
+  return Math.min(100, Math.max(0, Math.round((consumed / total) * 100)));
 }
 
 
@@ -624,11 +680,72 @@ export default function WorkspaceBillingConsole() {
                     {publishedPlans.map((plan) => {
                       const active = selectedPlan === plan.planKey;
                       const price = plan.prices.find((item) => item.billing_interval === billingInterval);
-                      return <button key={`${plan.planKey}:${plan.versionNumber}`} type="button" onClick={() => setSelectedPlan(plan.planKey)} aria-pressed={active} className={`rounded-xl border p-4 text-left transition ${active ? "border-slate-950 bg-slate-50 ring-1 ring-slate-950" : "border-slate-200 hover:border-slate-400"}`}>
-                        <div className="flex items-start justify-between gap-2"><span className="font-semibold text-slate-950">{plan.planLabel}</span>{active ? <span className="text-[10px] font-bold uppercase tracking-wide text-blue-800">Selected</span> : null}</div>
-                        <div className="mt-3 text-lg font-semibold text-slate-950">{price ? formatMinorAmount(price.amount_minor, price.currency) : "Unavailable"}</div>
-                        <div className="mt-1 text-xs text-slate-500">{billingInterval === "month" ? "per month" : "per year"}</div>
-                      </button>;
+                      const profile = PLAN_CARD_PROFILES[plan.planKey] ?? {
+                        eyebrow: "Published workspace plan",
+                        description: "A governed workspace plan with published platform capabilities.",
+                        seats: "See plan limits",
+                        workspaces: "See plan limits",
+                        providerConnections: "See plan limits",
+                        highlights: ["Published platform capabilities", "Governed workspace access", "Usage limits enforced by TTL"],
+                      };
+                      const tierStyle = plan.planKey === "institutional"
+                        ? "border-t-blue-900"
+                        : plan.planKey === "firm"
+                          ? "border-t-indigo-600"
+                          : "border-t-slate-400";
+                      return (
+                        <button
+                          key={`${plan.planKey}:${plan.versionNumber}`}
+                          type="button"
+                          onClick={() => setSelectedPlan(plan.planKey)}
+                          aria-pressed={active}
+                          className={`flex min-h-[330px] flex-col rounded-xl border border-t-4 p-4 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 ${tierStyle} ${active ? "border-slate-950 bg-slate-50 ring-1 ring-slate-950 shadow-sm" : "border-slate-200 bg-white hover:border-slate-400 hover:shadow-sm"}`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-slate-500">{profile.eyebrow}</span>
+                              <div className="mt-1 text-base font-semibold text-slate-950">{plan.planLabel}</div>
+                            </div>
+                            {active ? (
+                              <span className="shrink-0 rounded-full bg-blue-50 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-blue-800">Selected</span>
+                            ) : (
+                              <span className="shrink-0 rounded-full bg-slate-100 px-2.5 py-1 text-[10px] font-semibold text-slate-500">Select plan</span>
+                            )}
+                          </div>
+
+                          <p className="mt-3 min-h-[58px] text-xs leading-5 text-slate-600">{profile.description}</p>
+
+                          <div className="mt-3 border-y border-slate-200 py-3">
+                            <div className="text-2xl font-semibold tracking-tight text-slate-950">{price ? formatMinorAmount(price.amount_minor, price.currency) : "Unavailable"}</div>
+                            <div className="mt-1 text-xs text-slate-500">{billingInterval === "month" ? "per month · billed monthly" : "per year · billed annually"}</div>
+                          </div>
+
+                          <div className="mt-3 grid grid-cols-3 gap-2">
+                            {[
+                              ["Seats", profile.seats],
+                              ["Workspaces", profile.workspaces],
+                              ["Provider links", profile.providerConnections],
+                            ].map(([label, value]) => (
+                              <div key={label} className="rounded-lg bg-slate-100/80 px-2 py-2">
+                                <div className="text-[9px] font-semibold uppercase leading-4 tracking-wide text-slate-500">{label}</div>
+                                <div className="mt-1 text-[11px] font-semibold leading-4 text-slate-800">{value}</div>
+                              </div>
+                            ))}
+                          </div>
+
+                          <div className="mt-auto pt-4">
+                            <div className="mb-2 text-[10px] font-bold uppercase tracking-[0.12em] text-slate-500">Plan highlights</div>
+                            <ul className="space-y-1.5">
+                              {profile.highlights.map((highlight) => (
+                                <li key={highlight} className="flex items-start gap-2 text-[11px] leading-4 text-slate-700">
+                                  <span aria-hidden="true" className="mt-0.5 font-bold text-blue-700">✓</span>
+                                  <span>{highlight}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        </button>
+                      );
                     })}
                   </div>
                   <div className="rounded-xl bg-slate-950 p-5 text-white">
@@ -653,7 +770,34 @@ export default function WorkspaceBillingConsole() {
                 {optionalErrors.includes("Invoice history is temporarily unavailable.") ? <p className="text-sm text-slate-500">Invoice history is temporarily unavailable.</p> : invoices.length === 0 ? subscriptionStatus === "trialing" ? <div className="rounded-xl border border-blue-100 bg-blue-50/60 p-4"><div className="font-semibold text-slate-950">Your free trial is active</div><p className="mt-2 text-sm leading-6 text-slate-700">No paid invoice has been issued during the trial. Your first invoice is expected when the trial ends, provided the subscription remains active.</p><div className="mt-3 flex flex-wrap gap-x-5 gap-y-2 text-sm"><span><strong>Trial ends:</strong> {formatDate(subscription?.current_period_end)}</span><span><strong>After trial:</strong> {subscription?.amount_minor != null ? formatMinorAmount(subscription.amount_minor, subscription.currency ?? "USD") : "See subscription terms"} {subscription?.billing_interval === "year" ? "/year" : "/month"}</span></div></div> : isBillingReconciliationPending ? <p className="text-sm leading-6 text-slate-600">No invoice is recorded yet because the subscription notification has not been reconciled into TTL. Paddle issues the first paid invoice after the free trial ends, if the subscription remains active.</p> : <p className="text-sm text-slate-500">No invoice has been issued for this billing account yet. Invoice documents appear here after the provider issues them.</p> : <div className="overflow-x-auto"><table className="w-full min-w-[560px] text-left text-sm"><thead className="text-xs uppercase tracking-wide text-slate-500"><tr><th className="pb-3 pr-4">Invoice</th><th className="pb-3 pr-4">Issued</th><th className="pb-3 pr-4">Total</th><th className="pb-3 pr-4">Status</th><th className="pb-3">Document</th></tr></thead><tbody className="divide-y divide-slate-100">{invoices.map((invoice) => <tr key={invoice.billing_invoice_id}><td className="py-3 pr-4 font-mono text-xs text-slate-700">{invoice.billing_invoice_id.slice(0, 12)}</td><td className="py-3 pr-4 text-slate-600">{formatDate(invoice.issued_at ?? invoice.created_at)}</td><td className="py-3 pr-4 font-medium text-slate-900">{formatMinorAmount(invoice.total_minor, invoice.currency)}</td><td className="py-3 pr-4"><StatusPill value={invoice.invoice_status} /></td><td className="py-3">{isSecureExternalUrl(invoice.invoice_url) ? <button type="button" onClick={() => openInvoice(invoice)} className="font-semibold text-blue-800 underline underline-offset-4">Open invoice</button> : <span className="text-xs text-slate-400">Unavailable</span>}</td></tr>)}</tbody></table></div>}
               </Panel>
               <Panel title="Transactions">
-                {optionalErrors.includes("Transaction history is temporarily unavailable.") ? <p className="text-sm text-slate-500">Transaction history is temporarily unavailable.</p> : transactions.length === 0 ? <p className="text-sm text-slate-500">No transaction records are currently available for this billing account.</p> : <div className="overflow-x-auto"><table className="w-full min-w-[560px] text-left text-sm"><thead className="text-xs uppercase tracking-wide text-slate-500"><tr><th className="pb-3 pr-4">Transaction</th><th className="pb-3 pr-4">Date</th><th className="pb-3 pr-4">Total</th><th className="pb-3">Status</th></tr></thead><tbody className="divide-y divide-slate-100">{transactions.map((transaction: BillingTransactionV2) => <tr key={transaction.billing_transaction_id}><td className="py-3 pr-4 font-mono text-xs text-slate-700">{transaction.billing_transaction_id.slice(0, 12)}</td><td className="py-3 pr-4 text-slate-600">{formatDate(transaction.provider_occurred_at ?? transaction.created_at)}</td><td className="py-3 pr-4 font-medium text-slate-900">{formatMinorAmount(transaction.total_minor, transaction.currency)}</td><td className="py-3"><StatusPill value={transaction.transaction_status} /></td></tr>)}</tbody></table></div>}
+                {optionalErrors.includes("Transaction history is temporarily unavailable.") ? (
+                  <p className="text-sm text-slate-500">Transaction history is temporarily unavailable.</p>
+                ) : transactions.length === 0 ? (
+                  <p className="text-sm text-slate-500">No transaction records are currently available for this billing account.</p>
+                ) : (
+                  <div className="max-h-[360px] overflow-auto rounded-lg border border-slate-200" aria-label="Transaction history">
+                    <table className="w-full min-w-[560px] text-left text-sm">
+                      <thead className="sticky top-0 z-10 bg-slate-50 text-xs uppercase tracking-wide text-slate-500 shadow-[0_1px_0_0_rgba(15,23,42,0.08)]">
+                        <tr>
+                          <th scope="col" className="bg-slate-50 px-3 py-3 pr-4">Transaction</th>
+                          <th scope="col" className="bg-slate-50 px-3 py-3 pr-4">Date</th>
+                          <th scope="col" className="bg-slate-50 px-3 py-3 pr-4">Total</th>
+                          <th scope="col" className="bg-slate-50 px-3 py-3">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {transactions.map((transaction: BillingTransactionV2) => (
+                          <tr key={transaction.billing_transaction_id} className="hover:bg-slate-50/70">
+                            <td className="px-3 py-3 pr-4 font-mono text-xs text-slate-700">{transaction.billing_transaction_id.slice(0, 12)}</td>
+                            <td className="px-3 py-3 pr-4 text-slate-600">{formatDate(transaction.provider_occurred_at ?? transaction.created_at)}</td>
+                            <td className="px-3 py-3 pr-4 font-medium text-slate-900">{formatMinorAmount(transaction.total_minor, transaction.currency)}</td>
+                            <td className="px-3 py-3"><StatusPill value={transaction.transaction_status} /></td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
               </Panel>
             </div>
 
@@ -717,12 +861,41 @@ export default function WorkspaceBillingConsole() {
                             <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">{quota.label}</div>
                             <div className="mt-2 text-xl font-semibold text-slate-950">{formatQuotaValue(quota.limit, quota.key, quota.unitLabel)}</div>
                             <div className="mt-1 text-xs text-slate-500">{quota.window}</div>
-                            {quota.usage?.status === "available" ? (
-                              <div className="mt-3 border-t border-slate-100 pt-3 text-xs leading-5 text-slate-600">
-                                <div>{formatQuotaValue(quota.usage.used ?? "0", quota.key, quota.unitLabel)} used</div>
-                                <div className="font-medium text-slate-800">{formatQuotaValue(quota.usage.remaining ?? "0", quota.key, quota.unitLabel)} remaining</div>
+                            {Number(quota.limit) === 0 ? (
+                              <div className="mt-3 border-t border-slate-100 pt-3">
+                                <div className="rounded-md bg-slate-100 px-2.5 py-2 text-xs font-medium text-slate-500">Not included in this plan</div>
                               </div>
-                            ) : (
+                            ) : quota.usage?.status === "available" ? (() => {
+                              const progress = getUsagePercent(quota.usage.used, quota.usage.reserved, quota.limit);
+                              return (
+                                <div className="mt-3 border-t border-slate-100 pt-3 text-xs leading-5 text-slate-600">
+                                  {progress == null ? (
+                                    <div className="rounded-md bg-slate-100 px-2.5 py-2 text-xs text-slate-500">Usage percentage unavailable</div>
+                                  ) : (
+                                    <div className="mb-3">
+                                      <div
+                                        role="progressbar"
+                                        aria-label={`${quota.label} usage`}
+                                        aria-valuemin={0}
+                                        aria-valuemax={100}
+                                        aria-valuenow={progress}
+                                        className="relative h-6 overflow-hidden rounded-md bg-slate-200"
+                                      >
+                                        <div
+                                          className="absolute inset-y-0 left-0 rounded-md bg-gradient-to-r from-blue-500 to-blue-600 transition-[width] duration-300"
+                                          style={{ width: `${progress}%` }}
+                                        />
+                                        <span className="absolute inset-0 flex items-center justify-center text-[11px] font-bold text-slate-950">
+                                          {progress}% used
+                                        </span>
+                                      </div>
+                                    </div>
+                                  )}
+                                  <div>{formatQuotaValue(quota.usage.used ?? "0", quota.key, quota.unitLabel)} used{Number(quota.usage.reserved ?? 0) > 0 ? ` · ${formatQuotaValue(quota.usage.reserved, quota.key, quota.unitLabel)} reserved` : ""}</div>
+                                  <div className="font-medium text-slate-800">{formatQuotaValue(quota.usage.remaining ?? "0", quota.key, quota.unitLabel)} remaining</div>
+                                </div>
+                              );
+                            })() : (
                               <div className="mt-3 border-t border-slate-100 pt-3 text-xs leading-5 text-slate-500">Usage detail is not currently available.</div>
                             )}
                           </div>

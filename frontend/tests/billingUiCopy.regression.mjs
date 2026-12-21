@@ -39,7 +39,21 @@ assert.doesNotMatch(billing, /JSON\.stringify\(row\.value\)/, "billing UI must n
 const adminLinksIndex = navbar.indexOf("const adminLinks = resolvedWorkspaceId");
 const billingLinkIndex = navbar.indexOf('label: "Billing"', adminLinksIndex);
 const ieanLinkIndex = navbar.indexOf('label: "IEAN"', adminLinksIndex);
-assert.ok(adminLinksIndex >= 0 && billingLinkIndex > adminLinksIndex && ieanLinkIndex > billingLinkIndex, "Administration navigation must put Billing before IEAN");
+assert.ok(adminLinksIndex >= 0 && billingLinkIndex > adminLinksIndex && ieanLinkIndex > adminLinksIndex, "Administration navigation must include Billing and IEAN after the module declaration");
 assert.match(navbar, /const administrationLandingHref = pageEnabled\("feature\.administration\.page\.billings\.access"\)/, "Administration must land on Billing when the billing page is accessible");
+const rolesLinkIndex = navbar.indexOf('label: "Roles & Permissions"', adminLinksIndex);
+const settingsLinkIndex = navbar.indexOf('label: "Settings"', adminLinksIndex);
+assert.ok(rolesLinkIndex > adminLinksIndex && billingLinkIndex > rolesLinkIndex && settingsLinkIndex > billingLinkIndex, "Administration tabs must order Roles & Permissions, Billing, then Settings");
+assert.match(billing, /iis: "Investigation Center"/, "IIS domain label must display as Investigation Center");
+assert.match(billing, /const PLAN_CARD_PROFILES/, "published plan cards must show differentiated plan descriptions and highlights");
+assert.match(billing, /For independent operators|For growing teams|Complete platform coverage/, "plan cards must identify their intended customer tier");
+assert.match(billing, /Seats|Workspaces|Provider links/, "plan cards must show useful capacity details");
+assert.match(billing, /max-h-\[360px\] overflow-auto/, "transaction history must scroll inside a bounded panel");
+assert.match(billing, /<thead className="sticky top-0/, "transaction history headers must remain sticky while scrolling");
+assert.match(billing, /role="progressbar"/, "usage allowances must display accessible progress bars");
+assert.match(billing, /aria-valuenow=\{progress\}/, "usage progress bars must expose their percentage to assistive technology");
+assert.match(billing, /\{progress\}% used/, "usage progress bars must show their percentage label");
+assert.match(billing, /Not included in this plan/, "zero-allowance quotas must be clearly identified");
+assert.match(billing, /function getUsagePercent/, "quota progress must use a bounded, safe percentage calculation");
 
 console.log("Billing customer-facing copy regressions passed.");
