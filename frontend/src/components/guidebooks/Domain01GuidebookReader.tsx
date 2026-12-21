@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { ArrowLeft, ArrowUpRight, BookOpen, ChevronRight, CircleAlert, FileText } from "lucide-react";
+import { useMemo, type ReactNode } from "react";
+import { ArrowLeft, ArrowUpRight, BookOpen, ChevronRight, FileText } from "lucide-react";
+import Navbar from "@/components/Navbar";
 import { useAuth } from "@/components/AuthProvider";
 
 type MarkdownBlock =
@@ -229,30 +230,11 @@ function MarkdownContent({ source }: { source: string }) {
   );
 }
 
-export default function Domain01GuidebookReader() {
+export default function Domain01GuidebookReader({ documentText }: { documentText: string }) {
   const { isAuthenticated, workspaces } = useAuth();
-  const [documentText, setDocumentText] = useState("");
-  const [loadError, setLoadError] = useState(false);
   const workspaceId = workspaces[0]?.workspace_id;
 
-  useEffect(() => {
-    let active = true;
-    fetch("/guidebooks/v2/domain-01-evidence-acquisition.md", { cache: "force-cache" })
-      .then((response) => {
-        if (!response.ok) throw new Error("Guidebook content request failed.");
-        return response.text();
-      })
-      .then((text) => {
-        if (active) setDocumentText(text);
-      })
-      .catch(() => {
-        if (active) setLoadError(true);
-      });
-    return () => { active = false; };
-  }, []);
-
   const toc = useMemo<TocItem[]>(() => {
-    if (!documentText) return [];
     return parseMarkdown(documentText)
       .filter((block): block is Extract<MarkdownBlock, { type: "heading" }> =>
         block.type === "heading" && (block.level === 2 || block.level === 3),
@@ -262,6 +244,7 @@ export default function Domain01GuidebookReader() {
 
   return (
     <div className="min-h-screen bg-[#f5f7fa] text-slate-950">
+      <Navbar workspaceId={workspaceId} />
       <header className="border-b border-slate-200 bg-white">
         <div className="mx-auto flex w-full max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-6 lg:px-8">
           <Link href="/guidebooks" className="inline-flex items-center gap-2 text-xs font-semibold text-slate-600 transition hover:text-slate-950">
@@ -283,7 +266,7 @@ export default function Domain01GuidebookReader() {
 
       <main className="mx-auto w-full max-w-[1440px] px-4 pb-20 pt-6 sm:px-6 lg:px-8">
         <div className="mb-5 flex flex-wrap items-center gap-2 text-[9px] font-bold uppercase tracking-[0.15em] text-slate-400">
-          <span>Guidebooks V2</span><ChevronRight className="h-3 w-3" /><span>Domain 01</span><ChevronRight className="h-3 w-3" /><span className="text-slate-700">Evidence Acquisition</span>
+          <span>Guidebooks</span><ChevronRight className="h-3 w-3" /><span>Domain 01</span><ChevronRight className="h-3 w-3" /><span className="text-slate-700">Evidence Acquisition</span>
         </div>
 
         <section className="mb-6 rounded-xl border border-amber-200 bg-amber-50/70 p-4 sm:p-5">
@@ -295,18 +278,7 @@ export default function Domain01GuidebookReader() {
           </p>
         </section>
 
-        {loadError ? (
-          <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-5 text-sm text-rose-900">
-            <div className="flex items-center gap-2 font-semibold"><CircleAlert className="h-4 w-4" /> Guidebook content could not be loaded.</div>
-            <p className="mt-2 text-xs leading-5">The public content asset is unavailable. Return to the Guidebook Centre or try the source document link.</p>
-            <a href="/guidebooks/v2/domain-01-evidence-acquisition.md" className="mt-3 inline-flex text-xs font-semibold underline underline-offset-2">Open Markdown source</a>
-          </div>
-        ) : !documentText ? (
-          <div role="status" className="rounded-xl border border-slate-200 bg-white p-8 text-sm text-slate-500">
-            Loading Domain 01 guidebook…
-          </div>
-        ) : (
-          <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_260px] lg:items-start">
+        <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_260px] lg:items-start">
             <article className="min-w-0 rounded-xl border border-slate-200 bg-white px-5 py-6 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:px-8 sm:py-9">
               <MarkdownContent source={documentText} />
               <div className="mt-12 border-t border-slate-200 pt-5">
@@ -334,8 +306,7 @@ export default function Domain01GuidebookReader() {
                 </nav>
               </div>
             </aside>
-          </div>
-        )}
+        </div>
       </main>
     </div>
   );
