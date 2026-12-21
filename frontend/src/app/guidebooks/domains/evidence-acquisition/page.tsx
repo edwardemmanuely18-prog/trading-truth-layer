@@ -5,7 +5,7 @@ import Domain01GuidebookReader from "@/components/guidebooks/Domain01GuidebookRe
 
 export const metadata: Metadata = {
   title: "Domain 01 — Evidence Acquisition | TTL Guidebooks",
-  description: "Evidence Acquisition guidebook for the Trading Truth Layer platform.",
+  description: "A practical guide to connecting supported sources and collecting evidence in Trading Truth Layer.",
   alternates: {
     canonical: "/guidebooks/domains/evidence-acquisition",
   },

@@ -6,6 +6,7 @@ const root = resolve(process.cwd(), "src");
 const billing = readFileSync(resolve(root, "components/billing/WorkspaceBillingConsole.tsx"), "utf8");
 const pricing = readFileSync(resolve(root, "components/billing/PricingCatalogue.tsx"), "utf8");
 const gate = readFileSync(resolve(root, "components/entitlement/EntitlementPageGate.tsx"), "utf8");
+const navbar = readFileSync(resolve(root, "components/Navbar.tsx"), "utf8");
 
 for (const [name, source] of [["billing console", billing], ["pricing catalogue", pricing], ["page gate", gate]]) {
   assert.doesNotMatch(source, /Billing V2|Entitlements V2|usage metering may not be enabled|Legacy billing consumers remain active/i, `${name} must not expose internal release terminology`);
@@ -27,5 +28,18 @@ assert.match(billing, /Published subscription offers could not be retrieved/, "c
 assert.match(pricing, /Subscription pricing is temporarily unavailable/, "pricing page must have a friendly unavailable state");
 assert.doesNotMatch(pricing, /Catalogue status: \{error\}/, "pricing page must not print raw catalogue errors");
 assert.doesNotMatch(gate, /\{error\}/, "page access gate must not print raw API error details");
+assert.doesNotMatch(billing, /Restricted Live acceptance|this workspace only/i, "billing page must not display the retired workspace-specific acceptance gate");
+assert.match(billing, /isBillingReconciliationPending/, "billing page must distinguish provider activity awaiting subscription reconciliation");
+assert.match(billing, /Paddle subscription confirmation is still being reconciled/, "billing page must explain pending subscription reconciliation");
+assert.match(billing, /Your free trial is active/, "trialing subscriptions must have a clear invoice-empty state");
+assert.match(billing, /Paddle issues the first paid invoice after the free trial ends/, "trial invoice messaging must explain when the first paid invoice is expected");
+assert.match(billing, /Domain access/, "plan access must use readable domain access cards");
+assert.match(billing, /Usage allowances/, "usage details must be grouped into readable allowance cards");
+assert.doesNotMatch(billing, /JSON\.stringify\(row\.value\)/, "billing UI must not expose raw configuration JSON values");
+const adminLinksIndex = navbar.indexOf("const adminLinks = resolvedWorkspaceId");
+const billingLinkIndex = navbar.indexOf('label: "Billing"', adminLinksIndex);
+const ieanLinkIndex = navbar.indexOf('label: "IEAN"', adminLinksIndex);
+assert.ok(adminLinksIndex >= 0 && billingLinkIndex > adminLinksIndex && ieanLinkIndex > billingLinkIndex, "Administration navigation must put Billing before IEAN");
+assert.match(navbar, /const administrationLandingHref = pageEnabled\("feature\.administration\.page\.billings\.access"\)/, "Administration must land on Billing when the billing page is accessible");
 
 console.log("Billing customer-facing copy regressions passed.");
