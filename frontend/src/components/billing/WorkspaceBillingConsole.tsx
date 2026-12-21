@@ -48,6 +48,62 @@ function displayLabel(value: unknown): string {
   return String(value ?? "—").replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim();
 }
 
+const DOMAIN_LABELS: Record<string, string> = {
+  dashboard: "Dashboard",
+  evidence_acquisition: "Evidence Acquisition",
+  acquisition: "Evidence Acquisition",
+  evidence_registry: "Evidence Registry",
+  registry: "Evidence Registry",
+  claim_operations: "Claim Operations",
+  claims: "Claim Operations",
+  market_environment: "Market Environment",
+  trust_intelligence: "Trust Intelligence",
+  investigation: "Investigation Centre",
+  investigation_center: "Investigation Centre",
+  public_trust: "Public Trust Layer",
+  public_trust_layer: "Public Trust Layer",
+  administration: "Administration",
+  admin: "Administration",
+};
+
+const QUOTA_LABELS: Record<string, string> = {
+  "quota.accounts": "Connected accounts",
+  "quota.api_requests.monthly": "API requests",
+  "quota.claims.monthly": "Claims",
+  "quota.external_requests.monthly": "External requests",
+  "quota.iean.external_requests.monthly": "IEAN external requests",
+  "quota.iec.active_grants": "Active connectivity grants",
+  "quota.iec.institutions": "Registered institutions",
+  "quota.iec.internal_systems": "Registered internal systems",
+  "quota.iec.provider_sources": "Provider sources",
+  "quota.investigations.active": "Active investigations",
+  "quota.provider_connections": "Provider connections",
+  "quota.records.monthly": "Evidence records",
+  "quota.seats": "Team seats",
+  "quota.storage.bytes": "Storage",
+  "quota.workspaces": "Workspaces",
+};
+
+function formatQuotaValue(value: unknown, key: string, unitLabel?: string | null): string {
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric)) return String(value ?? "—");
+  if (key === "quota.storage.bytes") {
+    const gib = numeric / (1024 ** 3);
+    if (gib >= 1024) return `${(gib / 1024).toFixed(1)} TB`;
+    return `${gib.toFixed(gib >= 100 ? 0 : 1)} GB`;
+  }
+  const formatted = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 }).format(numeric);
+  return unitLabel ? `${formatted} ${unitLabel}` : formatted;
+}
+
+function quotaWindowLabel(value?: string | null): string {
+  const normalized = String(value ?? "").toLowerCase();
+  if (normalized.includes("month")) return "per month";
+  if (normalized.includes("day")) return "per day";
+  if (normalized.includes("year")) return "per year";
+  return "total allowance";
+}
+
 
 function checkoutFailureMessage(error: unknown): string {
   if (!isApiError(error)) {
@@ -137,6 +193,7 @@ export default function WorkspaceBillingConsole() {
   const [transactions, setTransactions] = useState<BillingTransactionV2[]>([]);
   const [entitlements, setEntitlements] = useState<EffectiveEntitlementProjectionV2 | null>(null);
   const [quotaProjection, setQuotaProjection] = useState<Pick<WorkspaceNavigationEntitlementsV2, "quota_limits" | "quota_usage">>({ quota_limits: {}, quota_usage: {} });
+  const [navigationEntitlements, setNavigationEntitlements] = useState<WorkspaceNavigationEntitlementsV2 | null>(null);
   const [selectedPlan, setSelectedPlan] = useState("professional");
   const [billingInterval, setBillingInterval] = useState<BillingIntervalV2>("month");
   const [checkoutBusy, setCheckoutBusy] = useState(false);
@@ -166,6 +223,43 @@ export default function WorkspaceBillingConsole() {
     (price) => price.plan_key === selectedPlan
       && price.plan_key !== "sandbox"
       && price.billing_interval === billingInterval,
+  );
+
+  const domainCards = useMemo(
+    () => Object.entries(navigationEntitlements?.domains ?? {})
+      .map(([key, included]) => ({
+        key,
+        label: DOMAIN_LABELS[key] ?? displayLabel(key),
+        included: included === true,
+      }))
+      .sort((a, b) => a.label.localeCompare(b.label)),
+    [navigationEntitlements],
+  );
+
+  const pageAccessSummary = useMemo(() => {
+    const pageValues = Object.values(navigationEntitlements?.pages ?? {});
+    const operationValues = Object.values(navigationEntitlements?.operations ?? {});
+    return {
+      pagesGranted: pageValues.filter(Boolean).length,
+      pagesTotal: pageValues.length,
+      operationsGranted: operationValues.filter(Boolean).length,
+      operationsTotal: operationValues.length,
+      lockedPages: pageValues.filter((value) => !value).length,
+    };
+  }, [navigationEntitlements]);
+
+  const quotaCards = useMemo(
+    () => Object.entries(quotaProjection.quota_limits)
+      .map(([key, limit]) => ({
+        key,
+        label: QUOTA_LABELS[key] ?? displayLabel(key.replace(/^quota\\./, "")),
+        limit: limit.limit,
+        unitLabel: limit.unit_label,
+        window: quotaWindowLabel(limit.window_type),
+        usage: quotaProjection.quota_usage[key],
+      }))
+      .sort((a, b) => a.label.localeCompare(b.label)),
+    [quotaProjection],
   );
 
   const load = useCallback(async () => {
@@ -236,6 +330,7 @@ export default function WorkspaceBillingConsole() {
     }
 
     if (navigationResult.status === "fulfilled") {
+      setNavigationEntitlements(navigationResult.value);
       setQuotaProjection({
         quota_limits: navigationResult.value.quota_limits ?? {},
         quota_usage: navigationResult.value.quota_usage ?? {},
@@ -248,6 +343,7 @@ export default function WorkspaceBillingConsole() {
         );
       }
     } else {
+      setNavigationEntitlements(null);
       setQuotaProjection({ quota_limits: {}, quota_usage: {} });
       secondaryErrors.push("Workspace usage projections are temporarily unavailable. Workspace access controls remain enforced.");
     }
@@ -480,7 +576,7 @@ export default function WorkspaceBillingConsole() {
                   </div>
                 </div>
               ) : (
-                <div className="space-y-3"><p className="text-sm leading-6 text-slate-600">{isSandboxActive ? "Sandbox is active for this workspace. It provides the free evaluation feature set and quota allowances shown below; no Paddle subscription or payment method is required." : "No paid subscription is currently recorded for this workspace. The baseline workspace plan is " + (summary?.workspace_plan_label ?? "not confirmed") + "."}</p>{isSandboxActive ? <Link href={`/workspace/${workspaceId}/dashboard`} className="inline-flex items-center justify-center rounded-xl bg-slate-950 px-5 py-3 text-sm font-semibold text-white transition hover:bg-slate-800">Continue with Sandbox</Link> : null}</div>
+                <div className="space-y-3"><p className="text-sm leading-6 text-slate-600">{isSandboxActive ? "Sandbox is currently the recorded workspace plan. If you have just completed a Paddle checkout, the subscription will appear here after Paddle's signed subscription notification has been processed." : "No paid subscription is currently recorded for this workspace. The baseline workspace plan is " + (summary?.workspace_plan_label ?? "not confirmed") + "."}</p>{isSandboxActive ? <Link href={`/workspace/${workspaceId}/dashboard`} className="inline-flex items-center justify-center rounded-xl bg-slate-950 px-5 py-3 text-sm font-semibold text-white transition hover:bg-slate-800">Continue with Sandbox</Link> : null}</div>
               )}
             </Panel>
 
@@ -550,7 +646,7 @@ export default function WorkspaceBillingConsole() {
 
             <div className="grid gap-6 xl:grid-cols-2">
               <Panel title="Invoices">
-                {optionalErrors.includes("Invoice history is temporarily unavailable.") ? <p className="text-sm text-slate-500">Invoice history is temporarily unavailable.</p> : invoices.length === 0 ? <p className="text-sm text-slate-500">No invoice records are currently available for this billing account.</p> : <div className="overflow-x-auto"><table className="w-full min-w-[560px] text-left text-sm"><thead className="text-xs uppercase tracking-wide text-slate-500"><tr><th className="pb-3 pr-4">Invoice</th><th className="pb-3 pr-4">Issued</th><th className="pb-3 pr-4">Total</th><th className="pb-3 pr-4">Status</th><th className="pb-3">Document</th></tr></thead><tbody className="divide-y divide-slate-100">{invoices.map((invoice) => <tr key={invoice.billing_invoice_id}><td className="py-3 pr-4 font-mono text-xs text-slate-700">{invoice.billing_invoice_id.slice(0, 12)}</td><td className="py-3 pr-4 text-slate-600">{formatDate(invoice.issued_at ?? invoice.created_at)}</td><td className="py-3 pr-4 font-medium text-slate-900">{formatMinorAmount(invoice.total_minor, invoice.currency)}</td><td className="py-3 pr-4"><StatusPill value={invoice.invoice_status} /></td><td className="py-3">{isSecureExternalUrl(invoice.invoice_url) ? <button type="button" onClick={() => openInvoice(invoice)} className="font-semibold text-blue-800 underline underline-offset-4">Open invoice</button> : <span className="text-xs text-slate-400">Unavailable</span>}</td></tr>)}</tbody></table></div>}
+                {optionalErrors.includes("Invoice history is temporarily unavailable.") ? <p className="text-sm text-slate-500">Invoice history is temporarily unavailable.</p> : invoices.length === 0 ? subscriptionStatus === "trialing" ? <div className="rounded-xl border border-blue-100 bg-blue-50/60 p-4"><div className="font-semibold text-slate-950">Your free trial is active</div><p className="mt-2 text-sm leading-6 text-slate-700">No paid invoice has been issued during the trial. Your first invoice is expected when the trial ends, provided the subscription remains active.</p><div className="mt-3 flex flex-wrap gap-x-5 gap-y-2 text-sm"><span><strong>Trial ends:</strong> {formatDate(subscription?.current_period_end)}</span><span><strong>After trial:</strong> {subscription?.amount_minor != null ? formatMinorAmount(subscription.amount_minor, subscription.currency ?? "USD") : "See subscription terms"} {subscription?.billing_interval === "year" ? "/year" : "/month"}</span></div></div> : <p className="text-sm text-slate-500">No invoice has been issued for this billing account yet. Invoice documents appear here after the provider issues them.</p> : <div className="overflow-x-auto"><table className="w-full min-w-[560px] text-left text-sm"><thead className="text-xs uppercase tracking-wide text-slate-500"><tr><th className="pb-3 pr-4">Invoice</th><th className="pb-3 pr-4">Issued</th><th className="pb-3 pr-4">Total</th><th className="pb-3 pr-4">Status</th><th className="pb-3">Document</th></tr></thead><tbody className="divide-y divide-slate-100">{invoices.map((invoice) => <tr key={invoice.billing_invoice_id}><td className="py-3 pr-4 font-mono text-xs text-slate-700">{invoice.billing_invoice_id.slice(0, 12)}</td><td className="py-3 pr-4 text-slate-600">{formatDate(invoice.issued_at ?? invoice.created_at)}</td><td className="py-3 pr-4 font-medium text-slate-900">{formatMinorAmount(invoice.total_minor, invoice.currency)}</td><td className="py-3 pr-4"><StatusPill value={invoice.invoice_status} /></td><td className="py-3">{isSecureExternalUrl(invoice.invoice_url) ? <button type="button" onClick={() => openInvoice(invoice)} className="font-semibold text-blue-800 underline underline-offset-4">Open invoice</button> : <span className="text-xs text-slate-400">Unavailable</span>}</td></tr>)}</tbody></table></div>}
               </Panel>
               <Panel title="Transactions">
                 {optionalErrors.includes("Transaction history is temporarily unavailable.") ? <p className="text-sm text-slate-500">Transaction history is temporarily unavailable.</p> : transactions.length === 0 ? <p className="text-sm text-slate-500">No transaction records are currently available for this billing account.</p> : <div className="overflow-x-auto"><table className="w-full min-w-[560px] text-left text-sm"><thead className="text-xs uppercase tracking-wide text-slate-500"><tr><th className="pb-3 pr-4">Transaction</th><th className="pb-3 pr-4">Date</th><th className="pb-3 pr-4">Total</th><th className="pb-3">Status</th></tr></thead><tbody className="divide-y divide-slate-100">{transactions.map((transaction: BillingTransactionV2) => <tr key={transaction.billing_transaction_id}><td className="py-3 pr-4 font-mono text-xs text-slate-700">{transaction.billing_transaction_id.slice(0, 12)}</td><td className="py-3 pr-4 text-slate-600">{formatDate(transaction.provider_occurred_at ?? transaction.created_at)}</td><td className="py-3 pr-4 font-medium text-slate-900">{formatMinorAmount(transaction.total_minor, transaction.currency)}</td><td className="py-3"><StatusPill value={transaction.transaction_status} /></td></tr>)}</tbody></table></div>}
@@ -558,15 +654,88 @@ export default function WorkspaceBillingConsole() {
             </div>
 
             <Panel title="Plan access and usage">
-              <p className="mb-4 text-sm leading-6 text-slate-600">This view summarizes the effective plan capabilities and usage limits for this workspace. Access checks and usage enforcement are applied by the platform.</p>
-              {!entitlements ? <p className="text-sm text-slate-500">{entitlementUnavailableMessage ?? "Plan access details are not currently available. Please try again later."}</p> : Object.keys(entitlements.entitlements ?? {}).length === 0 ? <p className="text-sm text-slate-500">No additional plan capabilities are currently assigned to this workspace.</p> : <div className="overflow-x-auto"><table className="w-full min-w-[680px] text-left text-sm"><thead className="text-xs uppercase tracking-wide text-slate-500"><tr><th className="pb-3 pr-4">Capability</th><th className="pb-3 pr-4">Access type</th><th className="pb-3 pr-4">Plan value</th><th className="pb-3 pr-4">Application</th><th className="pb-3">Usage</th></tr></thead><tbody className="divide-y divide-slate-100">{Object.entries(entitlements.entitlements).sort(([a], [b]) => a.localeCompare(b)).map(([key, row]) => {
-                  const quota = quotaProjection.quota_usage[key];
-                   const quotaLimit = quotaProjection.quota_limits[key];
-                  const value = typeof row.value === "boolean" ? (row.value ? "Granted" : "Not granted") : typeof row.value === "object" ? JSON.stringify(row.value) : String(row.value);
-                  return <tr key={key}><td className="py-3 pr-4 text-slate-700">{displayLabel(key.replace(/^(feature|quota)\./, ""))}</td><td className="py-3 pr-4 capitalize text-slate-600">{row.entitlement_type === "quota" || row.enforcement_class === "quota" ? "Usage limit" : "Capability"}</td><td className="py-3 pr-4 text-slate-900">{value} {row.unit_label ?? ""}</td><td className="py-3 pr-4 text-slate-600">{displayLabel(row.enforcement_class)}</td><td className="py-3 text-slate-600">{quota?.status === "available" && quotaLimit ? `${quota.used ?? "0"} used · ${quota.reserved ?? "0"} reserved · ${quota.remaining ?? "—"} remaining of ${quotaLimit.limit} ${quotaLimit.unit_label ?? row.unit_label ?? ""}` : quota?.reason ? displayLabel(quota.reason) : row.enforcement_class === "quota" || row.entitlement_type === "quota" ? "Usage projection unavailable" : "—"}</td></tr>;
-                })}</tbody></table></div>}
-              {entitlements && Object.keys(entitlements.blocked_entitlements ?? {}).length > 0 ? <div className="mt-5 rounded-xl border border-amber-200 bg-amber-50 p-4"><h3 className="text-sm font-semibold text-amber-950">Some capabilities are unavailable</h3><p className="mt-2 text-xs leading-5 text-amber-900">One or more capabilities could not be included in the effective plan. Contact your administrator for assistance.</p></div> : null}
-              {entitlements?.snapshot ? <p className="mt-4 text-xs text-slate-500">Plan access information last updated {formatDate(entitlements.snapshot.created_at)}.</p> : null}
+              {!entitlements ? (
+                <p className="text-sm leading-6 text-slate-600">{entitlementUnavailableMessage ?? "Plan access details are not currently available. Please try again later."}</p>
+              ) : (
+                <div className="space-y-6">
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+                      <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Current plan</div>
+                      <div className="mt-2 text-lg font-semibold text-slate-950">{subscription?.plan_label ?? summary?.workspace_plan_label ?? "Workspace plan"}</div>
+                      <div className="mt-1 text-xs text-slate-500">{subscription ? displayLabel(subscription.subscription_status) : "No paid subscription recorded"}</div>
+                    </div>
+                    <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+                      <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Page access</div>
+                      <div className="mt-2 text-lg font-semibold text-slate-950">{pageAccessSummary.pagesGranted} of {pageAccessSummary.pagesTotal}</div>
+                      <div className="mt-1 text-xs text-slate-500">Pages available to your workspace role</div>
+                    </div>
+                    <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+                      <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Operations</div>
+                      <div className="mt-2 text-lg font-semibold text-slate-950">{pageAccessSummary.operationsGranted} of {pageAccessSummary.operationsTotal}</div>
+                      <div className="mt-1 text-xs text-slate-500">Actions available under current permissions</div>
+                    </div>
+                  </div>
+
+                  <section>
+                    <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
+                      <div>
+                        <h3 className="text-sm font-semibold text-slate-950">Domain access</h3>
+                        <p className="mt-1 text-xs leading-5 text-slate-500">Access reflects your active plan, workspace role and the platform's operational controls.</p>
+                      </div>
+                    </div>
+                    {domainCards.length === 0 ? (
+                      <p className="rounded-xl border border-slate-200 p-4 text-sm text-slate-500">Domain access information is not currently available.</p>
+                    ) : (
+                      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                        {domainCards.map((domain) => (
+                          <div key={domain.key} className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 px-4 py-3">
+                            <span className="text-sm font-medium text-slate-800">{domain.label}</span>
+                            <span className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold ${domain.included ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-800"}`}>
+                              {domain.included ? "Available" : "Access check"}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+
+                  <section>
+                    <div className="mb-3">
+                      <h3 className="text-sm font-semibold text-slate-950">Usage allowances</h3>
+                      <p className="mt-1 text-xs leading-5 text-slate-500">Your plan limits and measured usage are shown below. Usage may update as workspace activity is recorded.</p>
+                    </div>
+                    {quotaCards.length === 0 ? (
+                      <p className="rounded-xl border border-slate-200 p-4 text-sm text-slate-500">Usage allowances are not currently available.</p>
+                    ) : (
+                      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                        {quotaCards.map((quota) => (
+                          <div key={quota.key} className="rounded-xl border border-slate-200 p-4">
+                            <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">{quota.label}</div>
+                            <div className="mt-2 text-xl font-semibold text-slate-950">{formatQuotaValue(quota.limit, quota.key, quota.unitLabel)}</div>
+                            <div className="mt-1 text-xs text-slate-500">{quota.window}</div>
+                            {quota.usage?.status === "available" ? (
+                              <div className="mt-3 border-t border-slate-100 pt-3 text-xs leading-5 text-slate-600">
+                                <div>{formatQuotaValue(quota.usage.used ?? "0", quota.key, quota.unitLabel)} used</div>
+                                <div className="font-medium text-slate-800">{formatQuotaValue(quota.usage.remaining ?? "0", quota.key, quota.unitLabel)} remaining</div>
+                              </div>
+                            ) : (
+                              <div className="mt-3 border-t border-slate-100 pt-3 text-xs leading-5 text-slate-500">Usage detail is not currently available.</div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+
+                  {pageAccessSummary.lockedPages > 0 ? (
+                    <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-950">
+                      <strong>Some pages still require an access check.</strong> A paid plan provides its approved features, while workspace-role permissions, validated resource mappings and operational certification checks remain in force. The page counters above show the effective access currently available.
+                    </div>
+                  ) : null}
+                </div>
+              )}
+              {entitlements && Object.keys(entitlements.blocked_entitlements ?? {}).length > 0 ? <div className="mt-5 rounded-xl border border-amber-200 bg-amber-50 p-4"><h3 className="text-sm font-semibold text-amber-950">Some plan features could not be evaluated</h3><p className="mt-2 text-xs leading-5 text-amber-900">The platform is keeping these features unavailable until their access requirements are verified.</p></div> : null}
+              {entitlements?.snapshot ? <p className="mt-4 text-xs text-slate-500">Access information last updated {formatDate(entitlements.snapshot.created_at)}.</p> : null}
             </Panel>
 
             <section className="rounded-2xl border border-slate-200 bg-white shadow-sm">
