@@ -69,7 +69,8 @@ check(directory.includes("loadedSubject.workspace_id !== workspaceId"), "directo
 check(directory.includes("loadedSubject.subject_id !== subjectId"), "directory verifies subject identity");
 check(directory.includes("getPTLInstitutionalClaims(workspaceId, subjectId)"), "directory reads existing subject-scoped canonical claims");
 check(directory.includes("PTL_PILLAR_PROFILES.map"), "directory renders the complete canonical pillar catalogue");
-check(directory.includes("claimsProjection"), "directory shows claim coverage only when the canonical projection is available");
+check(directory.includes("claimsUnavailable ? null : pillarClaimCount(claims,"), "directory shows claim coverage only when the canonical projection is available");
+check(directory.includes("const pillarClaimCount =") || directory.includes("function pillarClaimCount("), "directory derives claim counts from the canonical projection");
 check(directory.includes("claimsUnavailable"), "directory handles unavailable claim projection without fabricating values");
 
 // Shared six-section profile shell and exact-version claim governance.
