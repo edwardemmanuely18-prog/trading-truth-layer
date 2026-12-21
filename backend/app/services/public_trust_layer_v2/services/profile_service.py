@@ -263,8 +263,7 @@ def create_account_subject(
         f"{int(workspace_id)}:{normalized_account_id}".encode("utf-8")
     ).hexdigest()[:32]
     subject_code = f"account-{digest}"
-    native_id = identity["provider_account_id"]
-    masked_native_id = f"…{native_id[-4:]}" if len(native_id) > 4 else native_id
+    masked_native_id = str(identity["provider_account_id_masked"])
     display_name = str(identity.get("account_name") or "").strip()
     if not display_name:
         display_name = f"{identity['provider_name']} account {masked_native_id}"
@@ -677,8 +676,8 @@ def activate_subject(
         identity = _get_account_identity_projection(
             db, workspace_id=workspace_id, workspace_account_id=row.workspace_account_id
         )
-        if identity["identity_state"] != "VERIFIED" or identity["active_source_count"] < 1:
-            raise PTLConflict("Account profile activation requires a VERIFIED identity and an active provider source binding.")
+        if identity["identity_state"] != "VERIFIED" or identity["active_authoritative_binding_count"] < 1:
+            raise PTLConflict("Account profile activation requires a VERIFIED identity and an active provider-connection or provider-source-context binding.")
     if row.profile_status != "DRAFT":
         if row.profile_status == "ACTIVE":
             raise PTLConflict("Profile subject is already active.")
