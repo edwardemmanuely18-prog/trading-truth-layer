@@ -713,15 +713,16 @@ app.include_router(ptl_recipient_access_v2_router, prefix="/api")
 
 app.include_router(imports_router, prefix="/api")
 app.include_router(audit_router, prefix="/api")
+# Keep Paddle's pre-V2 configured webhook URL alive, but dispatch it to the
+# V2 signature-verified event inbox. Register it before optional V1 routes so
+# the configured callback URL always resolves to V2 signature verification.
+app.include_router(paddle_webhook_compat_router, prefix="/api")
 # V1 Billing is opt-in compatibility only. It contains a legacy unauthenticated
 # workspace billing read and must remain disabled unless an explicitly reviewed
 # migration requires it temporarily.
 if bool(getattr(settings, "TTL_BILLING_V1_COMPATIBILITY_ENABLED", False)):
     from app.api.routes.billing import router as billing_router
     app.include_router(billing_router, prefix="/api")
-# Keep Paddle's pre-V2 configured webhook URL alive, but dispatch it to the
-# V2 signature-verified event inbox. This does not enable the legacy billing API.
-app.include_router(paddle_webhook_compat_router, prefix="/api")
 app.include_router(billing_v2_router, prefix="/api")
 app.include_router(entitlements_v2_router, prefix="/api")
 app.include_router(platform_router, prefix="/api")
