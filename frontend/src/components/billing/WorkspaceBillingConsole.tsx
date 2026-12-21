@@ -5,6 +5,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import Navbar from "@/components/Navbar";
 import PlanComparison from "@/components/billing/PlanComparison";
+import { useWorkspaceTime } from "@/components/WorkspaceTimeProvider";
+import { formatWorkspaceDateTime } from "@/lib/workspace-time";
 import { getApiErrorCode, isApiError } from "@/lib/api";
 import { useAuth } from "@/components/AuthProvider";
 import {
@@ -35,14 +37,6 @@ import {
 } from "@/lib/billing-v2-contracts";
 
 const BLOCKED_CHECKOUT_STATUSES = new Set(["pending", "trialing", "active", "past_due", "paused"]);
-
-function formatDate(value?: string | null): string {
-  if (!value) return "—";
-  const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime())
-    ? "—"
-    : new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short" }).format(parsed);
-}
 
 function displayLabel(value: unknown): string {
   return String(value ?? "—").replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim();
@@ -232,6 +226,12 @@ function Panel({ title, children, action }: { title: string; children: React.Rea
 export default function WorkspaceBillingConsole() {
   const params = useParams<{ workspaceId: string }>();
   const { workspaces } = useAuth();
+  const {
+    timezone: workspaceTimezone,
+    locale: workspaceLocale,
+    dateFormat: workspaceDateFormat,
+    status: workspaceTimeStatus,
+  } = useWorkspaceTime();
   const workspaceId = Number(params.workspaceId);
   const validWorkspace = Number.isSafeInteger(workspaceId) && workspaceId > 0;
 
@@ -259,6 +259,27 @@ export default function WorkspaceBillingConsole() {
   const [checkoutMessage, setCheckoutMessage] = useState<string | null>(null);
   const [checkoutPolling, setCheckoutPolling] = useState(false);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
+
+  const formatBillingDate = useCallback((value?: string | null): string => {
+    if (!value) return "—";
+    if (workspaceTimeStatus === "loading") return "Loading workspace time…";
+    const parsed = new Date(value);
+    if (Number.isNaN(parsed.getTime())) return "—";
+    return formatWorkspaceDateTime(
+      parsed,
+      workspaceTimezone,
+      {
+        year: "numeric",
+        month: "short",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        timeZoneName: "short",
+      },
+      workspaceLocale,
+      workspaceDateFormat,
+    );
+  }, [workspaceDateFormat, workspaceLocale, workspaceTimeStatus, workspaceTimezone]);
 
   const publishedPlans = useMemo(
     () => groupPublishedPrices(prices.filter((price) => price.plan_key !== "sandbox")),
@@ -611,20 +632,23 @@ export default function WorkspaceBillingConsole() {
                     <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-950">
                       <div className="font-semibold">Payment requires attention</div>
                       {subscription.grace_period_ends_at ? (
-                        <p className="mt-1">The recorded payment-recovery deadline is {formatDate(subscription.grace_period_ends_at)}. Entitlement availability is determined by the server-side billing state and effective grants.</p>
+                        <p className="mt-1">The recorded payment-recovery deadline is {formatBillingDate(subscription.grace_period_ends_at)}. Entitlement availability is determined by the server-side billing state and effective grants.</p>
                       ) : (
                         <p className="mt-1">A payment-recovery deadline is not available. Contact billing support to resolve the subscription state.</p>
                       )}
                     </div>
                   ) : null}
                   <div className="grid gap-6 lg:grid-cols-[1fr_auto]">
-                  <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                  <div className="space-y-3">
+                    <p className="text-xs text-slate-500">All dates and times use your workspace timezone: <span className="font-semibold text-slate-700">{workspaceTimezone}</span>.</p>
+                    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                     <div><div className="text-xs text-slate-500">Plan</div><div className="mt-1 font-semibold text-slate-950">{subscription.plan_label}</div></div>
                     <div><div className="text-xs text-slate-500">Recurring price</div><div className="mt-1 font-semibold text-slate-950">{subscription.amount_minor != null && subscription.currency ? formatMinorAmount(subscription.amount_minor, subscription.currency) : "Not available"} <span className="text-xs font-normal text-slate-500">/ {subscription.billing_interval === "year" ? "year" : "month"}</span></div></div>
-                    <div><div className="text-xs text-slate-500">Current period ends</div><div className="mt-1 font-semibold text-slate-950">{formatDate(subscription.current_period_end)}</div></div>
-                    <div><div className="text-xs text-slate-500">Current period begins</div><div className="mt-1 font-semibold text-slate-950">{formatDate(subscription.current_period_start)}</div></div>
-                    <div><div className="text-xs text-slate-500">Subscription created</div><div className="mt-1 font-semibold text-slate-950">{formatDate(subscription.created_at)}</div></div>
+                    <div><div className="text-xs text-slate-500">Current period ends</div><div className="mt-1 font-semibold text-slate-950">{formatBillingDate(subscription.current_period_end)}</div></div>
+                    <div><div className="text-xs text-slate-500">Current period begins</div><div className="mt-1 font-semibold text-slate-950">{formatBillingDate(subscription.current_period_start)}</div></div>
+                    <div><div className="text-xs text-slate-500">Subscription created</div><div className="mt-1 font-semibold text-slate-950">{formatBillingDate(subscription.created_at)}</div></div>
                     <div><div className="text-xs text-slate-500">Scheduled cancellation</div><div className="mt-1 font-semibold text-slate-950">{subscription.cancel_at_period_end ? "Yes — period end" : "No"}</div></div>
+                    </div>
                   </div>
                   <div className="lg:min-w-52 lg:border-l lg:border-slate-100 lg:pl-6">
                     <button type="button" disabled={!canCancel || cancellationBusy} onClick={() => void cancelSubscription()} className="w-full rounded-xl border border-rose-300 px-4 py-3 text-sm font-semibold text-rose-800 hover:bg-rose-50 disabled:cursor-not-allowed disabled:border-slate-200 disabled:text-slate-400">{cancellationBusy ? "Submitting…" : subscription.cancel_at_period_end ? "Cancellation scheduled" : "Cancel subscription"}</button>
@@ -675,7 +699,7 @@ export default function WorkspaceBillingConsole() {
               {publishedPlans.length === 0 ? (
                 <div className="rounded-xl border border-slate-200 bg-slate-50 p-5 text-sm leading-6 text-slate-600">{catalogueUnavailable ? "Published subscription offers could not be retrieved. No checkout can be started from this page until billing information is available." : "There are currently no paid subscription offers available to purchase. Only offers that have completed publication are displayed here."} Review the <Link href="/pricing" className="font-semibold text-blue-800 underline">pricing page</Link> for the current publication state.</div>
               ) : (
-                <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(260px,0.75fr)]">
+                <div className="grid gap-5 lg:grid-cols-[minmax(0,1.35fr)_minmax(260px,0.65fr)]">
                   <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
                     {publishedPlans.map((plan) => {
                       const active = selectedPlan === plan.planKey;
@@ -699,12 +723,12 @@ export default function WorkspaceBillingConsole() {
                           type="button"
                           onClick={() => setSelectedPlan(plan.planKey)}
                           aria-pressed={active}
-                          className={`flex min-h-[330px] flex-col rounded-xl border border-t-4 p-4 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 ${tierStyle} ${active ? "border-slate-950 bg-slate-50 ring-1 ring-slate-950 shadow-sm" : "border-slate-200 bg-white hover:border-slate-400 hover:shadow-sm"}`}
+                          className={`flex min-h-[330px] w-full min-w-0 flex-col rounded-xl border border-t-4 p-4 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 ${tierStyle} ${active ? "border-slate-950 bg-slate-50 ring-1 ring-slate-950 shadow-sm" : "border-slate-200 bg-white hover:border-slate-400 hover:shadow-sm"}`}
                         >
-                          <div className="flex items-start justify-between gap-2">
-                            <div>
-                              <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-slate-500">{profile.eyebrow}</span>
-                              <div className="mt-1 text-base font-semibold text-slate-950">{plan.planLabel}</div>
+                          <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
+                            <div className="min-w-0 flex-1">
+                              <span className="break-words text-[10px] font-bold uppercase tracking-[0.14em] text-slate-500">{profile.eyebrow}</span>
+                              <div className="mt-1 break-words text-base font-semibold text-slate-950">{plan.planLabel}</div>
                             </div>
                             {active ? (
                               <span className="shrink-0 rounded-full bg-blue-50 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-blue-800">Selected</span>
@@ -713,25 +737,25 @@ export default function WorkspaceBillingConsole() {
                             )}
                           </div>
 
-                          <p className="mt-3 min-h-[58px] text-xs leading-5 text-slate-600">{profile.description}</p>
+                          <p className="mt-3 min-h-[58px] min-w-0 break-words text-xs leading-5 text-slate-600 [overflow-wrap:anywhere]">{profile.description}</p>
 
                           <div className="mt-3 border-y border-slate-200 py-3">
                             <div className="text-2xl font-semibold tracking-tight text-slate-950">{price ? formatMinorAmount(price.amount_minor, price.currency) : "Unavailable"}</div>
                             <div className="mt-1 text-xs text-slate-500">{billingInterval === "month" ? "per month · billed monthly" : "per year · billed annually"}</div>
                           </div>
 
-                          <div className="mt-3 grid grid-cols-3 gap-2">
+                          <dl className="mt-3 grid min-w-0 grid-cols-1 gap-1.5">
                             {[
                               ["Seats", profile.seats],
                               ["Workspaces", profile.workspaces],
-                              ["Provider links", profile.providerConnections],
+                              ["Provider connections", profile.providerConnections],
                             ].map(([label, value]) => (
-                              <div key={label} className="rounded-lg bg-slate-100/80 px-2 py-2">
-                                <div className="text-[9px] font-semibold uppercase leading-4 tracking-wide text-slate-500">{label}</div>
-                                <div className="mt-1 text-[11px] font-semibold leading-4 text-slate-800">{value}</div>
+                              <div key={label} className="flex min-w-0 items-center justify-between gap-3 rounded-lg bg-slate-100/80 px-3 py-2">
+                                <dt className="min-w-0 break-words text-[11px] leading-4 text-slate-600">{label}</dt>
+                                <dd className="min-w-0 max-w-[55%] break-words text-right text-xs font-semibold leading-4 text-slate-900">{value}</dd>
                               </div>
                             ))}
-                          </div>
+                          </dl>
 
                           <div className="mt-auto pt-4">
                             <div className="mb-2 text-[10px] font-bold uppercase tracking-[0.12em] text-slate-500">Plan highlights</div>
@@ -739,7 +763,7 @@ export default function WorkspaceBillingConsole() {
                               {profile.highlights.map((highlight) => (
                                 <li key={highlight} className="flex items-start gap-2 text-[11px] leading-4 text-slate-700">
                                   <span aria-hidden="true" className="mt-0.5 font-bold text-blue-700">✓</span>
-                                  <span>{highlight}</span>
+                                  <span className="min-w-0 break-words [overflow-wrap:anywhere]">{highlight}</span>
                                 </li>
                               ))}
                             </ul>
@@ -766,8 +790,11 @@ export default function WorkspaceBillingConsole() {
             </Panel>
 
             <div className="grid gap-6 xl:grid-cols-2">
+              <p className="col-span-full -mb-3 text-xs text-slate-500">
+                Invoice and transaction timestamps are displayed in the workspace timezone: <span className="font-semibold text-slate-700">{workspaceTimezone}</span>.
+              </p>
               <Panel title="Invoices">
-                {optionalErrors.includes("Invoice history is temporarily unavailable.") ? <p className="text-sm text-slate-500">Invoice history is temporarily unavailable.</p> : invoices.length === 0 ? subscriptionStatus === "trialing" ? <div className="rounded-xl border border-blue-100 bg-blue-50/60 p-4"><div className="font-semibold text-slate-950">Your free trial is active</div><p className="mt-2 text-sm leading-6 text-slate-700">No paid invoice has been issued during the trial. Your first invoice is expected when the trial ends, provided the subscription remains active.</p><div className="mt-3 flex flex-wrap gap-x-5 gap-y-2 text-sm"><span><strong>Trial ends:</strong> {formatDate(subscription?.current_period_end)}</span><span><strong>After trial:</strong> {subscription?.amount_minor != null ? formatMinorAmount(subscription.amount_minor, subscription.currency ?? "USD") : "See subscription terms"} {subscription?.billing_interval === "year" ? "/year" : "/month"}</span></div></div> : isBillingReconciliationPending ? <p className="text-sm leading-6 text-slate-600">No invoice is recorded yet because the subscription notification has not been reconciled into TTL. Paddle issues the first paid invoice after the free trial ends, if the subscription remains active.</p> : <p className="text-sm text-slate-500">No invoice has been issued for this billing account yet. Invoice documents appear here after the provider issues them.</p> : <div className="overflow-x-auto"><table className="w-full min-w-[560px] text-left text-sm"><thead className="text-xs uppercase tracking-wide text-slate-500"><tr><th className="pb-3 pr-4">Invoice</th><th className="pb-3 pr-4">Issued</th><th className="pb-3 pr-4">Total</th><th className="pb-3 pr-4">Status</th><th className="pb-3">Document</th></tr></thead><tbody className="divide-y divide-slate-100">{invoices.map((invoice) => <tr key={invoice.billing_invoice_id}><td className="py-3 pr-4 font-mono text-xs text-slate-700">{invoice.billing_invoice_id.slice(0, 12)}</td><td className="py-3 pr-4 text-slate-600">{formatDate(invoice.issued_at ?? invoice.created_at)}</td><td className="py-3 pr-4 font-medium text-slate-900">{formatMinorAmount(invoice.total_minor, invoice.currency)}</td><td className="py-3 pr-4"><StatusPill value={invoice.invoice_status} /></td><td className="py-3">{isSecureExternalUrl(invoice.invoice_url) ? <button type="button" onClick={() => openInvoice(invoice)} className="font-semibold text-blue-800 underline underline-offset-4">Open invoice</button> : <span className="text-xs text-slate-400">Unavailable</span>}</td></tr>)}</tbody></table></div>}
+                {optionalErrors.includes("Invoice history is temporarily unavailable.") ? <p className="text-sm text-slate-500">Invoice history is temporarily unavailable.</p> : invoices.length === 0 ? subscriptionStatus === "trialing" ? <div className="rounded-xl border border-blue-100 bg-blue-50/60 p-4"><div className="font-semibold text-slate-950">Your free trial is active</div><p className="mt-2 text-sm leading-6 text-slate-700">No paid invoice has been issued during the trial. Your first invoice is expected when the trial ends, provided the subscription remains active.</p><div className="mt-3 flex flex-wrap gap-x-5 gap-y-2 text-sm"><span><strong>Trial ends:</strong> {formatBillingDate(subscription?.current_period_end)}</span><span><strong>After trial:</strong> {subscription?.amount_minor != null ? formatMinorAmount(subscription.amount_minor, subscription.currency ?? "USD") : "See subscription terms"} {subscription?.billing_interval === "year" ? "/year" : "/month"}</span></div></div> : isBillingReconciliationPending ? <p className="text-sm leading-6 text-slate-600">No invoice is recorded yet because the subscription notification has not been reconciled into TTL. Paddle issues the first paid invoice after the free trial ends, if the subscription remains active.</p> : <p className="text-sm text-slate-500">No invoice has been issued for this billing account yet. Invoice documents appear here after the provider issues them.</p> : <div className="overflow-x-auto"><table className="w-full min-w-[560px] text-left text-sm"><thead className="text-xs uppercase tracking-wide text-slate-500"><tr><th className="pb-3 pr-4">Invoice</th><th className="pb-3 pr-4">Issued (workspace time)</th><th className="pb-3 pr-4">Total</th><th className="pb-3 pr-4">Status</th><th className="pb-3">Document</th></tr></thead><tbody className="divide-y divide-slate-100">{invoices.map((invoice) => <tr key={invoice.billing_invoice_id}><td className="py-3 pr-4 font-mono text-xs text-slate-700">{invoice.billing_invoice_id.slice(0, 12)}</td><td className="py-3 pr-4 text-slate-600">{formatBillingDate(invoice.issued_at ?? invoice.created_at)}</td><td className="py-3 pr-4 font-medium text-slate-900">{formatMinorAmount(invoice.total_minor, invoice.currency)}</td><td className="py-3 pr-4"><StatusPill value={invoice.invoice_status} /></td><td className="py-3">{isSecureExternalUrl(invoice.invoice_url) ? <button type="button" onClick={() => openInvoice(invoice)} className="font-semibold text-blue-800 underline underline-offset-4">Open invoice</button> : <span className="text-xs text-slate-400">Unavailable</span>}</td></tr>)}</tbody></table></div>}
               </Panel>
               <Panel title="Transactions">
                 {optionalErrors.includes("Transaction history is temporarily unavailable.") ? (
@@ -780,7 +807,7 @@ export default function WorkspaceBillingConsole() {
                       <thead className="sticky top-0 z-10 bg-slate-50 text-xs uppercase tracking-wide text-slate-500 shadow-[0_1px_0_0_rgba(15,23,42,0.08)]">
                         <tr>
                           <th scope="col" className="bg-slate-50 px-3 py-3 pr-4">Transaction</th>
-                          <th scope="col" className="bg-slate-50 px-3 py-3 pr-4">Date</th>
+                          <th scope="col" className="bg-slate-50 px-3 py-3 pr-4">Date (workspace time)</th>
                           <th scope="col" className="bg-slate-50 px-3 py-3 pr-4">Total</th>
                           <th scope="col" className="bg-slate-50 px-3 py-3">Status</th>
                         </tr>
@@ -789,7 +816,7 @@ export default function WorkspaceBillingConsole() {
                         {transactions.map((transaction: BillingTransactionV2) => (
                           <tr key={transaction.billing_transaction_id} className="hover:bg-slate-50/70">
                             <td className="px-3 py-3 pr-4 font-mono text-xs text-slate-700">{transaction.billing_transaction_id.slice(0, 12)}</td>
-                            <td className="px-3 py-3 pr-4 text-slate-600">{formatDate(transaction.provider_occurred_at ?? transaction.created_at)}</td>
+                            <td className="px-3 py-3 pr-4 text-slate-600">{formatBillingDate(transaction.provider_occurred_at ?? transaction.created_at)}</td>
                             <td className="px-3 py-3 pr-4 font-medium text-slate-900">{formatMinorAmount(transaction.total_minor, transaction.currency)}</td>
                             <td className="px-3 py-3"><StatusPill value={transaction.transaction_status} /></td>
                           </tr>
@@ -912,7 +939,7 @@ export default function WorkspaceBillingConsole() {
                 </div>
               )}
               {entitlements && Object.keys(entitlements.blocked_entitlements ?? {}).length > 0 ? <div className="mt-5 rounded-xl border border-amber-200 bg-amber-50 p-4"><h3 className="text-sm font-semibold text-amber-950">Some plan features could not be evaluated</h3><p className="mt-2 text-xs leading-5 text-amber-900">The platform is keeping these features unavailable until their access requirements are verified.</p></div> : null}
-              {entitlements?.snapshot ? <p className="mt-4 text-xs text-slate-500">Access information last updated {formatDate(entitlements.snapshot.created_at)}.</p> : null}
+              {entitlements?.snapshot ? <p className="mt-4 text-xs text-slate-500">Access information last updated {formatBillingDate(entitlements.snapshot.created_at)}.</p> : null}
             </Panel>
 
             <section className="rounded-2xl border border-slate-200 bg-white shadow-sm">
