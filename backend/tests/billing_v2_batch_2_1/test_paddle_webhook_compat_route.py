@@ -6,13 +6,45 @@ from pathlib import Path
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
 
 
-def test_legacy_paddle_callback_path_delegates_to_v2_verified_receiver() -> None:
+def test_legacy_paddle_callback_path_uses_shared_v2_inbox_and_v2_secret() -> None:
     routes = (BACKEND_ROOT / "app/api/routes/billing_v2.py").read_text(encoding="utf-8")
 
     assert 'paddle_webhook_compat_router = APIRouter(prefix="/billing"' in routes
     assert '@paddle_webhook_compat_router.post("/webhook/paddle"' in routes
     assert "async def receive_legacy_path_paddle_webhook(" in routes
-    assert "return await receive_paddle_webhook(request, db)" in routes
+    assert "return await _receive_paddle_webhook_to_v2_inbox(" in routes
+
+    compat_start = routes.index("async def receive_legacy_path_paddle_webhook(")
+    compat_handler = routes[compat_start:]
+    assert 'signing_secret=getattr(settings, "PADDLE_V2_WEBHOOK_SECRET", None)' in compat_handler
+    assert 'signing_secret=getattr(settings, "PADDLE_WEBHOOK_SECRET", None)' not in compat_handler
+
+
+def test_canonical_v2_paddle_callback_keeps_its_dedicated_secret() -> None:
+    routes = (BACKEND_ROOT / "app/api/routes/billing_v2.py").read_text(encoding="utf-8")
+
+    v2_start = routes.index('async def receive_paddle_webhook(')
+    compat_marker = "# Transitional URL alias only."
+    v2_end = routes.index(compat_marker, v2_start)
+    v2_handler = routes[v2_start:v2_end]
+
+    assert 'signing_secret=getattr(settings, "PADDLE_V2_WEBHOOK_SECRET", None)' in v2_handler
+    assert 'signing_secret=getattr(settings, "PADDLE_WEBHOOK_SECRET", None)' not in v2_handler
+
+
+def test_both_destinations_share_the_same_verified_v2_event_inbox() -> None:
+    routes = (BACKEND_ROOT / "app/api/routes/billing_v2.py").read_text(encoding="utf-8")
+
+    helper_start = routes.index("async def _receive_paddle_webhook_to_v2_inbox(")
+    helper_end = routes.index('@router.post("/webhooks/paddle"', helper_start)
+    helper = routes[helper_start:helper_end]
+
+    assert "verify_paddle_signature(" in helper
+    assert "parse_verified_event(" in helper
+    assert "ttl.paddle_webhook_verified" in helper
+    assert "ttl_paddle_webhook_events_v2" in helper
+    assert "ttl_billing_v2_webhook_duplicate_matches" in helper
+    assert "signature_verified" in helper
 
 
 def test_legacy_paddle_callback_alias_is_mounted_without_enabling_v1_billing() -> None:
