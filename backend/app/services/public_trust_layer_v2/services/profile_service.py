@@ -102,25 +102,39 @@ def _account_identity_projections(
     db: Session,
     *,
     workspace_id: int,
-) -> dict[str, dict[str, Any]]:
-    """Resolve safe account projections through the canonical topology service."""
+    page: int = 1,
+    page_size: int = 50,
+    workspace_account_id: str | None = None,
+) -> dict[str, Any]:
+    """Resolve a bounded safe account projection through the topology service."""
     with verified_workspace_rls_scope(db, workspace_id=workspace_id):
         result = institutional_account_topology_service.list_workspace_account_profile_projections(
-            int(workspace_id)
+            int(workspace_id),
+            page=page,
+            page_size=page_size,
+            workspace_account_id=workspace_account_id,
         )
     if int(result.get("workspace_id") or 0) != int(workspace_id):
         raise PTLConflict("Institutional Source Topology returned a different workspace.")
     items = result.get("items")
     if not isinstance(items, list):
         raise PTLConflict("Institutional Source Topology returned an invalid account projection.")
-    projections: dict[str, dict[str, Any]] = {}
-    for item in items:
-        if not isinstance(item, dict) or int(item.get("workspace_id") or 0) != int(workspace_id):
-            continue
-        account_id = str(item.get("workspace_account_id") or "").strip()
-        if account_id:
-            projections[account_id] = item
-    return projections
+    safe_items = [
+        item for item in items
+        if isinstance(item, dict)
+        and int(item.get("workspace_id") or 0) == int(workspace_id)
+        and str(item.get("workspace_account_id") or "").strip()
+    ]
+    return {
+        "workspace_id": int(workspace_id),
+        "items": safe_items,
+        "page": int(result.get("page") or page),
+        "page_size": int(result.get("page_size") or page_size),
+        "total": int(result.get("total") or 0),
+        "has_more": bool(result.get("has_more")),
+        "source_of_truth": "INSTITUTIONAL_SOURCE_TOPOLOGY",
+        "broker_account_reconciliation": "NOT_RECONCILED",
+    }
 
 
 def _get_account_identity_projection(
@@ -131,9 +145,18 @@ def _get_account_identity_projection(
 ) -> dict[str, Any]:
     if not workspace_account_id:
         raise PTLConflict("The account profile is missing its canonical workspace-account reference.")
-    projection = _account_identity_projections(db, workspace_id=workspace_id).get(str(workspace_account_id))
-    if projection is None:
+    result = _account_identity_projections(
+        db,
+        workspace_id=workspace_id,
+        page=1,
+        page_size=1,
+        workspace_account_id=str(workspace_account_id),
+    )
+    if not result["items"]:
         raise PTLNotFound("The canonical workspace account is unavailable in this workspace.")
+    projection = result["items"][0]
+    if str(projection.get("workspace_account_id")) != str(workspace_account_id):
+        raise PTLConflict("Institutional Source Topology returned a different account identity.")
     return dict(projection)
 
 
@@ -147,14 +170,14 @@ def list_account_subject_candidates(
 ) -> dict[str, Any]:
     if page < 1 or page_size < 1 or page_size > 100:
         raise PTLValidationError("Page must be positive and page size must be between 1 and 100.")
-    projections = list(_account_identity_projections(db, workspace_id=workspace_id).values())
-    projections.sort(key=lambda item: (
-        str(item.get("provider_name") or "").casefold(),
-        str(item.get("account_name") or item.get("provider_account_id_masked") or "").casefold(),
-        str(item.get("workspace_account_id") or ""),
-    ))
-    total = len(projections)
-    rows = projections[(page - 1) * page_size: page * page_size]
+    projection_result = _account_identity_projections(
+        db,
+        workspace_id=workspace_id,
+        page=page,
+        page_size=page_size,
+    )
+    rows = projection_result["items"]
+    total = projection_result["total"]
     account_ids = [str(row["workspace_account_id"]) for row in rows]
     linked = set()
     if account_ids:
@@ -189,7 +212,7 @@ def list_account_subject_candidates(
         "page": page,
         "page_size": page_size,
         "total": total,
-        "has_more": page * page_size < total,
+        "has_more": projection_result["has_more"],
         "source_of_truth": "INSTITUTIONAL_SOURCE_TOPOLOGY",
         "broker_account_reconciliation": "NOT_RECONCILED",
     }
