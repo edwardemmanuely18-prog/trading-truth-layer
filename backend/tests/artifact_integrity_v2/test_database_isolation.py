@@ -10,11 +10,25 @@ from app.services.artifact_integrity_v2.database import (
 
 
 APPROVED_HOST = "ep-misty-base-al1g71ux.c-3.eu-central-1.aws.neon.tech"
-PRODUCTION_URL = "postgresql+psycopg://ttl_app_runtime:production-secret@ep-production.example.invalid/production"
+PRODUCTION_HOST = "ep-red-breeze-al5mya6l.c-3.eu-central-1.aws.neon.tech"
+PRODUCTION_BRANCH_ID = "br-wandering-sky-alilqrvr"
+PRODUCTION_URL = (
+    "postgresql+psycopg://ttl_app_runtime:production-secret@"
+    f"{PRODUCTION_HOST}/neondb?sslmode=require"
+)
 ACCEPTANCE_URL = (
     "postgresql+psycopg://ttl_app_runtime:acceptance-secret@"
     f"{APPROVED_HOST}/neondb?sslmode=require"
 )
+
+_PRODUCTION_MARKERS = {
+    "TTL_ARTIFACT_INTEGRITY_PRODUCTION_COLOCATION": "1",
+    "TTL_DATABASE_SERVICE": "api",
+    "TTL_DATABASE_TARGET": "production",
+    "TTL_EXPECTED_NEON_HOST": PRODUCTION_HOST,
+    "TTL_EXPECTED_DATABASE_NAME": "neondb",
+    "TTL_EXPECTED_DATABASE_ROLE": "ttl_app_runtime",
+}
 
 
 def _validate(url: str = ACCEPTANCE_URL, **overrides):
@@ -29,6 +43,11 @@ def _validate(url: str = ACCEPTANCE_URL, **overrides):
     return validate_artifact_integrity_database_url(url, **values)
 
 
+def _set_production_markers(monkeypatch):
+    for name, value in _PRODUCTION_MARKERS.items():
+        monkeypatch.setenv(name, value)
+
+
 def test_only_approved_notifications_acceptance_target_is_accepted():
     url = _validate()
     assert url.host == APPROVED_HOST
@@ -37,19 +56,60 @@ def test_only_approved_notifications_acceptance_target_is_accepted():
     assert url.drivername == "postgresql+psycopg"
 
 
+def test_production_colocation_is_accepted_with_explicit_markers_on_hosted_runtime(monkeypatch):
+    _set_production_markers(monkeypatch)
+    url = _validate(
+        PRODUCTION_URL,
+        target_name="production",
+        expected_host=PRODUCTION_HOST,
+    )
+    assert url.host == PRODUCTION_HOST
+    assert url.database == "neondb"
+    assert url.username == "ttl_app_runtime"
+    assert url.drivername == "postgresql+psycopg"
+
+
+@pytest.mark.parametrize("missing_marker", tuple(_PRODUCTION_MARKERS))
+def test_production_colocation_rejects_missing_or_incomplete_markers(monkeypatch, missing_marker):
+    _set_production_markers(monkeypatch)
+    monkeypatch.delenv(missing_marker)
+    with pytest.raises(ArtifactIntegrityDatabaseUnavailable):
+        _validate(
+            PRODUCTION_URL,
+            target_name="production",
+            expected_host=PRODUCTION_HOST,
+        )
+
+
 @pytest.mark.parametrize(
     "overrides",
     [
-        {"target_name": "production"},
         {"target_name": "d5_acceptance"},
         {"expected_host": "other.neon.tech"},
         {"expected_database": "production"},
         {"expected_role": "neondb_owner"},
     ],
 )
-def test_target_metadata_mismatch_fails_closed(overrides):
+def test_target_metadata_mismatch_fails_closed(monkeypatch, overrides):
+    monkeypatch.delenv("TTL_ARTIFACT_INTEGRITY_PRODUCTION_COLOCATION", raising=False)
     with pytest.raises(ArtifactIntegrityDatabaseUnavailable):
         _validate(**overrides)
+
+
+def test_production_target_rejects_a_different_branch_database_or_role(monkeypatch):
+    _set_production_markers(monkeypatch)
+    invalid_urls = [
+        PRODUCTION_URL.replace(PRODUCTION_HOST, APPROVED_HOST),
+        PRODUCTION_URL.replace("/neondb", "/anotherdb"),
+        PRODUCTION_URL.replace("ttl_app_runtime", "neondb_owner"),
+    ]
+    for invalid in invalid_urls:
+        with pytest.raises(ArtifactIntegrityDatabaseUnavailable):
+            _validate(
+                invalid,
+                target_name="production",
+                expected_host=PRODUCTION_HOST,
+            )
 
 
 def test_url_cannot_select_a_different_branch_or_database():
@@ -113,23 +173,40 @@ class _FakeDBAPIConnection:
 
 def test_live_connection_accepts_only_runtime_role_without_elevation_or_owner_membership():
     connection = _FakeDBAPIConnection(
-        ("neondb", "ttl_app_runtime", "ttl_app_runtime", False, False, False)
+        ("neondb", "ttl_app_runtime", "ttl_app_runtime", False, False, False, PRODUCTION_BRANCH_ID)
     )
-    _verify_connection_role(connection, None, expected_role="ttl_app_runtime")
+    _verify_connection_role(
+        connection,
+        None,
+        expected_role="ttl_app_runtime",
+        expected_database="neondb",
+        expected_branch_id=PRODUCTION_BRANCH_ID,
+    )
     assert connection.rolled_back is True
     assert "pg_has_role" in connection.cursor_value.statement
+    assert "neon.branch_id" in connection.cursor_value.statement
 
 
 @pytest.mark.parametrize(
     "row,error_code",
     [
-        (("neondb", "ttl_app_runtime", "ttl_app_runtime", True, False, False), "RUNTIME_ROLE_ELEVATED"),
-        (("neondb", "ttl_app_runtime", "ttl_app_runtime", False, True, False), "RUNTIME_ROLE_ELEVATED"),
-        (("neondb", "ttl_app_runtime", "ttl_app_runtime", False, False, True), "OWNER_MEMBERSHIP"),
+        (("neondb", "ttl_app_runtime", "ttl_app_runtime", True, False, False, PRODUCTION_BRANCH_ID), "RUNTIME_ROLE_ELEVATED"),
+        (("neondb", "ttl_app_runtime", "ttl_app_runtime", False, True, False, PRODUCTION_BRANCH_ID), "RUNTIME_ROLE_ELEVATED"),
+        (("neondb", "ttl_app_runtime", "ttl_app_runtime", False, False, True, PRODUCTION_BRANCH_ID), "OWNER_MEMBERSHIP"),
+        (("wrongdb", "ttl_app_runtime", "ttl_app_runtime", False, False, False, PRODUCTION_BRANCH_ID), "DATABASE_MISMATCH"),
+        (("neondb", "wrong_role", "ttl_app_runtime", False, False, False, PRODUCTION_BRANCH_ID), "ROLE_MISMATCH"),
+        (("neondb", "ttl_app_runtime", "wrong_role", False, False, False, PRODUCTION_BRANCH_ID), "ROLE_MISMATCH"),
+        (("neondb", "ttl_app_runtime", "ttl_app_runtime", False, False, False, "br-wrong"), "BRANCH_MISMATCH"),
     ],
 )
-def test_live_connection_rejects_runtime_role_elevation_and_owner_membership(row, error_code):
+def test_live_connection_rejects_wrong_database_branch_role_and_role_elevation(row, error_code):
     connection = _FakeDBAPIConnection(row)
     with pytest.raises(RuntimeError, match=error_code):
-        _verify_connection_role(connection, None, expected_role="ttl_app_runtime")
+        _verify_connection_role(
+            connection,
+            None,
+            expected_role="ttl_app_runtime",
+            expected_database="neondb",
+            expected_branch_id=PRODUCTION_BRANCH_ID,
+        )
     assert connection.rolled_back is True
