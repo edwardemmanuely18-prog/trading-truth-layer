@@ -35,6 +35,15 @@ import {
 
 type Props = { workspaceId: number; subjectId: string; pillarSlug: string };
 
+type PTLPillarProfileLoadState = {
+  key: string;
+  loading: boolean;
+  subject: PTLSubjectDetail | null;
+  claimsProjection: PTLInstitutionalClaimsProjection | null;
+  claimsSectionUnavailable: boolean;
+  error: Error | null;
+};
+
 const SECTION_ICONS = {
   overview: BookOpen,
   analytics: ChartNoAxesCombined,
@@ -128,19 +137,18 @@ function IntegrationSection({ section }: { section: PTLPillarProfileSection }) {
 
 export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pillarSlug }: Props) {
   const pillar = useMemo(() => getPTLPillarBySlug(pillarSlug), [pillarSlug]);
-  const [subject, setSubject] = useState<PTLSubjectDetail | null>(null);
-  const [claimsProjection, setClaimsProjection] = useState<PTLInstitutionalClaimsProjection | null>(null);
-  const [claimsSectionUnavailable, setClaimsSectionUnavailable] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<Error | null>(null);
+  const loadKey = `${workspaceId}:${subjectId}`;
+  const [loadState, setLoadState] = useState<PTLPillarProfileLoadState>({
+    key: "",
+    loading: true,
+    subject: null,
+    claimsProjection: null,
+    claimsSectionUnavailable: false,
+    error: null,
+  });
 
   useEffect(() => {
     let active = true;
-    setLoading(true);
-    setError(null);
-    setSubject(null);
-    setClaimsProjection(null);
-    setClaimsSectionUnavailable(false);
 
     void Promise.allSettled([
       getPTLSubject(workspaceId, subjectId),
@@ -157,26 +165,49 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
       if (selected.profile_status !== "ACTIVE") {
         throw new Error("Pillar profiles are available only for ACTIVE PTL subjects.");
       }
-      setSubject(selected);
+
+      let loadedClaims: PTLInstitutionalClaimsProjection | null = null;
+      let loadedClaimsUnavailable = false;
       if (claimsResult.status === "fulfilled") {
         const projection = claimsResult.value;
         if (projection.workspace_id === workspaceId && projection.subject_id === subjectId) {
-          setClaimsProjection(projection);
+          loadedClaims = projection;
         } else {
-          setClaimsSectionUnavailable(true);
+          loadedClaimsUnavailable = true;
         }
       } else {
-        setClaimsSectionUnavailable(true);
+        loadedClaimsUnavailable = true;
       }
+
+      setLoadState({
+        key: loadKey,
+        loading: false,
+        subject: selected,
+        claimsProjection: loadedClaims,
+        claimsSectionUnavailable: loadedClaimsUnavailable,
+        error: null,
+      });
     }).catch((reason: unknown) => {
       if (!active) return;
-      setError(reason instanceof Error ? reason : new Error("The pillar profile could not be loaded."));
-    }).finally(() => {
-      if (active) setLoading(false);
+      setLoadState({
+        key: loadKey,
+        loading: false,
+        subject: null,
+        claimsProjection: null,
+        claimsSectionUnavailable: false,
+        error: reason instanceof Error ? reason : new Error("The pillar profile could not be loaded."),
+      });
     });
 
     return () => { active = false; };
-  }, [workspaceId, subjectId]);
+  }, [workspaceId, subjectId, loadKey]);
+
+  const isCurrentLoad = loadState.key === loadKey;
+  const loading = !isCurrentLoad || loadState.loading;
+  const subject = isCurrentLoad ? loadState.subject : null;
+  const claimsProjection = isCurrentLoad ? loadState.claimsProjection : null;
+  const claimsSectionUnavailable = isCurrentLoad && loadState.claimsSectionUnavailable;
+  const error = isCurrentLoad ? loadState.error : null;
 
   const directoryHref = getPTLPillarDirectoryHref(workspaceId, subjectId);
   const subjectHref = `/workspace/${workspaceId}/public-trust-layer/institutional-profile-access/${encodeURIComponent(subjectId)}`;
