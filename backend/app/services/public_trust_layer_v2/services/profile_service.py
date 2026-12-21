@@ -147,7 +147,7 @@ def list_account_subject_candidates(
 ) -> dict[str, Any]:
     if page < 1 or page_size < 1 or page_size > 100:
         raise PTLValidationError("Page must be positive and page size must be between 1 and 100.")
-    projections = list(_account_identity_projections(workspace_id=workspace_id).values())
+    projections = list(_account_identity_projections(db, workspace_id=workspace_id).values())
     projections.sort(key=lambda item: (
         str(item.get("provider_name") or "").casefold(),
         str(item.get("account_name") or item.get("provider_account_id_masked") or "").casefold(),
