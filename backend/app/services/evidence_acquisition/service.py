@@ -32,6 +32,7 @@ from __future__ import annotations
 
 from dataclasses import asdict
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Any
 from typing import Dict
 
@@ -530,10 +531,17 @@ class EvidenceAcquisitionService:
 
     @staticmethod
     def _safe_timestamp(value: Any) -> str | None:
-        if value is None:
+        if not isinstance(value, datetime):
             return None
-        isoformat = getattr(value, "isoformat", None)
-        return isoformat() if callable(isoformat) else None
+        # Existing runtime timestamps are naive UTC values created with
+        # datetime.utcnow(); label them explicitly so browser-local parsing
+        # cannot shift them into a different instant.
+        normalized = (
+            value.replace(tzinfo=timezone.utc)
+            if value.tzinfo is None
+            else value.astimezone(timezone.utc)
+        )
+        return normalized.isoformat()
 
     @staticmethod
     def _runtime_health_status(checks: list[Any]) -> str:
