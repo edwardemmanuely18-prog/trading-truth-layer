@@ -523,9 +523,176 @@ class EvidenceAcquisitionService:
 
         return {}
 
-    def diagnostics(self):
+    @staticmethod
+    def _safe_state(value: Any) -> str:
+        raw = getattr(value, "value", value)
+        return str(raw or "unknown").strip().lower() or "unknown"
 
-        return {}
+    @staticmethod
+    def _safe_timestamp(value: Any) -> str | None:
+        if value is None:
+            return None
+        isoformat = getattr(value, "isoformat", None)
+        return isoformat() if callable(isoformat) else None
+
+    @staticmethod
+    def _runtime_health_status(checks: list[Any]) -> str:
+        statuses = {
+            EvidenceAcquisitionService._safe_state(getattr(check, "status", None))
+            for check in checks
+        }
+        if "unhealthy" in statuses:
+            return "unhealthy"
+        if "degraded" in statuses:
+            return "degraded"
+        if not statuses or "unknown" in statuses:
+            return "unknown"
+        if statuses == {"healthy"}:
+            return "healthy"
+        return "unknown"
+
+    def diagnostics(self) -> dict[str, Any]:
+        """Return read-only process diagnostics without performing provider I/O.
+
+        Runtime counts and health checks describe this API process. They are not
+        workspace connection totals, Evidence Registry lifecycle counts or proof
+        that a provider connection is verified.
+        """
+        information = self.runtime.information
+        statistics = self.runtime.statistics
+        provider_statistics = self.runtime.providers.statistics()
+        health_monitor = self.runtime.health
+        health_checks = health_monitor.checks()
+        bridge_statistics = self.bridge.statistics()
+        bridge_health = self.bridge.health()
+
+        certification_engine = self.runtime.certification_engine
+        certification_registry = getattr(certification_engine, "registry", None)
+        certification_statistics = (
+            certification_registry.statistics()
+            if certification_registry is not None
+            else None
+        )
+
+        return {
+            "scope": "runtime_process",
+            "runtime_state": self._safe_state(information.state),
+            "runtime_health": self._runtime_health_status(health_checks),
+            "runtime_version": str(getattr(information, "version", "unknown") or "unknown"),
+            "started_at": self._safe_timestamp(getattr(information, "started_at", None)),
+            "last_health_check": self._safe_timestamp(getattr(information, "last_health_check", None)),
+            "last_certification": self._safe_timestamp(getattr(information, "last_certification", None)),
+            "registered_engines": int(statistics.registered_engines),
+            "running_engines": int(statistics.running_engines),
+            "failed_engines": int(statistics.failed_engines),
+            "registered_providers": int(provider_statistics.total),
+            "certified_providers": int(provider_statistics.certified),
+            "active_providers": int(provider_statistics.active),
+            "synchronizing_providers": int(provider_statistics.synchronizing),
+            "failed_providers": int(provider_statistics.failed),
+            "active_connections": int(statistics.active_connections),
+            "synchronization_jobs": int(statistics.synchronization_jobs),
+            "bridge": {
+                "statistics": asdict(bridge_statistics),
+                "health": asdict(bridge_health),
+            },
+            "health_checks": [
+                {
+                    "component": str(check.component),
+                    "status": self._safe_state(check.status),
+                    "checked_at": self._safe_timestamp(check.checked_at),
+                }
+                for check in health_checks
+            ],
+            "certification_engine": {
+                "attached": certification_engine is not None,
+                "results_recorded": int(certification_statistics.providers)
+                if certification_statistics is not None
+                else 0,
+                "summary": asdict(certification_statistics)
+                if certification_statistics is not None
+                else None,
+            },
+        }
+
+    def adapter_registry(self) -> dict[str, Any]:
+        """Return the process provider catalogue and safe certification summaries.
+
+        Provider runtime registration, its boolean certified flag and a
+        completed Certification Engine result are separate facts. Raw provider
+        objects, metadata, credentials and validation payloads are never
+        returned from this projection.
+        """
+        providers = self.runtime.providers.providers()
+        certification_engine = self.runtime.certification_engine
+        certification_registry = getattr(certification_engine, "registry", None)
+        certification_results = (
+            certification_registry.all()
+            if certification_registry is not None
+            else []
+        )
+        certification_by_provider = {
+            str(result.provider).strip().casefold(): result
+            for result in certification_results
+        }
+
+        items: list[dict[str, Any]] = []
+        for provider in providers:
+            name = str(getattr(provider, "name", "") or "").strip()
+            if not name:
+                continue
+            result = certification_by_provider.get(name.casefold())
+            summary = getattr(result, "summary", None) if result is not None else None
+            result_summary = (
+                {
+                    "total_checks": int(summary.total_checks),
+                    "passed_checks": int(summary.passed_checks),
+                    "failed_checks": int(summary.failed_checks),
+                    "warning_checks": int(summary.warning_checks),
+                    "total_duration_ms": float(summary.total_duration_ms),
+                }
+                if summary is not None
+                else None
+            )
+            items.append(
+                {
+                    "provider": name,
+                    "engine": str(getattr(provider, "engine", "") or "unclassified"),
+                    "runtime_state": self._safe_state(getattr(provider, "state", None)),
+                    "runtime_certified_flag": bool(getattr(provider, "certified", False)),
+                    "active": bool(getattr(provider, "active", False)),
+                    "connected": bool(getattr(provider, "connected", False)),
+                    "certification_result": (
+                        {
+                            "engine": str(getattr(result, "engine", "") or ""),
+                            "level": self._safe_state(getattr(result, "level", None)),
+                            "mode": self._safe_state(getattr(result, "mode", None)),
+                            "status": self._safe_state(getattr(result, "status", None)),
+                            "started_at": self._safe_timestamp(getattr(result, "started_at", None)),
+                            "completed_at": self._safe_timestamp(getattr(result, "completed_at", None)),
+                            "summary": result_summary,
+                        }
+                        if result is not None
+                        else None
+                    ),
+                }
+            )
+
+        items.sort(key=lambda item: (item["engine"].casefold(), item["provider"].casefold()))
+        certification_statistics = (
+            certification_registry.statistics()
+            if certification_registry is not None
+            else None
+        )
+        return {
+            "scope": "runtime_process",
+            "runtime_state": self._safe_state(self.runtime.information.state),
+            "certification_engine_attached": certification_engine is not None,
+            "certification_summary": asdict(certification_statistics)
+            if certification_statistics is not None
+            else None,
+            "providers": items,
+        }
 
 
 # ============================================================================
