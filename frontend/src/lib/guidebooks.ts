@@ -70,9 +70,10 @@ export const V2_DOMAIN_GUIDEBOOKS: readonly GuidebookDomain[] = [
     title: "Trust Intelligence",
     descriptor: "Institutional trust synthesis",
     description:
-      "Governed institutional synthesis across lower-pillar states, confidence, readiness, stability, trend, temporal change, material events, revalidation and decision context.",
+      "Understand the eleven lower trust pillars, institutional posture, coverage, confidence, readiness, temporal change, revalidation and decision context.",
     route: "trust-intelligence",
-    publicationState: "IN_PREPARATION",
+    guidebookPath: "/guidebooks/domains/trust-intelligence",
+    publicationState: "PUBLIC_PREVIEW",
     auditState: "AWAITING_AUDIT",
   },
   {
