@@ -20,7 +20,7 @@ assert.equal((domainBlock.match(/publicationState: "IN_PREPARATION"/g) ?? []).le
   "The remaining seven domains must remain in preparation.");
 assert.equal((domainBlock.match(/auditState: "AWAITING_AUDIT"/g) ?? []).length, 8,
   "Internal audit state must remain separately recorded for every domain.");
-assert.match(domainBlock, /number: "01"[\\s\\S]*?publicationState: "PUBLIC_PREVIEW"/,
+assert.match(domainBlock, /number: "01"[\s\S]*?publicationState: "PUBLIC_PREVIEW"/,
   "Evidence Acquisition must be the first public preview.");
 assert.doesNotMatch(domainBlock, /auditState: "PUBLIC_PREVIEW"|publicationState: "AWAITING_AUDIT"/,
   "Publication availability and internal audit state must not be conflated.");
@@ -64,7 +64,7 @@ assert.doesNotMatch(page, /Sign in to inspect|Sign in to select a workspace/,
   "Public guidebook previews must not present sign-in as a prerequisite to reading.");
 assert.match(page, /public preview is readable without an account/i,
   "The public preview's access boundary must be explicit.");
-assert.match(page, /domain\\.publicationState/,
+assert.match(page, /domain\.publicationState/,
   "Publication badges must be driven by the canonical registry state.");
 assert.match(page, /TVS is a verification system within Claim Operations/,
   "The page must explain TVS ownership accurately.");
