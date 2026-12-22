@@ -9,7 +9,10 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from .backblaze_b2_object_lock import BackblazeB2ObjectLockBlobStore
-from .cloudflare_worker_key_provider import CloudflareWorkerEd25519KeyProvider
+from .cloudflare_worker_key_provider import (
+    CloudflareWorkerEd25519KeyProvider,
+    CloudflareWorkerSigningError,
+)
 from .key_registry import SqlAlchemySigningKeyDirectory
 from .preservation_store import PreservationStorageError
 
@@ -121,20 +124,40 @@ class B2CloudflareArtifactIntegrityProviderFactory:
         )
 
     def preflight(self, session_factory: Callable[[], Any]) -> dict[str, str]:
-        self.immutable_store.verify_bucket_configuration()
-        storage_probe = self.immutable_store.verify_write_read_capability()
-        session = session_factory()
+        stage = "bucket_configuration"
+        session = None
         try:
+            self.immutable_store.verify_bucket_configuration()
+
+            stage = "storage_write_read_probe"
+            storage_probe = self.immutable_store.verify_write_read_capability()
+
+            stage = "database_session_creation"
+            session = session_factory()
+
+            stage = "active_signing_key_lookup"
             directory = SqlAlchemySigningKeyDirectory(session)
             record, _lifecycle = directory.get_active_key()
-            challenge = ("TTL-ARTIFACT-INTEGRITY-B2-CLOUDFLARE-PREFLIGHT-V1\x00" + record.key_id).encode("utf-8")
-            signature = self.private_key_provider.sign(record.key_id, challenge)
+
+            challenge = ("TTL-ARTIFACT-INTEGRITY-B2-CLOUDFLARE-PREFLIGHT-V1\\x00" + record.key_id).encode("utf-8")
+            stage = "cloudflare_worker_sign"
+            try:
+                signature = self.private_key_provider.sign(record.key_id, challenge)
+            except CloudflareWorkerSigningError as exc:
+                # The signing adapter exposes only allowlisted status/code/CF-Ray
+                # or transport/parse error details, never headers or response bodies.
+                raise B2CloudflareArtifactIntegrityConfigurationError(
+                    f"Artifact Integrity startup preflight failed at stage={stage}: {exc}"
+                ) from None
+
+            stage = "ed25519_signature_verification"
             try:
                 Ed25519PublicKey.from_public_bytes(record.public_key_bytes).verify(signature, challenge)
             except (InvalidSignature, ValueError):
                 raise B2CloudflareArtifactIntegrityConfigurationError(
                     "Cloudflare Worker signing key does not match the single active public key in the TTL registry"
                 ) from None
+
             return {
                 "provider_id": self.immutable_store.provider_id,
                 "active_key_id": record.key_id,
@@ -145,18 +168,22 @@ class B2CloudflareArtifactIntegrityProviderFactory:
             }
         except B2CloudflareArtifactIntegrityConfigurationError:
             raise
-        except Exception:
+        except Exception as exc:
+            error_type = type(exc).__name__
+            if not error_type.isascii() or not error_type.isalnum() or len(error_type) > 64:
+                error_type = "Unknown"
             raise B2CloudflareArtifactIntegrityConfigurationError(
-                "Cloudflare signing preflight failed; verify the active TTL key, Worker secret bindings and service token"
+                f"Artifact Integrity startup preflight failed at stage={stage}; error_type={error_type}"
             ) from None
         finally:
-            try:
-                session.rollback()
-            except Exception:
-                pass
-            close = getattr(session, "close", None)
-            if callable(close):
-                close()
+            if session is not None:
+                try:
+                    session.rollback()
+                except Exception:
+                    pass
+                close = getattr(session, "close", None)
+                if callable(close):
+                    close()
 
     def close(self) -> None:
         self.immutable_store.close()
