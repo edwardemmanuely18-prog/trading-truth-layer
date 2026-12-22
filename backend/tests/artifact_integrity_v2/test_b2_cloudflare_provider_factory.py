@@ -8,6 +8,7 @@ import sys
 import pytest
 
 from app.services.artifact_integrity_v2 import b2_cloudflare_provider_factory as module
+from app.services.artifact_integrity_v2.cloudflare_worker_key_provider import CloudflareWorkerSigningError
 
 
 @dataclass(frozen=True)
@@ -153,3 +154,104 @@ def test_startup_does_not_register_factory_after_failed_preflight(monkeypatch):
         })
     assert not hasattr(app.state, module.PROVIDER_FACTORY_APP_STATE_ATTR)
     assert store.closed is True
+
+
+
+def test_preflight_preserves_safe_cloudflare_http_failure_diagnostics(monkeypatch):
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    private_key = Ed25519PrivateKey.generate()
+    public_bytes = private_key.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PublicFormat.Raw,
+    )
+    record = SimpleNamespace(
+        key_id="ttl-ed25519-test",
+        public_key_bytes=public_bytes,
+        public_key_sha256="a" * 64,
+    )
+    directory = SimpleNamespace(get_active_key=lambda: (record, None))
+    monkeypatch.setattr(module, "SqlAlchemySigningKeyDirectory", lambda _session: directory)
+
+    class DeniedSigner:
+        def sign(self, _key_id, _message):
+            raise CloudflareWorkerSigningError(
+                "Cloudflare Worker returned HTTP 403; "
+                "worker_error=service_token_invalid; cf_ray=abc123-DAR"
+            )
+
+    factory = module.B2CloudflareArtifactIntegrityProviderFactory(
+        immutable_store=DummyStore(),
+        private_key_provider=DeniedSigner(),
+    )
+    with pytest.raises(module.B2CloudflareArtifactIntegrityConfigurationError) as caught:
+        factory.preflight(lambda: DummySession())
+
+    message = str(caught.value)
+    assert "stage=cloudflare_worker_sign" in message
+    assert "HTTP 403" in message
+    assert "worker_error=service_token_invalid" in message
+    assert "cf_ray=abc123-DAR" in message
+    assert "Authorization" not in message
+    assert "secret" not in message
+
+
+def test_preflight_reports_active_key_database_failure_stage_without_raw_error(monkeypatch):
+    def fail_directory(_session):
+        raise RuntimeError("postgres://user:private-password@host/db")
+
+    monkeypatch.setattr(module, "SqlAlchemySigningKeyDirectory", fail_directory)
+    factory = module.B2CloudflareArtifactIntegrityProviderFactory(
+        immutable_store=DummyStore(),
+        private_key_provider=DummySigner(),
+    )
+    with pytest.raises(module.B2CloudflareArtifactIntegrityConfigurationError) as caught:
+        factory.preflight(lambda: DummySession())
+
+    message = str(caught.value)
+    assert "stage=active_signing_key_lookup" in message
+    assert "error_type=RuntimeError" in message
+    assert "private-password" not in message
+
+
+def test_preflight_preserves_only_allowlisted_b2_permission_diagnostics():
+    class DeniedB2Store(DummyStore):
+        def verify_bucket_configuration(self):
+            raise module.PreservationStorageError(
+                "Backblaze B2 bucket preflight failed "
+                "(operation=GetBucketAcl, provider_code=AccessDenied, http_status=403); "
+                "sensitive-detail-must-not-appear"
+            )
+
+    factory = module.B2CloudflareArtifactIntegrityProviderFactory(
+        immutable_store=DeniedB2Store(),
+        private_key_provider=DummySigner(),
+    )
+    with pytest.raises(module.B2CloudflareArtifactIntegrityConfigurationError) as caught:
+        factory.preflight(lambda: DummySession())
+
+    message = str(caught.value)
+    assert "stage=bucket_configuration" in message
+    assert "operation=GetBucketAcl" in message
+    assert "provider_code=AccessDenied" in message
+    assert "http_status=403" in message
+    assert "sensitive-detail" not in message
+
+
+def test_preflight_reports_storage_probe_failure_stage_without_provider_payload():
+    class BrokenProbeStore(DummyStore):
+        def verify_write_read_capability(self):
+            raise RuntimeError("sensitive-provider-response-must-not-appear")
+
+    factory = module.B2CloudflareArtifactIntegrityProviderFactory(
+        immutable_store=BrokenProbeStore(),
+        private_key_provider=DummySigner(),
+    )
+    with pytest.raises(module.B2CloudflareArtifactIntegrityConfigurationError) as caught:
+        factory.preflight(lambda: DummySession())
+
+    message = str(caught.value)
+    assert "stage=storage_write_read_probe" in message
+    assert "error_type=RuntimeError" in message
+    assert "sensitive-provider-response" not in message
