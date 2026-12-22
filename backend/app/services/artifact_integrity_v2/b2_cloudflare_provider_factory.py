@@ -139,7 +139,7 @@ class B2CloudflareArtifactIntegrityProviderFactory:
             directory = SqlAlchemySigningKeyDirectory(session)
             record, _lifecycle = directory.get_active_key()
 
-            challenge = ("TTL-ARTIFACT-INTEGRITY-B2-CLOUDFLARE-PREFLIGHT-V1\\x00" + record.key_id).encode("utf-8")
+            challenge = ("TTL-ARTIFACT-INTEGRITY-B2-CLOUDFLARE-PREFLIGHT-V1\x00" + record.key_id).encode("utf-8")
             stage = "cloudflare_worker_sign"
             try:
                 signature = self.private_key_provider.sign(record.key_id, challenge)
@@ -168,6 +168,25 @@ class B2CloudflareArtifactIntegrityProviderFactory:
             }
         except B2CloudflareArtifactIntegrityConfigurationError:
             raise
+        except PreservationStorageError as exc:
+            # Preserve only the deliberately allowlisted B2 operation/status
+            # fields. Never expose an arbitrary SDK message or provider payload.
+            safe_b2 = re.search(
+                r"operation=([A-Za-z0-9._-]{1,64}), provider_code=([A-Za-z0-9._-]{1,64}), http_status=(UNKNOWN|[0-9]{3})",
+                str(exc),
+            )
+            if safe_b2:
+                operation, provider_code, http_status = safe_b2.groups()
+                detail = (
+                    f"operation={operation}; provider_code={provider_code}; "
+                    f"http_status={http_status}"
+                )
+                raise B2CloudflareArtifactIntegrityConfigurationError(
+                    f"Artifact Integrity startup preflight failed at stage={stage}; {detail}"
+                ) from None
+            raise B2CloudflareArtifactIntegrityConfigurationError(
+                f"Artifact Integrity startup preflight failed at stage={stage}; error_type=PreservationStorageError"
+            ) from None
         except Exception as exc:
             error_type = type(exc).__name__
             if not error_type.isascii() or not error_type.isalnum() or len(error_type) > 64:
