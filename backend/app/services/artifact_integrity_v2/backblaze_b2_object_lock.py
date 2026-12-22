@@ -143,11 +143,13 @@ class BackblazeB2ObjectLockBlobStore(ImmutableBlobStore):
 
     def verify_bucket_configuration(self) -> dict[str, str]:
         """Verify B2 versioning, COMPLIANCE default retention, private ACL, and no lifecycle expiry."""
+        operation = "GetBucketVersioning"
         try:
             versioning = self._client.get_bucket_versioning(Bucket=self.bucket_name)
             if str(versioning.get("Status", "")).upper() != "ENABLED":
                 raise PreservationStorageError("B2 bucket versioning must be enabled")
 
+            operation = "GetObjectLockConfiguration"
             lock_response = self._client.get_object_lock_configuration(Bucket=self.bucket_name)
             lock = lock_response.get("ObjectLockConfiguration") or {}
             if str(lock.get("ObjectLockEnabled", "")).upper() != "ENABLED":
@@ -161,10 +163,12 @@ class BackblazeB2ObjectLockBlobStore(ImmutableBlobStore):
                     "B2 bucket default retention must exactly match the configured COMPLIANCE retention days"
                 )
 
+            operation = "GetBucketAcl"
             self._verify_private_acl()
 
             # Fail closed if lifecycle rules cannot be read. Any rule is blocked:
             # even a non-expiration rule needs deliberate review for this bucket.
+            operation = "GetBucketLifecycleConfiguration"
             try:
                 lifecycle = self._client.get_bucket_lifecycle_configuration(Bucket=self.bucket_name)
             except Exception as exc:
@@ -172,8 +176,11 @@ class BackblazeB2ObjectLockBlobStore(ImmutableBlobStore):
                 if code == "NoSuchLifecycleConfiguration" and status in {None, 404}:
                     lifecycle = {"Rules": []}
                 else:
+                    safe_code = code if re.fullmatch(r"[A-Za-z0-9._-]{1,64}", code or "") else "UNKNOWN"
+                    status_label = str(status) if status is not None else "UNKNOWN"
                     raise PreservationStorageError(
-                        "B2 lifecycle configuration could not be inspected; grant readBucketLifecycleRules and retry"
+                        "B2 lifecycle configuration could not be inspected; grant readBucketLifecycleRules "
+                        f"and retry (operation={operation}, provider_code={safe_code}, http_status={status_label})"
                     ) from None
             rules = lifecycle.get("Rules") if isinstance(lifecycle, dict) else None
             if rules:
@@ -202,11 +209,16 @@ class BackblazeB2ObjectLockBlobStore(ImmutableBlobStore):
             self._verified = False
             self._capabilities = StorageCapabilities(False, False, False, False)
             raise
-        except Exception:
+        except Exception as exc:
             self._verified = False
             self._capabilities = StorageCapabilities(False, False, False, False)
+            code, status = _error_fields(exc)
+            safe_code = code if re.fullmatch(r"[A-Za-z0-9._-]{1,64}", code or "") else "UNKNOWN"
+            status_label = str(status) if status is not None else "UNKNOWN"
             raise PreservationStorageError(
-                "Backblaze B2 bucket preflight failed; verify S3 endpoint, app-key capabilities and bucket configuration"
+                "Backblaze B2 bucket preflight failed "
+                f"(operation={operation}, provider_code={safe_code}, http_status={status_label}); "
+                "verify endpoint, app-key capabilities, bucket scope and bucket configuration"
             ) from None
 
     def _head(self, key: str, version_id: str | None = None) -> dict[str, Any]:
