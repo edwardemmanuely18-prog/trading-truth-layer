@@ -6,7 +6,9 @@ on:
       - main
     paths:
       - "backend/app/services/artifact_integrity_v2/database.py"
+      - "backend/app/services/artifact_integrity_v2/backblaze_b2_object_lock.py"
       - "backend/tests/artifact_integrity_v2/test_database_isolation.py"
+      - "backend/tests/artifact_integrity_v2/test_backblaze_b2_object_lock.py"
       - ".github/workflows/aiv2-render-production-runtime.yml"
 
 permissions:
@@ -41,8 +43,14 @@ jobs:
           python -m pip install -r requirements.txt
           python -m pip install pytest
 
-      - name: Compile AIV2 database provider
-        run: python -m compileall -q app/services/artifact_integrity_v2/database.py
+      - name: Compile AIV2 database and preservation providers
+        run: |
+          python -m compileall -q \
+            app/services/artifact_integrity_v2/database.py \
+            app/services/artifact_integrity_v2/backblaze_b2_object_lock.py
 
-      - name: Run focused production database isolation tests
-        run: python -m pytest -q tests/artifact_integrity_v2/test_database_isolation.py
+      - name: Run focused production database and B2 preflight tests
+        run: |
+          python -m pytest -q \
+            tests/artifact_integrity_v2/test_database_isolation.py \
+            tests/artifact_integrity_v2/test_backblaze_b2_object_lock.py
