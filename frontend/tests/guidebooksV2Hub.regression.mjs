@@ -529,7 +529,7 @@ assert.match(domain08PublicContent, /data governance as partially implemented/i)
 assert.match(domain08PublicContent, /public-trust preferences as planned/i);
 assert.match(domain08PublicContent, /record-level expiry evaluation, preservation-hold integration, archival execution and disposition are not enabled/i);
 assert.match(domain08PublicContent, /does not hard-delete the workspace or cascade-delete/i);
-assert.match(domain08PublicContent, /reserved\\/future implementation route/i);
+assert.ok(domain08PublicContent.includes("reserved/future implementation route"));
 assert.match(domain08PublicContent, /no dedicated digital-signature registry is exposed/i);
 assert.match(domain08PublicContent, /Administration owns the external participant, request, invitation and scoped-participation records/i);
 assert.match(domain08PublicContent, /does not itself create canonical evidence registration/i);
