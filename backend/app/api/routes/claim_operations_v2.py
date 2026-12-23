@@ -1,6 +1,7 @@
 
 from __future__ import annotations
 
+import gc
 from contextlib import ExitStack
 import logging
 from dataclasses import fields, is_dataclass, replace
@@ -929,6 +930,11 @@ def _run_materialization_operation(
             )
             del materialized
             del claim
+            del claim_result
+            del identity
+            del scope
+            del materializer
+            del claim_service
             gc.collect()
     except Exception as exc:
         traceback.print_exc()
