@@ -207,6 +207,7 @@ class _TTLDocument(BaseDocTemplate):
         self._classification = classification
         self._footer = footer
         self._toc_keys: set[str] = set()
+        self._toc_index = 0
         super().__init__(
             buffer,
             pagesize=A4,
@@ -244,6 +245,13 @@ class _TTLDocument(BaseDocTemplate):
         canvas.drawRightString(page_width - 16 * mm, 11 * mm, f"{doc.page}")
         canvas.restoreState()
 
+    def beforeDocument(self) -> None:
+        # multiBuild lays out the document more than once. ReportLab requires
+        # TOC notifications on every pass; reset pass-local outline tracking
+        # while keeping bookmark keys deterministic for stable destinations.
+        self._toc_keys.clear()
+        self._toc_index = 0
+
     def afterFlowable(self, flowable: Any) -> None:
         if not isinstance(flowable, Paragraph):
             return
@@ -252,15 +260,17 @@ class _TTLDocument(BaseDocTemplate):
             return
         level = 0 if style_name == "TTLSection" else 1
         label = flowable.getPlainText()
-        key = "ttl-" + sha1(f"{self.page}:{label}".encode("utf-8")).hexdigest()[:16]
-        if key in self._toc_keys:
-            return
-        self._toc_keys.add(key)
-        self.canv.bookmarkPage(key)
-        try:
-            self.canv.addOutlineEntry(label[:120], key, level=level, closed=False)
-        except (ValueError, KeyError):
-            pass
+        self._toc_index += 1
+        key = "ttl-" + sha1(
+            f"{level}:{self._toc_index}:{label}".encode("utf-8")
+        ).hexdigest()[:16]
+        if key not in self._toc_keys:
+            self._toc_keys.add(key)
+            self.canv.bookmarkPage(key)
+            try:
+                self.canv.addOutlineEntry(label[:120], key, level=level, closed=False)
+            except (ValueError, KeyError):
+                pass
         self.notify("TOCEntry", (level, label, self.page, key))
 
 
@@ -486,6 +496,9 @@ class ReportLabAllocatorPDFRenderer:
             ]))
             return [table, Spacer(1, 4)]
         if isinstance(block, TableBlock):
+            result: list[Any] = []
+            if block.title:
+                result.append(Paragraph(escape(block.title), styles["subsection"]))
             data = [[Paragraph(escape(column), styles["table_header"]) for column in block.columns]]
             for row in block.rows:
                 data.append([Paragraph(escape(_value_text(cell)), styles["table_cell"]) for cell in row])
@@ -501,7 +514,7 @@ class ReportLabAllocatorPDFRenderer:
                 ("TOPPADDING", (0, 0), (-1, -1), 5),
                 ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
             ]))
-            result: list[Any] = [table]
+            result.append(table)
             if block.note:
                 result.append(Paragraph(escape(block.note), styles["small"]))
             return result + [Spacer(1, 5)]
@@ -529,6 +542,9 @@ class ReportLabAllocatorPDFRenderer:
                 output.append(Paragraph(escape(block.note), styles["small"]))
             return output + [Spacer(1, 5)]
         if isinstance(block, TimelineBlock):
+            output: list[Any] = []
+            if block.title:
+                output.append(Paragraph(escape(block.title), styles["subsection"]))
             data = [[Paragraph(label, styles["table_header"]) for label in ("When", "Event", "Details", "State")]]
             for event in block.events:
                 data.append([
@@ -548,7 +564,7 @@ class ReportLabAllocatorPDFRenderer:
                 ("TOPPADDING", (0, 0), (-1, -1), 4),
                 ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
             ]))
-            return [table, Spacer(1, 5)]
+            return output + [table, Spacer(1, 5)]
         if isinstance(block, FindingBlock):
             lines = [
                 Paragraph(escape(block.title), styles["callout_title"]),
