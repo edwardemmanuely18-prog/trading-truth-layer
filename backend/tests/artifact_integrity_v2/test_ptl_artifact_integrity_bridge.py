@@ -279,3 +279,81 @@ def test_ptl_pdf_render_path_embeds_exact_claim_qr_before_storage() -> None:
     assert "verification_ref=verification_ref" in create_builder
     assert "rendered.content" in create_builder
     assert 'render_input_sha256=str(lineage["snapshot_sha256"])' in create_builder
+
+
+
+def test_allocator_report_source_identity_accepts_multiple_exact_selected_claim_versions():
+    from app.services.artifact_integrity_v2.public_verification import (
+        _validate_allocator_source_identity,
+    )
+
+    _validate_allocator_source_identity(
+        {
+            "workspace_id": 17,
+            "subject_id": "c3db2d69-90cf-4eab-9677-65c4e7d4dd18",
+            "subject_version": 4,
+            "claims": [
+                {
+                    "claim_id": 61,
+                    "version_number": 1,
+                    "ucs_snapshot_ref": "ucs-v2:61:1:canonical",
+                },
+                {
+                    "claim_id": 60,
+                    "version_number": 3,
+                    "ucs_snapshot_ref": "ucs-v2:60:3:canonical",
+                },
+            ],
+        },
+        workspace_id=17,
+    )
+
+
+@pytest.mark.parametrize(
+    "internal_refs,workspace_id,error",
+    [
+        (
+            {
+                "workspace_id": 18,
+                "subject_id": "c3db2d69-90cf-4eab-9677-65c4e7d4dd18",
+                "subject_version": 4,
+                "claims": [{"claim_id": 61, "version_number": 1, "ucs_snapshot_ref": "ucs-v2:61:1"}],
+            },
+            17,
+            "authorized workspace",
+        ),
+        (
+            {
+                "workspace_id": 17,
+                "subject_id": "c3db2d69-90cf-4eab-9677-65c4e7d4dd18",
+                "subject_version": 4,
+                "claims": [
+                    {"claim_id": 61, "version_number": 1, "ucs_snapshot_ref": "ucs-v2:61:1"},
+                    {"claim_id": 61, "version_number": 1, "ucs_snapshot_ref": "ucs-v2:61:1"},
+                ],
+            },
+            17,
+            "duplicate canonical claim version",
+        ),
+        (
+            {
+                "workspace_id": 17,
+                "subject_id": "c3db2d69-90cf-4eab-9677-65c4e7d4dd18",
+                "subject_version": 4,
+                "claims": [{"claim_id": 61, "version_number": 0, "ucs_snapshot_ref": "ucs-v2:61:0"}],
+            },
+            17,
+            "exact canonical claim-version",
+        ),
+    ],
+)
+def test_allocator_report_source_identity_fails_closed_for_invalid_lineage(
+    internal_refs, workspace_id, error
+):
+    from app.services.artifact_integrity_v2.public_verification import (
+        PublicArtifactVerificationValidationError,
+        _validate_allocator_source_identity,
+    )
+
+    with pytest.raises(PublicArtifactVerificationValidationError, match=error):
+        _validate_allocator_source_identity(internal_refs, workspace_id=workspace_id)
