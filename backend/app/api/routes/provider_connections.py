@@ -1213,7 +1213,10 @@ def _enqueue_mt5_agent_acquisition(
     actor_user_id: int,
 ) -> JSONResponse:
     """Queue a native Agent acquisition instead of starting MT5 in the hosted API."""
-    from app.api.acquisition_entitlement import ensure_acquisition_adapter_access
+    from app.api.acquisition_entitlement import (
+        MT5_WINDOWS_AGENT_ADAPTER_KEY,
+        ensure_acquisition_adapter_access,
+    )
     from app.mt5_evidence_scope import MT5_EVIDENCE_CATEGORIES
 
     # Keep the generic Provider Connections synchronization action subject to
@@ -1223,6 +1226,7 @@ def _enqueue_mt5_agent_acquisition(
         workspace_id=int(workspace_id),
         engine_key="desktop_trading",
         provider_code="mt5",
+        adapter_key=MT5_WINDOWS_AGENT_ADAPTER_KEY,
     )
 
     from app.services.provider_source_context.service import provider_source_context_service

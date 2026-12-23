@@ -13,6 +13,7 @@ import json
 import logging
 import math
 import os
+import re
 import time
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -262,6 +263,48 @@ def _discover_selected_terminal(
     }
 
 
+_ACCOUNT_LABEL_RE = re.compile(r"^Account ••••[A-Za-z0-9]{0,4}$")
+
+
+def _apply_selected_account_identity(
+    evidence_payload: dict[str, Any],
+    *,
+    account_ref: str,
+    account_label: str,
+    account_selected: bool,
+) -> None:
+    """Project only the opaque account ref and safe display label into evidence.
+
+    MT5's native account owner/name is private display data. The canonical
+    Account Evidence contract requires a name, so use the already-masked
+    inventory label rather than dropping the field or forwarding the native
+    account name.
+    """
+    if not account_selected:
+        evidence_payload.pop("account", None)
+        return
+
+    account_payload = evidence_payload.get("account")
+    if not isinstance(account_payload, dict):
+        raise MT5AcquisitionError(
+            "mt5_account_evidence_missing",
+            "The selected MT5 account evidence was not returned by the terminal.",
+        )
+
+    safe_label = str(account_label or "").strip()
+    if not _ACCOUNT_LABEL_RE.fullmatch(safe_label):
+        raise MT5AcquisitionError(
+            "mt5_account_label_invalid",
+            "The selected MT5 account does not have a valid masked display label.",
+        )
+
+    account_payload["login"] = account_ref
+    account_payload["broker_account_id"] = account_ref
+    account_payload["account_name"] = safe_label
+    account_payload.pop("account_number", None)
+    account_payload.pop("account_id", None)
+
+
 def execute_mt5_agent_command(command: Mapping[str, Any], state_store: AgentStateStore) -> dict[str, Any]:
     """Execute one server-authorized MT5 verify/acquire command on the local terminal."""
     command_type = str(command.get("command_type") or "")
@@ -323,19 +366,12 @@ def execute_mt5_agent_command(command: Mapping[str, Any], state_store: AgentStat
             "environment": selection["environment"],
             "account_ref": selection["account_ref"],
         }
-        account_payload = evidence_payload.get("account")
-        if "account" in selection["evidence_categories"] and isinstance(account_payload, dict):
-            # The adapter's canonical normalizer renames MT5's native login to
-            # broker_account_id. Both forms must contain only the HMAC ref.
-            account_payload["login"] = selection["account_ref"]
-            account_payload["broker_account_id"] = selection["account_ref"]
-            account_payload.pop("account_number", None)
-            account_payload.pop("account_id", None)
-            # The account owner's display name is not part of the selected
-            # pseudonymous account evidence contract.
-            account_payload.pop("account_name", None)
-        else:
-            evidence_payload.pop("account", None)
+        _apply_selected_account_identity(
+            evidence_payload,
+            account_ref=selection["account_ref"],
+            account_label=str(account_metadata.get("account_label") or ""),
+            account_selected="account" in selection["evidence_categories"],
+        )
         encoded = json.dumps(evidence_payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
         if len(encoded) > _MAX_RESULT_BYTES:
             raise MT5AcquisitionError("mt5_evidence_payload_too_large", "The MT5 evidence result exceeds the secure Agent transport limit. Reduce the evidence scope or history window.")
