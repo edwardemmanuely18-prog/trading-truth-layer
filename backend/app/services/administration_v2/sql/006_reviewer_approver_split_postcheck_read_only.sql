@@ -5,6 +5,11 @@ DECLARE
     p public.workspace_access_profiles%ROWTYPE;
     v public.workspace_access_profile_versions%ROWTYPE;
     v_count integer;
+    v_profile_count integer;
+    v_active_count integer;
+    v_archived_count integer;
+    v_version_count integer;
+    v_grant_count integer;
     v_level text;
     v_access text;
 BEGIN
@@ -14,6 +19,7 @@ BEGIN
         WHERE profile_type='system' AND profile_code=template->>'profile_code';
         IF NOT FOUND OR p.profile_key <> template->>'profile_key'
            OR p.workspace_id IS NOT NULL OR p.name <> template->>'name'
+           OR p.description IS DISTINCT FROM template->>'description'
            OR p.status <> template->>'status' THEN
             RAISE EXCEPTION 'Postcheck failed: profile % identity/status mismatch.',template->>'profile_code';
         END IF;
@@ -57,6 +63,37 @@ BEGIN
     ) THEN
         RAISE EXCEPTION 'Postcheck failed: a historic combined-profile assignment no longer resolves to the retained archived profile and published version.';
     END IF;
+    SELECT count(*) INTO v_profile_count
+    FROM public.workspace_access_profiles
+    WHERE profile_type='system' AND workspace_id IS NULL
+      AND profile_code IN ('workspace_owner','workspace_administrator','domain_operator','reviewer_approver','reviewer','approver','auditor','billing_administrator','read_only_viewer');
+    SELECT count(*) INTO v_active_count
+    FROM public.workspace_access_profiles
+    WHERE profile_type='system' AND workspace_id IS NULL AND status='active'
+      AND profile_code IN ('workspace_owner','workspace_administrator','domain_operator','reviewer_approver','reviewer','approver','auditor','billing_administrator','read_only_viewer');
+    SELECT count(*) INTO v_archived_count
+    FROM public.workspace_access_profiles
+    WHERE profile_type='system' AND workspace_id IS NULL AND status='archived'
+      AND profile_code IN ('workspace_owner','workspace_administrator','domain_operator','reviewer_approver','reviewer','approver','auditor','billing_administrator','read_only_viewer');
+    SELECT count(*) INTO v_version_count
+    FROM public.workspace_access_profile_versions v
+    JOIN public.workspace_access_profiles p ON p.id=v.profile_id
+    WHERE p.profile_type='system' AND p.workspace_id IS NULL
+      AND p.profile_code IN ('workspace_owner','workspace_administrator','domain_operator','reviewer_approver','reviewer','approver','auditor','billing_administrator','read_only_viewer')
+      AND v.version_number=1 AND v.status='published';
+    SELECT count(*) INTO v_grant_count
+    FROM public.workspace_access_profile_domain_grants g
+    JOIN public.workspace_access_profile_versions v ON v.id=g.profile_version_id
+    JOIN public.workspace_access_profiles p ON p.id=v.profile_id
+    WHERE p.profile_type='system' AND p.workspace_id IS NULL
+      AND p.profile_code IN ('workspace_owner','workspace_administrator','domain_operator','reviewer_approver','reviewer','approver','auditor','billing_administrator','read_only_viewer')
+      AND v.version_number=1;
+
+    IF v_profile_count <> 9 OR v_active_count <> 8 OR v_archived_count <> 1
+       OR v_version_count <> 9 OR v_grant_count <> 81 THEN
+        RAISE EXCEPTION 'Postcheck failed: system profiles %, active %, archived %, published v1 %, v1 domain grants %; expected 9, 8, 1, 9, 81.',
+            v_profile_count,v_active_count,v_archived_count,v_version_count,v_grant_count;
+    END IF;
 END;
 $reviewer_approver_split_postcheck$;
 
@@ -71,4 +108,4 @@ WHERE p.profile_type='system'
   AND p.profile_code IN ('reviewer_approver','reviewer','approver')
 GROUP BY p.profile_code,p.name,p.status,v.version_number,v.status,v.content_hash,v.id
 ORDER BY p.profile_code;
-SELECT 'REVIEWER_APPROVER_SPLIT_POSTCHECK=PASS' AS result, 8 AS active_system_profiles_including_owner, 1 AS archived_legacy_profile;
+SELECT 'REVIEWER_APPROVER_SPLIT_POSTCHECK=PASS' AS result, 9 AS total_system_profiles, 8 AS active_system_profiles, 1 AS archived_legacy_profile, 9 AS published_v1_versions, 81 AS published_v1_domain_grants;
