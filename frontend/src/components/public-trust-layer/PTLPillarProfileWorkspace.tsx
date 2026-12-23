@@ -24,6 +24,7 @@ import {
   getPTLInstitutionalClaimVersionEventsTimeline,
   getPTLSubject,
   type PTLInstitutionalClaim,
+  type PTLInstitutionalClaimEvidenceAssuranceDetail,
   type PTLInstitutionalClaimPillar,
   type PTLInstitutionalClaimsProjection,
   type PTLInstitutionalClaimVersionTIAnalyticsProjection,
