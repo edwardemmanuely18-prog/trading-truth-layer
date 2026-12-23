@@ -273,6 +273,7 @@ class ReportLabAllocatorPDFRenderer:
         *,
         verification_uri: str | None = None,
         verification_ref: str | None = None,
+        verification_kind: VerificationKind = "REPORT_ARTIFACT",
         verification_title: str | None = None,
         verification_description: str | None = None,
     ) -> RenderedArtifact:
@@ -288,7 +289,7 @@ class ReportLabAllocatorPDFRenderer:
         if bool(verification_uri) != bool(verification_ref):
             raise ValueError("verification_uri and verification_ref must be supplied together")
         presentation = (
-            get_verification_presentation("PUBLIC_REPORT_V2")
+            get_verification_presentation(verification_kind)
             if verification_uri
             else None
         )
@@ -434,6 +435,7 @@ class ReportLabAllocatorPDFRenderer:
             document,
             verification_uri=verification_uri,
             verification_ref=verification_ref,
+            verification_kind=verification_kind,
             verification_title=verification_title,
             verification_description=verification_description,
         )
