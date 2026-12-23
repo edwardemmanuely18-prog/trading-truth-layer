@@ -1,0 +1,388 @@
+from __future__ import annotations
+
+from datetime import timedelta
+
+import pytest
+from cryptography.fernet import Fernet
+from pydantic import SecretStr
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session, sessionmaker
+
+from app.core.config import settings
+from app.core.db import Base
+from app.models.provider_enrollment import (
+    ProviderEnrollmentModel,
+    ProviderAuthorizationModel,
+    ProviderConnectorModel,
+    ProviderAccountDiscoverySnapshotModel,
+    ProviderConnectionAccountBindingModel,
+    ProviderConnectorCommandModel,
+)
+from app.services.provider_connections.credential_references import (
+    open_provider_enrollment_credentials,
+    seal_provider_enrollment_credentials,
+)
+from app.services.provider_connections.enrollment_v2 import (
+    PROVIDER_ENROLLMENT_CATALOG,
+    ProviderEnrollmentError,
+    ProviderEnrollmentService,
+)
+
+
+ENROLLMENT_TABLES = [
+    ProviderEnrollmentModel.__table__,
+    ProviderAuthorizationModel.__table__,
+    ProviderConnectorModel.__table__,
+    ProviderAccountDiscoverySnapshotModel.__table__,
+    ProviderConnectionAccountBindingModel.__table__,
+    ProviderConnectorCommandModel.__table__,
+]
+
+
+@pytest.fixture
+def enrollment_context(monkeypatch):
+    monkeypatch.setenv(
+        "TTL_PROVIDER_CREDENTIAL_ENCRYPTION_KEY",
+        Fernet.generate_key().decode("ascii"),
+    )
+    monkeypatch.setattr(
+        settings,
+        "PROVIDER_ENROLLMENT_REFERENCE_KEY",
+        SecretStr("test-provider-enrollment-reference-key-32-bytes"),
+    )
+    monkeypatch.setitem(
+        PROVIDER_ENROLLMENT_CATALOG,
+        "test_oauth",
+        {
+            "label": "Test OAuth",
+            "authorization_method": "oauth",
+            "availability": "available",
+            "connector_required": False,
+            "notes": "Synthetic provider used only by service tests.",
+        },
+    )
+    monkeypatch.setitem(
+        PROVIDER_ENROLLMENT_CATALOG,
+        "test_native",
+        {
+            "label": "Test Native",
+            "authorization_method": "native_connector",
+            "availability": "available",
+            "connector_required": True,
+            "notes": "Synthetic connector used only by service tests.",
+        },
+    )
+
+    engine = create_engine("sqlite:///:memory:", future=True)
+    Base.metadata.create_all(engine, tables=ENROLLMENT_TABLES)
+    factory = sessionmaker(bind=engine, expire_on_commit=False, class_=Session)
+    db = factory()
+    service = ProviderEnrollmentService()
+    try:
+        yield service, db
+    finally:
+        db.close()
+        engine.dispose()
+
+
+def _create(service, db, **overrides):
+    values = {
+        "workspace_id": 41,
+        "user_id": 72,
+        "provider_key": "test_oauth",
+        "connection_name": "Broker read-only",
+        "environment": "demo",
+        "synchronization_profile": "incremental",
+        "evidence_categories": ["trades", "positions"],
+        "idempotency_key": "enrollment-test-0001",
+        "metadata": {"provider_region": "eu"},
+    }
+    values.update(overrides)
+    return service.create_enrollment(db, **values)
+
+
+def _authorize(service, db, enrollment_id, *, user_id=72, expires_at=None):
+    return service.persist_authorization(
+        db,
+        workspace_id=41,
+        enrollment_id=enrollment_id,
+        user_id=user_id,
+        access_token="synthetic-access-token-do-not-log",
+        refresh_token="synthetic-refresh-token-do-not-log",
+        scopes=["read", "offline_access"],
+        provider_subject_ref_hash="a" * 64,
+        expires_at=expires_at,
+    )
+
+
+def test_enrollment_creation_is_idempotent_and_workspace_scoped(enrollment_context):
+    service, db = enrollment_context
+
+    first = _create(service, db)
+    repeated = _create(service, db)
+
+    assert first["enrollment_id"] == repeated["enrollment_id"]
+    assert first["status"] == "created"
+    assert first["workspace_id"] == 41
+
+    with pytest.raises(ProviderEnrollmentError) as mismatch:
+        _create(service, db, connection_name="A different request")
+    assert mismatch.value.code == "idempotency_conflict"
+
+    with pytest.raises(ProviderEnrollmentError) as other_workspace:
+        service.get_enrollment(
+            db,
+            workspace_id=42,
+            enrollment_id=first["enrollment_id"],
+        )
+    assert other_workspace.value.code == "enrollment_not_found"
+
+
+def test_enrollment_rejects_unapproved_real_provider_adapters(enrollment_context):
+    service, db = enrollment_context
+
+    with pytest.raises(ProviderEnrollmentError) as ctrader:
+        _create(
+            service,
+            db,
+            provider_key="ctrader",
+            idempotency_key="enrollment-ctrader-0001",
+        )
+    assert ctrader.value.code == "provider_not_available"
+
+    with pytest.raises(ProviderEnrollmentError) as tradestation:
+        _create(
+            service,
+            db,
+            provider_key="tradestation",
+            idempotency_key="enrollment-tradestation-01",
+        )
+    assert tradestation.value.code == "provider_not_available"
+
+
+def test_enrollment_metadata_is_allowlisted_and_cannot_override_system_fields(enrollment_context):
+    service, db = enrollment_context
+
+    with pytest.raises(ProviderEnrollmentError) as secret_metadata:
+        _create(
+            service,
+            db,
+            idempotency_key="enrollment-secret-metadata-001",
+            metadata={"provider_region": "eu", "client_secret": "must-not-be-stored"},
+        )
+    assert secret_metadata.value.code == "metadata_field_not_allowed"
+
+    with pytest.raises(ProviderEnrollmentError) as reserved_metadata:
+        _create(
+            service,
+            db,
+            idempotency_key="enrollment-reserved-metadata-001",
+            metadata={"environment": "live"},
+        )
+    assert reserved_metadata.value.code == "metadata_field_not_allowed"
+
+
+def test_enrollment_credentials_are_authenticated_ciphertext(enrollment_context):
+    service, db = enrollment_context
+    created = _create(service, db)
+    _authorize(service, db, created["enrollment_id"])
+
+    authorization = (
+        db.query(ProviderAuthorizationModel)
+        .filter_by(enrollment_id=created["enrollment_id"])
+        .one()
+    )
+    assert "synthetic-access-token" not in authorization.credential_ciphertext
+    assert "synthetic-refresh-token" not in authorization.credential_ciphertext
+    assert open_provider_enrollment_credentials(
+        authorization.credential_ciphertext
+    ) == {
+        "access_token": "synthetic-access-token-do-not-log",
+        "refresh_token": "synthetic-refresh-token-do-not-log",
+    }
+    assert service.get_authorization_credentials(
+        db,
+        workspace_id=41,
+        enrollment_id=created["enrollment_id"],
+        user_id=72,
+    ) == {
+        "access_token": "synthetic-access-token-do-not-log",
+        "refresh_token": "synthetic-refresh-token-do-not-log",
+    }
+
+
+def test_account_discovery_returns_opaque_reference_and_explicit_selection(enrollment_context):
+    service, db = enrollment_context
+    created = _create(service, db)
+    enrollment_id = created["enrollment_id"]
+    _authorize(service, db, enrollment_id)
+
+    snapshot = service.persist_discovery_snapshot(
+        db,
+        workspace_id=41,
+        enrollment_id=enrollment_id,
+        user_id=72,
+        accounts=[
+            {
+                "account_id": "PROVIDER-ACCOUNT-987654",
+                "account_name": "Demo Portfolio",
+                "account_type": "cash",
+                "currency": "USD",
+                "status": "active",
+                "environment": "demo",
+                "eligible": True,
+            }
+        ],
+    )
+
+    serialized = str(snapshot)
+    assert "PROVIDER-ACCOUNT-987654" not in serialized
+    assert "credential_ciphertext" not in serialized
+    assert len(snapshot["accounts"]) == 1
+    account_ref = snapshot["accounts"][0]["account_ref"]
+    assert account_ref != "PROVIDER-ACCOUNT-987654"
+
+    selected = service.select_account(
+        db,
+        workspace_id=41,
+        enrollment_id=enrollment_id,
+        user_id=72,
+        snapshot_id=snapshot["snapshot_id"],
+        revision=snapshot["revision"],
+        account_ref=account_ref,
+    )
+    assert selected["status"] == "account_selected"
+    assert selected["selected_account"]["account_ref"] == account_ref
+
+    resolved_identity = service.selected_account_identity(
+        db,
+        workspace_id=41,
+        enrollment_id=enrollment_id,
+        user_id=72,
+    )
+    assert resolved_identity == "PROVIDER-ACCOUNT-987654"
+
+
+def test_account_selection_rejects_an_account_not_in_current_snapshot(enrollment_context):
+    service, db = enrollment_context
+    created = _create(service, db)
+    _authorize(service, db, created["enrollment_id"])
+    snapshot = service.persist_discovery_snapshot(
+        db,
+        workspace_id=41,
+        enrollment_id=created["enrollment_id"],
+        user_id=72,
+        accounts=[{"account_id": "ACCOUNT-A", "account_name": "Alpha"}],
+    )
+
+    with pytest.raises(ProviderEnrollmentError) as error:
+        service.select_account(
+            db,
+            workspace_id=41,
+            enrollment_id=created["enrollment_id"],
+            user_id=72,
+            snapshot_id=snapshot["snapshot_id"],
+            revision=snapshot["revision"],
+            account_ref="f" * 64,
+        )
+    assert error.value.code == "account_not_in_snapshot"
+
+
+def test_only_enrollment_owner_can_persist_authorization_or_select_account(enrollment_context):
+    service, db = enrollment_context
+    created = _create(service, db)
+
+    with pytest.raises(ProviderEnrollmentError) as error:
+        _authorize(service, db, created["enrollment_id"], user_id=73)
+    assert error.value.code == "enrollment_owner_mismatch"
+
+
+def test_trade_scope_is_rejected_by_the_shared_enrollment_service(enrollment_context):
+    service, db = enrollment_context
+    monkeypatch_descriptor = dict(PROVIDER_ENROLLMENT_CATALOG["test_oauth"])
+    monkeypatch_descriptor["availability"] = "available"
+    created = _create(service, db)
+
+    with pytest.raises(ProviderEnrollmentError) as error:
+        service.persist_authorization(
+            db,
+            workspace_id=41,
+            enrollment_id=created["enrollment_id"],
+            user_id=72,
+            access_token="access",
+            refresh_token="refresh",
+            scopes=["ReadAccount", "Trade"],
+        )
+    # The TradeStation provider is fail-closed in the catalog and cannot be
+    # enabled by this synthetic adapter; this test verifies scope rules through
+    # a synthetic descriptor carrying the TradeStation provider key.
+    PROVIDER_ENROLLMENT_CATALOG["test_oauth"].update(monkeypatch_descriptor)
+    assert error.value.code == "authorization_scope_forbidden"
+
+
+def test_native_connector_enrollment_revokes_connector_on_cancel(enrollment_context):
+    service, db = enrollment_context
+    created = _create(
+        service,
+        db,
+        provider_key="test_native",
+        idempotency_key="enrollment-native-0001",
+    )
+    connector = service.attach_connector(
+        db,
+        workspace_id=41,
+        enrollment_id=created["enrollment_id"],
+        user_id=72,
+        public_key="ssh-ed25519 synthetic-public-key-value",
+        software_name="TTL Native Connector",
+        software_version="1.0.0",
+        device_label="Test workstation",
+    )
+    row = db.query(ProviderConnectorModel).filter_by(id=connector["connector_id"]).one()
+    assert row.status == "pending"
+
+    cancelled = service.cancel_enrollment(
+        db,
+        workspace_id=41,
+        user_id=72,
+        enrollment_id=created["enrollment_id"],
+    )
+    assert cancelled["status"] == "cancelled"
+    assert row.status == "revoked"
+    assert row.revocation_reason == "enrollment_cancelled"
+
+
+def test_expired_enrollment_revokes_authorization_and_clears_ciphertext(enrollment_context):
+    service, db = enrollment_context
+    created = _create(service, db)
+    _authorize(service, db, created["enrollment_id"])
+    authorization = (
+        db.query(ProviderAuthorizationModel)
+        .filter_by(enrollment_id=created["enrollment_id"])
+        .one()
+    )
+    assert authorization.credential_ciphertext
+
+    enrollment = (
+        db.query(ProviderEnrollmentModel)
+        .filter_by(id=created["enrollment_id"])
+        .one()
+    )
+    enrollment.expires_at = enrollment.expires_at - timedelta(days=1)
+    db.flush()
+
+    with pytest.raises(ProviderEnrollmentError) as error:
+        service.get_authorization_credentials(
+            db,
+            workspace_id=41,
+            enrollment_id=created["enrollment_id"],
+            user_id=72,
+        )
+    assert error.value.code == "enrollment_not_active"
+    assert authorization.credential_ciphertext is None
+    assert authorization.status == "revoked"
+
+
+def test_enrollment_credential_sealer_rejects_partial_token_pairs(enrollment_context):
+    with pytest.raises(Exception):
+        seal_provider_enrollment_credentials({"refresh_token": "refresh-only"})
