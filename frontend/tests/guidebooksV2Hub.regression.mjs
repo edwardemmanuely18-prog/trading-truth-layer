@@ -552,7 +552,7 @@ const WORKFLOW_GUIDES = [
       "Evidence Registry owns canonical evidence records.",
       "TVS owns claim verification.",
       "DRAFT", "VERIFIED", "PUBLISHED", "LOCKED",
-      "does not itself create canonical evidence registration",
+      "not automatically a canonical Registry record",
     ],
   },
   {
