@@ -101,7 +101,8 @@ def test_institutional_tvs_detail_withholds_stale_or_hash_mismatched_snapshot(mo
         "source_claim_hash": "a" * 64,
         "current_source_claim_hash": "a" * 64,
     }
-    monkeypatch.setattr(service, "entitlements_v2_enabled", lambda: False)
+    from app.services.public_trust_layer_v2.services import commercial_entitlements
+    monkeypatch.setattr(commercial_entitlements, "entitlements_v2_enabled", lambda: False)
     monkeypatch.setattr(service, "_snapshot_public_claim_projections", lambda *args, **kwargs: {(701, 3): projection})
     monkeypatch.setattr(
         service,
@@ -118,6 +119,9 @@ def test_institutional_tvs_detail_withholds_stale_or_hash_mismatched_snapshot(mo
 
 
 def test_institutional_tvs_detail_does_not_query_non_locked_public_versions(monkeypatch):
+    from app.services.public_trust_layer_v2.services import commercial_entitlements
+    monkeypatch.setattr(commercial_entitlements, "entitlements_v2_enabled", lambda: False)
+
     def forbidden(*args, **kwargs):
         raise AssertionError("A non-LOCKED/PUBLIC claim must not trigger TVS projection reads")
 
