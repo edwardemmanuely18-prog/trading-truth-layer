@@ -1,6 +1,6 @@
 <!-- CUSTOMER_GUIDEBOOK_START -->
 
-# Role 06 — Billing Administrator
+# Role 07 — Billing Administrator
 
 A conservative billing-administration baseline. Dashboard and Administration are Read-only; the other seven operational domains are No Access. Billing-specific sub-capabilities are governed separately.
 
