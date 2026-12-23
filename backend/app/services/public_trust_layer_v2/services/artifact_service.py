@@ -1390,7 +1390,7 @@ def _build_allocator_report(*, db: Session, ucs: ClaimOperationsService, workspa
         claim = _mapping(context["public_claim"])
         verification = _mapping(claim.get("verification"))
         sources.append({
-            "source_ref": f"Canonical claim {context.get('claim_number') or context['claim_id']} · version {context['version_number']}",
+            "source_ref": f"Canonical claim {context.get('claim_number') or context['claim_id']} · claim ID {context['claim_id']} · version {context['version_number']}",
             "source_domain": "CLAIM_OPERATIONS_UCS",
             "object_type": "LOCKED_PUBLIC_CLAIM_VERSION",
             "source_version": str(context["version_number"]),
