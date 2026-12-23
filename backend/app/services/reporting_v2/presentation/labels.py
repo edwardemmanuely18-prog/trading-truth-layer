@@ -22,6 +22,7 @@ _DISPLAY_ALIASES = {
     "GENERATED_INTERNAL_PREVIEW": "Generated Internal Preview",
     "NOT_APPROVED_FOR_PUBLICATION": "Not Approved for Publication",
     "SOURCE_UNAVAILABLE": "Source Unavailable",
+    "PTL_RENDER_INPUT": "PTL Render Input",
 }
 
 _ACRONYMS = {
