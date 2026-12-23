@@ -63,7 +63,7 @@ def test_institutional_intelligence_router_registers_five_read_only_subject_rout
     )
     assert "require_case_access(" in inspect.getsource(get_institutional_subject_investigations)
     assert "_load_exact_subject_claim_version(" in inspect.getsource(get_institutional_subject_claim_version_ti)
-    assert "_load_exact_subject_claim_version(" in inspect.getsource(get_institutional_subject_claim_version_events))
+    assert "_load_exact_subject_claim_version(" in inspect.getsource(get_institutional_subject_claim_version_events)
     assert "list_claim_version_event_timeline(" in inspect.getsource(get_institutional_subject_claim_version_events)
 
 
