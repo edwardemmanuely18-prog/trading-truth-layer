@@ -41,7 +41,8 @@ BEGIN
         ELSE
             IF profile_row.profile_key <> template->>'profile_key'
                OR profile_row.workspace_id IS NOT NULL
-               OR profile_row.name <> template->>'name' THEN
+               OR profile_row.name <> template->>'name'
+               OR (template->>'profile_code' <> 'reviewer_approver' AND profile_row.description IS DISTINCT FROM template->>'description') THEN
                 RAISE EXCEPTION 'Apply stopped: profile % identity conflicts with canonical split payload.', template->>'profile_code';
             END IF;
             IF template->>'status' = 'active' AND profile_row.status <> 'active' THEN
@@ -116,13 +117,14 @@ BEGIN
 
     UPDATE public.workspace_access_profiles
     SET status='archived',
+        description='Legacy combined review-visibility baseline. Archived for new assignments after the Reviewer and Approver profiles were separated. Existing published versions and member assignments are retained for historical reconstruction.',
         archived_at=COALESCE(archived_at,now()),
         archived_by_user_id=NULL,
         archive_reason=COALESCE(archive_reason,'Archived for new assignments after separating Reviewer and Approver; existing published version and assignments retained.')
     WHERE profile_type='system'
       AND profile_code='reviewer_approver'
       AND profile_key='system-profile-reviewer_approver'
-      AND status='active';
+      AND status IN ('active','archived');
 
     IF NOT FOUND AND NOT EXISTS (
         SELECT 1 FROM public.workspace_access_profiles
