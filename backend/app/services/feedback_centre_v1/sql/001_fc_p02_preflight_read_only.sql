@@ -15,7 +15,8 @@ DECLARE
     'ttl_feedback_links_v1',
     'ttl_feedback_attachments_v1',
     'ttl_feedback_platform_access_grants_v1',
-    'ttl_feedback_security_payloads_v1'
+    'ttl_feedback_security_payloads_v1',
+    'ttl_feedback_ai_assessments_v1'
   ];
 BEGIN
   SELECT current_setting('server_version_num')::integer INTO v_pg;
