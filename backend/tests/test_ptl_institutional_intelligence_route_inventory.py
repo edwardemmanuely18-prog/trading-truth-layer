@@ -18,6 +18,7 @@ def test_five_institutional_intelligence_routes_are_registered_under_existing_pt
         "GET|/api/workspaces/{workspace_id}/public-trust-layer/subjects/{subject_id}/institutional-intelligence/investigations|app.api.routes.institutional_profile_intelligence_v2.get_institutional_subject_investigations",
         "GET|/api/workspaces/{workspace_id}/public-trust-layer/subjects/{subject_id}/institutional-intelligence/claims/{claim_id}/versions/{version_number}/trust-intelligence-analytics|app.api.routes.institutional_profile_intelligence_v2.get_institutional_subject_claim_version_ti",
         "GET|/api/workspaces/{workspace_id}/public-trust-layer/subjects/{subject_id}/institutional-intelligence/claims/{claim_id}/versions/{version_number}/events-timeline|app.api.routes.institutional_profile_intelligence_v2.get_institutional_subject_claim_version_events",
+        "GET|/api/workspaces/{workspace_id}/public-trust-layer/subjects/{subject_id}/institutional-intelligence/claims/{claim_id}/versions/{version_number}/evidence-assurance-detail|app.api.routes.institutional_profile_intelligence_v2.get_institutional_subject_claim_version_evidence_assurance",
     }
     rows = [row for row in inventory["routes"] if row.get("route_id") in expected]
 
@@ -32,6 +33,11 @@ def test_five_institutional_intelligence_routes_are_registered_under_existing_pt
     assert "require_v2_optional_mapped_entitlement_feature_trust_intelligence_core" in ti["dependencies"]
     assert "require_v2_capability_claims_read_and_optional_entitlement_feature_claim_operations_access" in ti["dependencies"]
     assert "require_v2_capability_claims_read_and_optional_entitlement_feature_claim_operations_access" in timeline["dependencies"]
+    evidence_assurance = next(row for row in rows if row["endpoint"] == "get_institutional_subject_claim_version_evidence_assurance")
+    assert "require_v2_capability_claims_read_and_optional_entitlement_feature_claim_operations_access" in evidence_assurance["dependencies"]
+    assert "require_v2_optional_mapped_entitlement_feature_public_trust_page_public_claims_verification_records_access" in evidence_assurance["dependencies"]
+    assert evidence_assurance["policy_id"] == "ptl.subjects.read"
+    assert evidence_assurance["minimum_level"] == "read_only"
     assert ti["policy_id"] == timeline["policy_id"] == "ptl.subjects.read"
     assert ti["required_domain"] == timeline["required_domain"] == "public_trust_layer"
     assert ti["minimum_level"] == timeline["minimum_level"] == "read_only"

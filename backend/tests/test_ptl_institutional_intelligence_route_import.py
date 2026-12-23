@@ -25,6 +25,7 @@ def test_institutional_intelligence_router_registers_five_read_only_subject_rout
         "/workspaces/{workspace_id}/public-trust-layer/subjects/{subject_id}/institutional-intelligence/investigations",
         "/workspaces/{workspace_id}/public-trust-layer/subjects/{subject_id}/institutional-intelligence/claims/{claim_id}/versions/{version_number}/trust-intelligence-analytics",
         "/workspaces/{workspace_id}/public-trust-layer/subjects/{subject_id}/institutional-intelligence/claims/{claim_id}/versions/{version_number}/events-timeline",
+        "/workspaces/{workspace_id}/public-trust-layer/subjects/{subject_id}/institutional-intelligence/claims/{claim_id}/versions/{version_number}/evidence-assurance-detail",
     }
     assert set(routes) == expected
     assert all(route.methods == {"GET"} for route in routes.values())
@@ -34,12 +35,14 @@ def test_institutional_intelligence_router_registers_five_read_only_subject_rout
     investigations = routes[next(path for path in routes if path.endswith("/investigations"))]
     ti = routes[next(path for path in routes if path.endswith("/trust-intelligence-analytics"))]
     timeline = routes[next(path for path in routes if path.endswith("/events-timeline"))]
+    evidence_assurance = routes[next(path for path in routes if path.endswith("/evidence-assurance-detail"))]
 
     evidence_deps = _dependency_names(evidence.dependant)
     claims_deps = _dependency_names(claims.dependant)
     investigation_deps = _dependency_names(investigations.dependant)
     ti_deps = _dependency_names(ti.dependant)
     timeline_deps = _dependency_names(timeline.dependant)
+    evidence_assurance_deps = _dependency_names(evidence_assurance.dependant)
 
     assert "require_route_policy_ptl_subjects_read" in evidence_deps
     assert "require_v2_domain_evidence_registry_read_only" in evidence_deps
@@ -53,6 +56,9 @@ def test_institutional_intelligence_router_registers_five_read_only_subject_rout
         assert "require_v2_capability_claims_read_and_optional_entitlement_feature_claim_operations_access" in dependencies
         assert "require_v2_optional_mapped_entitlement_feature_public_trust_page_fund_institution_strategy_profile_access" in dependencies
     assert "require_v2_intelligence_access" in ti_deps
+    assert "require_route_policy_ptl_subjects_read" in evidence_assurance_deps
+    assert "require_v2_capability_claims_read_and_optional_entitlement_feature_claim_operations_access" in evidence_assurance_deps
+    assert "require_v2_optional_mapped_entitlement_feature_public_trust_page_public_claims_verification_records_access" in evidence_assurance_deps
     assert "require_v2_optional_mapped_entitlement_feature_trust_intelligence_core" in ti_deps
 
     import inspect
@@ -285,3 +291,75 @@ def test_claim_route_projects_exactly_mapped_claims_into_the_canonical_pillar_ca
     assert result["pillars"][0]["claims"][0]["claim_id"] == 701
     assert result["pillars"][11]["role"] == "CROSS_PILLAR_SYNTHESIS"
     assert result["pillars"][11]["synthesis_of_pillars"] == list(range(1, 12))
+
+
+def test_exact_subject_claim_version_evidence_assurance_route_reuses_cei_and_tvs(monkeypatch):
+    from types import SimpleNamespace
+    from uuid import UUID
+
+    from app.api.routes import institutional_profile_intelligence_v2 as route
+    from app.services.claim_operations_v2.models import ClaimType
+
+    subject_id = UUID("00000000-0000-0000-0000-000000000123")
+    claim = SimpleNamespace(
+        specification=SimpleNamespace(
+            identity=SimpleNamespace(claim_id=701, claim_number=17, version_number=3),
+            name="Institution source claim",
+            claim_type=ClaimType.IDENTITY,
+            pillar_number=1,
+        ),
+        lifecycle=SimpleNamespace(lifecycle="LOCKED", visibility="PUBLIC"),
+        lineage=SimpleNamespace(claim_hash="a" * 64),
+    )
+    db = SimpleNamespace(info={"ttl_rls_context": {"user_id": "7", "workspace_id": "44"}})
+    calls = []
+    cei_projection = {"availability": "AVAILABLE", "groups": {"continuous_assurance": {"revalidation": {"temporal_state": "CURRENT"}}}}
+    tvs_projection = {"availability": "CANONICAL_VERIFICATION_AVAILABLE", "verification": {"available": True, "state": "VERIFIED"}}
+    monkeypatch.setattr(route, "_load_exact_subject_claim_version", lambda **kwargs: claim)
+    monkeypatch.setattr(route, "get_public_claim_cei_detail", lambda *args, **kwargs: calls.append(("cei", kwargs)) or cei_projection)
+    monkeypatch.setattr(route, "get_institutional_claim_tvs_detail", lambda *args, **kwargs: calls.append(("tvs", kwargs)) or tvs_projection)
+
+    result = route.get_institutional_subject_claim_version_evidence_assurance(
+        workspace_id=44, subject_id=subject_id, claim_id=701, version_number=3,
+        db=db, ucs=object(), _ptl_access=object(), _ptl_page_access=object(),
+        _claims_page_access=object(), _claims_access=object(),
+    )
+    assert result["claim"]["claim_id"] == 701
+    assert result["claim"]["version_number"] == 3
+    assert result["subject_linkage"]["validated"] is True
+    assert result["claim_evidence_intelligence"] is cei_projection
+    assert result["tvs_verification"] is tvs_projection
+    assert result["assurance"]["continuous_assurance"] == cei_projection["groups"]["continuous_assurance"]
+    assert [item[0] for item in calls] == ["cei", "tvs"]
+    assert calls[1][1]["library_claim"]["id"] == 701
+    assert calls[1][1]["library_claim"]["version_number"] == 3
+
+
+def test_exact_subject_claim_version_evidence_assurance_withholds_draft_private_detail(monkeypatch):
+    from types import SimpleNamespace
+    from uuid import UUID
+
+    from app.api.routes import institutional_profile_intelligence_v2 as route
+    from app.services.claim_operations_v2.models import ClaimType
+
+    subject_id = UUID("00000000-0000-0000-0000-000000000123")
+    claim = SimpleNamespace(
+        specification=SimpleNamespace(
+            identity=SimpleNamespace(claim_id=701, claim_number=17, version_number=1),
+            name="Private draft", claim_type=ClaimType.IDENTITY, pillar_number=1,
+        ),
+        lifecycle=SimpleNamespace(lifecycle="DRAFT", visibility="PRIVATE"),
+        lineage=SimpleNamespace(claim_hash="b" * 64),
+    )
+    monkeypatch.setattr(route, "_load_exact_subject_claim_version", lambda **kwargs: claim)
+    monkeypatch.setattr(route, "get_public_claim_cei_detail", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("CEI must not be read")))
+    monkeypatch.setattr(route, "get_institutional_claim_tvs_detail", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("TVS must not be read")))
+    result = route.get_institutional_subject_claim_version_evidence_assurance(
+        workspace_id=44, subject_id=subject_id, claim_id=701, version_number=1,
+        db=SimpleNamespace(info={"ttl_rls_context": {"user_id": "7", "workspace_id": "44"}}),
+        ucs=object(), _ptl_access=object(), _ptl_page_access=object(),
+        _claims_page_access=object(), _claims_access=object(),
+    )
+    assert result["claim_evidence_intelligence"]["availability"] == "NOT_IN_LOCKED_PUBLIC_SCOPE"
+    assert result["tvs_verification"]["availability"] == "NOT_IN_LOCKED_PUBLIC_SCOPE"
+    assert result["assurance"]["availability"] == "NOT_AVAILABLE"
