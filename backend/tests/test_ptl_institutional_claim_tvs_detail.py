@@ -57,7 +57,8 @@ def test_institutional_tvs_detail_uses_exact_version_and_canonical_verification_
         requested.append((workspace_id, claim_versions))
         return {(701, 3): projection}
 
-    monkeypatch.setattr(service, "entitlements_v2_enabled", lambda: False)
+    from app.services.public_trust_layer_v2.services import commercial_entitlements
+    monkeypatch.setattr(commercial_entitlements, "entitlements_v2_enabled", lambda: False)
     monkeypatch.setattr(service, "_snapshot_public_claim_projections", read_snapshot)
     monkeypatch.setattr(
         service,
