@@ -115,13 +115,7 @@ class TradeStationDesktopClient:
 
         client_id = required("client_id", "tradestation_client_id")
         client_secret = required("client_secret", "tradestation_client_secret")
-        refresh_token = _clean_string(values.get("refresh_token") or values.get("tradestation_refresh_token"))
-        oauth_pending = bool(values.get("_ttl_tradestation_oauth_pending"))
-        if not refresh_token and not oauth_pending:
-            raise TradeStationDesktopError(
-                "TradeStation refresh token is not available. Complete customer OAuth authorization first."
-            )
-        refresh_token = refresh_token or ""
+        refresh_token = required("refresh_token", "tradestation_refresh_token")
 
         normalized_environment = str(environment or "live").strip().lower()
         if normalized_environment not in {"live", "production", "demo", "paper", "sandbox"}:
