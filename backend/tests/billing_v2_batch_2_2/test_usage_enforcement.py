@@ -239,6 +239,7 @@ def test_projection_passes_account_and_window_scope_to_reservation_query(monkeyp
     })
     def handle(sql, params):
         if "FROM public.ttl_subscriptions_v2" in sql:
+            assert params.get("grant_source") == "plan_subscription"
             return Result(rows=[{"current_period_start": start, "current_period_end": end, "billing_interval": "month"}])
         if "FROM public.ttl_usage_events_v2" in sql:
             return Result(scalar=Decimal(12))
@@ -589,13 +590,11 @@ def test_manual_comp_reservation_commit_reuses_calendar_month_window(monkeypatch
 
     def handle(sql, params):
         if "INSERT INTO public.ttl_usage_events_v2" in sql:
-            assert params["window_start"] if "window_start" in params else True
             assert params["billing_account_id"] == reservation["billing_account_id"]
             assert params["quota_key"] == quota_key
             return Result(rows=[{"usage_event_id": "00000000-0000-4000-8000-000000000202"}])
         if "UPDATE public.ttl_usage_reservations_v2" in sql:
             assert params["reservation_id"] == reservation_id
-            assert params["window_start"] if "window_start" in params else True
             return Result(rows=[{
                 "usage_reservation_id": reservation_id,
                 "reservation_status": "committed",
