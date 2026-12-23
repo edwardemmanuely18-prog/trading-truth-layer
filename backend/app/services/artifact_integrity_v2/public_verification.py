@@ -557,12 +557,14 @@ def _validate_allocator_source_identity(
             source_snapshot = str(row.get("source_snapshot_ref") or "").strip()
             source_digest = str(row.get("content_sha256") or "").strip().lower()
             expected_ref_marker = f"· claim ID {claim_id} ·"
+            expected_snapshot_marker = f"· snapshot {snapshot_ref}"
             if (
                 source_domain != "CLAIM_OPERATIONS_UCS"
                 or object_type != "LOCKED_PUBLIC_CLAIM_VERSION"
                 or source_version != str(claim_version)
                 or source_snapshot != snapshot_ref
                 or expected_ref_marker not in source_ref
+                or expected_snapshot_marker not in source_ref
                 or not _SHA256_RE.fullmatch(source_digest)
             ):
                 continue
