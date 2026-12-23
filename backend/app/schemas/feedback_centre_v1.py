@@ -26,13 +26,14 @@ class FeedbackCreateRequest(BaseModel):
     reproduction_steps: str | None = Field(default=None, max_length=5000)
     frequency_code: FeedbackFrequency | None = None
     user_reported_impact: FeedbackImpact | None = None
+    user_impact: str | None = Field(default=None, max_length=2500)
     visibility: FeedbackVisibility = "PRIVATE"
     allow_contact: bool = True
     contact_channel: Literal["IN_APP", "EMAIL_OPT_IN"] = "IN_APP"
     route_key: str | None = Field(default=None, max_length=160, pattern=r"^[a-zA-Z0-9/_{}.-]{1,160}$")
     release_identifier: str | None = Field(default=None, max_length=80, pattern=r"^[a-zA-Z0-9._+-]{1,80}$")
 
-    @field_validator("title", "description", "expected_outcome", "actual_outcome", "reproduction_steps", mode="before")
+    @field_validator("title", "description", "expected_outcome", "actual_outcome", "reproduction_steps", "user_impact", mode="before")
     @classmethod
     def normalize_text(cls, value):
         if value is None:
