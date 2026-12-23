@@ -6416,6 +6416,15 @@ class ProviderConnectionsService:
         provider_key = " ".join(str(provider or "").strip().lower().split())
         adapter_credentials = dict(credentials or {})
 
+        if require_runtime and provider_key in {"tradestation", "trade station", "trade_station"}:
+            selected_account_id = str(adapter_credentials.get("account_id") or "").strip()
+            if not selected_account_id:
+                raise ValueError(
+                    "TradeStation requires an explicit account_id. Enter the exact account "
+                    "ID issued by TradeStation; TTL will verify it against the accounts "
+                    "permitted to the server-managed OAuth identity before connecting."
+                )
+
         # cTrader application credentials belong to TTL, not the customer.
         if provider_key == "ctrader":
             client_id, client_secret = self._ctrader_application_credentials()
@@ -7964,6 +7973,12 @@ class ProviderConnectionsService:
         if existing is not None:
             return self._existing_desktop_create_response(existing, workspace_id=workspace_id)
 
+        if provider_key in {"tradestation", "trade station", "trade_station"}:
+            # OAuth may rotate a refresh token while connecting. Fail before
+            # network activity or staging a durable connection if encrypted
+            # credential write-back cannot be guaranteed.
+            ensure_provider_credential_override_encryption_ready()
+
         ctrader_oauth_pending = False
         if provider_key == "ctrader":
             access_token = desktop_credentials.get("access_token") or desktop_credentials.get("accessToken")
@@ -8146,6 +8161,15 @@ class ProviderConnectionsService:
             )
         if registered_connection is not runtime_connection:
             return self._existing_desktop_create_response(registered_connection, workspace_id=workspace_id)
+
+        if provider_key in {"tradestation", "trade station", "trade_station"}:
+            # The client exposes the existing Gateway adapter's rotated token;
+            # persist it only after the ProviderConnection exists durably.
+            self._persist_gateway_runtime_credentials(
+                runtime_connection,
+                desktop_provider,
+                self.persistence,
+            )
 
         if provider_key in {"metatrader 4", "mt4"} and pairing_token is not None:
             register_mt4_pairing(
