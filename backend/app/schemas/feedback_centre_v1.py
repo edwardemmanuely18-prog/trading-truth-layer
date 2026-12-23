@@ -1,0 +1,139 @@
+"""Pydantic contracts for Feedback Centre V1 customer and platform read surfaces."""
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+FeedbackSentiment = Literal["positive", "negative", "neutral", "mixed", "unspecified"]
+FeedbackVisibility = Literal["PRIVATE", "WORKSPACE_SHARED"]
+FeedbackFrequency = Literal["once", "intermittent", "frequent", "every_attempt", "unknown"]
+FeedbackImpact = Literal["LOW", "MEDIUM", "HIGH", "CRITICAL"]
+
+
+class FeedbackCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    feedback_type_code: str = Field(min_length=2, max_length=64, pattern=r"^[a-z][a-z0-9_]{1,63}$")
+    sentiment_code: FeedbackSentiment = "unspecified"
+    product_area_code: str = Field(min_length=2, max_length=64, pattern=r"^[a-z][a-z0-9_]{1,63}$")
+    title: str = Field(min_length=1, max_length=160)
+    description: str = Field(min_length=1, max_length=10000)
+    expected_outcome: str | None = Field(default=None, max_length=5000)
+    actual_outcome: str | None = Field(default=None, max_length=5000)
+    reproduction_steps: str | None = Field(default=None, max_length=5000)
+    frequency_code: FeedbackFrequency | None = None
+    user_reported_impact: FeedbackImpact | None = None
+    visibility: FeedbackVisibility = "PRIVATE"
+    allow_contact: bool = True
+    contact_channel: Literal["IN_APP", "EMAIL_OPT_IN"] = "IN_APP"
+    route_key: str | None = Field(default=None, max_length=160, pattern=r"^[a-zA-Z0-9/_{}.-]{1,160}$")
+    release_identifier: str | None = Field(default=None, max_length=80, pattern=r"^[a-zA-Z0-9._+-]{1,80}$")
+
+    @field_validator("title", "description", "expected_outcome", "actual_outcome", "reproduction_steps", mode="before")
+    @classmethod
+    def normalize_text(cls, value):
+        if value is None:
+            return value
+        if not isinstance(value, str):
+            return value
+        normalized = value.replace("\x00", "").strip()
+        return normalized
+
+    @field_validator("contact_channel")
+    @classmethod
+    def contact_policy(cls, value):
+        # Email delivery remains deferred to the approved Notifications V2 recipient contract.
+        if value == "EMAIL_OPT_IN":
+            raise ValueError("Email contact is not enabled in FC-P02; use in-app contact.")
+        return value
+
+    @model_validator(mode="after")
+    def prevent_security_details_in_ordinary_intake(self):
+        if self.feedback_type_code == "security_privacy":
+            raise ValueError("Security/privacy submission uses the restricted intake flow, which is not enabled in FC-P02.")
+        return self
+
+
+class FeedbackMessageCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    body_text: str = Field(min_length=1, max_length=10000)
+
+    @field_validator("body_text", mode="before")
+    @classmethod
+    def normalize_body(cls, value):
+        return value.replace("\x00", "").strip() if isinstance(value, str) else value
+
+
+class FeedbackCategoryResponse(BaseModel):
+    category_kind: str
+    code: str
+    display_name: str
+    description: str
+    sort_order: int
+
+
+class FeedbackItemCustomerResponse(BaseModel):
+    feedback_id: UUID
+    workspace_id: int
+    public_reference: str
+    feedback_type_code: str
+    sentiment_code: FeedbackSentiment
+    product_area_code: str
+    title: str
+    description: str
+    expected_outcome: str | None
+    actual_outcome: str | None
+    reproduction_steps: str | None
+    frequency_code: str | None
+    visibility: FeedbackVisibility
+    customer_status_label: str
+    customer_status_summary: str | None
+    customer_decision_code: str | None
+    customer_decision_rationale: str | None
+    created_at: datetime
+    updated_at: datetime
+    row_version: int
+    messages: list["FeedbackMessageCustomerResponse"] = Field(default_factory=list)
+
+
+class FeedbackMessageCustomerResponse(BaseModel):
+    message_id: UUID
+    author_kind: Literal["CUSTOMER", "TTL_STAFF", "SYSTEM"]
+    body_text: str
+    created_at: datetime
+
+
+class FeedbackPageResponse(BaseModel):
+    items: list[FeedbackItemCustomerResponse]
+    limit: int
+    next_cursor: str | None = None
+
+
+class FeedbackCreateResponse(BaseModel):
+    feedback_id: UUID
+    public_reference: str
+    workflow_status: Literal["RECEIVED"]
+    created_at: datetime
+    duplicate_request: bool = False
+
+
+class FeedbackQueueItemResponse(BaseModel):
+    feedback_id: UUID
+    workspace_id: int
+    public_reference: str
+    feedback_type_code: str
+    sentiment_code: str
+    product_area_code: str
+    title: str
+    workflow_status: str
+    user_reported_impact: str | None
+    internal_severity: str | None
+    internal_priority: str | None
+    created_at: datetime
+    updated_at: datetime
+
+
+FeedbackItemCustomerResponse.model_rebuild()
