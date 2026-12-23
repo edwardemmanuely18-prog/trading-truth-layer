@@ -22,6 +22,7 @@ const profiles = [
   {n:"07", slug:"read-only-viewer", name:"Read-only Viewer", code:"read_only_viewer", matrix:["Read-only","Read-only","Read-only","Read-only","Read-only","Read-only","Read-only","Read-only","Read-only"]},
 ];
 const domains = ["Dashboard","Evidence Acquisition","Evidence Registry","Claim Operations","Market Environment","Trust Intelligence","Institutional Investigation Centre (IIS)","Public Trust Layer","Administration"];
+const domainCodes = ["dashboard","evidence_acquisition","evidence_registry","claim_operations","market_environment","trust_intelligence","iis","public_trust_layer","administration"];
 
 assert.equal((page.match(/guidebookPath: "\/guidebooks\/roles\//g) ?? []).length, 7, "All seven profiles must have dedicated readers.");
 assert.match(page, /System access profile library/, "The role family must identify the system access profile library.");
@@ -57,6 +58,21 @@ for (const p of profiles) {
   assert.match(publicContent,/published profile version/i);
   assert.ok(profileSource.includes(`"profile_code": "${p.code}"`),`${p.name}: canonical profile code missing in source`);
   assert.ok(profileSource.includes(`"name": "${p.name}"`),`${p.name}: canonical name missing in source`);
+  const profileStart = profileSource.indexOf(`"profile_code": "${p.code}"`);
+  assert.ok(profileStart >= 0, `${p.name}: system profile source block missing`);
+  const nextProfile = profileSource.indexOf('"profile_code": "', profileStart + 1);
+  const profileBlock = profileSource.slice(profileStart, nextProfile < 0 ? profileSource.length : nextProfile);
+  if (p.code === "workspace_owner") {
+    assert.match(profileBlock, /domain_access": dict\(WORKSPACE_OWNER_BASELINE_DOMAIN_ACCESS\)/);
+    assert.match(catalogSource, /definition.key.value: "operating" for definition in TTL_DOMAINS/);
+  } else if (p.code === "auditor" || p.code === "read_only_viewer") {
+    assert.match(profileBlock, /domain_access": \{domain: "read_only" for domain in DOMAIN_KEYS\}/);
+  } else {
+    for (let i = 0; i < domainCodes.length; i++) {
+      const sourceLevel = p.matrix[i] === "No Access" ? "no_access" : p.matrix[i] === "Read-only" ? "read_only" : "operating";
+      assert.match(profileBlock, new RegExp(`"${domainCodes[i]}": "${sourceLevel}"`), `${p.name}: backend profile mismatch for ${domainCodes[i]}`);
+    }
+  }
 }
 for(const domain of ["dashboard","evidence_acquisition","evidence_registry","claim_operations","market_environment","trust_intelligence","iis","public_trust_layer","administration"]) {
   assert.ok(catalogSource.includes(`"${domain}"`),`Authorization catalogue missing domain ${domain}`);

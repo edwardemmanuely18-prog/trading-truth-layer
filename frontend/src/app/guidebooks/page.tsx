@@ -111,7 +111,7 @@ const ROLE_GROUPS = [
     guidebookPath: "/guidebooks/roles/read-only-viewer",
     scope: "0 Operating · 9 Read-only · 0 No Access",
   }
-] as const;;
+] as const;
 
 function FamilyTab({
   active,

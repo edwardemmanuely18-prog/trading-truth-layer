@@ -1,5 +1,7 @@
 # Role 02 — Workspace Administrator
 
+<!-- CUSTOMER_GUIDEBOOK_START -->
+
 A delegated workspace administration baseline. Dashboard is Read-only and Administration is Operating; the other seven operational domains are No Access. It does not confer ownership, verification authority or unrestricted domain access.
 
 ## 1. Purpose and use
