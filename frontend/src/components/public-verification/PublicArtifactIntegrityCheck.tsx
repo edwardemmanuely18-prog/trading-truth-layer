@@ -71,7 +71,11 @@ function ArtifactIntegrityProofCard({
       Number.isSafeInteger(proof.byte_length) &&
       (proof.byte_length ?? 0) >= 0 &&
       proof.media_type?.toLowerCase() === "application/pdf" &&
-      ["PTL_VERIFICATION_CERTIFICATE", "PTL_INSTITUTIONAL_CLAIM_REPORT"].includes(proof.artifact_role),
+      [
+        "PTL_VERIFICATION_CERTIFICATE",
+        "PTL_INSTITUTIONAL_CLAIM_REPORT",
+        "PTL_ALLOCATOR_DUE_DILIGENCE_REPORT",
+      ].includes(proof.artifact_role),
   );
 
   async function handleFileSelection(file: File | null) {
@@ -162,7 +166,7 @@ function ArtifactIntegrityProofCard({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-emerald-700">Registered artifact proof</div>
-          <h3 className="mt-2 text-lg font-semibold text-slate-950">{proof.artifact_type === "INSTITUTIONAL_CLAIM_REPORT" ? "Institutional claim report PDF integrity" : "Verification-certificate PDF integrity"}</h3>
+          <h3 className="mt-2 text-lg font-semibold text-slate-950">{proof.artifact_type === "ALLOCATOR_DUE_DILIGENCE_REPORT" ? "Allocator due-diligence report PDF integrity" : proof.artifact_type === "INSTITUTIONAL_CLAIM_REPORT" ? "Institutional claim report PDF integrity" : "Verification-certificate PDF integrity"}</h3>
           <p className="mt-1 text-xs text-slate-500">Artifact version {proof.artifact_version ?? "Not supplied"}</p>
           <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-600">The server has verified the registered Ed25519 manifest and its signing-key trust state. You can compare a PDF copy on this device against its registered SHA-256 fingerprint.</p>
         </div>
@@ -170,7 +174,7 @@ function ArtifactIntegrityProofCard({
       </div>
 
       <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="rounded-xl bg-slate-50 p-3"><div className="text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-500">Report type</div><div className="mt-1 text-sm font-semibold text-slate-900">{proof.artifact_type === "INSTITUTIONAL_CLAIM_REPORT" ? "Institutional claim report" : "Verification certificate"}</div></div>
+        <div className="rounded-xl bg-slate-50 p-3"><div className="text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-500">Report type</div><div className="mt-1 text-sm font-semibold text-slate-900">{proof.artifact_type === "ALLOCATOR_DUE_DILIGENCE_REPORT" ? "Allocator due-diligence report" : proof.artifact_type === "INSTITUTIONAL_CLAIM_REPORT" ? "Institutional claim report" : "Verification certificate"}</div></div>
         <div className="rounded-xl bg-slate-50 p-3"><div className="text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-500">Algorithm</div><div className="mt-1 text-sm font-semibold text-slate-900">{proof.signature_algorithm}</div></div>
         <div className="rounded-xl bg-slate-50 p-3"><div className="text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-500">Registered size</div><div className="mt-1 text-sm font-semibold text-slate-900">{formatBytes(proof.byte_length ?? 0)}</div></div>
         <div className="rounded-xl bg-slate-50 p-3"><div className="text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-500">Media type</div><div className="mt-1 text-sm font-semibold text-slate-900">PDF</div></div>
