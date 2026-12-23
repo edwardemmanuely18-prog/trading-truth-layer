@@ -10,6 +10,7 @@ TPS, DAS, and TVS remain the computation authorities for their respective domain
 """
 
 from dataclasses import asdict, dataclass, replace
+import gc
 from uuid import uuid4
 from datetime import datetime, timezone
 import inspect
@@ -1906,17 +1907,9 @@ class ClaimMaterializationService:
                 "integrity_account_context_count": len(account_values),
             })
             registry_for_engines["metadata"] = integrity_metadata
-        # TVS must verify only evidence that passed claim-specific eligibility.
-        # Mapped-but-excluded records remain attached to the envelope through
-        # ``excluded_evidence``/``claim_evidence`` for lineage and diagnostics,
-        # but they must not enter the TVS evidence universe and influence a
-        # verification score.
-        registry_for_verification = self._build_engine_registry_context(
-            registry_context=registry_context,
-            eligibility=eligibility,
-            include_mapped_evidence=False,
-            generated_at=generated,
-        )
+        # The final downstream evidence projection is constructed after TVS.
+        # Keeping a second full projection alive through CNS/TPS/DAS/Reasoning/TVS
+        # needlessly multiplies the peak working set on constrained service plans.
         projection_elapsed = perf_counter() - projection_started
         print("[UCS DEBUG][MATERIALIZE][PHASE_DONE]", {"phase": "registry_projections", "elapsed_seconds": round(projection_elapsed, 6)}, flush=True)
         self._emit_progress(
@@ -2035,6 +2028,12 @@ class ClaimMaterializationService:
         semantic_claim_contract = claim_analytical_contract(resolved_claim_type)
         normalized_registry_context = dict(normalized_registry_context)
         normalized_registry_context["metadata"] = {**dict(normalized_registry_context.get("metadata") or {}), "v2_evidence_inventory": semantic_evidence_inventory, "v2_claim_analytical_contract": semantic_claim_contract}
+        # CNS has produced the normalized projection. The intermediate envelope
+        # and its source projection are no longer needed; retain only the explicit
+        # Registry view and immutable calculation context consumed downstream.
+        del registry_for_engines
+        del normalized_projection
+        gc.collect()
         cns_elapsed = perf_counter() - phase_started
         print("[UCS DEBUG][MATERIALIZE][PHASE_DONE]", {"phase": "cns", "elapsed_seconds": round(cns_elapsed, 6), "status": getattr(normalized_calculation_context.status, "value", normalized_calculation_context.status)}, flush=True)
         self._emit_progress(
@@ -2431,6 +2430,10 @@ class ClaimMaterializationService:
                 message="Domain Analytics complete",
             )
 
+        # DAS has finished consuming its private Registry projection.
+        del registry_for_das
+        gc.collect()
+
         phase_started = perf_counter()
         self._emit_progress(
             progress_callback,
@@ -2511,9 +2514,6 @@ class ClaimMaterializationService:
             flush=True,
         )
 
-        registry_for_verification = dict(registry_for_verification)
-        registry_for_verification["authority_context"] = reasoning_authority_context
-
         print(
             "[UCS DEBUG][AUTHORITY][REASONING_CONTEXT]",
             {
@@ -2554,6 +2554,7 @@ class ClaimMaterializationService:
             and isinstance(normalized_registry_context.get("evidence"), Mapping)
             else ()
         )
+        integrity_scan = None
         if integrity_scan_values:
             integrity_scan = integrity_scan_values[0]
             tvs_registry_context["integrity_context"] = {
@@ -2654,6 +2655,10 @@ class ClaimMaterializationService:
             normalized_calculation_context,
             projected_registry_context={},
         )
+        # The persisted calculation context intentionally excludes the large
+        # projected Registry mapping. Keep the bounded replacement, not both.
+        del normalized_calculation_context
+        gc.collect()
 
         phase_started = perf_counter()
         self._emit_progress(
@@ -2692,7 +2697,28 @@ class ClaimMaterializationService:
             progress_percent=75,
             stage_index=10,
             stage_count=13,
-            message="Verification complete",        )
+            message="Verification complete",
+        )
+
+        # Preserve the compact Integrity Monitor summary before releasing its
+        # Registry-backed input. This remains display metadata only; the scan
+        # itself stays owned by Integrity Monitor.
+        integrity_scan_summary = None
+        if (
+            resolved_claim_type is ClaimType.INTEGRITY
+            and isinstance(integrity_scan, Mapping)
+        ):
+            integrity_scan_summary = {
+                "scan_id": integrity_scan.get("scan_id"),
+                "version": integrity_scan.get("version"),
+                "status": integrity_scan.get("status"),
+                "scanned_record_count": integrity_scan.get("scanned_record_count"),
+                "checks": dict(integrity_scan.get("checks") or {}),
+                "alert_counts": dict(integrity_scan.get("alert_counts") or {}),
+                "source_engine": integrity_scan.get("source_engine"),
+                "methodology_version": integrity_scan.get("methodology_version"),
+                "investigation_boundary": dict(integrity_scan.get("investigation_boundary") or {}),
+            }
 
         # P1: freeze the complete calculation-run lineage after all specialist
         # outputs exist. TVS remains the verification authority; Evidence
@@ -2711,6 +2737,63 @@ class ClaimMaterializationService:
             das_result=das_result,
             tvs_certificate=tvs_certificate,
             snapshot_id=planned_snapshot_id,
+        )
+
+        # Release the TVS/CNS working projections before constructing the
+        # separate downstream evidence view. This is shared by every claim type;
+        # TVS has already consumed these inputs and the immutable result/context
+        # objects below retain only the values required by the canonical snapshot.
+        del tvs_registry_context
+        del normalized_registry_context
+        gc_collected = gc.collect()
+        print(
+            "[UCS DEBUG][MATERIALIZE][MEMORY_RECLAIM]",
+            {"phase": "tvs", "collected_objects": gc_collected},
+            flush=True,
+        )
+
+        # Build the final downstream view only after the TVS input has been
+        # released. The same eligibility contract and source snapshot are used;
+        # this is a projection timing change, not a change to the evidence set.
+        registry_for_verification = self._build_engine_registry_context(
+            registry_context=registry_context,
+            eligibility=eligibility,
+            include_mapped_evidence=False,
+            generated_at=generated,
+        )
+        registry_for_verification["authority_context"] = reasoning_authority_context
+
+        # TI synthesis needs only these canonical cross-pillar metadata surfaces.
+        # Do not retain the full raw Registry envelope while the TI profile and
+        # snapshot are assembled.
+        trust_intelligence_registry_context: Mapping[str, Any] = {}
+        if resolved_claim_type is ClaimType.TRUST_INTELLIGENCE:
+            source_metadata = dict(registry_context.get("metadata") or {})
+            ti_metadata_keys = (
+                "cross_pillar_dependency_states",
+                "cross_pillar_dependency_summary",
+                "cross_pillar_claim_inputs",
+                "verification_results",
+                "cross_pillar_analytics",
+            )
+            trust_intelligence_registry_context = {
+                "metadata": {
+                    key: source_metadata[key]
+                    for key in ti_metadata_keys
+                    if key in source_metadata
+                }
+            }
+
+        # registry_context is no longer needed after both its downstream
+        # projection and the bounded TI metadata have been captured.
+        del registry_context
+        integrity_scan_values = ()
+        integrity_scan = None
+        gc_collected = gc.collect()
+        print(
+            "[UCS DEBUG][MATERIALIZE][MEMORY_RECLAIM]",
+            {"phase": "downstream_projection", "collected_objects": gc_collected},
+            flush=True,
         )
 
         # Expose the already-produced TVS certificate as the Transparency
@@ -2827,6 +2910,12 @@ class ClaimMaterializationService:
         evidence_summary = self.claim_service._adapt_registry_snapshot(
             canonical_evidence_context
         )
+        # The canonical evidence summary preserves the required counts,
+        # provenance and lifecycle state. Release the raw evidence projection
+        # before the memory-intensive Claim Intelligence and TI assembly phase.
+        del registry_for_verification
+        del canonical_evidence_context
+        gc.collect()
 
         # Evidence State is the canonical lifecycle-read model. Apply the
         # explicit independence/reconciliation determinations produced by
@@ -2902,7 +2991,7 @@ class ClaimMaterializationService:
 
 
         if resolved_claim_type is ClaimType.TRUST_INTELLIGENCE:
-            ti_metadata = dict(registry_context.get("metadata") or {}) if isinstance(registry_context, Mapping) else {}
+            ti_metadata = dict(trust_intelligence_registry_context.get("metadata") or {})
             dependency_states = ti_metadata.get("cross_pillar_dependency_states")
             if not isinstance(dependency_states, Mapping):
                 dependency_states = {}
@@ -2994,11 +3083,7 @@ class ClaimMaterializationService:
             try:
                 canonical_elite_analytics = trust_intelligence.get("elite_analytics")
                 compact_elite_analytics = self._build_trust_intelligence_elite_analytics(
-                    registry_context=(
-                        registry_context
-                        if isinstance(registry_context, Mapping)
-                        else {}
-                    ),
+                    registry_context=trust_intelligence_registry_context,
                     trust_intelligence=trust_intelligence,
                     generated_at=generated,
                 )
@@ -3175,25 +3260,9 @@ class ClaimMaterializationService:
             message="Claim Intelligence complete",        )
 
         # Preserve caller-supplied metadata while making the newly materialized
-        # domain state addressable from the canonical snapshot metadata.
-        integrity_scan_summary = None
-        if resolved_claim_type is ClaimType.INTEGRITY and isinstance(normalized_registry_context, Mapping):
-            integrity_evidence = normalized_registry_context.get("evidence") or {}
-            if isinstance(integrity_evidence, Mapping):
-                scan_values = tuple(integrity_evidence.get("integrity_scan") or ())
-                if scan_values and isinstance(scan_values[0], Mapping):
-                    scan = scan_values[0]
-                    integrity_scan_summary = {
-                        "scan_id": scan.get("scan_id"),
-                        "version": scan.get("version"),
-                        "status": scan.get("status"),
-                        "scanned_record_count": scan.get("scanned_record_count"),
-                        "checks": dict(scan.get("checks") or {}),
-                        "alert_counts": dict(scan.get("alert_counts") or {}),
-                        "source_engine": scan.get("source_engine"),
-                        "methodology_version": scan.get("methodology_version"),
-                        "investigation_boundary": dict(scan.get("investigation_boundary") or {}),
-                    }
+        # domain state addressable from the canonical snapshot metadata. The
+        # compact Integrity Monitor summary was captured at the TVS boundary,
+        # before its Registry-backed working projection was released.
 
         # Persist the same versioned generic requirement evaluation consumed by
         # lifecycle authorization. Conditional applicability is driven only by an
