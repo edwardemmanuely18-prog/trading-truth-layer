@@ -1,6 +1,6 @@
-# Role 03 — Domain Operator
-
 <!-- CUSTOMER_GUIDEBOOK_START -->
+
+# Role 03 — Domain Operator
 
 An illustrative fund-operations baseline. Operating is limited to Evidence Acquisition, Evidence Registry and Claim Operations. Dashboard, Market Environment, Trust Intelligence and IIS are Read-only; Public Trust Layer and Administration are No Access.
 

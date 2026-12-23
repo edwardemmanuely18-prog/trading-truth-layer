@@ -1,6 +1,6 @@
-# Role 04 — Reviewer / Approver
-
 <!-- CUSTOMER_GUIDEBOOK_START -->
+
+# Role 04 — Reviewer / Approver
 
 A review-visibility baseline. Dashboard, Evidence Registry, Claim Operations, Trust Intelligence, IIS and Public Trust Layer are Read-only. Evidence Acquisition, Market Environment and Administration are No Access. The profile name does not itself grant Approve.
 

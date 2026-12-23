@@ -1,6 +1,6 @@
-# Role 01 — Workspace Owner
-
 <!-- CUSTOMER_GUIDEBOOK_START -->
+
+# Role 01 — Workspace Owner
 
 The designated owner profile starts with Operating access across all nine TTL domains. Purchased-plan entitlements, resource scope, canonical domain controls and mandatory workflow and security governance remain independently enforced.
 
