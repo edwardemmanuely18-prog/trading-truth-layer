@@ -127,3 +127,128 @@ class DasReusePhaseTimingRegressionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ClaimMaterializationMemoryBoundsRegressionTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.materializer_source = MATERIALIZER_PATH.read_text(encoding="utf-8")
+        cls.materializer_tree = ast.parse(
+            cls.materializer_source,
+            filename=str(MATERIALIZER_PATH),
+        )
+        service_class = next(
+            node for node in cls.materializer_tree.body
+            if isinstance(node, ast.ClassDef)
+            and node.name == "ClaimMaterializationService"
+        )
+        cls.materialize = next(
+            node for node in service_class.body
+            if isinstance(node, ast.FunctionDef)
+            and node.name == "materialize"
+        )
+        cls.route_path = (
+            BACKEND_ROOT
+            / "app"
+            / "api"
+            / "routes"
+            / "claim_operations_v2.py"
+        )
+        cls.route_source = cls.route_path.read_text(encoding="utf-8")
+        cls.route_tree = ast.parse(cls.route_source, filename=str(cls.route_path))
+
+    def test_async_materialization_executor_is_serialized_for_memory_bound_service(self) -> None:
+        executor_assignment = next(
+            node for node in ast.walk(self.route_tree)
+            if isinstance(node, ast.Assign)
+            and any(
+                isinstance(target, ast.Name)
+                and target.id == "_MATERIALIZATION_EXECUTOR"
+                for target in node.targets
+            )
+        )
+        self.assertIsInstance(executor_assignment.value, ast.Call)
+        self.assertTrue(
+            isinstance(executor_assignment.value.func, ast.Name)
+            and executor_assignment.value.func.id == "ThreadPoolExecutor"
+        )
+        max_workers = next(
+            keyword.value for keyword in executor_assignment.value.keywords
+            if keyword.arg == "max_workers"
+        )
+        self.assertEqual(
+            ast.literal_eval(max_workers),
+            1,
+            "Claim materialization must be serialized on the 512 MiB Render instance.",
+        )
+
+    def test_shared_downstream_registry_projection_is_built_after_tvs(self) -> None:
+        tvs_index = next(
+            index for index, statement in enumerate(self.materialize.body)
+            if isinstance(statement, ast.Assign)
+            and isinstance(statement.value, ast.Call)
+            and isinstance(statement.value.func, ast.Attribute)
+            and statement.value.func.attr == "_run_tvs"
+        )
+        projection_index = next(
+            index for index, statement in enumerate(self.materialize.body)
+            if _assigned_name(statement, "registry_for_verification")
+        )
+        self.assertGreater(
+            projection_index,
+            tvs_index,
+            "The duplicate downstream evidence projection must not be retained "
+            "during CNS/TPS/DAS/Reasoning/TVS execution.",
+        )
+
+    def test_tvs_working_projections_are_released_before_downstream_projection(self) -> None:
+        projection_index = next(
+            index for index, statement in enumerate(self.materialize.body)
+            if _assigned_name(statement, "registry_for_verification")
+        )
+        deleted_names = {
+            target.id
+            for statement in self.materialize.body[:projection_index]
+            if isinstance(statement, ast.Delete)
+            for target in statement.targets
+            if isinstance(target, ast.Name)
+        }
+        self.assertIn("tvs_registry_context", deleted_names)
+        self.assertIn("normalized_registry_context", deleted_names)
+        self.assertTrue(
+            "gc.collect()" in self.materializer_source,
+            "Materialization must reclaim completed phase working sets before "
+            "building downstream claim and PTL projections.",
+        )
+
+    def test_trust_intelligence_retains_canonical_pillar_metadata_after_registry_release(self) -> None:
+        required_keys = (
+            "cross_pillar_dependency_states",
+            "cross_pillar_dependency_summary",
+            "cross_pillar_claim_inputs",
+            "verification_results",
+            "cross_pillar_analytics",
+        )
+        for key in required_keys:
+            self.assertIn(f'"{key}"', self.materializer_source)
+        self.assertIn(
+            "trust_intelligence_registry_context.get(\"metadata\")",
+            self.materializer_source,
+        )
+        self.assertIn(
+            "registry_context=trust_intelligence_registry_context",
+            self.materializer_source,
+        )
+
+    def test_integrity_monitor_summary_is_captured_before_registry_release(self) -> None:
+        capture_index = self.materializer_source.index(
+            'integrity_scan_summary = {',
+            self.materializer_source.index('message="Verification complete"'),
+        )
+        release_index = self.materializer_source.index(
+            "del normalized_registry_context",
+            capture_index,
+        )
+        self.assertLess(capture_index, release_index)
+        self.assertIn('"investigation_boundary"', self.materializer_source[capture_index:release_index])
+
