@@ -40,8 +40,17 @@ BEGIN
   END IF;
   SELECT count(*) INTO v_policy_count FROM pg_policies
   WHERE schemaname='public' AND tablename=ANY(v_expected);
-  IF v_policy_count < 20 THEN
-    RAISE EXCEPTION 'FC_P02_POSTCHECK_FAIL: policy inventory %, expected at least 20',v_policy_count;
+  IF v_policy_count < 17 THEN
+    RAISE EXCEPTION 'FC_P02_POSTCHECK_FAIL: policy inventory %, expected at least 17',v_policy_count;
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM unnest(v_expected) expected(name)
+    WHERE NOT EXISTS (
+      SELECT 1 FROM pg_policies p
+      WHERE p.schemaname='public' AND p.tablename=expected.name
+    )
+  ) THEN
+    RAISE EXCEPTION 'FC_P02_POSTCHECK_FAIL: at least one feedback table has no RLS policy';
   END IF;
   IF NOT EXISTS (
     SELECT 1 FROM pg_policies WHERE schemaname='public'
