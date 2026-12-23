@@ -10,7 +10,7 @@ def _dependency_names(dependant):
     return names
 
 
-def test_institutional_intelligence_router_registers_five_read_only_subject_routes():
+def test_institutional_intelligence_router_registers_six_read_only_subject_routes():
     from fastapi.routing import APIRoute
     from app.api.routes.institutional_profile_intelligence_v2 import router
 
