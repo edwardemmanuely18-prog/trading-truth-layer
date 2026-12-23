@@ -736,6 +736,30 @@ def _safe_market_environment_claim_context_projection(
     """Project bounded, immutable Market Environment context without returning its raw payload."""
     payload = getattr(row, "context_payload", None)
     payload = payload if isinstance(payload, Mapping) else {}
+    claim_identity = payload.get("claim")
+    if isinstance(claim_identity, Mapping):
+        try:
+            payload_identity_matches = (
+                int(claim_identity.get("workspace_id", 0) or 0) == int(workspace_id)
+                and int(claim_identity.get("claim_id", 0) or 0) == int(claim_id)
+                and int(claim_identity.get("version_number", 0) or 0) == int(version_number)
+            )
+        except (TypeError, ValueError, OverflowError):
+            payload_identity_matches = False
+        if not payload_identity_matches:
+            return {
+                "workspace_id": int(workspace_id),
+                "subject_id": str(subject_id),
+                "claim_id": int(claim_id),
+                "version_number": int(version_number),
+                "availability": "SNAPSHOT_SCHEMA_UNAVAILABLE",
+                "authority": "MARKET_ENVIRONMENT",
+                "read_mode": "EXACT_CLAIM_VERSION_SNAPSHOT_READ_ONLY",
+                "snapshot": None,
+                "relevance": None,
+                "market_context": None,
+                "notice": "The Market Environment snapshot identity does not match the requested canonical claim version.",
+            }
     relevance = payload.get("relevance")
     relevance = relevance if isinstance(relevance, Mapping) else {}
     context = payload.get("market_context")
