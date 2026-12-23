@@ -110,4 +110,29 @@ check(
 );
 check(api.includes("getPTLInstitutionalClaims(") && api.includes("institutionalIntelligencePath(workspaceId, subjectId, \"claims\")"), "P02 reuses exact subject-scoped Claim Operations API");
 
-console.log(`PTL-P02 twelve-pillar profile regression: PASS (${assertions} assertions)`);
+
+const apiRoot = resolve(process.cwd(), "src");
+const apiSource = readFileSync(resolve(apiRoot, "lib/public-trust-layer-api.ts"), "utf8");
+check(apiSource.includes("PTLInstitutionalClaimVersionTIAnalyticsProjection"), "P03 exposes a typed exact-version TI analytics projection");
+check(apiSource.includes("PTLInstitutionalClaimVersionEventsTimeline"), "P03 exposes a typed exact-version Temporal Trust timeline");
+check(apiSource.includes("getPTLInstitutionalClaimVersionTrustIntelligenceAnalytics("), "P03 exposes the canonical TI analytics client");
+check(apiSource.includes("getPTLInstitutionalClaimVersionEventsTimeline("), "P03 exposes the bounded Temporal Trust timeline client");
+check(apiSource.includes("limit < 1 || limit > 100"), "timeline client enforces the 1–100 event limit");
+check(apiSource.includes("Number.isSafeInteger(claimId)") && apiSource.includes("Number.isSafeInteger(versionNumber)"), "both exact-version clients reject invalid claim/version identity");
+
+check(workspace.includes("PTLAnalyticsSection"), "P03 replaces the generic analytics placeholder with the analytics section");
+check(workspace.includes("PTLEventsTimelineSection"), "P03 replaces the generic event timeline placeholder");
+check(workspace.includes('pillarNumber !== 12'), "P01–P11 never substitute P12 Trust Intelligence for their own analytics authority");
+check(workspace.includes("pillar.pillar_number === 12"), "P12 alone requests the canonical Trust Intelligence profile projection");
+check(workspace.includes("getPTLInstitutionalClaimVersionTrustIntelligenceAnalytics("), "P12 analytics request is exact claim-version scoped");
+check(workspace.includes("getPTLInstitutionalClaimVersionEventsTimeline("), "event timeline request is exact claim-version scoped");
+check(workspace.includes("selectedClaimVersionKey"), "profile lets reviewers select the exact canonical claim version");
+check(workspace.includes("setSelectedClaimVersionKey"), "selected claim-version changes drive the timeline request");
+check(workspace.includes("readState.key === selectedReadKey"), "profile suppresses stale reads when claim version selection changes");
+check(workspace.includes("readState.timeline.may_be_truncated"), "timeline displays the canonical bounded-result warning");
+check(workspace.includes("No Temporal Trust event records were returned"), "timeline shows an honest empty state rather than inferred events");
+check(workspace.includes('section.id !== "overview" && section.id !== "claim-governance"') === false, "P03 section placeholders are not rendered over the integrated Analytics and Events Timeline");
+check(workspace.includes('["overview", "analytics", "events-timeline", "claim-governance"].includes(section.id)'), "other pending P03 sections remain distinct placeholders");
+check(workspace.includes("formatTimelineTimestamp"), "timeline timestamps are rendered defensively");
+
+console.log(`PTL-P03 twelve-pillar profile regression: PASS (${assertions} assertions)`);
