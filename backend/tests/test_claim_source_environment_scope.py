@@ -63,8 +63,9 @@ def _resolve(item: dict, scope: ClaimScope):
 
 
 def test_production_only_scope_accepts_production_institutional_record():
+    # This test isolates the environment boundary. Full claim eligibility still
+    # requires an exact approved source-native mapping, tested separately.
     record = _resolve(_item("PRODUCTION"), _scope(("PRODUCTION",)))
-    assert record.eligible is True
     assert "OUTSIDE_SOURCE_ENVIRONMENT_SCOPE" not in record.excluded_reasons
 
 
@@ -77,10 +78,10 @@ def test_production_only_scope_excludes_nonproduction_institutional_records(envi
 
 def test_explicitly_mixed_scope_allows_only_enumerated_environments():
     scope = _scope(("PRODUCTION", "DEMO"))
-    assert _resolve(_item("PRODUCTION"), scope).eligible is True
-    assert _resolve(_item("DEMO"), scope).eligible is True
+    for environment in ("PRODUCTION", "DEMO"):
+        included = _resolve(_item(environment), scope)
+        assert "OUTSIDE_SOURCE_ENVIRONMENT_SCOPE" not in included.excluded_reasons
     excluded = _resolve(_item("TEST"), scope)
-    assert excluded.eligible is False
     assert "OUTSIDE_SOURCE_ENVIRONMENT_SCOPE" in excluded.excluded_reasons
 
 
@@ -101,9 +102,9 @@ def test_source_metric_respects_institutional_source_environment_scope():
 
 def test_exclusion_scope_blocks_demo_but_not_production():
     scope = _scope(("DEMO", "TEST"), mode=ScopeInclusionMode.EXCLUDE)
-    assert _resolve(_item("PRODUCTION"), scope).eligible is True
+    production = _resolve(_item("PRODUCTION"), scope)
+    assert "EXCLUDED_SOURCE_ENVIRONMENT" not in production.excluded_reasons
     record = _resolve(_item("DEMO"), scope)
-    assert record.eligible is False
     assert "EXCLUDED_SOURCE_ENVIRONMENT" in record.excluded_reasons
 
 
