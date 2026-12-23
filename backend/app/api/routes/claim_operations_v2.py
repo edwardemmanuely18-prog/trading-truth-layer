@@ -792,13 +792,11 @@ def _run_materialization_operation(
     revision_request_id: str,
     source_claim_hash: str,
     lease_owner: str,
-    claim: Any,
     workspace_id: int,
     authorized_user_id: int,
     claim_id: int,
     version_number: int,
     claim_type: ClaimType,
-    scope: Any,
 ) -> None:
     db_generator = get_db()
     db: Session | None = None
@@ -835,6 +833,36 @@ def _run_materialization_operation(
         )
         lease_lost_event = lease_heartbeat[1]
         claim_service = get_ucs_service(db=db)
+        # Rehydrate only after the worker has established its own verified RLS
+        # scope. The executor queue carries compact identifiers, not the complete
+        # claim object and its nested specification/evidence requirements.
+        claim_result = claim_service.load_claim_state(
+            workspace_id=workspace_id,
+            claim_id=claim_id,
+            version_number=version_number,
+            claim_type=claim_type,
+            load_snapshot=False,
+        )
+        if not claim_result.found or claim_result.claim is None:
+            raise SnapshotRevisionResolutionError(
+                "Canonical UCS claim is unavailable when materialization starts."
+            )
+        claim = claim_result.claim
+        identity = claim.specification.identity
+        if (
+            int(identity.workspace_id) != int(workspace_id)
+            or int(identity.claim_id) != int(claim_id)
+            or int(identity.version_number) != int(version_number)
+            or claim.specification.claim_type != claim_type
+        ):
+            raise SnapshotRevisionResolutionError(
+                "Canonical UCS claim identity changed before materialization started."
+            )
+        if _claim_source_hash(claim).casefold() != source_claim_hash.casefold():
+            raise SnapshotRevisionResolutionError(
+                "Canonical UCS claim changed while queued; submit a new materialization request."
+            )
+        scope = claim.specification.scope
 
         def on_progress(event: Mapping[str, Any]) -> None:
             if lease_lost_event.is_set():
@@ -2770,17 +2798,11 @@ def materialize_ucs_claim(
                 revision_request_id=reservation.request_id,
                 source_claim_hash=source_hash,
                 lease_owner=lease_owner,
-                claim=claim,
-                workspace_id=workspace_id,
-                authorized_user_id=access.user_id,
-                claim_id=claim_id,
-                version_number=canonical_version,
-                claim_type=(
-                    claim.specification.claim_type
-                    if claim_type is None
-                    else claim_type
-                ),
-                    scope=claim.specification.scope,
+                    workspace_id=workspace_id,
+                    authorized_user_id=access.user_id,
+                    claim_id=claim_id,
+                    version_number=canonical_version,
+                    claim_type=claim.specification.claim_type,
                 )
             except Exception as exc:
                 _fail_durable_snapshot_request(
