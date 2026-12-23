@@ -266,6 +266,8 @@ def test_claim_route_projects_exactly_mapped_claims_into_the_canonical_pillar_ca
 
     monkeypatch.setattr(route, "_active_institution_subject", lambda *args, **kwargs: (subject, profile))
     monkeypatch.setattr(route, "_institution_topology", lambda *args, **kwargs: ([], [connection]))
+    monkeypatch.setattr(route, "load_claim_cei_summaries", lambda *args, **kwargs: {})
+    monkeypatch.setattr(route, "load_institutional_claim_tvs_availability_summaries", lambda *args, **kwargs: {})
 
     result = route.get_institutional_subject_claims(
         workspace_id=44,
