@@ -89,6 +89,7 @@ class FeedbackItemCustomerResponse(BaseModel):
     actual_outcome: str | None
     reproduction_steps: str | None
     frequency_code: str | None
+    user_impact: str | None
     visibility: FeedbackVisibility
     customer_status_label: str
     customer_status_summary: str | None
@@ -116,7 +117,7 @@ class FeedbackPageResponse(BaseModel):
 class FeedbackCreateResponse(BaseModel):
     feedback_id: UUID
     public_reference: str
-    workflow_status: Literal["RECEIVED"]
+    workflow_status: str
     created_at: datetime
     duplicate_request: bool = False
 
