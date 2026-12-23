@@ -1373,7 +1373,7 @@ def _build_allocator_report(*, db: Session, ucs: ClaimOperationsService, workspa
         public_claim = _mapping(context.get("public_claim"))
         definition = _mapping(public_claim.get("claim"))
         claim_number = context.get("claim_number") or definition.get("claim_number") or context.get("claim_id")
-        claim_name = str(definition.get("name") or context.get("claim_name") or "Canonical claim").strip()
+        claim_name = str(definition.get("name") or context.get("claim_name") or "Canonical claim").strip()[:100]
         claim_sections = _claim_sections(
             context, include_evidence=True, include_ti=True, include_history=True,
             prefix=f"claim_{index}_",
@@ -1663,7 +1663,7 @@ def create_artifact(db: Session, *, ucs: ClaimOperationsService, workspace_id: i
     # DISABLED preserves the PTL-local legacy write path; ENFORCE requires the
     # runtime and does not permit a local-storage fallback.
     integrity_runtime = resolve_ptl_runtime_for_registration(db, workspace_id)
-    non_claim_report_type = artifact_type in {"ALLOCATOR_DUE_DILIGENCE_REPORT", "INVESTIGATION_REPORT_PROJECTION"}
+    non_claim_report_type = artifact_type == "INVESTIGATION_REPORT_PROJECTION"
     if non_claim_report_type:
         from app.services.public_report_verification_v2.service import public_report_verification_enabled
         if public_report_verification_enabled() and integrity_runtime is None:
