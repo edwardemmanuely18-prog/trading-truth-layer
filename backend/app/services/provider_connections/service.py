@@ -8071,7 +8071,14 @@ class ProviderConnectionsService:
                     persisted_credential_config["ctrader_account_identity_ciphertext"] = str(ctrader_account_identity_ciphertext)
                     persisted_credential_config["ctrader_enrollment_id"] = str(ctrader_enrollment_id)
                     persisted_credential_config["ctrader_account_ref"] = str(ctrader_account_ref)
-                    persisted_credential_config["ctrader_account"] = dict(ctrader_account_projection or {})
+                    projection = dict(ctrader_account_projection or {})
+                    if str(projection.get("account_ref") or "") != str(ctrader_account_ref):
+                        raise ValueError("The cTrader account projection does not match the selected opaque account reference.")
+                    persisted_credential_config["ctrader_account"] = projection
+                    # Raw provider account IDs must never be copied into
+                    # customer-visible connection projection metadata.
+                    for sensitive_key in ("account_id", "ctid_trader_account_id", "ctidTraderAccountId", "login"):
+                        persisted_credential_config["ctrader_account"].pop(sensitive_key, None)
                     persisted_credential_config["ctrader_oauth_authorization"] = {
                         "status": "ACTIVE",
                         "authorized_by_user_id": int(actor_user_id) if actor_user_id is not None else None,
