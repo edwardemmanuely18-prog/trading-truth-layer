@@ -131,7 +131,9 @@ function CEIClaimSummary({ summary }: { summary: PTLClaimCEISummary | null | und
         ? "CEI not materialized"
         : summary.availability === "IDENTITY_MISMATCH"
           ? "Identity mismatch"
-          : "Unsupported CEI schema";
+          : summary.availability === "UNSUPPORTED_CEI_SCHEMA"
+            ? "Unsupported CEI schema"
+            : formatProjectionLabel(summary.availability);
 
   return (
     <section aria-label="Claim Evidence Intelligence summary" className="rounded-xl border border-slate-200 bg-white p-3">
