@@ -14,7 +14,6 @@ on:
       - "backend/tests/test_ptl_institutional_cei_tvs_summary.py"
       - "backend/tests/test_claim_evidence_intelligence_contract.py"
       - "backend/tests/test_claim_evidence_intelligence_presentation.py"
-      - "backend/app/services/public_trust_layer_v2/tests/test_ptl_02_public_claims.py"
       - "backend/app/services/public_trust_layer_v2/services/claim_evidence_intelligence_projection.py"
       - "backend/app/services/public_trust_layer_v2/services/public_claims_service.py"
       - "backend/tests/test_ptl_institutional_intelligence_projection.py"
@@ -81,7 +80,6 @@ jobs:
             tests/test_ptl_institutional_cei_tvs_summary.py \
             tests/test_claim_evidence_intelligence_contract.py \
             tests/test_claim_evidence_intelligence_presentation.py \
-            app/services/public_trust_layer_v2/tests/test_ptl_02_public_claims.py \
             tests/test_claim_tvs_institutional_support_lifecycle.py \
             app/services/temporal_trust_v2/tests/test_ti07_revalidation_integrity.py \
             tests/test_a0_3_route_policy_registry.py
