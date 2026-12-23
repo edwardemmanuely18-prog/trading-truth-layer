@@ -2,8 +2,8 @@
   "schema_version": 2,
   "source": "Source-controlled inventory updated for Batch 2.4.4-A2-B Provider Connections Authorization V2 route-policy binding and governed deletion. All fifteen Provider Connections operations now bind one workspace-scoped policy; the existing workspace membership, operator, capability, page-entitlement and engine-entitlement guards remain additional controls. Provider quota enforcement remains gated pending draft catalogue definition, validated resource mapping and plan grants. Notifications V2 01D-01 adds six recipient-self and Settings-policy API operations; every route remains pending acceptance and deployment is deferred. Batch 2.4.4 B2B2 adds one workspace-scoped shared billing-account workspace creation operation requiring Administration Operating and a separately approved administer action. Workspace quota remains fail-closed until the approved catalogue grant and production activation gates are completed. Derived Artifact approval access now supports case-scoped elevated IIS approval requests and independent Reviewer access projection The 26 November 2026 live FastAPI graph reconciliation adds eighteen already-mounted Public Trust Layer route handlers to the inventory. Their observed workspace and domain dependencies are recorded, but all eighteen remain in existing dependency-review debt; no route-policy grants or authorization-ready status are inferred. The 26 November 2026 live FastAPI graph reconciliation also adds four already-mounted Public Trust Layer artifact handlers (list, create, detail and download). Their exact observed dependency sets, including elevated publish dependency, are recorded; all four remain in existing dependency-review debt with policy_id null and no new authorization grant. PTL-08 route-inventory reconciliation on 2026-11-27 preserves the four existing PTL-07 artifact registrations and adds seventeen PTL-08 governance and recipient-access registrations. PTL-01 IEC institutional identity-link route registration on 2026-11-27 adds one workspace-scoped linked-institution creation operation. Pre-DG03 totals: 60 router registrations, 600 route registrations and 596 unique method/path pairs. DG-03 adds four Settings V2 Data Governance routes; current totals: 60 router registrations, 604 route registrations and 600 unique method/path pairs. The four established legacy duplicate exemptions remain unchanged. Batch 2.4.3.7 adds staged PTL commercial guard metadata to 39 internal PTL routes; recipient bearer and standalone verification paths remain separate. DG-03 adds four Data Governance registry and retention draft Settings V2 operations guarded by dedicated Authorization V2 capabilities and the existing Settings page entitlement. Provider Connections now has nineteen route records across fifteen unique policy IDs; the four cTrader OAuth routes deliberately reuse the existing verify.manage policy. 30 November 2026 live-route reconciliation adds two already-mounted IIS report verification/recovery handlers and four already-mounted cTrader OAuth handlers. The four OAuth handlers retain the existing workspace.provider_connections.verify.manage policy dependency as a shared policy contract; the registry validates that all routes sharing a policy have identical domain, minimum-level and workspace-scope requirements. Current totals: 60 router registrations, 610 route registrations and 606 unique method/path pairs. The four legacy duplicate exemptions are unchanged. WLC-01 Batch 1 adds two workspace-scoped read-only lifecycle status/history routes guarded by the Administration read-only route policy; lifecycle mutation remains deferred to WLC Batch 2. Batch 3.1 Public Artifact Verification adds two workspace-scoped, elevated PTL proof-grant issue/revocation operations. The grant authorizes only a sanitized integrity-verification projection for an exact locked/public TVS certificate; it does not publish, share, or download the PTL preview document.\n B4.3 Operations Batch 2 adds four workspace-scoped assurance review, disposition proposal, independent disposition decision and case-closure routes. All reuse artifact_integrity.assurance.operate in the existing evidence_registry domain; actor identity is resolved from Authorization V2 and the assurance service enforces opener/reviewer/proposer/approver independence. No new permission catalogue entry or automatic object disposition is introduced. B4.3 Operations Batch 3 adds workspace-scoped event-chain verification and canonical assurance report snapshot list/create/read operations. Reports remain immutable JSON snapshots; PDF rendering and Artifact Integrity provider registration are deferred because the production provider/reader runtime is not configured. Existing evidence_registry read_only/operating policies are reused; no permission catalogue or B1-B4.2 foundation is changed. PTL Entity Discovery B2 adds five workspace-scoped, policy-bound Registry-only run and candidate API operations. These routes reuse the existing PTL profile page and IEC Evidence Acquisition read gates; they do not introduce provider acquisition, IEC grant mutation, canonical subject creation, or accepted relationship creation. PTL Subject Activation Fix 1.0.0 adds one workspace-scoped operating DRAFT-to-ACTIVE subject activation route, reusing the existing Profile Foundation page entitlement and adding no router registration. This reconciled state retains the ten B2.4.4-B2B2 API-client management routes; totals are 63 router registrations, 648 route registrations and 644 unique method/path pairs. Domain 03 Dashboard upgrade adds one workspace-scoped, read-only Claims & Verification Oversight projection route under the existing workspace.dashboard.read policy and Claims read capability/feature entitlement; current logical-claim identity and persisted current hash-matched TVS projections only. PTL-01-B1 adds three workspace-scoped read-only institutional intelligence projections for evidence, explicitly IEC-source-connection-scoped canonical claims and case-authorized IIS investigations. All three reuse ptl.subjects.read and retain their own domain authorization/entitlement guards; the IIS route also retains X-IIS-Access-Purpose and case-level READ checks. No schema migration or data mutation is introduced. The 8 December 2026 live FastAPI route-graph reconciliation adds seven already-mounted handlers omitted from the prior inventory snapshot: two DG-04 bounded source-acquisition read routes, four PTL report-publication review routes under the existing PTL governance router, and the public report-verification QR locator. The PTL child router is already included by ptl_governance_v2; router registration count remains 65. No route handlers, authorization dependencies, or production configuration were changed. The 9 December 2026 PTL B3.1 route-contract correction adds the already-mounted IIS case-events GET route to close the live route-inventory gap and reconciles the two finding/conclusion decision records to their actual _IIS_FINDING_APPROVAL_ACCESS dependency. Final decision endpoints retain the IIS read_only domain guard, existing IIS feature entitlements and service-owned exact case-scoped APPROVER control; no independent-review capability or workspace-wide IIS approve elevation is added. No route handlers, authorization code, router registrations, formal route-policy grants or database objects are changed. Updated totals: 65 router registrations, 680 route registrations and 676 unique method/path pairs; the four legacy duplicate exemptions remain unchanged. Domain 05 Market Environment Context Dashboard adds one workspace-scoped read-only source-attributed projection route under the existing workspace.dashboard.read policy, preserving the canonical Market Environment overview page and analytics-core entitlements. It separates platform-global catalogue/observation/release measures, GLOBAL dimension-state snapshots and workspace-scoped acquisition runs; no new route-policy grant or domain entitlement is introduced. PTL Ownership & Structure V1.0.0 adds five source-mapped ownership API routes using existing ptl.subjects.read and ptl.subjects.update policies; no new policy ID, capability, grant, or entitlement is added.",
   "router_registration_count": 65,
-  "route_registration_count": 718,
-  "unique_method_path_count": 714,
+  "route_registration_count": 720,
+  "unique_method_path_count": 716,
   "routes": [
     {
       "method": "POST",
@@ -17271,6 +17271,50 @@
       "route_id": "POST|/api/billing/webhook/paddle|app.api.routes.billing_v2.receive_legacy_path_paddle_webhook",
       "lifecycle_class": "legacy_compatibility",
       "review_note": "Transitional compatibility URL for the V2 Paddle webhook inbox. It validates the same PADDLE_V2_WEBHOOK_SECRET and signature verification contract as /api/billing/v2/webhooks/paddle; it does not accept retired V1 secrets or bypass signature verification."
+    },
+    {
+      "method": "GET",
+      "path": "/api/workspaces/{workspace_id}/public-trust-layer/subjects/{subject_id}/institutional-intelligence/claims/{claim_id}/versions/{version_number}/trust-intelligence-analytics",
+      "module": "app.api.routes.institutional_profile_intelligence_v2",
+      "endpoint": "get_institutional_subject_claim_version_ti",
+      "router_alias": "router",
+      "source_file": "app/api/routes/institutional_profile_intelligence_v2.py",
+      "dependencies": [
+        "require_route_policy_ptl_subjects_read",
+        "require_v2_optional_mapped_entitlement_feature_public_trust_page_fund_institution_strategy_profile_access",
+        "require_v2_capability_claims_read_and_optional_entitlement_feature_claim_operations_access",
+        "require_v2_intelligence_access",
+        "require_v2_optional_mapped_entitlement_feature_trust_intelligence_core",
+        "get_ucs_service",
+        "with_workspace_rls_context"
+      ],
+      "policy_id": "ptl.subjects.read",
+      "required_domain": "public_trust_layer",
+      "minimum_level": "read_only",
+      "security_class": "workspace_user",
+      "coverage_status": "v2_route_policy_registry",
+      "route_id": "GET|/api/workspaces/{workspace_id}/public-trust-layer/subjects/{subject_id}/institutional-intelligence/claims/{claim_id}/versions/{version_number}/trust-intelligence-analytics|app.api.routes.institutional_profile_intelligence_v2.get_institutional_subject_claim_version_ti"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workspaces/{workspace_id}/public-trust-layer/subjects/{subject_id}/institutional-intelligence/claims/{claim_id}/versions/{version_number}/events-timeline",
+      "module": "app.api.routes.institutional_profile_intelligence_v2",
+      "endpoint": "get_institutional_subject_claim_version_events",
+      "router_alias": "router",
+      "source_file": "app/api/routes/institutional_profile_intelligence_v2.py",
+      "dependencies": [
+        "require_route_policy_ptl_subjects_read",
+        "require_v2_optional_mapped_entitlement_feature_public_trust_page_fund_institution_strategy_profile_access",
+        "require_v2_capability_claims_read_and_optional_entitlement_feature_claim_operations_access",
+        "get_ucs_service",
+        "with_workspace_rls_context"
+      ],
+      "policy_id": "ptl.subjects.read",
+      "required_domain": "public_trust_layer",
+      "minimum_level": "read_only",
+      "security_class": "workspace_user",
+      "coverage_status": "v2_route_policy_registry",
+      "route_id": "GET|/api/workspaces/{workspace_id}/public-trust-layer/subjects/{subject_id}/institutional-intelligence/claims/{claim_id}/versions/{version_number}/events-timeline|app.api.routes.institutional_profile_intelligence_v2.get_institutional_subject_claim_version_events"
     }
   ],
   "legacy_duplicate_exemptions": [
@@ -19757,6 +19801,50 @@
         "Adds the already-mounted /api/billing/webhook/paddle compatibility route to the source-controlled route inventory after live route-graph validation identified it as the only missing route.",
         "The alias continues to call the existing V2 webhook inbox and uses PADDLE_V2_WEBHOOK_SECRET; no billing route code, secret handling, or webhook behavior is changed.",
         "The compatibility route remains signature and tenant review debt; no user/workspace authorization policy is added to the provider webhook."
+      ]
+    },
+    {
+      "date": "2026-12-23",
+      "change": "ptl_p03_existing_domain_integration_route_reconciliation",
+      "source_artifact": "PTL-P03 exact claim-version Trust Intelligence analytics and Temporal Trust event timeline read contracts",
+      "prior_router_registration_count": 65,
+      "router_registration_count": 65,
+      "prior_route_registration_count": 718,
+      "route_registration_count": 720,
+      "prior_unique_method_path_count": 714,
+      "unique_method_path_count": 716,
+      "known_duplicate_method_path_groups": 4,
+      "added_active_routes": [
+        "GET|/api/workspaces/{workspace_id}/public-trust-layer/subjects/{subject_id}/institutional-intelligence/claims/{claim_id}/versions/{version_number}/trust-intelligence-analytics|app.api.routes.institutional_profile_intelligence_v2.get_institutional_subject_claim_version_ti",
+        "GET|/api/workspaces/{workspace_id}/public-trust-layer/subjects/{subject_id}/institutional-intelligence/claims/{claim_id}/versions/{version_number}/events-timeline|app.api.routes.institutional_profile_intelligence_v2.get_institutional_subject_claim_version_events"
+      ],
+      "policy_bindings": {
+        "claim_version_ti_analytics": {
+          "policy_id": "ptl.subjects.read",
+          "required_domain": "public_trust_layer",
+          "minimum_level": "read_only",
+          "additional_access": [
+            "CLAIMS_READ",
+            "require_v2_intelligence_access",
+            "feature.trust_intelligence.core"
+          ],
+          "formal_route_policy_added": false
+        },
+        "claim_version_temporal_timeline": {
+          "policy_id": "ptl.subjects.read",
+          "required_domain": "public_trust_layer",
+          "minimum_level": "read_only",
+          "additional_access": [
+            "CLAIMS_READ"
+          ],
+          "formal_route_policy_added": false
+        }
+      },
+      "notes": [
+        "Adds read-only exact canonical claim-version Trust Intelligence analytics and Temporal Trust event timeline routes to the existing institutional-profile router; router registration count is unchanged.",
+        "Both routes require the existing active Institution subject, linked IEC profile, exact included IEC source-connection claim boundary, PTL subject/page access, Claim Operations read capability and workspace RLS context.",
+        "Trust Intelligence analytics reuse the existing Trust Intelligence Core gate and bounded canonical TI profile projection. Temporal events are read from the authoritative Temporal Trust ledger with exact claim/version filtering and bounded results.",
+        "No new authorization policy, permission grant, database migration, production database operation or deployment is introduced."
       ]
     }
   ]
