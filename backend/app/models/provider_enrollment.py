@@ -80,6 +80,7 @@ class ProviderAuthorizationModel(Base):
     provider_subject_ref_hash = Column(String(64), nullable=True)
     scopes = Column(JSON, nullable=False, default=list)
     credential_vault_ref = Column(String(256), nullable=True)
+    credential_ciphertext = Column(Text, nullable=True)
     status = Column(String(32), nullable=False, default="pending", index=True)
     expires_at = Column(DateTime(timezone=True), nullable=True, index=True)
     authorized_at = Column(DateTime(timezone=True), nullable=True)
