@@ -536,4 +536,133 @@ assert.match(domain08PublicContent, /does not itself create canonical evidence r
 assert.match(domain08PublicContent, /Billing, subscriptions, plan changes, invoices and commercial entitlement definitions remain owned by the Billing and Entitlements domains/i);
 assert.match(domain08PublicContent, /TVS approval/i);
 
-console.log("PASS: Guidebook Centre, eight-domain taxonomy, public Domain 01–08 readers, customer/internal publication boundaries and version-neutral assets.");
+
+const WORKFLOW_GUIDES = [
+  {
+    number: "01",
+    title: "Evidence-to-Claim Governance",
+    slug: "evidence-to-claim-governance",
+    sectionCount: 12,
+    asset: "workflow-01-evidence-to-claim-governance.md",
+    master: "workflow-01-evidence-to-claim-governance.md",
+    route: "evidence-to-claim-governance",
+    required: [
+      "Claim-first start.",
+      "Evidence-first start.",
+      "Evidence Registry owns canonical evidence records.",
+      "TVS owns claim verification.",
+      "DRAFT", "VERIFIED", "PUBLISHED", "LOCKED",
+      "does not itself create canonical Registry evidence",
+    ],
+  },
+  {
+    number: "02",
+    title: "Institutional Assessment and Monitoring",
+    slug: "institutional-assessment-and-monitoring",
+    sectionCount: 12,
+    asset: "workflow-02-institutional-assessment-and-monitoring.md",
+    master: "workflow-02-institutional-assessment-and-monitoring.md",
+    route: "institutional-assessment-and-monitoring",
+    required: [
+      "Coverage", "Confidence", "Readiness",
+      "Temporal Trust owns formal temporal events",
+      "not established",
+      "does not promise continuous detection",
+      "not an investment recommendation",
+    ],
+  },
+  {
+    number: "03",
+    title: "Investigation and Resolution",
+    slug: "investigation-and-resolution",
+    sectionCount: 13,
+    asset: "workflow-03-investigation-and-resolution.md",
+    master: "workflow-03-investigation-and-resolution.md",
+    route: "investigation-and-resolution",
+    required: [
+      "IIS-01 — Intake and triage",
+      "IIS-02 — Authority, scope and planning",
+      "IIS-03 — Case governance and access",
+      "IIS-04 — Evidence coordination and preservation",
+      "IIS-05 — Temporal reconstruction",
+      "IIS-06 — Investigative analysis",
+      "IIS-07 — Findings, conclusions and independent review",
+      "IIS-08 — Reporting and disclosure",
+      "independent validation and issue resolution",
+    ],
+  },
+  {
+    number: "04",
+    title: "External Verification and Disclosure",
+    slug: "external-verification-and-disclosure",
+    sectionCount: 12,
+    asset: "workflow-04-external-verification-and-disclosure.md",
+    master: "workflow-04-external-verification-and-disclosure.md",
+    route: "external-verification-and-disclosure",
+    required: [
+      "LOCKED", "visibility is PUBLIC", "identity-only",
+      "one person cannot satisfy both independent approval stages",
+      "PENDING VERIFICATION", "time-bounded",
+      "IEAN is an inbound participation workflow",
+      "IIS does not publish the report",
+    ],
+  },
+] as const;
+
+for (const workflow of WORKFLOW_GUIDES) {
+  const routePath = resolve(appRoot, "src/app/guidebooks/workflows", workflow.route, "page.tsx");
+  const workflowRoute = readFileSync(routePath, "utf8");
+  const workflowAsset = readFileSync(resolve(appRoot, "public/guidebooks", workflow.asset), "utf8");
+  const workflowMaster = readFileSync(resolve(appRoot, "../docs/guidebooks", workflow.master), "utf8");
+  const workflowStart = workflowMaster.indexOf(publicStartMarker);
+  const workflowEnd = workflowMaster.indexOf(publicEndMarker, workflowStart + publicStartMarker.length);
+  assert.ok(workflowStart >= 0 && workflowEnd > workflowStart,
+    "Workflow " + workflow.number + " master source must mark the public article.");
+  const canonicalWorkflowArticle = workflowMaster
+    .slice(workflowStart + publicStartMarker.length, workflowEnd)
+    .trim();
+
+  assert.match(workflowRoute, /Domain01GuidebookReader/,
+    "Workflow " + workflow.number + " must use the shared server-rendered reader.");
+  assert.match(workflowRoute, /readFile\(/,
+    "Workflow " + workflow.number + " must load its Markdown on the server.");
+  assert.ok(workflowRoute.includes(workflow.asset),
+    "Workflow " + workflow.number + " route must load its own public asset.");
+  assert.ok(workflowRoute.includes('contentLabel="Workflow"'),
+    "Workflow " + workflow.number + " must identify itself as a workflow.");
+  assert.ok(workflowRoute.includes("showOperationalLink={false}"),
+    "Workflow " + workflow.number + " must not expose a false single-domain operational shortcut.");
+  assert.ok(workflowRoute.includes('/guidebooks/workflows/' + workflow.route),
+    "Workflow " + workflow.number + " route must declare its canonical reader path.");
+
+  assert.ok(workflowAsset.startsWith("# Workflow " + workflow.number + " — " + workflow.title + "\n"),
+    "Workflow " + workflow.number + " public article must begin with its canonical title.");
+  assert.equal((workflowAsset.match(/^## \d+\. /gm) ?? []).length, workflow.sectionCount,
+    "Workflow " + workflow.number + " must contain the expected customer-facing section count.");
+  assert.equal(workflowAsset.trim(), canonicalWorkflowArticle,
+    "Workflow " + workflow.number + " public asset must exactly match its marked master article.");
+  assert.doesNotMatch(canonicalWorkflowArticle, /\bV2\b|_v2|\/v2\b/i,
+    "Workflow " + workflow.number + " customer article must remain version-neutral.");
+  assert.doesNotMatch(workflowAsset, /Source audit snapshot|Internal reviewer appendix|Audit qualification|backend\/app\/|commit [0-9a-f]{7,}/i,
+    "Workflow " + workflow.number + " public article must exclude internal audit and source-control material.");
+  for (const phrase of workflow.required) {
+    assert.ok(workflowAsset.toLowerCase().includes(phrase.toLowerCase()),
+      "Workflow " + workflow.number + " must preserve source-mapped control: " + phrase + ".");
+  }
+}
+
+assert.match(page, /const WORKFLOW_GROUPS = \[/,
+  "The Guidebook Centre must retain the institutional workflow library.");
+assert.equal((page.match(/guidebookPath: "\/guidebooks\/workflows\//g) ?? []).length, 4,
+  "All four workflow cards must link to a dedicated public reader.");
+assert.match(page, /Public preview/,
+  "Mapped workflow guidebooks must be identified as public previews.");
+assert.doesNotMatch(page, /Mapping pending/,
+  "The workflow cards must not remain in mapping-pending state.");
+assert.match(page, /Read workflow guidebook/,
+  "Each mapped workflow card must expose its reader action.");
+assert.match(reader, /contentLabel === "Workflow"/,
+  "The shared reader must distinguish workflow previews from domain previews.");
+
+console.log("PASS: Guidebook Centre, eight domains, Domain 01–08, four source-mapped workflow articles, public/master parity and workflow reader controls.");
+
