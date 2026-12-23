@@ -1029,6 +1029,108 @@ def load_institutional_claim_tvs_availability_summaries(
 
 
 @ptl_features_required('feature.public_trust.page.public_claims_verification_records.access')
+
+def get_institutional_claim_tvs_detail(
+    db: Session,
+    *,
+    workspace_id: int,
+    library_claim: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Return bounded TVS detail for one exact institution-linked claim version.
+
+    Claim Operations owns claim identity/lifecycle and TVS owns verification.
+    This adapter reuses PTL's current immutable snapshot and unique certificate
+    locator checks; it never calculates or substitutes a TVS result.
+    """
+    if workspace_id < 1:
+        raise ValueError("workspace_id must be positive.")
+    try:
+        claim_id = int(library_claim.get("id") or 0)
+        version_number = int(library_claim.get("version_number") or 0)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("A positive canonical claim ID and version are required.") from exc
+    if claim_id < 1 or version_number < 1:
+        raise ValueError("A positive canonical claim ID and version are required.")
+
+    base = {
+        "authority": "TVS",
+        "workspace_id": workspace_id,
+        "claim_id": claim_id,
+        "version_number": version_number,
+        "verification_path": None,
+        "canonical_snapshot": None,
+    }
+    if (
+        str(library_claim.get("lifecycle") or "").strip().upper() != "LOCKED"
+        or str(library_claim.get("visibility") or "").strip().upper() != "PUBLIC"
+    ):
+        return {
+            **base,
+            "availability": "NOT_IN_LOCKED_PUBLIC_SCOPE",
+            "verification": {"available": False},
+            "notice": (
+                "This exact claim version is outside the LOCKED/PUBLIC PTL verification scope. "
+                "This is not a negative TVS result."
+            ),
+        }
+
+    projections = _snapshot_public_claim_projections(
+        db,
+        workspace_id=workspace_id,
+        claim_versions=((claim_id, version_number),),
+    )
+    projection = projections.get((claim_id, version_number))
+    if not isinstance(projection, Mapping):
+        return {
+            **base,
+            "availability": "CANONICAL_VERIFICATION_UNAVAILABLE",
+            "verification": {"available": False},
+            "notice": (
+                "No current canonical verification snapshot could be reconciled "
+                "for this exact claim version. No TVS result is inferred."
+            ),
+        }
+
+    certificate_id = _clean_text(projection.get("certificate_id"))
+    if certificate_id:
+        locators, ambiguous_ids = _locate_public_verification_records(
+            db,
+            certificate_ids=(certificate_id,),
+        )
+    else:
+        locators, ambiguous_ids = {}, frozenset()
+
+    canonical_record = _project_public_claim(
+        library_claim=library_claim,
+        snapshot_projection=projection,
+        workspace_id=workspace_id,
+        verification_locators=locators,
+        ambiguous_locator_ids=ambiguous_ids,
+    )
+    verification = dict(_mapping(canonical_record.get("verification")))
+    available = verification.get("available") is True
+    return {
+        **base,
+        "availability": (
+            "CANONICAL_VERIFICATION_AVAILABLE"
+            if available
+            else "CANONICAL_VERIFICATION_UNAVAILABLE"
+        ),
+        "verification": verification,
+        "verification_path": _clean_text(canonical_record.get("verification_path")),
+        "canonical_snapshot": dict(_mapping(canonical_record.get("canonical_snapshot"))),
+        "notice": (
+            "Canonical TVS verification detail is available for this exact current, "
+            "hash-matched claim version."
+            if available
+            else (
+                "The exact current snapshot was read, but a uniquely addressable "
+                "canonical TVS verification record is unavailable. No result is inferred."
+            )
+        ),
+    }
+
+
 def list_public_claim_records(
     db: Session,
     *,
@@ -1175,4 +1277,4 @@ def list_public_claim_records(
     }
 
 
-__all__ = ["PTLClaimSourceUnavailable", "list_public_claim_records", "get_public_claim_cei_detail", "load_institutional_claim_tvs_availability_summaries"]
+__all__ = ["PTLClaimSourceUnavailable", "list_public_claim_records", "get_public_claim_cei_detail", "get_institutional_claim_tvs_detail", "load_institutional_claim_tvs_availability_summaries"]
