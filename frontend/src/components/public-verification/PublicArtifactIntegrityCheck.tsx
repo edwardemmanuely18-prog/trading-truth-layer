@@ -168,7 +168,7 @@ function ArtifactIntegrityProofCard({
           <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-emerald-700">Registered artifact proof</div>
           <h3 className="mt-2 text-lg font-semibold text-slate-950">{proof.artifact_type === "ALLOCATOR_DUE_DILIGENCE_REPORT" ? "Allocator due-diligence report PDF integrity" : proof.artifact_type === "INSTITUTIONAL_CLAIM_REPORT" ? "Institutional claim report PDF integrity" : "Verification-certificate PDF integrity"}</h3>
           <p className="mt-1 text-xs text-slate-500">Artifact version {proof.artifact_version ?? "Not supplied"}</p>
-          <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-600">The server has verified the registered Ed25519 manifest and its signing-key trust state. You can compare a PDF copy on this device against its registered SHA-256 fingerprint.</p>
+          <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-600">TTL has verified the registered Ed25519 manifest and the signing-key trust state. To confirm that a saved PDF copy is byte-for-byte identical to this registered report version, select it below for a local SHA-256 comparison.</p>
         </div>
         <span className="rounded-full border border-emerald-300 bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-800">SIGNATURE VERIFIED</span>
       </div>
