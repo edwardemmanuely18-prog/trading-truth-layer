@@ -427,6 +427,16 @@ BEGIN
       workspace_id = NULLIF(current_setting('ttl.workspace_id',true),'')::integer
       AND submitter_user_id = NULLIF(current_setting('ttl.user_id',true),'')::integer
       AND COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false') <> 'true'
+      AND (
+        visibility='PRIVATE'
+        OR COALESCE(NULLIF(current_setting('ttl.feedback_shared_read',true),''),'false')='true'
+      )
+      AND EXISTS (
+        SELECT 1 FROM public.workspace_memberships wm
+        WHERE wm.workspace_id=ttl_feedback_items_v1.workspace_id
+          AND wm.user_id=ttl_feedback_items_v1.submitter_user_id
+          AND wm.membership_status='active'
+      )
     );
   DROP POLICY IF EXISTS ttl_feedback_items_update_v1 ON public.ttl_feedback_items_v1;
   CREATE POLICY ttl_feedback_items_update_v1 ON public.ttl_feedback_items_v1
@@ -558,7 +568,7 @@ GRANT SELECT,INSERT,UPDATE ON public.ttl_feedback_links_v1 TO ttl_app_runtime;
 -- Metadata-only in FC-P02: SELECT is permitted under platform RLS; no upload writer is enabled.
 GRANT SELECT ON public.ttl_feedback_attachments_v1 TO ttl_app_runtime;
 GRANT SELECT,INSERT,UPDATE ON public.ttl_feedback_platform_access_grants_v1 TO ttl_app_runtime;
-GRANT SELECT,INSERT,UPDATE ON public.ttl_feedback_security_payloads_v1 TO ttl_app_runtime;
+-- Security-payload writes remain disabled until the restricted encryption/key-management service is approved.
 -- AI table intentionally has no ttl_app_runtime privileges in FC-P02.
 GRANT USAGE,SELECT ON SEQUENCE public.ttl_feedback_reference_seq_v1 TO ttl_app_runtime;
 
