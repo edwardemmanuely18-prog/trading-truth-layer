@@ -15,8 +15,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Mapping
 from uuid import uuid4
 
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import NoResultFound
 
 from app.models.provider_enrollment import (
     ProviderEnrollmentModel,
@@ -55,9 +55,9 @@ PROVIDER_ENROLLMENT_CATALOG: dict[str, dict[str, Any]] = {
     "ctrader": {
         "label": "cTrader",
         "authorization_method": "oauth",
-        "availability": "available",
+        "availability": "authorization_adapter_pending",
         "connector_required": False,
-        "notes": "Customer OAuth and explicit cTrader account selection.",
+        "notes": "The cTrader OAuth capability exists on Provider Connections; enrollment-first migration is Batch 2 and is not yet enabled here.",
     },
     "tradestation": {
         "label": "TradeStation",
@@ -262,11 +262,15 @@ class ProviderEnrollmentService:
             created_at=now,
             updated_at=now,
         )
-        db.add(row)
+        # Savepoint keeps the surrounding workspace RLS transaction intact
+        # if two identical requests race on the unique idempotency constraint.
         try:
-            db.flush()
-        except IntegrityError:
-            db.rollback()
+            with db.begin_nested():
+                db.add(row)
+                db.flush()
+        except Exception as exc:
+            if exc.__class__.__name__ != "IntegrityError":
+                raise
             existing = (
                 db.query(ProviderEnrollmentModel)
                 .filter(
@@ -277,12 +281,20 @@ class ProviderEnrollmentService:
             )
             if existing is None:
                 raise
+            same_request = (
+                existing.provider_key == provider
+                and existing.connection_name == name
+                and existing.synchronization_profile == profile
+                and list(existing.requested_evidence_categories or []) == categories
+                and str((existing.metadata_json or {}).get("environment") or "") == environment_key
+            )
+            if not same_request:
+                raise ProviderEnrollmentError("idempotency_conflict", "This Idempotency-Key was already used for a different enrollment.", http_status=409)
             return self._serialize_enrollment(existing)
         return self._serialize_enrollment(row)
 
     def get_enrollment(self, db: Session, *, workspace_id: int, enrollment_id: str) -> dict[str, Any]:
         row = self._get(db, workspace_id=workspace_id, enrollment_id=enrollment_id, lock=False)
-        self._expire_if_needed(db, row)
         return self._serialize_enrollment(row)
 
     def list_enrollments(self, db: Session, *, workspace_id: int, limit: int = 50) -> list[dict[str, Any]]:
@@ -389,19 +401,18 @@ class ProviderEnrollmentService:
             raise ProviderEnrollmentError("enrollment_state_conflict", "Provider authorization must complete before account discovery.")
         if not accounts or len(accounts) > 500:
             raise ProviderEnrollmentError("account_discovery_empty", "No eligible provider accounts were returned.", http_status=422)
-        try:
-            authorization = (
-                db.query(ProviderAuthorizationModel)
-                .filter(
-                    ProviderAuthorizationModel.workspace_id == int(workspace_id),
-                    ProviderAuthorizationModel.enrollment_id == row.id,
-                    ProviderAuthorizationModel.status == "authorized",
-                )
-                .with_for_update()
-                .one()
+        authorization = (
+            db.query(ProviderAuthorizationModel)
+            .filter(
+                ProviderAuthorizationModel.workspace_id == int(workspace_id),
+                ProviderAuthorizationModel.enrollment_id == row.id,
+                ProviderAuthorizationModel.status == "authorized",
             )
-        except Exception:
-            raise ProviderEnrollmentError("authorization_required", "Authorize the provider before account discovery.") from None
+            .with_for_update()
+            .first()
+        )
+        if authorization is None:
+            raise ProviderEnrollmentError("authorization_required", "Authorize the provider before account discovery.")
 
         secret = _enrollment_reference_secret()
         projected: list[dict[str, Any]] = []
@@ -595,7 +606,8 @@ class ProviderEnrollmentService:
         row = query.first()
         if row is None:
             raise ProviderEnrollmentError("enrollment_not_found", "Provider enrollment was not found in this workspace.", http_status=404)
-        self._expire_if_needed(db, row)
+        if lock:
+            self._expire_if_needed(db, row)
         return row
 
     def _expire_if_needed(self, db: Session, row: ProviderEnrollmentModel) -> None:
@@ -618,7 +630,11 @@ class ProviderEnrollmentService:
             "workspace_id": int(row.workspace_id),
             "provider_key": row.provider_key,
             "authorization_method": row.authorization_method,
-            "status": row.status,
+            "status": (
+                "expired"
+                if row.status not in {"completed", "cancelled", "expired", "failed"} and row.expires_at <= _utcnow()
+                else row.status
+            ),
             "connection_name": row.connection_name,
             "environment": metadata.pop("environment", None),
             "synchronization_profile": row.synchronization_profile,
