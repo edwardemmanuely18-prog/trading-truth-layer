@@ -1,18 +1,18 @@
 <!-- CUSTOMER_GUIDEBOOK_START -->
 
-# Role 04 — Reviewer / Approver
+# Legacy Role — Reviewer / Approver
 
-A review-visibility baseline. Dashboard, Evidence Registry, Claim Operations, Trust Intelligence, IIS and Public Trust Layer are Read-only. Evidence Acquisition, Market Environment and Administration are No Access. The profile name does not itself grant Approve.
+This is a historical combined system access profile. It is archived for new assignments. The separate Reviewer and Approver profiles now describe the two functions independently. The former published version and any member assignments made against it are retained for historical reconstruction.
 
-## 1. Purpose and use
+## 1. Purpose and historical status
 
-The Reviewer / Approver profile supplies read-only visibility into relevant registered evidence, claim context, Trust Intelligence outputs, investigation material and Public Trust Layer records within the member's assigned scope. It supports examination of a record before a separately authorized workflow decision is made.
+The combined Reviewer / Approver profile was a shared read-only starting point. It supported visibility for members performing review or preparing to make a separately authorized decision. The single profile name did not establish which responsibility a member performed, and it never granted the elevated Approve action by itself.
 
-This guide explains the system profile's starting access baseline. It is not an individual member authorization certificate, and it does not replace the workspace's current assignment, resource scope or the operating rules of the domain that owns a record.
+New assignments must use the separate Reviewer or Approver profile according to the member's actual institutional responsibility. The archived combined identity is retained only so that existing assignments and published version history remain understandable.
 
-## 2. Nine-domain access baseline
+## 2. Retained nine-domain baseline
 
-The profile template starts with the following base-access matrix:
+The historical published profile version has the following starting matrix:
 
 | TTL domain | Base access |
 | --- | --- |
@@ -26,78 +26,39 @@ The profile template starts with the following base-access matrix:
 | Public Trust Layer | Read-only |
 | Administration | No Access |
 
-The three base levels have distinct meanings:
+This matrix belongs to the old published profile version. It must not be silently rewritten, relabelled as a Reviewer profile or treated as the current Approver profile.
 
-- **No Access** — the profile does not provide base access to that domain.
-- **Read-only** — the member may inspect eligible information within the effective assignment and permitted scope.
-- **Operating** — the member may perform supported operational steps where the owning domain workflow and separate authorization checks allow them.
+## 3. Existing assignment records
 
-The matrix is a starting template. A member's effective access depends on the exact published profile version assigned to that member, any permitted member-specific overrides, the applicable scope and effective period, and the owning domain's controls.
+Existing member assignments retain their original profile-version reference, scope, effective period and assignment history. Archiving the profile identity prevents new assignments through the active profile selector; it does not delete or rewrite existing assignment records.
 
-## 3. Practical responsibilities
+Any transition from a legacy assignment to Reviewer or Approver must be performed through the governed profile-assignment process, with the member's actual duties, resource scope, reason and effective date reviewed and recorded. Do not assume that every historic combined-profile holder should become an Approver.
 
-The following practices describe the intended use of this profile:
+## 4. Elevated actions remain separate
 
-- Confirm that the item belongs to the exact workspace, claim version, case or public-trust record assigned for review.
-- Examine source evidence, lineage, prior decisions, exceptions and the criteria applicable to the current workflow step.
-- Identify missing, conflicting, stale or out-of-scope material and return it through the approved handoff.
-- Avoid editing canonical evidence, changing calculated Trust Intelligence results or altering case findings through this read-only baseline.
-- Before recording a formal decision, verify that a separate effective elevated grant and all applicable independent-review requirements are satisfied.
+The combined profile never embedded **Approve**, **Publish**, **Lock**, **Export** or **Administer** grants. Such actions remain separate member-assignment grants with domain, resource scope, effective period and workflow controls. An historic assignment must not be interpreted as evidence that one of these actions was granted.
 
-## 4. Authority and elevated actions
+## 5. New operating model
 
-Base domain access and elevated permission are separate. The actions **Approve**, **Publish**, **Lock**, **Export** and **Administer** are not embedded in this nine-domain profile matrix. Each requires a separate valid grant for a supported domain/action combination, together with the applicable resource scope and effective period.
+- **Reviewer** performs independent examination, traces evidence and lineage, documents exceptions and hands findings back to the source-owning operator.
+- **Approver** examines a completed review package and decision conditions. A formal approval requires a separate effective Approve grant for the relevant domain/action and scope.
+- Neither profile title alone grants a privileged action, and approval does not automatically authorize publication or locking.
 
-A valid grant does not remove the owning domain's workflow requirements. Independent review, recipient and disclosure rules, canonical record controls, data classification and export rules continue to apply. Unsupported domain/action combinations must be denied.
+## 6. Scope and reconstruction
 
-The words Reviewer and Approver in the profile name are descriptive; this profile's domain matrix is Read-only in each accessible domain. It does not itself grant a decision-writing capability or the elevated Approve action. Approve, Publish and Lock require separate valid grants, supported domain/action combinations, resource scope and workflow controls. A person must not decide their own elevated-permission request.
+When examining historic work, use the exact published profile version and member assignment that were effective at the time. Preserve original source, scope and decision records. A current active profile must not be substituted into a historic record merely because its responsibilities resemble the old combined role.
 
-## 5. Assignment, scope and effective access
+## 7. Handoffs
 
-Before relying on an assignment, confirm all of the following:
+Historic work should be routed to the current source-owning operator, Reviewer or separately authorized Approver according to the outstanding task. Record the original combined-profile assignment as the historical access context and document any new assignment as a separate event.
 
-- The member is active in the intended workspace.
-- The assignment is active, time-effective and associated with that same member and workspace.
-- The exact published profile version and any recorded override match the access being relied upon.
-- The applicable scope is explicit. TTL scopes can be workspace, institution, fund, strategy, account, claim, investigation or record level; a narrower scope does not become workspace-wide access.
-- The requested feature or operation is included in the workspace's applicable commercial entitlements and capacity.
+## 8. Escalation
 
-A profile name alone is not proof that a member has access. A page being visible is not proof that every action on that page is authorized.
-
-## 6. Handoffs and source ownership
-
-Work should be handed to the domain that owns the record or decision. Evidence Acquisition owns collection and source operations; the Evidence Registry owns canonical evidence records and integrity; Claim Operations owns claim lifecycle and its verification process; Market Environment owns its observations and classifications; Trust Intelligence owns its computed assessment; IIS owns case-scoped investigation work; Public Trust Layer owns public representation and disclosure; Administration owns internal workspace access and delegated configuration.
-
-Review observations are returned to the record's source-owning operator. Formal approval is completed only in the applicable workflow and only when the separate decision authority is present. Publication remains under PTL's approval and disclosure controls; TVS remains responsible for its claim-verification result.
-
-Do not substitute one domain's visibility for another domain's authority. Collection does not establish evidence validity, registration does not establish verification, Operating access does not override computed assessments, and preparation of a public-trust draft does not publish it.
-
-## 7. Escalation when the baseline is insufficient
-
-When a task is blocked, stop at the authorization boundary. Identify the workspace, record or resource, requested action, current assignment and missing access level. Submit a scoped access request through the approved workspace process. Do not broaden the request beyond the operational need, and do not work around a denial.
-
-Where a reviewer, owner or administrator must make a decision, use the designated workflow and preserve the evidence and reason for the handoff. Submitting an access request does not mean that the request has been approved.
-
-## 8. Operational completion checklist
-
-Before starting:
-- Confirm active membership and the selected workspace.
-- Read the exact published profile version and assigned resource scope.
-- Check domain access, action-specific permission and commercial entitlement separately.
-
-During work:
-- Keep source records and decisions with their owning domains.
-- Preserve required evidence, version and audit context.
-- Stop when a workflow, scope or independent-review gate is not satisfied.
-
-At handoff:
-- Identify the receiving role or source-owning domain.
-- State what was completed, what remains pending and which evidence supports the handoff.
-- Do not mark a blocked or unapproved item as complete.
+When a legacy member needs continued or changed access, review the actual duties and requested action. Assign the narrowest appropriate active profile and, where necessary, request a separate elevated permission through the approved workflow. Do not reactivate the combined profile for convenience.
 
 ## 9. Important limitations
 
-This guide explains a system profile baseline, not every possible custom assignment or every page-level control. A workspace may use a different published version, a narrower resource scope, a recorded member override or additional mandatory controls. The current member assignment and the authorization decision for the requested operation remain decisive.
+This page explains the retained historical profile only. It is not an active assignment option, does not authorize new assignments, and does not override the current authorization model.
 
 <!-- CUSTOMER_GUIDEBOOK_END -->
 
@@ -116,9 +77,9 @@ This appendix belongs to the internal master source and is not part of the publi
 
 ### Source identity and baseline
 
-- Profile code: `reviewer_approver`.
-- Display name: **Reviewer / Approver**.
-- The customer article's matrix reflects the source-defined nine-domain starting template. Profiles are reusable templates, not member authorization decisions; elevated grants are excluded from the profile version.
+- Legacy profile code: `reviewer_approver`.
+- Historical display name: **Reviewer / Approver**.
+- Current status: archived for new assignments. The original published version and any historic member assignments remain retained. New assignments use `reviewer` or `approver`.
 
 
 ### Authorization controls to retain
