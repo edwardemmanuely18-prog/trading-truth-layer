@@ -19,6 +19,8 @@ import {
 import WorkspaceRequestFailureNotice from "@/components/WorkspaceRequestFailureNotice";
 import {
   getPTLInstitutionalClaims,
+  getPTLInstitutionalEvidence,
+  getPTLInstitutionalClaimVersionMarketContext,
   getPTLInstitutionalClaimVersionTrustIntelligenceAnalytics,
   getPTLInstitutionalClaimVersionEventsTimeline,
   getPTLSubject,
@@ -27,6 +29,8 @@ import {
   type PTLInstitutionalClaimTVSSummary,
   type PTLInstitutionalClaimPillar,
   type PTLInstitutionalClaimsProjection,
+  type PTLInstitutionalEvidenceProjection,
+  type PTLInstitutionalClaimVersionMarketContextProjection,
   type PTLInstitutionalClaimVersionTIAnalyticsProjection,
   type PTLInstitutionalClaimVersionEventsTimeline,
   type PTLSubjectDetail,
@@ -47,6 +51,8 @@ type PTLPillarProfileLoadState = {
   subject: PTLSubjectDetail | null;
   claimsProjection: PTLInstitutionalClaimsProjection | null;
   claimsSectionUnavailable: boolean;
+  evidenceProjection: PTLInstitutionalEvidenceProjection | null;
+  evidenceSectionUnavailable: boolean;
   error: Error | null;
 };
 
@@ -57,6 +63,8 @@ type PTLPillarProfileReadState = {
   analyticsError: Error | null;
   timeline: PTLInstitutionalClaimVersionEventsTimeline | null;
   timelineError: Error | null;
+  marketContext: PTLInstitutionalClaimVersionMarketContextProjection | null;
+  marketContextError: Error | null;
 };
 
 function formatTimelineTimestamp(value: string | null): string {
@@ -341,6 +349,250 @@ function IntegrationSection({ section }: { section: PTLPillarProfileSection }) {
   );
 }
 
+function PTLEvidenceMarketSection({
+  subjectType,
+  evidence,
+  evidenceUnavailable,
+  selectedClaim,
+  readState,
+}: {
+  subjectType: PTLSubjectDetail["subject_type"];
+  evidence: PTLInstitutionalEvidenceProjection | null;
+  evidenceUnavailable: boolean;
+  selectedClaim: PTLInstitutionalClaim | null;
+  readState: PTLPillarProfileReadState | null;
+}) {
+  const market = readState?.marketContext ?? null;
+  const evidenceStatus = subjectType !== "INSTITUTION"
+    ? "Institution subject required"
+    : evidenceUnavailable
+      ? "Evidence Registry unavailable"
+      : evidence?.availability === "AVAILABLE"
+        ? "Evidence available"
+        : evidence?.availability === "NO_MATCHING_RECORDS"
+          ? "No matching records"
+          : evidence?.availability === "NOT_CONNECTED"
+            ? "Not connected"
+            : "Evidence unavailable";
+
+  return (
+    <section id="evidence-market-dependencies" aria-labelledby="evidence-market-heading" className="scroll-mt-28 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+      <div className="flex flex-wrap items-start gap-3">
+        <span className="inline-flex h-9 min-w-9 items-center justify-center rounded-xl bg-slate-100 px-2 text-xs font-bold text-slate-700">04</span>
+        <div className="min-w-0 flex-1">
+          <h2 id="evidence-market-heading" className="text-sm font-semibold text-slate-950">Evidence, Market &amp; Dependencies</h2>
+          <p className="mt-1 text-xs leading-5 text-slate-600">Evidence Registry remains the evidence authority. Market Environment supplies point-in-time context for the selected canonical claim version. These references do not prove or causally attribute the claim.</p>
+        </div>
+        <Network className="h-4 w-4 text-slate-400" aria-hidden="true" />
+      </div>
+
+      <div className="mt-4 grid gap-3 xl:grid-cols-2">
+        <section aria-label="Evidence Registry summary" className="min-w-0 rounded-xl border border-slate-200 p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-[11px] font-semibold text-slate-950">Evidence Registry</h3>
+              <p className="mt-0.5 text-[9px] text-slate-500">IEC-linked exact institutional identity match</p>
+            </div>
+            <StatusPill tone={evidence?.availability === "AVAILABLE" ? "green" : "amber"}>{evidenceStatus}</StatusPill>
+          </div>
+
+          {subjectType !== "INSTITUTION" ? (
+            <p className="mt-3 text-[10px] leading-5 text-slate-600">The current Evidence Registry profile projection requires an ACTIVE Institution subject linked to IEC. No Fund or Strategy evidence matching is inferred.</p>
+          ) : evidenceUnavailable || !evidence ? (
+            <p role="status" className="mt-3 text-[10px] leading-5 text-amber-900">The subject-scoped Evidence Registry projection is unavailable. No matching records or counts are inferred.</p>
+          ) : (
+            <>
+              <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                <div className="rounded-lg bg-slate-50 p-2">
+                  <div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Matched records</div>
+                  <div className="mt-1 text-sm font-semibold tabular-nums text-slate-950">{evidence.evidence_count.toLocaleString()}</div>
+                </div>
+                <div className="rounded-lg bg-slate-50 p-2">
+                  <div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Source nodes</div>
+                  <div className="mt-1 text-sm font-semibold tabular-nums text-slate-950">{evidence.source_topology.source_node_count}</div>
+                </div>
+                <div className="rounded-lg bg-slate-50 p-2">
+                  <div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Connections</div>
+                  <div className="mt-1 text-sm font-semibold tabular-nums text-slate-950">{evidence.source_topology.system_connection_count}</div>
+                </div>
+                <div className="rounded-lg bg-slate-50 p-2">
+                  <div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Sample limit</div>
+                  <div className="mt-1 text-sm font-semibold tabular-nums text-slate-950">{evidence.scan.sample_limit}</div>
+                </div>
+              </div>
+
+              <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                <div>
+                  <div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Evidence types</div>
+                  <div className="mt-1 flex flex-wrap gap-1">
+                    {evidence.distributions.evidence_types.length
+                      ? evidence.distributions.evidence_types.slice(0, 6).map((item) => <StatusPill key={item.label}>{formatProjectionLabel(item.label)} · {item.count}</StatusPill>)
+                      : <span className="text-[9px] text-slate-500">No distribution returned</span>}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Lifecycle distribution</div>
+                  <div className="mt-1 flex flex-wrap gap-1">
+                    {evidence.distributions.lifecycles.length
+                      ? evidence.distributions.lifecycles.slice(0, 6).map((item) => <StatusPill key={item.label}>{formatProjectionLabel(item.label)} · {item.count}</StatusPill>)
+                      : <span className="text-[9px] text-slate-500">No distribution returned</span>}
+                  </div>
+                </div>
+              </div>
+
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[9px] text-slate-500">
+                <span>Filter: {evidence.scan.strategy.replaceAll("_", " ")}</span>
+                <span>{evidence.scan.sample_truncated ? "Recent sample is truncated" : "Recent sample window"}</span>
+              </div>
+
+              {evidence.evidence.length ? (
+                <div className="mt-3 space-y-2">
+                  <div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Recent safe evidence references</div>
+                  {evidence.evidence.map((item) => (
+                    <article key={item.canonical_evidence_id} className="rounded-lg border border-slate-200 p-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="text-[10px] font-semibold text-slate-900">{formatProjectionLabel(item.evidence_type)} · v{item.evidence_version}</div>
+                        <StatusPill>{formatProjectionLabel(item.lifecycle)}</StatusPill>
+                      </div>
+                      <div className="mt-1 break-all text-[9px] text-slate-600">Evidence ID: {item.canonical_evidence_id}</div>
+                      <div className="mt-1 break-all font-mono text-[9px] text-slate-500">SHA-256: {item.evidence_hash}</div>
+                      <div className="mt-1 text-[9px] text-slate-500">{item.source_label}{item.record_type ? " · " + formatProjectionLabel(item.record_type) : ""} · Registered {formatProjectionTimestamp(item.registered_at)}</div>
+                    </article>
+                  ))}
+                </div>
+              ) : (
+                <div className="mt-3 rounded-lg border border-dashed border-slate-200 bg-slate-50 p-3 text-[10px] leading-5 text-slate-600">No safe recent evidence cards were returned for this IEC subject. The aggregate match count remains authoritative.</div>
+              )}
+            </>
+          )}
+        </section>
+
+        <section aria-label="Market Environment claim context" className="min-w-0 rounded-xl border border-slate-200 p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-[11px] font-semibold text-slate-950">Market Environment context</h3>
+              <p className="mt-0.5 text-[9px] text-slate-500">Exact canonical claim version · snapshot read only</p>
+            </div>
+            <StatusPill tone={market?.availability === "AVAILABLE" ? "green" : "amber"}>
+              {subjectType !== "INSTITUTION"
+                ? "Institution subject required"
+                : market?.availability === "AVAILABLE"
+                  ? "Context available"
+                  : market?.availability === "NOT_MATERIALIZED"
+                    ? "Not materialized"
+                    : market?.availability === "SNAPSHOT_SCHEMA_UNAVAILABLE"
+                      ? "Snapshot schema unavailable"
+                      : readState?.marketContextError
+                        ? "Context unavailable"
+                        : selectedClaim ? "Loading or unavailable" : "Claim version required"}
+            </StatusPill>
+          </div>
+
+          {subjectType !== "INSTITUTION" ? (
+            <p className="mt-3 text-[10px] leading-5 text-slate-600">The current P03 Market Environment profile adapter requires an ACTIVE Institution subject linked to IEC. No Fund or Strategy market-context relationship is inferred.</p>
+          ) : !selectedClaim ? (
+            <p className="mt-3 text-[10px] leading-5 text-slate-600">Select a canonical claim version in Events Timeline to inspect its existing Market Environment context snapshot.</p>
+          ) : readState?.loading ? (
+            <div role="status" className="mt-3 text-[10px] text-slate-500"><LoaderCircle className="mr-1 inline h-3 w-3 animate-spin" aria-hidden="true" /> Loading Market Environment snapshot…</div>
+          ) : readState?.marketContextError ? (
+            <p role="status" className="mt-3 text-[10px] leading-5 text-amber-900">{readState.marketContextError.message}</p>
+          ) : market?.availability === "NOT_MATERIALIZED" ? (
+            <p className="mt-3 text-[10px] leading-5 text-slate-600">{market.notice}</p>
+          ) : market?.availability === "SNAPSHOT_SCHEMA_UNAVAILABLE" ? (
+            <p role="status" className="mt-3 text-[10px] leading-5 text-amber-900">The stored Market Environment snapshot does not match the supported bounded projection schema. No underlying payload is exposed.</p>
+          ) : market?.availability === "AVAILABLE" && market.market_context ? (
+            <>
+              <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                <div className="rounded-lg bg-slate-50 p-2">
+                  <div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Observations</div>
+                  <div className="mt-1 text-sm font-semibold tabular-nums text-slate-950">{market.snapshot?.observation_reference_count ?? 0}</div>
+                </div>
+                <div className="rounded-lg bg-slate-50 p-2">
+                  <div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Eligible by period-end</div>
+                  <div className="mt-1 text-sm font-semibold tabular-nums text-slate-950">{market.market_context.temporal_eligibility.eligible}</div>
+                </div>
+                <div className="rounded-lg bg-slate-50 p-2">
+                  <div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Unknown timing</div>
+                  <div className="mt-1 text-sm font-semibold tabular-nums text-slate-950">{market.market_context.temporal_eligibility.unknown}</div>
+                </div>
+                <div className="rounded-lg bg-slate-50 p-2">
+                  <div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Future timing</div>
+                  <div className="mt-1 text-sm font-semibold tabular-nums text-slate-950">{market.market_context.temporal_eligibility.future}</div>
+                </div>
+              </div>
+
+              <div className="mt-3 rounded-lg border border-slate-200 p-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Snapshot identity</div>
+                  <StatusPill>{formatProjectionLabel(market.market_context.status)}</StatusPill>
+                </div>
+                <div className="mt-1 text-[9px] text-slate-600">{market.snapshot?.market_scope_code} · v{market.snapshot?.snapshot_version} · {formatProjectionTimestamp(market.snapshot?.created_at)}</div>
+                <div className="mt-1 break-all font-mono text-[9px] text-slate-500">Hash: {market.snapshot?.snapshot_hash}</div>
+                <div className="mt-1 text-[9px] text-slate-500">Relevance: {market.relevance?.relevance_methodology ?? "Not supplied"} · Scope: {formatProjectionLabel(market.market_context.scope_resolution.status)}</div>
+                {market.market_context.scope_resolution.global_fallback_used ? (
+                  <div className="mt-2 text-[9px] font-semibold text-amber-900">Global state fallback was reported by the canonical snapshot.</div>
+                ) : null}
+              </div>
+
+              {market.market_context.observations.length ? (
+                <div className="mt-3 space-y-2">
+                  <div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Point-in-time observation references</div>
+                  {market.market_context.observations.map((item, index) => (
+                    <article key={String(item.observation_id ?? index)} className="rounded-lg border border-slate-200 p-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="text-[10px] font-semibold text-slate-900">{item.series_name ?? item.series_code ?? item.dimension_name ?? "Market observation"}</div>
+                        <StatusPill>{item.temporal_availability_basis?.replaceAll("_", " ") ?? "Timing unknown"}</StatusPill>
+                      </div>
+                      <div className="mt-1 text-sm font-semibold tabular-nums text-slate-900">{item.value ?? "Value unavailable"} {item.unit ?? ""}</div>
+                      <div className="mt-1 text-[9px] text-slate-500">{item.provider_name ?? "Provider unavailable"} · {item.dataset_name ?? item.dataset_code ?? "Dataset unavailable"} · Period {item.period ?? "Not supplied"}</div>
+                      <div className="mt-1 text-[9px] text-slate-500">Vintage {item.vintage_date ?? "Not established"} · Release {formatProjectionTimestamp(item.release_published_at ?? item.released_at)}</div>
+                    </article>
+                  ))}
+                </div>
+              ) : (
+                <div className="mt-3 rounded-lg border border-dashed border-slate-200 bg-slate-50 p-3 text-[10px] leading-5 text-slate-600">The canonical snapshot contains no point-in-time eligible observation references.</div>
+              )}
+
+              {market.market_context.states.length ? (
+                <details className="mt-3 rounded-lg border border-slate-200">
+                  <summary className="cursor-pointer list-none px-3 py-2 text-[10px] font-semibold text-slate-800">Contemporaneous dimension states ({market.market_context.states.length})</summary>
+                  <div className="space-y-2 border-t border-slate-100 p-3">
+                    {market.market_context.states.map((state, index) => (
+                      <div key={state.dimension_code ?? index} className="rounded-lg bg-slate-50 p-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="text-[9px] font-semibold text-slate-800">{state.dimension_name ?? state.dimension_code}</div>
+                          <StatusPill>{formatProjectionLabel(state.freshness_status)}</StatusPill>
+                        </div>
+                        <div className="mt-1 text-[10px] text-slate-700">{formatProjectionLabel(state.state_label)} · {formatProjectionLabel(state.directional_state)} · Confidence {formatProjectionLabel(state.confidence_band)}</div>
+                        <div className="mt-1 text-[9px] text-slate-500">As of {state.as_of_date ?? "Not supplied"} · {state.series_observed ?? 0}/{state.series_expected ?? 0} series · {state.methodology_version ?? "Methodology unavailable"}</div>
+                      </div>
+                    ))}
+                  </div>
+                </details>
+              ) : null}
+
+              {market.market_context.limitations.length ? (
+                <details className="mt-3 rounded-lg border border-amber-200 bg-amber-50">
+                  <summary className="cursor-pointer list-none px-3 py-2 text-[10px] font-semibold text-amber-950">Temporal and scope limitations ({market.market_context.limitations.length})</summary>
+                  <ul className="space-y-1 border-t border-amber-200 p-3 text-[9px] leading-5 text-amber-950">
+                    {market.market_context.limitations.map((item, index) => <li key={index}>• {item}</li>)}
+                  </ul>
+                </details>
+              ) : null}
+            </>
+          ) : (
+            <p className="mt-3 text-[10px] leading-5 text-slate-600">No Market Environment context has been returned for this exact claim version.</p>
+          )}
+          <p className="mt-3 text-[9px] leading-5 text-slate-500">{market?.notice ?? "Market context is read only. PTL does not trigger data acquisition, materialize market snapshots, infer missing values or make causal claims."}</p>
+        </section>
+      </div>
+      {subjectType !== "INSTITUTION" ? (
+        <p className="mt-3 text-[9px] leading-5 text-slate-500">The Evidence Registry subject adapter currently supports ACTIVE Institution subjects linked to IEC. Market Environment context is still scoped to the selected exact canonical claim version.</p>
+      ) : null}
+    </section>
+  );
+}
+
 function PTLAnalyticsSection({
   pillarNumber,
   selectedClaim,
@@ -500,6 +752,8 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
     subject: null,
     claimsProjection: null,
     claimsSectionUnavailable: false,
+    evidenceProjection: null,
+    evidenceSectionUnavailable: false,
     error: null,
   });
 
@@ -511,20 +765,14 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
     analyticsError: null,
     timeline: null,
     timelineError: null,
+    marketContext: null,
+    marketContextError: null,
   });
 
   useEffect(() => {
     let active = true;
 
-    void Promise.allSettled([
-      getPTLSubject(workspaceId, subjectId),
-      getPTLInstitutionalClaims(workspaceId, subjectId),
-    ]).then(([subjectResult, claimsResult]) => {
-      if (!active) return;
-      if (subjectResult.status === "rejected") {
-        throw subjectResult.reason instanceof Error ? subjectResult.reason : new Error("The PTL subject could not be loaded.");
-      }
-      const selected = subjectResult.value;
+    void getPTLSubject(workspaceId, subjectId).then(async (selected) => {
       if (selected.workspace_id !== workspaceId || selected.subject_id !== subjectId) {
         throw new Error("The returned PTL subject does not match the requested workspace and subject.");
       }
@@ -534,6 +782,14 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
       if (selected.profile_status !== "ACTIVE") {
         throw new Error("Pillar profiles are available only for ACTIVE PTL subjects.");
       }
+
+      const [claimsResult, evidenceResult] = await Promise.allSettled([
+        getPTLInstitutionalClaims(workspaceId, subjectId),
+        selected.subject_type === "INSTITUTION"
+          ? getPTLInstitutionalEvidence(workspaceId, subjectId)
+          : Promise.resolve(null),
+      ]);
+      if (!active) return;
 
       let loadedClaims: PTLInstitutionalClaimsProjection | null = null;
       let loadedClaimsUnavailable = false;
@@ -548,12 +804,29 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
         loadedClaimsUnavailable = true;
       }
 
+      let loadedEvidence: PTLInstitutionalEvidenceProjection | null = null;
+      let loadedEvidenceUnavailable = false;
+      if (selected.subject_type === "INSTITUTION") {
+        if (evidenceResult.status === "fulfilled" && evidenceResult.value) {
+          const projection = evidenceResult.value;
+          if (projection.workspace_id === workspaceId && projection.subject_id === subjectId) {
+            loadedEvidence = projection;
+          } else {
+            loadedEvidenceUnavailable = true;
+          }
+        } else {
+          loadedEvidenceUnavailable = true;
+        }
+      }
+
       setLoadState({
         key: loadKey,
         loading: false,
         subject: selected,
         claimsProjection: loadedClaims,
         claimsSectionUnavailable: loadedClaimsUnavailable,
+        evidenceProjection: loadedEvidence,
+        evidenceSectionUnavailable: loadedEvidenceUnavailable,
         error: null,
       });
     }).catch((reason: unknown) => {
@@ -564,6 +837,8 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
         subject: null,
         claimsProjection: null,
         claimsSectionUnavailable: false,
+        evidenceProjection: null,
+        evidenceSectionUnavailable: false,
         error: reason instanceof Error ? reason : new Error("The pillar profile could not be loaded."),
       });
     });
@@ -615,8 +890,16 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
           selectedClaimVersion,
         )
       : Promise.resolve(null);
+    const marketContextRequest = loadState.subject?.subject_type === "INSTITUTION"
+      ? getPTLInstitutionalClaimVersionMarketContext(
+          workspaceId,
+          subjectId,
+          selectedClaimId,
+          selectedClaimVersion,
+        )
+      : Promise.resolve(null);
 
-    void Promise.allSettled([analyticsRequest, timelineRequest]).then(([analyticsResult, timelineResult]) => {
+    void Promise.allSettled([analyticsRequest, timelineRequest, marketContextRequest]).then(([analyticsResult, timelineResult, marketContextResult]) => {
       if (!active) return;
       setReadState({
         key: selectedReadKey,
@@ -633,17 +916,25 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
             ? timelineResult.reason
             : new Error("The Temporal Trust timeline is unavailable.")
           : null,
+        marketContext: marketContextResult.status === "fulfilled" ? marketContextResult.value : null,
+        marketContextError: marketContextResult.status === "rejected"
+          ? marketContextResult.reason instanceof Error
+            ? marketContextResult.reason
+            : new Error("The canonical Market Environment snapshot is unavailable.")
+          : null,
       });
     });
 
     return () => { active = false; };
-  }, [workspaceId, subjectId, selectedClaimId, selectedClaimVersion, selectedReadKey, pillar?.pillar_number]);
+  }, [workspaceId, subjectId, selectedClaimId, selectedClaimVersion, selectedReadKey, pillar?.pillar_number, loadState.subject?.subject_type]);
 
   const isCurrentLoad = loadState.key === loadKey;
   const loading = !isCurrentLoad || loadState.loading;
   const subject = isCurrentLoad ? loadState.subject : null;
   const claimsProjection = isCurrentLoad ? loadState.claimsProjection : null;
   const claimsSectionUnavailable = isCurrentLoad && loadState.claimsSectionUnavailable;
+  const evidenceProjection = isCurrentLoad ? loadState.evidenceProjection : null;
+  const evidenceSectionUnavailable = isCurrentLoad && loadState.evidenceSectionUnavailable;
   const error = isCurrentLoad ? loadState.error : null;
   const profileReadState = selectedReadKey
     ? readState.key === selectedReadKey
@@ -655,6 +946,8 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
           analyticsError: null,
           timeline: null,
           timelineError: null,
+          marketContext: null,
+          marketContextError: null,
         }
     : null;
 
@@ -762,7 +1055,14 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
         onSelectionChange={setSelectedClaimVersionKey}
         readState={profileReadState}
       />
-      {PTL_PILLAR_PROFILE_SECTIONS.filter((section) => !["overview", "analytics", "events-timeline", "claim-governance"].includes(section.id)).map((section) => (
+      <PTLEvidenceMarketSection
+        subjectType={subject.subject_type}
+        evidence={evidenceProjection}
+        evidenceUnavailable={evidenceSectionUnavailable}
+        selectedClaim={selectedClaim}
+        readState={profileReadState}
+      />
+      {PTL_PILLAR_PROFILE_SECTIONS.filter((section) => !["overview", "analytics", "events-timeline", "evidence-market-dependencies", "claim-governance"].includes(section.id)).map((section) => (
         <IntegrationSection key={section.id} section={section} />
       ))}
 
