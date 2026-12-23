@@ -5,6 +5,8 @@ from app.services.public_trust_layer_v2.commercial_entitlements import (
     ptl_features_required,
 )
 
+import ctypes
+import gc
 import hashlib
 import io
 import logging
@@ -14,7 +16,9 @@ import re
 import zipfile
 from time import perf_counter
 from datetime import datetime, timezone
+from functools import wraps
 from pathlib import Path
+from threading import Lock
 from typing import Any, Mapping
 from urllib.parse import quote, urlsplit
 from uuid import UUID, uuid4
@@ -120,6 +124,105 @@ class PTLArtifactValidationError(ValueError):
 
 class PTLArtifactSourceUnavailable(RuntimeError):
     pass
+
+
+_PTL_PDF_ARTIFACT_TYPES = frozenset({
+    "VERIFICATION_CERTIFICATE",
+    "ALLOCATOR_DUE_DILIGENCE_REPORT",
+    "INSTITUTIONAL_CLAIM_REPORT",
+    "INVESTIGATION_REPORT_PROJECTION",
+})
+_PTL_PDF_ARTIFACT_GENERATION_LOCK = Lock()
+
+
+def _serialize_pdf_artifact_generation(function):
+    """Keep memory-intensive Chromium renders single-flight in this API process.
+
+    Render's current service allocation is memory-constrained. Concurrent report
+    builds would otherwise assemble several large claim projections before each
+    reaches Chromium, multiplying the peak resident set. The lock is acquired
+    before source assembly and released on every return/error path.
+    """
+    @wraps(function)
+    def wrapped(*args, **kwargs):
+        payload = kwargs.get("payload")
+        if payload is None and len(args) > 4:
+            payload = args[4]
+        artifact_type = str(getattr(payload, "artifact_type", "") or "").strip().upper()
+        if artifact_type not in _PTL_PDF_ARTIFACT_TYPES:
+            return function(*args, **kwargs)
+
+        if not _PTL_PDF_ARTIFACT_GENERATION_LOCK.acquire(blocking=False):
+            raise PTLArtifactSourceUnavailable(
+                "Another internal PDF artifact is currently being generated. "
+                "Retry after that preview completes."
+            )
+        try:
+            return function(*args, **kwargs)
+        finally:
+            _PTL_PDF_ARTIFACT_GENERATION_LOCK.release()
+
+    return wrapped
+
+
+def _process_rss_kib() -> int | None:
+    """Read this Linux process's current resident set without an added dependency."""
+    try:
+        with open("/proc/self/status", "r", encoding="ascii") as status_file:
+            for line in status_file:
+                if line.startswith("VmRSS:"):
+                    return int(line.split()[1])
+    except (OSError, ValueError, IndexError):
+        return None
+    return None
+
+
+def _trim_released_process_heap() -> bool:
+    """Return free glibc heap pages to the OS when supported by the runtime."""
+    try:
+        libc = ctypes.CDLL("libc.so.6")
+        malloc_trim = libc.malloc_trim
+        malloc_trim.argtypes = [ctypes.c_size_t]
+        malloc_trim.restype = ctypes.c_int
+        return bool(malloc_trim(0))
+    except (AttributeError, OSError):
+        return False
+
+
+def _release_artifact_source_read_state(
+    db: Session,
+    *,
+    workspace_id: int,
+    artifact_type: str,
+) -> None:
+    """Detach source ORM entities and collect/trim memory before launching Chromium.
+
+    The report document, its canonical lineage, and the document snapshot are
+    already plain Python values at this point. No ORM object from the source
+    assembly is needed for the subsequent PDF render, AIV2 registration or
+    artifact-row insert. This drops the request session's identity-map references
+    without committing, rolling back, changing RLS context, or closing its
+    transaction.
+    """
+    started = perf_counter()
+    rss_before_kib = _process_rss_kib()
+    identity_map_size_before = len(db.identity_map)
+    db.expunge_all()
+    collected_objects = gc.collect()
+    heap_trimmed = _trim_released_process_heap()
+    rss_after_kib = _process_rss_kib()
+    _log_ptl_performance(
+        "artifact.source_read_state_release_before_pdf",
+        started,
+        workspace_id=workspace_id,
+        artifact_type=artifact_type,
+        identity_map_size_before=identity_map_size_before,
+        identity_map_size_after=len(db.identity_map),
+        collected_objects=collected_objects,
+        heap_trimmed=heap_trimmed,
+        rss_before_kib=rss_before_kib,
+        rss_after_kib=rss_after_kib,
+    )
 
 
 _ALLOWED_TYPES = {
@@ -1478,6 +1581,7 @@ def _build_bundle(*, db: Session, workspace_id: int, included: list[Any], artifa
 
 
 @ptl_features_required(PTL_REPORTS_PUBLISH_KEY)
+@_serialize_pdf_artifact_generation
 def create_artifact(db: Session, *, ucs: ClaimOperationsService, workspace_id: int, actor_user_id: int, payload: PTLArtifactCreate) -> dict[str, Any]:  # PTL_PERFORMANCE_INSTRUMENTATION_1_0_0
     request_started = perf_counter()
     artifact_type = payload.artifact_type
@@ -1716,6 +1820,15 @@ def create_artifact(db: Session, *, ucs: ClaimOperationsService, workspace_id: i
         _log_ptl_performance("artifact.document_contract_snapshot", document_snapshot_started, workspace_id=workspace_id, artifact_type=artifact_type, section_count=len(document.sections))
         if artifact_type == "INVESTIGATION_REPORT_PROJECTION":
             metadata["handoff_id"] = str(payload.handoff_id)
+
+        # All source ORM reads are complete. The renderer, signed registration
+        # and final PTL row use the immutable plain-data snapshot below, not the
+        # request session's loaded source entities.
+        _release_artifact_source_read_state(
+            db,
+            workspace_id=workspace_id,
+            artifact_type=artifact_type,
+        )
 
         # Embed the exact canonical TVS locator before the final PDF bytes are
         # hashed, stored and registered. The QR is a locator, not PDF-byte proof.
