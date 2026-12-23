@@ -253,9 +253,17 @@ class CTraderEnrollmentAdapter:
         redirect_uri = str(context.get("redirect_uri") or "")
         if not redirect_uri:
             raise CTraderOAuthAuthorizationError("oauth_redirect_uri_invalid", "The cTrader enrollment callback URI is missing.")
-        authorization.status = "processing"
+        # Consume the one-time state durably before contacting Spotware.
+        # The row remains in the allowed "pending" lifecycle state, but the
+        # digest is cleared; concurrent/replayed callbacks can no longer pass.
+        authorization.state_hash = None
+        authorization.authorization_context_json = {
+            **context,
+            "callback_consumed_at": _utcnow().isoformat(),
+        }
         authorization.updated_at = _utcnow()
         db.flush()
+        db.commit()
         client_id, client_secret = _ctrader_credentials()
         try:
             token_pair = exchange_ctrader_authorization_code(
@@ -325,6 +333,9 @@ class CTraderEnrollmentAdapter:
             row.status = "created"
             row.updated_at = _utcnow()
             db.flush()
+            # State consumption must survive a failed exchange; otherwise a
+            # callback code could be replayed after the request rollback.
+            db.commit()
             raise
 
     def _fresh_tokens(
