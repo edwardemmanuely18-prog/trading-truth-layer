@@ -83,11 +83,11 @@ BEGIN
       AND v.version_number=1 AND v.status='published';
     SELECT count(*) INTO v_grant_count
     FROM public.workspace_access_profile_domain_grants g
-    JOIN public.workspace_access_profile_versions v ON v.id=g.profile_version_id
-    JOIN public.workspace_access_profiles p ON p.id=v.profile_id
+    JOIN public.workspace_access_profile_versions pv ON pv.id=g.profile_version_id
+    JOIN public.workspace_access_profiles p ON p.id=pv.profile_id
     WHERE p.profile_type='system' AND p.workspace_id IS NULL
       AND p.profile_code IN ('workspace_owner','workspace_administrator','domain_operator','reviewer_approver','reviewer','approver','auditor','billing_administrator','read_only_viewer')
-      AND v.version_number=1;
+      AND pv.version_number=1;
 
     IF v_profile_count <> 9 OR v_active_count <> 8 OR v_archived_count <> 1
        OR v_version_count <> 9 OR v_grant_count <> 81 THEN
