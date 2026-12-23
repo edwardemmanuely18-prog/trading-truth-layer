@@ -1688,7 +1688,10 @@ class DatabaseEvidenceRegistryPersistence(
                 if include_payload and normalized_types and not preserve_order:
                     records: list[EvidenceRegistryRecord] = []
 
-                    batch_size = 1000
+                    # Keep the ORM/JSON payload working set bounded. Converted
+                    # domain records remain available to the claim materializer, but
+                    # no more than 100 hydrated ORM rows are retained per page.
+                    batch_size = 100
                     cursor_registered_at = None
                     cursor_evidence_id = None
                     batch_index = 0
@@ -1786,6 +1789,14 @@ class DatabaseEvidenceRegistryPersistence(
                         claim_records_converted += len(batch_records)
 
                         records.extend(batch_records)
+
+                        # Drop ORM identity-map and page references immediately
+                        # after conversion. The converted records are now the only
+                        # retained representation required by downstream claim logic.
+                        db.expunge_all()
+                        last = None
+                        batch.clear()
+                        batch_records.clear()
 
                         batch_index += 1
 
