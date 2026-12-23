@@ -96,7 +96,7 @@ The meaning of an action remains constrained by its source domain. Approve autho
 
 Workspace Owner is a protected system baseline, not a label that can be created by naming a custom profile. The canonical owner baseline has workspace-wide scope across all nine domains, while the owner's effective authority remains subject to purchased-plan entitlements, resource scope, domain controls and mandatory workflow governance.
 
-The member-management screens protect system baselines against ordinary identity, lifecycle and access-replacement operations. The last eligible owner must be preserved, and an owner cannot use the ordinary lifecycle endpoint to suspend or revoke themselves.
+The member-management screens protect system baselines against ordinary lifecycle and access-replacement operations. Member identity metadata may still be maintained where the member rules allow it. The last eligible owner must be preserved, and an owner cannot use the ordinary lifecycle endpoint to suspend or revoke themselves.
 
 A one-time founder-authority bootstrap is available only for the designated active Workspace Owner baseline and its eligibility conditions. It is not a general promotion feature and does not allow an ordinary member, invitation or similarly named custom profile to acquire owner-only authority.
 
