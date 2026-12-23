@@ -12,6 +12,12 @@ on:
       - "backend/app/api/routes/evidence_acquisition.py"
       - "backend/app/services/evidence_acquisition/**"
       - "backend/app/services/provider_connections/persistence/**"
+      - "backend/app/services/evidence_registry_v2/persistence/database.py"
+      - "backend/app/services/universal_evidence_adapter/synchronization/evidence_registry.py"
+      - "backend/app/services/institutional_evidence_connectivity/**"
+      - "backend/tests/test_evidence_registry_claim_query_performance.py"
+      - "backend/tests/test_source_native_contract_v2.py"
+      - "backend/tests/test_claim_source_environment_scope.py"
       - "backend/tests/test_evidence_acquisition_overview_contract.py"
       - "backend/tests/provider_connections/test_workspace_connection_summary_readonly.py"
       - "frontend/src/app/workspace/**/evidence-acquisition/**"
@@ -60,6 +66,10 @@ jobs:
           python -m pytest \
             tests/test_evidence_acquisition_overview_contract.py \
             tests/provider_connections/test_workspace_connection_summary_readonly.py \
+            tests/test_evidence_registry_claim_query_performance.py \
+            tests/test_source_native_contract_v2.py \
+            tests/test_claim_source_environment_scope.py \
+            app/services/institutional_evidence_connectivity/tests/test_institutional_uea_adapter.py \
             -q
 
   frontend-build:
