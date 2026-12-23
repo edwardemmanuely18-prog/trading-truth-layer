@@ -1389,13 +1389,25 @@ def _build_allocator_report(*, db: Session, ucs: ClaimOperationsService, workspa
     for context in contexts:
         claim = _mapping(context["public_claim"])
         verification = _mapping(claim.get("verification"))
+        claim_hash = str(context.get("claim_hash") or "").strip().lower()
+        if not re.fullmatch(r"[0-9a-f]{64}", claim_hash):
+            raise PTLArtifactSourceUnavailable(
+                f"Selected canonical claim {context.get('claim_number') or context['claim_id']} "
+                "does not expose a valid immutable SHA-256 source hash."
+            )
+        canonical_snapshot_ref = str(context.get("canonical_snapshot_ref") or "").strip()
+        if not canonical_snapshot_ref or len(canonical_snapshot_ref) > 240:
+            raise PTLArtifactSourceUnavailable(
+                f"Selected canonical claim {context.get('claim_number') or context['claim_id']} "
+                "does not expose an exact canonical UCS snapshot reference."
+            )
         sources.append({
-            "source_ref": f"Canonical claim {context.get('claim_number') or context['claim_id']} · claim ID {context['claim_id']} · version {context['version_number']}",
+            "source_ref": f"Canonical claim {context.get('claim_number') or context['claim_id']} · claim ID {context['claim_id']} · version {context['version_number']} · snapshot {canonical_snapshot_ref}",
             "source_domain": "CLAIM_OPERATIONS_UCS",
             "object_type": "LOCKED_PUBLIC_CLAIM_VERSION",
             "source_version": str(context["version_number"]),
-            "source_snapshot_ref": str(context["canonical_snapshot_ref"]),
-            "content_sha256": context.get("claim_hash"),
+            "source_snapshot_ref": canonical_snapshot_ref,
+            "content_sha256": claim_hash,
             "scope": f"{context['scope'].get('period_start') or 'start not supplied'} to {context['scope'].get('period_end') or 'end not supplied'}",
             "relationship": "SELECTED_REPORT_INPUT",
             "captured_at": datetime.now(timezone.utc),
@@ -1428,7 +1440,7 @@ def _build_allocator_report(*, db: Session, ucs: ClaimOperationsService, workspa
                 raise PTLArtifactValidationError(
                     f"Conflicting canonical method metadata for {method_ref}."
                 )
-        source_internal_refs.append({"claim_id": context["claim_id"], "version_number": context["version_number"], "ucs_snapshot_ref": context["canonical_snapshot_ref"]})
+        source_internal_refs.append({"claim_id": context["claim_id"], "version_number": context["version_number"], "ucs_snapshot_ref": canonical_snapshot_ref})
         for name in ("evidence_transparency", "trust_intelligence", "historical"):
             proj = _mapping(context.get(name))
             if proj.get("status") == "SOURCE_UNAVAILABLE":
