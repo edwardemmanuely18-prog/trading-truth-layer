@@ -23,14 +23,27 @@ class PDFRendererRuntimeError(RuntimeError):
     """Raised when the Playwright Chromium browser runtime cannot be launched."""
 
 
+def _process_rss_kib() -> int | None:
+    """Return current process RSS in KiB from Linux procfs when available."""
+    try:
+        with open("/proc/self/status", "r", encoding="ascii") as status_file:
+            for line in status_file:
+                if line.startswith("VmRSS:"):
+                    return int(line.split()[1])
+    except (OSError, ValueError, IndexError):
+        return None
+    return None
+
+
 def _log_pdf_performance(stage: str, started_at: float, document: ReportDocument, **fields: Any) -> None:
-    """Emit content-free renderer timings for PTL report performance diagnosis."""
+    """Emit content-free renderer timings and current RSS for PTL diagnosis."""
     try:
         event = {
             "stage": str(stage),
             "elapsed_ms": round((perf_counter() - started_at) * 1000.0, 3),
             "artifact_type": str(document.metadata.report_type),
             "section_count": len(document.sections),
+            "rss_kib": _process_rss_kib(),
             **fields,
         }
         print("[PTL PERF]", event, flush=True)
@@ -199,12 +212,17 @@ class PDFRenderer:  # PTL_PERFORMANCE_INSTRUMENTATION_1_0_0
                 )
                 _log_pdf_performance("pdf.chromium_pdf_emit", pdf_started, document, pdf_bytes=len(pdf_bytes))
             finally:
-                # Close the page context before the browser and Playwright driver.
+                # Always attempt browser shutdown even when context cleanup raises.
+                # Keep the Playwright driver alive until both cleanup attempts finish.
                 close_started = perf_counter()
-                if context is not None:
-                    context.close()
-                browser.close()
-                _log_pdf_performance("pdf.chromium_close", close_started, document)
+                try:
+                    if context is not None:
+                        context.close()
+                finally:
+                    try:
+                        browser.close()
+                    finally:
+                        _log_pdf_performance("pdf.chromium_close", close_started, document)
 
         if not isinstance(pdf_bytes, bytes) or not pdf_bytes.startswith(b"%PDF-"):
             raise RuntimeError("Chromium did not return a valid PDF artifact")
