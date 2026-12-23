@@ -133,10 +133,6 @@ class PDFRenderer:  # PTL_PERFORMANCE_INSTRUMENTATION_1_0_0
                 launch_options["executable_path"] = str(Path(self._executable_path))
             launch_started = perf_counter()
             try:
-                if not self._executable_path:
-                    _ensure_playwright_chromium_headless_shell(
-                        getattr(playwright.chromium, "executable_path", None)
-                    )
                 browser = playwright.chromium.launch(**launch_options)
             except Exception as exc:
                 raise PDFRendererRuntimeError(
