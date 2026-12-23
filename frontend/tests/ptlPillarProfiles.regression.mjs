@@ -135,4 +135,23 @@ check(workspace.includes('section.id !== "overview" && section.id !== "claim-gov
 check(workspace.includes('["overview", "analytics", "events-timeline", "claim-governance"].includes(section.id)'), "other pending P03 sections remain distinct placeholders");
 check(workspace.includes("formatTimelineTimestamp"), "timeline timestamps are rendered defensively");
 
+check(workspace.includes("function CEIClaimSummary("), "P03 renders a dedicated canonical CEI summary");
+check(workspace.includes("function TVSClaimAvailability("), "P03 renders a dedicated canonical TVS availability summary");
+check(workspace.includes("claim.claim_evidence_intelligence"), "Claim Governance uses the existing exact-version CEI summary");
+check(workspace.includes("claim.tvs_verification"), "Claim Governance uses the existing exact-version TVS availability summary");
+check(workspace.includes("CURRENT_HASH_MATCH"), "CEI is presented as current only when its source hash matches");
+check(workspace.includes("UNSUPPORTED_CEI_SCHEMA"), "unsupported CEI schema states remain explicitly unavailable");
+check(workspace.includes("NOT_IN_LOCKED_PUBLIC_SCOPE"), "non-LOCKED/PUBLIC claims are not described as negative TVS outcomes");
+check(workspace.includes("CANONICAL_VERIFICATION_UNAVAILABLE"), "TVS unavailable states are not presented as failed verification");
+check(workspace.includes("verification_path?.startsWith(\"/\")"), "TVS verification links must be local canonical paths");
+check(workspace.includes("summary.snapshot?.provenance_status"), "TVS snapshot provenance is surfaced");
+check(workspace.includes("summary.sections?.[key]"), "CEI section summary reads canonical section states");
+check(workspace.includes("requirements_with_evidence_gaps"), "CEI governance summary displays evidence-gap counts");
+check(workspace.includes("revalidation_required"), "CEI governance summary displays canonical revalidation state");
+check(workspace.includes("Full CEI detail remains in Claim Operations"), "PTL leaves detailed CEI content in its canonical owner");
+check(workspace.includes("Verification result, band and score remain in the canonical PTL-02 verification record"), "PTL does not duplicate TVS result/band/score fields");
+check(apiSource.includes("PTLClaimCEISummary"), "frontend consumes the existing typed CEI summary contract");
+check(apiSource.includes("PTLInstitutionalClaimTVSSummary"), "frontend consumes the existing typed TVS availability contract");
+
+
 console.log(`PTL-P03 twelve-pillar profile regression: PASS (${assertions} assertions)`);
