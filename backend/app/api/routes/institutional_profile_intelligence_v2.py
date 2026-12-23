@@ -8,6 +8,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.authorization_v2_deps import (
     require_v2_capability_and_optional_entitlement,
@@ -47,6 +48,8 @@ from app.services.public_trust_layer_v2.services.claim_evidence_intelligence_pro
     load_claim_cei_summaries,
 )
 from app.services.public_trust_layer_v2.services.public_claims_service import (
+    get_public_claim_cei_detail,
+    get_institutional_claim_tvs_detail,
     PTLClaimSourceUnavailable,
     load_institutional_claim_tvs_availability_summaries,
 )
@@ -70,9 +73,14 @@ router = APIRouter(
 
 _PTL_SUBJECT_READ = require_route_policy("ptl.subjects.read")
 _PTL_PROFILE_PAGE_KEY = "feature.public_trust.page.fund_institution_strategy_profile.access"
+_PTL_CLAIMS_PAGE_KEY = "feature.public_trust.page.public_claims_verification_records.access"
 _PTL_PROFILE_PAGE = require_v2_optional_mapped_entitlement(
     _PTL_PROFILE_PAGE_KEY,
     *PTL_ENTITLEMENT_RESOURCE_MAPPINGS[_PTL_PROFILE_PAGE_KEY],
+)
+_PTL_CLAIMS_PAGE = require_v2_optional_mapped_entitlement(
+    _PTL_CLAIMS_PAGE_KEY,
+    *PTL_ENTITLEMENT_RESOURCE_MAPPINGS[_PTL_CLAIMS_PAGE_KEY],
 )
 _EVIDENCE_READ = require_v2_domain_access("evidence_registry", "read_only")
 _CLAIMS_READ = require_v2_capability_and_optional_entitlement(
@@ -714,6 +722,103 @@ def get_institutional_subject_claim_version_events(
         "owner": "TEMPORAL_TRUST",
         "read_mode": "EXACT_CLAIM_VERSION_BOUNDED_READ_ONLY",
         "historical_state_preserved": True,
+    }
+
+
+@router.get("/claims/{claim_id}/versions/{version_number}/evidence-assurance-detail")
+@with_workspace_rls_context
+def get_institutional_subject_claim_version_evidence_assurance(
+    workspace_id: int,
+    subject_id: UUID,
+    claim_id: int,
+    version_number: int,
+    db: Session = Depends(get_db),
+    ucs: Any = Depends(get_ucs_service),
+    _ptl_access: Any = Depends(_PTL_SUBJECT_READ),
+    _ptl_page_access: Any = Depends(_PTL_PROFILE_PAGE),
+    _claims_page_access: Any = Depends(_PTL_CLAIMS_PAGE),
+    _claims_access: Any = Depends(_CLAIMS_READ),
+) -> dict[str, Any]:
+    """Read CEI, TVS and assurance for one exact IEC-linked claim version."""
+    if claim_id < 1 or version_number < 1:
+        raise HTTPException(status_code=422, detail={"code": "institutional_claim_version_identity_invalid"})
+    claim = _load_exact_subject_claim_version(
+        db=db, ucs=ucs, workspace_id=workspace_id, subject_id=subject_id,
+        claim_id=claim_id, version_number=version_number,
+    )
+    specification = claim.specification
+    identity = specification.identity
+    lifecycle = getattr(getattr(claim, "lifecycle", None), "lifecycle", None)
+    visibility = getattr(getattr(claim, "lifecycle", None), "visibility", None)
+    lifecycle_value = str(getattr(lifecycle, "value", lifecycle) or "").strip().upper()
+    visibility_value = str(getattr(visibility, "value", visibility) or "").strip().upper()
+    claim_type = getattr(specification.claim_type, "value", specification.claim_type)
+    lineage = getattr(claim, "lineage", None)
+    library_claim = {
+        "id": int(identity.claim_id), "claim_number": identity.claim_number,
+        "name": str(specification.name), "claim_type": str(claim_type),
+        "pillar_number": int(specification.pillar_number),
+        "version_number": int(identity.version_number),
+        "lifecycle": lifecycle_value, "visibility": visibility_value,
+        "claim_hash": getattr(lineage, "claim_hash", None),
+    }
+    claim_projection = {
+        "claim_id": int(identity.claim_id), "claim_number": identity.claim_number,
+        "name": str(specification.name), "claim_type": str(claim_type),
+        "pillar_number": int(specification.pillar_number),
+        "version_number": int(identity.version_number),
+        "lifecycle": lifecycle_value, "visibility": visibility_value,
+    }
+    if lifecycle_value == "LOCKED" and visibility_value == "PUBLIC":
+        try:
+            cei = get_public_claim_cei_detail(
+                db, workspace_id=workspace_id, claim_id=claim_id, version_number=version_number,
+            )
+            tvs = get_institutional_claim_tvs_detail(
+                db, workspace_id=workspace_id, library_claim=library_claim,
+            )
+        except PTLClaimSourceUnavailable as exc:
+            raise HTTPException(status_code=409, detail={
+                "code": "institutional_claim_evidence_assurance_unavailable",
+                "message": "The canonical CEI/TVS detail could not be reconciled to this exact claim version.",
+            }) from exc
+        except SQLAlchemyError as exc:
+            raise HTTPException(status_code=503, detail={
+                "code": "institutional_claim_evidence_assurance_source_unavailable",
+                "message": "The canonical CEI/TVS sources are temporarily unavailable.",
+            }) from exc
+    else:
+        notice = (
+            "Detailed CEI and TVS projections are restricted to exact LOCKED/PUBLIC claim versions. "
+            "This is not a negative verification or evidence assessment."
+        )
+        cei = {
+            "availability": "NOT_IN_LOCKED_PUBLIC_SCOPE", "authority": "CLAIM_OPERATIONS_CEI",
+            "workspace_id": workspace_id, "claim_id": claim_id, "version_number": version_number,
+            "groups": {}, "notice": notice,
+        }
+        tvs = {
+            "availability": "NOT_IN_LOCKED_PUBLIC_SCOPE", "authority": "TVS",
+            "workspace_id": workspace_id, "claim_id": claim_id, "version_number": version_number,
+            "verification": {"available": False}, "verification_path": None,
+            "canonical_snapshot": None, "notice": notice,
+        }
+    cei_groups = cei.get("groups") if isinstance(cei.get("groups"), Mapping) else {}
+    continuous_assurance = cei_groups.get("continuous_assurance")
+    if not isinstance(continuous_assurance, Mapping):
+        continuous_assurance = None
+    return {
+        "workspace_id": int(workspace_id), "subject_id": str(subject_id),
+        "claim": claim_projection,
+        "subject_linkage": {"basis": "EXACT_ACTIVE_IEC_INSTITUTION_SOURCE_CONNECTION", "validated": True},
+        "claim_evidence_intelligence": cei, "tvs_verification": tvs,
+        "assurance": {
+            "availability": "AVAILABLE" if continuous_assurance is not None else "NOT_AVAILABLE",
+            "authority": "CLAIM_OPERATIONS_CEI", "continuous_assurance": continuous_assurance,
+            "notice": "Assurance is projected from canonical CEI. PTL does not create or close assurance actions.",
+        },
+        "read_mode": "EXACT_CLAIM_VERSION_BOUNDED_READ_ONLY",
+        "generated_at": datetime.now(timezone.utc).isoformat(),
     }
 
 
