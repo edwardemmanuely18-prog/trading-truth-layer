@@ -52,7 +52,7 @@ from app.services.reporting_v2.contracts.report_document import ReportDocument
 from app.services.reporting_v2.contracts.report_metadata import ReportMetadata, ReportAudience, ReportClassification
 from app.services.reporting_v2.contracts.report_sections import ReportSection
 from app.services.reporting_v2.contracts.source_lineage import SourceLineage, SourceReference, MethodReference
-from app.services.reporting_v2.renderers.pdf_renderer import PDFRenderer
+from app.services.reporting_v2.renderers.pdf_renderer import PDFRenderer, PDFRendererRuntimeError
 from app.services.reporting_v2.presentation import format_semantic_label
 from app.services.reporting_v2.renderers.service import ReportRenderService
 from app.services.reporting_v2.storage.artifact_storage import LocalArtifactStorage
@@ -1723,7 +1723,8 @@ def create_artifact(db: Session, *, ucs: ClaimOperationsService, workspace_id: i
         logical_storage_key = f"reports/{artifact_id}/{artifact_version}/{artifact_id}_v{artifact_version}.pdf"
         if integrity_runtime is not None:
             pdf_render_started = perf_counter()
-            if verification_uri is not None and verification_ref is not None:
+            try:
+                if verification_uri is not None and verification_ref is not None:
                 if verification_kind == "TVS_CLAIM":
                     rendered = renderer.render_with_verification(
                         document,
@@ -1738,8 +1739,12 @@ def create_artifact(db: Session, *, ucs: ClaimOperationsService, workspace_id: i
                         verification_ref=verification_ref,
                         verification_kind=verification_kind,
                     )
-            else:
-                rendered = renderer.render(document)
+                else:
+                    rendered = renderer.render(document)
+            except PDFRendererRuntimeError as exc:
+                raise PTLArtifactSourceUnavailable(
+                    "The PDF renderer is unavailable because Chromium did not pass its startup preflight."
+                ) from exc
             _log_ptl_performance("artifact.pdf_render_total", pdf_render_started, workspace_id=workspace_id, artifact_type=artifact_type, byte_length=len(rendered.content))
             renderer_json = {
                 "renderer_id": rendered.renderer_id,
