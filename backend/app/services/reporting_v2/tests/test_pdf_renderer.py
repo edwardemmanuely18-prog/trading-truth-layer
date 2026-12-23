@@ -251,3 +251,24 @@ def test_pdf_renderer_keeps_explicit_launch_args(monkeypatch, sample_document):
     renderer.render(sample_document.model_copy(update={"include_contents": False}))
 
     assert context.launch_options["args"] == ["--custom-render-option"]
+
+
+
+def test_pdf_renderer_always_closes_browser_when_context_close_raises(monkeypatch, sample_document):
+    import pytest
+
+    context = FakePlaywrightContext()
+
+    def fail_context_close(self):
+        self.closed = True
+        self.browser.events.append("context.close")
+        raise RuntimeError("context cleanup failed")
+
+    monkeypatch.setattr(FakeBrowserContext, "close", fail_context_close)
+    renderer = PDFRenderer(playwright_factory=lambda: FakePlaywrightManager(context))
+
+    with pytest.raises(RuntimeError, match="context cleanup failed"):
+        renderer.render(sample_document.model_copy(update={"include_contents": False}))
+
+    assert context.browser.closed is True
+    assert context.events == ["context.close", "browser.close", "playwright.exit"]
