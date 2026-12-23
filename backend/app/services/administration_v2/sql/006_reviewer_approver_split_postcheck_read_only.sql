@@ -6,6 +6,7 @@ DECLARE
     v public.workspace_access_profile_versions%ROWTYPE;
     v_count integer;
     v_level text;
+    v_access text;
 BEGIN
     FOR template IN SELECT value FROM jsonb_array_elements($profiles$[{"profile_code":"reviewer_approver","profile_key":"system-profile-reviewer_approver","name":"Reviewer / Approver","description":"Legacy combined review-visibility baseline. Archived for new assignments after the Reviewer and Approver profiles were separated. Existing published versions and member assignments are retained for historical reconstruction.","status":"archived","version_key":"system-profile-version-reviewer_approver-v1","version_number":1,"content_hash":"fa517c4d47e53602cfa6b92ac7ef9ff1477c42b6dfb5673528ff32a8fbbe850e","domain_access":{"dashboard":"read_only","evidence_acquisition":"no_access","evidence_registry":"read_only","claim_operations":"read_only","market_environment":"no_access","trust_intelligence":"read_only","iis":"read_only","public_trust_layer":"read_only","administration":"no_access"}},{"profile_code":"reviewer","profile_key":"system-profile-reviewer","name":"Reviewer","description":"Independent examination baseline. Reviewer examines assigned records, evidence, lineage and control exceptions, and returns findings to the source-owning operator. The profile is read-only and does not confer decision-writing, Approve, Publish or Lock authority.","status":"active","version_key":"system-profile-version-reviewer-v1","version_number":1,"content_hash":"fa517c4d47e53602cfa6b92ac7ef9ff1477c42b6dfb5673528ff32a8fbbe850e","domain_access":{"dashboard":"read_only","evidence_acquisition":"no_access","evidence_registry":"read_only","claim_operations":"read_only","market_environment":"no_access","trust_intelligence":"read_only","iis":"read_only","public_trust_layer":"read_only","administration":"no_access"}},{"profile_code":"approver","profile_key":"system-profile-approver","name":"Approver","description":"Formal decision-readiness baseline. Approver examines completed review packages and applicable workflow conditions before making a separately authorized institutional decision. The profile is read-only; Approve, Publish and Lock require separate effective, domain-specific elevated grants and workflow controls.","status":"active","version_key":"system-profile-version-approver-v1","version_number":1,"content_hash":"fa517c4d47e53602cfa6b92ac7ef9ff1477c42b6dfb5673528ff32a8fbbe850e","domain_access":{"dashboard":"read_only","evidence_acquisition":"no_access","evidence_registry":"read_only","claim_operations":"read_only","market_environment":"no_access","trust_intelligence":"read_only","iis":"read_only","public_trust_layer":"read_only","administration":"no_access"}}]$profiles$::jsonb)
     LOOP
@@ -24,10 +25,10 @@ BEGIN
         END IF;
         FOR v_level IN SELECT key FROM jsonb_object_keys(template->'domain_access') AS item(key)
         LOOP
-            SELECT g.access_level INTO v_count
+            SELECT g.access_level INTO v_access
             FROM public.workspace_access_profile_domain_grants g
             WHERE g.profile_version_id=v.id AND g.domain_key=v_level;
-            IF NOT FOUND OR v_count::text <> template->'domain_access'->>v_level THEN
+            IF NOT FOUND OR v_access <> template->'domain_access'->>v_level THEN
                 RAISE EXCEPTION 'Postcheck failed: profile % domain % mismatch.',template->>'profile_code',v_level;
             END IF;
         END LOOP;

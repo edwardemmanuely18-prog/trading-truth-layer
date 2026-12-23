@@ -138,7 +138,8 @@ def test_seeded_system_profile_matrix_and_hash_match_the_python_catalog():
     match = re.search(r"\$profiles\$(.*?)\$profiles\$::jsonb", source, flags=re.DOTALL)
     assert match is not None
     seeded = json.loads(match.group(1))
-    expected = {item["profile_code"]: item for item in (*SYSTEM_ACCESS_PROFILE_TEMPLATES, *LEGACY_SYSTEM_ACCESS_PROFILE_TEMPLATES)}
+    expected = {item["profile_code"]: item for item in SYSTEM_ACCESS_PROFILE_TEMPLATES if item["profile_code"] not in {"reviewer", "approver"}}
+    expected.update({item["profile_code"]: item for item in LEGACY_SYSTEM_ACCESS_PROFILE_TEMPLATES})
     assert {item["profile_code"] for item in seeded} == set(expected)
     for item in seeded:
         if item["profile_code"] == "workspace_owner":
@@ -216,7 +217,7 @@ def test_reviewer_approver_split_migration_is_additive_and_retains_legacy_histor
     sources = []
     for filename in filenames:
         source = (sql_dir / filename).read_text(encoding="utf-8")
-        match = re.search(r"\\$profiles\\$(.*?)\\$profiles\\$::jsonb", source, flags=re.DOTALL)
+        match = re.search(r"\$profiles\$(.*?)\$profiles\$::jsonb", source, flags=re.DOTALL)
         assert match is not None, filename
         payloads.append(json.loads(match.group(1)))
         sources.append(source)
