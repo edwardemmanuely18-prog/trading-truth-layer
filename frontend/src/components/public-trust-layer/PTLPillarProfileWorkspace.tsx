@@ -414,15 +414,6 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
       return () => { active = false; };
     }
 
-    setReadState({
-      key: selectedReadKey,
-      loading: true,
-      analytics: null,
-      analyticsError: null,
-      timeline: null,
-      timelineError: null,
-    });
-
     const timelineRequest = getPTLInstitutionalClaimVersionEventsTimeline(
       workspaceId,
       subjectId,
