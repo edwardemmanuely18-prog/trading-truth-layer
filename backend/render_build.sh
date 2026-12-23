@@ -13,25 +13,31 @@ python -m pip install -r requirements.txt
 # shared libraries required to launch it. PDFRenderer launches headless=True.
 python -m playwright install --with-deps --only-shell chromium
 
-# Fail the build unless the same cache/runtime used by PDFRenderer can launch
-# Chromium and emit a valid PDF.
+# Fail the build unless the exact headless-shell executable used by
+# PDFRenderer can launch and emit a valid PDF.
 python - <<'PY'
+import os
 from pathlib import Path
 from playwright.sync_api import sync_playwright
-import os
+
+from app.services.reporting_v2.renderers.browser_runtime import (
+    find_chromium_headless_shell,
+    playwright_browser_cache_dir,
+)
 
 browser_root = Path(os.environ["PLAYWRIGHT_BROWSERS_PATH"])
-with sync_playwright() as playwright:
-    executable = Path(playwright.chromium.executable_path)
-    if not executable.is_file():
-        raise SystemExit(
-            f"Playwright Chromium headless shell is missing: {executable}"
-        )
-    if not executable.is_relative_to(browser_root):
-        raise SystemExit(
-            f"Playwright is using an unexpected browser cache: {executable}"
-        )
+assert browser_root == playwright_browser_cache_dir()
+executable = find_chromium_headless_shell(browser_root)
+if executable is None or not executable.is_file():
+    raise SystemExit(
+        f"Playwright Chromium headless shell is missing from {browser_root}"
+    )
+if not executable.is_relative_to(browser_root):
+    raise SystemExit(
+        f"Playwright headless shell is outside the configured cache: {executable}"
+    )
 
+with sync_playwright() as playwright:
     browser = playwright.chromium.launch(headless=True)
     try:
         page = browser.new_page()
