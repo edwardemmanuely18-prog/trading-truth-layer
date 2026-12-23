@@ -377,3 +377,25 @@ __all__ += [
     "UCSWorkspaceIntelligenceProjectionHead",
     "UCSWorkspaceIntelligenceProjectionRefreshQueue",
 ]
+
+
+# Feedback Centre V1 — workspace-scoped customer feedback and platform operations.
+from app.models.feedback_centre_v1 import (
+    FeedbackCategoryV1,
+    FeedbackItemV1,
+    FeedbackMessageV1,
+    FeedbackEventV1,
+    FeedbackAssignmentV1,
+    FeedbackDecisionV1,
+    FeedbackLinkV1,
+    FeedbackAttachmentV1,
+    FeedbackPlatformAccessGrantV1,
+    FeedbackSecurityPayloadV1,
+    FeedbackAIAssessmentV1,
+)
+__all__ += [
+    "FeedbackCategoryV1", "FeedbackItemV1", "FeedbackMessageV1", "FeedbackEventV1",
+    "FeedbackAssignmentV1", "FeedbackDecisionV1", "FeedbackLinkV1",
+    "FeedbackAttachmentV1", "FeedbackPlatformAccessGrantV1",
+    "FeedbackSecurityPayloadV1", "FeedbackAIAssessmentV1",
+]
