@@ -119,7 +119,6 @@ BEGIN
     SET status='archived',
         description='Legacy combined review-visibility baseline. Archived for new assignments after the Reviewer and Approver profiles were separated. Existing published versions and member assignments are retained for historical reconstruction.',
         archived_at=COALESCE(archived_at,now()),
-        archived_by_user_id=NULL,
         archive_reason=COALESCE(archive_reason,'Archived for new assignments after separating Reviewer and Approver; existing published version and assignments retained.')
     WHERE profile_type='system'
       AND profile_code='reviewer_approver'
