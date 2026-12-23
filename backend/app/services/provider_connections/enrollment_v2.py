@@ -142,6 +142,11 @@ def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _is_expired(value: datetime) -> bool:
+    normalized = value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
+    return normalized <= _utcnow()
+
+
 def _normalize_provider(value: str) -> str:
     normalized = re.sub(r"[^a-z0-9]+", "_", str(value or "").strip().lower()).strip("_")
     if not _PROVIDER_RE.fullmatch(normalized):
@@ -309,8 +314,36 @@ class ProviderEnrollmentService:
     def cancel_enrollment(self, db: Session, *, workspace_id: int, user_id: int, enrollment_id: str) -> dict[str, Any]:
         row = self._get(db, workspace_id=workspace_id, enrollment_id=enrollment_id, lock=True)
         self._require_owner(row, user_id=user_id)
-        if row.status in {"completed", "cancelled", "expired"}:
+        if row.status in {"completed", "cancelled", "expired", "failed"}:
             raise ProviderEnrollmentError("enrollment_terminal", "This enrollment is already closed.")
+        authorization = (
+            db.query(ProviderAuthorizationModel)
+            .filter(
+                ProviderAuthorizationModel.workspace_id == int(workspace_id),
+                ProviderAuthorizationModel.enrollment_id == row.id,
+            )
+            .with_for_update()
+            .first()
+        )
+        if authorization is not None:
+            authorization.status = "revoked"
+            authorization.revoked_at = _utcnow()
+            authorization.credential_ciphertext = None
+            authorization.updated_at = _utcnow()
+        for connector in (
+            db.query(ProviderConnectorModel)
+            .filter(
+                ProviderConnectorModel.workspace_id == int(workspace_id),
+                ProviderConnectorModel.enrollment_id == row.id,
+                ProviderConnectorModel.status.notin_([ "revoked", "failed" ]),
+            )
+            .with_for_update()
+            .all()
+        ):
+            connector.status = "revoked"
+            connector.revoked_at = _utcnow()
+            connector.revocation_reason = "enrollment_cancelled"
+            connector.updated_at = _utcnow()
         row.status = "cancelled"
         row.terminal_reason_code = "cancelled_by_user"
         row.updated_at = _utcnow()
@@ -322,6 +355,8 @@ class ProviderEnrollmentService:
     ) -> dict[str, str]:
         row = self._get(db, workspace_id=workspace_id, enrollment_id=enrollment_id, lock=False)
         self._require_owner(row, user_id=user_id)
+        if row.status in {"cancelled", "expired", "failed"} or _is_expired(row.expires_at):
+            raise ProviderEnrollmentError("enrollment_not_active", "This enrollment is no longer active.")
         authorization = (
             db.query(ProviderAuthorizationModel)
             .filter(
@@ -345,6 +380,7 @@ class ProviderEnrollmentService:
         workspace_id: int,
         enrollment_id: str,
         user_id: int,
+        access_token: str,
         refresh_token: str,
         scopes: list[str],
         provider_subject_ref_hash: str | None = None,
@@ -354,7 +390,12 @@ class ProviderEnrollmentService:
         self._require_owner(row, user_id=user_id)
         if row.status not in {"created", "authorizing", "authorized", "account_selection_required"}:
             raise ProviderEnrollmentError("enrollment_state_conflict", "This enrollment cannot accept an authorization grant.")
-        ciphertext = seal_provider_enrollment_credentials({"refresh_token": refresh_token})
+        normalized_scopes = sorted({str(scope).strip() for scope in (scopes or []) if str(scope).strip()})
+        if not normalized_scopes or len(normalized_scopes) > 30:
+            raise ProviderEnrollmentError("authorization_scopes_invalid", "The provider did not return a valid authorization scope set.", http_status=422)
+        if row.provider_key == "tradestation" and any(scope.lower() == "trade" or "trade" in scope.lower().split(":") for scope in normalized_scopes):
+            raise ProviderEnrollmentError("authorization_scope_forbidden", "TradeStation enrollment is read-only and cannot accept trading permissions.", http_status=403)
+        ciphertext = seal_provider_enrollment_credentials({"access_token": access_token, "refresh_token": refresh_token})
         now = _utcnow()
         authorization = (
             db.query(ProviderAuthorizationModel)
@@ -376,7 +417,7 @@ class ProviderEnrollmentService:
             )
             db.add(authorization)
         authorization.credential_ciphertext = ciphertext
-        authorization.scopes = sorted({str(s) for s in scopes})
+        authorization.scopes = normalized_scopes
         authorization.provider_subject_ref_hash = provider_subject_ref_hash
         authorization.status = "authorized"
         authorization.authorized_at = now
@@ -437,7 +478,7 @@ class ProviderEnrollmentService:
                 "account_type": _safe_label(source.get("account_type"), 64),
                 "currency": _safe_label(source.get("currency"), 16),
                 "status": _safe_label(source.get("status"), 48),
-                "environment": str(source.get("environment") or row.metadata_json.get("environment") or "unknown"),
+                "environment": str(source.get("environment") or (row.metadata_json or {}).get("environment") or "unknown"),
                 "eligible": bool(source.get("eligible", True)),
             })
         if not projected:
@@ -612,7 +653,7 @@ class ProviderEnrollmentService:
         return row
 
     def _expire_if_needed(self, db: Session, row: ProviderEnrollmentModel) -> None:
-        if row.status not in {"completed", "cancelled", "expired", "failed"} and row.expires_at <= _utcnow():
+        if row.status not in {"completed", "cancelled", "expired", "failed"} and _is_expired(row.expires_at):
             row.status = "expired"
             row.terminal_reason_code = "enrollment_ttl_elapsed"
             row.updated_at = _utcnow()
@@ -633,7 +674,7 @@ class ProviderEnrollmentService:
             "authorization_method": row.authorization_method,
             "status": (
                 "expired"
-                if row.status not in {"completed", "cancelled", "expired", "failed"} and row.expires_at <= _utcnow()
+                if row.status not in {"completed", "cancelled", "expired", "failed"} and _is_expired(row.expires_at)
                 else row.status
             ),
             "connection_name": row.connection_name,
