@@ -145,6 +145,8 @@ def _serialize_pdf_artifact_generation(function):
     @wraps(function)
     def wrapped(*args, **kwargs):
         payload = kwargs.get("payload")
+        if payload is None and len(args) > 4:
+            payload = args[4]
         artifact_type = str(getattr(payload, "artifact_type", "") or "").strip().upper()
         if artifact_type not in _PTL_PDF_ARTIFACT_TYPES:
             return function(*args, **kwargs)
