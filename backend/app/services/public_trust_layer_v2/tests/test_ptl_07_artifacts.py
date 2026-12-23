@@ -308,3 +308,71 @@ def test_claim_artifact_fails_closed_when_exact_public_projection_is_missing(mon
             db=SimpleNamespace(), ucs=FakeUCS(), workspace_id=1, claim_id=61, version_number=1
         )
 
+
+
+
+def test_pdf_source_read_state_release_expunge_and_collect(monkeypatch):
+    from app.services.public_trust_layer_v2.services import artifact_service
+
+    class FakeSession:
+        def __init__(self):
+            self.identity_map = {1: object(), 2: object()}
+            self.expunged = False
+
+        def expunge_all(self):
+            self.expunged = True
+            self.identity_map.clear()
+
+    session = FakeSession()
+    monkeypatch.setattr(artifact_service.gc, "collect", lambda: 7)
+
+    artifact_service._release_artifact_source_read_state(
+        session,
+        workspace_id=1,
+        artifact_type="ALLOCATOR_DUE_DILIGENCE_REPORT",
+    )
+
+    assert session.expunged is True
+    assert session.identity_map == {}
+
+
+def test_pdf_artifact_generation_is_single_flight():
+    from threading import Event, Thread
+
+    from app.services.public_trust_layer_v2.services.artifact_service import (
+        PTLArtifactSourceUnavailable,
+        _serialize_pdf_artifact_generation,
+    )
+
+    entered = Event()
+    release = Event()
+    finished = Event()
+
+    class Payload:
+        artifact_type = "ALLOCATOR_DUE_DILIGENCE_REPORT"
+
+    @_serialize_pdf_artifact_generation
+    def fake_create_artifact(db, *, payload):
+        entered.set()
+        assert release.wait(timeout=5)
+        finished.set()
+        return "created"
+
+    results = []
+
+    def first_request():
+        results.append(fake_create_artifact(object(), payload=Payload()))
+
+    worker = Thread(target=first_request)
+    worker.start()
+    assert entered.wait(timeout=5)
+
+    with pytest.raises(PTLArtifactSourceUnavailable, match="Another internal PDF artifact"):
+        fake_create_artifact(object(), payload=Payload())
+
+    release.set()
+    worker.join(timeout=5)
+
+    assert not worker.is_alive()
+    assert finished.is_set()
+    assert results == ["created"]
