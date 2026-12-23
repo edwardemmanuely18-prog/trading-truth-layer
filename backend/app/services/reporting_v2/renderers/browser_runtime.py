@@ -1,10 +1,10 @@
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 
 class ChromiumRuntimeProvisionError(RuntimeError):
@@ -18,12 +18,32 @@ class ChromiumRuntimeStatus:
     smoke_pdf_bytes: int
 
 
-def ensure_chromium_runtime(*, install_timeout_seconds: int = 300) -> ChromiumRuntimeStatus:
-    """Install and smoke-test the exact Playwright headless shell used by PDFRenderer.
+def playwright_browser_cache_dir() -> Path:
+    """Resolve the same browser cache path used by Playwright at runtime."""
+    configured = os.environ.get("PLAYWRIGHT_BROWSERS_PATH")
+    if configured:
+        return Path(configured).expanduser()
+    return Path.home() / ".cache" / "ms-playwright"
 
-    This runs during application startup, not during an HTTP report request.
-    Playwright uses its default cache path, which is /opt/render/.cache/ms-playwright
-    on the current Render native Python service.
+
+def find_chromium_headless_shell(browser_root: str | Path | None = None) -> Path | None:
+    """Return the exact executable used by Playwright's default headless mode."""
+    root = Path(browser_root) if browser_root is not None else playwright_browser_cache_dir()
+    candidates = sorted(
+        root.glob(
+            "chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell"
+        )
+    )
+    return candidates[-1] if candidates else None
+
+
+def ensure_chromium_runtime(*, install_timeout_seconds: int = 300) -> ChromiumRuntimeStatus:
+    """Install and smoke-test the pinned Playwright headless shell during app startup.
+
+    This runs before FastAPI reports startup complete, never inside a report request.
+    Playwright's normal Linux cache is /opt/render/.cache/ms-playwright for the
+    current Render service account. The Python package is pinned in requirements.txt,
+    so the CLI installs the matching browser revision.
     """
     try:
         from playwright.sync_api import sync_playwright
@@ -32,15 +52,10 @@ def ensure_chromium_runtime(*, install_timeout_seconds: int = 300) -> ChromiumRu
             "The pinned Playwright Python package is unavailable."
         ) from exc
 
-    try:
-        with sync_playwright() as playwright:
-            executable = Path(playwright.chromium.executable_path)
-    except Exception as exc:
-        raise ChromiumRuntimeProvisionError(
-            "The Playwright driver could not resolve its Chromium executable."
-        ) from exc
+    browser_root = playwright_browser_cache_dir()
+    executable = find_chromium_headless_shell(browser_root)
 
-    if not executable.is_file():
+    if executable is None:
         command = [
             sys.executable,
             "-m",
@@ -56,6 +71,7 @@ def ensure_chromium_runtime(*, install_timeout_seconds: int = 300) -> ChromiumRu
                 capture_output=True,
                 text=True,
                 timeout=install_timeout_seconds,
+                env=os.environ.copy(),
             )
         except subprocess.TimeoutExpired as exc:
             raise ChromiumRuntimeProvisionError(
@@ -71,15 +87,15 @@ def ensure_chromium_runtime(*, install_timeout_seconds: int = 300) -> ChromiumRu
                 f"Playwright Chromium installation failed (exit_code={completed.returncode})."
             )
 
+        executable = find_chromium_headless_shell(browser_root)
+
+    if executable is None or not executable.is_file():
+        raise ChromiumRuntimeProvisionError(
+            "The Playwright Chromium headless-shell executable is still missing after installation."
+        )
+
     try:
         with sync_playwright() as playwright:
-            executable = Path(playwright.chromium.executable_path)
-            if not executable.is_file():
-                raise ChromiumRuntimeProvisionError(
-                    "The Playwright Chromium headless-shell executable is still missing "
-                    "after installation."
-                )
-
             browser = playwright.chromium.launch(headless=True)
             try:
                 page = browser.new_page()
@@ -106,5 +122,6 @@ def ensure_chromium_runtime(*, install_timeout_seconds: int = 300) -> ChromiumRu
         raise
     except Exception as exc:
         raise ChromiumRuntimeProvisionError(
-            "Playwright Chromium is installed but failed its launch/PDF smoke test."
+            "Playwright Chromium is installed but failed its launch/PDF smoke test. "
+            "Verify the host has the Chromium shared libraries required by Playwright."
         ) from exc
