@@ -119,7 +119,7 @@ def test_institutional_tvs_requires_exact_current_hash_matched_locator(monkeypat
     monkeypatch.setattr(
         public_claims_service,
         "_snapshot_public_claim_projections",
-        lambda db, **kwargs: {identity[:2]: projection},
+        lambda db, **kwargs: {(701, 2): projection},
     )
     monkeypatch.setattr(
         public_claims_service,
@@ -176,7 +176,7 @@ def test_institutional_tvs_withholds_cross_claim_or_ambiguous_certificate_locato
     monkeypatch.setattr(
         public_claims_service,
         "_snapshot_public_claim_projections",
-        lambda db, **kwargs: {identity[:2]: projection},
+        lambda db, **kwargs: {(701, 2): projection},
     )
     monkeypatch.setattr(
         public_claims_service,
