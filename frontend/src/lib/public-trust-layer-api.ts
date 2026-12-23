@@ -468,6 +468,64 @@ export type PTLInstitutionalClaim = {
   tvs_verification?: PTLInstitutionalClaimTVSSummary | null;
 };
 
+export type PTLInstitutionalClaimTVSDetail = {
+  availability: "CANONICAL_VERIFICATION_AVAILABLE" | "CANONICAL_VERIFICATION_UNAVAILABLE" | "NOT_IN_LOCKED_PUBLIC_SCOPE";
+  authority: "TVS";
+  workspace_id: number;
+  claim_id: number;
+  version_number: number;
+  verification: {
+    available: boolean;
+    certificate_id?: string | null;
+    state?: string | null;
+    band?: string | null;
+    score?: number | null;
+    maximum?: number | null;
+    version?: string | null;
+    generated_at?: string | null;
+    limitations?: string[];
+    notes?: string[];
+  };
+  verification_path: string | null;
+  canonical_snapshot: {
+    snapshot_id?: string | null;
+    generated_at?: string | null;
+    snapshot_revision_id?: string | null;
+    provenance_status?: string | null;
+    is_current?: boolean;
+  } | null;
+  notice: string;
+};
+
+export type PTLInstitutionalClaimEvidenceAssuranceDetail = {
+  workspace_id: number;
+  subject_id: string;
+  claim: {
+    claim_id: number;
+    claim_number: number | null;
+    name: string;
+    claim_type: string;
+    pillar_number: number;
+    version_number: number;
+    lifecycle: string;
+    visibility: string;
+  };
+  subject_linkage: {
+    basis: "EXACT_ACTIVE_IEC_INSTITUTION_SOURCE_CONNECTION";
+    validated: boolean;
+  };
+  claim_evidence_intelligence: PTLClaimCEIDetail;
+  tvs_verification: PTLInstitutionalClaimTVSDetail;
+  assurance: {
+    availability: string;
+    authority: "CLAIM_OPERATIONS_CEI";
+    continuous_assurance: Record<string, unknown> | null;
+    notice: string;
+  };
+  read_mode: "EXACT_CLAIM_VERSION_BOUNDED_READ_ONLY";
+  generated_at: string;
+};
+
 export type PTLInstitutionalClaimPillar = {
   pillar_number: number;
   claim_type: string;
@@ -621,6 +679,25 @@ export function getPTLInstitutionalClaims(
 ): Promise<PTLInstitutionalClaimsProjection> {
   return apiFetch<PTLInstitutionalClaimsProjection>(
     institutionalIntelligencePath(workspaceId, subjectId, "claims"),
+    { method: "GET", cache: "no-store" },
+  );
+}
+
+export function getPTLInstitutionalClaimEvidenceAssuranceDetail(
+  workspaceId: number,
+  subjectId: string,
+  claimId: number,
+  versionNumber: number,
+): Promise<PTLInstitutionalClaimEvidenceAssuranceDetail> {
+  if (!Number.isSafeInteger(claimId) || claimId < 1 || !Number.isSafeInteger(versionNumber) || versionNumber < 1) {
+    throw new Error("A positive canonical claim ID and version number are required.");
+  }
+  return apiFetch<PTLInstitutionalClaimEvidenceAssuranceDetail>(
+    institutionalIntelligencePath(
+      workspaceId,
+      subjectId,
+      `claims/${encodeURIComponent(String(claimId))}/versions/${encodeURIComponent(String(versionNumber))}/evidence-assurance-detail`,
+    ),
     { method: "GET", cache: "no-store" },
   );
 }

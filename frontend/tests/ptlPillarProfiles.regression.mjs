@@ -135,4 +135,15 @@ check(workspace.includes('section.id !== "overview" && section.id !== "claim-gov
 check(workspace.includes('["overview", "analytics", "events-timeline", "claim-governance"].includes(section.id)'), "other pending P03 sections remain distinct placeholders");
 check(workspace.includes("formatTimelineTimestamp"), "timeline timestamps are rendered defensively");
 
+
+check(apiSource.includes("PTLInstitutionalClaimEvidenceAssuranceDetail"), "P03 exposes typed exact-subject CEI/TVS/assurance detail");
+check(apiSource.includes("getPTLInstitutionalClaimEvidenceAssuranceDetail("), "P03 exposes exact-subject evidence-assurance read client");
+check(apiSource.includes("evidence-assurance-detail"), "evidence-assurance client uses the dedicated subject-scoped route");
+check(workspace.includes("View CEI, TVS & assurance"), "Claim Governance exposes on-demand evidence and assurance detail");
+check(workspace.includes("Claim Evidence Intelligence"), "claim detail UI presents canonical CEI");
+check(workspace.includes("TVS Verification"), "claim detail UI presents canonical TVS verification");
+check(workspace.includes("Continuous Assurance"), "claim detail UI presents continuous assurance");
+check(workspace.includes("subject_linkage.validated"), "frontend verifies exact subject linkage");
+check(workspace.includes("detail.tvs_verification.verification_path"), "frontend links to canonical verification when available");
+
 console.log(`PTL-P03 twelve-pillar profile regression: PASS (${assertions} assertions)`);
