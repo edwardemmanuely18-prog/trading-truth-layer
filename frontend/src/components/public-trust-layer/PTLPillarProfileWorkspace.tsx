@@ -275,7 +275,7 @@ function TVSClaimAvailability({ summary }: { summary: PTLInstitutionalClaimTVSSu
           </Link>
         </div>
       ) : null}
-      <p className="mt-2 text-[9px] leading-5 text-slate-500">This profile reports record availability only. Verification result, band and score remain in the canonical PTL verification record.</p>
+      <p className="mt-2 text-[9px] leading-5 text-slate-500">This profile reports record availability only. Verification result, band and score remain in the canonical PTL-02 verification record.</p>
     </section>
   );
 }
