@@ -449,7 +449,7 @@ assert.match(domain07PublicContent, /does not establish issuer authenticity.*fac
 assert.match(domain07PublicContent, /internal preview/i);
 assert.match(domain07PublicContent, /does not invoke Trust Intelligence synthesis/i);
 assert.match(domain07PublicContent, /IIS does not publish the report/i);
-assert.match(domain07PublicContent, /current profile-disclosure contract is narrower/i);
+assert.match(domain07PublicContent, /current profile-disclosure contract is deliberately narrow/i);
 assert.match(domain07PublicContent, /Account-profile external disclosure is not supported/i);
 assert.match(domain07PublicContent, /generic PUBLIC or unrestricted external recipient class/i);
 assert.match(domain07PublicContent, /one person cannot satisfy both independent approval stages/i);
