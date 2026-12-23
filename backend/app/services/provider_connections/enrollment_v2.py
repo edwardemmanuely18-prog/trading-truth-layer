@@ -16,7 +16,7 @@ from typing import Any, Mapping
 from uuid import uuid4
 
 from sqlalchemy.orm import Session
-from sqlalchemy.exc import NoResultFound
+from sqlalchemy.exc import IntegrityError
 
 from app.models.provider_enrollment import (
     ProviderEnrollmentModel,
@@ -159,7 +159,7 @@ def _safe_metadata(value: Any) -> dict[str, Any]:
     for raw_key, item in value.items():
         key = str(raw_key).strip()
         lowered = key.lower()
-        if any(part in lowered for part in forbidden):
+        if lowered == "environment" or lowered in {"workspace_id", "user_id", "provider_key", "status"} or any(part in lowered for part in forbidden):
             raise ProviderEnrollmentError(
                 "sensitive_metadata_rejected",
                 "Enrollment metadata cannot include credentials, provider account identifiers or authorization material.",
@@ -258,7 +258,7 @@ class ProviderEnrollmentService:
             requested_evidence_categories=categories,
             idempotency_key=idem,
             expires_at=now + timedelta(minutes=ENROLLMENT_TTL_MINUTES),
-            metadata_json={"environment": environment_key, **safe_metadata},
+            metadata_json={**safe_metadata, "environment": environment_key},
             created_at=now,
             updated_at=now,
         )
@@ -268,9 +268,7 @@ class ProviderEnrollmentService:
             with db.begin_nested():
                 db.add(row)
                 db.flush()
-        except Exception as exc:
-            if exc.__class__.__name__ != "IntegrityError":
-                raise
+        except IntegrityError:
             existing = (
                 db.query(ProviderEnrollmentModel)
                 .filter(
@@ -319,8 +317,11 @@ class ProviderEnrollmentService:
         db.flush()
         return self._serialize_enrollment(row)
 
-    def get_authorization_credentials(self, db: Session, *, workspace_id: int, enrollment_id: str) -> dict[str, str]:
+    def get_authorization_credentials(
+        self, db: Session, *, workspace_id: int, enrollment_id: str, user_id: int
+    ) -> dict[str, str]:
         row = self._get(db, workspace_id=workspace_id, enrollment_id=enrollment_id, lock=False)
+        self._require_owner(row, user_id=user_id)
         authorization = (
             db.query(ProviderAuthorizationModel)
             .filter(
