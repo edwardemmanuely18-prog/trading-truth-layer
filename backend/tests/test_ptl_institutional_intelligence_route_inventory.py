@@ -8,7 +8,7 @@ def _backend_root() -> Path:
     return Path(__file__).resolve().parents[1]
 
 
-def test_three_institutional_intelligence_routes_are_registered_under_existing_ptl_read_policy():
+def test_five_institutional_intelligence_routes_are_registered_under_existing_ptl_read_policy():
     inventory_path = _backend_root() / "app" / "services" / "authorization_v2" / "route_policy_inventory.json"
     inventory = json.loads(inventory_path.read_text(encoding="utf-8"))
 
@@ -16,6 +16,8 @@ def test_three_institutional_intelligence_routes_are_registered_under_existing_p
         "GET|/api/workspaces/{workspace_id}/public-trust-layer/subjects/{subject_id}/institutional-intelligence/evidence|app.api.routes.institutional_profile_intelligence_v2.get_institutional_subject_evidence",
         "GET|/api/workspaces/{workspace_id}/public-trust-layer/subjects/{subject_id}/institutional-intelligence/claims|app.api.routes.institutional_profile_intelligence_v2.get_institutional_subject_claims",
         "GET|/api/workspaces/{workspace_id}/public-trust-layer/subjects/{subject_id}/institutional-intelligence/investigations|app.api.routes.institutional_profile_intelligence_v2.get_institutional_subject_investigations",
+        "GET|/api/workspaces/{workspace_id}/public-trust-layer/subjects/{subject_id}/institutional-intelligence/claims/{claim_id}/versions/{version_number}/trust-intelligence-analytics|app.api.routes.institutional_profile_intelligence_v2.get_institutional_subject_claim_version_ti",
+        "GET|/api/workspaces/{workspace_id}/public-trust-layer/subjects/{subject_id}/institutional-intelligence/claims/{claim_id}/versions/{version_number}/events-timeline|app.api.routes.institutional_profile_intelligence_v2.get_institutional_subject_claim_version_events",
     }
     rows = [row for row in inventory["routes"] if row.get("route_id") in expected]
 
@@ -24,6 +26,15 @@ def test_three_institutional_intelligence_routes_are_registered_under_existing_p
     assert all(row["required_domain"] == "public_trust_layer" for row in rows)
     assert all(row["minimum_level"] == "read_only" for row in rows)
     assert all(row["coverage_status"] == "v2_route_policy_registry" for row in rows)
+    ti = next(row for row in rows if row["endpoint"] == "get_institutional_subject_claim_version_ti")
+    timeline = next(row for row in rows if row["endpoint"] == "get_institutional_subject_claim_version_events")
+    assert "require_v2_intelligence_access" in ti["dependencies"]
+    assert "require_v2_optional_mapped_entitlement_feature_trust_intelligence_core" in ti["dependencies"]
+    assert "require_v2_capability_claims_read_and_optional_entitlement_feature_claim_operations_access" in ti["dependencies"]
+    assert "require_v2_capability_claims_read_and_optional_entitlement_feature_claim_operations_access" in timeline["dependencies"]
+    assert ti["policy_id"] == timeline["policy_id"] == "ptl.subjects.read"
+    assert ti["required_domain"] == timeline["required_domain"] == "public_trust_layer"
+    assert ti["minimum_level"] == timeline["minimum_level"] == "read_only"
     assert inventory["router_registration_count"] == 65
     # The inventory is generated from the live route registry. Avoid pinning
     # historical totals (667/663) that become stale as unrelated domains add
