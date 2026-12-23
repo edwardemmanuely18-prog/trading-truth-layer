@@ -1992,6 +1992,11 @@ class ProviderConnectionsService:
         self, *, workspace_id: int, connection_id: str, user_id: int, browser_origin: str | None = None
     ) -> dict[str, Any]:
         """Begin a one-time confidential OAuth grant bound to this connection and member."""
+        if not bool(getattr(settings, "TRADESTATION_PUBLIC_SAAS_APPROVED", False)):
+            raise TradeStationOAuthError(
+                "external_approval_required",
+                "TradeStation public SaaS/read-only application approval has not been confirmed with TradeStation Client Experience. Authorization remains disabled.",
+            )
         connection = self._workspace_tradestation_connection(workspace_id=workspace_id, connection_id=connection_id)
         client_id, client_secret = self._tradestation_application_credentials()
         if not client_id or not client_secret:
