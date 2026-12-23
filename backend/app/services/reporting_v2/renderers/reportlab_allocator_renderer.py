@@ -57,6 +57,9 @@ from ..contracts.report_blocks import (
 from ..contracts.report_document import ReportDocument
 from ..presentation import format_semantic_label, format_timestamp
 from .renderer_interface import RenderedArtifact
+from ..layouts import LAYOUTS
+from ..validation.document_validator import assert_valid_document
+from ..verification.presentation import VerificationKind, get_verification_presentation
 
 
 INK = colors.HexColor("#17243A")
@@ -275,6 +278,20 @@ class ReportLabAllocatorPDFRenderer:
     ) -> RenderedArtifact:
         from time import perf_counter
         started = perf_counter()
+        assert_valid_document(document)
+        layout = LAYOUTS[document.layout_id]
+        if document.layout_version != layout.layout_version:
+            raise ValueError(
+                f"unsupported layout version {document.layout_version!r} for {document.layout_id!r}; "
+                f"available version is {layout.layout_version!r}"
+            )
+        if bool(verification_uri) != bool(verification_ref):
+            raise ValueError("verification_uri and verification_ref must be supplied together")
+        presentation = (
+            get_verification_presentation("PUBLIC_REPORT_V2")
+            if verification_uri
+            else None
+        )
         styles = _styles()
         buffer = BytesIO()
         title = document.metadata.title
@@ -359,14 +376,20 @@ class ReportLabAllocatorPDFRenderer:
         if verification_uri and verification_ref:
             story.extend([
                 PageBreak(),
-                Paragraph(escape(verification_title or "Verify report authenticity"), styles["section"]),
                 Paragraph(
-                    escape(verification_description or "Scan the QR code or use the canonical URL to resolve the report's recorded verification status. The QR is a locator and does not itself establish authenticity."),
+                    escape(verification_title or (presentation.title if presentation else "Verify report authenticity")),
+                    styles["section"],
+                ),
+                Paragraph(
+                    escape(verification_description or (presentation.description if presentation else "Scan the QR code to open the canonical verification record.")),
                     styles["body"],
                 ),
                 _VerificationQR(verification_uri),
                 Spacer(1, 4 * mm),
-                Paragraph(f"<b>Report reference:</b> {escape(verification_ref)}", styles["body"]),
+                Paragraph(
+                    f"<b>{escape(presentation.reference_label if presentation else 'Report reference')}:</b> {escape(verification_ref)}",
+                    styles["body"],
+                ),
                 Paragraph(escape(verification_uri), styles["small"]),
             ])
 
