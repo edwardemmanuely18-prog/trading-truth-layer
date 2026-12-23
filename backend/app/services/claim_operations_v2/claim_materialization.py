@@ -2804,11 +2804,7 @@ class ClaimMaterializationService:
             certificate_id = self._read_evidence_value(
                 tvs_certificate, "certificate_id", "verification_certificate_id", default=None
             )
-            artifact_id = certificate_id or self._build_composite_snapshot_id(
-                registry_context=registry_context,
-                claim_id=claim_id,
-                version_number=version_number,
-            )
+            artifact_id = certificate_id or planned_snapshot_id
             artifact_evidence["verification_artifact"] = (
                 {
                     "evidence_id": f"verification-artifact:{artifact_id}",
