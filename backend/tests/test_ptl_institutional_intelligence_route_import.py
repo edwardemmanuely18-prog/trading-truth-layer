@@ -10,7 +10,7 @@ def _dependency_names(dependant):
     return names
 
 
-def test_institutional_intelligence_router_registers_five_read_only_subject_routes():
+def test_institutional_intelligence_router_registers_six_read_only_subject_routes():
     from fastapi.routing import APIRoute
     from app.api.routes.institutional_profile_intelligence_v2 import router
 
@@ -25,6 +25,7 @@ def test_institutional_intelligence_router_registers_five_read_only_subject_rout
         "/workspaces/{workspace_id}/public-trust-layer/subjects/{subject_id}/institutional-intelligence/investigations",
         "/workspaces/{workspace_id}/public-trust-layer/subjects/{subject_id}/institutional-intelligence/claims/{claim_id}/versions/{version_number}/trust-intelligence-analytics",
         "/workspaces/{workspace_id}/public-trust-layer/subjects/{subject_id}/institutional-intelligence/claims/{claim_id}/versions/{version_number}/events-timeline",
+        "/workspaces/{workspace_id}/public-trust-layer/subjects/{subject_id}/institutional-intelligence/claims/{claim_id}/versions/{version_number}/market-environment-context",
     }
     assert set(routes) == expected
     assert all(route.methods == {"GET"} for route in routes.values())
@@ -34,12 +35,14 @@ def test_institutional_intelligence_router_registers_five_read_only_subject_rout
     investigations = routes[next(path for path in routes if path.endswith("/investigations"))]
     ti = routes[next(path for path in routes if path.endswith("/trust-intelligence-analytics"))]
     timeline = routes[next(path for path in routes if path.endswith("/events-timeline"))]
+    market_context = routes[next(path for path in routes if path.endswith("/market-environment-context"))]
 
     evidence_deps = _dependency_names(evidence.dependant)
     claims_deps = _dependency_names(claims.dependant)
     investigation_deps = _dependency_names(investigations.dependant)
     ti_deps = _dependency_names(ti.dependant)
     timeline_deps = _dependency_names(timeline.dependant)
+    market_context_deps = _dependency_names(market_context.dependant)
 
     assert "require_route_policy_ptl_subjects_read" in evidence_deps
     assert "require_v2_domain_evidence_registry_read_only" in evidence_deps
@@ -65,6 +68,15 @@ def test_institutional_intelligence_router_registers_five_read_only_subject_rout
     assert "_load_exact_subject_claim_version(" in inspect.getsource(get_institutional_subject_claim_version_ti)
     assert "_load_exact_subject_claim_version(" in inspect.getsource(get_institutional_subject_claim_version_events)
     assert "list_claim_version_event_timeline(" in inspect.getsource(get_institutional_subject_claim_version_events)
+
+    from app.api.routes.institutional_profile_intelligence_v2 import (
+        get_institutional_subject_claim_version_market_context,
+    )
+    assert "require_route_policy_ptl_subjects_read" in market_context_deps
+    assert "require_market_environment_claim_context_read_only" in market_context_deps
+    assert "_load_exact_subject_claim_version(" in inspect.getsource(get_institutional_subject_claim_version_market_context)
+    assert "MarketEnvironmentRepository(db).get_context(" in inspect.getsource(get_institutional_subject_claim_version_market_context)
+    assert "materialize(" not in inspect.getsource(get_institutional_subject_claim_version_market_context)
 
 
 def test_exact_claim_version_loader_checks_workspace_version_and_institutional_connection(monkeypatch):
@@ -231,6 +243,242 @@ def test_exact_claim_version_events_route_returns_bounded_temporal_trust_data(mo
     assert result["owner"] == "TEMPORAL_TRUST"
     assert result["historical_state_preserved"] is True
     assert calls == [{"workspace_id": 44, "claim_id": 701, "version_number": 3, "limit": 25}]
+
+
+def test_market_environment_route_reads_exact_claim_version_and_returns_bounded_allowlisted_projection(monkeypatch):
+    from datetime import date, datetime, timezone
+    from types import SimpleNamespace
+    from uuid import UUID
+
+    from app.api.routes import institutional_profile_intelligence_v2 as route
+
+    subject_id = UUID("00000000-0000-0000-0000-000000000123")
+    loader_calls = []
+    repository_calls = []
+    private_marker = "private-context-payload-must-not-leak"
+    payload = {
+        "claim": {
+            "workspace_id": 44,
+            "claim_id": 701,
+            "version_number": 2,
+            "claim_type": "IDENTITY",
+            "claim_name": "Identity evidence",
+        },
+        "relevance": {
+            "status": "RESOLVED",
+            "relevance_methodology": "ME-RELEVANCE-2",
+            "dimension_codes": ["MONETARY_POLICY"],
+            "reasons": ["Claim period matches observation periods."],
+            "limitations": [],
+            "private_relevance_payload": private_marker,
+        },
+        "market_context": {
+            "status": "RESOLVED",
+            "dimensions": [{"code": "MONETARY_POLICY", "name": "Monetary Policy"}],
+            "observations": [
+                {
+                    "observation_id": index,
+                    "dimension_code": "MONETARY_POLICY",
+                    "dimension_name": "Monetary Policy",
+                    "series_code": "DFF",
+                    "series_name": "Federal Funds Effective Rate",
+                    "provider_code": "FRED",
+                    "provider_name": "Federal Reserve Economic Data",
+                    "producer_authority": "Federal Reserve Board",
+                    "dataset_code": "FRED_MACRO_CORE",
+                    "dataset_name": "FRED Macro Core",
+                    "period": "2026-10-01",
+                    "period_end": "2026-10-01",
+                    "value": "3.75",
+                    "unit": "Percent",
+                    "vintage_date": "2026-10-15",
+                    "released_at": None,
+                    "release_published_at": "2026-10-15T12:00:00+00:00",
+                    "temporal_availability_basis": "SOURCE_VINTAGE",
+                    "evidence_timestamp_source": "LINKED_RELEASE",
+                    "revision_number": 1,
+                    "private_observation_payload": private_marker,
+                }
+                for index in range(10)
+            ],
+            "states": [
+                {
+                    "snapshot_id": "state-snapshot",
+                    "scope_code": "INSTITUTION:iec-profile-100",
+                    "dimension_code": "MONETARY_POLICY",
+                    "dimension_name": "Monetary Policy",
+                    "as_of_date": "2026-10-15",
+                    "generated_at": "2026-10-15T12:00:00+00:00",
+                    "state_label": "RESTRICTIVE",
+                    "directional_state": "TIGHTENING",
+                    "confidence_band": "HIGH",
+                    "series_observed": 5,
+                    "series_expected": 6,
+                    "freshness_status": "CURRENT",
+                    "coherence_status": "COHERENT",
+                    "methodology_version": "ME-STATE-2",
+                    "private_state_payload": private_marker,
+                }
+                for _ in range(13)
+            ],
+            "temporal_eligibility": {"eligible": "7", "unknown": 2, "future": 1},
+            "scope_resolution": {
+                "status": "RESOLVED_EXACT_SCOPE",
+                "requested_scope_code": "INSTITUTION:iec-profile-100",
+                "scope_type": "INSTITUTION",
+                "matched_dimension_codes": ["MONETARY_POLICY"],
+                "missing_dimension_codes": [],
+                "matched_snapshot_id": "state-snapshot",
+                "matched_snapshot_generated_at": "2026-10-15T12:00:00+00:00",
+                "matched_snapshot_as_of_date": "2026-10-15",
+                "global_fallback_used": False,
+                "private_scope_payload": private_marker,
+            },
+            "limitations": ["Point-in-time observations are not causal attribution."],
+            "private_market_context_payload": private_marker,
+        },
+        "private_top_level_payload": private_marker,
+    }
+    row = SimpleNamespace(
+        id="market-context-snapshot-701-v2",
+        snapshot_version=3,
+        snapshot_hash="a" * 64,
+        created_at=datetime(2026, 10, 15, tzinfo=timezone.utc),
+        scope_period_start=date(2026, 10, 1),
+        scope_period_end=date(2026, 10, 31),
+        market_scope_code="INSTITUTION:iec-profile-100",
+        context_status="RESOLVED",
+        context_payload=payload,
+    )
+
+    ucs = object()
+    database = object()
+    monkeypatch.setattr(
+        route,
+        "_load_exact_subject_claim_version",
+        lambda **kwargs: loader_calls.append(kwargs) or object(),
+    )
+
+    class FakeMarketEnvironmentRepository:
+        def __init__(self, db):
+            assert db is database
+
+        def get_context(self, *, workspace_id, claim_id, version_number):
+            repository_calls.append((workspace_id, claim_id, version_number))
+            return row
+
+    monkeypatch.setattr(route, "MarketEnvironmentRepository", FakeMarketEnvironmentRepository)
+    result = route.get_institutional_subject_claim_version_market_context(
+        workspace_id=44,
+        subject_id=subject_id,
+        claim_id=701,
+        version_number=2,
+        db=database,
+        ucs=ucs,
+        _ptl_access=object(),
+        _ptl_page_access=object(),
+        _claims_access=object(),
+        _claim_operations_access=object(),
+        _market_environment_access=object(),
+    )
+
+    assert loader_calls == [{
+        "db": database,
+        "ucs": ucs,
+        "workspace_id": 44,
+        "subject_id": subject_id,
+        "claim_id": 701,
+        "version_number": 2,
+    }]
+    assert repository_calls == [(44, 701, 2)]
+    assert result["availability"] == "AVAILABLE"
+    assert result["authority"] == "MARKET_ENVIRONMENT"
+    assert result["read_mode"] == "EXACT_CLAIM_VERSION_SNAPSHOT_READ_ONLY"
+    assert result["claim_id"] == 701
+    assert result["version_number"] == 2
+    assert result["snapshot"]["snapshot_id"] == "market-context-snapshot-701-v2"
+    assert result["market_context"]["observation_sample_limit"] == 8
+    assert len(result["market_context"]["observations"]) == 8
+    assert result["market_context"]["observations_truncated"] is True
+    assert result["market_context"]["state_sample_limit"] == 12
+    assert len(result["market_context"]["states"]) == 12
+    assert result["market_context"]["states_truncated"] is True
+    assert result["market_context"]["temporal_eligibility"] == {"eligible": 7, "unknown": 2, "future": 1}
+    assert result["market_context"]["scope_resolution"]["global_fallback_used"] is False
+    assert "private_top_level_payload" not in result
+    assert private_marker not in str(result)
+    assert "context_payload" not in result
+
+
+def test_market_environment_route_returns_not_materialized_without_triggering_materialization(monkeypatch):
+    from uuid import UUID
+
+    from app.api.routes import institutional_profile_intelligence_v2 as route
+
+    subject_id = UUID("00000000-0000-0000-0000-000000000123")
+    loader_calls = []
+    repository_calls = []
+    ucs = object()
+    database = object()
+
+    monkeypatch.setattr(route, "_load_exact_subject_claim_version", lambda **kwargs: loader_calls.append(kwargs))
+
+    class FakeMarketEnvironmentRepository:
+        def __init__(self, db):
+            assert db is database
+
+        def get_context(self, *, workspace_id, claim_id, version_number):
+            repository_calls.append((workspace_id, claim_id, version_number))
+            return None
+
+    monkeypatch.setattr(route, "MarketEnvironmentRepository", FakeMarketEnvironmentRepository)
+    result = route.get_institutional_subject_claim_version_market_context(
+        workspace_id=44,
+        subject_id=subject_id,
+        claim_id=701,
+        version_number=2,
+        db=database,
+        ucs=ucs,
+        _ptl_access=object(),
+        _ptl_page_access=object(),
+        _claims_access=object(),
+        _claim_operations_access=object(),
+        _market_environment_access=object(),
+    )
+
+    assert loader_calls[0]["workspace_id"] == 44
+    assert loader_calls[0]["claim_id"] == 701
+    assert loader_calls[0]["version_number"] == 2
+    assert repository_calls == [(44, 701, 2)]
+    assert result["availability"] == "NOT_MATERIALIZED"
+    assert result["market_context"] is None
+    assert "does not trigger collection or materialization" in result["notice"].lower()
+
+
+def test_market_environment_projection_fails_closed_on_missing_or_mismatched_payload_identity():
+    from types import SimpleNamespace
+    from uuid import UUID
+
+    from app.api.routes.institutional_profile_intelligence_v2 import (
+        _safe_market_environment_claim_context_projection,
+    )
+
+    for identity in (
+        None,
+        {"workspace_id": 45, "claim_id": 701, "version_number": 2},
+        {"workspace_id": 44, "claim_id": 702, "version_number": 2},
+        {"workspace_id": 44, "claim_id": 701, "version_number": 3},
+    ):
+        row = SimpleNamespace(context_payload={"claim": identity, "market_context": {"status": "RESOLVED"}})
+        result = _safe_market_environment_claim_context_projection(
+            row=row,
+            workspace_id=44,
+            subject_id=UUID("00000000-0000-0000-0000-000000000123"),
+            claim_id=701,
+            version_number=2,
+        )
+        assert result["availability"] == "SNAPSHOT_SCHEMA_UNAVAILABLE"
+        assert result["market_context"] is None
 
 
 def test_claim_route_projects_exactly_mapped_claims_into_the_canonical_pillar_catalogue(monkeypatch):
