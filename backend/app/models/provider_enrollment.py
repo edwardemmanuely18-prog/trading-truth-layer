@@ -39,7 +39,7 @@ class ProviderEnrollmentModel(Base):
 
     id = Column(String(36), primary_key=True)
     workspace_id = Column(Integer, nullable=False, index=True)
-    created_by_user_id = Column(BigInteger, nullable=False, index=True)
+    created_by_user_id = Column(Integer, nullable=False, index=True)
     provider_key = Column(String(64), nullable=False, index=True)
     authorization_method = Column(String(32), nullable=False)
     status = Column(String(40), nullable=False, default="created", index=True)
@@ -74,7 +74,7 @@ class ProviderAuthorizationModel(Base):
     )
 
     id = Column(String(36), primary_key=True)
-    workspace_id = Column(BigInteger, nullable=False, index=True)
+    workspace_id = Column(Integer, nullable=False, index=True)
     enrollment_id = Column(String(36), nullable=False, index=True)
     provider_key = Column(String(64), nullable=False, index=True)
     provider_subject_ref_hash = Column(String(64), nullable=True)
@@ -106,7 +106,7 @@ class ProviderConnectorModel(Base):
     )
 
     id = Column(String(36), primary_key=True)
-    workspace_id = Column(BigInteger, nullable=False, index=True)
+    workspace_id = Column(Integer, nullable=False, index=True)
     enrollment_id = Column(String(36), nullable=False, index=True)
     provider_key = Column(String(64), nullable=False, index=True)
     public_key = Column(Text, nullable=False)
@@ -140,7 +140,7 @@ class ProviderAccountDiscoverySnapshotModel(Base):
     )
 
     id = Column(String(36), primary_key=True)
-    workspace_id = Column(BigInteger, nullable=False, index=True)
+    workspace_id = Column(Integer, nullable=False, index=True)
     enrollment_id = Column(String(36), nullable=False, index=True)
     connector_id = Column(String(36), nullable=True, index=True)
     authorization_id = Column(String(36), nullable=True, index=True)
@@ -171,7 +171,7 @@ class ProviderConnectionAccountBindingModel(Base):
     )
 
     id = Column(String(36), primary_key=True)
-    workspace_id = Column(BigInteger, nullable=False, index=True)
+    workspace_id = Column(Integer, nullable=False, index=True)
     provider_connection_id = Column(String(128), nullable=False, index=True)
     enrollment_id = Column(String(36), nullable=False, index=True)
     authorization_id = Column(String(36), nullable=True, index=True)
@@ -180,7 +180,7 @@ class ProviderConnectionAccountBindingModel(Base):
     account_ref = Column(String(96), nullable=False)
     account_identity_ciphertext = Column(Text, nullable=True)
     account_projection_json = Column(JSON, nullable=False, default=dict)
-    approved_by_user_id = Column(BigInteger, nullable=False)
+    approved_by_user_id = Column(Integer, nullable=False)
     approved_at = Column(DateTime(timezone=True), nullable=False)
     created_at = Column(DateTime(timezone=True), nullable=False, default=datetime.utcnow)
 
@@ -203,7 +203,7 @@ class ProviderConnectorCommandModel(Base):
     )
 
     id = Column(String(36), primary_key=True)
-    workspace_id = Column(BigInteger, nullable=False, index=True)
+    workspace_id = Column(Integer, nullable=False, index=True)
     connector_id = Column(String(36), nullable=False, index=True)
     provider_key = Column(String(64), nullable=False, index=True)
     account_ref = Column(String(96), nullable=True, index=True)
