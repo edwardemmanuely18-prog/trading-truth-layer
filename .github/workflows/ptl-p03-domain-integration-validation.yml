@@ -1,0 +1,105 @@
+name: PTL P03 existing domain integration validation
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "backend/app/api/routes/institutional_profile_intelligence_v2.py"
+      - "backend/app/api/routes/trust_intelligence_v2.py"
+      - "backend/app/services/temporal_trust_v2/**"
+      - "backend/app/services/public_trust_layer_v2/institutional_intelligence.py"
+      - "backend/app/services/authorization_v2/route_policy_inventory.json"
+      - "backend/tests/test_ptl_institutional_intelligence_route_import.py"
+      - "backend/tests/test_ptl_institutional_intelligence_route_inventory.py"
+      - "backend/tests/test_a0_3_route_policy_registry.py"
+      - "frontend/src/components/public-trust-layer/PTLPillarProfileWorkspace.tsx"
+      - "frontend/src/lib/public-trust-layer-api.ts"
+      - "frontend/tests/ptlPillarProfiles.regression.mjs"
+      - ".github/workflows/ptl-p03-domain-integration-validation.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  backend-p03:
+    name: PTL P03 exact-version backend contracts and authorization
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      DATABASE_URL: sqlite:///./ptl-p03-ci.db
+      TTL_DATABASE_SERVICE: api
+      APP_ENV: test
+      SECRET_KEY: ttl-ptl-p03-ci-only
+      TTL_ENTITLEMENTS_V2_ENABLED: "true"
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install backend requirements
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m pip install pytest
+
+      - name: Compile P03 route and Temporal Trust wiring
+        run: |
+          python -m compileall -q \
+            app/main.py \
+            app/api/routes/institutional_profile_intelligence_v2.py \
+            app/api/routes/trust_intelligence_v2.py \
+            app/services/temporal_trust_v2 \
+            app/services/public_trust_layer_v2/institutional_intelligence.py \
+            app/services/authorization_v2
+
+      - name: Run exact-version P03 regressions
+        run: |
+          python -m pytest -q \
+            tests/test_ptl_institutional_intelligence_route_import.py \
+            tests/test_ptl_institutional_intelligence_route_inventory.py \
+            app/services/temporal_trust_v2/tests/test_ti07_revalidation_integrity.py \
+            tests/test_a0_3_route_policy_registry.py
+
+  frontend-p03:
+    name: PTL P03 exact-version frontend contracts and build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Type-check frontend
+        run: npx tsc --noEmit --pretty false
+
+      - name: Lint P03 profile integration surfaces
+        run: |
+          npx eslint \
+            src/components/public-trust-layer/PTLPillarProfileWorkspace.tsx \
+            src/lib/public-trust-layer-api.ts
+
+      - name: Run twelve-pillar profile and P03 integration regression
+        run: node tests/ptlPillarProfiles.regression.mjs
+
+      - name: Build Next.js production application
+        run: npm run build

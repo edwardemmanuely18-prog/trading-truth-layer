@@ -119,6 +119,140 @@ def test_source_metric_observation_registration_is_excluded_from_formal_event_qu
     assert "UPPER(COALESCE(EVENT_TYPE, '')) <> 'SOURCE_METRIC_OBSERVATIONS_REGISTERED'" in normalized
 
 
+
+def test_claim_version_timeline_query_uses_exact_claim_version_and_caps_results() -> None:
+    db = _CaptureDB(rows=())
+    TemporalTrustService(db=db).list_claim_version_event_timeline(
+        workspace_id=44,
+        claim_id=701,
+        version_number=3,
+        limit=500,
+    )
+    normalized = " ".join(db.statement.upper().split())
+    assert "EVENT.WORKSPACE_ID = :WORKSPACE_ID" in normalized
+    assert "EVENT.DEPENDENCY_KEY = :TI_STATE_KEY" in normalized
+    assert "REQUEST.CLAIM_ID = :CLAIM_ID" in normalized
+    assert "REQUEST.VERSION_NUMBER = :VERSION_NUMBER" in normalized
+    assert "TEMPORAL_RESOLUTION" in normalized
+    assert db.params["workspace_id"] == 44
+    assert db.params["claim_id"] == 701
+    assert db.params["version_number"] == 3
+    assert db.params["ti_state_key"] == "ti-state:701:3"
+    assert db.params["limit"] == 100
+
+
+def test_claim_version_timeline_projects_only_exact_resolution_and_safe_state_fields() -> None:
+    import json
+
+    db = _CaptureDB(
+        rows=[
+            (
+                "event-1",
+                "TI_STATE_OBSERVED",
+                "TRUST_INTELLIGENCE",
+                "ti-state:701:3",
+                None,
+                "NON_MATERIAL",
+                None,
+                "2026-12-20T10:00:00+00:00",
+                json.dumps({"sensitive": "must-not-leak"}),
+                json.dumps({
+                    "claim_id": 701,
+                    "version_number": 3,
+                    "current_trust_state": "STABLE",
+                    "confidence": "HIGH",
+                    "readiness": "READY",
+                    "trend": "IMPROVING",
+                    "stability": "STABLE",
+                    "methodology_version": "TI-2.1",
+                    "private_payload": "must-not-leak",
+                }),
+            )
+        ]
+    )
+    timeline = TemporalTrustService(db=db).list_claim_version_event_timeline(
+        workspace_id=44,
+        claim_id=701,
+        version_number=3,
+        limit=25,
+    )
+    assert len(timeline) == 1
+    item = timeline[0]
+    assert item["event_id"] == "event-1"
+    assert item["state_observation"] == {
+        "current_trust_state": "STABLE",
+        "confidence": "HIGH",
+        "readiness": "READY",
+        "trend": "IMPROVING",
+        "stability": "STABLE",
+        "methodology_version": "TI-2.1",
+    }
+    assert "metadata" not in item
+    assert "actor_id" not in item
+    assert "before_state" not in item
+    assert "after_state" not in item
+    assert "private_payload" not in str(item)
+    assert "sensitive" not in str(item)
+
+
+def test_claim_version_timeline_exposes_only_matching_version_resolution() -> None:
+    import json
+
+    db = _CaptureDB(
+        rows=[
+            (
+                "event-2",
+                "TRADING_METRIC_CHANGED",
+                "TPS",
+                "metric:equity",
+                "source-ref",
+                "MATERIAL",
+                "2026-12-19T09:00:00+00:00",
+                "2026-12-19T09:05:00+00:00",
+                json.dumps({
+                    "temporal_resolution": {
+                        "resolutions": [
+                            {
+                                "claim_id": 701,
+                                "version_number": 2,
+                                "affected_pillars": ["TRADING"],
+                                "minimum_scope": "PILLAR",
+                            },
+                            {
+                                "claim_id": 701,
+                                "version_number": 3,
+                                "affected_pillars": ["RISK"],
+                                "minimum_scope": "CLAIM",
+                                "trigger_family": "SOURCE_CHANGE",
+                            },
+                        ]
+                    }
+                }),
+                "{}",
+            )
+        ]
+    )
+    item = TemporalTrustService(db=db).list_claim_version_event_timeline(
+        workspace_id=44,
+        claim_id=701,
+        version_number=3,
+        limit=25,
+    )[0]
+    assert item["affected_pillars"] == ["RISK"]
+    assert item["revalidation_scope"] == "CLAIM"
+    assert item["trigger_family"] == "SOURCE_CHANGE"
+    assert item["timestamp_basis"] == "EFFECTIVE_AT"
+
+
+def test_claim_version_timeline_rejects_invalid_identity() -> None:
+    service = TemporalTrustService(db=_CaptureDB(rows=()))
+    with pytest.raises(ValueError, match="must be positive"):
+        service.list_claim_version_event_timeline(
+            workspace_id=44,
+            claim_id=701,
+            version_number=0,
+        )
+
 def test_source_metric_observation_registration_is_counted_as_excluded_observation() -> None:
     db = _CaptureDB(first_row=(3, 1, 1, 1, 0))
     diagnostics = TemporalTrustService(db=db).get_workspace_event_diagnostics(workspace_id=1)

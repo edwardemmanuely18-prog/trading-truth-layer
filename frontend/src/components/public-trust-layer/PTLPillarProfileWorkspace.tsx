@@ -19,10 +19,14 @@ import {
 import WorkspaceRequestFailureNotice from "@/components/WorkspaceRequestFailureNotice";
 import {
   getPTLInstitutionalClaims,
+  getPTLInstitutionalClaimVersionTrustIntelligenceAnalytics,
+  getPTLInstitutionalClaimVersionEventsTimeline,
   getPTLSubject,
   type PTLInstitutionalClaim,
   type PTLInstitutionalClaimPillar,
   type PTLInstitutionalClaimsProjection,
+  type PTLInstitutionalClaimVersionTIAnalyticsProjection,
+  type PTLInstitutionalClaimVersionEventsTimeline,
   type PTLSubjectDetail,
 } from "@/lib/public-trust-layer-api";
 import {
@@ -43,6 +47,22 @@ type PTLPillarProfileLoadState = {
   claimsSectionUnavailable: boolean;
   error: Error | null;
 };
+
+type PTLPillarProfileReadState = {
+  key: string;
+  loading: boolean;
+  analytics: PTLInstitutionalClaimVersionTIAnalyticsProjection | null;
+  analyticsError: Error | null;
+  timeline: PTLInstitutionalClaimVersionEventsTimeline | null;
+  timelineError: Error | null;
+};
+
+function formatTimelineTimestamp(value: string | null): string {
+  if (!value) return "Timestamp not supplied";
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? "Timestamp unavailable" : parsed.toLocaleString();
+}
+
 
 const SECTION_ICONS = {
   overview: BookOpen,
@@ -135,6 +155,156 @@ function IntegrationSection({ section }: { section: PTLPillarProfileSection }) {
   );
 }
 
+function PTLAnalyticsSection({
+  pillarNumber,
+  selectedClaim,
+  readState,
+}: {
+  pillarNumber: number;
+  selectedClaim: PTLInstitutionalClaim | null;
+  readState: PTLPillarProfileReadState | null;
+}) {
+  if (pillarNumber !== 12) {
+    return (
+      <section id="analytics" aria-labelledby="analytics-heading" className="scroll-mt-28 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 id="analytics-heading" className="text-sm font-semibold text-slate-950">Analytics</h2>
+          <StatusPill>Authoritative domain integration</StatusPill>
+        </div>
+        <p className="mt-2 text-xs leading-5 text-slate-600">This pillar&apos;s analytics belong to its authoritative domain service. Trust Intelligence is the P12 cross-pillar synthesis and is not substituted for the underlying P01–P11 analytics.</p>
+      </section>
+    );
+  }
+
+  return (
+    <section id="analytics" aria-labelledby="analytics-heading" className="scroll-mt-28 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 id="analytics-heading" className="text-sm font-semibold text-slate-950">Trust Intelligence Analytics</h2>
+          <p className="mt-1 text-xs leading-5 text-slate-600">Canonical P12 analytics for the selected subject-linked claim version. PTL presents the bounded Trust Intelligence projection and does not recalculate it.</p>
+        </div>
+        <StatusPill tone="violet">P12 synthesis</StatusPill>
+      </div>
+      {!selectedClaim ? (
+        <div className="mt-4 rounded-xl border border-dashed border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">No exact subject-linked P12 claim version is available.</div>
+      ) : readState?.loading ? (
+        <div role="status" className="mt-4 text-xs text-slate-500"><LoaderCircle className="mr-2 inline h-4 w-4 animate-spin" aria-hidden="true" /> Loading canonical Trust Intelligence analytics for Claim {selectedClaim.claim_number ?? selectedClaim.claim_id} · v{selectedClaim.version_number}…</div>
+      ) : readState?.analyticsError ? (
+        <div role="status" className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-950">{readState.analyticsError.message}</div>
+      ) : readState?.analytics ? (
+        <div className="mt-4 space-y-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <StatusPill tone="green">{readState.analytics.availability.status}</StatusPill>
+            <StatusPill>Claim {readState.analytics.claim_id} · v{readState.analytics.version_number}</StatusPill>
+            <StatusPill>{String(readState.analytics.metadata.materialization_status ?? "Materialization status unavailable")}</StatusPill>
+          </div>
+          <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+            <div className="rounded-xl border border-slate-200 p-3"><div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Trust state</div><div className="mt-1 text-sm font-semibold text-slate-950">{readState.analytics.state.current ?? "Not established"}</div></div>
+            <div className="rounded-xl border border-slate-200 p-3"><div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Confidence</div><div className="mt-1 text-sm font-semibold text-slate-950">{readState.analytics.state.confidence ?? "Not supplied"}</div></div>
+            <div className="rounded-xl border border-slate-200 p-3"><div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Readiness</div><div className="mt-1 text-sm font-semibold text-slate-950">{String(readState.analytics.state.readiness ?? "Not supplied")}</div></div>
+            <div className="rounded-xl border border-slate-200 p-3"><div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Trend</div><div className="mt-1 text-sm font-semibold text-slate-950">{readState.analytics.state.trend ?? "Not supplied"}</div></div>
+          </div>
+          <div className="flex flex-wrap justify-between gap-2 text-[10px] text-slate-500">
+            <span>Methodology: {String(readState.analytics.provenance.methodology_version ?? "Not supplied")}</span>
+            <span>Snapshot: {String(readState.analytics.provenance.snapshot_id ?? "Not supplied")}</span>
+          </div>
+          {readState.analytics.limitations.length ? (
+            <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-[10px] leading-5 text-amber-950">
+              <div className="font-semibold">Canonical limitations</div>
+              <ul className="mt-1 list-disc pl-4">{readState.analytics.limitations.map((item, index) => <li key={index}>{item}</li>)}</ul>
+            </div>
+          ) : null}
+          <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+            {Object.values(readState.analytics.pillar_intelligence).map((item) => (
+              <div key={item.pillar} className="rounded-lg border border-slate-200 p-3">
+                <div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">{item.pillar.replaceAll("_", " ")}</div>
+                <div className="mt-1 text-xs font-semibold text-slate-900">{item.state.current ?? "Not established"}</div>
+                <div className="mt-1 text-[10px] text-slate-500">{item.analytics.available ? String(item.analytics.observation_count ?? 0) + " observations" : "Analytics projection unavailable"}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : (
+        <div className="mt-4 rounded-xl border border-dashed border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">The exact-version Trust Intelligence projection is not available.</div>
+      )}
+    </section>
+  );
+}
+
+function PTLEventsTimelineSection({
+  claims,
+  selectedClaim,
+  selectedClaimVersionKey,
+  onSelectionChange,
+  readState,
+}: {
+  claims: PTLInstitutionalClaim[];
+  selectedClaim: PTLInstitutionalClaim | null;
+  selectedClaimVersionKey: string;
+  onSelectionChange: (value: string) => void;
+  readState: PTLPillarProfileReadState | null;
+}) {
+  return (
+    <section id="events-timeline" aria-labelledby="events-timeline-heading" className="scroll-mt-28 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 id="events-timeline-heading" className="text-sm font-semibold text-slate-950">Events Timeline</h2>
+          <p className="mt-1 text-xs leading-5 text-slate-600">Events are read from the Temporal Trust ledger and filtered to one exact canonical claim version.</p>
+        </div>
+        <StatusPill>Temporal Trust · Read only</StatusPill>
+      </div>
+      {claims.length ? (
+        <div className="mt-4 grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+          <label className="block min-w-0">
+            <span className="mb-1 block text-[9px] font-bold uppercase tracking-wide text-slate-500">Canonical claim version</span>
+            <select value={selectedClaimVersionKey} onChange={(event) => onSelectionChange(event.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 outline-none focus:border-slate-500">
+              {claims.map((claim) => {
+                const value = String(claim.claim_id) + ":" + String(claim.version_number);
+                return <option key={value} value={value}>Claim {claim.claim_number ?? claim.claim_id} · v{claim.version_number} · {claim.name}</option>;
+              })}
+            </select>
+          </label>
+          {selectedClaim ? <StatusPill>Exact version {selectedClaim.version_number}</StatusPill> : null}
+        </div>
+      ) : (
+        <div className="mt-4 rounded-xl border border-dashed border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">No canonical claim version with a valid exact identity was returned for this pillar.</div>
+      )}
+      {selectedClaim && readState?.loading ? (
+        <div role="status" className="mt-4 text-xs text-slate-500"><LoaderCircle className="mr-2 inline h-4 w-4 animate-spin" aria-hidden="true" /> Loading Temporal Trust events…</div>
+      ) : null}
+      {selectedClaim && readState?.timelineError ? (
+        <div role="status" className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-950">{readState.timelineError.message}</div>
+      ) : null}
+      {selectedClaim && readState?.timeline ? (
+        <div className="mt-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-500">
+            <span>{readState.timeline.count} returned events · Claim {readState.timeline.claim_id} · v{readState.timeline.version_number}</span>
+            <span>{readState.timeline.may_be_truncated ? "Bounded timeline · more events may exist" : "Returned event window"}</span>
+          </div>
+          {readState.timeline.events.length ? (
+            <ol className="space-y-2">
+              {readState.timeline.events.map((item) => (
+                <li key={item.event_id} className="rounded-xl border border-slate-200 p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-[10px] font-semibold text-slate-900">{item.event_type.replaceAll("_", " ")}</div>
+                    <StatusPill>{item.materiality}</StatusPill>
+                  </div>
+                  <div className="mt-1 text-[9px] text-slate-500">{item.source_type} · {item.timestamp_basis === "EFFECTIVE_AT" ? "Effective" : "Observed"} · {formatTimelineTimestamp(item.effective_at ?? item.observed_at)}</div>
+                  {item.source_reference ? <div className="mt-1 break-all text-[9px] text-slate-500">Source reference: {item.source_reference}</div> : null}
+                  {item.affected_pillars.length ? <div className="mt-2 flex flex-wrap gap-1">{item.affected_pillars.map((affected) => <StatusPill key={affected}>{affected.replaceAll("_", " ")}</StatusPill>)}</div> : null}
+                  {item.state_observation.current_trust_state ? <div className="mt-2 text-[10px] text-slate-600">Trust state: {String(item.state_observation.current_trust_state)}</div> : null}
+                  {item.trigger_family ? <div className="mt-1 text-[9px] text-slate-500">Trigger: {item.trigger_family.replaceAll("_", " ")}</div> : null}
+                </li>
+              ))}
+            </ol>
+          ) : (
+            <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 p-4 text-xs leading-5 text-slate-600">No Temporal Trust event records were returned for this exact claim version. No events have been inferred.</div>
+          )}
+        </div>
+      ) : null}
+    </section>
+  );
+}
 export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pillarSlug }: Props) {
   const pillar = useMemo(() => getPTLPillarBySlug(pillarSlug), [pillarSlug]);
   const loadKey = `${workspaceId}:${subjectId}`;
@@ -145,6 +315,16 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
     claimsProjection: null,
     claimsSectionUnavailable: false,
     error: null,
+  });
+
+  const [selectedClaimVersionKey, setSelectedClaimVersionKey] = useState("");
+  const [readState, setReadState] = useState<PTLPillarProfileReadState>({
+    key: "",
+    loading: false,
+    analytics: null,
+    analyticsError: null,
+    timeline: null,
+    timelineError: null,
   });
 
   useEffect(() => {
@@ -205,12 +385,92 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
     return () => { active = false; };
   }, [workspaceId, subjectId, loadKey]);
 
+  const currentClaimsProjection = loadState.key === loadKey ? loadState.claimsProjection : null;
+  const availableClaimsForPillar = useMemo(() => {
+    const projectedPillar = currentClaimsProjection?.pillars.find(
+      (item) => item.pillar_number === pillar?.pillar_number,
+    );
+    return (projectedPillar?.claims ?? []).filter(
+      (claim) => claim.claim_id !== null && claim.claim_id > 0 && claim.version_number > 0,
+    );
+  }, [currentClaimsProjection, pillar?.pillar_number]);
+
+  const selectedClaim = useMemo(() => {
+    const selected = availableClaimsForPillar.find(
+      (claim) => String(claim.claim_id) + ":" + String(claim.version_number) === selectedClaimVersionKey,
+    );
+    return selected ?? availableClaimsForPillar[0] ?? null;
+  }, [availableClaimsForPillar, selectedClaimVersionKey]);
+
+  const selectedClaimId = selectedClaim?.claim_id ?? null;
+  const selectedClaimVersion = selectedClaim?.version_number ?? null;
+  const selectedReadKey = selectedClaimId !== null && selectedClaimVersion !== null
+    ? [workspaceId, subjectId, selectedClaimId, selectedClaimVersion].join(":")
+    : "";
+
+  useEffect(() => {
+    let active = true;
+    if (!selectedClaimId || !selectedClaimVersion || !selectedReadKey) {
+      return () => { active = false; };
+    }
+
+    const timelineRequest = getPTLInstitutionalClaimVersionEventsTimeline(
+      workspaceId,
+      subjectId,
+      selectedClaimId,
+      selectedClaimVersion,
+      25,
+    );
+    const analyticsRequest = pillar?.pillar_number === 12
+      ? getPTLInstitutionalClaimVersionTrustIntelligenceAnalytics(
+          workspaceId,
+          subjectId,
+          selectedClaimId,
+          selectedClaimVersion,
+        )
+      : Promise.resolve(null);
+
+    void Promise.allSettled([analyticsRequest, timelineRequest]).then(([analyticsResult, timelineResult]) => {
+      if (!active) return;
+      setReadState({
+        key: selectedReadKey,
+        loading: false,
+        analytics: analyticsResult.status === "fulfilled" ? analyticsResult.value : null,
+        analyticsError: analyticsResult.status === "rejected"
+          ? analyticsResult.reason instanceof Error
+            ? analyticsResult.reason
+            : new Error("The canonical Trust Intelligence projection is unavailable.")
+          : null,
+        timeline: timelineResult.status === "fulfilled" ? timelineResult.value : null,
+        timelineError: timelineResult.status === "rejected"
+          ? timelineResult.reason instanceof Error
+            ? timelineResult.reason
+            : new Error("The Temporal Trust timeline is unavailable.")
+          : null,
+      });
+    });
+
+    return () => { active = false; };
+  }, [workspaceId, subjectId, selectedClaimId, selectedClaimVersion, selectedReadKey, pillar?.pillar_number]);
+
   const isCurrentLoad = loadState.key === loadKey;
   const loading = !isCurrentLoad || loadState.loading;
   const subject = isCurrentLoad ? loadState.subject : null;
   const claimsProjection = isCurrentLoad ? loadState.claimsProjection : null;
   const claimsSectionUnavailable = isCurrentLoad && loadState.claimsSectionUnavailable;
   const error = isCurrentLoad ? loadState.error : null;
+  const profileReadState = selectedReadKey
+    ? readState.key === selectedReadKey
+      ? readState
+      : {
+          key: selectedReadKey,
+          loading: true,
+          analytics: null,
+          analyticsError: null,
+          timeline: null,
+          timelineError: null,
+        }
+    : null;
 
   const directoryHref = getPTLPillarDirectoryHref(workspaceId, subjectId);
   const subjectHref = `/workspace/${workspaceId}/public-trust-layer/institutional-profile-access/${encodeURIComponent(subjectId)}`;
@@ -298,7 +558,25 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
         ) : null}
       </section>
 
-      {PTL_PILLAR_PROFILE_SECTIONS.filter((section) => section.id !== "overview" && section.id !== "claim-governance").map((section) => (
+      {subject.subject_type !== "INSTITUTION" ? (
+        <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-950">
+          This P03 source integration currently requires an ACTIVE Institution subject linked to IEC. The pillar directory remains available for this subject, but exact Claim Operations, Trust Intelligence and Temporal Trust projections are not inferred for Fund or Strategy subjects until their authoritative relationship mapping is implemented.
+        </div>
+      ) : null}
+
+      <PTLAnalyticsSection
+        pillarNumber={pillar.pillar_number}
+        selectedClaim={pillar.pillar_number === 12 ? selectedClaim : null}
+        readState={profileReadState}
+      />
+      <PTLEventsTimelineSection
+        claims={availableClaimsForPillar}
+        selectedClaim={selectedClaim}
+        selectedClaimVersionKey={selectedClaim ? String(selectedClaim.claim_id) + ":" + String(selectedClaim.version_number) : ""}
+        onSelectionChange={setSelectedClaimVersionKey}
+        readState={profileReadState}
+      />
+      {PTL_PILLAR_PROFILE_SECTIONS.filter((section) => !["overview", "analytics", "events-timeline", "claim-governance"].includes(section.id)).map((section) => (
         <IntegrationSection key={section.id} section={section} />
       ))}
 

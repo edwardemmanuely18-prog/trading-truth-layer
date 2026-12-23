@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from typing import Any, Mapping
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session
 
@@ -28,6 +28,8 @@ from app.models.institutional_evidence_connectivity import (
 )
 from app.models.public_trust_layer_v2 import PTLSubjectV2
 from app.services.entitlements_v2.contracts import EntitlementError
+from app.services.claim_operations_v2.models import ClaimType
+from app.services.temporal_trust_v2 import TemporalTrustError, TemporalTrustService
 from app.services.investigation_center_v2.policies.access_policy import (
     CaseAccessDenied,
     require_case_access,
@@ -54,6 +56,11 @@ from app.services.entitlements_v2.resource_mappings import PTL_ENTITLEMENT_RESOU
 # Reuse the same canonical IIS read dependency as the Investigation Centre.
 # It includes the parent IIS commercial entitlement and the INVESTIGATION_READ capability.
 from app.api.routes.investigation_center_v2 import _IIS_READ
+from app.api.routes.trust_intelligence_v2 import (
+    _TI_CORE_MAPPED_ACCESS,
+    _get_institutional_profile_ti_projection,
+)
+from app.api.authorization_v2_deps import require_v2_intelligence_access
 
 
 router = APIRouter(
@@ -528,6 +535,185 @@ def get_institutional_subject_claims(
             "may_have_more": claims_truncated,
         },
         "generated_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+
+def _load_exact_subject_claim_version(
+    *,
+    db: Session,
+    ucs: Any,
+    workspace_id: int,
+    subject_id: UUID,
+    claim_id: int,
+    version_number: int,
+) -> Any:
+    """Resolve one canonical claim version only after proving subject linkage."""
+    if int(claim_id) < 1 or int(version_number) < 1:
+        raise HTTPException(status_code=404, detail={"code": "institutional_claim_version_not_found"})
+
+    _, profile = _active_institution_subject(
+        db,
+        workspace_id=workspace_id,
+        subject_id=subject_id,
+    )
+    _, connections = _institution_topology(
+        db,
+        workspace_id=workspace_id,
+        profile_id=str(profile.institutional_profile_id),
+        include_nodes=False,
+    )
+    connection_ids = {
+        str(item.system_connection_id)
+        for item in connections
+        if getattr(item, "system_connection_id", None)
+    }
+    if not connection_ids:
+        raise HTTPException(status_code=404, detail={"code": "institutional_claim_version_not_found"})
+
+    try:
+        result = ucs.load_claim_state(
+            workspace_id=workspace_id,
+            claim_id=int(claim_id),
+            version_number=int(version_number),
+            load_snapshot=False,
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "institutional_claim_source_unavailable",
+                "message": "The exact canonical Claim Operations version is temporarily unavailable.",
+            },
+        ) from exc
+
+    claim = getattr(result, "claim", None)
+    if not bool(getattr(result, "found", False)) or claim is None:
+        raise HTTPException(status_code=404, detail={"code": "institutional_claim_version_not_found"})
+
+    identity = getattr(getattr(claim, "specification", None), "identity", None)
+    try:
+        exact_identity = (
+            int(getattr(identity, "workspace_id", 0) or 0) == int(workspace_id)
+            and int(getattr(identity, "claim_id", 0) or 0) == int(claim_id)
+            and int(getattr(identity, "version_number", 0) or 0) == int(version_number)
+        )
+    except (TypeError, ValueError):
+        exact_identity = False
+    if not exact_identity:
+        raise HTTPException(status_code=404, detail={"code": "institutional_claim_version_not_found"})
+
+    matched, _ = claim_matches_institutional_connections(
+        claim,
+        connection_ids=connection_ids,
+    )
+    if not matched:
+        # Avoid confirming the existence of a claim version outside this subject.
+        raise HTTPException(status_code=404, detail={"code": "institutional_claim_version_not_found"})
+    return claim
+
+
+@router.get("/claims/{claim_id}/versions/{version_number}/trust-intelligence-analytics")
+@with_workspace_rls_context
+def get_institutional_subject_claim_version_ti(
+    workspace_id: int,
+    subject_id: UUID,
+    claim_id: int,
+    version_number: int,
+    db: Session = Depends(get_db),
+    ucs: Any = Depends(get_ucs_service),
+    access: Any = Depends(require_v2_intelligence_access),
+    _ptl_access: Any = Depends(_PTL_SUBJECT_READ),
+    _ptl_page_access: Any = Depends(_PTL_PROFILE_PAGE),
+    _claims_access: Any = Depends(_CLAIMS_READ),
+    _ti_core_access: Any = Depends(_TI_CORE_MAPPED_ACCESS),
+) -> Any:
+    """Read the bounded canonical TI projection for one subject-linked P12 version."""
+    claim = _load_exact_subject_claim_version(
+        db=db,
+        ucs=ucs,
+        workspace_id=workspace_id,
+        subject_id=subject_id,
+        claim_id=claim_id,
+        version_number=version_number,
+    )
+    claim_type = getattr(getattr(claim.specification, "claim_type", None), "value", getattr(claim.specification, "claim_type", None))
+    if str(claim_type or "").strip().upper() != ClaimType.TRUST_INTELLIGENCE.value:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "institutional_trust_intelligence_version_not_found"},
+        )
+
+    # Trust Intelligence owns the P12 state and bounded analytical read model.
+    # PTL contributes only the verified subject boundary; it does not calculate
+    # or duplicate TI state, scores, trends or analytics.
+    return _get_institutional_profile_ti_projection(
+        workspace_id=workspace_id,
+        claim_id=claim_id,
+        version_number=version_number,
+        access=access,
+        db=db,
+        ucs=ucs,
+    )
+
+
+@router.get("/claims/{claim_id}/versions/{version_number}/events-timeline")
+@with_workspace_rls_context
+def get_institutional_subject_claim_version_events(
+    workspace_id: int,
+    subject_id: UUID,
+    claim_id: int,
+    version_number: int,
+    limit: int = Query(default=100, ge=1, le=100),
+    db: Session = Depends(get_db),
+    ucs: Any = Depends(get_ucs_service),
+    _ptl_access: Any = Depends(_PTL_SUBJECT_READ),
+    _ptl_page_access: Any = Depends(_PTL_PROFILE_PAGE),
+    _claims_access: Any = Depends(_CLAIMS_READ),
+) -> dict[str, Any]:
+    """Read exact-version source events from the authoritative Temporal Trust ledger."""
+    _load_exact_subject_claim_version(
+        db=db,
+        ucs=ucs,
+        workspace_id=workspace_id,
+        subject_id=subject_id,
+        claim_id=claim_id,
+        version_number=version_number,
+    )
+    if int(limit) < 1 or int(limit) > 100:
+        raise HTTPException(status_code=422, detail={"code": "event_timeline_limit_out_of_range"})
+
+    try:
+        events = TemporalTrustService(db).list_claim_version_event_timeline(
+            workspace_id=workspace_id,
+            claim_id=claim_id,
+            version_number=version_number,
+            limit=limit,
+        )
+    except TemporalTrustError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "temporal_trust_source_unavailable", "message": "The Temporal Trust event ledger is temporarily unavailable."},
+        ) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "temporal_trust_source_unavailable", "message": "The Temporal Trust event ledger is temporarily unavailable."},
+        ) from exc
+
+    return {
+        "workspace_id": int(workspace_id),
+        "subject_id": str(subject_id),
+        "claim_id": int(claim_id),
+        "version_number": int(version_number),
+        "count": len(events),
+        "limit": int(limit),
+        "may_be_truncated": len(events) >= int(limit),
+        "events": list(events),
+        "source": "TTL_TEMPORAL_CHANGE_EVENT_LEDGER",
+        "owner": "TEMPORAL_TRUST",
+        "read_mode": "EXACT_CLAIM_VERSION_BOUNDED_READ_ONLY",
+        "historical_state_preserved": True,
     }
 
 
