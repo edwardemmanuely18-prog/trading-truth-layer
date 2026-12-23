@@ -20,8 +20,11 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 
 from app.core.db import Base
+
+JSON_TYPE = JSON().with_variant(JSONB(), "postgresql")
 
 
 class ProviderEnrollmentModel(Base):
@@ -45,14 +48,14 @@ class ProviderEnrollmentModel(Base):
     status = Column(String(40), nullable=False, default="created", index=True)
     connection_name = Column(String(160), nullable=False)
     synchronization_profile = Column(String(64), nullable=False)
-    requested_evidence_categories = Column(JSON, nullable=False, default=list)
+    requested_evidence_categories = Column(JSON_TYPE, nullable=False, default=list)
     idempotency_key = Column(String(128), nullable=False)
     expires_at = Column(DateTime(timezone=True), nullable=False, index=True)
     selected_snapshot_id = Column(String(36), nullable=True)
     selected_snapshot_revision = Column(String(64), nullable=True)
     selected_account_ref = Column(String(96), nullable=True)
     terminal_reason_code = Column(String(64), nullable=True)
-    metadata_json = Column(JSON, nullable=False, default=dict)
+    metadata_json = Column(JSON_TYPE, nullable=False, default=dict)
     created_at = Column(DateTime(timezone=True), nullable=False, default=datetime.utcnow)
     updated_at = Column(
         DateTime(timezone=True), nullable=False,
@@ -78,11 +81,11 @@ class ProviderAuthorizationModel(Base):
     enrollment_id = Column(String(36), nullable=False, index=True)
     provider_key = Column(String(64), nullable=False, index=True)
     provider_subject_ref_hash = Column(String(64), nullable=True)
-    scopes = Column(JSON, nullable=False, default=list)
+    scopes = Column(JSON_TYPE, nullable=False, default=list)
     credential_vault_ref = Column(String(256), nullable=True)
     credential_ciphertext = Column(Text, nullable=True)
     state_hash = Column(String(64), nullable=True, index=True)
-    authorization_context_json = Column(JSON, nullable=False, default=dict)
+    authorization_context_json = Column(JSON_TYPE, nullable=False, default=dict)
     status = Column(String(32), nullable=False, default="pending", index=True)
     expires_at = Column(DateTime(timezone=True), nullable=True, index=True)
     authorized_at = Column(DateTime(timezone=True), nullable=True)
@@ -149,7 +152,7 @@ class ProviderAccountDiscoverySnapshotModel(Base):
     provider_key = Column(String(64), nullable=False, index=True)
     revision = Column(String(64), nullable=False)
     snapshot_sha256 = Column(String(64), nullable=False)
-    accounts_json = Column(JSON, nullable=False, default=list)
+    accounts_json = Column(JSON_TYPE, nullable=False, default=list)
     observed_at = Column(DateTime(timezone=True), nullable=False)
     expires_at = Column(DateTime(timezone=True), nullable=False, index=True)
     created_at = Column(DateTime(timezone=True), nullable=False, default=datetime.utcnow)
@@ -181,7 +184,7 @@ class ProviderConnectionAccountBindingModel(Base):
     snapshot_id = Column(String(36), nullable=False, index=True)
     account_ref = Column(String(96), nullable=False)
     account_identity_ciphertext = Column(Text, nullable=True)
-    account_projection_json = Column(JSON, nullable=False, default=dict)
+    account_projection_json = Column(JSON_TYPE, nullable=False, default=dict)
     approved_by_user_id = Column(Integer, nullable=False)
     approved_at = Column(DateTime(timezone=True), nullable=False)
     created_at = Column(DateTime(timezone=True), nullable=False, default=datetime.utcnow)
@@ -211,8 +214,8 @@ class ProviderConnectorCommandModel(Base):
     account_ref = Column(String(96), nullable=True, index=True)
     command_type = Column(String(48), nullable=False)
     idempotency_key = Column(String(128), nullable=False)
-    payload_json = Column(JSON, nullable=False, default=dict)
-    response_json = Column(JSON, nullable=True)
+    payload_json = Column(JSON_TYPE, nullable=False, default=dict)
+    response_json = Column(JSON_TYPE, nullable=True)
     status = Column(String(32), nullable=False, default="queued", index=True)
     expires_at = Column(DateTime(timezone=True), nullable=False, index=True)
     claimed_at = Column(DateTime(timezone=True), nullable=True)
