@@ -486,6 +486,31 @@ def on_startup():
     )
     # END TTL ARTIFACT INTEGRITY B2 CLOUDFLARE PROVIDER BOOTSTRAP V1
 
+    # BEGIN TTL PLAYWRIGHT CHROMIUM PDF RUNTIME V1
+    # Render's native runtime supplies RENDER=true. Provision the pinned
+    # headless shell before accepting traffic there. Local/test environments
+    # keep Playwright's normal caller-managed browser setup.
+    if os.getenv("RENDER", "").strip().lower() == "true":
+        try:
+            from app.services.reporting_v2.renderers.browser_runtime import ensure_chromium_runtime
+            _ttl_chromium_runtime = ensure_chromium_runtime()
+            os.environ["TTL_PLAYWRIGHT_CHROMIUM_RUNTIME"] = "READY"
+            print(
+                "TTL Playwright Chromium PDF runtime: READY "
+                f"(chromium={_ttl_chromium_runtime.chromium_version}, "
+                f"smoke_pdf_bytes={_ttl_chromium_runtime.smoke_pdf_bytes})",
+                flush=True,
+            )
+        except Exception as _ttl_chromium_exc:
+            os.environ["TTL_PLAYWRIGHT_CHROMIUM_RUNTIME"] = "UNAVAILABLE"
+            print(
+                "TTL Playwright Chromium PDF runtime: UNAVAILABLE "
+                f"(error_type={type(_ttl_chromium_exc).__name__}); "
+                "PDF generation remains disabled until the browser runtime is provisioned.",
+                flush=True,
+            )
+    # END TTL PLAYWRIGHT CHROMIUM PDF RUNTIME V1
+
     # ===================================================
     # CURRENCY BOOTSTRAP (READ-ONLY APPLICATION STARTUP)
     # ===================================================

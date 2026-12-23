@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import os
 from importlib.metadata import PackageNotFoundError, version as package_version
 from time import perf_counter
 from typing import Any, Callable, Optional
@@ -103,6 +104,11 @@ class PDFRenderer:  # PTL_PERFORMANCE_INSTRUMENTATION_1_0_0
             verification_description=verification_description,
         )
         _log_pdf_performance("pdf.html_render", html_started, document, html_bytes=len(html.encode("utf-8")))
+        runtime_status = os.environ.get("TTL_PLAYWRIGHT_CHROMIUM_RUNTIME")
+        if runtime_status and runtime_status != "READY":
+            raise PDFRendererRuntimeError(
+                "PDF rendering is unavailable because the Chromium startup preflight did not pass."
+            )
         playwright_factory = self._playwright_factory
         if playwright_factory is None:
             try:
@@ -130,8 +136,7 @@ class PDFRenderer:  # PTL_PERFORMANCE_INSTRUMENTATION_1_0_0
                 browser = playwright.chromium.launch(**launch_options)
             except Exception as exc:
                 raise PDFRendererRuntimeError(
-                    "Chromium could not be launched. Install the browser runtime with "
-                    "`python -m playwright install chromium` in the target environment."
+                    "Chromium could not be launched after checking the configured headless-shell runtime."
                 ) from exc
             _log_pdf_performance("pdf.chromium_launch", launch_started, document)
             try:

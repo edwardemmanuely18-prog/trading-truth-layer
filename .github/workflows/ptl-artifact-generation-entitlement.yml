@@ -1,4 +1,4 @@
-name: PTL artifact generation entitlement validation
+name: PTL artifact generation and Chromium runtime validation
 
 on:
   pull_request:
@@ -8,16 +8,22 @@ on:
       - "backend/app/services/public_trust_layer_v2/services/artifact_service.py"
       - "backend/app/services/public_trust_layer_v2/commercial_entitlements.py"
       - "backend/app/services/entitlements_v2/resource_mappings.py"
+      - "backend/app/services/reporting_v2/renderers/**"
+      - "backend/app/services/reporting_v2/tests/test_pdf_renderer.py"
+      - "backend/app/services/reporting_v2/tests/test_pdf_renderer_browser_runtime.py"
+      - "backend/app/main.py"
+      - "backend/render_build.sh"
       - "backend/tests/test_ptl_artifact_generation_entitlement_contract.py"
+      - ".gitignore"
       - ".github/workflows/ptl-artifact-generation-entitlement.yml"
 
 permissions:
   contents: read
 
 jobs:
-  ptl-artifact-entitlement:
-    name: PTL artifact generation operation entitlement
-    runs-on: ubuntu-latest
+  ptl-artifact-entitlement-and-pdf-runtime:
+    name: PTL entitlement and Playwright Chromium PDF runtime
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: backend
@@ -27,6 +33,7 @@ jobs:
       APP_ENV: test
       SECRET_KEY: ttl-ptl-artifact-entitlement-ci-only
       TTL_ENTITLEMENTS_V2_ENABLED: "true"
+      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/backend/.playwright-browsers
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -38,18 +45,45 @@ jobs:
           cache: pip
           cache-dependency-path: backend/requirements.txt
 
-      - name: Install backend requirements
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt
-          python -m pip install pytest
+      - name: Install backend dependencies, Chromium and Linux browser libraries
+        run: bash render_build.sh
 
-      - name: Compile PTL artifact service and entitlement modules
+      - name: Install pytest
+        run: python -m pip install pytest
+
+      - name: Verify build-provisioned Chromium is available to runtime discovery
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from app.services.reporting_v2.renderers.browser_runtime import (
+              find_chromium_headless_shell,
+              playwright_browser_cache_dir,
+          )
+
+          root = playwright_browser_cache_dir()
+          executable = find_chromium_headless_shell(root)
+          assert executable is not None and executable.is_file(), (
+              f"Playwright Chromium headless shell missing from {root}"
+          )
+          assert executable.is_relative_to(root), (
+              f"Playwright executable is outside configured cache: {executable}"
+          )
+          print(f"TTL_PLAYWRIGHT_CHROMIUM_RUNTIME_PATH=PASS executable={executable}")
+          PY
+
+      - name: Compile PTL and report-rendering backend surfaces
         run: |
           python -m compileall -q \
+            app/main.py \
             app/services/public_trust_layer_v2/services/artifact_service.py \
             app/services/public_trust_layer_v2/commercial_entitlements.py \
-            app/services/entitlements_v2/resource_mappings.py
+            app/services/entitlements_v2/resource_mappings.py \
+            app/services/reporting_v2/renderers \
+            app/services/reporting_v2/tests/test_pdf_renderer_browser_runtime.py
 
-      - name: Run PTL artifact generation entitlement regressions
-        run: python -m pytest -q tests/test_ptl_artifact_generation_entitlement_contract.py
+      - name: Run PTL entitlement and PDF renderer regressions
+        run: |
+          python -m pytest -q \
+            tests/test_ptl_artifact_generation_entitlement_contract.py \
+            app/services/reporting_v2/tests/test_pdf_renderer.py \
+            app/services/reporting_v2/tests/test_pdf_renderer_browser_runtime.py
