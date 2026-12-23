@@ -17,6 +17,11 @@ _DISPLAY_ALIASES = {
     "TVS_V1": "TVS 1.0",
     "TVS_V2": "TVS 2.0",
     "NOT_CLASSIFIED_BY_PTL": "Not Classified by PTL",
+    "ESTABLISHMENT_READY": "Establishment Ready",
+    "NOT_ESTABLISHED": "Not Established",
+    "GENERATED_INTERNAL_PREVIEW": "Generated Internal Preview",
+    "NOT_APPROVED_FOR_PUBLICATION": "Not Approved for Publication",
+    "SOURCE_UNAVAILABLE": "Source Unavailable",
 }
 
 _ACRONYMS = {
