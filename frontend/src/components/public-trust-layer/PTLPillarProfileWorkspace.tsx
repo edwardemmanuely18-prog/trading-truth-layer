@@ -19,10 +19,14 @@ import {
 import WorkspaceRequestFailureNotice from "@/components/WorkspaceRequestFailureNotice";
 import {
   getPTLInstitutionalClaims,
+  getPTLInstitutionalClaimVersionTrustIntelligenceAnalytics,
+  getPTLInstitutionalClaimVersionEventsTimeline,
   getPTLSubject,
   type PTLInstitutionalClaim,
   type PTLInstitutionalClaimPillar,
   type PTLInstitutionalClaimsProjection,
+  type PTLInstitutionalClaimVersionTIAnalyticsProjection,
+  type PTLInstitutionalClaimVersionEventsTimeline,
   type PTLSubjectDetail,
 } from "@/lib/public-trust-layer-api";
 import {
@@ -43,6 +47,22 @@ type PTLPillarProfileLoadState = {
   claimsSectionUnavailable: boolean;
   error: Error | null;
 };
+
+type PTLPillarProfileReadState = {
+  key: string;
+  loading: boolean;
+  analytics: PTLInstitutionalClaimVersionTIAnalyticsProjection | null;
+  analyticsError: Error | null;
+  timeline: PTLInstitutionalClaimVersionEventsTimeline | null;
+  timelineError: Error | null;
+};
+
+function formatTimelineTimestamp(value: string | null): string {
+  if (!value) return "Timestamp not supplied";
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? "Timestamp unavailable" : parsed.toLocaleString();
+}
+
 
 const SECTION_ICONS = {
   overview: BookOpen,
@@ -147,6 +167,16 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
     error: null,
   });
 
+  const [selectedClaimVersionKey, setSelectedClaimVersionKey] = useState("");
+  const [readState, setReadState] = useState<PTLPillarProfileReadState>({
+    key: "",
+    loading: false,
+    analytics: null,
+    analyticsError: null,
+    timeline: null,
+    timelineError: null,
+  });
+
   useEffect(() => {
     let active = true;
 
@@ -205,12 +235,112 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
     return () => { active = false; };
   }, [workspaceId, subjectId, loadKey]);
 
+  const currentClaimsProjection = loadState.key === loadKey ? loadState.claimsProjection : null;
+  const availableClaimsForPillar = useMemo(() => {
+    const projectedPillar = currentClaimsProjection?.pillars.find(
+      (item) => item.pillar_number === pillar?.pillar_number,
+    );
+    return (projectedPillar?.claims ?? []).filter(
+      (claim) => claim.claim_id !== null && claim.claim_id > 0 && claim.version_number > 0,
+    );
+  }, [currentClaimsProjection, pillar?.pillar_number]);
+
+  const selectedClaim = useMemo(() => {
+    const selected = availableClaimsForPillar.find(
+      (claim) => String(claim.claim_id) + ":" + String(claim.version_number) === selectedClaimVersionKey,
+    );
+    return selected ?? availableClaimsForPillar[0] ?? null;
+  }, [availableClaimsForPillar, selectedClaimVersionKey]);
+
+  useEffect(() => {
+    if (!availableClaimsForPillar.length) {
+      setSelectedClaimVersionKey("");
+      return;
+    }
+    const currentExists = availableClaimsForPillar.some(
+      (claim) => String(claim.claim_id) + ":" + String(claim.version_number) === selectedClaimVersionKey,
+    );
+    if (!currentExists) {
+      const first = availableClaimsForPillar[0];
+      setSelectedClaimVersionKey(String(first.claim_id) + ":" + String(first.version_number));
+    }
+  }, [availableClaimsForPillar, selectedClaimVersionKey]);
+
+  const selectedClaimId = selectedClaim?.claim_id ?? null;
+  const selectedClaimVersion = selectedClaim?.version_number ?? null;
+  const selectedReadKey = selectedClaimId !== null && selectedClaimVersion !== null
+    ? [workspaceId, subjectId, selectedClaimId, selectedClaimVersion].join(":")
+    : "";
+
+  useEffect(() => {
+    let active = true;
+    if (!selectedClaimId || !selectedClaimVersion || !selectedReadKey) {
+      setReadState({
+        key: "",
+        loading: false,
+        analytics: null,
+        analyticsError: null,
+        timeline: null,
+        timelineError: null,
+      });
+      return () => { active = false; };
+    }
+
+    setReadState({
+      key: selectedReadKey,
+      loading: true,
+      analytics: null,
+      analyticsError: null,
+      timeline: null,
+      timelineError: null,
+    });
+
+    const timelineRequest = getPTLInstitutionalClaimVersionEventsTimeline(
+      workspaceId,
+      subjectId,
+      selectedClaimId,
+      selectedClaimVersion,
+      25,
+    );
+    const analyticsRequest = pillar?.pillar_number === 12
+      ? getPTLInstitutionalClaimVersionTrustIntelligenceAnalytics(
+          workspaceId,
+          subjectId,
+          selectedClaimId,
+          selectedClaimVersion,
+        )
+      : Promise.resolve(null);
+
+    void Promise.allSettled([analyticsRequest, timelineRequest]).then(([analyticsResult, timelineResult]) => {
+      if (!active) return;
+      setReadState({
+        key: selectedReadKey,
+        loading: false,
+        analytics: analyticsResult.status === "fulfilled" ? analyticsResult.value : null,
+        analyticsError: analyticsResult.status === "rejected"
+          ? analyticsResult.reason instanceof Error
+            ? analyticsResult.reason
+            : new Error("The canonical Trust Intelligence projection is unavailable.")
+          : null,
+        timeline: timelineResult.status === "fulfilled" ? timelineResult.value : null,
+        timelineError: timelineResult.status === "rejected"
+          ? timelineResult.reason instanceof Error
+            ? timelineResult.reason
+            : new Error("The Temporal Trust timeline is unavailable.")
+          : null,
+      });
+    });
+
+    return () => { active = false; };
+  }, [workspaceId, subjectId, selectedClaimId, selectedClaimVersion, selectedReadKey, pillar?.pillar_number]);
+
   const isCurrentLoad = loadState.key === loadKey;
   const loading = !isCurrentLoad || loadState.loading;
   const subject = isCurrentLoad ? loadState.subject : null;
   const claimsProjection = isCurrentLoad ? loadState.claimsProjection : null;
   const claimsSectionUnavailable = isCurrentLoad && loadState.claimsSectionUnavailable;
   const error = isCurrentLoad ? loadState.error : null;
+  const profileReadState = selectedReadKey && readState.key === selectedReadKey ? readState : null;
 
   const directoryHref = getPTLPillarDirectoryHref(workspaceId, subjectId);
   const subjectHref = `/workspace/${workspaceId}/public-trust-layer/institutional-profile-access/${encodeURIComponent(subjectId)}`;
