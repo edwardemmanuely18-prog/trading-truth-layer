@@ -120,7 +120,7 @@ def test_pdf_renderer_reports_missing_chromium_runtime(sample_document):
 
     context = FailingChromiumContext()
     renderer = PDFRenderer(playwright_factory=lambda: FakePlaywrightManager(context))
-    with pytest.raises(PDFRendererRuntimeError, match="playwright install chromium"):
+    with pytest.raises(PDFRendererRuntimeError, match="headless-shell runtime"):
         renderer.render(sample_document)
 
 
