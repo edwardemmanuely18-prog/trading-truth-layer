@@ -78,7 +78,8 @@ def test_native_allocator_renderer_embeds_public_report_v2_verification_locator(
     assert "PUBLIC REPORT VERIFICATION V2" in extracted
     assert verification_ref in extracted
     assert verification_uri in extracted
-    assert "locator resolves only after independent report publication approval" in extracted.lower()
+    normalized_text = " ".join(extracted.lower().split())
+    assert "the locator resolves only after independent report publication approval" in normalized_text
 
 
 def test_native_allocator_renderer_rejects_unavailable_layout_version(sample_document):
