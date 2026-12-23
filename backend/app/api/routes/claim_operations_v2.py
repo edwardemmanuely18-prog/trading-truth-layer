@@ -929,7 +929,6 @@ def _run_materialization_operation(
             )
             del materialized
             del claim
-            import gc
             gc.collect()
     except Exception as exc:
         traceback.print_exc()
@@ -3134,9 +3133,10 @@ def materialize_ucs_claim(
     
     finally:
         if memory_gate_acquired:
-            del materialized
-            del claim
-            import gc
+            if "materialized" in locals():
+                del materialized
+            if "claim" in locals():
+                del claim
             gc.collect()
             _MATERIALIZATION_MEMORY_GATE.release()
             memory_gate_acquired = False
