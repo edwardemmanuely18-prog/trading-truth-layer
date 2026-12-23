@@ -42,11 +42,32 @@ class FakePage:
         return buffer.getvalue()
 
 
+class FakeBrowserContext:
+    def __init__(self, browser, options):
+        self.browser = browser
+        self.options = options
+        self.closed = False
+
+    def new_page(self):
+        return self.browser.page
+
+    def close(self):
+        self.closed = True
+        self.browser.events.append("context.close")
+
+
 class FakeBrowser:
     def __init__(self, events=None):
         self.page = FakePage()
         self.closed = False
         self.events = events if events is not None else []
+        self.context = None
+        self.context_options = None
+
+    def new_context(self, **kwargs):
+        self.context_options = kwargs
+        self.context = FakeBrowserContext(self, kwargs)
+        return self.context
 
     def new_page(self, **kwargs):
         self.page_options = kwargs
@@ -96,9 +117,12 @@ def test_pdf_renderer_uses_chromium_adapter_and_closes_browser(sample_document):
     assert "chromium=Chromium Fixture" in artifact.engine_version
     assert artifact.rendered_at.tzinfo is not None
     assert context.browser.closed is True
-    assert context.events == ["browser.close", "playwright.exit"]
+    assert context.events == ["context.close", "browser.close", "playwright.exit"]
+    assert context.browser.context.closed is True
     assert context.browser.page.media == "print"
     assert context.launch_options["headless"] is True
+    assert context.browser.context_options["viewport"] == {"width": 1240, "height": 1754}
+    assert "java_script_enabled" not in context.browser.context_options
     assert context.launch_options["args"] == []
     assert "pageNumber" in context.browser.page.pdf_options["footer_template"]
     assert context.browser.page.pdf_options["outline"] is True
@@ -197,3 +221,33 @@ def test_pdf_keywords_follow_report_domain_and_type_not_a_hardcoded_domain(sampl
     assert "Public Trust Layer" in keywords
     assert "Institutional Claim Report" in keywords
     assert "Institutional Investigation Centre" not in keywords
+
+
+
+def test_pdf_renderer_uses_constrained_render_context_when_on_render(monkeypatch, sample_document):
+    monkeypatch.setenv("RENDER", "true")
+    context = FakePlaywrightContext()
+    renderer = PDFRenderer(playwright_factory=lambda: FakePlaywrightManager(context))
+
+    artifact = renderer.render(sample_document.model_copy(update={"include_contents": False}))
+
+    assert artifact.content.startswith(b"%PDF-")
+    assert "--disable-gpu" in context.launch_options["args"]
+    assert "--renderer-process-limit=1" in context.launch_options["args"]
+    assert context.browser.context_options["java_script_enabled"] is False
+    assert context.browser.context_options["service_workers"] == "block"
+    assert context.browser.context.closed is True
+    assert context.browser.closed is True
+
+
+def test_pdf_renderer_keeps_explicit_launch_args(monkeypatch, sample_document):
+    monkeypatch.setenv("RENDER", "true")
+    context = FakePlaywrightContext()
+    renderer = PDFRenderer(
+        launch_args=["--custom-render-option"],
+        playwright_factory=lambda: FakePlaywrightManager(context),
+    )
+
+    renderer.render(sample_document.model_copy(update={"include_contents": False}))
+
+    assert context.launch_options["args"] == ["--custom-render-option"]
