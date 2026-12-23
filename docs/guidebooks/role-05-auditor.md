@@ -1,6 +1,6 @@
 <!-- CUSTOMER_GUIDEBOOK_START -->
 
-# Role 05 — Auditor
+# Role 06 — Auditor
 
 A read-only inspection baseline across all nine TTL domains. It includes no operational modification or privilege-administration authority. Resource scope, confidentiality and audit-surface coverage continue to apply.
 
