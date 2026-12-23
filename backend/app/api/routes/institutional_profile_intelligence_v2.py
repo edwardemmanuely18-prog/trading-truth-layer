@@ -929,7 +929,7 @@ def get_institutional_subject_claim_version_market_context(
         require_market_environment_page_access(
             "claim_context",
             operation_entitlements=("feature.market_environment.claim_context.read",),
-            requires_market_data=True,
+            requires_market_data=False,
             requires_advanced_mode=False,
         )
     ),
