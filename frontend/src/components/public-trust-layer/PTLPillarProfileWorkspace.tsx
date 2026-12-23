@@ -19,6 +19,8 @@ import {
 import WorkspaceRequestFailureNotice from "@/components/WorkspaceRequestFailureNotice";
 import {
   getPTLInstitutionalClaims,
+  getPTLInstitutionalEvidence,
+  getPTLInstitutionalClaimVersionMarketContext,
   getPTLInstitutionalClaimVersionTrustIntelligenceAnalytics,
   getPTLInstitutionalClaimVersionEventsTimeline,
   getPTLSubject,
@@ -27,6 +29,8 @@ import {
   type PTLInstitutionalClaimTVSSummary,
   type PTLInstitutionalClaimPillar,
   type PTLInstitutionalClaimsProjection,
+  type PTLInstitutionalEvidenceProjection,
+  type PTLInstitutionalClaimVersionMarketContextProjection,
   type PTLInstitutionalClaimVersionTIAnalyticsProjection,
   type PTLInstitutionalClaimVersionEventsTimeline,
   type PTLSubjectDetail,
@@ -47,6 +51,8 @@ type PTLPillarProfileLoadState = {
   subject: PTLSubjectDetail | null;
   claimsProjection: PTLInstitutionalClaimsProjection | null;
   claimsSectionUnavailable: boolean;
+  evidenceProjection: PTLInstitutionalEvidenceProjection | null;
+  evidenceSectionUnavailable: boolean;
   error: Error | null;
 };
 
@@ -57,6 +63,8 @@ type PTLPillarProfileReadState = {
   analyticsError: Error | null;
   timeline: PTLInstitutionalClaimVersionEventsTimeline | null;
   timelineError: Error | null;
+  marketContext: PTLInstitutionalClaimVersionMarketContextProjection | null;
+  marketContextError: Error | null;
 };
 
 function formatTimelineTimestamp(value: string | null): string {
@@ -500,6 +508,8 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
     subject: null,
     claimsProjection: null,
     claimsSectionUnavailable: false,
+    evidenceProjection: null,
+    evidenceSectionUnavailable: false,
     error: null,
   });
 
@@ -511,20 +521,14 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
     analyticsError: null,
     timeline: null,
     timelineError: null,
+    marketContext: null,
+    marketContextError: null,
   });
 
   useEffect(() => {
     let active = true;
 
-    void Promise.allSettled([
-      getPTLSubject(workspaceId, subjectId),
-      getPTLInstitutionalClaims(workspaceId, subjectId),
-    ]).then(([subjectResult, claimsResult]) => {
-      if (!active) return;
-      if (subjectResult.status === "rejected") {
-        throw subjectResult.reason instanceof Error ? subjectResult.reason : new Error("The PTL subject could not be loaded.");
-      }
-      const selected = subjectResult.value;
+    void getPTLSubject(workspaceId, subjectId).then(async (selected) => {
       if (selected.workspace_id !== workspaceId || selected.subject_id !== subjectId) {
         throw new Error("The returned PTL subject does not match the requested workspace and subject.");
       }
@@ -534,6 +538,14 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
       if (selected.profile_status !== "ACTIVE") {
         throw new Error("Pillar profiles are available only for ACTIVE PTL subjects.");
       }
+
+      const [claimsResult, evidenceResult] = await Promise.allSettled([
+        getPTLInstitutionalClaims(workspaceId, subjectId),
+        selected.subject_type === "INSTITUTION"
+          ? getPTLInstitutionalEvidence(workspaceId, subjectId)
+          : Promise.resolve(null),
+      ]);
+      if (!active) return;
 
       let loadedClaims: PTLInstitutionalClaimsProjection | null = null;
       let loadedClaimsUnavailable = false;
@@ -548,12 +560,29 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
         loadedClaimsUnavailable = true;
       }
 
+      let loadedEvidence: PTLInstitutionalEvidenceProjection | null = null;
+      let loadedEvidenceUnavailable = false;
+      if (selected.subject_type === "INSTITUTION") {
+        if (evidenceResult.status === "fulfilled" && evidenceResult.value) {
+          const projection = evidenceResult.value;
+          if (projection.workspace_id === workspaceId && projection.subject_id === subjectId) {
+            loadedEvidence = projection;
+          } else {
+            loadedEvidenceUnavailable = true;
+          }
+        } else {
+          loadedEvidenceUnavailable = true;
+        }
+      }
+
       setLoadState({
         key: loadKey,
         loading: false,
         subject: selected,
         claimsProjection: loadedClaims,
         claimsSectionUnavailable: loadedClaimsUnavailable,
+        evidenceProjection: loadedEvidence,
+        evidenceSectionUnavailable: loadedEvidenceUnavailable,
         error: null,
       });
     }).catch((reason: unknown) => {
@@ -564,6 +593,8 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
         subject: null,
         claimsProjection: null,
         claimsSectionUnavailable: false,
+        evidenceProjection: null,
+        evidenceSectionUnavailable: false,
         error: reason instanceof Error ? reason : new Error("The pillar profile could not be loaded."),
       });
     });
@@ -615,8 +646,14 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
           selectedClaimVersion,
         )
       : Promise.resolve(null);
+    const marketContextRequest = getPTLInstitutionalClaimVersionMarketContext(
+      workspaceId,
+      subjectId,
+      selectedClaimId,
+      selectedClaimVersion,
+    );
 
-    void Promise.allSettled([analyticsRequest, timelineRequest]).then(([analyticsResult, timelineResult]) => {
+    void Promise.allSettled([analyticsRequest, timelineRequest, marketContextRequest]).then(([analyticsResult, timelineResult, marketContextResult]) => {
       if (!active) return;
       setReadState({
         key: selectedReadKey,
@@ -633,6 +670,12 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
             ? timelineResult.reason
             : new Error("The Temporal Trust timeline is unavailable.")
           : null,
+        marketContext: marketContextResult.status === "fulfilled" ? marketContextResult.value : null,
+        marketContextError: marketContextResult.status === "rejected"
+          ? marketContextResult.reason instanceof Error
+            ? marketContextResult.reason
+            : new Error("The canonical Market Environment snapshot is unavailable.")
+          : null,
       });
     });
 
@@ -644,6 +687,8 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
   const subject = isCurrentLoad ? loadState.subject : null;
   const claimsProjection = isCurrentLoad ? loadState.claimsProjection : null;
   const claimsSectionUnavailable = isCurrentLoad && loadState.claimsSectionUnavailable;
+  const evidenceProjection = isCurrentLoad ? loadState.evidenceProjection : null;
+  const evidenceSectionUnavailable = isCurrentLoad && loadState.evidenceSectionUnavailable;
   const error = isCurrentLoad ? loadState.error : null;
   const profileReadState = selectedReadKey
     ? readState.key === selectedReadKey
@@ -655,6 +700,8 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
           analyticsError: null,
           timeline: null,
           timelineError: null,
+          marketContext: null,
+          marketContextError: null,
         }
     : null;
 
