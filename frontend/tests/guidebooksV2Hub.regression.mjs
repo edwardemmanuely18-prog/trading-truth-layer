@@ -607,7 +607,7 @@ const WORKFLOW_GUIDES = [
       "IIS does not publish the report",
     ],
   },
-] as const;
+];
 
 for (const workflow of WORKFLOW_GUIDES) {
   const routePath = resolve(appRoot, "src/app/guidebooks/workflows", workflow.route, "page.tsx");
