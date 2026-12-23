@@ -344,3 +344,31 @@ def open_provider_enrollment_credentials(ciphertext: str) -> dict[str, str]:
     if not isinstance(token, str) or not token.strip():
         raise CredentialReferenceError("The provider enrollment refresh token is invalid.")
     return {"refresh_token": token}
+
+
+def seal_provider_account_identity(account_id: str) -> str:
+    """Encrypt an exact provider account identifier for server-side binding only."""
+    value = str(account_id or "").strip()
+    if not value or len(value) > 256:
+        raise CredentialReferenceError("The provider account identity is invalid.")
+    return _provider_credential_fernet().encrypt(
+        json.dumps({"account_id": value}, separators=(",", ":")).encode("utf-8")
+    ).decode("ascii")
+
+
+def open_provider_account_identity(ciphertext: str) -> str:
+    """Decrypt one provider account identity at the server-side finalization boundary."""
+    if not isinstance(ciphertext, str) or not ciphertext.strip():
+        raise CredentialReferenceError("The provider account identity ciphertext is missing.")
+    try:
+        payload = json.loads(
+            _provider_credential_fernet().decrypt(ciphertext.encode("ascii")).decode("utf-8")
+        )
+    except (InvalidToken, ValueError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise CredentialReferenceError("The provider account identity could not be decrypted.") from exc
+    if not isinstance(payload, dict) or set(payload) != {"account_id"}:
+        raise CredentialReferenceError("The provider account identity ciphertext is invalid.")
+    value = payload.get("account_id")
+    if not isinstance(value, str) or not value or len(value) > 256:
+        raise CredentialReferenceError("The provider account identity is invalid.")
+    return value
