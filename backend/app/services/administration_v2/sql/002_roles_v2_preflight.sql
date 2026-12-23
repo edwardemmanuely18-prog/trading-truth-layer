@@ -64,7 +64,9 @@ BEGIN
                 SELECT 1 FROM public.workspace_access_profiles p
                 WHERE p.id=profile_row_id
                   AND (p.profile_key <> template->>'profile_key' OR p.workspace_id IS NOT NULL
-                       OR p.name <> template->>'name' OR p.status <> 'active')
+                       OR p.name <> template->>'name'
+                       OR (template->>'profile_code' = 'reviewer_approver' AND p.status NOT IN ('active','archived'))
+                       OR (template->>'profile_code' <> 'reviewer_approver' AND p.status <> 'active'))
             ) THEN
                 RAISE EXCEPTION 'Batch 3 preflight failed: existing system profile % conflicts with the canonical template.', template->>'profile_code';
             END IF;
@@ -76,7 +78,9 @@ BEGIN
                 IF EXISTS (
                     SELECT 1 FROM public.workspace_access_profile_versions v
                     WHERE v.id=version_row_id
-                      AND (v.version_key <> template->>'version_key' OR v.status <> 'published'
+                      AND (v.version_key <> template->>'version_key'
+                           OR (template->>'profile_code' = 'workspace_owner' AND v.status NOT IN ('published','retired'))
+                           OR (template->>'profile_code' <> 'workspace_owner' AND v.status <> 'published')
                            OR v.content_hash IS DISTINCT FROM template->>'content_hash')
                 ) THEN
                     RAISE EXCEPTION 'Batch 3 preflight failed: version 1 of system profile % conflicts with the canonical template.', template->>'profile_code';
