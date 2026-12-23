@@ -158,14 +158,24 @@ def _styles() -> dict[str, ParagraphStyle]:
 
 
 def _display_semantic_codes(value: str) -> str:
-    """Humanise enum-like display tokens without changing source records."""
+    """Humanise known status codes while preserving opaque IDs and symbols."""
+    semantic_codes = {
+        "ESTABLISHMENT_READY",
+        "NOT_ESTABLISHED",
+        "GENERATED_INTERNAL_PREVIEW",
+        "NOT_APPROVED_FOR_PUBLICATION",
+        "SOURCE_UNAVAILABLE",
+        "NOT_CLASSIFIED_BY_PTL",
+        "TVS_V1",
+        "TVS_V2",
+    }
     raw = str(value or "")
     return re.sub(
         r"\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b",
-        lambda match: format_semantic_label(match.group(0)),
+        lambda match: format_semantic_label(match.group(0))
+        if match.group(0) in semantic_codes else match.group(0),
         raw,
     )
-
 
 def _markdown_markup(value: str) -> str:
     safe = escape(_display_semantic_codes(str(value or "")))
@@ -673,7 +683,7 @@ class ReportLabAllocatorPDFRenderer:
             PageBreak(),
             Paragraph("Source register and lineage", styles["section"]),
             Paragraph("This register identifies the canonical sources and methods referenced by the report input snapshot. It is not a publication approval.", styles["body"]),
-            Paragraph(f"<b>Snapshot reference:</b> {escape(_display_semantic_codes(lineage.snapshot_ref))}", styles["small"]),
+            Paragraph(f"<b>Snapshot reference:</b> {escape(lineage.snapshot_ref)}", styles["small"]),
             Paragraph(f"<b>Snapshot SHA-256:</b> {escape(lineage.snapshot_sha256 or 'Not supplied')}", styles["small"]),
             Paragraph(f"<b>Captured:</b> {escape(format_timestamp(lineage.captured_at))}", styles["small"]),
         ]
@@ -705,7 +715,7 @@ class ReportLabAllocatorPDFRenderer:
             output.extend(
                 Paragraph(
                     f"<b>{escape(format_semantic_label(method.method_name))}</b> · {escape(method.method_version)}"
-                    + f"<br/><b>Method reference:</b> {escape(_display_semantic_codes(method.method_ref))}"
+                    + f"<br/><b>Method reference:</b> {escape(method.method_ref)}"
                     + (f"<br/>{escape(method.description)}" if method.description else ""),
                     styles["body"],
                 )
