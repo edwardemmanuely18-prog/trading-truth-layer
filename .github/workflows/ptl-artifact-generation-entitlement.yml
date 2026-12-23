@@ -11,6 +11,8 @@ on:
       - "backend/app/services/reporting_v2/renderers/**"
       - "backend/app/services/reporting_v2/tests/test_pdf_renderer.py"
       - "backend/app/services/reporting_v2/tests/test_pdf_renderer_browser_runtime.py"
+      - "backend/app/services/reporting_v2/tests/test_reportlab_allocator_renderer.py"
+      - "backend/app/services/evidence_registry_v2/persistence/database.py"
       - "backend/app/main.py"
       - "backend/render_build.sh"
       - "backend/tests/test_ptl_artifact_generation_entitlement_contract.py"
@@ -84,7 +86,8 @@ jobs:
             app/services/public_trust_layer_v2/commercial_entitlements.py \
             app/services/entitlements_v2/resource_mappings.py \
             app/services/reporting_v2/renderers \
-            app/services/reporting_v2/tests/test_pdf_renderer_browser_runtime.py
+            app/services/reporting_v2/tests/test_pdf_renderer_browser_runtime.py \
+            app/services/reporting_v2/tests/test_reportlab_allocator_renderer.py
 
       - name: Run PTL entitlement and PDF renderer regressions
         run: |
@@ -92,4 +95,5 @@ jobs:
             tests/test_ptl_artifact_generation_entitlement_contract.py \
             app/services/public_trust_layer_v2/tests/test_ptl_07_artifacts.py \
             app/services/reporting_v2/tests/test_pdf_renderer.py \
-            app/services/reporting_v2/tests/test_pdf_renderer_browser_runtime.py
+            app/services/reporting_v2/tests/test_pdf_renderer_browser_runtime.py \
+            app/services/reporting_v2/tests/test_reportlab_allocator_renderer.py
