@@ -427,6 +427,9 @@ class ProviderEnrollmentService:
         authorization.authorized_at = now
         authorization.expires_at = expires_at
         authorization.updated_at = now
+        row.selected_snapshot_id = None
+        row.selected_snapshot_revision = None
+        row.selected_account_ref = None
         row.status = "account_discovery_required"
         row.updated_at = now
         db.flush()
@@ -559,6 +562,27 @@ class ProviderEnrollmentService:
         )
         if snapshot is None:
             raise ProviderEnrollmentError("account_snapshot_stale", "Refresh account discovery before choosing an account.")
+        authorization = (
+            db.query(ProviderAuthorizationModel)
+            .filter(
+                ProviderAuthorizationModel.workspace_id == int(workspace_id),
+                ProviderAuthorizationModel.enrollment_id == row.id,
+                ProviderAuthorizationModel.status == "authorized",
+            )
+            .with_for_update()
+            .first()
+        )
+        if authorization is None:
+            raise ProviderEnrollmentError("authorization_required", "Provider authorization is no longer active.")
+        if authorization.expires_at is not None and _is_expired(authorization.expires_at):
+            authorization.status = "expired"
+            authorization.credential_ciphertext = None
+            authorization.updated_at = now
+            row.status = "failed"
+            row.terminal_reason_code = "provider_authorization_expired"
+            row.updated_at = now
+            db.flush()
+            raise ProviderEnrollmentError("authorization_expired", "Provider authorization expired. Reauthorize before selecting an account.")
         selected = next(
             (x for x in (snapshot.accounts_json or []) if hmac.compare_digest(str(x.get("account_ref") or ""), str(account_ref))),
             None,
