@@ -91,6 +91,13 @@ class Settings(BaseSettings):
     # SecretStr and is never returned to workspace users or included in UI payloads.
     CTRADER_CLIENT_ID: str | None = None
     CTRADER_CLIENT_SECRET: SecretStr | None = None
+    # TTL-managed confidential TradeStation OAuth application and exact callback allowlist.
+    TRADESTATION_CLIENT_ID: str | None = None
+    TRADESTATION_CLIENT_SECRET: SecretStr | None = None
+    TRADESTATION_OAUTH_REDIRECT_URIS: str | None = None
+    TRADESTATION_OAUTH_REDIRECT_URI: str | None = None
+    TRADESTATION_OAUTH_SCOPES: str | None = "openid offline_access ReadAccount MarketData"
+    TRADESTATION_OAUTH_STATE_SIGNING_KEY: SecretStr | None = None
     # Comma-separated exact cTrader callbacks. Local loopback HTTP entries are
     # eligible only when the effective environment is local/development.
     CTRADER_OAUTH_REDIRECT_URIS: str | None = None
