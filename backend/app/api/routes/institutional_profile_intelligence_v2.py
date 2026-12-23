@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from typing import Any, Mapping
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session
 
@@ -663,7 +663,7 @@ def get_institutional_subject_claim_version_events(
     subject_id: UUID,
     claim_id: int,
     version_number: int,
-    limit: int = 100,
+    limit: int = Query(default=100, ge=1, le=100),
     db: Session = Depends(get_db),
     ucs: Any = Depends(get_ucs_service),
     _ptl_access: Any = Depends(_PTL_SUBJECT_READ),
