@@ -1793,7 +1793,8 @@ class DatabaseEvidenceRegistryPersistence(
                         # Drop ORM identity-map and page references immediately
                         # after conversion. The converted records are now the only
                         # retained representation required by downstream claim logic.
-                        db.expunge_all()
+                        for model in batch:
+                            db.expunge(model)
                         last = None
                         batch.clear()
                         batch_records.clear()
