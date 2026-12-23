@@ -7,7 +7,8 @@ after a fresh authorized-account snapshot has been explicitly selected.
 from __future__ import annotations
 
 import hmac
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from uuid import uuid4
 from typing import Any, Mapping
 
 from sqlalchemy.orm import Session
@@ -16,7 +17,7 @@ from app.core.config import settings
 from app.models.provider_enrollment import (
     ProviderAuthorizationModel,
     ProviderAccountDiscoverySnapshotModel,
-    ProviderEnrollmentModel,
+    ProviderConnectionAccountBindingModel,
 )
 from app.services.provider_connections.credential_references import (
     CredentialReferenceError,
@@ -158,7 +159,7 @@ class CTraderEnrollmentAdapter:
         )
         if authorization is None:
             authorization = ProviderAuthorizationModel(
-                id=provider_enrollment_service._serialize_enrollment(row).get("enrollment_id") and __import__("uuid").uuid4().__str__(),
+                id=str(uuid4()),
                 workspace_id=int(workspace_id),
                 enrollment_id=row.id,
                 provider_key="ctrader",
@@ -269,7 +270,7 @@ class CTraderEnrollmentAdapter:
                     "oauth_scope_invalid",
                     "cTrader returned a permission set outside the approved read-only accounts scope.",
                 )
-            expiry = (_utcnow() + __import__("datetime").timedelta(seconds=int(token_pair["expires_in"]))).isoformat()
+            expiry = (_utcnow() + timedelta(seconds=int(token_pair["expires_in"]))).isoformat()
             result = provider_enrollment_service.persist_authorization(
                 db,
                 workspace_id=workspace_id,
@@ -493,7 +494,7 @@ class CTraderEnrollmentAdapter:
             raise ProviderEnrollmentError("provider_mismatch", "This enrollment is not a cTrader enrollment.", http_status=422)
         if row.status == "completed":
             binding = (
-                db.query(__import__("app.models.provider_enrollment", fromlist=["ProviderConnectionAccountBindingModel"]).ProviderConnectionAccountBindingModel)
+                db.query(ProviderConnectionAccountBindingModel)
                 .filter_by(workspace_id=int(workspace_id), enrollment_id=row.id)
                 .first()
             )
@@ -535,12 +536,33 @@ class CTraderEnrollmentAdapter:
         if selected is None:
             raise ProviderEnrollmentError("account_snapshot_stale", "The selected cTrader account snapshot is unavailable. Discover accounts again.")
         environment = str((row.metadata_json or {}).get("environment") or "demo").lower()
+        authorization = (
+            db.query(ProviderAuthorizationModel)
+            .filter(
+                ProviderAuthorizationModel.workspace_id == int(workspace_id),
+                ProviderAuthorizationModel.enrollment_id == row.id,
+                ProviderAuthorizationModel.status == "authorized",
+            )
+            .with_for_update()
+            .first()
+        )
+        if authorization is None:
+            raise ProviderEnrollmentError("authorization_required", "The cTrader authorization is no longer active.")
+        authorization_context = dict(authorization.authorization_context_json or {})
+        expiry_value = str(authorization_context.get("access_token_expires_at") or "")
+        try:
+            expiry_dt = datetime.fromisoformat(expiry_value.replace("Z", "+00:00"))
+            if expiry_dt.tzinfo is None:
+                raise ValueError("naive token expiry")
+            expires_in = max(1, min(2_700_000, int((expiry_dt - _utcnow()).total_seconds())))
+        except (TypeError, ValueError):
+            raise ProviderEnrollmentError("token_expiry_unavailable", "The cTrader access-token expiry is unavailable. Reauthorize before finalizing.", http_status=409) from None
         credentials = {
             "access_token": tokens["access_token"],
             "refresh_token": tokens["refresh_token"],
             "account_id": account_id,
             "ctid_trader_account_id": account_id,
-            "expires_in": 600,
+            "expires_in": expires_in,
             "trader_login": selected.get("account_name"),
             "broker_title_short": selected.get("account_type"),
         }
