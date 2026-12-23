@@ -1,15 +1,12 @@
 from __future__ import annotations
 
 import os
-import subprocess
-import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 
 class ChromiumRuntimeProvisionError(RuntimeError):
-    """Raised when the pinned Playwright Chromium runtime cannot be provisioned."""
+    """Raised when the pinned Playwright Chromium runtime is unavailable."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,62 +35,26 @@ def find_chromium_headless_shell(browser_root: str | Path | None = None) -> Path
     return candidates[-1] if candidates else None
 
 
-def _load_sync_playwright():
+def ensure_chromium_runtime() -> ChromiumRuntimeStatus:
+    """Verify the build-provisioned Playwright headless shell at app startup.
+
+    The Render build command installs Chromium and its Debian dependencies
+    through render_build.sh. Startup does not download browsers or install
+    operating-system packages; it only checks the executable, launches it,
+    and produces a minimal PDF to prove the renderer is ready.
+    """
     try:
         from playwright.sync_api import sync_playwright
     except ImportError as exc:
         raise ChromiumRuntimeProvisionError(
             "The pinned Playwright Python package is unavailable."
         ) from exc
-    return sync_playwright
 
-
-def ensure_chromium_runtime(*, install_timeout_seconds: int = 300) -> ChromiumRuntimeStatus:
-    """Install and smoke-test Playwright's pinned headless shell during app startup.
-
-    This is called before FastAPI startup completes, never from an HTTP report
-    request. The default Render cache is /opt/render/.cache/ms-playwright.
-    """
-    sync_playwright = _load_sync_playwright()
-    browser_root = playwright_browser_cache_dir()
-    executable = find_chromium_headless_shell(browser_root)
-
-    if executable is None:
-        command = [
-            sys.executable,
-            "-m",
-            "playwright",
-            "install",
-            "chromium",
-            "--only-shell",
-        ]
-        try:
-            completed = subprocess.run(
-                command,
-                check=False,
-                capture_output=True,
-                text=True,
-                timeout=install_timeout_seconds,
-                env=os.environ.copy(),
-            )
-        except subprocess.TimeoutExpired as exc:
-            raise ChromiumRuntimeProvisionError(
-                "Playwright Chromium installation exceeded its startup timeout."
-            ) from exc
-        except Exception as exc:
-            raise ChromiumRuntimeProvisionError(
-                "Playwright Chromium installation could not be started."
-            ) from exc
-
-        if completed.returncode != 0:
-            raise ChromiumRuntimeProvisionError(
-                f"Playwright Chromium installation failed (exit_code={completed.returncode})."
-            )
-        executable = find_chromium_headless_shell(browser_root)
-
+    executable = find_chromium_headless_shell()
     if executable is None or not executable.is_file():
         raise ChromiumRuntimeProvisionError(
-            "The Playwright Chromium headless-shell executable is still missing after installation."
+            "The Playwright Chromium headless-shell executable is missing. "
+            "Configure the Render build command as bash render_build.sh and redeploy."
         )
 
     try:
@@ -125,5 +86,5 @@ def ensure_chromium_runtime(*, install_timeout_seconds: int = 300) -> ChromiumRu
     except Exception as exc:
         raise ChromiumRuntimeProvisionError(
             "Playwright Chromium is installed but failed its launch/PDF smoke test. "
-            "Check the Linux shared libraries required by Playwright Chromium."
+            "Check the Render build output and required Debian browser libraries."
         ) from exc
