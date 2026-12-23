@@ -194,10 +194,16 @@ class _VerificationQR(Flowable):
         x0, y0, x1, y1 = self._widget.getBounds()
         source_width = max(float(x1 - x0), 1.0)
         source_height = max(float(y1 - y0), 1.0)
+        # ReportLab's renderPDF.draw expects a Drawing, not a bare Widget.
+        # Add the QR widget to a drawing sized to the widget's natural bounds;
+        # then scale that drawing to the requested flowable dimensions.
+        from reportlab.graphics.shapes import Drawing
+
+        drawing = Drawing(source_width, source_height)
+        drawing.add(self._widget)
         self.canv.saveState()
-        self.canv.translate(0, 0)
         self.canv.scale(self.width / source_width, self.height / source_height)
-        renderPDF.draw(self._widget, self.canv, 0, 0)
+        renderPDF.draw(drawing, self.canv, 0, 0)
         self.canv.restoreState()
 
 
