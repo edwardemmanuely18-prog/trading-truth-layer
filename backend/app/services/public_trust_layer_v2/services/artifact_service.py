@@ -1779,12 +1779,17 @@ def create_artifact(db: Session, *, ucs: ClaimOperationsService, workspace_id: i
         else:
             render_service = ReportRenderService(renderer, _storage())
             render_store_started = perf_counter()
-            stored, rendered = render_service.render_and_store(
-                document,
-                verification_uri=verification_uri,
-                verification_ref=verification_ref,
-                verification_kind=verification_kind,
-            )
+            try:
+                stored, rendered = render_service.render_and_store(
+                    document,
+                    verification_uri=verification_uri,
+                    verification_ref=verification_ref,
+                    verification_kind=verification_kind,
+                )
+            except PDFRendererRuntimeError as exc:
+                raise PTLArtifactSourceUnavailable(
+                    "The PDF renderer is unavailable because Chromium did not pass its startup preflight."
+                ) from exc
             _log_ptl_performance("artifact.pdf_render_and_legacy_storage_total", render_store_started, workspace_id=workspace_id, artifact_type=artifact_type, byte_length=int(rendered.byte_length))
             stored_key = stored.key
             renderer_json = {
