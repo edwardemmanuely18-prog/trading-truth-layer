@@ -6416,16 +6416,6 @@ class ProviderConnectionsService:
         provider_key = " ".join(str(provider or "").strip().lower().split())
         adapter_credentials = dict(credentials or {})
 
-        is_tradestation = provider_key in {"tradestation", "trade station", "trade_station"}
-        if require_runtime and is_tradestation:
-            selected_account_id = str(adapter_credentials.get("account_id") or "").strip()
-            oauth_pending = bool(adapter_credentials.get("_ttl_tradestation_oauth_pending"))
-            if not selected_account_id and not oauth_pending:
-                raise TradeStationOAuthError(
-                    "oauth_account_selection_required",
-                    "Complete TradeStation OAuth authorization and explicitly select an account before verification or synchronization."
-                )
-
         # cTrader application credentials belong to TTL, not the customer.
         if provider_key == "ctrader":
             client_id, client_secret = self._ctrader_application_credentials()
