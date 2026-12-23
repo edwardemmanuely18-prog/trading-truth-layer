@@ -27,9 +27,6 @@ class CredentialReferenceError(ValueError):
 _ENV_REFERENCE = re.compile(r"^env://([A-Za-z_][A-Za-z0-9_]*)$")
 _MT5_KEYS = {"login", "password", "server"}
 _DESKTOP_REFERENCE_REQUIRED_PROVIDERS = {
-    "tradestation",
-    "trade station",
-    "trade_station",
     "trading technologies",
     "tradingtechnologies",
     "tt",
