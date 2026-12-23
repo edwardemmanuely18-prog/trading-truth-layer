@@ -503,9 +503,27 @@ def on_startup():
             )
         except Exception as _ttl_chromium_exc:
             os.environ["TTL_PLAYWRIGHT_CHROMIUM_RUNTIME"] = "UNAVAILABLE"
+            _ttl_chromium_stage = getattr(
+                _ttl_chromium_exc, "stage", "unexpected_startup_failure"
+            )
+            _ttl_chromium_detail = getattr(
+                _ttl_chromium_exc,
+                "detail",
+                f"error_type={type(_ttl_chromium_exc).__name__}",
+            )
+            _ttl_chromium_executable = getattr(
+                _ttl_chromium_exc, "executable_path", None
+            )
+            _ttl_chromium_missing_libraries = getattr(
+                _ttl_chromium_exc, "missing_libraries", ()
+            )
             print(
                 "TTL Playwright Chromium PDF runtime: UNAVAILABLE "
-                f"(error_type={type(_ttl_chromium_exc).__name__}); "
+                f"(stage={_ttl_chromium_stage}, "
+                f"error_type={type(_ttl_chromium_exc).__name__}, "
+                f"detail={str(_ttl_chromium_detail)[:500]}, "
+                f"executable={_ttl_chromium_executable or 'unresolved'}, "
+                f"missing_shared_libraries={','.join(_ttl_chromium_missing_libraries) or 'none'}); "
                 "PDF generation remains disabled until the browser runtime is provisioned.",
                 flush=True,
             )

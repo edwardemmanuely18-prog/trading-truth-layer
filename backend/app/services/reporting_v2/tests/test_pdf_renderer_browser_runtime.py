@@ -64,6 +64,7 @@ def _fake_headless_shell(root: Path) -> Path:
     )
     executable.parent.mkdir(parents=True, exist_ok=True)
     executable.write_bytes(b"synthetic browser executable")
+    executable.chmod(executable.stat().st_mode | 0o111)
     return executable
 
 
@@ -133,3 +134,73 @@ def test_startup_smoke_test_reports_missing_linux_libraries(monkeypatch, tmp_pat
         match="failed its launch/PDF smoke test",
     ):
         browser_runtime.ensure_chromium_runtime()
+
+
+
+def test_runtime_error_detail_redacts_bearer_and_secret_values():
+    error = browser_runtime.ChromiumRuntimeProvisionError(
+        "Chromium unavailable",
+        stage="chromium_launch_or_pdf_smoke_test",
+        detail=(
+            "launch failed Authorization: Bearer very-secret-token "
+            "access_token=another-secret"
+        ),
+    )
+
+    assert error.stage == "chromium_launch_or_pdf_smoke_test"
+    assert "very-secret-token" not in error.detail
+    assert "another-secret" not in error.detail
+    assert "Authorization: [redacted]" in error.detail
+    assert "access_token=[redacted]" in error.detail
+
+
+def test_missing_shared_libraries_extracts_only_unresolved_library_names(
+    monkeypatch, tmp_path
+):
+    executable = tmp_path / "chrome-headless-shell"
+
+    class _Result:
+        returncode = 0
+        stdout = (
+            "linux-vdso.so.1 (0x0000)\n"
+            "libnss3.so => not found\n"
+            "libatk-1.0.so.0 => /lib/libatk-1.0.so.0 (0x0000)\n"
+            "libgbm.so.1 => not found\n"
+        )
+
+    monkeypatch.setattr(
+        browser_runtime.subprocess,
+        "run",
+        lambda *args, **kwargs: _Result(),
+    )
+
+    assert browser_runtime._missing_shared_libraries(executable) == (
+        "libgbm.so.1",
+        "libnss3.so",
+    )
+
+
+def test_chromium_launch_error_records_runtime_stage_and_executable(
+    monkeypatch, tmp_path
+):
+    monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(tmp_path))
+    executable = _fake_headless_shell(tmp_path)
+    chromium = _Chromium(fail=True)
+    monkeypatch.setattr(
+        browser_runtime,
+        "_load_sync_playwright",
+        lambda: lambda: _PlaywrightManager(chromium),
+    )
+    monkeypatch.setattr(
+        browser_runtime,
+        "_missing_shared_libraries",
+        lambda path: ("libnss3.so", "libgbm.so.1"),
+    )
+
+    with pytest.raises(browser_runtime.ChromiumRuntimeProvisionError) as captured:
+        browser_runtime.ensure_chromium_runtime()
+
+    assert captured.value.stage == "chromium_launch_or_pdf_smoke_test"
+    assert captured.value.executable_path == str(executable)
+    assert captured.value.missing_libraries == ("libnss3.so", "libgbm.so.1")
+    assert "missing_shared_libraries=libnss3.so, libgbm.so.1" in captured.value.detail
