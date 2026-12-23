@@ -245,7 +245,9 @@ function TVSClaimAvailability({ summary }: { summary: PTLInstitutionalClaimTVSSu
     ? "Canonical record available"
     : outOfScope
       ? "Outside locked/public scope"
-      : "Availability not confirmed";
+      : summary.availability === "CANONICAL_VERIFICATION_UNAVAILABLE"
+        ? "Canonical verification unavailable"
+        : "Availability not confirmed";
   const verificationHref = summary.verification_path?.startsWith("/")
     && !summary.verification_path.startsWith("//")
     ? summary.verification_path
