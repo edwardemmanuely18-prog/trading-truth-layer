@@ -10,7 +10,6 @@ from __future__ import annotations
 from datetime import datetime
 
 from sqlalchemy import (
-    BigInteger,
     Boolean,
     Column,
     DateTime,
@@ -39,7 +38,7 @@ class ProviderEnrollmentModel(Base):
     )
 
     id = Column(String(36), primary_key=True)
-    workspace_id = Column(BigInteger, nullable=False, index=True)
+    workspace_id = Column(Integer, nullable=False, index=True)
     created_by_user_id = Column(BigInteger, nullable=False, index=True)
     provider_key = Column(String(64), nullable=False, index=True)
     authorization_method = Column(String(32), nullable=False)
