@@ -6,96 +6,190 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.services.reporting_v2.renderers import pdf_renderer
+from app.services.reporting_v2.renderers import browser_runtime
 
 
-def test_render_service_uses_application_local_browser_path_on_render(monkeypatch):
-    monkeypatch.delenv("PLAYWRIGHT_BROWSERS_PATH", raising=False)
-    monkeypatch.setattr(
-        pdf_renderer,
-        "__file__",
-        "/opt/render/project/src/backend/app/services/reporting_v2/renderers/pdf_renderer.py",
-    )
+class _Page:
+    def set_content(self, html, wait_until):
+        self.html = html
+        self.wait_until = wait_until
 
-    pdf_renderer._configure_playwright_browser_path()
-
-    assert pdf_renderer.os.environ["PLAYWRIGHT_BROWSERS_PATH"] == (
-        "/opt/render/project/src/backend/.playwright-browsers"
-    )
+    def pdf(self, **kwargs):
+        return b"%PDF-1.7\nTTL browser smoke-test PDF\n%%EOF"
 
 
-def test_missing_render_chromium_headless_shell_is_installed_once(tmp_path, monkeypatch):
-    browser_path = tmp_path / "playwright-browsers"
+class _Browser:
+    version = "Chromium Test Fixture"
+
+    def __init__(self):
+        self.closed = False
+
+    def new_page(self):
+        return _Page()
+
+    def close(self):
+        self.closed = True
+
+
+class _Chromium:
+    def __init__(self, *, fail=False):
+        self.fail = fail
+        self.options = None
+        self.browser = None
+
+    def launch(self, **kwargs):
+        self.options = kwargs
+        if self.fail:
+            raise RuntimeError("synthetic Chromium launch failure")
+        self.browser = _Browser()
+        return self.browser
+
+
+class _PlaywrightManager:
+    def __init__(self, chromium):
+        self.context = SimpleNamespace(chromium=chromium)
+
+    def __enter__(self):
+        return self.context
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
+
+def _fake_headless_shell(root: Path) -> Path:
     executable = (
-        browser_path
+        root
         / "chromium_headless_shell-1223"
         / "chrome-headless-shell-linux64"
         / "chrome-headless-shell"
     )
-    calls = []
+    executable.parent.mkdir(parents=True, exist_ok=True)
+    executable.write_bytes(b"synthetic browser executable")
+    return executable
 
-    monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(browser_path))
+
+def test_playwright_browser_cache_uses_explicit_override(monkeypatch, tmp_path):
+    monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(tmp_path / "pw-cache"))
+    assert browser_runtime.playwright_browser_cache_dir() == tmp_path / "pw-cache"
+
+
+def test_playwright_browser_cache_defaults_to_home_cache(monkeypatch, tmp_path):
+    monkeypatch.delenv("PLAYWRIGHT_BROWSERS_PATH", raising=False)
+    monkeypatch.setattr(browser_runtime.Path, "home", lambda: tmp_path)
+    assert browser_runtime.playwright_browser_cache_dir() == tmp_path / ".cache" / "ms-playwright"
+
+
+def test_find_chromium_headless_shell_returns_matching_executable(tmp_path):
+    expected = _fake_headless_shell(tmp_path)
+    assert browser_runtime.find_chromium_headless_shell(tmp_path) == expected
+
+
+def test_missing_chromium_is_installed_and_smoke_tested(monkeypatch, tmp_path):
+    monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(tmp_path))
+    chromium = _Chromium()
+    monkeypatch.setattr(
+        browser_runtime,
+        "_load_sync_playwright",
+        lambda: lambda: _PlaywrightManager(chromium),
+    )
+    commands = []
 
     def fake_run(command, **kwargs):
-        calls.append((command, kwargs))
-        executable.parent.mkdir(parents=True, exist_ok=True)
-        executable.write_bytes(b"test-browser-binary")
+        commands.append((command, kwargs))
+        _fake_headless_shell(tmp_path)
         return subprocess.CompletedProcess(command, 0, stdout="installed", stderr="")
 
-    monkeypatch.setattr(pdf_renderer.subprocess, "run", fake_run)
+    monkeypatch.setattr(browser_runtime.subprocess, "run", fake_run)
 
-    pdf_renderer._ensure_playwright_chromium_headless_shell(executable)
-    pdf_renderer._ensure_playwright_chromium_headless_shell(executable)
+    result = browser_runtime.ensure_chromium_runtime()
 
-    assert executable.is_file()
-    assert len(calls) == 1
-    assert calls[0][0][-3:] == ["install", "chromium", "--only-shell"]
-    assert calls[0][1]["env"]["PLAYWRIGHT_BROWSERS_PATH"] == str(browser_path)
-    assert calls[0][1]["timeout"] == 300
+    assert result.executable_path.endswith(
+        "chromium_headless_shell-1223/chrome-headless-shell-linux64/chrome-headless-shell"
+    )
+    assert result.chromium_version == "Chromium Test Fixture"
+    assert result.smoke_pdf_bytes > 0
+    assert chromium.options == {"headless": True}
+    assert chromium.browser.closed is True
+    assert len(commands) == 1
+    assert commands[0][0][-3:] == ["install", "chromium", "--only-shell"]
+    assert commands[0][1]["timeout"] == 300
 
 
-def test_existing_chromium_headless_shell_is_not_reinstalled(tmp_path, monkeypatch):
-    executable = tmp_path / "chromium" / "chrome-headless-shell"
-    executable.parent.mkdir(parents=True)
-    executable.write_bytes(b"existing-browser")
+def test_existing_chromium_skips_download_and_runs_smoke_test(monkeypatch, tmp_path):
     monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(tmp_path))
-
-    def unexpected_install(*args, **kwargs):
-        raise AssertionError("Installed Chromium must be reused.")
-
-    monkeypatch.setattr(pdf_renderer.subprocess, "run", unexpected_install)
-
-    pdf_renderer._ensure_playwright_chromium_headless_shell(executable)
-
-
-def test_local_default_playwright_cache_is_not_modified(tmp_path, monkeypatch):
-    executable = tmp_path / "missing" / "chrome-headless-shell"
-    monkeypatch.delenv("PLAYWRIGHT_BROWSERS_PATH", raising=False)
-
-    def unexpected_install(*args, **kwargs):
-        raise AssertionError("Local default Playwright cache must remain caller-managed.")
-
-    monkeypatch.setattr(pdf_renderer.subprocess, "run", unexpected_install)
-
-    pdf_renderer._ensure_playwright_chromium_headless_shell(executable)
-    assert not executable.exists()
-
-
-def test_failed_chromium_installation_is_reported_as_renderer_runtime_error(
-    tmp_path, monkeypatch
-):
-    executable = tmp_path / "chromium" / "chrome-headless-shell"
-    monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(tmp_path))
+    _fake_headless_shell(tmp_path)
+    chromium = _Chromium()
     monkeypatch.setattr(
-        pdf_renderer.subprocess,
+        browser_runtime,
+        "_load_sync_playwright",
+        lambda: lambda: _PlaywrightManager(chromium),
+    )
+
+    def unexpected_download(*args, **kwargs):
+        raise AssertionError("Existing Chromium must be reused.")
+
+    monkeypatch.setattr(browser_runtime.subprocess, "run", unexpected_download)
+
+    result = browser_runtime.ensure_chromium_runtime()
+    assert result.smoke_pdf_bytes > 0
+    assert chromium.browser.closed is True
+
+
+def test_chromium_installation_nonzero_exit_fails_closed(monkeypatch, tmp_path):
+    monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(tmp_path))
+    chromium = _Chromium()
+    monkeypatch.setattr(
+        browser_runtime,
+        "_load_sync_playwright",
+        lambda: lambda: _PlaywrightManager(chromium),
+    )
+    monkeypatch.setattr(
+        browser_runtime.subprocess,
         "run",
         lambda command, **kwargs: subprocess.CompletedProcess(
-            command, 1, stdout="", stderr="download failed"
+            command, 1, stdout="", stderr="synthetic download failure"
         ),
     )
 
     with pytest.raises(
-        pdf_renderer.PDFRendererRuntimeError,
-        match="still unavailable after provisioning",
+        browser_runtime.ChromiumRuntimeProvisionError,
+        match="installation failed",
     ):
-        pdf_renderer._ensure_playwright_chromium_headless_shell(executable)
+        browser_runtime.ensure_chromium_runtime()
+
+
+def test_chromium_installation_timeout_fails_closed(monkeypatch, tmp_path):
+    monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(tmp_path))
+    monkeypatch.setattr(
+        browser_runtime,
+        "_load_sync_playwright",
+        lambda: lambda: _PlaywrightManager(_Chromium()),
+    )
+
+    def timeout(command, **kwargs):
+        raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+
+    monkeypatch.setattr(browser_runtime.subprocess, "run", timeout)
+
+    with pytest.raises(
+        browser_runtime.ChromiumRuntimeProvisionError,
+        match="exceeded its startup timeout",
+    ):
+        browser_runtime.ensure_chromium_runtime()
+
+
+def test_chromium_launch_failure_is_reported(monkeypatch, tmp_path):
+    monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(tmp_path))
+    _fake_headless_shell(tmp_path)
+    chromium = _Chromium(fail=True)
+    monkeypatch.setattr(
+        browser_runtime,
+        "_load_sync_playwright",
+        lambda: lambda: _PlaywrightManager(chromium),
+    )
+
+    with pytest.raises(
+        browser_runtime.ChromiumRuntimeProvisionError,
+        match="failed its launch/PDF smoke test",
+    ):
+        browser_runtime.ensure_chromium_runtime()
