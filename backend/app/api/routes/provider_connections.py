@@ -76,6 +76,9 @@ from app.services.provider_connections.ctrader_oauth_authorization import (
     CTraderOAuthAuthorizationError,
     oauth_state_cookie_name,
 )
+from app.services.provider_connections.ctrader_enrollment import (
+    ctrader_enrollment_adapter,
+)
 from app.services.provider_connections.ctrader_token_lifecycle import (
     CTraderTokenLifecycleError,
     CTraderReauthorizationRequired,
@@ -120,6 +123,19 @@ class CTraderOAuthCompletionRequest(BaseModel):
 
 class CTraderOAuthAccountSelectionRequest(BaseModel):
     ctid_trader_account_id: str = Field(min_length=1, max_length=40, pattern=r"^[0-9]+$")
+
+
+class CTraderEnrollmentOAuthCompletionRequest(BaseModel):
+    """Short-lived cTrader authorization code and enrollment-bound state."""
+
+    code: SecretStr = Field(min_length=1, max_length=4096)
+    state: SecretStr = Field(min_length=1, max_length=4096)
+
+
+class CTraderEnrollmentAccountSelectionRequest(BaseModel):
+    snapshot_id: str = Field(min_length=36, max_length=36)
+    revision: str = Field(min_length=64, max_length=64, pattern=r"^[0-9a-f]{64}$")
+    account_ref: str = Field(min_length=64, max_length=64, pattern=r"^[0-9a-f]{64}$")
 
 
 class ProviderEnrollmentCreateRequest(BaseModel):
@@ -735,6 +751,262 @@ def cancel_provider_enrollment(
     except Exception:
         db.rollback()
         raise
+
+
+
+
+# ============================================================================
+# cTrader Provider Enrollment V2 OAuth and account binding
+# ============================================================================
+
+def _require_ctrader_enrollment_context(
+    db: Session,
+    *,
+    workspace_id: int,
+    enrollment_id: str,
+) -> None:
+    enrollment = provider_enrollment_service.get_enrollment(
+        db,
+        workspace_id=int(workspace_id),
+        enrollment_id=str(enrollment_id),
+    )
+    if enrollment.get("provider_key") != "ctrader":
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "provider_mismatch", "message": "This enrollment is not a cTrader enrollment."},
+        )
+
+
+@router.post(
+    "/enrollments/{enrollment_id}/ctrader/oauth/start",
+    dependencies=[Depends(_require_workspace_operator), Depends(_DESKTOP_ENGINE_MANAGE)],
+    summary="Start cTrader OAuth for a temporary Provider Enrollment",
+)
+@with_workspace_rls_context
+def start_ctrader_enrollment_authorization(
+    workspace_id: int,
+    enrollment_id: str,
+    response: Response,
+    http_request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.verify.manage")),
+):
+    _require_provider_enrollment_enabled()
+    try:
+        ensure_acquisition_engine_entitlement(
+            db,
+            workspace_id=int(workspace_id),
+            engine_key="desktop_trading",
+            provider_code="ctrader",
+        )
+        _require_ctrader_enrollment_context(db, workspace_id=workspace_id, enrollment_id=enrollment_id)
+        result = ctrader_enrollment_adapter.start_authorization(
+            db,
+            workspace_id=int(workspace_id),
+            enrollment_id=str(enrollment_id),
+            user_id=int(current_user.id),
+            browser_origin=http_request.headers.get("origin"),
+        )
+        authorization_url = str(result.get("authorization_url") or "")
+        if not authorization_url.startswith("https://id.ctrader.com/"):
+            raise HTTPException(status_code=503, detail={"code": "ctrader_oauth_url_invalid", "message": "TTL could not create a valid cTrader authorization URL."})
+        from urllib.parse import parse_qs, urlparse
+        state_value = (parse_qs(urlparse(authorization_url).query).get("state") or [None])[0]
+        if not state_value:
+            raise HTTPException(status_code=503, detail={"code": "ctrader_oauth_state_missing", "message": "TTL could not create a secure cTrader authorization state."})
+        cookie_secure = bool(result.pop("_oauth_cookie_secure", True))
+        response.set_cookie(
+            key=oauth_state_cookie_name(f"enrollment:{enrollment_id}"),
+            value=state_value,
+            max_age=600,
+            secure=cookie_secure,
+            httponly=True,
+            samesite="lax",
+            path="/",
+        )
+        db.commit()
+        return result
+    except ProviderEnrollmentError as exc:
+        db.rollback()
+        raise _provider_enrollment_error(exc) from None
+    except CTraderOAuthAuthorizationError as exc:
+        db.rollback()
+        raise HTTPException(status_code=503 if exc.retryable else 409, detail={"code": exc.code, "message": exc.message}) from None
+    except EntitlementError as exc:
+        db.rollback()
+        raise HTTPException(status_code=403, detail=str(exc)) from None
+    except PermissionError as exc:
+        db.rollback()
+        raise HTTPException(status_code=403, detail={"code": "ctrader_oauth_actor_mismatch", "message": str(exc)}) from None
+
+
+@router.post(
+    "/enrollments/{enrollment_id}/ctrader/oauth/complete",
+    dependencies=[Depends(_require_workspace_operator), Depends(_DESKTOP_ENGINE_MANAGE)],
+    summary="Complete cTrader OAuth for a temporary Provider Enrollment",
+)
+@with_workspace_rls_context
+def complete_ctrader_enrollment_authorization(
+    workspace_id: int,
+    enrollment_id: str,
+    oauth_request: CTraderEnrollmentOAuthCompletionRequest,
+    http_request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.verify.manage")),
+):
+    _require_provider_enrollment_enabled()
+    try:
+        ensure_acquisition_engine_entitlement(
+            db,
+            workspace_id=int(workspace_id),
+            engine_key="desktop_trading",
+            provider_code="ctrader",
+        )
+        _require_ctrader_enrollment_context(db, workspace_id=workspace_id, enrollment_id=enrollment_id)
+        cookie_key = oauth_state_cookie_name(f"enrollment:{enrollment_id}")
+        cookie_state = http_request.cookies.get(cookie_key)
+        submitted_state = oauth_request.state.get_secret_value()
+        if not cookie_state or not hmac.compare_digest(submitted_state, cookie_state):
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "ctrader_oauth_state_mismatch", "message": "The cTrader callback does not match the initiating enrollment browser session. Restart authorization."},
+            )
+        result = ctrader_enrollment_adapter.complete_authorization(
+            db,
+            workspace_id=int(workspace_id),
+            enrollment_id=str(enrollment_id),
+            user_id=int(current_user.id),
+            code=oauth_request.code.get_secret_value(),
+            state=submitted_state,
+        )
+        cookie_secure = bool(result.pop("_oauth_cookie_secure", True))
+        response.delete_cookie(
+            key=cookie_key,
+            secure=cookie_secure,
+            httponly=True,
+            samesite="lax",
+            path="/",
+        )
+        db.commit()
+        return result
+    except ProviderEnrollmentError as exc:
+        db.rollback()
+        raise _provider_enrollment_error(exc) from None
+    except CTraderOAuthAuthorizationError as exc:
+        db.rollback()
+        raise HTTPException(status_code=503 if exc.retryable else 409, detail={"code": exc.code, "message": exc.message}) from None
+    except EntitlementError as exc:
+        db.rollback()
+        raise HTTPException(status_code=403, detail=str(exc)) from None
+    except PermissionError as exc:
+        db.rollback()
+        raise HTTPException(status_code=403, detail={"code": "ctrader_oauth_actor_mismatch", "message": str(exc)}) from None
+
+
+@router.post(
+    "/enrollments/{enrollment_id}/ctrader/accounts/discover",
+    dependencies=[Depends(_require_workspace_operator), Depends(_DESKTOP_ENGINE_MANAGE)],
+    summary="Discover accounts granted to a cTrader enrollment",
+)
+@with_workspace_rls_context
+def discover_ctrader_enrollment_accounts(
+    workspace_id: int,
+    enrollment_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.verify.manage")),
+):
+    _require_provider_enrollment_enabled()
+    try:
+        ensure_acquisition_engine_entitlement(db, workspace_id=int(workspace_id), engine_key="desktop_trading", provider_code="ctrader")
+        _require_ctrader_enrollment_context(db, workspace_id=workspace_id, enrollment_id=enrollment_id)
+        result = ctrader_enrollment_adapter.discover_accounts(
+            db,
+            workspace_id=int(workspace_id),
+            enrollment_id=str(enrollment_id),
+            user_id=int(current_user.id),
+        )
+        db.commit()
+        return result
+    except ProviderEnrollmentError as exc:
+        db.rollback()
+        raise _provider_enrollment_error(exc) from None
+    except EntitlementError as exc:
+        db.rollback()
+        raise HTTPException(status_code=403, detail=str(exc)) from None
+    except CTraderOAuthAuthorizationError as exc:
+        db.rollback()
+        raise HTTPException(status_code=503 if exc.retryable else 409, detail={"code": exc.code, "message": exc.message}) from None
+
+
+@router.post(
+    "/enrollments/{enrollment_id}/ctrader/accounts/select",
+    dependencies=[Depends(_require_workspace_operator), Depends(_DESKTOP_ENGINE_MANAGE)],
+    summary="Select one account from a cTrader enrollment discovery snapshot",
+)
+@with_workspace_rls_context
+def select_ctrader_enrollment_account(
+    workspace_id: int,
+    enrollment_id: str,
+    selection: CTraderEnrollmentAccountSelectionRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.verify.manage")),
+):
+    _require_provider_enrollment_enabled()
+    try:
+        _require_ctrader_enrollment_context(db, workspace_id=workspace_id, enrollment_id=enrollment_id)
+        result = ctrader_enrollment_adapter.select_account(
+            db,
+            workspace_id=int(workspace_id),
+            enrollment_id=str(enrollment_id),
+            user_id=int(current_user.id),
+            snapshot_id=selection.snapshot_id,
+            revision=selection.revision,
+            account_ref=selection.account_ref,
+        )
+        db.commit()
+        return result
+    except ProviderEnrollmentError as exc:
+        db.rollback()
+        raise _provider_enrollment_error(exc) from None
+
+
+@router.post(
+    "/enrollments/{enrollment_id}/finalize",
+    dependencies=[Depends(_require_workspace_operator), Depends(_DESKTOP_ENGINE_MANAGE)],
+    summary="Finalize an authorized and selected cTrader enrollment into a Provider Connection",
+)
+@with_workspace_rls_context
+def finalize_ctrader_enrollment(
+    workspace_id: int,
+    enrollment_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.verify.manage")),
+):
+    _require_provider_enrollment_enabled()
+    try:
+        ensure_acquisition_engine_entitlement(db, workspace_id=int(workspace_id), engine_key="desktop_trading", provider_code="ctrader")
+        _require_ctrader_enrollment_context(db, workspace_id=workspace_id, enrollment_id=enrollment_id)
+        result = ctrader_enrollment_adapter.finalize(
+            db,
+            workspace_id=int(workspace_id),
+            enrollment_id=str(enrollment_id),
+            user_id=int(current_user.id),
+        )
+        db.commit()
+        return result
+    except ProviderEnrollmentError as exc:
+        db.rollback()
+        raise _provider_enrollment_error(exc) from None
+    except EntitlementError as exc:
+        db.rollback()
+        raise HTTPException(status_code=403, detail=str(exc)) from None
+
 
 
 # ============================================================================
