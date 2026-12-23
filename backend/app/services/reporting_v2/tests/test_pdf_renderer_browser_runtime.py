@@ -203,4 +203,4 @@ def test_chromium_launch_error_records_runtime_stage_and_executable(
     assert captured.value.stage == "chromium_launch_or_pdf_smoke_test"
     assert captured.value.executable_path == str(executable)
     assert captured.value.missing_libraries == ("libnss3.so", "libgbm.so.1")
-    assert "missing_shared_libraries=libgbm.so.1, libnss3.so" in captured.value.detail
+    assert "missing_shared_libraries=libnss3.so, libgbm.so.1" in captured.value.detail
