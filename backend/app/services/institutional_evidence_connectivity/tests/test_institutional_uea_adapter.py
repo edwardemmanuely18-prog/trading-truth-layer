@@ -66,4 +66,4 @@ def test_registry_registration_metadata_preserves_trusted_source_environment():
     assert registry_metadata["institutional_source_environment"] == "PRODUCTION"
     assert registry_metadata["institutional_source_environment_label"] == "Production EU"
     assert registry_metadata["institutional_source_environment_classification_version"] == "1.0"
-    assert registry_metadata["environment"] != registry_metadata["institutional_source_environment"] or registry_metadata["environment"] == "institutional"
+    assert registry_metadata["environment"] == "institutional"  # generic account-state compatibility field, not source provenance
