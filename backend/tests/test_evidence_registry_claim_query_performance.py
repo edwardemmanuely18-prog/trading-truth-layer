@@ -1,9 +1,12 @@
+import ast
+import inspect
 from datetime import datetime, timezone
 
 from sqlalchemy.dialects import postgresql
 
 from app.models.evidence_registry import EvidenceRegistryModel
 from app.services.evidence_registry_v2.persistence.database import (
+    DatabaseEvidenceRegistryPersistence,
     _evidence_type_filter_expression,
     _registry_keyset_cursor_expression,
 )
@@ -65,3 +68,53 @@ def test_evidence_type_query_expansion_remains_deterministic_and_bounded():
     )
 
     assert variants == ("ACCOUNT", "ACCOUNTS", "TRADE", "TRADES")
+
+
+def test_claim_registry_pagination_uses_page_count_captured_before_clear():
+    source = inspect.getsource(DatabaseEvidenceRegistryPersistence.workspace_records)
+    tree = ast.parse(source)
+
+    captured_count_lines = []
+    cleared_page_lines = []
+    terminal_guard_lines = []
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            if (
+                len(node.targets) == 1
+                and isinstance(node.targets[0], ast.Name)
+                and node.targets[0].id == "batch_record_count"
+                and isinstance(node.value, ast.Call)
+                and isinstance(node.value.func, ast.Name)
+                and node.value.func.id == "len"
+                and len(node.value.args) == 1
+                and isinstance(node.value.args[0], ast.Name)
+                and node.value.args[0].id == "batch_records"
+            ):
+                captured_count_lines.append(node.lineno)
+
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            if (
+                node.func.attr == "clear"
+                and isinstance(node.func.value, ast.Name)
+                and node.func.value.id == "batch_records"
+            ):
+                cleared_page_lines.append(node.lineno)
+
+        if isinstance(node, ast.If) and isinstance(node.test, ast.Compare):
+            comparison = node.test
+            if (
+                isinstance(comparison.left, ast.Name)
+                and comparison.left.id == "batch_record_count"
+                and len(comparison.ops) == 1
+                and isinstance(comparison.ops[0], ast.Lt)
+                and len(comparison.comparators) == 1
+                and isinstance(comparison.comparators[0], ast.Name)
+                and comparison.comparators[0].id == "batch_size"
+            ):
+                terminal_guard_lines.append(node.lineno)
+
+    assert len(captured_count_lines) == 1
+    assert len(cleared_page_lines) == 1
+    assert len(terminal_guard_lines) == 1
+    assert captured_count_lines[0] < cleared_page_lines[0] < terminal_guard_lines[0]
