@@ -461,7 +461,7 @@ from app.api.routes import report_registry
 # SAFE STARTUP (CRITICAL)
 # =========================
 @app.on_event("startup")
-def on_startup():
+async def on_startup():
     print("=== STARTING APPLICATION ===", flush=True)
 
     _validate_auth_security_configuration()
@@ -493,7 +493,7 @@ def on_startup():
     if os.getenv("RENDER", "").strip().lower() == "true":
         try:
             from app.services.reporting_v2.renderers.browser_runtime import ensure_chromium_runtime
-            _ttl_chromium_runtime = ensure_chromium_runtime()
+            _ttl_chromium_runtime = await ensure_chromium_runtime()
             os.environ["TTL_PLAYWRIGHT_CHROMIUM_RUNTIME"] = "READY"
             print(
                 "TTL Playwright Chromium PDF runtime: READY "

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -9,11 +10,11 @@ from app.services.reporting_v2.renderers import browser_runtime
 
 
 class _Page:
-    def set_content(self, html, wait_until):
+    async def set_content(self, html, wait_until):
         self.html = html
         self.wait_until = wait_until
 
-    def pdf(self, **kwargs):
+    async def pdf(self, **kwargs):
         return b"%PDF-1.7\nTTL browser smoke-test PDF\n%%EOF"
 
 
@@ -23,10 +24,10 @@ class _Browser:
     def __init__(self):
         self.closed = False
 
-    def new_page(self):
+    async def new_page(self):
         return _Page()
 
-    def close(self):
+    async def close(self):
         self.closed = True
 
 
@@ -36,7 +37,7 @@ class _Chromium:
         self.options = None
         self.browser = None
 
-    def launch(self, **kwargs):
+    async def launch(self, **kwargs):
         self.options = kwargs
         if self.fail:
             raise RuntimeError("synthetic Chromium launch failure")
@@ -48,10 +49,10 @@ class _PlaywrightManager:
     def __init__(self, chromium):
         self.context = SimpleNamespace(chromium=chromium)
 
-    def __enter__(self):
+    async def __aenter__(self):
         return self.context
 
-    def __exit__(self, exc_type, exc, tb):
+    async def __aexit__(self, exc_type, exc, tb):
         return False
 
 
@@ -90,11 +91,11 @@ def test_startup_smoke_test_launches_chromium_and_emits_pdf(monkeypatch, tmp_pat
     chromium = _Chromium()
     monkeypatch.setattr(
         browser_runtime,
-        "_load_sync_playwright",
+        "_load_async_playwright",
         lambda: lambda: _PlaywrightManager(chromium),
     )
 
-    result = browser_runtime.ensure_chromium_runtime()
+    result = asyncio.run(browser_runtime.ensure_chromium_runtime())
 
     assert result.executable_path == str(executable)
     assert result.chromium_version == "Chromium Test Fixture"
@@ -108,7 +109,7 @@ def test_startup_smoke_test_fails_if_headless_shell_is_missing(monkeypatch, tmp_
     chromium = _Chromium()
     monkeypatch.setattr(
         browser_runtime,
-        "_load_sync_playwright",
+        "_load_async_playwright",
         lambda: lambda: _PlaywrightManager(chromium),
     )
 
@@ -116,7 +117,7 @@ def test_startup_smoke_test_fails_if_headless_shell_is_missing(monkeypatch, tmp_
         browser_runtime.ChromiumRuntimeProvisionError,
         match="headless-shell executable is missing",
     ):
-        browser_runtime.ensure_chromium_runtime()
+        asyncio.run(browser_runtime.ensure_chromium_runtime())
 
 
 def test_startup_smoke_test_reports_missing_linux_libraries(monkeypatch, tmp_path):
@@ -125,7 +126,7 @@ def test_startup_smoke_test_reports_missing_linux_libraries(monkeypatch, tmp_pat
     chromium = _Chromium(fail=True)
     monkeypatch.setattr(
         browser_runtime,
-        "_load_sync_playwright",
+        "_load_async_playwright",
         lambda: lambda: _PlaywrightManager(chromium),
     )
 
@@ -133,8 +134,7 @@ def test_startup_smoke_test_reports_missing_linux_libraries(monkeypatch, tmp_pat
         browser_runtime.ChromiumRuntimeProvisionError,
         match="failed its launch/PDF smoke test",
     ):
-        browser_runtime.ensure_chromium_runtime()
-
+        asyncio.run(browser_runtime.ensure_chromium_runtime())
 
 
 def test_runtime_error_detail_redacts_bearer_and_secret_values():
@@ -188,7 +188,7 @@ def test_chromium_launch_error_records_runtime_stage_and_executable(
     chromium = _Chromium(fail=True)
     monkeypatch.setattr(
         browser_runtime,
-        "_load_sync_playwright",
+        "_load_async_playwright",
         lambda: lambda: _PlaywrightManager(chromium),
     )
     monkeypatch.setattr(
@@ -198,7 +198,7 @@ def test_chromium_launch_error_records_runtime_stage_and_executable(
     )
 
     with pytest.raises(browser_runtime.ChromiumRuntimeProvisionError) as captured:
-        browser_runtime.ensure_chromium_runtime()
+        asyncio.run(browser_runtime.ensure_chromium_runtime())
 
     assert captured.value.stage == "chromium_launch_or_pdf_smoke_test"
     assert captured.value.executable_path == str(executable)

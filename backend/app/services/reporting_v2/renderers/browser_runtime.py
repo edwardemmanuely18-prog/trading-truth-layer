@@ -104,19 +104,19 @@ def find_chromium_headless_shell(browser_root: str | Path | None = None) -> Path
     return candidates[-1] if candidates else None
 
 
-def _load_sync_playwright():
+def _load_async_playwright():
     try:
-        from playwright.sync_api import sync_playwright
+        from playwright.async_api import async_playwright
     except ImportError as exc:
         raise ChromiumRuntimeProvisionError(
             "The pinned Playwright Python package is unavailable.",
             stage="playwright_import",
             detail=f"{type(exc).__name__}: {exc}",
         ) from exc
-    return sync_playwright
+    return async_playwright
 
 
-def ensure_chromium_runtime() -> ChromiumRuntimeStatus:
+async def ensure_chromium_runtime() -> ChromiumRuntimeStatus:
     """Verify the build-provisioned Playwright headless shell at app startup.
 
     The Render build command installs the pinned browser into the project-local
@@ -126,7 +126,7 @@ def ensure_chromium_runtime() -> ChromiumRuntimeStatus:
     """
     browser_root = playwright_browser_cache_dir()
     os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(browser_root)
-    sync_playwright = _load_sync_playwright()
+    async_playwright = _load_async_playwright()
     executable = find_chromium_headless_shell(browser_root)
 
     if executable is None or not executable.is_file():
@@ -154,18 +154,18 @@ def ensure_chromium_runtime() -> ChromiumRuntimeStatus:
         )
 
     try:
-        with sync_playwright() as playwright:
-            browser = playwright.chromium.launch(headless=True)
+        async with async_playwright() as playwright:
+            browser = await playwright.chromium.launch(headless=True)
             try:
-                page = browser.new_page()
-                page.set_content(
+                page = await browser.new_page()
+                await page.set_content(
                     "<!doctype html><html><body>TTL PDF renderer readiness check</body></html>",
                     wait_until="load",
                 )
-                pdf_bytes = page.pdf(format="A4", print_background=True)
+                pdf_bytes = await page.pdf(format="A4", print_background=True)
                 version = str(getattr(browser, "version", "unknown"))
             finally:
-                browser.close()
+                await browser.close()
 
         if not isinstance(pdf_bytes, bytes) or not pdf_bytes.startswith(b"%PDF-"):
             raise ChromiumRuntimeProvisionError(
