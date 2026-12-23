@@ -83,6 +83,7 @@ from app.api.routes.auth import router as auth_router
 from app.api.routes.workspaces import router as workspaces_router
 from app.api.routes.workspace_settings_v2 import router as workspace_settings_v2_router
 from app.api.routes.notifications_v2 import router as notifications_v2_router
+from app.api.routes.feedback_centre_v1 import router as feedback_centre_v1_router
 from app.api.routes.trades import router as trades_router
 from app.api.routes.claim_schemas import router as claim_schemas_router
 from app.api.routes.imports import router as imports_router
@@ -699,6 +700,7 @@ app.include_router(invites_router, prefix="/api")
 app.include_router(workspaces_router, prefix="/api")
 app.include_router(workspace_settings_v2_router, prefix="/api")
 app.include_router(notifications_v2_router, prefix="/api")
+app.include_router(feedback_centre_v1_router, prefix="/api")
 app.include_router(trades_router, prefix="/api")
 app.include_router(claim_schemas_router, prefix="/api")
 
