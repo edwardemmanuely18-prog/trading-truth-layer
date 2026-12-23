@@ -301,3 +301,46 @@ def prepare_desktop_connection_credentials(
             raise CredentialReferenceError("MT5 credential field 'login' must be an integer account ID.") from exc
 
     return runtime_credentials, persisted_config
+
+
+_PROVIDER_ENROLLMENT_CREDENTIAL_ALLOWED = {"refresh_token"}
+
+
+def seal_provider_enrollment_credentials(credentials: Mapping[str, Any]) -> str:
+    """Encrypt a provider OAuth credential bundle for pre-connection enrollment.
+
+    Only a provider-issued refresh token is accepted. Access tokens are not
+    persisted; the connector obtains short-lived access tokens from the provider.
+    """
+    values = dict(credentials or {})
+    if set(values) != _PROVIDER_ENROLLMENT_CREDENTIAL_ALLOWED:
+        raise CredentialReferenceError(
+            "Only a provider-issued refresh token may be stored in an enrollment authorization."
+        )
+    refresh_token = values.get("refresh_token")
+    if not isinstance(refresh_token, str) or not refresh_token.strip():
+        raise CredentialReferenceError("The provider enrollment refresh token is missing.")
+    plaintext = json.dumps(
+        {"refresh_token": refresh_token.strip()},
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return _provider_credential_fernet().encrypt(plaintext).decode("ascii")
+
+
+def open_provider_enrollment_credentials(ciphertext: str) -> dict[str, str]:
+    """Decrypt a validated enrollment credential bundle without returning it to API clients."""
+    if not isinstance(ciphertext, str) or not ciphertext.strip():
+        raise CredentialReferenceError("The provider enrollment credential ciphertext is missing.")
+    try:
+        payload = json.loads(
+            _provider_credential_fernet().decrypt(ciphertext.encode("ascii")).decode("utf-8")
+        )
+    except (InvalidToken, ValueError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise CredentialReferenceError("The provider enrollment credential bundle could not be decrypted.") from exc
+    if not isinstance(payload, dict) or set(payload) != _PROVIDER_ENROLLMENT_CREDENTIAL_ALLOWED:
+        raise CredentialReferenceError("The provider enrollment credential bundle is invalid.")
+    token = payload.get("refresh_token")
+    if not isinstance(token, str) or not token.strip():
+        raise CredentialReferenceError("The provider enrollment refresh token is invalid.")
+    return {"refresh_token": token}
