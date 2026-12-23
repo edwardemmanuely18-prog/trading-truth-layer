@@ -491,6 +491,16 @@ def _window_for(
     if now.tzinfo is None:
         raise ValueError("now must be timezone-aware")
     if window_type == "billing_period":
+        # Manually compensated workspaces are not backed by a provider
+        # subscription. Their monthly allowances use UTC calendar months,
+        # matching the non-provider period semantics of the sandbox contract.
+        # This keeps the same entitlement and usage-ledger enforcement path
+        # without requiring a synthetic Paddle subscription.
+        if grant_source == "manual_comp":
+            current = now.astimezone(timezone.utc)
+            start = current.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+            return start, _add_months_from_anchor(start, 1)
+
         # Sandbox is a free, contract-baseline offer rather than a Paddle
         # subscription. Its monthly quotas use UTC calendar months so the
         # same quota projection/enforcement path remains available without a
@@ -835,6 +845,7 @@ def reserve_quota(
         source_reference=entitlement["source_reference"],
         now=now,
         quota_key=quota_key,
+        grant_source=entitlement.get("grant_source"),
     )
     if window_type == "capacity" and quota_key == "quota.workspaces":
         if not entitlement["billing_account_id"]:
@@ -869,6 +880,7 @@ def reserve_quota(
         source_reference=refreshed_entitlement["source_reference"],
         now=now,
         quota_key=quota_key,
+        grant_source=refreshed_entitlement.get("grant_source"),
     )
     if (
         refreshed_window != (window_start, window_end)
@@ -1041,6 +1053,7 @@ def commit_quota_reservation(
         source_reference=entitlement["source_reference"],
         now=now,
         quota_key=reservation["quota_key"],
+        grant_source=entitlement.get("grant_source"),
     )
     if current_window_start != reservation["window_start"] or current_window_end != reservation["window_end"]:
         raise UsageReservationError("reservation_window_is_stale")
