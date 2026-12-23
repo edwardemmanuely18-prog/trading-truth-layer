@@ -111,11 +111,10 @@ _SET_CONTEXT_SQL = text(
         set_config('ttl.iean_invitation_id', :iean_invitation_id, true),
         set_config('ttl.iean_session_id', :iean_session_id, true),
         set_config('ttl.iean_request_id', :iean_request_id, true),
-        set_config('ttl.iean_participant_id', :iean_participant_id, true)
-,
-        set_config('ttl.feedback_platform_access', :feedback_platform_access, true)
-        set_config('ttl.feedback_security_access', :feedback_security_access, true)
-        set_config('ttl.feedback_access_manage', :feedback_access_manage, true)
+        set_config('ttl.iean_participant_id', :iean_participant_id, true),
+        set_config('ttl.feedback_platform_access', :feedback_platform_access, true),
+        set_config('ttl.feedback_security_access', :feedback_security_access, true),
+        set_config('ttl.feedback_access_manage', :feedback_access_manage, true),
         set_config('ttl.feedback_shared_read', :feedback_shared_read, true)
     """
 )
