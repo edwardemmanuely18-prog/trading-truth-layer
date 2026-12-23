@@ -1,0 +1,401 @@
+"""Feedback Centre V1 domain services.
+
+Customer writes are workspace/submitter scoped. Platform queue reads require a
+separate, already-verified RLS context and are never enabled by a route flag.
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+from datetime import datetime, timezone
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy import and_, or_, text
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.models.feedback_centre_v1 import (
+    FeedbackCategoryV1,
+    FeedbackEventV1,
+    FeedbackItemV1,
+    FeedbackMessageV1,
+)
+from app.services.audit_service import log_audit_event
+
+
+class FeedbackNotFound(LookupError):
+    """The feedback item is not visible in the verified request scope."""
+
+
+class FeedbackConflict(RuntimeError):
+    """A duplicate idempotency key has a different payload or state is stale."""
+
+
+class FeedbackAccessDenied(PermissionError):
+    """The authenticated principal does not have the required feedback grant."""
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _payload_digest(payload: dict[str, Any]) -> str:
+    raw = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _public_reference(db: Session, now: datetime) -> str:
+    sequence = int(db.execute(text("SELECT nextval('public.ttl_feedback_reference_seq_v1')")).scalar_one())
+    return f"TTL-FB-{now.year}-{sequence:06d}"
+
+
+def list_active_categories(db: Session) -> list[dict[str, Any]]:
+    rows = (
+        db.query(FeedbackCategoryV1)
+        .filter(FeedbackCategoryV1.is_active.is_(True))
+        .order_by(FeedbackCategoryV1.category_kind, FeedbackCategoryV1.sort_order, FeedbackCategoryV1.code)
+        .all()
+    )
+    return [
+        {
+            "category_kind": row.category_kind,
+            "code": row.code,
+            "display_name": row.display_name,
+            "description": row.description,
+            "sort_order": row.sort_order,
+        }
+        for row in rows
+    ]
+
+
+def create_feedback_item(
+    db: Session,
+    *,
+    workspace_id: int,
+    submitter_user_id: int,
+    idempotency_key: str,
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    now = _utcnow()
+    digest = _payload_digest(payload)
+    try:
+        with db.begin_nested():
+            item = FeedbackItemV1(
+                workspace_id=workspace_id,
+                submitter_user_id=submitter_user_id,
+                public_reference=_public_reference(db, now),
+                idempotency_key=idempotency_key,
+                idempotency_payload_sha256=digest,
+                feedback_type_code=payload["feedback_type_code"],
+                sentiment_code=payload.get("sentiment_code", "unspecified"),
+                product_area_code=payload["product_area_code"],
+                title=payload["title"],
+                description=payload["description"],
+                expected_outcome=payload.get("expected_outcome"),
+                actual_outcome=payload.get("actual_outcome"),
+                reproduction_steps=payload.get("reproduction_steps"),
+                frequency_code=payload.get("frequency_code"),
+                user_impact=None,
+                visibility=payload.get("visibility", "PRIVATE"),
+                workflow_status="RECEIVED",
+                user_reported_impact=payload.get("user_reported_impact"),
+                allow_contact=bool(payload.get("allow_contact", True)),
+                contact_channel="IN_APP",
+                route_key=payload.get("route_key"),
+                release_identifier=payload.get("release_identifier"),
+                safe_context_json={
+                    "route_key": payload.get("route_key"),
+                    "release_identifier": payload.get("release_identifier"),
+                },
+                row_version=1,
+                created_at=now,
+                updated_at=now,
+            )
+            db.add(item)
+            db.flush()
+
+            db.add(FeedbackEventV1(
+                feedback_id=item.feedback_id,
+                workspace_id=workspace_id,
+                event_code="SUBMITTED",
+                actor_user_id=submitter_user_id,
+                actor_kind="CUSTOMER",
+                from_status=None,
+                to_status="RECEIVED",
+                visibility_class="CUSTOMER_VISIBLE",
+                safe_metadata_json={"reference": item.public_reference},
+                occurred_at=now,
+            ))
+            log_audit_event(
+                db,
+                event_type="FEEDBACK_SUBMITTED",
+                entity_type="feedback_item",
+                entity_id=str(item.feedback_id),
+                actor_id=str(submitter_user_id),
+                workspace_id=str(workspace_id),
+                old_state=None,
+                new_state={"status": "RECEIVED", "visibility": item.visibility, "row_version": 1},
+                metadata={"feedback_reference": item.public_reference, "feedback_type": item.feedback_type_code, "product_area": item.product_area_code},
+                commit=False,
+            )
+            db.flush()
+        db.commit()
+        db.refresh(item)
+        return {
+            "feedback_id": item.feedback_id,
+            "public_reference": item.public_reference,
+            "workflow_status": item.workflow_status,
+            "created_at": item.created_at,
+            "duplicate_request": False,
+        }
+    except IntegrityError as exc:
+        db.rollback()
+        existing = (
+            db.query(FeedbackItemV1)
+            .filter(
+                FeedbackItemV1.workspace_id == workspace_id,
+                FeedbackItemV1.submitter_user_id == submitter_user_id,
+                FeedbackItemV1.idempotency_key == idempotency_key,
+            )
+            .first()
+        )
+        if existing is None:
+            raise
+        if existing.idempotency_payload_sha256 != digest:
+            raise FeedbackConflict("IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_PAYLOAD") from exc
+        return {
+            "feedback_id": existing.feedback_id,
+            "public_reference": existing.public_reference,
+            "workflow_status": existing.workflow_status,
+            "created_at": existing.created_at,
+            "duplicate_request": True,
+        }
+    except Exception:
+        db.rollback()
+        raise
+
+
+def _customer_item(item: FeedbackItemV1, messages: list[FeedbackMessageV1] | None = None) -> dict[str, Any]:
+    # Deliberately omit internal severity, priority, assignment, safe context,
+    # internal status, internal messages, storage keys, staff identities and AI.
+    return {
+        "feedback_id": item.feedback_id,
+        "workspace_id": item.workspace_id,
+        "public_reference": item.public_reference,
+        "feedback_type_code": item.feedback_type_code,
+        "sentiment_code": item.sentiment_code,
+        "product_area_code": item.product_area_code,
+        "title": item.title,
+        "description": item.description,
+        "expected_outcome": item.expected_outcome,
+        "actual_outcome": item.actual_outcome,
+        "reproduction_steps": item.reproduction_steps,
+        "frequency_code": item.frequency_code,
+        "visibility": item.visibility,
+        "customer_status_label": item.customer_status_label,
+        "customer_status_summary": item.customer_status_summary,
+        "customer_decision_code": item.customer_decision_code if item.decision_visibility != "HIDDEN" else None,
+        "customer_decision_rationale": item.customer_decision_rationale if item.decision_visibility in {"SUMMARY_ONLY", "FULL_APPROVED"} else None,
+        "created_at": item.created_at,
+        "updated_at": item.updated_at,
+        "row_version": item.row_version,
+        "messages": [
+            {
+                "message_id": message.message_id,
+                "author_kind": message.author_kind,
+                "body_text": message.body_text,
+                "created_at": message.created_at,
+            }
+            for message in (messages or [])
+            if message.visibility_class == "CUSTOMER_VISIBLE"
+        ],
+    }
+
+
+def _decode_cursor(cursor: str | None) -> tuple[datetime, UUID] | None:
+    if not cursor:
+        return None
+    if len(cursor) > 512:
+        raise ValueError("FEEDBACK_CURSOR_INVALID")
+    try:
+        raw = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4))
+        data = json.loads(raw.decode("utf-8"))
+        created_at = datetime.fromisoformat(data["created_at"])
+        item_id = UUID(data["feedback_id"])
+        if created_at.tzinfo is None or created_at.utcoffset() is None:
+            raise ValueError
+        return created_at, item_id
+    except (ValueError, KeyError, TypeError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError("FEEDBACK_CURSOR_INVALID") from exc
+
+
+def _encode_cursor(item: FeedbackItemV1) -> str:
+    data = json.dumps(
+        {"created_at": item.created_at.astimezone(timezone.utc).isoformat(), "feedback_id": str(item.feedback_id)},
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return base64.urlsafe_b64encode(data).decode("ascii").rstrip("=")
+
+
+def list_customer_feedback(
+    db: Session,
+    *,
+    workspace_id: int,
+    user_id: int,
+    limit: int = 25,
+    cursor: str | None = None,
+    include_shared: bool = False,
+) -> dict[str, Any]:
+    if not 1 <= int(limit) <= 100:
+        raise ValueError("FEEDBACK_LIMIT_OUT_OF_RANGE")
+    query = db.query(FeedbackItemV1).filter(FeedbackItemV1.workspace_id == workspace_id)
+    if include_shared:
+        query = query.filter(or_(
+            FeedbackItemV1.submitter_user_id == user_id,
+            FeedbackItemV1.visibility == "WORKSPACE_SHARED",
+        ))
+    else:
+        query = query.filter(FeedbackItemV1.submitter_user_id == user_id)
+    decoded = _decode_cursor(cursor)
+    if decoded is not None:
+        created_at, feedback_id = decoded
+        query = query.filter(or_(
+            FeedbackItemV1.created_at < created_at,
+            and_(FeedbackItemV1.created_at == created_at, FeedbackItemV1.feedback_id < feedback_id),
+        ))
+    rows = query.order_by(FeedbackItemV1.created_at.desc(), FeedbackItemV1.feedback_id.desc()).limit(limit + 1).all()
+    has_more = len(rows) > limit
+    rows = rows[:limit]
+    return {
+        "items": [_customer_item(row) for row in rows],
+        "limit": limit,
+        "next_cursor": _encode_cursor(rows[-1]) if has_more and rows else None,
+    }
+
+
+def get_customer_feedback_item(
+    db: Session,
+    *,
+    workspace_id: int,
+    user_id: int,
+    feedback_id: UUID,
+    include_shared: bool = False,
+) -> dict[str, Any]:
+    query = db.query(FeedbackItemV1).filter(
+        FeedbackItemV1.feedback_id == feedback_id,
+        FeedbackItemV1.workspace_id == workspace_id,
+    )
+    if include_shared:
+        query = query.filter(or_(
+            FeedbackItemV1.submitter_user_id == user_id,
+            FeedbackItemV1.visibility == "WORKSPACE_SHARED",
+        ))
+    else:
+        query = query.filter(FeedbackItemV1.submitter_user_id == user_id)
+    item = query.first()
+    if item is None:
+        raise FeedbackNotFound("FEEDBACK_NOT_FOUND")
+    messages = (
+        db.query(FeedbackMessageV1)
+        .filter(
+            FeedbackMessageV1.feedback_id == feedback_id,
+            FeedbackMessageV1.workspace_id == workspace_id,
+            FeedbackMessageV1.visibility_class == "CUSTOMER_VISIBLE",
+        )
+        .order_by(FeedbackMessageV1.created_at.asc())
+        .all()
+    )
+    return _customer_item(item, messages)
+
+
+def add_customer_feedback_message(
+    db: Session,
+    *,
+    workspace_id: int,
+    user_id: int,
+    feedback_id: UUID,
+    body_text: str,
+) -> dict[str, Any]:
+    item = db.query(FeedbackItemV1).filter(
+        FeedbackItemV1.feedback_id == feedback_id,
+        FeedbackItemV1.workspace_id == workspace_id,
+        FeedbackItemV1.submitter_user_id == user_id,
+    ).first()
+    if item is None:
+        raise FeedbackNotFound("FEEDBACK_NOT_FOUND")
+    message = FeedbackMessageV1(
+        feedback_id=feedback_id,
+        workspace_id=workspace_id,
+        author_user_id=user_id,
+        author_kind="CUSTOMER",
+        visibility_class="CUSTOMER_VISIBLE",
+        body_text=body_text,
+    )
+    db.add(message)
+    db.flush()
+    log_audit_event(
+        db,
+        event_type="FEEDBACK_CUSTOMER_MESSAGE_ADDED",
+        entity_type="feedback_item",
+        entity_id=str(feedback_id),
+        actor_id=str(user_id),
+        workspace_id=str(workspace_id),
+        metadata={"message_id": str(message.message_id)},
+        commit=False,
+    )
+    db.commit()
+    db.refresh(message)
+    return {
+        "message_id": message.message_id,
+        "author_kind": message.author_kind,
+        "body_text": message.body_text,
+        "created_at": message.created_at,
+    }
+
+
+def require_active_platform_feedback_grant(db: Session, *, user_id: int, capability_code: str) -> None:
+    from app.models.feedback_centre_v1 import FeedbackPlatformAccessGrantV1
+
+    now = _utcnow()
+    grant = db.query(FeedbackPlatformAccessGrantV1).filter(
+        FeedbackPlatformAccessGrantV1.user_id == user_id,
+        FeedbackPlatformAccessGrantV1.capability_code == capability_code,
+        FeedbackPlatformAccessGrantV1.grant_status == "ACTIVE",
+        FeedbackPlatformAccessGrantV1.effective_from <= now,
+        or_(FeedbackPlatformAccessGrantV1.expires_at.is_(None), FeedbackPlatformAccessGrantV1.expires_at > now),
+        FeedbackPlatformAccessGrantV1.revoked_at.is_(None),
+    ).first()
+    if grant is None:
+        raise FeedbackAccessDenied("FEEDBACK_PLATFORM_CAPABILITY_REQUIRED")
+
+
+def list_platform_feedback_queue(
+    db: Session,
+    *,
+    status_code: str | None = None,
+    limit: int = 50,
+) -> list[dict[str, Any]]:
+    if not 1 <= int(limit) <= 100:
+        raise ValueError("FEEDBACK_LIMIT_OUT_OF_RANGE")
+    query = db.query(FeedbackItemV1)
+    if status_code:
+        query = query.filter(FeedbackItemV1.workflow_status == status_code)
+    rows = query.order_by(FeedbackItemV1.updated_at.desc(), FeedbackItemV1.feedback_id.desc()).limit(limit).all()
+    return [{
+        "feedback_id": row.feedback_id,
+        "workspace_id": row.workspace_id,
+        "public_reference": row.public_reference,
+        "feedback_type_code": row.feedback_type_code,
+        "sentiment_code": row.sentiment_code,
+        "product_area_code": row.product_area_code,
+        "title": row.title,
+        "workflow_status": row.workflow_status,
+        "user_reported_impact": row.user_reported_impact,
+        "internal_severity": row.internal_severity,
+        "internal_priority": row.internal_priority,
+        "created_at": row.created_at,
+        "updated_at": row.updated_at,
+    } for row in rows]
