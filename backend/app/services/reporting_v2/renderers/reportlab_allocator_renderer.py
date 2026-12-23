@@ -161,7 +161,7 @@ def _display_semantic_codes(value: str) -> str:
     """Humanise enum-like display tokens without changing source records."""
     raw = str(value or "")
     return re.sub(
-        r"\\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\\b",
+        r"\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b",
         lambda match: format_semantic_label(match.group(0)),
         raw,
     )
