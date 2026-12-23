@@ -560,6 +560,196 @@ def activity(
 
 
 # ============================================================================
+# Provider Enrollment V2 — common temporary enrollment control plane
+# ============================================================================
+
+def _require_provider_enrollment_enabled() -> None:
+    if not bool(getattr(settings, "PROVIDER_ENROLLMENT_ENABLED", False)):
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "provider_enrollment_v2_not_enabled",
+                "message": "Provider Enrollment V2 is not enabled for this deployment.",
+            },
+        )
+
+
+def _provider_enrollment_error(exc: ProviderEnrollmentError) -> HTTPException:
+    return HTTPException(
+        status_code=int(exc.http_status),
+        detail={"code": exc.code, "message": exc.message},
+    )
+
+
+@router.get(
+    "/enrollments/catalog",
+    dependencies=[
+        Depends(_require_workspace_member),
+        Depends(_DESKTOP_ENGINE_MANAGE),
+    ],
+    summary="Get Provider Enrollment V2 provider capabilities",
+)
+@with_workspace_rls_context
+def get_provider_enrollment_catalog(
+    workspace_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.verify.manage")),
+):
+    _require_provider_enrollment_enabled()
+    try:
+        ensure_acquisition_engine_entitlement(
+            db,
+            workspace_id=int(workspace_id),
+            engine_key="desktop_trading",
+        )
+        return {"providers": provider_catalog()}
+    except EntitlementError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from None
+
+
+@router.post(
+    "/enrollments",
+    dependencies=[
+        Depends(_require_workspace_operator),
+        Depends(_DESKTOP_ENGINE_MANAGE),
+    ],
+    summary="Create a temporary Provider Enrollment V2 record",
+    status_code=201,
+)
+@with_workspace_rls_context
+def create_provider_enrollment(
+    workspace_id: int,
+    enrollment_request: ProviderEnrollmentCreateRequest,
+    idempotency_key: str = Header(..., alias="Idempotency-Key", min_length=8, max_length=128),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.verify.manage")),
+):
+    _require_provider_enrollment_enabled()
+    try:
+        ensure_acquisition_engine_entitlement(
+            db,
+            workspace_id=int(workspace_id),
+            engine_key="desktop_trading",
+            provider_code=enrollment_request.provider_key,
+        )
+        result = provider_enrollment_service.create_enrollment(
+            db,
+            workspace_id=int(workspace_id),
+            user_id=int(current_user.id),
+            provider_key=enrollment_request.provider_key,
+            connection_name=enrollment_request.connection_name,
+            environment=enrollment_request.environment,
+            synchronization_profile=enrollment_request.synchronization_profile,
+            evidence_categories=enrollment_request.evidence_categories,
+            idempotency_key=idempotency_key,
+            metadata=enrollment_request.metadata,
+        )
+        db.commit()
+        return result
+    except ProviderEnrollmentError as exc:
+        db.rollback()
+        raise _provider_enrollment_error(exc) from None
+    except EntitlementError as exc:
+        db.rollback()
+        raise HTTPException(status_code=403, detail=str(exc)) from None
+    except Exception:
+        db.rollback()
+        raise
+
+
+@router.get(
+    "/enrollments",
+    dependencies=[
+        Depends(_require_workspace_operator),
+        Depends(_DESKTOP_ENGINE_MANAGE),
+    ],
+    summary="List temporary Provider Enrollment V2 records",
+)
+@with_workspace_rls_context
+def list_provider_enrollments(
+    workspace_id: int,
+    limit: int = 50,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.verify.manage")),
+):
+    _require_provider_enrollment_enabled()
+    bounded_limit = max(1, min(int(limit), 100))
+    try:
+        results = provider_enrollment_service.list_enrollments(
+            db,
+            workspace_id=int(workspace_id),
+            limit=bounded_limit,
+        )
+        return {"enrollments": results}
+    except ProviderEnrollmentError as exc:
+        raise _provider_enrollment_error(exc) from None
+
+
+@router.get(
+    "/enrollments/{enrollment_id}",
+    dependencies=[
+        Depends(_require_workspace_operator),
+        Depends(_DESKTOP_ENGINE_MANAGE),
+    ],
+    summary="Get one temporary Provider Enrollment V2 record",
+)
+@with_workspace_rls_context
+def get_provider_enrollment(
+    workspace_id: int,
+    enrollment_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.verify.manage")),
+):
+    _require_provider_enrollment_enabled()
+    try:
+        return provider_enrollment_service.get_enrollment(
+            db,
+            workspace_id=int(workspace_id),
+            enrollment_id=str(enrollment_id),
+        )
+    except ProviderEnrollmentError as exc:
+        raise _provider_enrollment_error(exc) from None
+
+
+@router.post(
+    "/enrollments/{enrollment_id}/cancel",
+    dependencies=[
+        Depends(_require_workspace_operator),
+        Depends(_DESKTOP_ENGINE_MANAGE),
+    ],
+    summary="Cancel a temporary Provider Enrollment V2 record",
+)
+@with_workspace_rls_context
+def cancel_provider_enrollment(
+    workspace_id: int,
+    enrollment_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.verify.manage")),
+):
+    _require_provider_enrollment_enabled()
+    try:
+        result = provider_enrollment_service.cancel_enrollment(
+            db,
+            workspace_id=int(workspace_id),
+            user_id=int(current_user.id),
+            enrollment_id=str(enrollment_id),
+        )
+        db.commit()
+        return result
+    except ProviderEnrollmentError as exc:
+        db.rollback()
+        raise _provider_enrollment_error(exc) from None
+    except Exception:
+        db.rollback()
+        raise
+
+
+# ============================================================================
 # Connection Detail
 # ============================================================================
 @router.get(
@@ -2106,192 +2296,3 @@ __all__ = [
 ]
 
 
-
-# ============================================================================
-# Provider Enrollment V2 — common temporary enrollment control plane
-# ============================================================================
-
-def _require_provider_enrollment_enabled() -> None:
-    if not bool(getattr(settings, "PROVIDER_ENROLLMENT_ENABLED", False)):
-        raise HTTPException(
-            status_code=503,
-            detail={
-                "code": "provider_enrollment_v2_not_enabled",
-                "message": "Provider Enrollment V2 is not enabled for this deployment.",
-            },
-        )
-
-
-def _provider_enrollment_error(exc: ProviderEnrollmentError) -> HTTPException:
-    return HTTPException(
-        status_code=int(exc.http_status),
-        detail={"code": exc.code, "message": exc.message},
-    )
-
-
-@router.get(
-    "/enrollments/catalog",
-    dependencies=[
-        Depends(_require_workspace_member),
-        Depends(_DESKTOP_ENGINE_MANAGE),
-    ],
-    summary="Get Provider Enrollment V2 provider capabilities",
-)
-@with_workspace_rls_context
-def get_provider_enrollment_catalog(
-    workspace_id: int,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-    _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.verify.manage")),
-):
-    _require_provider_enrollment_enabled()
-    try:
-        ensure_acquisition_engine_entitlement(
-            db,
-            workspace_id=int(workspace_id),
-            engine_key="desktop_trading",
-        )
-        return {"providers": provider_catalog()}
-    except EntitlementError as exc:
-        raise HTTPException(status_code=403, detail=str(exc)) from None
-
-
-@router.post(
-    "/enrollments",
-    dependencies=[
-        Depends(_require_workspace_operator),
-        Depends(_DESKTOP_ENGINE_MANAGE),
-    ],
-    summary="Create a temporary Provider Enrollment V2 record",
-    status_code=201,
-)
-@with_workspace_rls_context
-def create_provider_enrollment(
-    workspace_id: int,
-    enrollment_request: ProviderEnrollmentCreateRequest,
-    idempotency_key: str = Header(..., alias="Idempotency-Key", min_length=8, max_length=128),
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-    _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.verify.manage")),
-):
-    _require_provider_enrollment_enabled()
-    try:
-        ensure_acquisition_engine_entitlement(
-            db,
-            workspace_id=int(workspace_id),
-            engine_key="desktop_trading",
-            provider_code=enrollment_request.provider_key,
-        )
-        result = provider_enrollment_service.create_enrollment(
-            db,
-            workspace_id=int(workspace_id),
-            user_id=int(current_user.id),
-            provider_key=enrollment_request.provider_key,
-            connection_name=enrollment_request.connection_name,
-            environment=enrollment_request.environment,
-            synchronization_profile=enrollment_request.synchronization_profile,
-            evidence_categories=enrollment_request.evidence_categories,
-            idempotency_key=idempotency_key,
-            metadata=enrollment_request.metadata,
-        )
-        db.commit()
-        return result
-    except ProviderEnrollmentError as exc:
-        db.rollback()
-        raise _provider_enrollment_error(exc) from None
-    except EntitlementError as exc:
-        db.rollback()
-        raise HTTPException(status_code=403, detail=str(exc)) from None
-    except Exception:
-        db.rollback()
-        raise
-
-
-@router.get(
-    "/enrollments",
-    dependencies=[
-        Depends(_require_workspace_operator),
-        Depends(_DESKTOP_ENGINE_MANAGE),
-    ],
-    summary="List temporary Provider Enrollment V2 records",
-)
-@with_workspace_rls_context
-def list_provider_enrollments(
-    workspace_id: int,
-    limit: int = 50,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-    _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.verify.manage")),
-):
-    _require_provider_enrollment_enabled()
-    bounded_limit = max(1, min(int(limit), 100))
-    try:
-        results = provider_enrollment_service.list_enrollments(
-            db,
-            workspace_id=int(workspace_id),
-            limit=bounded_limit,
-        )
-        return {"enrollments": results}
-    except ProviderEnrollmentError as exc:
-        raise _provider_enrollment_error(exc) from None
-
-
-@router.get(
-    "/enrollments/{enrollment_id}",
-    dependencies=[
-        Depends(_require_workspace_operator),
-        Depends(_DESKTOP_ENGINE_MANAGE),
-    ],
-    summary="Get one temporary Provider Enrollment V2 record",
-)
-@with_workspace_rls_context
-def get_provider_enrollment(
-    workspace_id: int,
-    enrollment_id: str,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-    _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.verify.manage")),
-):
-    _require_provider_enrollment_enabled()
-    try:
-        return provider_enrollment_service.get_enrollment(
-            db,
-            workspace_id=int(workspace_id),
-            enrollment_id=str(enrollment_id),
-        )
-    except ProviderEnrollmentError as exc:
-        raise _provider_enrollment_error(exc) from None
-
-
-@router.post(
-    "/enrollments/{enrollment_id}/cancel",
-    dependencies=[
-        Depends(_require_workspace_operator),
-        Depends(_DESKTOP_ENGINE_MANAGE),
-    ],
-    summary="Cancel a temporary Provider Enrollment V2 record",
-)
-@with_workspace_rls_context
-def cancel_provider_enrollment(
-    workspace_id: int,
-    enrollment_id: str,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-    _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.verify.manage")),
-):
-    _require_provider_enrollment_enabled()
-    try:
-        result = provider_enrollment_service.cancel_enrollment(
-            db,
-            workspace_id=int(workspace_id),
-            user_id=int(current_user.id),
-            enrollment_id=str(enrollment_id),
-        )
-        db.commit()
-        return result
-    except ProviderEnrollmentError as exc:
-        db.rollback()
-        raise _provider_enrollment_error(exc) from None
-    except Exception:
-        db.rollback()
-        raise
