@@ -17,10 +17,19 @@ class ChromiumRuntimeStatus:
 
 
 def playwright_browser_cache_dir() -> Path:
-    """Resolve Playwright's configured or default Linux browser cache."""
+    """Resolve the same browser cache used in Render's build and runtime."""
     configured = os.environ.get("PLAYWRIGHT_BROWSERS_PATH")
     if configured:
         return Path(configured).expanduser()
+
+    if os.getenv("RENDER", "").strip().lower() == "true":
+        # browser_runtime.py lives under backend/app/services/reporting_v2/renderers.
+        # parents[4] is the Render service root directory (backend/).
+        backend_root = Path(__file__).resolve().parents[4]
+        configured = str(backend_root / ".playwright-browsers")
+        os.environ["PLAYWRIGHT_BROWSERS_PATH"] = configured
+        return Path(configured)
+
     return Path.home() / ".cache" / "ms-playwright"
 
 
