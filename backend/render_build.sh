@@ -9,9 +9,10 @@ mkdir -p "$PLAYWRIGHT_BROWSERS_PATH"
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 
-# Install the exact Playwright-pinned headless Chromium shell and the Debian
-# shared libraries required to launch it. PDFRenderer launches headless=True.
-python -m playwright install --with-deps --only-shell chromium
+# Install only the exact Playwright-pinned headless Chromium shell.
+# Render's native build user cannot elevate to root; OS libraries must already
+# be present in the base runtime. CI installs them separately before this script.
+python -m playwright install --only-shell chromium
 
 # Fail the build unless the exact headless-shell executable used by
 # PDFRenderer can launch and emit a valid PDF.
