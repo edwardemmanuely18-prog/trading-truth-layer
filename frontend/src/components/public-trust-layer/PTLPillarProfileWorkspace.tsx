@@ -578,6 +578,12 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
         ) : null}
       </section>
 
+      {subject.subject_type !== "INSTITUTION" ? (
+        <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-950">
+          This P03 source integration currently requires an ACTIVE Institution subject linked to IEC. The pillar directory remains available for this subject, but exact Claim Operations, Trust Intelligence and Temporal Trust projections are not inferred for Fund or Strategy subjects until their authoritative relationship mapping is implemented.
+        </div>
+      ) : null}
+
       <PTLAnalyticsSection
         pillarNumber={pillar.pillar_number}
         selectedClaim={pillar.pillar_number === 12 ? selectedClaim : null}
