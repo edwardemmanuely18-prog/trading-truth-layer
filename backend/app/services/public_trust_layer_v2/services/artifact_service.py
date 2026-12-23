@@ -1725,20 +1725,20 @@ def create_artifact(db: Session, *, ucs: ClaimOperationsService, workspace_id: i
             pdf_render_started = perf_counter()
             try:
                 if verification_uri is not None and verification_ref is not None:
-                if verification_kind == "TVS_CLAIM":
-                    rendered = renderer.render_with_verification(
-                        document,
-                        verification_uri=verification_uri,
-                        verification_ref=verification_ref,
-                        verification_kind="TVS_CLAIM",
-                    )
-                else:
-                    rendered = renderer.render_with_verification(
-                        document,
-                        verification_uri=verification_uri,
-                        verification_ref=verification_ref,
-                        verification_kind=verification_kind,
-                    )
+                    if verification_kind == "TVS_CLAIM":
+                        rendered = renderer.render_with_verification(
+                            document,
+                            verification_uri=verification_uri,
+                            verification_ref=verification_ref,
+                            verification_kind="TVS_CLAIM",
+                        )
+                    else:
+                        rendered = renderer.render_with_verification(
+                            document,
+                            verification_uri=verification_uri,
+                            verification_ref=verification_ref,
+                            verification_kind=verification_kind,
+                        )
                 else:
                     rendered = renderer.render(document)
             except PDFRendererRuntimeError as exc:
