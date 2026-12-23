@@ -64,35 +64,54 @@ const WORKFLOW_GROUPS = [
 const ROLE_GROUPS = [
   {
     number: "01",
-    title: "Workspace and access governance",
-    description:
-      "Document membership, access profiles, scoped assignments, permission areas and elevated actions.",
+    title: "Workspace Owner",
+    description: "The designated owner profile starts with Operating access across all nine TTL domains. Purchased-plan entitlements, resource scope, canonical domain controls and mandatory workflow and security governance remain independently enforced.",
+    guidebookPath: "/guidebooks/roles/workspace-owner",
+    scope: "9 Operating · 0 Read-only · 0 No Access",
   },
   {
     number: "02",
-    title: "Evidence operations",
-    description:
-      "Document the actual permissions and procedures for connectivity, acquisition, evidence custody and record maintenance.",
+    title: "Workspace Administrator",
+    description: "A delegated workspace administration baseline. Dashboard is Read-only and Administration is Operating; the other seven operational domains are No Access. It does not confer ownership, verification authority or unrestricted domain access.",
+    guidebookPath: "/guidebooks/roles/workspace-administrator",
+    scope: "1 Operating · 1 Read-only · 7 No Access",
   },
   {
     number: "03",
-    title: "Claim, review and decision responsibilities",
-    description:
-      "Map claim authoring, evidence review, verification and approval duties to the actual system authorization model.",
+    title: "Domain Operator",
+    description: "An illustrative fund-operations baseline. Operating is limited to Evidence Acquisition, Evidence Registry and Claim Operations. Dashboard, Market Environment, Trust Intelligence and IIS are Read-only; Public Trust Layer and Administration are No Access.",
+    guidebookPath: "/guidebooks/roles/domain-operator",
+    scope: "3 Operating · 4 Read-only · 2 No Access",
   },
   {
     number: "04",
-    title: "Intelligence and investigation responsibilities",
-    description:
-      "Map access and operating duties for Trust Intelligence analysis, IIS intake, investigation, findings and action oversight.",
+    title: "Reviewer / Approver",
+    description: "A review-visibility baseline. Dashboard, Evidence Registry, Claim Operations, Trust Intelligence, IIS and Public Trust Layer are Read-only. Evidence Acquisition, Market Environment and Administration are No Access. The profile name does not itself grant Approve.",
+    guidebookPath: "/guidebooks/roles/reviewer-approver",
+    scope: "0 Operating · 6 Read-only · 3 No Access",
   },
   {
     number: "05",
-    title: "External participation and verification",
-    description:
-      "Document external participant access and public verification boundaries separately from internal workspace membership.",
+    title: "Auditor",
+    description: "A read-only inspection baseline across all nine TTL domains. It includes no operational modification or privilege-administration authority. Resource scope, confidentiality and audit-surface coverage continue to apply.",
+    guidebookPath: "/guidebooks/roles/auditor",
+    scope: "0 Operating · 9 Read-only · 0 No Access",
   },
-] as const;
+  {
+    number: "06",
+    title: "Billing Administrator",
+    description: "A conservative billing-administration baseline. Dashboard and Administration are Read-only; the other seven operational domains are No Access. Billing-specific sub-capabilities are governed separately.",
+    guidebookPath: "/guidebooks/roles/billing-administrator",
+    scope: "0 Operating · 2 Read-only · 7 No Access",
+  },
+  {
+    number: "07",
+    title: "Read-only Viewer",
+    description: "A workspace-wide read-only starting point across all nine domains. Resource-level and confidentiality restrictions still apply. No create, edit, submit, approve, publish, lock, export or administer authority is implied.",
+    guidebookPath: "/guidebooks/roles/read-only-viewer",
+    scope: "0 Operating · 9 Read-only · 0 No Access",
+  }
+] as const;;
 
 function FamilyTab({
   active,
@@ -287,7 +306,7 @@ export default function GuidebooksPage() {
           <div className="mt-3 grid gap-2 md:grid-cols-3">
             {GUIDEBOOK_FAMILIES.map((family) => {
               const Icon = FAMILY_ICONS[family.id];
-              const count = family.id === "domains" ? "08 domains" : family.id === "workflows" ? "Workflow library" : "Role library";
+              const count = family.id === "domains" ? "08 domains" : family.id === "workflows" ? "04 workflows" : "07 profiles";
               return (
                 <FamilyTab
                   key={family.id}
@@ -411,18 +430,26 @@ export default function GuidebooksPage() {
           <section className="mt-8">
             <SectionTitle
               eyebrow="Type 03 · Role-based guidebooks"
-              title="Professional responsibility library"
-              description="Role guidance will be mapped from the implemented access profiles, scoped assignments, page permissions and elevated actions. Professional titles will not be treated as system permissions."
+              title="System access profile library"
+              description="Seven published system access-profile templates. Each guide shows its nine-domain baseline, practical responsibilities, scope boundaries and separate elevated-action controls. The member's actual published assignment remains decisive."
             />
-            <div className="mt-4 grid gap-3 lg:grid-cols-2">
+            <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
               {ROLE_GROUPS.map((item) => (
-                <article key={item.number} className="rounded-xl border border-slate-200 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+                <article key={item.number} className="flex min-w-0 flex-col rounded-xl border border-slate-200 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono text-[9px] font-semibold tracking-[0.16em] text-slate-400">RESPONSIBILITY AREA {item.number}</span>
-                    <span className="rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-[8px] font-bold uppercase tracking-[0.09em] text-amber-800">Access audit pending</span>
+                    <span className="font-mono text-[9px] font-semibold tracking-[0.16em] text-slate-400">PROFILE {item.number}</span>
+                    <span className="rounded-md border border-blue-200 bg-blue-50 px-2 py-1 text-[8px] font-bold uppercase tracking-[0.09em] text-blue-800">Public preview</span>
                   </div>
                   <h3 className="mt-3 text-sm font-semibold text-slate-950">{item.title}</h3>
-                  <p className="mt-2 text-xs leading-5 text-slate-600">{item.description}</p>
+                  <p className="mt-2 flex-1 text-xs leading-5 text-slate-600">{item.description}</p>
+                  <p className="mt-4 border-t border-slate-100 pt-3 text-[9px] font-semibold uppercase tracking-[0.1em] text-slate-400">{item.scope}</p>
+                  <Link
+                    href={item.guidebookPath}
+                    className="mt-4 inline-flex min-h-10 items-center justify-between gap-2 rounded-lg border border-slate-900 bg-slate-950 px-3 py-2 text-[10px] font-semibold text-white transition hover:bg-slate-800"
+                  >
+                    Read role guidebook
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </Link>
                 </article>
               ))}
             </div>
@@ -431,7 +458,7 @@ export default function GuidebooksPage() {
 
         <footer className="mt-7 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-4 text-[9px] font-medium text-slate-400">
           <span>Trading Truth Layer · Guidebook Centre</span>
-          <span>Eight institutional domains · Three guidebook families</span>
+          <span>Eight institutional domains · Four workflow guides · Seven access profiles</span>
         </footer>
       </main>
     </div>
