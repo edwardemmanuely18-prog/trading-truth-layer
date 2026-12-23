@@ -76,11 +76,11 @@ Canonical system baselines are protected from ordinary replacement. Workspace Ow
 
 An access profile is a reusable starting template for the nine-domain base-access matrix. The profile helps administrators apply a consistent configuration; it does not independently grant a member access or embed elevated action permissions.
 
-The current system templates include Workspace Owner, Workspace Administrator, Domain Operator, Reviewer / Approver, Auditor, Billing Administrator and Read-only Viewer. Their names are descriptive starting points, not substitutes for the actual domain matrix, member assignment, resource scope or approval record.
+The eight active system templates are Workspace Owner, Workspace Administrator, Domain Operator, Reviewer, Approver, Auditor, Billing Administrator and Read-only Viewer. Their names are descriptive starting points, not substitutes for the actual domain matrix, member assignment, resource scope or approval record. The former combined Reviewer / Approver profile is archived for new assignments; its published version and historic assignments remain retained for reconstruction.
 
 A profile version records a particular base-access matrix. Custom profiles can be created only where the workspace's role model and commercial entitlement permit them. Versions move through draft, published and retired states; a published version is the version eligible for assignment. Existing versions are not rewritten when a successor version is created.
 
-A workspace administrator should review the full nine-domain matrix and the intended scope before assigning a published version. A profile called Reviewer / Approver does not, by its name, grant approval authority. A profile called Workspace Administrator does not transfer workspace ownership or override source-domain governance.
+A workspace administrator should review the full nine-domain matrix and intended scope before assigning a published version. Reviewer and Approver are separate active profiles: Reviewer examines evidence and records findings; Approver assesses a completed review package. Both use read-only base matrices. Neither profile name grants the elevated Approve action. A profile called Workspace Administrator does not transfer workspace ownership or override source-domain governance.
 
 ## 8. Elevated permissions and separation of duties
 
