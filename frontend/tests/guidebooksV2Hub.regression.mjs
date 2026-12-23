@@ -552,7 +552,7 @@ const WORKFLOW_GUIDES = [
       "Evidence Registry owns canonical evidence records.",
       "TVS owns claim verification.",
       "DRAFT", "VERIFIED", "PUBLISHED", "LOCKED",
-      "does not itself create canonical Registry evidence",
+      "does not itself create canonical evidence registration",
     ],
   },
   {
@@ -568,7 +568,7 @@ const WORKFLOW_GUIDES = [
       "Temporal Trust owns formal temporal events",
       "not established",
       "does not promise continuous detection",
-      "not an investment recommendation",
+      "investment recommendation",
     ],
   },
   {
@@ -588,7 +588,7 @@ const WORKFLOW_GUIDES = [
       "IIS-06 — Investigative analysis",
       "IIS-07 — Findings, conclusions and independent review",
       "IIS-08 — Reporting and disclosure",
-      "independent validation and issue resolution",
+      "completion, validation and issue resolution remain separate states",
     ],
   },
   {
