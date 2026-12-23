@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 from app.services.public_trust_layer_v2.commercial_entitlements import (
+    PTL_REPORTS_PUBLISH_KEY,
     ptl_features_required,
-    ptl_operation_entitlement_pending,
 )
 
 import hashlib
@@ -1477,7 +1477,7 @@ def _build_bundle(*, db: Session, workspace_id: int, included: list[Any], artifa
     return content, storage_key, lineage, scope, title
 
 
-@ptl_operation_entitlement_pending("ART-01 artifact type/issuer/audience plan allowlist not yet validated")
+@ptl_features_required(PTL_REPORTS_PUBLISH_KEY)
 def create_artifact(db: Session, *, ucs: ClaimOperationsService, workspace_id: int, actor_user_id: int, payload: PTLArtifactCreate) -> dict[str, Any]:  # PTL_PERFORMANCE_INSTRUMENTATION_1_0_0
     request_started = perf_counter()
     artifact_type = payload.artifact_type
