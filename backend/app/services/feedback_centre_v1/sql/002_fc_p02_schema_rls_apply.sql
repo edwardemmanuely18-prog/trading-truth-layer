@@ -1,5 +1,7 @@
 -- FC-P02 / 002 — ADDITIVE SCHEMA, RLS AND SEED APPLY
--- No customer submissions, staff grants, attachments or AI assessments are seeded.
+-- PostgreSQL 17 / Neon. Run only after 001 read-only preflight passes.
+-- Attachments are metadata-only; no storage upload endpoint is enabled.
+-- AI assessments are schema-only and have no runtime grants in FC-P02.
 BEGIN;
 
 CREATE SEQUENCE IF NOT EXISTS public.ttl_feedback_reference_seq_v1
@@ -64,9 +66,6 @@ CREATE TABLE IF NOT EXISTS public.ttl_feedback_items_v1 (
   CONSTRAINT fk_ttl_feedback_item_submitter_membership_v1
     FOREIGN KEY(workspace_id,submitter_user_id)
     REFERENCES public.workspace_memberships(workspace_id,user_id),
-  CONSTRAINT fk_ttl_feedback_item_type_v1
-    FOREIGN KEY(feedback_type_code) REFERENCES public.ttl_feedback_categories_v1(code) DEFERRABLE INITIALLY DEFERRED,
-  CONSTRAINT ck_ttl_feedback_item_type_v1 CHECK(feedback_type_code ~ '^[a-z][a-z0-9_]{0,63}$'),
   CONSTRAINT ck_ttl_feedback_item_sentiment_v1 CHECK(sentiment_code IN ('positive','negative','neutral','mixed','unspecified')),
   CONSTRAINT ck_ttl_feedback_item_visibility_v1 CHECK(visibility IN ('PRIVATE','WORKSPACE_SHARED')),
   CONSTRAINT ck_ttl_feedback_item_status_v1 CHECK(workflow_status IN ('RECEIVED','TRIAGE','UNDER_REVIEW','INVESTIGATION','AWAITING_SUBMITTER','ACTION_TRACKING','RESOLVED','DUPLICATE','CLOSED')),
@@ -222,6 +221,8 @@ CREATE TABLE IF NOT EXISTS public.ttl_feedback_platform_access_grants_v1 (
   CONSTRAINT ck_ttl_feedback_platform_revocation_v1 CHECK((grant_status='REVOKED' AND revoked_at IS NOT NULL AND revoked_by_user_id IS NOT NULL) OR grant_status<>'REVOKED'),
   CONSTRAINT ck_ttl_feedback_platform_version_v1 CHECK(row_version >= 1)
 );
+CREATE UNIQUE INDEX IF NOT EXISTS uq_ttl_feedback_platform_active_grant_v1
+  ON public.ttl_feedback_platform_access_grants_v1(user_id,capability_code) WHERE grant_status='ACTIVE';
 
 CREATE TABLE IF NOT EXISTS public.ttl_feedback_security_payloads_v1 (
   feedback_id uuid PRIMARY KEY,
@@ -235,6 +236,30 @@ CREATE TABLE IF NOT EXISTS public.ttl_feedback_security_payloads_v1 (
     REFERENCES public.ttl_feedback_items_v1(feedback_id,workspace_id),
   CONSTRAINT ck_ttl_feedback_security_ciphertext_v1 CHECK(octet_length(payload_ciphertext) BETWEEN 1 AND 1048576),
   CONSTRAINT ck_ttl_feedback_security_keyref_v1 CHECK(length(btrim(encryption_key_reference)) BETWEEN 1 AND 128)
+);
+
+CREATE TABLE IF NOT EXISTS public.ttl_feedback_ai_assessments_v1 (
+  assessment_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  feedback_id uuid NOT NULL,
+  workspace_id integer NOT NULL,
+  model_identifier varchar(128) NOT NULL,
+  prompt_version varchar(64) NOT NULL,
+  suggested_type_code varchar(64) NULL,
+  suggested_sentiment_code varchar(32) NULL,
+  suggested_product_area_code varchar(64) NULL,
+  confidence numeric(5,4) NULL,
+  summary_text varchar(2000) NULL,
+  similar_feedback_ids uuid[] NOT NULL DEFAULT '{}'::uuid[],
+  assessment_payload_json jsonb NOT NULL DEFAULT '{}'::jsonb,
+  review_state varchar(24) NOT NULL DEFAULT 'PENDING_HUMAN',
+  reviewed_by_user_id integer NULL REFERENCES public.users(id),
+  reviewed_at timestamptz NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT fk_ttl_feedback_ai_item_v1 FOREIGN KEY(feedback_id,workspace_id)
+    REFERENCES public.ttl_feedback_items_v1(feedback_id,workspace_id),
+  CONSTRAINT ck_ttl_feedback_ai_confidence_v1 CHECK(confidence IS NULL OR confidence BETWEEN 0 AND 1),
+  CONSTRAINT ck_ttl_feedback_ai_review_state_v1 CHECK(review_state IN ('PENDING_HUMAN','CONFIRMED','REJECTED','SUPERSEDED')),
+  CONSTRAINT ck_ttl_feedback_ai_payload_v1 CHECK(jsonb_typeof(assessment_payload_json)='object' AND octet_length(assessment_payload_json::text) <= 16384)
 );
 
 CREATE INDEX IF NOT EXISTS ix_ttl_feedback_items_submitter_created_v1
@@ -253,8 +278,10 @@ CREATE INDEX IF NOT EXISTS ix_ttl_feedback_grants_user_capability_v1
   ON public.ttl_feedback_platform_access_grants_v1(user_id,capability_code,grant_status);
 CREATE INDEX IF NOT EXISTS ix_ttl_feedback_security_workspace_v1
   ON public.ttl_feedback_security_payloads_v1(workspace_id,created_at DESC);
+CREATE INDEX IF NOT EXISTS ix_ttl_feedback_ai_item_created_v1
+  ON public.ttl_feedback_ai_assessments_v1(workspace_id,feedback_id,created_at DESC);
 
--- Seed the initial taxonomy. Codes are immutable; labels may be adjusted in a later governed release.
+-- Controlled, versioned starter taxonomy. Product labels are not authorization data.
 INSERT INTO public.ttl_feedback_categories_v1(category_kind,code,display_name,description,sort_order)
 VALUES
  ('TYPE','positive_feedback','Positive feedback','Appreciation and successful user experiences.',10),
@@ -298,25 +325,6 @@ VALUES
  ('FREQUENCY','unknown','Unknown','Frequency not known.',50)
 ON CONFLICT(category_kind,code) DO NOTHING;
 
--- Composite category FKs, added after category seed.
-DO $fc_category_fk$
-BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='fk_ttl_feedback_item_type_category_v1') THEN
-    ALTER TABLE public.ttl_feedback_items_v1
-      ADD CONSTRAINT fk_ttl_feedback_item_type_category_v1
-      FOREIGN KEY('TYPE','feedback_type_code') REFERENCES public.ttl_feedback_categories_v1(category_kind,code);
-  END IF;
-END;
-$fc_category_fk$;
-
--- Replace the temporary single-column type FK with category-kind-bound composite FKs.
-ALTER TABLE public.ttl_feedback_items_v1 DROP CONSTRAINT IF EXISTS fk_ttl_feedback_item_type_v1;
-ALTER TABLE public.ttl_feedback_items_v1 DROP CONSTRAINT IF EXISTS fk_ttl_feedback_item_type_category_v1;
-ALTER TABLE public.ttl_feedback_items_v1
-  ADD CONSTRAINT fk_ttl_feedback_item_type_category_v1
-  FOREIGN KEY (workspace_id, feedback_type_code) REFERENCES public.ttl_feedback_items_v1(workspace_id,feedback_type_code) NOT VALID;
-
--- Category lookups are enforced by a trigger to keep category_kind explicit and avoid cross-kind code collisions.
 CREATE OR REPLACE FUNCTION public.ttl_feedback_assert_categories_v1()
 RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -336,7 +344,35 @@ CREATE TRIGGER trg_ttl_feedback_assert_categories_v1
 BEFORE INSERT OR UPDATE OF feedback_type_code,product_area_code,frequency_code
 ON public.ttl_feedback_items_v1 FOR EACH ROW EXECUTE FUNCTION public.ttl_feedback_assert_categories_v1();
 
--- Transaction-local request contexts are always established by authenticated server dependencies.
+CREATE OR REPLACE FUNCTION public.ttl_feedback_protect_item_identity_v1()
+RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF NEW.feedback_id <> OLD.feedback_id
+    OR NEW.workspace_id <> OLD.workspace_id
+    OR NEW.submitter_user_id <> OLD.submitter_user_id
+    OR NEW.public_reference <> OLD.public_reference
+    OR NEW.idempotency_key <> OLD.idempotency_key
+    OR NEW.feedback_type_code <> OLD.feedback_type_code
+    OR NEW.sentiment_code <> OLD.sentiment_code
+    OR NEW.product_area_code <> OLD.product_area_code
+    OR NEW.title <> OLD.title
+    OR NEW.description <> OLD.description
+    OR NEW.expected_outcome IS DISTINCT FROM OLD.expected_outcome
+    OR NEW.actual_outcome IS DISTINCT FROM OLD.actual_outcome
+    OR NEW.reproduction_steps IS DISTINCT FROM OLD.reproduction_steps
+    OR NEW.created_at <> OLD.created_at THEN
+   RAISE EXCEPTION 'FEEDBACK_ORIGINAL_SUBMISSION_FIELDS_IMMUTABLE';
+ END IF;
+ NEW.row_version := OLD.row_version + 1;
+ NEW.updated_at := now();
+ RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS trg_ttl_feedback_protect_item_identity_v1 ON public.ttl_feedback_items_v1;
+CREATE TRIGGER trg_ttl_feedback_protect_item_identity_v1
+BEFORE UPDATE ON public.ttl_feedback_items_v1
+FOR EACH ROW EXECUTE FUNCTION public.ttl_feedback_protect_item_identity_v1();
+
+-- All customer and platform feedback tables use forced RLS.
 ALTER TABLE public.ttl_feedback_categories_v1 ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.ttl_feedback_categories_v1 FORCE ROW LEVEL SECURITY;
 ALTER TABLE public.ttl_feedback_items_v1 ENABLE ROW LEVEL SECURITY;
@@ -357,13 +393,16 @@ ALTER TABLE public.ttl_feedback_platform_access_grants_v1 ENABLE ROW LEVEL SECUR
 ALTER TABLE public.ttl_feedback_platform_access_grants_v1 FORCE ROW LEVEL SECURITY;
 ALTER TABLE public.ttl_feedback_security_payloads_v1 ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.ttl_feedback_security_payloads_v1 FORCE ROW LEVEL SECURITY;
+ALTER TABLE public.ttl_feedback_ai_assessments_v1 ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.ttl_feedback_ai_assessments_v1 FORCE ROW LEVEL SECURITY;
 
 DO $fc_policies$
 BEGIN
-  -- Catalogue is visible to authenticated users; platform mutation remains restricted.
   DROP POLICY IF EXISTS ttl_feedback_categories_read_v1 ON public.ttl_feedback_categories_v1;
   CREATE POLICY ttl_feedback_categories_read_v1 ON public.ttl_feedback_categories_v1
-    FOR SELECT TO ttl_app_runtime USING (is_active AND COALESCE(NULLIF(current_setting('ttl.user_id',true),''),'') <> '');
+    FOR SELECT TO ttl_app_runtime USING (
+      is_active AND COALESCE(NULLIF(current_setting('ttl.user_id',true),''),'') <> ''
+    );
   DROP POLICY IF EXISTS ttl_feedback_categories_platform_v1 ON public.ttl_feedback_categories_v1;
   CREATE POLICY ttl_feedback_categories_platform_v1 ON public.ttl_feedback_categories_v1
     FOR ALL TO ttl_app_runtime
@@ -403,13 +442,14 @@ BEGIN
         visibility_class='CUSTOMER_VISIBLE'
         AND EXISTS (SELECT 1 FROM public.ttl_feedback_items_v1 i
           WHERE i.feedback_id=ttl_feedback_messages_v1.feedback_id
-            AND i.workspace_id=ttl_feedback_messages_v1.workspace_id)
+            AND i.workspace_id=ttl_feedback_messages_v1.workspace_id
+            AND i.submitter_user_id=NULLIF(current_setting('ttl.user_id',true),'')::integer)
       )
     );
   DROP POLICY IF EXISTS ttl_feedback_messages_insert_v1 ON public.ttl_feedback_messages_v1;
   CREATE POLICY ttl_feedback_messages_insert_v1 ON public.ttl_feedback_messages_v1
     FOR INSERT TO ttl_app_runtime WITH CHECK (
-      (COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true')
+      COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true'
       OR (
         workspace_id=NULLIF(current_setting('ttl.workspace_id',true),'')::integer
         AND author_user_id=NULLIF(current_setting('ttl.user_id',true),'')::integer
@@ -435,15 +475,14 @@ BEGIN
       )
     );
   DROP POLICY IF EXISTS ttl_feedback_events_insert_v1 ON public.ttl_feedback_events_v1;
-  CREATE POLICY ttl_feedback_events_insert_v1 ON public.ttl_feedback_events_v1
-    FOR INSERT TO ttl_app_runtime WITH CHECK (
-      COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true'
-      OR (
-        workspace_id=NULLIF(current_setting('ttl.workspace_id',true),'')::integer
-        AND actor_user_id=NULLIF(current_setting('ttl.user_id',true),'')::integer
-        AND actor_kind='CUSTOMER' AND visibility_class='CUSTOMER_VISIBLE'
-      )
-    );
+  CREATE POLICY ttl_feedback_events_insert_v1 ON public.ttl_feedback_events_v1 WITH CHECK (
+    COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true'
+    OR (
+      workspace_id=NULLIF(current_setting('ttl.workspace_id',true),'')::integer
+      AND actor_user_id=NULLIF(current_setting('ttl.user_id',true),'')::integer
+      AND actor_kind='CUSTOMER' AND visibility_class='CUSTOMER_VISIBLE'
+    )
+  );
 
   DROP POLICY IF EXISTS ttl_feedback_assignment_platform_v1 ON public.ttl_feedback_assignments_v1;
   CREATE POLICY ttl_feedback_assignment_platform_v1 ON public.ttl_feedback_assignments_v1
@@ -458,29 +497,17 @@ BEGIN
     FOR ALL TO ttl_app_runtime USING (COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true')
     WITH CHECK (COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true');
 
-  DROP POLICY IF EXISTS ttl_feedback_attachments_read_v1 ON public.ttl_feedback_attachments_v1;
-  CREATE POLICY ttl_feedback_attachments_read_v1 ON public.ttl_feedback_attachments_v1
+  DROP POLICY IF EXISTS ttl_feedback_attachments_platform_read_v1 ON public.ttl_feedback_attachments_v1;
+  CREATE POLICY ttl_feedback_attachments_platform_read_v1 ON public.ttl_feedback_attachments_v1
     FOR SELECT TO ttl_app_runtime USING (
       COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true'
-      OR (
-        scan_status='CLEAN' AND visibility_class='CUSTOMER_VISIBLE'
-        AND workspace_id=NULLIF(current_setting('ttl.workspace_id',true),'')::integer
-        AND EXISTS (SELECT 1 FROM public.ttl_feedback_items_v1 i
-          WHERE i.feedback_id=ttl_feedback_attachments_v1.feedback_id
-            AND i.workspace_id=ttl_feedback_attachments_v1.workspace_id
-            AND i.submitter_user_id=NULLIF(current_setting('ttl.user_id',true),'')::integer)
-      )
     );
-  DROP POLICY IF EXISTS ttl_feedback_attachments_platform_write_v1 ON public.ttl_feedback_attachments_v1;
-  CREATE POLICY ttl_feedback_attachments_platform_write_v1 ON public.ttl_feedback_attachments_v1
-    FOR ALL TO ttl_app_runtime USING (COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true')
-    WITH CHECK (COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true');
 
   DROP POLICY IF EXISTS ttl_feedback_grants_self_read_v1 ON public.ttl_feedback_platform_access_grants_v1;
   CREATE POLICY ttl_feedback_grants_self_read_v1 ON public.ttl_feedback_platform_access_grants_v1
     FOR SELECT TO ttl_app_runtime USING (
       user_id=NULLIF(current_setting('ttl.user_id',true),'')::integer
-      OR COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true'
+      OR COALESCE(NULLIF(current_setting('ttl.feedback_access_manage',true),''),'false')='true'
     );
   DROP POLICY IF EXISTS ttl_feedback_grants_manage_v1 ON public.ttl_feedback_platform_access_grants_v1;
   CREATE POLICY ttl_feedback_grants_manage_v1 ON public.ttl_feedback_platform_access_grants_v1
@@ -498,19 +525,30 @@ BEGIN
       COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true'
       AND COALESCE(NULLIF(current_setting('ttl.feedback_security_access',true),''),'false')='true'
     );
+
+  DROP POLICY IF EXISTS ttl_feedback_ai_platform_v1 ON public.ttl_feedback_ai_assessments_v1;
+  CREATE POLICY ttl_feedback_ai_platform_v1 ON public.ttl_feedback_ai_assessments_v1
+    FOR ALL TO ttl_app_runtime USING (
+      COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true'
+    )
+    WITH CHECK (
+      COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true'
+    );
 END;
 $fc_policies$;
 
+GRANT SELECT ON public.ttl_feedback_categories_v1 TO ttl_app_runtime;
 GRANT SELECT,INSERT,UPDATE ON public.ttl_feedback_items_v1 TO ttl_app_runtime;
 GRANT SELECT,INSERT ON public.ttl_feedback_messages_v1 TO ttl_app_runtime;
 GRANT SELECT,INSERT ON public.ttl_feedback_events_v1 TO ttl_app_runtime;
 GRANT SELECT,INSERT ON public.ttl_feedback_assignments_v1 TO ttl_app_runtime;
 GRANT SELECT,INSERT ON public.ttl_feedback_decisions_v1 TO ttl_app_runtime;
 GRANT SELECT,INSERT,UPDATE ON public.ttl_feedback_links_v1 TO ttl_app_runtime;
-GRANT SELECT,INSERT ON public.ttl_feedback_attachments_v1 TO ttl_app_runtime;
-GRANT SELECT,INSERT,UPDATE ON public.ttl_feedback_categories_v1 TO ttl_app_runtime;
+-- Metadata-only in FC-P02: SELECT is permitted under platform RLS; no upload writer is enabled.
+GRANT SELECT ON public.ttl_feedback_attachments_v1 TO ttl_app_runtime;
 GRANT SELECT,INSERT,UPDATE ON public.ttl_feedback_platform_access_grants_v1 TO ttl_app_runtime;
 GRANT SELECT,INSERT,UPDATE ON public.ttl_feedback_security_payloads_v1 TO ttl_app_runtime;
+-- AI table intentionally has no ttl_app_runtime privileges in FC-P02.
 GRANT USAGE,SELECT ON SEQUENCE public.ttl_feedback_reference_seq_v1 TO ttl_app_runtime;
 
 COMMIT;
