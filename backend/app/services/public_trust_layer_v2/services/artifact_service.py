@@ -127,6 +127,14 @@ class PTLArtifactSourceUnavailable(RuntimeError):
     pass
 
 
+def _use_native_allocator_pdf_renderer(artifact_type: str) -> bool:
+    """Use browser-free ReportLab rendering only for Render allocator reports."""
+    return (
+        str(artifact_type).strip().upper() == "ALLOCATOR_DUE_DILIGENCE_REPORT"
+        and os.getenv("RENDER", "").strip().lower() == "true"
+    )
+
+
 _PTL_PDF_ARTIFACT_TYPES = frozenset({
     "VERIFICATION_CERTIFICATE",
     "ALLOCATOR_DUE_DILIGENCE_REPORT",
@@ -1833,10 +1841,7 @@ def create_artifact(db: Session, *, ucs: ClaimOperationsService, workspace_id: i
 
         # Embed the exact canonical TVS locator before the final PDF bytes are
         # hashed, stored and registered. The QR is a locator, not PDF-byte proof.
-        use_native_allocator_renderer = (
-            artifact_type == "ALLOCATOR_DUE_DILIGENCE_REPORT"
-            and os.getenv("RENDER", "").strip().lower() == "true"
-        )
+        use_native_allocator_renderer = _use_native_allocator_pdf_renderer(artifact_type)
         renderer = (
             ReportLabAllocatorPDFRenderer()
             if use_native_allocator_renderer
