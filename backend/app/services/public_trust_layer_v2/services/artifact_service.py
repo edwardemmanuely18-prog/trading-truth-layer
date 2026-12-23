@@ -1342,13 +1342,16 @@ def _build_allocator_report(*, db: Session, ucs: ClaimOperationsService, workspa
         definition = _mapping(public_claim.get("claim"))
         lifecycle = _mapping(public_claim.get("claim_lifecycle"))
         verification = _mapping(public_claim.get("verification"))
+        claim_number = context.get("claim_number") or definition.get("claim_number") or context.get("claim_id") or "Not supplied"
+        claim_type = definition.get("claim_type") or context.get("claim_type") or "Not supplied"
+        claim_version = int(context.get("version_number") or 0)
+        lifecycle_status = lifecycle.get("status") or "Not established"
+        verification_state = verification.get("state") or "Not available"
         selected_claim_rows.append((
-            str(context.get("claim_number") or definition.get("claim_number") or context.get("claim_id") or "Not supplied"),
+            f"{claim_number} · {format_semantic_label(claim_type)}",
             str(definition.get("name") or context.get("claim_name") or "Canonical claim"),
-            _semantic_table_value(definition.get("claim_type") or context.get("claim_type") or "Not supplied"),
-            int(context.get("version_number") or 0),
-            _semantic_table_value(lifecycle.get("status") or "Not established"),
-            _semantic_table_value(verification.get("state") or "Not available"),
+            f"Version {claim_version} · {format_semantic_label(lifecycle_status)}",
+            format_semantic_label(verification_state),
         ))
     sections.append(ReportSection(
         section_id="selected_claim_register",
@@ -1361,7 +1364,7 @@ def _build_allocator_report(*, db: Session, ucs: ClaimOperationsService, workspa
             TableBlock(
                 block_id="selected-claims-table",
                 title="Selected claim versions",
-                columns=("Claim", "Canonical claim", "Type", "Version", "Lifecycle", "Verification result"),
+                columns=("Claim and type", "Canonical claim", "Version and lifecycle", "Verification result"),
                 rows=tuple(selected_claim_rows),
             ),
         ),
