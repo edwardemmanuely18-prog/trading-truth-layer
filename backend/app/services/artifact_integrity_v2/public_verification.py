@@ -9,7 +9,6 @@ session owns integrity records, signing-key reads, public grants, and events.
 from __future__ import annotations
 
 import hashlib
-import hashlib
 import json
 import logging
 import os
