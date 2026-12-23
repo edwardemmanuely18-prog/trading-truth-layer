@@ -44,7 +44,7 @@ jobs:
         run: npx tsc --noEmit --pretty false
 
       - name: Lint guidebooks hub and reader
-        run: npx eslint src/app/guidebooks/page.tsx src/app/guidebooks/domains/evidence-acquisition/page.tsx src/app/guidebooks/domains/evidence-registry/page.tsx src/app/guidebooks/domains/claim-operations/page.tsx src/app/guidebooks/domains/market-environment/page.tsx src/app/guidebooks/domains/trust-intelligence/page.tsx src/app/guidebooks/domains/investigation-centre/page.tsx src/app/guidebooks/domains/public-trust-layer/page.tsx src/app/guidebooks/domains/administration/page.tsx src/components/guidebooks/Domain01GuidebookReader.tsx src/lib/guidebooks.ts
+        run: npx eslint src/app/guidebooks/page.tsx src/app/guidebooks/domains/evidence-acquisition/page.tsx src/app/guidebooks/domains/evidence-registry/page.tsx src/app/guidebooks/domains/claim-operations/page.tsx src/app/guidebooks/domains/market-environment/page.tsx src/app/guidebooks/domains/trust-intelligence/page.tsx src/app/guidebooks/domains/investigation-centre/page.tsx src/app/guidebooks/domains/public-trust-layer/page.tsx src/app/guidebooks/domains/administration/page.tsx src/app/guidebooks/workflows/evidence-to-claim-governance/page.tsx src/app/guidebooks/workflows/institutional-assessment-and-monitoring/page.tsx src/app/guidebooks/workflows/investigation-and-resolution/page.tsx src/app/guidebooks/workflows/external-verification-and-disclosure/page.tsx src/components/guidebooks/Domain01GuidebookReader.tsx src/lib/guidebooks.ts
 
       - name: Build frontend
         run: npm run build

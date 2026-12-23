@@ -31,29 +31,33 @@ const WORKFLOW_GROUPS = [
     number: "01",
     title: "Evidence-to-claim governance",
     description:
-      "Map how source information becomes canonical evidence, how claims are established, and where review and verification controls apply.",
+      "Follow source authorization and collection through canonical evidence, claim-specific review, independent governance, TVS verification and the claim lifecycle.",
     scope: "Cross-domain workflow",
+    guidebookPath: "/guidebooks/workflows/evidence-to-claim-governance",
   },
   {
     number: "02",
     title: "Institutional assessment and monitoring",
     description:
-      "Map how claim-specific results, market context, Trust Intelligence states and monitoring information are consumed without conflating their ownership.",
+      "Connect claim evidence, governed market context, Trust Intelligence posture, temporal events and formal revalidation without merging source ownership.",
     scope: "Cross-domain workflow",
+    guidebookPath: "/guidebooks/workflows/institutional-assessment-and-monitoring",
   },
   {
     number: "03",
     title: "Investigation and resolution",
     description:
-      "Map intake, triage, authorization, case execution, findings, recommendations, action tracking and closure.",
+      "Follow governed intake, mandate and scope, evidence coordination, temporal reconstruction, findings, corrective actions, reporting and closure.",
     scope: "IIS workflow",
+    guidebookPath: "/guidebooks/workflows/investigation-and-resolution",
   },
   {
     number: "04",
     title: "External verification and disclosure",
     description:
-      "Map the authorization, evidence rights, audience, publication and withdrawal controls governing external information.",
+      "Trace exact-version claim verification, bounded disclosure, independent publication approvals, recipient rights and controlled withdrawal.",
     scope: "PTL workflow",
+    guidebookPath: "/guidebooks/workflows/external-verification-and-disclosure",
   },
 ] as const;
 
@@ -378,18 +382,25 @@ export default function GuidebooksPage() {
             <SectionTitle
               eyebrow="Type 02 · Institutional workflow guidebooks"
               title="Institutional workflow library"
-              description="Workflow guidebooks will be authored from end-to-end traces across the relevant domains, including evidence handoffs, decision gates and institutional outputs."
+              description="Four source-mapped end-to-end guides show how TTL domains hand off records, decisions and outputs while retaining clear ownership and approval boundaries."
             />
             <div className="mt-4 grid gap-3 lg:grid-cols-2">
               {WORKFLOW_GROUPS.map((item) => (
-                <article key={item.number} className="rounded-xl border border-slate-200 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+                <article key={item.number} className="flex min-w-0 flex-col rounded-xl border border-slate-200 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-mono text-[9px] font-semibold tracking-[0.16em] text-slate-400">WORKFLOW {item.number}</span>
-                    <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-[8px] font-bold uppercase tracking-[0.09em] text-slate-500">Mapping pending</span>
+                    <span className="rounded-md border border-blue-200 bg-blue-50 px-2 py-1 text-[8px] font-bold uppercase tracking-[0.09em] text-blue-800">Public preview</span>
                   </div>
                   <h3 className="mt-3 text-sm font-semibold text-slate-950">{item.title}</h3>
-                  <p className="mt-2 text-xs leading-5 text-slate-600">{item.description}</p>
+                  <p className="mt-2 flex-1 text-xs leading-5 text-slate-600">{item.description}</p>
                   <div className="mt-4 border-t border-slate-100 pt-3 text-[9px] font-semibold uppercase tracking-[0.12em] text-slate-400">{item.scope}</div>
+                  <Link
+                    href={item.guidebookPath}
+                    className="mt-4 inline-flex min-h-10 items-center justify-between gap-2 rounded-lg border border-slate-900 bg-slate-950 px-3 py-2 text-[10px] font-semibold text-white transition hover:bg-slate-800"
+                  >
+                    Read workflow guidebook
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </Link>
                 </article>
               ))}
             </div>
