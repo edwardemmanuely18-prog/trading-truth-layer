@@ -493,6 +493,90 @@ export type PTLInstitutionalClaimsProjection = {
   generated_at: string;
 };
 
+export type PTLInstitutionalClaimVersionTIAnalyticsProjection = {
+  domain: "trust-intelligence";
+  contract_version: string;
+  workspace_id: number;
+  claim_id: number;
+  version_number: number;
+  availability: {
+    status: string;
+    materialized: boolean;
+    reason: string;
+    message: string;
+  };
+  state: {
+    current: string | null;
+    historical: unknown;
+    confidence: string | null;
+    readiness: unknown;
+    stability: string | null;
+    trend: string | null;
+    state_id: string;
+  };
+  canonical_state: Record<string, unknown>;
+  pillar_intelligence: Record<string, {
+    pillar: string;
+    state: { current: string | null };
+    claim_id: number | null;
+    version_number: number | null;
+    lifecycle: string | null;
+    snapshot_id: string | null;
+    snapshot_generated_at: string | null;
+    verified_at: string | null;
+    certificate_id: string | null;
+    coverage_state: string | null;
+    freshness_state: string | null;
+    verification_state: string | null;
+    verification_band: string | null;
+    claim_verdict: string | null;
+    analytics: {
+      available: boolean;
+      observation_count: number | null;
+      computed_observation_count: number | null;
+      coverage_ratio: number | null;
+      signals: unknown[];
+    };
+    limitations: string[];
+    source: string;
+  }>;
+  subdomains: Record<string, unknown>;
+  limitations: string[];
+  provenance: Record<string, unknown>;
+  metadata: Record<string, unknown>;
+};
+
+export type PTLInstitutionalClaimVersionTimelineEvent = {
+  event_id: string;
+  event_type: string;
+  source_type: string;
+  dependency_key: string;
+  source_reference: string | null;
+  materiality: string;
+  effective_at: string | null;
+  observed_at: string | null;
+  timestamp_basis: "EFFECTIVE_AT" | "OBSERVED_AT";
+  affected_pillars: string[];
+  revalidation_scope: string | null;
+  trigger_family: string | null;
+  state_observation: Record<string, unknown>;
+};
+
+export type PTLInstitutionalClaimVersionEventsTimeline = {
+  workspace_id: number;
+  subject_id: string;
+  claim_id: number;
+  version_number: number;
+  count: number;
+  limit: number;
+  may_be_truncated: boolean;
+  events: PTLInstitutionalClaimVersionTimelineEvent[];
+  source: "TTL_TEMPORAL_CHANGE_EVENT_LEDGER";
+  owner: "TEMPORAL_TRUST";
+  read_mode: "EXACT_CLAIM_VERSION_BOUNDED_READ_ONLY";
+  historical_state_preserved: boolean;
+};
+
 export type PTLInstitutionalInvestigation = {
   investigation_id: string;
   title: string;
@@ -537,6 +621,49 @@ export function getPTLInstitutionalClaims(
 ): Promise<PTLInstitutionalClaimsProjection> {
   return apiFetch<PTLInstitutionalClaimsProjection>(
     institutionalIntelligencePath(workspaceId, subjectId, "claims"),
+    { method: "GET", cache: "no-store" },
+  );
+}
+
+export function getPTLInstitutionalClaimVersionTrustIntelligenceAnalytics(
+  workspaceId: number,
+  subjectId: string,
+  claimId: number,
+  versionNumber: number,
+): Promise<PTLInstitutionalClaimVersionTIAnalyticsProjection> {
+  if (!Number.isSafeInteger(claimId) || claimId < 1 || !Number.isSafeInteger(versionNumber) || versionNumber < 1) {
+    throw new Error("A positive canonical claim ID and version number are required.");
+  }
+  return apiFetch<PTLInstitutionalClaimVersionTIAnalyticsProjection>(
+    institutionalIntelligencePath(
+      workspaceId,
+      subjectId,
+      `claims/${encodeURIComponent(String(claimId))}/versions/${encodeURIComponent(String(versionNumber))}/trust-intelligence-analytics`,
+    ),
+    { method: "GET", cache: "no-store" },
+  );
+}
+
+export function getPTLInstitutionalClaimVersionEventsTimeline(
+  workspaceId: number,
+  subjectId: string,
+  claimId: number,
+  versionNumber: number,
+  limit = 25,
+): Promise<PTLInstitutionalClaimVersionEventsTimeline> {
+  if (!Number.isSafeInteger(claimId) || claimId < 1 || !Number.isSafeInteger(versionNumber) || versionNumber < 1) {
+    throw new Error("A positive canonical claim ID and version number are required.");
+  }
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+    throw new Error("The event timeline limit must be between 1 and 100.");
+  }
+  const query = new URLSearchParams({ limit: String(limit) });
+  return apiFetch<PTLInstitutionalClaimVersionEventsTimeline>(
+    `${institutionalIntelligencePath(
+      workspaceId,
+      subjectId,
+      `claims/${encodeURIComponent(String(claimId))}/versions/${encodeURIComponent(String(versionNumber))}/events-timeline`,
+    )}?${query.toString()}`,
     { method: "GET", cache: "no-store" },
   );
 }
