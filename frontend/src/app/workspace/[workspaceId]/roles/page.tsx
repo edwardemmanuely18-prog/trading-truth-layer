@@ -580,7 +580,7 @@ function WorkspaceRolesV2PageContent() {
                       <h2 className="text-xl font-semibold text-slate-950">Access profiles</h2>
                       <p className="mt-1 text-sm text-slate-500">TTL-maintained system templates and workspace-specific custom profiles.</p>
                     </div>
-                    <div className="text-xs text-slate-500">{profiles.length} available profiles</div>
+                    <div className="text-xs text-slate-500">{profiles.filter((profile) => profile.status === "active").length} active · {profiles.length} total profiles</div>
                   </div>
                   {profiles.length === 0 ? (
                     <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
