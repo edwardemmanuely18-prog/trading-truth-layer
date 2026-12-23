@@ -1366,38 +1366,42 @@ export default function DesktopProviderConnectionPage() {
                     </div>
                 </section>
 
-                <DesktopAgentEnrollmentPanel workspaceId={workspaceId} />
-                <DesktopAgentProviderSelectionPanel
-                    workspaceId={workspaceId}
-                    provider={provider}
-                    onSelectionChange={handleAgentProviderSelectionChange}
-                />
-                {agentBindingOutcome ? (
-                    <div className={`mt-3 rounded-lg border p-3 text-xs leading-5 ${agentBindingOutcome.ok ? "border-emerald-200 bg-emerald-50 text-emerald-900" : "border-amber-200 bg-amber-50 text-amber-950"}`} role="status">
-                        {agentBindingOutcome.message}
-                    </div>
-                ) : null}
-                {agentProviderSelection ? (
-                    <section className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-4" aria-live="polite">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div>
-                                <p className="text-[9px] font-bold uppercase tracking-[0.14em] text-emerald-800">Agent discovery context</p>
-                                <h2 className="mt-1 text-sm font-semibold text-emerald-950">{agentProviderSelection.installation_name}</h2>
-                                <p className="mt-1 text-[10px] text-emerald-800">{agentProviderSelection.agent_label} · {agentProviderSelection.integration_kind.replaceAll("_", " ")} · {agentProviderSelection.provider_status.replaceAll("_", " ")}</p>
-                                {agentProviderSelection.account_ref ? (
-                                    <p className="mt-1 text-[10px] text-emerald-800">
-                                        Account preview: {agentProviderSelection.account_label} · {agentProviderSelection.account_environment}
-                                    </p>
-                                ) : null}
+                {!isCTrader && !isTradeStation ? (
+                    <>
+                        <DesktopAgentEnrollmentPanel workspaceId={workspaceId} />
+                        <DesktopAgentProviderSelectionPanel
+                            workspaceId={workspaceId}
+                            provider={provider}
+                            onSelectionChange={handleAgentProviderSelectionChange}
+                        />
+                        {agentBindingOutcome ? (
+                            <div className={`mt-3 rounded-lg border p-3 text-xs leading-5 ${agentBindingOutcome.ok ? "border-emerald-200 bg-emerald-50 text-emerald-900" : "border-amber-200 bg-amber-50 text-amber-950"}`} role="status">
+                                {agentBindingOutcome.message}
                             </div>
-                            <span className="rounded-md border border-emerald-300 bg-white px-2.5 py-1 text-[9px] font-bold uppercase tracking-wide text-emerald-800">Selected for connection binding</span>
-                        </div>
-                        <p className="mt-2 text-[10px] leading-5 text-emerald-900">
-                            {isMT5
-                                ? "The selected installation and opaque account reference are checked against a fresh local scan. Verification attaches read-only to the already-running terminal; no login, order or trade command is issued."
-                                : "The selected installation and opaque account reference will be attached to the Provider Connection after it is created. TTL rechecks the current Agent heartbeat, inventory checksum, installation/account relationship and environment. This selection does not authenticate, test, or verify the provider."}
-                        </p>
-                    </section>
+                        ) : null}
+                        {agentProviderSelection ? (
+                            <section className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-4" aria-live="polite">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <div>
+                                        <p className="text-[9px] font-bold uppercase tracking-[0.14em] text-emerald-800">Agent discovery context</p>
+                                        <h2 className="mt-1 text-sm font-semibold text-emerald-950">{agentProviderSelection.installation_name}</h2>
+                                        <p className="mt-1 text-[10px] text-emerald-800">{agentProviderSelection.agent_label} · {agentProviderSelection.integration_kind.replaceAll("_", " ")} · {agentProviderSelection.provider_status.replaceAll("_", " ")}</p>
+                                        {agentProviderSelection.account_ref ? (
+                                            <p className="mt-1 text-[10px] text-emerald-800">
+                                                Account preview: {agentProviderSelection.account_label} · {agentProviderSelection.account_environment}
+                                            </p>
+                                        ) : null}
+                                    </div>
+                                    <span className="rounded-md border border-emerald-300 bg-white px-2.5 py-1 text-[9px] font-bold uppercase tracking-wide text-emerald-800">Selected for connection binding</span>
+                                </div>
+                                <p className="mt-2 text-[10px] leading-5 text-emerald-900">
+                                    {isMT5
+                                        ? "The selected installation and opaque account reference are checked against a fresh local scan. Verification attaches read-only to the already-running terminal; no login, order or trade command is issued."
+                                        : "The selected installation and opaque account reference will be attached to the Provider Connection after it is created. TTL rechecks the current Agent heartbeat, inventory checksum, installation/account relationship and environment. This selection does not authenticate, test, or verify the provider."}
+                                </p>
+                            </section>
+                        ) : null}
+                    </>
                 ) : null}
                 {isMT5 && mt5AgentVerification ? (
                     <section className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4" aria-live="polite">
