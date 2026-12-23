@@ -56,7 +56,7 @@ from app.services.entitlements_v2.resource_mappings import PTL_ENTITLEMENT_RESOU
 # It includes the parent IIS commercial entitlement and the INVESTIGATION_READ capability.
 from app.api.routes.investigation_center_v2 import _IIS_READ
 from app.api.routes.trust_intelligence_v2 import (
-    _TI_ADVANCED_MAPPED_ACCESS,
+    _TI_CORE_MAPPED_ACCESS,
     _get_institutional_profile_ti_projection,
 )
 from app.api.authorization_v2_deps import require_v2_intelligence_access
@@ -625,7 +625,7 @@ def get_institutional_subject_claim_version_ti(
     _ptl_access: Any = Depends(_PTL_SUBJECT_READ),
     _ptl_page_access: Any = Depends(_PTL_PROFILE_PAGE),
     _claims_access: Any = Depends(_CLAIMS_READ),
-    _ti_advanced_access: Any = Depends(_TI_ADVANCED_MAPPED_ACCESS),
+    _ti_core_access: Any = Depends(_TI_CORE_MAPPED_ACCESS),
 ) -> Any:
     """Read the bounded canonical TI projection for one subject-linked P12 version."""
     claim = _load_exact_subject_claim_version(
