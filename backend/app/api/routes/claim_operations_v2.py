@@ -422,8 +422,13 @@ def _publish_claim_notification_best_effort(
             int(workspace_id), event_label, type(exc).__name__,
         )
 
+# Materialization creates several bounded but non-trivial Registry/engine
+# projections. On the current 512 MiB Render instance, overlapping jobs can
+# exceed the process memory limit even when each job is valid on its own.
+# Serialize this work; the durable request lease remains the source of truth
+# for idempotency and recovery, while this executor bounds in-process memory.
 _MATERIALIZATION_EXECUTOR = ThreadPoolExecutor(
-    max_workers=2,
+    max_workers=1,
     thread_name_prefix="ucs-materialization",
 )
 _MATERIALIZATION_PROGRESS: dict[str, dict[str, Any]] = {}
