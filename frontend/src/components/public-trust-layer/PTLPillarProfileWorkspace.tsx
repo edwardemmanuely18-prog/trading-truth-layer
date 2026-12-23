@@ -171,7 +171,7 @@ function PTLAnalyticsSection({
           <h2 id="analytics-heading" className="text-sm font-semibold text-slate-950">Analytics</h2>
           <StatusPill>Authoritative domain integration</StatusPill>
         </div>
-        <p className="mt-2 text-xs leading-5 text-slate-600">This pillar's analytics belong to its authoritative domain service. Trust Intelligence is the P12 cross-pillar synthesis and is not substituted for the underlying P01–P11 analytics.</p>
+        <p className="mt-2 text-xs leading-5 text-slate-600">This pillar&apos;s analytics belong to its authoritative domain service. Trust Intelligence is the P12 cross-pillar synthesis and is not substituted for the underlying P01–P11 analytics.</p>
       </section>
     );
   }
@@ -402,20 +402,6 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
     return selected ?? availableClaimsForPillar[0] ?? null;
   }, [availableClaimsForPillar, selectedClaimVersionKey]);
 
-  useEffect(() => {
-    if (!availableClaimsForPillar.length) {
-      setSelectedClaimVersionKey("");
-      return;
-    }
-    const currentExists = availableClaimsForPillar.some(
-      (claim) => String(claim.claim_id) + ":" + String(claim.version_number) === selectedClaimVersionKey,
-    );
-    if (!currentExists) {
-      const first = availableClaimsForPillar[0];
-      setSelectedClaimVersionKey(String(first.claim_id) + ":" + String(first.version_number));
-    }
-  }, [availableClaimsForPillar, selectedClaimVersionKey]);
-
   const selectedClaimId = selectedClaim?.claim_id ?? null;
   const selectedClaimVersion = selectedClaim?.version_number ?? null;
   const selectedReadKey = selectedClaimId !== null && selectedClaimVersion !== null
@@ -425,14 +411,6 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
   useEffect(() => {
     let active = true;
     if (!selectedClaimId || !selectedClaimVersion || !selectedReadKey) {
-      setReadState({
-        key: "",
-        loading: false,
-        analytics: null,
-        analyticsError: null,
-        timeline: null,
-        timelineError: null,
-      });
       return () => { active = false; };
     }
 
@@ -490,7 +468,18 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
   const claimsProjection = isCurrentLoad ? loadState.claimsProjection : null;
   const claimsSectionUnavailable = isCurrentLoad && loadState.claimsSectionUnavailable;
   const error = isCurrentLoad ? loadState.error : null;
-  const profileReadState = selectedReadKey && readState.key === selectedReadKey ? readState : null;
+  const profileReadState = selectedReadKey
+    ? readState.key === selectedReadKey
+      ? readState
+      : {
+          key: selectedReadKey,
+          loading: true,
+          analytics: null,
+          analyticsError: null,
+          timeline: null,
+          timelineError: null,
+        }
+    : null;
 
   const directoryHref = getPTLPillarDirectoryHref(workspaceId, subjectId);
   const subjectHref = `/workspace/${workspaceId}/public-trust-layer/institutional-profile-access/${encodeURIComponent(subjectId)}`;
