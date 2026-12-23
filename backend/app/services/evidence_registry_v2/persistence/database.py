@@ -1788,6 +1788,10 @@ class DatabaseEvidenceRegistryPersistence(
                         claim_domain_conversion_seconds += domain_conversion_elapsed
                         claim_records_converted += len(batch_records)
 
+                        # Capture the page size before clearing its working list.
+                        # The accumulated domain records remain in records; this scalar
+                        # controls keyset pagination and accurate batch telemetry.
+                        batch_record_count = len(batch_records)
                         records.extend(batch_records)
 
                         # Drop ORM identity-map and page references immediately
@@ -1807,7 +1811,7 @@ class DatabaseEvidenceRegistryPersistence(
                             "query_ms=%.3f domain_conversion_ms=%.3f",
                             workspace_id,
                             batch_index,
-                            len(batch_records),
+                            batch_record_count,
                             batch_query_elapsed * 1000.0,
                             domain_conversion_elapsed * 1000.0,
                         )
@@ -1817,7 +1821,7 @@ class DatabaseEvidenceRegistryPersistence(
                             extra={
                                 "workspace_id": workspace_id,
                                 "batch_index": batch_index,
-                                "batch_size": len(batch_records),
+                                "batch_size": batch_record_count,
                                 "hydrated_record_count": len(records),
                             },
                         )
@@ -1825,7 +1829,7 @@ class DatabaseEvidenceRegistryPersistence(
                         cursor_registered_at = next_cursor_registered_at
                         cursor_evidence_id = next_cursor_evidence_id
 
-                        if len(batch_records) < batch_size:
+                        if batch_record_count < batch_size:
                             break
 
                     claim_fetch_elapsed = time.perf_counter() - claim_fetch_started
