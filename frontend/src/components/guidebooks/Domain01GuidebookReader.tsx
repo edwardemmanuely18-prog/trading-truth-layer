@@ -289,7 +289,7 @@ export default function Domain01GuidebookReader({
 
         <section className="mb-6 rounded-xl border border-slate-200 bg-slate-50 p-4 sm:p-5">
           <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.14em] text-slate-700">
-            <FileText className="h-4 w-4" /> Guidebook preview
+            <FileText className="h-4 w-4" /> {contentLabel === "Workflow" ? "Workflow guidebook preview" : "Domain guidebook preview"}
           </div>
           <p className="mt-2 max-w-5xl text-xs leading-6 text-slate-600 sm:text-sm">
             This guidebook is being reviewed. Available pages and record details may vary by workspace access.
