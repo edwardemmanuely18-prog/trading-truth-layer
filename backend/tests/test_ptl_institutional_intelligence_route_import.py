@@ -266,8 +266,61 @@ def test_claim_route_projects_exactly_mapped_claims_into_the_canonical_pillar_ca
 
     monkeypatch.setattr(route, "_active_institution_subject", lambda *args, **kwargs: (subject, profile))
     monkeypatch.setattr(route, "_institution_topology", lambda *args, **kwargs: ([], [connection]))
-    monkeypatch.setattr(route, "load_claim_cei_summaries", lambda *args, **kwargs: {})
-    monkeypatch.setattr(route, "load_institutional_claim_tvs_availability_summaries", lambda *args, **kwargs: {})
+    cei_summary = {
+        "availability": "CURRENT_HASH_MATCH",
+        "authority": "CLAIM_OPERATIONS_CEI",
+        "workspace_id": 44,
+        "claim_id": 701,
+        "version_number": 2,
+        "schema_version": "1.8.0",
+        "decision_state": "REVIEW_REQUIRED",
+        "decision_title": "Institutional source claim requires review",
+        "decision_summary": "The current CEI snapshot identifies two evidence gaps.",
+        "question_alignment_state": "ALIGNED",
+        "effective_question_state": "CURRENT",
+        "applicable_requirement_count": 5,
+        "evaluated_applicable_requirement_count": 5,
+        "requirements_with_evidence_gaps": 2,
+        "profile_requirement_count": 5,
+        "evaluated_requirement_count": 5,
+        "observed_registry_object_count": 3,
+        "revalidation_temporal_state": "CURRENT",
+        "revalidation_required": False,
+        "sections": {"key_findings": {"state": "AVAILABLE", "item_count": 2}},
+        "snapshot": {
+            "snapshot_revision_id": "revision-701-v2",
+            "composite_snapshot_id": "ucs-v2r:701:2:revision",
+            "generated_at": "2026-12-23T08:00:00+00:00",
+            "provenance_status": "CURRENT_HASH_MATCH",
+        },
+        "materialized_at": "2026-12-23T08:00:00+00:00",
+        "notice": "Exact-version CEI summary.",
+    }
+    tvs_summary = {
+        "availability": "CANONICAL_VERIFICATION_AVAILABLE",
+        "authority": "TVS",
+        "workspace_id": 44,
+        "claim_id": 701,
+        "version_number": 2,
+        "verification_path": "/verify/claim/cert-701",
+        "snapshot": {
+            "snapshot_revision_id": "revision-701-v2",
+            "composite_snapshot_id": "ucs-v2r:701:2:revision",
+            "generated_at": "2026-12-23T08:00:00+00:00",
+            "provenance_status": "CURRENT_HASH_MATCH",
+        },
+        "notice": "Exact-version canonical TVS locator.",
+    }
+    monkeypatch.setattr(
+        route,
+        "load_claim_cei_summaries",
+        lambda db, **kwargs: {(701, 2): cei_summary} if kwargs["workspace_id"] == 44 and kwargs["claim_versions"] == ((701, 2),) else {},
+    )
+    monkeypatch.setattr(
+        route,
+        "load_institutional_claim_tvs_availability_summaries",
+        lambda db, **kwargs: {(701, 2): tvs_summary} if kwargs["workspace_id"] == 44 and len(kwargs["claims"]) == 1 else {},
+    )
 
     result = route.get_institutional_subject_claims(
         workspace_id=44,
@@ -283,5 +336,9 @@ def test_claim_route_projects_exactly_mapped_claims_into_the_canonical_pillar_ca
     assert result["total_mapped_claim_versions"] == 1
     assert result["pillars"][0]["mapped_claim_count"] == 1
     assert result["pillars"][0]["claims"][0]["claim_id"] == 701
+    projected_claim = result["pillars"][0]["claims"][0]
+    assert projected_claim["version_number"] == 2
+    assert projected_claim["claim_evidence_intelligence"] == cei_summary
+    assert projected_claim["tvs_verification"] == tvs_summary
     assert result["pillars"][11]["role"] == "CROSS_PILLAR_SYNTHESIS"
     assert result["pillars"][11]["synthesis_of_pillars"] == list(range(1, 12))

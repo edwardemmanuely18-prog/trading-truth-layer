@@ -22,7 +22,9 @@ import {
   getPTLInstitutionalClaimVersionTrustIntelligenceAnalytics,
   getPTLInstitutionalClaimVersionEventsTimeline,
   getPTLSubject,
+  type PTLClaimCEISummary,
   type PTLInstitutionalClaim,
+  type PTLInstitutionalClaimTVSSummary,
   type PTLInstitutionalClaimPillar,
   type PTLInstitutionalClaimsProjection,
   type PTLInstitutionalClaimVersionTIAnalyticsProjection,
@@ -83,12 +85,206 @@ function StatusPill({ children, tone = "slate" }: { children: ReactNode; tone?: 
   return <span className={`inline-flex max-w-full items-center rounded-full border px-2.5 py-1 text-[9px] font-semibold ${styles[tone]}`}>{children}</span>;
 }
 
+const CEI_SUMMARY_SECTIONS = [
+  ["key_findings", "Key findings"],
+  ["strengths", "Strengths"],
+  ["weaknesses_limitations", "Weaknesses & limitations"],
+  ["observed_controls", "Observed controls"],
+  ["observed_risks", "Observed risks"],
+  ["revalidation_impact", "Revalidation impact"],
+  ["trust_drivers", "Trust drivers"],
+  ["revalidation_triggers", "Revalidation triggers"],
+  ["evidence_timeline", "Evidence timeline"],
+  ["relationship_dependencies", "Relationship dependencies"],
+] as const;
+
+function formatProjectionTimestamp(value: string | null | undefined): string {
+  if (!value) return "Not supplied";
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? "Timestamp unavailable" : parsed.toLocaleString();
+}
+
+function formatProjectionLabel(value: string | null | undefined): string {
+  if (!value) return "Not supplied";
+  return value.replaceAll("_", " ").toLowerCase().replace(/(^|\\s)\\S/g, (part) => part.toUpperCase());
+}
+
+function CEIClaimSummary({ summary }: { summary: PTLClaimCEISummary | null | undefined }) {
+  if (!summary) {
+    return (
+      <section aria-label="Claim Evidence Intelligence summary" className="rounded-xl border border-slate-200 bg-white p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h4 className="text-[10px] font-semibold text-slate-900">Claim Evidence Intelligence</h4>
+          <StatusPill>Summary not returned</StatusPill>
+        </div>
+        <p className="mt-2 text-[10px] leading-5 text-slate-600">No exact-version CEI summary was returned for this canonical claim version. No evidence assessment is inferred.</p>
+      </section>
+    );
+  }
+
+  const current = summary.availability === "CURRENT_HASH_MATCH";
+  const statusLabel = current
+    ? "Current hash match"
+    : summary.availability === "NO_CURRENT_HASH_MATCH"
+      ? "No current hash match"
+      : summary.availability === "CEI_NOT_MATERIALIZED"
+        ? "CEI not materialized"
+        : summary.availability === "IDENTITY_MISMATCH"
+          ? "Identity mismatch"
+          : summary.availability === "UNSUPPORTED_CEI_SCHEMA"
+            ? "Unsupported CEI schema"
+            : formatProjectionLabel(summary.availability);
+
+  return (
+    <section aria-label="Claim Evidence Intelligence summary" className="rounded-xl border border-slate-200 bg-white p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h4 className="text-[10px] font-semibold text-slate-900">Claim Evidence Intelligence</h4>
+          <p className="mt-0.5 text-[9px] text-slate-500">Canonical owner: Claim Operations · CEI</p>
+        </div>
+        <StatusPill tone={current ? "green" : "amber"}>{statusLabel}</StatusPill>
+      </div>
+
+      {current ? (
+        <>
+          <div className="mt-3 rounded-lg bg-slate-50 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Decision summary</div>
+              {summary.decision_state ? <StatusPill>{formatProjectionLabel(summary.decision_state)}</StatusPill> : null}
+            </div>
+            <div className="mt-1 text-xs font-semibold text-slate-950">{summary.decision_title ?? "No decision title supplied"}</div>
+            {summary.decision_summary ? <p className="mt-1 text-[10px] leading-5 text-slate-700">{summary.decision_summary}</p> : null}
+          </div>
+
+          <div className="mt-2 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+            <div className="rounded-lg border border-slate-200 p-2">
+              <div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Applicable requirements</div>
+              <div className="mt-1 text-xs font-semibold text-slate-900">
+                {summary.evaluated_applicable_requirement_count ?? "—"} / {summary.applicable_requirement_count ?? "—"}
+              </div>
+              <div className="mt-0.5 text-[9px] text-slate-500">Evaluated / applicable</div>
+            </div>
+            <div className="rounded-lg border border-slate-200 p-2">
+              <div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Requirements with evidence gaps</div>
+              <div className="mt-1 text-xs font-semibold text-slate-900">{summary.requirements_with_evidence_gaps ?? "—"}</div>
+              <div className="mt-0.5 text-[9px] text-slate-500">Canonical CEI count</div>
+            </div>
+            <div className="rounded-lg border border-slate-200 p-2">
+              <div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Observed Registry objects</div>
+              <div className="mt-1 text-xs font-semibold text-slate-900">{summary.observed_registry_object_count ?? "—"}</div>
+              <div className="mt-0.5 text-[9px] text-slate-500">Materialized observation count</div>
+            </div>
+            <div className="rounded-lg border border-slate-200 p-2">
+              <div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Revalidation</div>
+              <div className="mt-1 text-xs font-semibold text-slate-900">{formatProjectionLabel(summary.revalidation_temporal_state)}</div>
+              <div className="mt-0.5 text-[9px] text-slate-500">{summary.revalidation_required === null ? "Requirement not supplied" : summary.revalidation_required ? "Revalidation required" : "No revalidation currently required"}</div>
+            </div>
+          </div>
+
+          <div className="mt-2 grid gap-2 sm:grid-cols-2">
+            <div className="rounded-lg bg-slate-50 p-2">
+              <div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Question alignment</div>
+              <div className="mt-1 text-[10px] font-semibold text-slate-800">{formatProjectionLabel(summary.question_alignment_state)}</div>
+              <div className="mt-0.5 text-[9px] text-slate-500">Effective state: {formatProjectionLabel(summary.effective_question_state)}</div>
+            </div>
+            <div className="rounded-lg bg-slate-50 p-2">
+              <div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Requirement profile</div>
+              <div className="mt-1 text-[10px] font-semibold text-slate-800">{summary.evaluated_requirement_count ?? "—"} / {summary.profile_requirement_count ?? "—"} evaluated / profiled</div>
+            </div>
+          </div>
+
+          <details className="mt-3 rounded-lg border border-slate-200">
+            <summary className="cursor-pointer list-none px-3 py-2 text-[10px] font-semibold text-slate-800">
+              CEI section states and item counts
+            </summary>
+            <div className="grid gap-2 border-t border-slate-100 p-3 sm:grid-cols-2">
+              {CEI_SUMMARY_SECTIONS.map(([key, title]) => {
+                const section = summary.sections?.[key];
+                return (
+                  <div key={key} className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-2.5 py-2">
+                    <div className="min-w-0">
+                      <div className="text-[9px] font-semibold text-slate-800">{title}</div>
+                      <div className="mt-0.5 text-[9px] text-slate-500">{formatProjectionLabel(section?.state)}</div>
+                    </div>
+                    <span className="shrink-0 text-[10px] font-semibold tabular-nums text-slate-700">{section?.item_count ?? "—"} items</span>
+                  </div>
+                );
+              })}
+            </div>
+          </details>
+
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[9px] text-slate-500">
+            <span>Schema {summary.schema_version ?? "not supplied"} · Provenance {formatProjectionLabel(summary.snapshot?.provenance_status)}</span>
+            <span>Snapshot generated {formatProjectionTimestamp(summary.snapshot?.generated_at)}</span>
+          </div>
+        </>
+      ) : null}
+
+      <p className="mt-2 text-[9px] leading-5 text-slate-600">{summary.notice}</p>
+      <p className="mt-1 text-[9px] leading-5 text-slate-500">CEI item counts describe materialized content; they are not a sufficiency score. Full CEI detail remains in Claim Operations.</p>
+    </section>
+  );
+}
+
+function TVSClaimAvailability({ summary }: { summary: PTLInstitutionalClaimTVSSummary | null | undefined }) {
+  if (!summary) {
+    return (
+      <section aria-label="Trust Verification System availability" className="rounded-xl border border-slate-200 bg-white p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h4 className="text-[10px] font-semibold text-slate-900">Trust Verification System</h4>
+          <StatusPill>Availability not returned</StatusPill>
+        </div>
+        <p className="mt-2 text-[10px] leading-5 text-slate-600">No exact-version TVS availability summary was returned. No verification result is inferred.</p>
+      </section>
+    );
+  }
+
+  const available = summary.availability === "CANONICAL_VERIFICATION_AVAILABLE";
+  const outOfScope = summary.availability === "NOT_IN_LOCKED_PUBLIC_SCOPE";
+  const label = available
+    ? "Canonical record available"
+    : outOfScope
+      ? "Outside locked/public scope"
+      : summary.availability === "CANONICAL_VERIFICATION_UNAVAILABLE"
+        ? "Canonical verification unavailable"
+        : "Availability not confirmed";
+  const verificationHref = summary.verification_path?.startsWith("/")
+    && !summary.verification_path.startsWith("//")
+    ? summary.verification_path
+    : null;
+
+  return (
+    <section aria-label="Trust Verification System availability" className="rounded-xl border border-slate-200 bg-white p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h4 className="text-[10px] font-semibold text-slate-900">Trust Verification System</h4>
+          <p className="mt-0.5 text-[9px] text-slate-500">Canonical owner: TVS</p>
+        </div>
+        <StatusPill tone={available ? "green" : "amber"}>{label}</StatusPill>
+      </div>
+      <p className="mt-2 text-[10px] leading-5 text-slate-700">{summary.notice}</p>
+      {summary.snapshot ? (
+        <div className="mt-2 rounded-lg bg-slate-50 p-2 text-[9px] leading-5 text-slate-600">
+          Current snapshot provenance: {formatProjectionLabel(summary.snapshot.provenance_status)} · Generated {formatProjectionTimestamp(summary.snapshot.generated_at)}
+        </div>
+      ) : null}
+      {verificationHref ? (
+        <div className="mt-3">
+          <Link href={verificationHref} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-[10px] font-semibold text-slate-700 hover:bg-slate-50">
+            Open canonical verification record <ArrowRight className="h-3 w-3" aria-hidden="true" />
+          </Link>
+        </div>
+      ) : null}
+      <p className="mt-2 text-[9px] leading-5 text-slate-500">This profile reports record availability only. Verification result, band and score remain in the canonical PTL-02 verification record.</p>
+    </section>
+  );
+}
+
 function ClaimCard({ claim, workspaceId }: { claim: PTLInstitutionalClaim; workspaceId: number }) {
   const claimHref = claim.claim_id === null
     ? null
     : `/workspace/${workspaceId}/ucs/${claim.claim_id}?version_number=${claim.version_number}`;
-  const tvs = claim.tvs_verification;
-  const cei = claim.claim_evidence_intelligence;
+
   return (
     <article className="rounded-xl border border-slate-200 bg-white p-3.5">
       <div className="flex flex-wrap items-center gap-1.5">
@@ -97,22 +293,12 @@ function ClaimCard({ claim, workspaceId }: { claim: PTLInstitutionalClaim; works
         <span className="text-[9px] text-slate-500">Claim {claim.claim_number ?? claim.claim_id ?? "—"} · v{claim.version_number}</span>
       </div>
       <h3 className="mt-2 text-xs font-semibold text-slate-950">{claim.name}</h3>
-      <div className="mt-2 grid gap-2 sm:grid-cols-3">
-        <div className="rounded-lg bg-slate-50 p-2">
-          <div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">TVS verification</div>
-          <div className="mt-1 text-[10px] font-semibold text-slate-800">{tvs?.availability === "CANONICAL_VERIFICATION_AVAILABLE" ? "Canonical verification available" : tvs?.availability === "NOT_IN_LOCKED_PUBLIC_SCOPE" ? "Outside locked/public scope" : "Unavailable"}</div>
-        </div>
-        <div className="rounded-lg bg-slate-50 p-2">
-          <div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">CEI projection</div>
-          <div className="mt-1 text-[10px] font-semibold text-slate-800">{cei?.availability === "CURRENT_HASH_MATCH" ? "Current hash match" : cei?.availability ? cei.availability.replaceAll("_", " ").toLowerCase() : "Not returned"}</div>
-        </div>
-        <div className="rounded-lg bg-slate-50 p-2">
-          <div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Mapped connections</div>
-          <div className="mt-1 text-[10px] font-semibold text-slate-800">{claim.mapped_connection_count.toLocaleString()}</div>
-        </div>
+      <div className="mt-2 grid gap-2 sm:grid-cols-2">
+        <CEIClaimSummary summary={claim.claim_evidence_intelligence} />
+        <TVSClaimAvailability summary={claim.tvs_verification} />
       </div>
       <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-        <span className="text-[9px] text-slate-500">Canonical owner: Claim Operations · Exact claim version</span>
+        <span className="text-[9px] text-slate-500">Claim Operations · Exact claim version · {claim.mapped_connection_count.toLocaleString()} mapped connections</span>
         {claimHref ? (
           <Link href={claimHref} className="inline-flex items-center gap-1.5 rounded-lg bg-slate-950 px-3 py-2 text-[10px] font-semibold text-white hover:bg-slate-800">
             Open canonical claim <ArrowRight className="h-3 w-3" aria-hidden="true" />
