@@ -6,7 +6,6 @@ separate, already-verified RLS context and are never enabled by a route flag.
 from __future__ import annotations
 
 import base64
-import hashlib
 import json
 from datetime import datetime, timezone
 from typing import Any
@@ -39,11 +38,6 @@ class FeedbackAccessDenied(PermissionError):
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
-
-
-def _payload_digest(payload: dict[str, Any]) -> str:
-    raw = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-    return hashlib.sha256(raw).hexdigest()
 
 
 def _public_reference(db: Session, now: datetime) -> str:
@@ -79,7 +73,6 @@ def create_feedback_item(
     payload: dict[str, Any],
 ) -> dict[str, Any]:
     now = _utcnow()
-    digest = _payload_digest(payload)
     try:
         with db.begin_nested():
             item = FeedbackItemV1(
@@ -87,7 +80,6 @@ def create_feedback_item(
                 submitter_user_id=submitter_user_id,
                 public_reference=_public_reference(db, now),
                 idempotency_key=idempotency_key,
-                idempotency_payload_sha256=digest,
                 feedback_type_code=payload["feedback_type_code"],
                 sentiment_code=payload.get("sentiment_code", "unspecified"),
                 product_area_code=payload["product_area_code"],
@@ -163,7 +155,30 @@ def create_feedback_item(
         )
         if existing is None:
             raise
-        if existing.idempotency_payload_sha256 != digest:
+        comparable = {
+            "feedback_type_code": existing.feedback_type_code,
+            "sentiment_code": existing.sentiment_code,
+            "product_area_code": existing.product_area_code,
+            "title": existing.title,
+            "description": existing.description,
+            "expected_outcome": existing.expected_outcome,
+            "actual_outcome": existing.actual_outcome,
+            "reproduction_steps": existing.reproduction_steps,
+            "frequency_code": existing.frequency_code,
+            "user_reported_impact": existing.user_reported_impact,
+            "visibility": existing.visibility,
+            "allow_contact": existing.allow_contact,
+            "contact_channel": existing.contact_channel,
+            "route_key": existing.route_key,
+            "release_identifier": existing.release_identifier,
+        }
+        requested = {key: payload.get(key) for key in comparable}
+        # Defaults are normalized to their persisted values before comparison.
+        requested["sentiment_code"] = requested["sentiment_code"] or "unspecified"
+        requested["visibility"] = requested["visibility"] or "PRIVATE"
+        requested["allow_contact"] = True if requested["allow_contact"] is None else requested["allow_contact"]
+        requested["contact_channel"] = "IN_APP"
+        if comparable != requested:
             raise FeedbackConflict("IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_PAYLOAD") from exc
         return {
             "feedback_id": existing.feedback_id,
