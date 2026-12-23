@@ -6,6 +6,10 @@ from pypdf import PdfReader
 from app.services.reporting_v2.renderers.reportlab_allocator_renderer import (
     ReportLabAllocatorPDFRenderer,
 )
+from app.services.reporting_v2.contracts.report_metadata import (
+    ReportAudience,
+    ReportClassification,
+)
 
 
 def _allocator_document(sample_document):
@@ -15,8 +19,8 @@ def _allocator_document(sample_document):
         "domain": "PUBLIC_TRUST_LAYER",
         "title": "Allocator Due-Diligence Report — Meridian Crown Capital Partners",
         "subtitle": "Internal preview for institutional review",
-        "classification": "CONFIDENTIAL",
-        "intended_audience": "ALLOCATOR",
+        "classification": ReportClassification.CONFIDENTIAL,
+        "intended_audience": ReportAudience.ALLOCATOR,
         "purpose": "Evaluate the explicitly selected canonical claim versions.",
         "tags": ("PTL", "INTERNAL_PREVIEW"),
     })
