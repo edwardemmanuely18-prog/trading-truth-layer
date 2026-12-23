@@ -64,6 +64,7 @@ def _fake_headless_shell(root: Path) -> Path:
     )
     executable.parent.mkdir(parents=True, exist_ok=True)
     executable.write_bytes(b"synthetic browser executable")
+    executable.chmod(executable.stat().st_mode | 0o111)
     return executable
 
 
@@ -149,7 +150,7 @@ def test_runtime_error_detail_redacts_bearer_and_secret_values():
     assert error.stage == "chromium_launch_or_pdf_smoke_test"
     assert "very-secret-token" not in error.detail
     assert "another-secret" not in error.detail
-    assert "Bearer [redacted]" in error.detail
+    assert "Authorization: [redacted]" in error.detail
     assert "access_token=[redacted]" in error.detail
 
 
