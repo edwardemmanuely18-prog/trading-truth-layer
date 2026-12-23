@@ -36,12 +36,19 @@ class ChromiumRuntimeStatus:
 def _sanitize_runtime_detail(value: str, *, max_length: int = 500) -> str:
     """Keep operational diagnostics useful without echoing credentials."""
     detail = " ".join(str(value).split())
-    detail = re.sub(r"(?i)bearer\s+[^\s,;]+", "Bearer [redacted]", detail)
+    # Handle Authorization: Bearer <token> as one credential so the word
+    # "Bearer" itself is not retained as a misleading placeholder.
     detail = re.sub(
-        r"(?i)(authorization|access[_ -]?token|secret|password)(\s*[:=]\s*)[^\s,;]+",
+        r"(?i)(authorization\s*[:=]\s*)(?:bearer\s+)?[^\s,;]+",
+        r"\1[redacted]",
+        detail,
+    )
+    detail = re.sub(
+        r"(?i)(access[_ -]?token|secret|password)(\s*[:=]\s*)[^\s,;]+",
         r"\1\2[redacted]",
         detail,
     )
+    detail = re.sub(r"(?i)bearer\s+[^\s,;]+", "Bearer [redacted]", detail)
     return detail[:max_length]
 
 
