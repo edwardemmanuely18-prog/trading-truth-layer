@@ -19,8 +19,11 @@ from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
+from reportlab.graphics import renderPDF
+from reportlab.graphics.barcode.qr import QrCodeWidget
 from reportlab.platypus import (
     BaseDocTemplate,
+    Flowable,
     Frame,
     HRFlowable,
     ListFlowable,
@@ -174,6 +177,27 @@ def _value_text(value: Any) -> str:
     return str(value)
 
 
+class _VerificationQR(Flowable):
+    """Small, vector QR locator embedded in the final signed PDF."""
+
+    def __init__(self, value: str, size: float = 34 * mm):
+        super().__init__()
+        self.value = value
+        self.width = size
+        self.height = size
+        self._widget = QrCodeWidget(value)
+
+    def draw(self) -> None:
+        x0, y0, x1, y1 = self._widget.getBounds()
+        source_width = max(float(x1 - x0), 1.0)
+        source_height = max(float(y1 - y0), 1.0)
+        self.canv.saveState()
+        self.canv.translate(0, 0)
+        self.canv.scale(self.width / source_width, self.height / source_height)
+        renderPDF.draw(self._widget, self.canv, 0, 0)
+        self.canv.restoreState()
+
+
 class _TTLDocument(BaseDocTemplate):
     def __init__(self, buffer: BytesIO, *, title: str, classification: str, footer: str):
         self._report_title = title
@@ -246,6 +270,8 @@ class ReportLabAllocatorPDFRenderer:
         *,
         verification_uri: str | None = None,
         verification_ref: str | None = None,
+        verification_title: str | None = None,
+        verification_description: str | None = None,
     ) -> RenderedArtifact:
         from time import perf_counter
         started = perf_counter()
@@ -255,51 +281,55 @@ class ReportLabAllocatorPDFRenderer:
         classification = format_semantic_label(document.metadata.classification)
         footer = document.footer_note or document.metadata.report_id
         doc = _TTLDocument(buffer, title=title, classification=classification, footer=footer)
-        story: list[Any] = [
-            Spacer(1, 14 * mm),
-            Paragraph("TRADING TRUTH LAYER  /  INSTITUTIONAL ARTIFACT", styles["cover_label"]),
-            Paragraph(escape(title), styles["title"]),
-        ]
-        if document.metadata.subtitle:
-            story.append(Paragraph(escape(document.metadata.subtitle), styles["subtitle"]))
+        story: list[Any] = []
+        if document.include_cover:
+            story.extend([
+                Spacer(1, 14 * mm),
+                Paragraph("TRADING TRUTH LAYER  /  INSTITUTIONAL ARTIFACT", styles["cover_label"]),
+                Paragraph(escape(title), styles["title"]),
+            ])
+            if document.metadata.subtitle:
+                story.append(Paragraph(escape(document.metadata.subtitle), styles["subtitle"]))
         banner_style = ParagraphStyle(
             "TTLPreviewBanner", parent=styles["body"], fontName="Helvetica-Bold",
             textColor=colors.HexColor("#8A5A00"), backColor=WARNING,
             borderColor=colors.HexColor("#E6C56B"), borderWidth=0.6,
             borderPadding=8, spaceBefore=4, spaceAfter=12,
         )
-        story.append(Paragraph("INTERNAL PREVIEW ONLY — NOT PUBLISHED", banner_style))
+        if document.include_cover:
+            story.append(Paragraph("INTERNAL PREVIEW ONLY — NOT PUBLISHED", banner_style))
         created = format_timestamp(document.metadata.created_at)
-        metadata_rows = [
-            ("Report reference", document.metadata.report_id),
-            ("Report type", format_semantic_label(document.metadata.report_type)),
-            ("Classification", classification),
-            ("Intended audience", format_semantic_label(document.metadata.intended_audience)),
-            ("Subject", document.metadata.subject or "Not supplied"),
-            ("Issuer", document.metadata.issuer or "Trading Truth Layer"),
-            ("Generated", created),
-            ("Version", document.metadata.version),
-        ]
-        metadata_table = Table(
-            [[Paragraph(f"<b>{escape(label)}</b>", styles["table_cell"]),
-              Paragraph(escape(str(value)), styles["table_cell"])] for label, value in metadata_rows],
-            colWidths=[42 * mm, doc.width - 42 * mm],
-            hAlign="LEFT",
-        )
-        metadata_table.setStyle(TableStyle([
-            ("BACKGROUND", (0, 0), (0, -1), SURFACE),
-            ("BOX", (0, 0), (-1, -1), 0.45, BORDER),
-            ("INNERGRID", (0, 0), (-1, -1), 0.25, BORDER),
-            ("VALIGN", (0, 0), (-1, -1), "TOP"),
-            ("LEFTPADDING", (0, 0), (-1, -1), 7),
-            ("RIGHTPADDING", (0, 0), (-1, -1), 7),
-            ("TOPPADDING", (0, 0), (-1, -1), 6),
-            ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
-        ]))
-        story.extend([metadata_table, Spacer(1, 12 * mm)])
-        if document.metadata.purpose:
-            story.append(Paragraph(f"<b>Purpose:</b> {escape(document.metadata.purpose)}", styles["body"]))
-        story.append(PageBreak())
+        if document.include_cover:
+            metadata_rows = [
+                ("Report reference", document.metadata.report_id),
+                ("Report type", format_semantic_label(document.metadata.report_type)),
+                ("Classification", classification),
+                ("Intended audience", format_semantic_label(document.metadata.intended_audience)),
+                ("Subject", document.metadata.subject or "Not supplied"),
+                ("Issuer", document.metadata.issuer or "Trading Truth Layer"),
+                ("Generated", created),
+                ("Version", document.metadata.version),
+            ]
+            metadata_table = Table(
+                [[Paragraph(f"<b>{escape(label)}</b>", styles["table_cell"]),
+                  Paragraph(escape(str(value)), styles["table_cell"])] for label, value in metadata_rows],
+                colWidths=[42 * mm, doc.width - 42 * mm],
+                hAlign="LEFT",
+            )
+            metadata_table.setStyle(TableStyle([
+                ("BACKGROUND", (0, 0), (0, -1), SURFACE),
+                ("BOX", (0, 0), (-1, -1), 0.45, BORDER),
+                ("INNERGRID", (0, 0), (-1, -1), 0.25, BORDER),
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                ("LEFTPADDING", (0, 0), (-1, -1), 7),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 7),
+                ("TOPPADDING", (0, 0), (-1, -1), 6),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+            ]))
+            story.extend([metadata_table, Spacer(1, 12 * mm)])
+            if document.metadata.purpose:
+                story.append(Paragraph(f"<b>Purpose:</b> {escape(document.metadata.purpose)}", styles["body"]))
+            story.append(PageBreak())
 
         if document.include_contents:
             story.extend([
@@ -324,12 +354,19 @@ class ReportLabAllocatorPDFRenderer:
                 story.extend(self._block_flowables(block, styles, doc.width))
 
         story.extend(self._source_lineage_flowables(document, styles, doc.width))
+        if bool(verification_uri) != bool(verification_ref):
+            raise ValueError("verification_uri and verification_ref must be supplied together")
         if verification_uri and verification_ref:
             story.extend([
                 PageBreak(),
-                Paragraph("Verification reference", styles["section"]),
-                Paragraph("This reference is a locator only. It does not change the internal-preview publication state.", styles["body"]),
-                Paragraph(f"<b>Reference:</b> {escape(verification_ref)}", styles["body"]),
+                Paragraph(escape(verification_title or "Verify report authenticity"), styles["section"]),
+                Paragraph(
+                    escape(verification_description or "Scan the QR code or use the canonical URL to resolve the report's recorded verification status. The QR is a locator and does not itself establish authenticity."),
+                    styles["body"],
+                ),
+                _VerificationQR(verification_uri),
+                Spacer(1, 4 * mm),
+                Paragraph(f"<b>Report reference:</b> {escape(verification_ref)}", styles["body"]),
                 Paragraph(escape(verification_uri), styles["small"]),
             ])
 
@@ -357,6 +394,26 @@ class ReportLabAllocatorPDFRenderer:
         )
         _log("pdf.reportlab_renderer_total", started, pdf_bytes=len(pdf_bytes), byte_length=len(pdf_bytes))
         return artifact
+
+    def render_with_verification(
+        self,
+        document: ReportDocument,
+        *,
+        verification_uri: str,
+        verification_ref: str,
+        verification_kind: str = "PUBLIC_REPORT_V2",
+        verification_title: str | None = None,
+        verification_description: str | None = None,
+    ) -> RenderedArtifact:
+        if not verification_uri.strip() or not verification_ref.strip():
+            raise ValueError("verification URI and reference are required")
+        return self.render(
+            document,
+            verification_uri=verification_uri,
+            verification_ref=verification_ref,
+            verification_title=verification_title,
+            verification_description=verification_description,
+        )
 
     def _block_flowables(self, block: Any, styles: dict[str, ParagraphStyle], width: float) -> list[Any]:
         if isinstance(block, HeadingBlock):
