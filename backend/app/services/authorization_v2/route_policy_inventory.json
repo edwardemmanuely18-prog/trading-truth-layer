@@ -17327,7 +17327,7 @@
         "require_route_policy_ptl_subjects_read",
         "require_v2_optional_mapped_entitlement_feature_public_trust_page_fund_institution_strategy_profile_access",
         "require_v2_capability_claims_read_and_optional_entitlement_feature_claim_operations_access",
-        "require_v2_domain_access",
+        "require_v2_domain_claim_operations_read_only",
         "require_market_environment_claim_context_read_only",
         "get_ucs_service",
         "with_workspace_rls_context"
@@ -19905,6 +19905,26 @@
         "The adapter reuses the active Institution/IEC exact claim-version matcher, Claim Operations read access, Market Environment claim-context page access, operation entitlement and market-data eligibility checks.",
         "It reads the latest already-materialized snapshot by exact workspace/claim/version and never starts acquisition, provider calls, context resolution or snapshot materialization.",
         "The response is a bounded allowlisted projection; the full context payload is not returned. No DB migration or production DB operation is introduced."
+      ]
+    },
+    {
+      "date": "2026-12-23",
+      "change": "ptl_p03_evidence_market_exact_claim_context_route_reconciliation",
+      "source_artifact": "PTL-P03 subject-linked, read-only Market Environment exact claim-version snapshot adapter",
+      "router_registration_count": 65,
+      "prior_route_registration_count": 720,
+      "route_registration_count": 721,
+      "prior_unique_method_path_count": 716,
+      "unique_method_path_count": 717,
+      "known_duplicate_method_path_groups": 4,
+      "added_active_routes": [
+        "GET|/api/workspaces/{workspace_id}/public-trust-layer/subjects/{subject_id}/institutional-intelligence/claims/{claim_id}/versions/{version_number}/market-environment-context|app.api.routes.institutional_profile_intelligence_v2.get_institutional_subject_claim_version_market_context"
+      ],
+      "notes": [
+        "Adds one GET endpoint to the existing institutional-profile router; router registration count is unchanged.",
+        "The endpoint is scoped to an ACTIVE Institution linked to IEC and an exact canonical workspace/claim/version.",
+        "It reuses the PTL subject read policy and adds Claim Operations read_only plus Market Environment claim_context read_only/page, operation and market-data entitlement guards.",
+        "The response exposes a bounded allowlisted view of an already materialized Market Environment context snapshot. It does not invoke data acquisition or context materialization."
       ]
     }
   ]
