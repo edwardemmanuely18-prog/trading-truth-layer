@@ -288,7 +288,7 @@ def get_workspace_access_profiles(
             "active": sum(1 for item in profiles if item["status"] == "active"),
             "archived": sum(1 for item in profiles if item["status"] == "archived"),
         },
-        "system_templates_seeded": sum(1 for item in profiles if item["profile_type"] == "system") == 7,
+        "system_templates_seeded": sum(1 for item in profiles if item["profile_type"] == "system" and item["status"] == "active") == 8 and sum(1 for item in profiles if item["profile_type"] == "system" and item["status"] == "archived") == 1,
     }
 
 
