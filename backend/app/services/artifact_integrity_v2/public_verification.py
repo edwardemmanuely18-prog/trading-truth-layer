@@ -486,7 +486,17 @@ def _validate_allocator_source_identity(
         raise PublicArtifactVerificationValidationError(
             "The allocator report must retain one to 100 explicitly selected canonical claim versions."
         )
-    if not isinstance(source_rows, list) or len(source_rows) != len(selected_claims):
+    if not isinstance(source_rows, list):
+        raise PublicArtifactVerificationValidationError(
+            "The allocator report canonical source register is malformed."
+        )
+    claim_source_indices = {
+        index for index, row in enumerate(source_rows)
+        if isinstance(row, Mapping)
+        and str(row.get("source_domain") or "").strip().upper() == "CLAIM_OPERATIONS_UCS"
+        and str(row.get("object_type") or "").strip().upper() == "LOCKED_PUBLIC_CLAIM_VERSION"
+    }
+    if len(claim_source_indices) != len(selected_claims):
         raise PublicArtifactVerificationValidationError(
             "The allocator report selected-claim index does not match its canonical source register."
         )
@@ -496,9 +506,9 @@ def _validate_allocator_source_identity(
             return item.get(key)
         return getattr(item, key, None)
 
-    signed_claim_sources: set[tuple[str, str, str, str, str]] = set()
+    signed_claim_sources: list[tuple[str, str, str, str, str]] = []
     for item in signed_source_lineage or ():
-        signed_claim_sources.add((
+        signed_claim_sources.append((
             str(_source_value(item, "source_domain") or "").strip().upper(),
             str(_source_value(item, "source_type") or "").strip().upper(),
             str(_source_value(item, "source_ref") or "").strip(),
@@ -564,14 +574,26 @@ def _validate_allocator_source_identity(
                 source_version,
                 source_digest,
             )
-            if signed_identity in signed_claim_sources:
+            signed_identity_count = sum(
+                1 for candidate in signed_claim_sources if candidate == signed_identity
+            )
+            if signed_identity_count == 1:
                 matches.append(source_index)
+            elif signed_identity_count > 1:
+                raise PublicArtifactVerificationValidationError(
+                    f"Allocator report claim {claim_id} version {claim_version} has duplicate signed source-lineage entries."
+                )
 
         if len(matches) != 1:
             raise PublicArtifactVerificationValidationError(
                 f"Allocator report claim {claim_id} version {claim_version} does not reconcile to one exact signed AIV2 source-lineage entry."
             )
         used_sources.add(matches[0])
+
+    if used_sources != claim_source_indices:
+        raise PublicArtifactVerificationValidationError(
+            "The allocator report source register contains an unselected or unverified canonical claim."
+        )
 
 
 
