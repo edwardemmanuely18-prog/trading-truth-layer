@@ -21,7 +21,6 @@ on:
       - "backend/tests/billing_v2_batch_2_4_3_2/test_acquisition_entitlement_guard.py"
       - "backend/tests/provider_connections/**"
       - "frontend/src/app/workspace/**/provider-connections/**"
-      - "frontend/src/app/tradestation/oauth/callback/**"
       - "frontend/src/components/provider-connections/**"
       - "frontend/src/lib/api.ts"
       - ".github/workflows/provider-connections-regression.yml"
