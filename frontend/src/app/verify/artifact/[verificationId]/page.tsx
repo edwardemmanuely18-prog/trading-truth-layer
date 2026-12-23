@@ -48,9 +48,9 @@ export default async function PublicArtifactVerificationPage({ params }: PagePro
       <div className="mx-auto max-w-5xl overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
         <header className="border-b border-slate-200 px-6 py-7 sm:px-9">
           <div className="text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-500">TTL · Independent artifact verification</div>
-          <h1 className="mt-3 text-2xl font-semibold tracking-tight text-slate-950 sm:text-3xl">Report artifact verification</h1>
+          <h1 className="mt-3 text-2xl font-semibold tracking-tight text-slate-950 sm:text-3xl">{result.artifact_integrity.artifact_type === "ALLOCATOR_DUE_DILIGENCE_REPORT" ? "Allocator report integrity verification" : "Report artifact verification"}</h1>
           <p className="mt-3 max-w-3xl text-sm leading-6 text-slate-600">
-            This page verifies the registered report artifact, its Ed25519 manifest signature and signing-key trust state. It does not resolve or certify the underlying claim.
+            This page verifies the exact registered PDF artifact, its Ed25519 manifest signature, signing-key trust state and SHA-256 fingerprint. It does not publish the report, grant document access or assess the truth of its conclusions.
           </p>
         </header>
         <section className="px-6 py-7 sm:px-9">
