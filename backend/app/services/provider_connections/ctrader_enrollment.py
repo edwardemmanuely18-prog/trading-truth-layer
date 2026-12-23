@@ -263,7 +263,6 @@ class CTraderEnrollmentAdapter:
         }
         authorization.updated_at = _utcnow()
         db.flush()
-        db.commit()
         client_id, client_secret = _ctrader_credentials()
         try:
             token_pair = exchange_ctrader_authorization_code(
