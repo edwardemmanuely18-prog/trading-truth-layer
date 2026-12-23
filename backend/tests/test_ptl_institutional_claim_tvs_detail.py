@@ -16,7 +16,28 @@ def test_institutional_tvs_detail_uses_exact_version_and_canonical_verification_
         "visibility": "PUBLIC",
         "claim_hash": "a" * 64,
     }
-    projection = {"certificate_id": "TVS-CERT-701"}
+    projection = {
+        "certificate_id": "TVS-CERT-701",
+        "verification": {
+            "certificate_id": "TVS-CERT-701",
+            "state": "VERIFIED",
+            "band": "A",
+            "score": 95,
+            "maximum": 100,
+            "version": "TVS-2",
+            "limitations": [],
+            "notes": [],
+        },
+        "snapshot_revision_id": "revision-3",
+        "current_snapshot_revision_id": "revision-3",
+        "composite_snapshot_id": "snapshot-3",
+        "current_composite_snapshot_id": "snapshot-3",
+        "provenance_status": "CURRENT_HASH_MATCH",
+        "current_provenance_status": "CURRENT_HASH_MATCH",
+        "is_current": True,
+        "source_claim_hash": "a" * 64,
+        "current_source_claim_hash": "a" * 64,
+    }
     canonical = {
         "verification": {
             "available": True,
@@ -36,6 +57,7 @@ def test_institutional_tvs_detail_uses_exact_version_and_canonical_verification_
         requested.append((workspace_id, claim_versions))
         return {(701, 3): projection}
 
+    monkeypatch.setattr(service, "entitlements_v2_enabled", lambda: False)
     monkeypatch.setattr(service, "_snapshot_public_claim_projections", read_snapshot)
     monkeypatch.setattr(
         service,
@@ -55,6 +77,43 @@ def test_institutional_tvs_detail_uses_exact_version_and_canonical_verification_
     assert result["authority"] == "TVS"
     assert result["verification"]["score"] == 95
     assert result["verification_path"] == canonical["verification_path"]
+
+
+def test_institutional_tvs_detail_withholds_stale_or_hash_mismatched_snapshot(monkeypatch):
+    library_claim = {
+        "id": 701,
+        "version_number": 3,
+        "lifecycle": "LOCKED",
+        "visibility": "PUBLIC",
+        "claim_hash": "a" * 64,
+    }
+    projection = {
+        "certificate_id": "TVS-CERT-701",
+        "verification": {"certificate_id": "TVS-CERT-701", "state": "VERIFIED"},
+        "snapshot_revision_id": "revision-old",
+        "current_snapshot_revision_id": "revision-new",
+        "composite_snapshot_id": "snapshot-3",
+        "current_composite_snapshot_id": "snapshot-3",
+        "provenance_status": "CURRENT_HASH_MATCH",
+        "current_provenance_status": "CURRENT_HASH_MATCH",
+        "is_current": True,
+        "source_claim_hash": "a" * 64,
+        "current_source_claim_hash": "a" * 64,
+    }
+    monkeypatch.setattr(service, "entitlements_v2_enabled", lambda: False)
+    monkeypatch.setattr(service, "_snapshot_public_claim_projections", lambda *args, **kwargs: {(701, 3): projection})
+    monkeypatch.setattr(
+        service,
+        "_locate_public_verification_records",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("A stale snapshot must not reach certificate resolution")),
+    )
+    result = service.get_institutional_claim_tvs_detail(
+        object(),
+        workspace_id=44,
+        library_claim=library_claim,
+    )
+    assert result["availability"] == "CANONICAL_VERIFICATION_UNAVAILABLE"
+    assert result["verification"]["available"] is False
 
 
 def test_institutional_tvs_detail_does_not_query_non_locked_public_versions(monkeypatch):
