@@ -91,11 +91,26 @@ class Settings(BaseSettings):
     # SecretStr and is never returned to workspace users or included in UI payloads.
     CTRADER_CLIENT_ID: str | None = None
     CTRADER_CLIENT_SECRET: SecretStr | None = None
+    # TTL-managed confidential TradeStation OAuth application and exact callback allowlist.
+    TRADESTATION_CLIENT_ID: str | None = None
+    TRADESTATION_CLIENT_SECRET: SecretStr | None = None
+    TRADESTATION_OAUTH_REDIRECT_URIS: str | None = None
+    TRADESTATION_OAUTH_REDIRECT_URI: str | None = None
+    TRADESTATION_OAUTH_SCOPES: str | None = "openid offline_access ReadAccount MarketData"
+    TRADESTATION_OAUTH_STATE_SIGNING_KEY: SecretStr | None = None
     # Comma-separated exact cTrader callbacks. Local loopback HTTP entries are
     # eligible only when the effective environment is local/development.
     CTRADER_OAUTH_REDIRECT_URIS: str | None = None
     # Backward-compatible single-callback fallback when the plural allowlist is unset.
     CTRADER_OAUTH_REDIRECT_URI: str | None = None
+
+    # Provider Enrollment V2 control-plane settings. Feature remains closed until
+    # its additive schema, RLS grants and staged acceptance are complete.
+    PROVIDER_ENROLLMENT_ENABLED: bool = False
+    PROVIDER_ENROLLMENT_REFERENCE_KEY: SecretStr | None = None
+    # External TradeStation approval gate; leave false until Client Experience
+    # confirms public SaaS/read-only app eligibility and granted scope policy.
+    TRADESTATION_PUBLIC_SAAS_APPROVED: bool = False
 
     # Dedicated stable HMAC key for one-time cTrader OAuth state signing.
     # Keep identical across API instances; do not reuse the token encryption key.

@@ -34,6 +34,7 @@ from fastapi import APIRouter
 from fastapi import Body
 from fastapi import Depends
 from fastapi import HTTPException
+from fastapi import Header
 from fastapi import Request
 from fastapi.responses import JSONResponse, Response
 
@@ -48,6 +49,7 @@ from app.api.deps import (
     require_workspace_operator_or_owner as _check_workspace_operator,
 )
 from app.core.db import get_db
+from app.core.config import settings
 from app.models.user import User
 
 from app.services.provider_connections.service import (
@@ -61,6 +63,12 @@ from app.services.provider_connections.provider_dependencies import (
     ProviderDependencyUnavailable,
 )
 from app.services.provider_connections.credential_references import CredentialReferenceError
+from app.services.provider_connections.enrollment_v2 import (
+    ProviderEnrollmentError,
+    provider_catalog,
+    provider_enrollment_service,
+)
+from app.services.provider_connections.tradestation_oauth_authorization import TradeStationOAuthError
 from app.services.provider_connections.desktop_agent_binding import (
     DesktopAgentBindingValidationError,
     build_desktop_agent_binding,
@@ -96,6 +104,18 @@ from app.services.provider_connections.models import (
 # Router
 # ============================================================================
 
+class TradeStationOAuthCompletionRequest(BaseModel):
+    """Short-lived TradeStation authorization code and state; never logged."""
+
+    code: SecretStr = Field(min_length=1, max_length=4096)
+    state: SecretStr = Field(min_length=1, max_length=4096)
+
+
+class TradeStationOAuthAccountSelectionRequest(BaseModel):
+    account_id: str = Field(min_length=1, max_length=64)
+
+
+
 class CTraderOAuthTokenBootstrapRequest(BaseModel):
     """One-time secure bootstrap for an existing cTrader connection."""
 
@@ -112,6 +132,17 @@ class CTraderOAuthCompletionRequest(BaseModel):
 
 class CTraderOAuthAccountSelectionRequest(BaseModel):
     ctid_trader_account_id: str = Field(min_length=1, max_length=40, pattern=r"^[0-9]+$")
+
+
+class ProviderEnrollmentCreateRequest(BaseModel):
+    """Credential-free request to begin a temporary workspace enrollment."""
+
+    provider_key: str = Field(min_length=2, max_length=64)
+    connection_name: str = Field(min_length=1, max_length=160)
+    environment: str = Field(min_length=3, max_length=16)
+    synchronization_profile: str = Field(min_length=3, max_length=64)
+    evidence_categories: list[str] = Field(min_length=1, max_length=20)
+    metadata: dict[str, Any] = Field(default_factory=dict)
 
 
 class DesktopAgentBindingRequest(BaseModel):
@@ -526,6 +557,196 @@ def activity(
         "failed": sum(str(row.get("status") or "").lower() == "failed" for row in rows),
         "synchronizing": sum(str(row.get("status") or "").lower() == "synchronizing" for row in rows),
     }
+
+
+# ============================================================================
+# Provider Enrollment V2 — common temporary enrollment control plane
+# ============================================================================
+
+def _require_provider_enrollment_enabled() -> None:
+    if not bool(getattr(settings, "PROVIDER_ENROLLMENT_ENABLED", False)):
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "provider_enrollment_v2_not_enabled",
+                "message": "Provider Enrollment V2 is not enabled for this deployment.",
+            },
+        )
+
+
+def _provider_enrollment_error(exc: ProviderEnrollmentError) -> HTTPException:
+    return HTTPException(
+        status_code=int(exc.http_status),
+        detail={"code": exc.code, "message": exc.message},
+    )
+
+
+@router.get(
+    "/enrollments/catalog",
+    dependencies=[
+        Depends(_require_workspace_member),
+        Depends(_DESKTOP_ENGINE_MANAGE),
+    ],
+    summary="Get Provider Enrollment V2 provider capabilities",
+)
+@with_workspace_rls_context
+def get_provider_enrollment_catalog(
+    workspace_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.verify.manage")),
+):
+    _require_provider_enrollment_enabled()
+    try:
+        ensure_acquisition_engine_entitlement(
+            db,
+            workspace_id=int(workspace_id),
+            engine_key="desktop_trading",
+        )
+        return {"providers": provider_catalog()}
+    except EntitlementError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from None
+
+
+@router.post(
+    "/enrollments",
+    dependencies=[
+        Depends(_require_workspace_operator),
+        Depends(_DESKTOP_ENGINE_MANAGE),
+    ],
+    summary="Create a temporary Provider Enrollment V2 record",
+    status_code=201,
+)
+@with_workspace_rls_context
+def create_provider_enrollment(
+    workspace_id: int,
+    enrollment_request: ProviderEnrollmentCreateRequest,
+    idempotency_key: str = Header(..., alias="Idempotency-Key", min_length=8, max_length=128),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.verify.manage")),
+):
+    _require_provider_enrollment_enabled()
+    try:
+        ensure_acquisition_engine_entitlement(
+            db,
+            workspace_id=int(workspace_id),
+            engine_key="desktop_trading",
+            provider_code=enrollment_request.provider_key,
+        )
+        result = provider_enrollment_service.create_enrollment(
+            db,
+            workspace_id=int(workspace_id),
+            user_id=int(current_user.id),
+            provider_key=enrollment_request.provider_key,
+            connection_name=enrollment_request.connection_name,
+            environment=enrollment_request.environment,
+            synchronization_profile=enrollment_request.synchronization_profile,
+            evidence_categories=enrollment_request.evidence_categories,
+            idempotency_key=idempotency_key,
+            metadata=enrollment_request.metadata,
+        )
+        db.commit()
+        return result
+    except ProviderEnrollmentError as exc:
+        db.rollback()
+        raise _provider_enrollment_error(exc) from None
+    except EntitlementError as exc:
+        db.rollback()
+        raise HTTPException(status_code=403, detail=str(exc)) from None
+    except Exception:
+        db.rollback()
+        raise
+
+
+@router.get(
+    "/enrollments",
+    dependencies=[
+        Depends(_require_workspace_operator),
+        Depends(_DESKTOP_ENGINE_MANAGE),
+    ],
+    summary="List temporary Provider Enrollment V2 records",
+)
+@with_workspace_rls_context
+def list_provider_enrollments(
+    workspace_id: int,
+    limit: int = 50,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.verify.manage")),
+):
+    _require_provider_enrollment_enabled()
+    bounded_limit = max(1, min(int(limit), 100))
+    try:
+        results = provider_enrollment_service.list_enrollments(
+            db,
+            workspace_id=int(workspace_id),
+            limit=bounded_limit,
+        )
+        return {"enrollments": results}
+    except ProviderEnrollmentError as exc:
+        raise _provider_enrollment_error(exc) from None
+
+
+@router.get(
+    "/enrollments/{enrollment_id}",
+    dependencies=[
+        Depends(_require_workspace_operator),
+        Depends(_DESKTOP_ENGINE_MANAGE),
+    ],
+    summary="Get one temporary Provider Enrollment V2 record",
+)
+@with_workspace_rls_context
+def get_provider_enrollment(
+    workspace_id: int,
+    enrollment_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.verify.manage")),
+):
+    _require_provider_enrollment_enabled()
+    try:
+        return provider_enrollment_service.get_enrollment(
+            db,
+            workspace_id=int(workspace_id),
+            enrollment_id=str(enrollment_id),
+        )
+    except ProviderEnrollmentError as exc:
+        raise _provider_enrollment_error(exc) from None
+
+
+@router.post(
+    "/enrollments/{enrollment_id}/cancel",
+    dependencies=[
+        Depends(_require_workspace_operator),
+        Depends(_DESKTOP_ENGINE_MANAGE),
+    ],
+    summary="Cancel a temporary Provider Enrollment V2 record",
+)
+@with_workspace_rls_context
+def cancel_provider_enrollment(
+    workspace_id: int,
+    enrollment_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.verify.manage")),
+):
+    _require_provider_enrollment_enabled()
+    try:
+        result = provider_enrollment_service.cancel_enrollment(
+            db,
+            workspace_id=int(workspace_id),
+            user_id=int(current_user.id),
+            enrollment_id=str(enrollment_id),
+        )
+        db.commit()
+        return result
+    except ProviderEnrollmentError as exc:
+        db.rollback()
+        raise _provider_enrollment_error(exc) from None
+    except Exception:
+        db.rollback()
+        raise
 
 
 # ============================================================================
@@ -1707,6 +1928,187 @@ def verify_provider_connection(
         raise
 
 
+# Customer-specific TradeStation OAuth authorization
+# ==========================================================================
+
+@router.post(
+    "/{connection_id}/tradestation/oauth/start",
+    dependencies=[Depends(_require_workspace_operator), Depends(_DESKTOP_ENGINE_MANAGE)],
+    summary="Start customer-specific TradeStation OAuth authorization",
+)
+@with_workspace_rls_context
+def start_tradestation_oauth_authorization(
+    workspace_id: int,
+    connection_id: str,
+    response: Response,
+    http_request: Request,
+    service: ProviderConnectionsService = Depends(get_provider_connections_service),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.verify.manage")),
+):
+    try:
+        connection = service.get_connection(workspace_id=workspace_id, connection_id=connection_id, db=db)
+        ensure_acquisition_engine_entitlement(
+            db, workspace_id=workspace_id, engine_key="desktop_trading", provider_code=connection.get("provider")
+        )
+        result = service.begin_tradestation_oauth_authorization(
+            workspace_id=int(workspace_id),
+            connection_id=str(connection_id),
+            user_id=int(current_user.id),
+            browser_origin=http_request.headers.get("origin"),
+        )
+        authorization_url = str(result.get("authorization_url") or "")
+        from urllib.parse import parse_qs, urlparse
+        parsed = urlparse(authorization_url)
+        if parsed.scheme != "https" or parsed.netloc != "signin.tradestation.com" or parsed.path != "/authorize":
+            raise HTTPException(
+                status_code=503,
+                detail={"code": "tradestation_oauth_url_invalid", "message": "TTL could not create a valid TradeStation authorization URL."},
+            )
+        state_value = (parse_qs(parsed.query).get("state") or [None])[0]
+        if not state_value:
+            raise HTTPException(
+                status_code=503,
+                detail={"code": "tradestation_oauth_state_missing", "message": "TTL could not create a secure TradeStation authorization state."},
+            )
+        cookie_secure = bool(result.pop("_oauth_cookie_secure", True))
+        response.set_cookie(
+            key=service._tradestation_oauth_cookie_name(connection_id),
+            value=state_value,
+            max_age=600,
+            secure=cookie_secure,
+            httponly=True,
+            samesite="none" if cookie_secure else "lax",
+            path="/",
+        )
+        return result
+    except TradeStationOAuthError as exc:
+        raise HTTPException(status_code=503 if exc.retryable else 409, detail={"code": exc.code, "message": exc.message}) from None
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail={"code": "tradestation_oauth_actor_mismatch", "message": str(exc)}) from None
+    except KeyError:
+        raise HTTPException(status_code=404, detail="TradeStation Provider Connection was not found in this workspace.") from None
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail={"code": "tradestation_oauth_configuration_invalid", "message": str(exc)}) from None
+    except CredentialReferenceError:
+        raise HTTPException(status_code=503, detail={"code": "tradestation_credential_vault_unavailable", "message": "TTL could not securely prepare provider credential storage."}) from None
+
+
+@router.post(
+    "/{connection_id}/tradestation/oauth/complete",
+    dependencies=[Depends(_require_workspace_operator), Depends(_DESKTOP_ENGINE_MANAGE)],
+    summary="Complete customer-specific TradeStation OAuth authorization",
+)
+@with_workspace_rls_context
+def complete_tradestation_oauth_authorization(
+    workspace_id: int,
+    connection_id: str,
+    oauth_request: TradeStationOAuthCompletionRequest,
+    http_request: Request,
+    response: Response,
+    service: ProviderConnectionsService = Depends(get_provider_connections_service),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.verify.manage")),
+):
+    try:
+        connection = service.get_connection(workspace_id=workspace_id, connection_id=connection_id, db=db)
+        ensure_acquisition_engine_entitlement(
+            db, workspace_id=workspace_id, engine_key="desktop_trading", provider_code=connection.get("provider")
+        )
+        cookie_name = service._tradestation_oauth_cookie_name(connection_id)
+        cookie_state = http_request.cookies.get(cookie_name)
+        submitted_state = oauth_request.state.get_secret_value()
+        if not cookie_state or not hmac.compare_digest(submitted_state, cookie_state):
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "tradestation_oauth_state_mismatch", "message": "The TradeStation callback does not match the initiating browser session. Restart authorization from this workspace."},
+            )
+        result = service.complete_tradestation_oauth_authorization(
+            workspace_id=int(workspace_id),
+            connection_id=str(connection_id),
+            user_id=int(current_user.id),
+            code=oauth_request.code.get_secret_value(),
+            state=submitted_state,
+        )
+        cookie_secure = bool(result.pop("_oauth_cookie_secure", True))
+        response.delete_cookie(key=cookie_name, secure=cookie_secure, httponly=True, samesite="none" if cookie_secure else "lax", path="/")
+        return result
+    except TradeStationOAuthError as exc:
+        raise HTTPException(status_code=503 if exc.retryable else 409, detail={"code": exc.code, "message": exc.message}) from None
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail={"code": "tradestation_oauth_actor_mismatch", "message": str(exc)}) from None
+    except KeyError:
+        raise HTTPException(status_code=404, detail="TradeStation Provider Connection was not found in this workspace.") from None
+    except CredentialReferenceError:
+        raise HTTPException(status_code=503, detail={"code": "tradestation_credential_vault_unavailable", "message": "TTL could not confirm encrypted refresh-token storage."}) from None
+
+
+@router.get(
+    "/{connection_id}/tradestation/oauth/accounts",
+    dependencies=[Depends(_require_workspace_operator), Depends(_DESKTOP_ENGINE_MANAGE)],
+    summary="List accounts granted to the current TradeStation authorization",
+)
+@with_workspace_rls_context
+def list_tradestation_oauth_accounts(
+    workspace_id: int,
+    connection_id: str,
+    service: ProviderConnectionsService = Depends(get_provider_connections_service),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.verify.manage")),
+):
+    try:
+        connection = service.get_connection(workspace_id=workspace_id, connection_id=connection_id, db=db)
+        ensure_acquisition_engine_entitlement(
+            db, workspace_id=workspace_id, engine_key="desktop_trading", provider_code=connection.get("provider")
+        )
+        return {"accounts": service.list_tradestation_authorized_accounts(
+            workspace_id=int(workspace_id), connection_id=str(connection_id), user_id=int(current_user.id)
+        )}
+    except TradeStationOAuthError as exc:
+        raise HTTPException(status_code=503 if exc.retryable else 409, detail={"code": exc.code, "message": exc.message}) from None
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail={"code": "tradestation_oauth_actor_mismatch", "message": str(exc)}) from None
+    except KeyError:
+        raise HTTPException(status_code=404, detail="TradeStation Provider Connection was not found in this workspace.") from None
+
+
+@router.post(
+    "/{connection_id}/tradestation/oauth/accounts/select",
+    dependencies=[Depends(_require_workspace_operator), Depends(_DESKTOP_ENGINE_MANAGE)],
+    summary="Bind one granted TradeStation account to this connection",
+)
+@with_workspace_rls_context
+def select_tradestation_oauth_account(
+    workspace_id: int,
+    connection_id: str,
+    oauth_request: TradeStationOAuthAccountSelectionRequest,
+    service: ProviderConnectionsService = Depends(get_provider_connections_service),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.verify.manage")),
+):
+    try:
+        connection = service.get_connection(workspace_id=workspace_id, connection_id=connection_id, db=db)
+        ensure_acquisition_engine_entitlement(
+            db, workspace_id=workspace_id, engine_key="desktop_trading", provider_code=connection.get("provider")
+        )
+        return service.select_tradestation_authorized_account(
+            workspace_id=int(workspace_id),
+            connection_id=str(connection_id),
+            user_id=int(current_user.id),
+            account_id=oauth_request.account_id,
+        )
+    except TradeStationOAuthError as exc:
+        raise HTTPException(status_code=503 if exc.retryable else 409, detail={"code": exc.code, "message": exc.message}) from None
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail={"code": "tradestation_oauth_actor_mismatch", "message": str(exc)}) from None
+    except KeyError:
+        raise HTTPException(status_code=404, detail="TradeStation Provider Connection was not found in this workspace.") from None
+
+
 # ==========================================================================
 # Multi-tenant cTrader OAuth authorization
 # ==========================================================================
@@ -1892,3 +2294,5 @@ def select_ctrader_oauth_account(
 __all__ = [
     "router",
 ]
+
+

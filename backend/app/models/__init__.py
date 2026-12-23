@@ -58,6 +58,14 @@ from app.models.currency_rate import (
     CurrencyRate,
 )
 from app.models.provider_connection import ProviderConnectionModel
+from app.models.provider_enrollment import (
+    ProviderEnrollmentModel,
+    ProviderAuthorizationModel,
+    ProviderConnectorModel,
+    ProviderAccountDiscoverySnapshotModel,
+    ProviderConnectionAccountBindingModel,
+    ProviderConnectorCommandModel,
+)
 from app.models.evidence_registry import EvidenceRegistryModel
 from app.models.ucs_claim import UCSClaim
 from app.models.ucs_claim_snapshot import UCSClaimSnapshot
@@ -118,6 +126,12 @@ __all__ = [
     "WorkspacePreferences",
     "CurrencyRate",
     "ProviderConnectionModel",
+    "ProviderEnrollmentModel",
+    "ProviderAuthorizationModel",
+    "ProviderConnectorModel",
+    "ProviderAccountDiscoverySnapshotModel",
+    "ProviderConnectionAccountBindingModel",
+    "ProviderConnectorCommandModel",
     "EvidenceRegistryModel",
     "UCSClaim",
     "UCSClaimSnapshot",

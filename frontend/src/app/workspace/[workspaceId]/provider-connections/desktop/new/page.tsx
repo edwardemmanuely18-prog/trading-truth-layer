@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import Navbar from "../../../../../../components/Navbar";
 import CTraderOAuthDesktopPanel from "../../../../../../components/provider-connections/CTraderOAuthDesktopPanel";
+import TradeStationOAuthEnrollmentPanel from "@/components/provider-connections/TradeStationOAuthEnrollmentPanel";
 import DesktopAgentEnrollmentPanel from "@/components/provider-connections/DesktopAgentEnrollmentPanel";
 import DesktopAgentProviderSelectionPanel, { type DesktopAgentProviderSelection } from "@/components/provider-connections/DesktopAgentProviderSelectionPanel";
 import ProviderSetupHeader from "../../../../../../components/provider-connections/ProviderSetupHeader";
@@ -944,19 +945,9 @@ export default function DesktopProviderConnectionPage() {
                     showActionFeedback("error", "Connection name is required before validating the TradeStation setup.");
                     return;
                 }
-                if (!validateCredentialReference()) return;
-
-                const providerValidationError = validateProviderConfiguration(provider, credentials, "desktop_engine");
-                if (providerValidationError) {
-                    showActionFeedback("error", providerValidationError);
-                    return;
-                }
-
-                setTestResponse(null);
-                setWorkflowState("ready_to_create");
                 showActionFeedback(
-                    "success",
-                    "Setup checks passed. Creating this connection will perform the TradeStation OAuth exchange and verify that the exact account ID is permitted to that OAuth identity. No broker session has been created yet.",
+                    "error",
+                    "Complete TradeStation OAuth authorization and explicitly select an account before running verification from the connection details page.",
                 );
                 return;
             }
@@ -1038,13 +1029,9 @@ export default function DesktopProviderConnectionPage() {
 
     async function handleCreateConnection() {
         let agentBindingFailedMessage: string | null = null;
-        let selectedAgentBinding = agentProviderSelection;
+        let selectedAgentBinding = isTradeStation ? null : agentProviderSelection;
         try {
             if (!validateSelectedProvider()) return;
-            if (isTradeStation && workflowState !== "ready_to_create") {
-                showActionFeedback("error", "Validate the TradeStation setup before creating the provider connection.");
-                return;
-            }
             if (!isMT4 && !isCTrader && !isMotiveWave && !isTradeStation && workflowState !== "test_success") {
                 showActionFeedback("error", "Run Test Connection successfully before creating this provider connection.");
                 return;
@@ -1115,9 +1102,9 @@ export default function DesktopProviderConnectionPage() {
                 }
             }
 
-            if (!validateCredentialReference()) return;
+            if (!isCTrader && !isTradeStation && !validateCredentialReference()) return;
 
-            const providerValidationError = isCTrader
+            const providerValidationError = (isCTrader || isTradeStation)
                 ? null
                 : validateProviderConfiguration(provider, credentials, "desktop_engine");
             if (providerValidationError) {
@@ -1143,8 +1130,8 @@ export default function DesktopProviderConnectionPage() {
                 evidence_categories: configuration.evidenceCategories.filter(
                     (category) => !isMT5Provider || (category !== "user" && category !== "activity"),
                 ),
-                credentials: isCTrader ? {} : buildSubmittedCredentials(),
-                credential_reference: isCTrader || isMT5
+                credentials: (isCTrader || isTradeStation) ? {} : buildSubmittedCredentials(),
+                credential_reference: isCTrader || isTradeStation || isMT5
                     ? undefined
                     : credentialReference.trim() || undefined,
             });
@@ -1202,6 +1189,14 @@ export default function DesktopProviderConnectionPage() {
                 showActionFeedback(
                     "success",
                     `cTrader connection "${response.connection_name}" created. Authorize this connection below, then explicitly select the permitted account.`,
+                );
+                return;
+            }
+            if (isTradeStation) {
+                setWorkflowState("created");
+                showActionFeedback(
+                    "success",
+                    `TradeStation connection "${response.connection_name}" created. Complete customer authorization below, then explicitly select the permitted account.`,
                 );
                 return;
             }
@@ -1371,38 +1366,42 @@ export default function DesktopProviderConnectionPage() {
                     </div>
                 </section>
 
-                <DesktopAgentEnrollmentPanel workspaceId={workspaceId} />
-                <DesktopAgentProviderSelectionPanel
-                    workspaceId={workspaceId}
-                    provider={provider}
-                    onSelectionChange={handleAgentProviderSelectionChange}
-                />
-                {agentBindingOutcome ? (
-                    <div className={`mt-3 rounded-lg border p-3 text-xs leading-5 ${agentBindingOutcome.ok ? "border-emerald-200 bg-emerald-50 text-emerald-900" : "border-amber-200 bg-amber-50 text-amber-950"}`} role="status">
-                        {agentBindingOutcome.message}
-                    </div>
-                ) : null}
-                {agentProviderSelection ? (
-                    <section className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-4" aria-live="polite">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div>
-                                <p className="text-[9px] font-bold uppercase tracking-[0.14em] text-emerald-800">Agent discovery context</p>
-                                <h2 className="mt-1 text-sm font-semibold text-emerald-950">{agentProviderSelection.installation_name}</h2>
-                                <p className="mt-1 text-[10px] text-emerald-800">{agentProviderSelection.agent_label} · {agentProviderSelection.integration_kind.replaceAll("_", " ")} · {agentProviderSelection.provider_status.replaceAll("_", " ")}</p>
-                                {agentProviderSelection.account_ref ? (
-                                    <p className="mt-1 text-[10px] text-emerald-800">
-                                        Account preview: {agentProviderSelection.account_label} · {agentProviderSelection.account_environment}
-                                    </p>
-                                ) : null}
+                {!isCTrader && !isTradeStation ? (
+                    <>
+                        <DesktopAgentEnrollmentPanel workspaceId={workspaceId} />
+                        <DesktopAgentProviderSelectionPanel
+                            workspaceId={workspaceId}
+                            provider={provider}
+                            onSelectionChange={handleAgentProviderSelectionChange}
+                        />
+                        {agentBindingOutcome ? (
+                            <div className={`mt-3 rounded-lg border p-3 text-xs leading-5 ${agentBindingOutcome.ok ? "border-emerald-200 bg-emerald-50 text-emerald-900" : "border-amber-200 bg-amber-50 text-amber-950"}`} role="status">
+                                {agentBindingOutcome.message}
                             </div>
-                            <span className="rounded-md border border-emerald-300 bg-white px-2.5 py-1 text-[9px] font-bold uppercase tracking-wide text-emerald-800">Selected for connection binding</span>
-                        </div>
-                        <p className="mt-2 text-[10px] leading-5 text-emerald-900">
-                            {isMT5
-                                ? "The selected installation and opaque account reference are checked against a fresh local scan. Verification attaches read-only to the already-running terminal; no login, order or trade command is issued."
-                                : "The selected installation and opaque account reference will be attached to the Provider Connection after it is created. TTL rechecks the current Agent heartbeat, inventory checksum, installation/account relationship and environment. This selection does not authenticate, test, or verify the provider."}
-                        </p>
-                    </section>
+                        ) : null}
+                        {agentProviderSelection ? (
+                            <section className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-4" aria-live="polite">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <div>
+                                        <p className="text-[9px] font-bold uppercase tracking-[0.14em] text-emerald-800">Agent discovery context</p>
+                                        <h2 className="mt-1 text-sm font-semibold text-emerald-950">{agentProviderSelection.installation_name}</h2>
+                                        <p className="mt-1 text-[10px] text-emerald-800">{agentProviderSelection.agent_label} · {agentProviderSelection.integration_kind.replaceAll("_", " ")} · {agentProviderSelection.provider_status.replaceAll("_", " ")}</p>
+                                        {agentProviderSelection.account_ref ? (
+                                            <p className="mt-1 text-[10px] text-emerald-800">
+                                                Account preview: {agentProviderSelection.account_label} · {agentProviderSelection.account_environment}
+                                            </p>
+                                        ) : null}
+                                    </div>
+                                    <span className="rounded-md border border-emerald-300 bg-white px-2.5 py-1 text-[9px] font-bold uppercase tracking-wide text-emerald-800">Selected for connection binding</span>
+                                </div>
+                                <p className="mt-2 text-[10px] leading-5 text-emerald-900">
+                                    {isMT5
+                                        ? "The selected installation and opaque account reference are checked against a fresh local scan. Verification attaches read-only to the already-running terminal; no login, order or trade command is issued."
+                                        : "The selected installation and opaque account reference will be attached to the Provider Connection after it is created. TTL rechecks the current Agent heartbeat, inventory checksum, installation/account relationship and environment. This selection does not authenticate, test, or verify the provider."}
+                                </p>
+                            </section>
+                        ) : null}
+                    </>
                 ) : null}
                 {isMT5 && mt5AgentVerification ? (
                     <section className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4" aria-live="polite">
@@ -1429,7 +1428,7 @@ export default function DesktopProviderConnectionPage() {
 
                             <h2 className="text-base font-semibold tracking-tight">
 
-                                {isCTrader ? "cTrader OAuth Authorization" : isMT4 ? "MT4 Bridge Setup" : isMT5 ? "MT5 Native Windows Session" : isMotiveWave ? "MotiveWave Bridge Setup" : "Provider Authentication & Adapter Setup"}
+                                {isCTrader ? "cTrader OAuth Authorization" : isTradeStation ? "TradeStation OAuth Authorization" : isMT4 ? "MT4 Bridge Setup" : isMT5 ? "MT5 Native Windows Session" : isMotiveWave ? "MotiveWave Bridge Setup" : "Provider Authentication & Adapter Setup"}
 
                             </h2>
 
@@ -1437,6 +1436,8 @@ export default function DesktopProviderConnectionPage() {
 
                                 {isCTrader
                                     ? "TTL manages the cTrader application credentials on the backend. Authorize each cTrader identity through Spotware, then choose the exact demo or live trading account. Access tokens and refresh tokens are exchanged and encrypted server-side; they are never entered or displayed here."
+                                    : isTradeStation
+                                        ? "TTL manages the TradeStation application credentials on the backend. Authorize each TradeStation identity directly with TradeStation, then choose the exact permitted account. Access and refresh tokens are exchanged and encrypted server-side; no trading permissions are requested."
                                     : isMT5
                                         ? "MT5 uses the selected, explicitly consented Windows Agent session. No terminal path, broker password or server-side credential reference is entered here. Verify the exact running installation and account before creating the connection."
                                     : provider.trim().toLowerCase() === "metatrader 4" ||
@@ -1460,6 +1461,11 @@ export default function DesktopProviderConnectionPage() {
 
                         {isCTrader ? (
                             <CTraderOAuthDesktopPanel
+                                workspaceId={workspaceId}
+                                createdConnectionId={createdConnectionId}
+                            />
+                        ) : isTradeStation ? (
+                            <TradeStationOAuthEnrollmentPanel
                                 workspaceId={workspaceId}
                                 createdConnectionId={createdConnectionId}
                             />
@@ -1805,7 +1811,7 @@ export default function DesktopProviderConnectionPage() {
 
                     <div className="mt-10 flex flex-wrap gap-4">
 
-                        {!isCTrader ? (
+                        {!isCTrader && !isTradeStation ? (
                             <button
                                 type="button"
                                 onClick={handleTestConnection}
@@ -1822,7 +1828,7 @@ export default function DesktopProviderConnectionPage() {
 
                             className="rounded-xl bg-slate-900 px-8 py-3 font-medium text-white hover:bg-slate-800 disabled:opacity-50"
 
-                            disabled={submitting || (!isMT4 && !isCTrader && !isMotiveWave && !isTradeStation && workflowState !== "test_success") || (isTradeStation && workflowState !== "ready_to_create")}
+                            disabled={submitting || (!isMT4 && !isCTrader && !isMotiveWave && !isTradeStation && workflowState !== "test_success")}
 
                         >
 
