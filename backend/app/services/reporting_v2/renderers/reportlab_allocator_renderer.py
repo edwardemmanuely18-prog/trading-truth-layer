@@ -1,0 +1,605 @@
+"""Low-memory native PDF renderer for allocator due-diligence reports.
+
+This renderer is deliberately limited to Render's 512 MiB production runtime.
+It uses ReportLab directly and never starts Chromium or a browser subprocess.
+The renderer consumes the same validated immutable ReportDocument contract as
+the browser renderer, including its typed blocks and canonical source lineage.
+"""
+from __future__ import annotations
+
+from datetime import date, datetime
+from hashlib import sha1
+from html import escape
+from io import BytesIO
+from importlib.metadata import PackageNotFoundError, version as package_version
+import re
+from typing import Any
+
+from reportlab.lib import colors
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+from reportlab.lib.units import mm
+from reportlab.platypus import (
+    BaseDocTemplate,
+    Frame,
+    HRFlowable,
+    ListFlowable,
+    ListItem,
+    LongTable,
+    PageBreak,
+    PageTemplate,
+    Paragraph,
+    Spacer,
+    Table,
+    TableStyle,
+)
+from reportlab.platypus.tableofcontents import TableOfContents
+
+from ..contracts.report_blocks import (
+    AppendixBlock,
+    BulletListBlock,
+    CalloutBlock,
+    ChartBlock,
+    DividerBlock,
+    FindingBlock,
+    HeadingBlock,
+    MarkdownBlock,
+    MethodologyBlock,
+    MetricGridBlock,
+    ParagraphBlock,
+    SemanticCodeValue,
+    TableBlock,
+    TimelineBlock,
+)
+from ..contracts.report_document import ReportDocument
+from ..presentation import format_semantic_label, format_timestamp
+from .renderer_interface import RenderedArtifact
+
+
+INK = colors.HexColor("#17243A")
+MUTED = colors.HexColor("#5C6878")
+ACCENT = colors.HexColor("#1D4ED8")
+ACCENT_PALE = colors.HexColor("#EAF1FF")
+BORDER = colors.HexColor("#D9E0E8")
+SURFACE = colors.HexColor("#F4F6F9")
+WARNING = colors.HexColor("#FFF6D8")
+SUCCESS = colors.HexColor("#EAF7EF")
+RISK = colors.HexColor("#FDECEC")
+WHITE = colors.white
+
+
+def _rss_kib() -> int | None:
+    try:
+        with open("/proc/self/status", "r", encoding="ascii") as handle:
+            for line in handle:
+                if line.startswith("VmRSS:"):
+                    return int(line.split()[1])
+    except (OSError, ValueError, IndexError):
+        return None
+    return None
+
+
+def _log(stage: str, started: float, **fields: Any) -> None:
+    try:
+        from time import perf_counter
+        print(
+            "[PTL PERF]",
+            {
+                "stage": stage,
+                "elapsed_ms": round((perf_counter() - started) * 1000.0, 3),
+                "artifact_type": "ALLOCATOR_DUE_DILIGENCE_REPORT",
+                "rss_kib": _rss_kib(),
+                **fields,
+            },
+            flush=True,
+        )
+    except Exception:
+        pass
+
+
+def _styles() -> dict[str, ParagraphStyle]:
+    base = getSampleStyleSheet()["BodyText"]
+    return {
+        "body": ParagraphStyle(
+            "TTLBody", parent=base, fontName="Helvetica", fontSize=8.6,
+            leading=12.2, textColor=INK, spaceAfter=5, allowWidows=0, allowOrphans=0,
+        ),
+        "small": ParagraphStyle(
+            "TTLSmall", parent=base, fontName="Helvetica", fontSize=7.2,
+            leading=9.5, textColor=MUTED, spaceAfter=2,
+        ),
+        "title": ParagraphStyle(
+            "TTLTitle", parent=base, fontName="Helvetica-Bold", fontSize=23,
+            leading=28, textColor=INK, spaceAfter=10,
+        ),
+        "subtitle": ParagraphStyle(
+            "TTLSubtitle", parent=base, fontName="Helvetica", fontSize=11,
+            leading=15, textColor=MUTED, spaceAfter=12,
+        ),
+        "section": ParagraphStyle(
+            "TTLSection", parent=base, fontName="Helvetica-Bold", fontSize=14,
+            leading=18, textColor=INK, spaceBefore=11, spaceAfter=6, keepWithNext=True,
+        ),
+        "subsection": ParagraphStyle(
+            "TTLSubsection", parent=base, fontName="Helvetica-Bold", fontSize=10.5,
+            leading=14, textColor=INK, spaceBefore=7, spaceAfter=4, keepWithNext=True,
+        ),
+        "minor": ParagraphStyle(
+            "TTLMinor", parent=base, fontName="Helvetica-Bold", fontSize=9,
+            leading=12, textColor=INK, spaceBefore=5, spaceAfter=3, keepWithNext=True,
+        ),
+        "callout_title": ParagraphStyle(
+            "TTLCalloutTitle", parent=base, fontName="Helvetica-Bold", fontSize=8.7,
+            leading=11, textColor=INK, spaceAfter=3,
+        ),
+        "table_header": ParagraphStyle(
+            "TTLTableHeader", parent=base, fontName="Helvetica-Bold", fontSize=7.5,
+            leading=9, textColor=WHITE,
+        ),
+        "table_cell": ParagraphStyle(
+            "TTLTableCell", parent=base, fontName="Helvetica", fontSize=7.1,
+            leading=9.2, textColor=INK, spaceAfter=0,
+        ),
+        "toc": ParagraphStyle(
+            "TTLTOC", parent=base, fontName="Helvetica", fontSize=8.5,
+            leading=12, textColor=INK, leftIndent=5, firstLineIndent=0, spaceBefore=3,
+        ),
+        "cover_label": ParagraphStyle(
+            "TTLCoverLabel", parent=base, fontName="Helvetica-Bold", fontSize=8,
+            leading=10, textColor=ACCENT, spaceAfter=9,
+        ),
+    }
+
+
+def _markdown_markup(value: str) -> str:
+    safe = escape(str(value or ""))
+    safe = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", safe)
+    safe = re.sub(r"(?<!\*)\*([^*]+)\*(?!\*)", r"<i>\1</i>", safe)
+    return safe.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "<br/>")
+
+
+def _value_text(value: Any) -> str:
+    if value is None:
+        return "Not supplied"
+    if isinstance(value, SemanticCodeValue):
+        return format_semantic_label(value.code)
+    if isinstance(value, datetime):
+        return format_timestamp(value)
+    if isinstance(value, date):
+        return value.isoformat()
+    if isinstance(value, bool):
+        return "Yes" if value else "No"
+    if isinstance(value, (dict, list, tuple, set)):
+        return str(value)
+    return str(value)
+
+
+class _TTLDocument(BaseDocTemplate):
+    def __init__(self, buffer: BytesIO, *, title: str, classification: str, footer: str):
+        self._report_title = title
+        self._classification = classification
+        self._footer = footer
+        self._toc_keys: set[str] = set()
+        super().__init__(
+            buffer,
+            pagesize=A4,
+            leftMargin=16 * mm,
+            rightMargin=16 * mm,
+            topMargin=19 * mm,
+            bottomMargin=18 * mm,
+        )
+        frame = Frame(
+            self.leftMargin, self.bottomMargin, self.width, self.height,
+            id="ttl-frame", leftPadding=0, rightPadding=0, topPadding=0, bottomPadding=0,
+        )
+        self.addPageTemplates([PageTemplate(id="ttl", frames=[frame], onPage=self._on_page)])
+
+    def _on_page(self, canvas: Any, doc: Any) -> None:
+        canvas.saveState()
+        page_width, page_height = A4
+        canvas.setTitle(self._report_title)
+        canvas.setAuthor("Trading Truth Layer")
+        canvas.setSubject("Internal allocator due-diligence preview")
+        canvas.setStrokeColor(BORDER)
+        canvas.setLineWidth(0.55)
+        canvas.roundRect(6 * mm, 6 * mm, page_width - 12 * mm, page_height - 12 * mm, 2 * mm, stroke=1, fill=0)
+        if doc.page > 1:
+            canvas.setFillColor(MUTED)
+            canvas.setFont("Helvetica-Bold", 7)
+            canvas.drawString(16 * mm, page_height - 12 * mm, "TRADING TRUTH LAYER")
+            canvas.setFont("Helvetica", 7)
+            canvas.drawRightString(page_width - 16 * mm, page_height - 12 * mm, self._classification)
+            canvas.setStrokeColor(BORDER)
+            canvas.line(16 * mm, page_height - 14 * mm, page_width - 16 * mm, page_height - 14 * mm)
+        canvas.setFillColor(MUTED)
+        canvas.setFont("Helvetica", 6.8)
+        canvas.drawString(16 * mm, 11 * mm, self._footer[:120])
+        canvas.drawRightString(page_width - 16 * mm, 11 * mm, f"{doc.page}")
+        canvas.restoreState()
+
+    def afterFlowable(self, flowable: Any) -> None:
+        if not isinstance(flowable, Paragraph):
+            return
+        style_name = getattr(flowable.style, "name", "")
+        if style_name not in {"TTLSection", "TTLSubsection"}:
+            return
+        level = 0 if style_name == "TTLSection" else 1
+        label = flowable.getPlainText()
+        key = "ttl-" + sha1(f"{self.page}:{label}".encode("utf-8")).hexdigest()[:16]
+        if key in self._toc_keys:
+            return
+        self._toc_keys.add(key)
+        self.canv.bookmarkPage(key)
+        try:
+            self.canv.addOutlineEntry(label[:120], key, level=level, closed=False)
+        except (ValueError, KeyError):
+            pass
+        self.notify("TOCEntry", (level, label, self.page, key))
+
+
+class ReportLabAllocatorPDFRenderer:
+    """Render allocator due-diligence reports without Chromium or browser subprocesses."""
+
+    def render(
+        self,
+        document: ReportDocument,
+        *,
+        verification_uri: str | None = None,
+        verification_ref: str | None = None,
+    ) -> RenderedArtifact:
+        from time import perf_counter
+        started = perf_counter()
+        styles = _styles()
+        buffer = BytesIO()
+        title = document.metadata.title
+        classification = format_semantic_label(document.metadata.classification)
+        footer = document.footer_note or document.metadata.report_id
+        doc = _TTLDocument(buffer, title=title, classification=classification, footer=footer)
+        story: list[Any] = [
+            Spacer(1, 14 * mm),
+            Paragraph("TRADING TRUTH LAYER  /  INSTITUTIONAL ARTIFACT", styles["cover_label"]),
+            Paragraph(escape(title), styles["title"]),
+        ]
+        if document.metadata.subtitle:
+            story.append(Paragraph(escape(document.metadata.subtitle), styles["subtitle"]))
+        banner_style = ParagraphStyle(
+            "TTLPreviewBanner", parent=styles["body"], fontName="Helvetica-Bold",
+            textColor=colors.HexColor("#8A5A00"), backColor=WARNING,
+            borderColor=colors.HexColor("#E6C56B"), borderWidth=0.6,
+            borderPadding=8, spaceBefore=4, spaceAfter=12,
+        )
+        story.append(Paragraph("INTERNAL PREVIEW ONLY — NOT PUBLISHED", banner_style))
+        created = format_timestamp(document.metadata.created_at)
+        metadata_rows = [
+            ("Report reference", document.metadata.report_id),
+            ("Report type", format_semantic_label(document.metadata.report_type)),
+            ("Classification", classification),
+            ("Intended audience", format_semantic_label(document.metadata.intended_audience)),
+            ("Subject", document.metadata.subject or "Not supplied"),
+            ("Issuer", document.metadata.issuer or "Trading Truth Layer"),
+            ("Generated", created),
+            ("Version", document.metadata.version),
+        ]
+        metadata_table = Table(
+            [[Paragraph(f"<b>{escape(label)}</b>", styles["table_cell"]),
+              Paragraph(escape(str(value)), styles["table_cell"])] for label, value in metadata_rows],
+            colWidths=[42 * mm, doc.width - 42 * mm],
+            hAlign="LEFT",
+        )
+        metadata_table.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (0, -1), SURFACE),
+            ("BOX", (0, 0), (-1, -1), 0.45, BORDER),
+            ("INNERGRID", (0, 0), (-1, -1), 0.25, BORDER),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("LEFTPADDING", (0, 0), (-1, -1), 7),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 7),
+            ("TOPPADDING", (0, 0), (-1, -1), 6),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+        ]))
+        story.extend([metadata_table, Spacer(1, 12 * mm)])
+        if document.metadata.purpose:
+            story.append(Paragraph(f"<b>Purpose:</b> {escape(document.metadata.purpose)}", styles["body"]))
+        story.append(PageBreak())
+
+        if document.include_contents:
+            story.extend([
+                Paragraph("Contents", styles["section"]),
+                Paragraph("Sections and supporting schedules in this internal report.", styles["small"]),
+            ])
+            toc = TableOfContents()
+            toc.levelStyles = [
+                styles["toc"],
+                ParagraphStyle("TTLTOCSubsection", parent=styles["toc"], leftIndent=18, fontSize=7.6, textColor=MUTED),
+            ]
+            toc.dotsMinLevel = 0
+            story.extend([toc, PageBreak()])
+
+        for section in document.sections:
+            if section.page_break_before:
+                story.append(PageBreak())
+            story.append(Paragraph(escape(section.title), styles["section"]))
+            if section.description:
+                story.append(Paragraph(escape(section.description), styles["small"]))
+            for block in section.blocks:
+                story.extend(self._block_flowables(block, styles, doc.width))
+
+        story.extend(self._source_lineage_flowables(document, styles, doc.width))
+        if verification_uri and verification_ref:
+            story.extend([
+                PageBreak(),
+                Paragraph("Verification reference", styles["section"]),
+                Paragraph("This reference is a locator only. It does not change the internal-preview publication state.", styles["body"]),
+                Paragraph(f"<b>Reference:</b> {escape(verification_ref)}", styles["body"]),
+                Paragraph(escape(verification_uri), styles["small"]),
+            ])
+
+        _log("pdf.reportlab_story_build", started, section_count=len(document.sections), story_items=len(story))
+        build_started = perf_counter()
+        doc.multiBuild(story, maxPasses=3)
+        pdf_bytes = buffer.getvalue()
+        if not pdf_bytes.startswith(b"%PDF-"):
+            raise RuntimeError("ReportLab did not produce a valid PDF")
+        _log("pdf.reportlab_pdf_emit", build_started, pdf_bytes=len(pdf_bytes))
+        safe_report_id = "".join(ch for ch in document.metadata.report_id if ch.isalnum() or ch in "-_")[:80]
+        filename = f"{safe_report_id or 'ttl-report'}_v{document.metadata.version}.pdf"
+        try:
+            engine = f"reportlab={package_version('reportlab')}; platypus=native"
+        except PackageNotFoundError:
+            engine = "reportlab=unknown; platypus=native"
+        artifact = RenderedArtifact.create(
+            content=pdf_bytes,
+            media_type="application/pdf",
+            file_name=filename,
+            document=document,
+            renderer_id="reportlab-platypus",
+            renderer_version="1.0.0",
+            engine_version=engine,
+        )
+        _log("pdf.reportlab_renderer_total", started, pdf_bytes=len(pdf_bytes), byte_length=len(pdf_bytes))
+        return artifact
+
+    def _block_flowables(self, block: Any, styles: dict[str, ParagraphStyle], width: float) -> list[Any]:
+        if isinstance(block, HeadingBlock):
+            return [Paragraph(escape(block.text), styles["subsection"] if block.level == 2 else styles["minor"])]
+        if isinstance(block, ParagraphBlock):
+            return [Paragraph(_markdown_markup(block.text), styles["body"])]
+        if isinstance(block, MarkdownBlock):
+            return self._markdown_flowables(block.content, styles)
+        if isinstance(block, BulletListBlock):
+            items = [ListItem(Paragraph(_markdown_markup(item), styles["body"])) for item in block.items]
+            return [ListFlowable(items, bulletType="1" if block.ordered else "bullet", leftIndent=14, bulletFontName="Helvetica", bulletFontSize=7)]
+        if isinstance(block, CalloutBlock):
+            tone = {"warning": WARNING, "risk": RISK, "success": SUCCESS}.get(str(block.tone.value), ACCENT_PALE)
+            body = [Paragraph(escape(block.title), styles["callout_title"]), Paragraph(_markdown_markup(block.text), styles["body"])]
+            table = Table([[body]], colWidths=[width], hAlign="LEFT")
+            table.setStyle(TableStyle([
+                ("BACKGROUND", (0, 0), (-1, -1), tone),
+                ("BOX", (0, 0), (-1, -1), 0.5, BORDER),
+                ("LINEBEFORE", (0, 0), (0, -1), 2.2, ACCENT),
+                ("LEFTPADDING", (0, 0), (-1, -1), 9),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 9),
+                ("TOPPADDING", (0, 0), (-1, -1), 8),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+            ]))
+            return [table, Spacer(1, 4)]
+        if isinstance(block, MetricGridBlock):
+            rows = []
+            for metric in block.metrics:
+                value = _value_text(metric.value)
+                if metric.unit:
+                    value = f"{value} {metric.unit}"
+                cell = [Paragraph(escape(metric.label), styles["small"]), Paragraph(f"<b>{escape(value)}</b>", styles["body"])]
+                if metric.note:
+                    cell.append(Paragraph(escape(metric.note), styles["small"]))
+                rows.append([cell])
+            table = Table(rows, colWidths=[width], hAlign="LEFT")
+            table.setStyle(TableStyle([
+                ("BACKGROUND", (0, 0), (-1, -1), SURFACE),
+                ("BOX", (0, 0), (-1, -1), 0.45, BORDER),
+                ("INNERGRID", (0, 0), (-1, -1), 0.25, BORDER),
+                ("LEFTPADDING", (0, 0), (-1, -1), 8),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+                ("TOPPADDING", (0, 0), (-1, -1), 5),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+            ]))
+            return [table, Spacer(1, 4)]
+        if isinstance(block, TableBlock):
+            data = [[Paragraph(escape(column), styles["table_header"]) for column in block.columns]]
+            for row in block.rows:
+                data.append([Paragraph(escape(_value_text(cell)), styles["table_cell"]) for cell in row])
+            col_width = width / max(1, len(block.columns))
+            table = LongTable(data, colWidths=[col_width] * len(block.columns), repeatRows=1, hAlign="LEFT", splitByRow=1)
+            table.setStyle(TableStyle([
+                ("BACKGROUND", (0, 0), (-1, 0), INK),
+                ("ROWBACKGROUNDS", (0, 1), (-1, -1), [WHITE, SURFACE]),
+                ("GRID", (0, 0), (-1, -1), 0.3, BORDER),
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                ("LEFTPADDING", (0, 0), (-1, -1), 5),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 5),
+                ("TOPPADDING", (0, 0), (-1, -1), 5),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+            ]))
+            result: list[Any] = [table]
+            if block.note:
+                result.append(Paragraph(escape(block.note), styles["small"]))
+            return result + [Spacer(1, 5)]
+        if isinstance(block, ChartBlock):
+            columns = ["Series"] + [str(label) for label in block.labels]
+            data = [[Paragraph(escape(item), styles["table_header"]) for item in columns]]
+            for series in block.series:
+                data.append([Paragraph(escape(series.name), styles["table_cell"])] + [
+                    Paragraph(escape(_value_text(value)), styles["table_cell"]) for value in series.values
+                ])
+            chart_width = width / max(1, len(columns))
+            table = LongTable(data, colWidths=[chart_width] * len(columns), repeatRows=1, hAlign="LEFT")
+            table.setStyle(TableStyle([
+                ("BACKGROUND", (0, 0), (-1, 0), INK),
+                ("ROWBACKGROUNDS", (0, 1), (-1, -1), [WHITE, SURFACE]),
+                ("GRID", (0, 0), (-1, -1), 0.3, BORDER),
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                ("LEFTPADDING", (0, 0), (-1, -1), 4),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+                ("TOPPADDING", (0, 0), (-1, -1), 4),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+            ]))
+            output = [Paragraph(escape(block.title), styles["subsection"]), table]
+            if block.note:
+                output.append(Paragraph(escape(block.note), styles["small"]))
+            return output + [Spacer(1, 5)]
+        if isinstance(block, TimelineBlock):
+            data = [[Paragraph(label, styles["table_header"]) for label in ("When", "Event", "Details", "State")]]
+            for event in block.events:
+                data.append([
+                    Paragraph(escape(format_timestamp(event.occurred_at)), styles["table_cell"]),
+                    Paragraph(escape(event.title), styles["table_cell"]),
+                    Paragraph(escape(event.detail or "Not supplied"), styles["table_cell"]),
+                    Paragraph(escape(event.state or "Not supplied"), styles["table_cell"]),
+                ])
+            table = LongTable(data, colWidths=[25 * mm, 42 * mm, width - 85 * mm, 18 * mm], repeatRows=1, hAlign="LEFT")
+            table.setStyle(TableStyle([
+                ("BACKGROUND", (0, 0), (-1, 0), INK),
+                ("ROWBACKGROUNDS", (0, 1), (-1, -1), [WHITE, SURFACE]),
+                ("GRID", (0, 0), (-1, -1), 0.3, BORDER),
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                ("LEFTPADDING", (0, 0), (-1, -1), 4),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+                ("TOPPADDING", (0, 0), (-1, -1), 4),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+            ]))
+            return [table, Spacer(1, 5)]
+        if isinstance(block, FindingBlock):
+            lines = [
+                Paragraph(escape(block.title), styles["callout_title"]),
+                Paragraph(f"<b>Status:</b> {escape(block.status)}    <b>Materiality:</b> {escape(block.materiality or 'Not supplied')}", styles["small"]),
+                Paragraph(_markdown_markup(block.narrative), styles["body"]),
+            ]
+            if block.limitations:
+                lines.append(Paragraph("<b>Limitations</b>", styles["small"]))
+                lines.extend(self._bullet_flowables(block.limitations, styles))
+            table = Table([[lines]], colWidths=[width], hAlign="LEFT")
+            table.setStyle(TableStyle([
+                ("BACKGROUND", (0, 0), (-1, -1), SURFACE),
+                ("BOX", (0, 0), (-1, -1), 0.5, BORDER),
+                ("LEFTPADDING", (0, 0), (-1, -1), 8),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+                ("TOPPADDING", (0, 0), (-1, -1), 7),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+            ]))
+            return [table, Spacer(1, 5)]
+        if isinstance(block, MethodologyBlock):
+            output = [Paragraph(escape(block.title), styles["subsection"]), Paragraph(_markdown_markup(block.description), styles["body"])]
+            if block.method_ref or block.method_version:
+                output.append(Paragraph(f"<b>Method:</b> {escape(block.method_ref or 'Not supplied')}  <b>Version:</b> {escape(block.method_version or 'Not supplied')}", styles["small"]))
+            if block.assumptions:
+                output.append(Paragraph("<b>Assumptions</b>", styles["small"]))
+                output.extend(self._bullet_flowables(block.assumptions, styles))
+            if block.exclusions:
+                output.append(Paragraph("<b>Exclusions</b>", styles["small"]))
+                output.extend(self._bullet_flowables(block.exclusions, styles))
+            return output + [Spacer(1, 4)]
+        if isinstance(block, AppendixBlock):
+            output = [Paragraph(escape(block.title), styles["subsection"])]
+            output.extend(Paragraph(_markdown_markup(item), styles["body"]) for item in block.paragraphs)
+            if block.references:
+                output.append(Paragraph("<b>References</b>", styles["small"]))
+                output.extend(self._bullet_flowables(block.references, styles))
+            return output
+        if isinstance(block, DividerBlock):
+            return [HRFlowable(width="100%", thickness=0.5, color=BORDER, spaceBefore=5, spaceAfter=7)]
+        raise TypeError(f"Unsupported report block type: {type(block).__name__}")
+
+    @staticmethod
+    def _bullet_flowables(items: Any, styles: dict[str, ParagraphStyle]) -> list[Any]:
+        return [ListFlowable(
+            [ListItem(Paragraph(_markdown_markup(item), styles["body"])) for item in items],
+            bulletType="bullet", leftIndent=14, bulletFontName="Helvetica", bulletFontSize=7,
+        )]
+
+    def _markdown_flowables(self, content: str, styles: dict[str, ParagraphStyle]) -> list[Any]:
+        output: list[Any] = []
+        paragraph_lines: list[str] = []
+        bullet_lines: list[str] = []
+
+        def flush_paragraph() -> None:
+            if paragraph_lines:
+                output.append(Paragraph(_markdown_markup(" ".join(paragraph_lines)), styles["body"]))
+                paragraph_lines.clear()
+
+        def flush_bullets() -> None:
+            if bullet_lines:
+                output.extend(self._bullet_flowables(tuple(bullet_lines), styles))
+                bullet_lines.clear()
+
+        for raw in str(content or "").replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+            line = raw.strip()
+            if not line:
+                flush_paragraph()
+                flush_bullets()
+                continue
+            if line.startswith(("- ", "* ", "• ")):
+                flush_paragraph()
+                bullet_lines.append(line[2:].strip())
+                continue
+            if line.startswith("#"):
+                flush_paragraph()
+                flush_bullets()
+                level = min(len(line) - len(line.lstrip("#")), 3)
+                text = line.lstrip("#").strip()
+                output.append(Paragraph(_markdown_markup(text), styles["subsection"] if level <= 2 else styles["minor"]))
+                continue
+            flush_bullets()
+            paragraph_lines.append(line)
+        flush_paragraph()
+        flush_bullets()
+        return output
+
+    def _source_lineage_flowables(self, document: ReportDocument, styles: dict[str, ParagraphStyle], width: float) -> list[Any]:
+        lineage = document.source_lineage
+        output: list[Any] = [
+            PageBreak(),
+            Paragraph("Source register and lineage", styles["section"]),
+            Paragraph("This register identifies the canonical sources and methods referenced by the report input snapshot. It is not a publication approval.", styles["body"]),
+            Paragraph(f"<b>Snapshot reference:</b> {escape(lineage.snapshot_ref)}", styles["small"]),
+            Paragraph(f"<b>Snapshot SHA-256:</b> {escape(lineage.snapshot_sha256 or 'Not supplied')}", styles["small"]),
+            Paragraph(f"<b>Captured:</b> {escape(format_timestamp(lineage.captured_at))}", styles["small"]),
+        ]
+        if lineage.scope_statement:
+            output.append(Paragraph(f"<b>Scope:</b> {escape(lineage.scope_statement)}", styles["body"]))
+        if lineage.sources:
+            data = [[Paragraph(label, styles["table_header"]) for label in ("Source reference", "Domain / object", "Version / relationship", "Integrity reference")]]
+            for source in lineage.sources:
+                data.append([
+                    Paragraph(escape(source.source_ref), styles["table_cell"]),
+                    Paragraph(escape(f"{source.source_domain} / {source.object_type}"), styles["table_cell"]),
+                    Paragraph(escape(f"{source.source_version} / {source.relationship}"), styles["table_cell"]),
+                    Paragraph(escape(source.content_sha256 or source.source_snapshot_ref or "Not supplied"), styles["table_cell"]),
+                ])
+            table = LongTable(data, colWidths=[width * 0.28, width * 0.22, width * 0.22, width * 0.28], repeatRows=1, hAlign="LEFT")
+            table.setStyle(TableStyle([
+                ("BACKGROUND", (0, 0), (-1, 0), INK),
+                ("ROWBACKGROUNDS", (0, 1), (-1, -1), [WHITE, SURFACE]),
+                ("GRID", (0, 0), (-1, -1), 0.3, BORDER),
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                ("LEFTPADDING", (0, 0), (-1, -1), 4),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+                ("TOPPADDING", (0, 0), (-1, -1), 4),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+            ]))
+            output.extend([table, Spacer(1, 5)])
+        if lineage.methods:
+            output.append(Paragraph("Methods", styles["subsection"]))
+            output.extend(
+                Paragraph(
+                    f"<b>{escape(method.method_name)}</b> · {escape(method.method_version)}"
+                    + (f"<br/>{escape(method.description)}" if method.description else ""),
+                    styles["body"],
+                )
+                for method in lineage.methods
+            )
+        if lineage.limitations:
+            output.append(Paragraph("Limitations", styles["subsection"]))
+            output.extend(self._bullet_flowables(lineage.limitations, styles))
+        return output
+
+
+__all__ = ["ReportLabAllocatorPDFRenderer"]
