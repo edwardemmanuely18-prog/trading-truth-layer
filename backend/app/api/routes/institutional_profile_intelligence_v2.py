@@ -28,6 +28,7 @@ from app.models.institutional_evidence_connectivity import (
 )
 from app.models.public_trust_layer_v2 import PTLSubjectV2
 from app.services.entitlements_v2.contracts import EntitlementError
+from app.services.claim_operations_v2.models import ClaimType
 from app.services.temporal_trust_v2 import TemporalTrustError, TemporalTrustService
 from app.services.investigation_center_v2.policies.access_policy import (
     CaseAccessDenied,
