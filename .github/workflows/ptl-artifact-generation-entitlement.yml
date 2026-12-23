@@ -45,7 +45,12 @@ jobs:
           cache: pip
           cache-dependency-path: backend/requirements.txt
 
-      - name: Install backend dependencies, Chromium and Linux browser libraries
+      - name: Install backend dependencies and Linux browser libraries in CI
+        run: |
+          python -m pip install -r requirements.txt
+          python -m playwright install-deps chromium
+
+      - name: Run the native Render build script without privileged package installation
         run: bash render_build.sh
 
       - name: Install pytest
