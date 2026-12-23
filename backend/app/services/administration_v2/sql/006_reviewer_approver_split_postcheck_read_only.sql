@@ -26,7 +26,7 @@ BEGIN
         SELECT * INTO v FROM public.workspace_access_profile_versions
         WHERE profile_id=p.id AND version_number=1;
         IF NOT FOUND OR v.version_key <> template->>'version_key'
-           OR v.status <> 'published' OR v.content_hash <> template->>'content_hash' THEN
+           OR pv.status <> 'published' OR v.content_hash <> template->>'content_hash' THEN
             RAISE EXCEPTION 'Postcheck failed: profile % version 1 mismatch.',template->>'profile_code';
         END IF;
         FOR v_level IN SELECT key FROM jsonb_object_keys(template->'domain_access') AS item(key)
@@ -48,18 +48,18 @@ BEGIN
 
     SELECT count(*) INTO v_count
     FROM public.workspace_member_access_assignments a
-    JOIN public.workspace_access_profile_versions v ON v.id=a.profile_version_id
-    JOIN public.workspace_access_profiles p ON p.id=v.profile_id
+    JOIN public.workspace_access_profile_versions pv ON pv.id=a.profile_version_id
+    JOIN public.workspace_access_profiles p ON p.id=pv.profile_id
     WHERE p.profile_type='system' AND p.profile_code='reviewer_approver';
     -- The legacy profile and its published v1 must remain addressable by every historic assignment.
     IF EXISTS (
         SELECT 1
         FROM public.workspace_member_access_assignments a
-        LEFT JOIN public.workspace_access_profile_versions v ON v.id=a.profile_version_id
-        LEFT JOIN public.workspace_access_profiles p ON p.id=v.profile_id
+        LEFT JOIN public.workspace_access_profile_versions pv ON pv.id=a.profile_version_id
+        LEFT JOIN public.workspace_access_profiles p ON p.id=pv.profile_id
         WHERE a.profile_version_id IS NOT NULL
           AND p.profile_code='reviewer_approver'
-          AND (p.status <> 'archived' OR v.status <> 'published')
+          AND (p.status <> 'archived' OR pv.status <> 'published')
     ) THEN
         RAISE EXCEPTION 'Postcheck failed: a historic combined-profile assignment no longer resolves to the retained archived profile and published version.';
     END IF;
@@ -76,11 +76,11 @@ BEGIN
     WHERE profile_type='system' AND workspace_id IS NULL AND status='archived'
       AND profile_code IN ('workspace_owner','workspace_administrator','domain_operator','reviewer_approver','reviewer','approver','auditor','billing_administrator','read_only_viewer');
     SELECT count(*) INTO v_version_count
-    FROM public.workspace_access_profile_versions v
-    JOIN public.workspace_access_profiles p ON p.id=v.profile_id
+    FROM public.workspace_access_profile_versions pv
+    JOIN public.workspace_access_profiles p ON p.id=pv.profile_id
     WHERE p.profile_type='system' AND p.workspace_id IS NULL
       AND p.profile_code IN ('workspace_owner','workspace_administrator','domain_operator','reviewer_approver','reviewer','approver','auditor','billing_administrator','read_only_viewer')
-      AND v.version_number=1 AND v.status='published';
+      AND pv.version_number=1 AND pv.status='published';
     SELECT count(*) INTO v_grant_count
     FROM public.workspace_access_profile_domain_grants g
     JOIN public.workspace_access_profile_versions pv ON pv.id=g.profile_version_id
