@@ -34,6 +34,7 @@ def _service(monkeypatch):
         )
     )
     service = ProviderConnectionsService(persistence=persistence)
+    monkeypatch.setattr(service_module.settings, "TRADESTATION_PUBLIC_SAAS_APPROVED", True)
     monkeypatch.setattr(service, "_tradestation_application_credentials", lambda: ("ttl-client", "ttl-client-secret"))
     monkeypatch.setattr(service, "_tradestation_oauth_redirect_uri", lambda browser_origin=None: REDIRECT_URI)
     monkeypatch.setattr(service, "_tradestation_oauth_signing_secret", lambda: SIGNING_SECRET)
