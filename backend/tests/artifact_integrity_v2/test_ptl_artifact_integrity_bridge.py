@@ -265,7 +265,10 @@ def test_ptl_pdf_render_path_embeds_exact_claim_qr_before_storage() -> None:
     backend_root = Path(__file__).resolve().parents[2]
     source = (backend_root / "app/services/public_trust_layer_v2/services/artifact_service.py").read_text(encoding="utf-8")
     create_builder = source.split("def create_artifact(", 1)[1].split("\n\n__all__", 1)[0]
-    assert "artifact_type in {\"VERIFICATION_CERTIFICATE\", \"INSTITUTIONAL_CLAIM_REPORT\"}" in create_builder
+    assert "proof_eligible_type = artifact_type in {" in create_builder
+    assert "\"ALLOCATOR_DUE_DILIGENCE_REPORT\"" in create_builder
+    assert \"verification_kind = \\\"TVS_CLAIM\\\"\" in create_builder
+    assert \"verification_kind = \\\"REPORT_ARTIFACT\\\"\" in create_builder
     assert "verification_uri: str | None = None" in create_builder
     assert "verification_ref: str | None = None" in create_builder
     assert "verification_ref = _mapping(lineage.get(\"internal_source_refs\")).get(\"verification_certificate_id\")" in create_builder
