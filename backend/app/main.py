@@ -493,7 +493,7 @@ def on_startup():
     if os.getenv("RENDER", "").strip().lower() == "true":
         try:
             from app.services.reporting_v2.renderers.browser_runtime import ensure_chromium_runtime
-            _ttl_chromium_runtime = ensure_chromium_runtime()
+            _ttl_chromium_runtime = await ensure_chromium_runtime()
             os.environ["TTL_PLAYWRIGHT_CHROMIUM_RUNTIME"] = "READY"
             print(
                 "TTL Playwright Chromium PDF runtime: READY "
