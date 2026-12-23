@@ -431,6 +431,10 @@ _MATERIALIZATION_EXECUTOR = ThreadPoolExecutor(
     max_workers=1,
     thread_name_prefix="ucs-materialization",
 )
+# Both queued workers and the synchronous compatibility route pass through
+# the same process-wide gate. This prevents a sync caller from overlapping the
+# single queued worker and recreating the same memory spike.
+_MATERIALIZATION_MEMORY_GATE = threading.BoundedSemaphore(1)
 _MATERIALIZATION_PROGRESS: dict[str, dict[str, Any]] = {}
 _MATERIALIZATION_PROGRESS_LOCK = threading.Lock()
 _LIFECYCLE_EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="ucs-lifecycle")
@@ -885,18 +889,19 @@ def _run_materialization_operation(
             investigation_service=InvestigationCenterService(db),
             reporting_currency_resolver=lambda target_workspace_id: _resolve_workspace_reporting_currency(db, target_workspace_id),
         )
-        materialized = materializer.materialize(
-            claim=claim,
-            workspace=None,
-            claim_type=claim_type,
-            scope=scope,
-            revision_request_id=revision_request_id,
-            source_claim_hash=source_claim_hash,
-            actor_user_id=authorized_user_id,
-            lease_owner=lease_owner,
-            progress_callback=on_progress,
-            require_temporal_trust=False,
-        )
+        with _MATERIALIZATION_MEMORY_GATE:
+            materialized = materializer.materialize(
+                claim=claim,
+                workspace=None,
+                claim_type=claim_type,
+                scope=scope,
+                revision_request_id=revision_request_id,
+                source_claim_hash=source_claim_hash,
+                actor_user_id=authorized_user_id,
+                lease_owner=lease_owner,
+                progress_callback=on_progress,
+                require_temporal_trust=False,
+            )
 
         completion_status = str(
             materialized.metadata.get("completion_status")
@@ -2842,20 +2847,21 @@ def materialize_ucs_claim(
             flush=True,
         )
 
-        materialized = materializer.materialize(
-            claim=claim,
-            workspace=None,
-            claim_type=(
-                claim.specification.claim_type
-                if claim_type is None
-                else claim_type
-            ),
-            scope=claim.specification.scope,
-            revision_request_id=reservation.request_id,
-            source_claim_hash=source_hash,
-            actor_user_id=access.user_id,
-            lease_owner=lease_owner,
-        )
+        with _MATERIALIZATION_MEMORY_GATE:
+            materialized = materializer.materialize(
+                claim=claim,
+                workspace=None,
+                claim_type=(
+                    claim.specification.claim_type
+                    if claim_type is None
+                    else claim_type
+                ),
+                scope=claim.specification.scope,
+                revision_request_id=reservation.request_id,
+                source_claim_hash=source_hash,
+                actor_user_id=access.user_id,
+                lease_owner=lease_owner,
+            )
         _stop_snapshot_request_lease_heartbeat(sync_lease_heartbeat)
 
         service_finished = perf_counter()
