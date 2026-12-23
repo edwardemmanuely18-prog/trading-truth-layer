@@ -64,7 +64,7 @@ Dashboard is a cross-domain overview, not an additional domain. The Trading Veri
 
 ## 6. Resource scopes and assignment history
 
-A base-access assignment can apply at workspace level or be restricted to a resource scope. Supported scope categories include institution, fund, strategy, account, claim, investigation and record. A non-workspace scope must identify the relevant resource; an optional domain can further restrict the assignment.
+A base-access assignment can apply at workspace level or be restricted to a resource scope. Supported scope categories include workspace, institution, fund, strategy, account, claim, investigation and record. A non-workspace scope must identify the relevant resource; an optional domain can further restrict the assignment.
 
 Scopes can have an effective time and an expiry. An assignment whose scope is not yet effective, has expired, or does not match the resource being accessed must not be treated as authorization for that resource.
 
