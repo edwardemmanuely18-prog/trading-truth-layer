@@ -59,3 +59,11 @@ def test_profile_seed_sql_does_not_modify_rls_or_runtime_privileges():
     assert "enable row level security" not in script
     assert "grant " not in script
     assert "audit_events" not in script
+
+
+def test_roles_v2_reports_eight_active_system_templates_and_one_archived_legacy_profile():
+    route_file = Path(__file__).parents[1] / "app" / "api" / "routes" / "roles_v2.py"
+    source = route_file.read_text(encoding="utf-8")
+    assert 'item["status"] == "active") == 8' in source
+    assert 'item["status"] == "archived") == 1' in source
+    assert 'item["profile_type"] == "system") == 7' not in source
