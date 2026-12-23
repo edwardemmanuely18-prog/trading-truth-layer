@@ -1,6 +1,4 @@
-<!-- CUSTOMER_GUIDEBOOK_START -->
-
-# Role 05 — Auditor
+# Role 06 — Auditor
 
 A read-only inspection baseline across all nine TTL domains. It includes no operational modification or privilege-administration authority. Resource scope, confidentiality and audit-surface coverage continue to apply.
 
@@ -98,44 +96,3 @@ At handoff:
 ## 9. Important limitations
 
 This guide explains a system profile baseline, not every possible custom assignment or every page-level control. A workspace may use a different published version, a narrower resource scope, a recorded member override or additional mandatory controls. The current member assignment and the authorization decision for the requested operation remain decisive.
-
-<!-- CUSTOMER_GUIDEBOOK_END -->
-
-## 10. Internal reviewer appendix — source mapping
-
-This appendix belongs to the internal master source and is not part of the public reader.
-
-### Canonical profile source
-
-- System profile definition: `backend/app/services/administration_v2/access_profiles.py`.
-- Domain and access vocabulary: `backend/app/services/administration_v2/access_catalog.py`.
-- Member authorization and assignment resolution: `backend/app/services/authorization_v2/member_access_resolver.py` and `backend/app/api/authorization_v2_deps.py`.
-- Roles and Permissions routes: `backend/app/api/routes/roles_v2.py`.
-- Member lifecycle and assignment services: `backend/app/services/administration_v2/membership_lifecycle.py`.
-- Foundational authorization explanation: `docs/TTL_A0_1_MEMBER_ASSIGNMENT_AUTHORIZATION_IMPLEMENTATION.md`.
-
-### Source identity and baseline
-
-- Profile code: `auditor`.
-- Display name: **Auditor**.
-- The customer article's matrix reflects the source-defined nine-domain starting template. Profiles are reusable templates, not member authorization decisions; elevated grants are excluded from the profile version.
-
-
-### Authorization controls to retain
-
-- Internal workspace authorization requires active membership, exact membership/workspace matching and exactly one active, time-effective assignment.
-- Only active, time-effective domain grants with matching scope contribute to effective access.
-- Only workspace-scoped base grants are projected as workspace-wide capabilities; resource-scoped access stays resource-scoped.
-- Missing or conflicting base access fails closed.
-- Commercial entitlements, quotas, source-domain workflow policy, canonical integrity and mandatory review remain independent checks.
-- Elevated actions are separate member-assignment grants. Supported domain/action pairs are restricted; unsupported combinations fail closed.
-- Published profile versions and historic assignments must remain reconstructable. Never treat the display name as the authorization key.
-
-### Source verification record
-
-- [ ] Public matrix compared with `SYSTEM_ACCESS_PROFILE_TEMPLATES`.
-- [ ] Public article excludes source paths, internal identifiers and implementation appendix.
-- [ ] Public article exactly matches the marked customer section.
-- [ ] Dedicated reader loads only the public article asset.
-- [ ] Role-based Guidebooks family links to the reader.
-- [ ] Regression, TypeScript, focused ESLint and production build pass before merge.

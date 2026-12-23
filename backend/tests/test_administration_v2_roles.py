@@ -15,15 +15,19 @@ from app.services.administration_v2.access_profiles import (
     ELEVATED_PERMISSION_RULES,
     OPERATING_ACTIONS_BY_DOMAIN,
     SYSTEM_ACCESS_PROFILE_TEMPLATES,
+    LEGACY_SYSTEM_ACCESS_PROFILE_TEMPLATES,
     normalize_profile_domain_access,
     permission_architecture,
     profile_content_hash,
 )
 
 
-def test_seven_system_profiles_are_defined_once_and_have_nine_domains():
-    assert len(SYSTEM_ACCESS_PROFILE_TEMPLATES) == 7
-    assert len({item["profile_code"] for item in SYSTEM_ACCESS_PROFILE_TEMPLATES}) == 7
+def test_eight_active_system_profiles_are_defined_once_and_have_nine_domains():
+    assert len(SYSTEM_ACCESS_PROFILE_TEMPLATES) == 8
+    assert len({item["profile_code"] for item in SYSTEM_ACCESS_PROFILE_TEMPLATES}) == 8
+    assert "reviewer_approver" not in {item["profile_code"] for item in SYSTEM_ACCESS_PROFILE_TEMPLATES}
+    assert len(LEGACY_SYSTEM_ACCESS_PROFILE_TEMPLATES) == 1
+    assert LEGACY_SYSTEM_ACCESS_PROFILE_TEMPLATES[0]["profile_code"] == "reviewer_approver"
     for profile in SYSTEM_ACCESS_PROFILE_TEMPLATES:
         assert set(profile["domain_access"]) == set(DOMAIN_KEYS)
 
@@ -75,11 +79,22 @@ def test_profiles_never_embed_elevated_permission_grants():
     assert set(ELEVATED_PERMISSION_RULES) == {"approve", "publish", "lock", "export", "administer"}
 
 
-def test_reviewer_approver_template_does_not_include_approve_authority():
-    reviewer = next(item for item in SYSTEM_ACCESS_PROFILE_TEMPLATES if item["profile_code"] == "reviewer_approver")
+def test_reviewer_and_approver_profiles_are_separate_and_do_not_embed_approval_authority():
+    reviewer = next(item for item in SYSTEM_ACCESS_PROFILE_TEMPLATES if item["profile_code"] == "reviewer")
+    approver = next(item for item in SYSTEM_ACCESS_PROFILE_TEMPLATES if item["profile_code"] == "approver")
+    legacy = LEGACY_SYSTEM_ACCESS_PROFILE_TEMPLATES[0]
+
+    assert reviewer["name"] == "Reviewer"
+    assert approver["name"] == "Approver"
+    assert reviewer["domain_access"] == approver["domain_access"]
     assert reviewer["domain_access"]["claim_operations"] == "read_only"
     assert reviewer["domain_access"]["iis"] == "read_only"
-    assert "approval remains a separate" in reviewer["description"]
+    assert "independent examination" in reviewer["description"].lower()
+    assert "separately authorized" in approver["description"].lower()
+    assert "elevated_permissions" not in reviewer
+    assert "elevated_permissions" not in approver
+    assert legacy["profile_code"] == "reviewer_approver"
+    assert "legacy" in legacy["description"].lower()
 
 
 def test_billing_administrator_template_does_not_widen_domain_access():
@@ -123,7 +138,8 @@ def test_seeded_system_profile_matrix_and_hash_match_the_python_catalog():
     match = re.search(r"\$profiles\$(.*?)\$profiles\$::jsonb", source, flags=re.DOTALL)
     assert match is not None
     seeded = json.loads(match.group(1))
-    expected = {item["profile_code"]: item for item in SYSTEM_ACCESS_PROFILE_TEMPLATES}
+    expected = {item["profile_code"]: item for item in SYSTEM_ACCESS_PROFILE_TEMPLATES if item["profile_code"] not in {"reviewer", "approver"}}
+    expected.update({item["profile_code"]: item for item in LEGACY_SYSTEM_ACCESS_PROFILE_TEMPLATES})
     assert {item["profile_code"] for item in seeded} == set(expected)
     for item in seeded:
         if item["profile_code"] == "workspace_owner":
@@ -189,3 +205,47 @@ def test_roles_schema_is_additive_and_does_not_change_security_or_iean_objects()
     statements = re.sub(r"--.*$", "", schema, flags=re.MULTILINE)
     assert not re.search(r"\b(?:alter|update|insert|delete)\s+(?:table\s+)?(?:public\.)?audit_events\b", statements)
     assert not re.search(r"\biean\b", statements)
+
+def test_reviewer_approver_split_migration_is_additive_and_retains_legacy_history():
+    sql_dir = Path(__file__).parents[1] / "app" / "services" / "administration_v2" / "sql"
+    filenames = (
+        "006_reviewer_approver_split_preflight_read_only.sql",
+        "006_reviewer_approver_split_apply.sql",
+        "006_reviewer_approver_split_postcheck_read_only.sql",
+    )
+    payloads = []
+    sources = []
+    for filename in filenames:
+        source = (sql_dir / filename).read_text(encoding="utf-8")
+        match = re.search(r"\$profiles\$(.*?)\$profiles\$::jsonb", source, flags=re.DOTALL)
+        assert match is not None, filename
+        payloads.append(json.loads(match.group(1)))
+        sources.append(source)
+
+    assert payloads[0] == payloads[1] == payloads[2]
+    assert {item["profile_code"] for item in payloads[0]} == {"reviewer", "approver", "reviewer_approver"}
+    legacy = next(item for item in payloads[0] if item["profile_code"] == "reviewer_approver")
+    assert legacy["status"] == "archived"
+    assert legacy["version_key"] == "system-profile-version-reviewer_approver-v1"
+    for code in ("reviewer", "approver"):
+        item = next(row for row in payloads[0] if row["profile_code"] == code)
+        assert item["status"] == "active"
+        assert len(item["domain_access"]) == 9
+        assert item["domain_access"]["claim_operations"] == "read_only"
+        assert item["domain_access"]["iis"] == "read_only"
+        assert item["content_hash"] == profile_content_hash(item["domain_access"])
+
+    apply_sql = sources[1].lower()
+    assert "update public.workspace_access_profiles" in apply_sql
+    assert "set status = 'archived'" in apply_sql or "set status='archived'" in apply_sql
+    assert "update public.workspace_member_access_assignments" not in apply_sql
+    assert "delete from public.workspace_member_access_assignments" not in apply_sql
+    assert "delete from public.workspace_access_profile_versions" not in apply_sql
+    assert "delete from public.workspace_access_profile_domain_grants" not in apply_sql
+    assert "workspace_elevated_permission_grants" not in apply_sql
+    assert "enable row level security" not in apply_sql
+    assert "grant " not in apply_sql
+    assert "reviewer_approver" in sources[0]
+    assert "reviewer_approver" in sources[2]
+
+

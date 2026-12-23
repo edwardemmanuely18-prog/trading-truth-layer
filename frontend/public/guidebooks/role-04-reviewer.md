@@ -1,28 +1,26 @@
-# Role 07 — Read-only Viewer
+# Role 04 — Reviewer
 
-A workspace-wide read-only starting point across all nine domains. Resource-level and confidentiality restrictions still apply. No create, edit, submit, approve, publish, lock, export or administer authority is implied.
+An independent examination profile. The Reviewer assesses assigned records, supporting evidence, lineage and control exceptions, then returns review findings to the source-owning operator. The base profile is read-only and does not grant decision-writing or elevated action authority.
 
 ## 1. Purpose and use
 
-The Read-only Viewer can inspect authorized information made available within the member's assigned scope. The profile supports awareness and read-only visibility without authorizing changes to source records, operational workflows or institutional decisions.
+The Reviewer performs a structured and independent examination of work submitted for review. The function is to assess whether the record is complete, internally consistent, traceable to its source and supported by the evidence required by the owning workflow. The Reviewer records observations and findings; the source-owning operator remains responsible for corrections.
 
-This guide explains the system profile's starting access baseline. It is not an individual member authorization certificate, and it does not replace the workspace's current assignment, resource scope or the operating rules of the domain that owns a record.
+This guide explains the system profile's starting access baseline. It is not an individual member authorization certificate and does not replace the member's current assignment, resource scope, effective period or the operating rules of the domain that owns a record.
 
 ## 2. Nine-domain access baseline
-
-The profile template starts with the following base-access matrix:
 
 | TTL domain | Base access |
 | --- | --- |
 | Dashboard | Read-only |
-| Evidence Acquisition | Read-only |
+| Evidence Acquisition | No Access |
 | Evidence Registry | Read-only |
 | Claim Operations | Read-only |
-| Market Environment | Read-only |
+| Market Environment | No Access |
 | Trust Intelligence | Read-only |
 | Institutional Investigation Centre (IIS) | Read-only |
 | Public Trust Layer | Read-only |
-| Administration | Read-only |
+| Administration | No Access |
 
 The three base levels have distinct meanings:
 
@@ -34,13 +32,12 @@ The matrix is a starting template. A member's effective access depends on the ex
 
 ## 3. Practical responsibilities
 
-The following practices describe the intended use of this profile:
-
-- Select the correct workspace and inspect only records made available under the effective assignment and scope.
-- Read source, status and lineage information before relying on a record.
-- Treat unavailable or redacted information as outside the current access boundary, not as evidence that the underlying record does not exist.
-- Route correction requests, submissions and operational tasks to the source-owning domain or an appropriately assigned operator.
-- Request a formal profile or scope review when additional access is required; never share credentials or use another member's session.
+- Confirm that the exact workspace, claim version, case or public-trust record is within the assigned review scope.
+- Trace the item to its source evidence, collection metadata, version, lineage and relevant prior decisions.
+- Assess completeness, consistency, freshness and compliance with the criteria that apply to the current review step.
+- Document missing evidence, conflicting information, control exceptions and unresolved conditions with precise record references.
+- Return incomplete or deficient work to the source-owning operator with findings and the evidence needed to resolve each issue.
+- Preserve independence from the preparation or modification of the item under review.
 
 ## 4. Authority and elevated actions
 
@@ -48,7 +45,7 @@ Base domain access and elevated permission are separate. The actions **Approve**
 
 A valid grant does not remove the owning domain's workflow requirements. Independent review, recipient and disclosure rules, canonical record controls, data classification and export rules continue to apply. Unsupported domain/action combinations must be denied.
 
-Read-only permits inspection only. It does not authorize record creation or modification, workflow submission or decision, canonical locking, public publication, export or administration. Confidentiality and resource-level controls may further restrict the information visible to the member.
+The Reviewer profile is intentionally Read-only in its accessible domains. It does not authorize changes to canonical evidence, modifications to computed Trust Intelligence results, case-state changes, formal approval, publication or locking. Review findings are not approval decisions. The Reviewer must not approve their own elevated-permission request.
 
 ## 5. Assignment, scope and effective access
 
@@ -66,7 +63,7 @@ A profile name alone is not proof that a member has access. A page being visible
 
 Work should be handed to the domain that owns the record or decision. Evidence Acquisition owns collection and source operations; the Evidence Registry owns canonical evidence records and integrity; Claim Operations owns claim lifecycle and its verification process; Market Environment owns its observations and classifications; Trust Intelligence owns its computed assessment; IIS owns case-scoped investigation work; Public Trust Layer owns public representation and disclosure; Administration owns internal workspace access and delegated configuration.
 
-The viewer sends questions or correction requests to the appropriate operator, reviewer or workspace administrator. The member should identify the relevant record and issue without changing the record or treating a request as authorization.
+The Reviewer sends the review result and supporting references to the source-owning operator. The operator resolves identified gaps and resubmits the item through the applicable workflow. Only after the required review is complete may a separate decision-maker assess approval readiness. A Reviewer does not convert a completed examination into an approval.
 
 Do not substitute one domain's visibility for another domain's authority. Collection does not establish evidence validity, registration does not establish verification, Operating access does not override computed assessments, and preparation of a public-trust draft does not publish it.
 
@@ -78,21 +75,12 @@ Where a reviewer, owner or administrator must make a decision, use the designate
 
 ## 8. Operational completion checklist
 
-Before starting:
-- Confirm active membership and the selected workspace.
-- Read the exact published profile version and assigned resource scope.
-- Check domain access, action-specific permission and commercial entitlement separately.
-
-During work:
-- Keep source records and decisions with their owning domains.
-- Preserve required evidence, version and audit context.
-- Stop when a workflow, scope or independent-review gate is not satisfied.
-
-At handoff:
-- Identify the receiving role or source-owning domain.
-- State what was completed, what remains pending and which evidence supports the handoff.
-- Do not mark a blocked or unapproved item as complete.
+- Confirm the member assignment, published profile version and exact resource scope.
+- Verify the review criteria and version applicable to the item.
+- Trace material findings to source records and preserve supporting references.
+- Record deficiencies and route them to the source-owning operator.
+- Do not modify the source record or record a formal approval through read-only access.
 
 ## 9. Important limitations
 
-This guide explains a system profile baseline, not every possible custom assignment or every page-level control. A workspace may use a different published version, a narrower resource scope, a recorded member override or additional mandatory controls. The current member assignment and the authorization decision for the requested operation remain decisive.
+This profile documents the review function and its read-only starting matrix. It does not create a universal reviewer credential, a new review event type or a direct capability mapping. A page-level review action, where supported, remains subject to the owning domain's workflow and separate authorization. The actual member assignment and effective scope remain decisive.

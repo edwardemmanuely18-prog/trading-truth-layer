@@ -12,6 +12,12 @@ on:
       - "frontend/src/lib/guidebooks.ts"
       - "frontend/tests/guidebooksV2Hub.regression.mjs"
       - "frontend/tests/roleGuidebooks.regression.mjs"
+      - "backend/app/services/administration_v2/access_profiles.py"
+      - "backend/app/api/routes/roles_v2.py"
+      - "backend/app/services/administration_v2/sql/**"
+      - "backend/tests/test_administration_v2_roles.py"
+      - "backend/tests/test_administration_v2_roles_routes.py"
+      - "backend/tests/test_administration_v2_profile_orm_alignment.py"
       - ".github/workflows/guidebooks-v2-hub.yml"
 
 permissions:
@@ -45,7 +51,43 @@ jobs:
         run: npx tsc --noEmit --pretty false
 
       - name: Lint guidebooks hub and reader
-        run: npx eslint src/app/guidebooks/page.tsx src/app/guidebooks/domains/evidence-acquisition/page.tsx src/app/guidebooks/domains/evidence-registry/page.tsx src/app/guidebooks/domains/claim-operations/page.tsx src/app/guidebooks/domains/market-environment/page.tsx src/app/guidebooks/domains/trust-intelligence/page.tsx src/app/guidebooks/domains/investigation-centre/page.tsx src/app/guidebooks/domains/public-trust-layer/page.tsx src/app/guidebooks/domains/administration/page.tsx src/app/guidebooks/workflows/evidence-to-claim-governance/page.tsx src/app/guidebooks/workflows/institutional-assessment-and-monitoring/page.tsx src/app/guidebooks/workflows/investigation-and-resolution/page.tsx src/app/guidebooks/workflows/external-verification-and-disclosure/page.tsx src/app/guidebooks/roles/workspace-owner/page.tsx src/app/guidebooks/roles/workspace-administrator/page.tsx src/app/guidebooks/roles/domain-operator/page.tsx src/app/guidebooks/roles/reviewer-approver/page.tsx src/app/guidebooks/roles/auditor/page.tsx src/app/guidebooks/roles/billing-administrator/page.tsx src/app/guidebooks/roles/read-only-viewer/page.tsx src/components/guidebooks/Domain01GuidebookReader.tsx src/lib/guidebooks.ts
+        run: npx eslint src/app/guidebooks/page.tsx src/app/guidebooks/domains/evidence-acquisition/page.tsx src/app/guidebooks/domains/evidence-registry/page.tsx src/app/guidebooks/domains/claim-operations/page.tsx src/app/guidebooks/domains/market-environment/page.tsx src/app/guidebooks/domains/trust-intelligence/page.tsx src/app/guidebooks/domains/investigation-centre/page.tsx src/app/guidebooks/domains/public-trust-layer/page.tsx src/app/guidebooks/domains/administration/page.tsx src/app/guidebooks/workflows/evidence-to-claim-governance/page.tsx src/app/guidebooks/workflows/institutional-assessment-and-monitoring/page.tsx src/app/guidebooks/workflows/investigation-and-resolution/page.tsx src/app/guidebooks/workflows/external-verification-and-disclosure/page.tsx src/app/guidebooks/roles/workspace-owner/page.tsx src/app/guidebooks/roles/workspace-administrator/page.tsx src/app/guidebooks/roles/domain-operator/page.tsx src/app/guidebooks/roles/reviewer/page.tsx src/app/guidebooks/roles/approver/page.tsx src/app/guidebooks/roles/reviewer-approver/page.tsx src/app/guidebooks/roles/auditor/page.tsx src/app/guidebooks/roles/billing-administrator/page.tsx src/app/guidebooks/roles/read-only-viewer/page.tsx src/components/guidebooks/Domain01GuidebookReader.tsx src/lib/guidebooks.ts
 
       - name: Build frontend
         run: npm run build
+
+  reviewer-approver-backend-regression:
+    name: Reviewer and Approver backend profile contract
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      DATABASE_URL: sqlite:///./reviewer-approver-ci.db
+      TTL_DATABASE_SERVICE: api
+      APP_ENV: test
+      SECRET_KEY: ttl-reviewer-approver-ci-only
+      TTL_ENTITLEMENTS_V2_ENABLED: "true"
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install backend requirements
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m pip install pytest
+
+      - name: Run focused Administration V2 profile and route regressions
+        run: |
+          python -m pytest -q \
+            tests/test_administration_v2_roles.py \
+            tests/test_administration_v2_roles_routes.py \
+            tests/test_administration_v2_profile_orm_alignment.py

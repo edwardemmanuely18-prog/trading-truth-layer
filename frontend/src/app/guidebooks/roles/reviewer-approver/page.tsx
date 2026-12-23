@@ -6,8 +6,8 @@ import Domain01GuidebookReader from "@/components/guidebooks/Domain01GuidebookRe
 const readerPath = "/guidebooks/roles/reviewer-approver";
 
 export const metadata: Metadata = {
-  title: "Role 04 — Reviewer / Approver | TTL Guidebooks",
-  description: "Reviewer / Approver: responsibilities, nine-domain access baseline, scope, decision boundaries and handoffs.",
+  title: "Legacy Role — Reviewer / Approver | TTL Guidebooks",
+  description: "Historical combined profile: archived for new assignments and retained for legacy assignment reconstruction.",
   alternates: {
     canonical: readerPath,
   },
@@ -22,8 +22,8 @@ export default async function Role04GuidebookPage() {
   return (
     <Domain01GuidebookReader
       documentText={documentText}
-      domainNumber="04"
-      domainTitle="Reviewer / Approver"
+      domainNumber="Legacy"
+      domainTitle="Reviewer / Approver (Historical)"
       contentLabel="Role"
       showOperationalLink={false}
       publicReaderPath={readerPath}

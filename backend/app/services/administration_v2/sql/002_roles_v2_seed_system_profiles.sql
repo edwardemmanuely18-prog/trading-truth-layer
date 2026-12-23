@@ -35,7 +35,9 @@ BEGIN
         END IF;
 
         IF profile_row.profile_key <> template->>'profile_key' OR profile_row.workspace_id IS NOT NULL
-           OR profile_row.name <> template->>'name' OR profile_row.status <> 'active' THEN
+           OR profile_row.name <> template->>'name'
+           OR (template->>'profile_code' = 'reviewer_approver' AND profile_row.status NOT IN ('active','archived'))
+           OR (template->>'profile_code' <> 'reviewer_approver' AND profile_row.status <> 'active') THEN
             RAISE EXCEPTION 'Batch 3 seed failed: system profile % conflicts with canonical template.', template->>'profile_code';
         END IF;
 
@@ -61,7 +63,9 @@ BEGIN
             SELECT * INTO version_row FROM public.workspace_access_profile_versions WHERE id=v_version_id;
         END IF;
 
-        IF version_row.version_key <> template->>'version_key' OR version_row.status <> 'published'
+        IF version_row.version_key <> template->>'version_key'
+           OR (template->>'profile_code' = 'workspace_owner' AND version_row.status NOT IN ('published','retired'))
+           OR (template->>'profile_code' <> 'workspace_owner' AND version_row.status <> 'published')
            OR version_row.content_hash IS DISTINCT FROM template->>'content_hash' THEN
             RAISE EXCEPTION 'Batch 3 seed failed: version 1 for profile % conflicts with canonical template.', template->>'profile_code';
         END IF;

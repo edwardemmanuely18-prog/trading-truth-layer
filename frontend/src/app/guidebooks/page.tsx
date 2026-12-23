@@ -85,27 +85,34 @@ const ROLE_GROUPS = [
   },
   {
     number: "04",
-    title: "Reviewer / Approver",
-    description: "A review-visibility baseline. Dashboard, Evidence Registry, Claim Operations, Trust Intelligence, IIS and Public Trust Layer are Read-only. Evidence Acquisition, Market Environment and Administration are No Access. The profile name does not itself grant Approve.",
-    guidebookPath: "/guidebooks/roles/reviewer-approver",
+    title: "Reviewer",
+    description: "Independent examination of assigned records, source evidence, lineage and control exceptions. The Reviewer records findings and hands corrections to the source-owning operator; the baseline is Read-only.",
+    guidebookPath: "/guidebooks/roles/reviewer",
     scope: "0 Operating · 6 Read-only · 3 No Access",
   },
   {
     number: "05",
+    title: "Approver",
+    description: "Decision-readiness review of completed packages and workflow conditions. Formal approval still requires a separate effective, domain-specific Approve grant; the baseline is Read-only.",
+    guidebookPath: "/guidebooks/roles/approver",
+    scope: "0 Operating · 6 Read-only · 3 No Access",
+  },
+  {
+    number: "06",
     title: "Auditor",
     description: "A read-only inspection baseline across all nine TTL domains. It includes no operational modification or privilege-administration authority. Resource scope, confidentiality and audit-surface coverage continue to apply.",
     guidebookPath: "/guidebooks/roles/auditor",
     scope: "0 Operating · 9 Read-only · 0 No Access",
   },
   {
-    number: "06",
+    number: "07",
     title: "Billing Administrator",
     description: "A conservative billing-administration baseline. Dashboard and Administration are Read-only; the other seven operational domains are No Access. Billing-specific sub-capabilities are governed separately.",
     guidebookPath: "/guidebooks/roles/billing-administrator",
     scope: "0 Operating · 2 Read-only · 7 No Access",
   },
   {
-    number: "07",
+    number: "08",
     title: "Read-only Viewer",
     description: "A workspace-wide read-only starting point across all nine domains. Resource-level and confidentiality restrictions still apply. No create, edit, submit, approve, publish, lock, export or administer authority is implied.",
     guidebookPath: "/guidebooks/roles/read-only-viewer",
@@ -306,7 +313,7 @@ export default function GuidebooksPage() {
           <div className="mt-3 grid gap-2 md:grid-cols-3">
             {GUIDEBOOK_FAMILIES.map((family) => {
               const Icon = FAMILY_ICONS[family.id];
-              const count = family.id === "domains" ? "08 domains" : family.id === "workflows" ? "04 workflows" : "07 profiles";
+              const count = family.id === "domains" ? "08 domains" : family.id === "workflows" ? "04 workflows" : "08 profiles";
               return (
                 <FamilyTab
                   key={family.id}
@@ -431,7 +438,7 @@ export default function GuidebooksPage() {
             <SectionTitle
               eyebrow="Type 03 · Role-based guidebooks"
               title="System access profile library"
-              description="Seven published system access-profile templates. Each guide shows its nine-domain baseline, practical responsibilities, scope boundaries and separate elevated-action controls. The member's actual published assignment remains decisive."
+              description="Eight active system access-profile templates. The former combined Reviewer / Approver profile is retained only as a historical reader. Each guide shows its nine-domain baseline, practical responsibilities, scope boundaries and separate elevated-action controls. The member's actual published assignment remains decisive."
             />
             <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
               {ROLE_GROUPS.map((item) => (
@@ -458,7 +465,7 @@ export default function GuidebooksPage() {
 
         <footer className="mt-7 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-4 text-[9px] font-medium text-slate-400">
           <span>Trading Truth Layer · Guidebook Centre</span>
-          <span>Eight institutional domains · Four workflow guides · Seven access profiles</span>
+          <span>Eight institutional domains · Four workflow guides · Eight active access profiles</span>
         </footer>
       </main>
     </div>

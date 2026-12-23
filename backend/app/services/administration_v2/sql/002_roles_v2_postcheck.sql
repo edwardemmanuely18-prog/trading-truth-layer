@@ -14,16 +14,26 @@ BEGIN
     LOOP
         SELECT p.id INTO v_profile_id FROM public.workspace_access_profiles p
         WHERE p.profile_type='system' AND p.profile_code=template->>'profile_code'
-          AND p.profile_key=template->>'profile_key' AND p.workspace_id IS NULL AND p.status='active';
+          AND p.profile_key=template->>'profile_key' AND p.workspace_id IS NULL;
         IF NOT FOUND THEN
-            RAISE EXCEPTION 'Batch 3 postcheck failed: canonical profile % is missing or inactive.', template->>'profile_code';
+            RAISE EXCEPTION 'Batch 3 postcheck failed: canonical profile % is missing.', template->>'profile_code';
+        END IF;
+        IF EXISTS (
+            SELECT 1 FROM public.workspace_access_profiles p
+            WHERE p.id=v_profile_id
+              AND ((template->>'profile_code' = 'reviewer_approver' AND p.status NOT IN ('active','archived'))
+                   OR (template->>'profile_code' <> 'reviewer_approver' AND p.status <> 'active'))
+        ) THEN
+            RAISE EXCEPTION 'Batch 3 postcheck failed: canonical profile % has an unexpected lifecycle state.', template->>'profile_code';
         END IF;
         SELECT v.id INTO v_version_id FROM public.workspace_access_profile_versions v
         WHERE v.profile_id=v_profile_id AND v.version_number=1
-          AND v.version_key=template->>'version_key' AND v.status='published'
-          AND v.content_hash=template->>'content_hash';
+          AND v.version_key=template->>'version_key'
+          AND v.content_hash=template->>'content_hash'
+          AND ((template->>'profile_code' = 'workspace_owner' AND v.status IN ('published','retired'))
+               OR (template->>'profile_code' <> 'workspace_owner' AND v.status='published'));
         IF NOT FOUND THEN
-            RAISE EXCEPTION 'Batch 3 postcheck failed: canonical published version 1 is missing for %.', template->>'profile_code';
+            RAISE EXCEPTION 'Batch 3 postcheck failed: canonical version 1 is missing or has an unexpected lifecycle state for %.', template->>'profile_code';
         END IF;
         FOR expected_type IN SELECT key AS domain_key, value AS access_level FROM jsonb_each_text(template->'domain_access')
         LOOP
@@ -43,17 +53,17 @@ BEGIN
     WHERE profile_type='system' AND profile_code IN (
         'workspace_owner','workspace_administrator','domain_operator','reviewer_approver',
         'auditor','billing_administrator','read_only_viewer'
-    ) AND status='active' AND workspace_id IS NULL;
+    ) AND workspace_id IS NULL;
     SELECT count(*) INTO version_count FROM public.workspace_access_profile_versions v
     JOIN public.workspace_access_profiles p ON p.id=v.profile_id
-    WHERE p.profile_type='system' AND p.profile_code IN ('workspace_owner','workspace_administrator','domain_operator','reviewer_approver','auditor','billing_administrator','read_only_viewer') AND v.version_number=1 AND v.status='published';
+    WHERE p.profile_type='system' AND p.profile_code IN ('workspace_owner','workspace_administrator','domain_operator','reviewer_approver','auditor','billing_administrator','read_only_viewer') AND v.version_number=1;
     SELECT count(*) INTO grant_count FROM public.workspace_access_profile_domain_grants g
     JOIN public.workspace_access_profile_versions v ON v.id=g.profile_version_id
     JOIN public.workspace_access_profiles p ON p.id=v.profile_id
     WHERE p.profile_type='system' AND p.profile_code IN ('workspace_owner','workspace_administrator','domain_operator','reviewer_approver','auditor','billing_administrator','read_only_viewer') AND v.version_number=1;
 
     IF profile_count <> 7 OR version_count <> 7 OR grant_count <> 63 THEN
-        RAISE EXCEPTION 'Batch 3 postcheck failed: profiles %, published v1 %, domain grants %; expected 7, 7, 63.', profile_count, version_count, grant_count;
+        RAISE EXCEPTION 'Batch 3 postcheck failed: profile identities %, retained v1 snapshots %, domain grants %; expected 7, 7, 63.', profile_count, version_count, grant_count;
     END IF;
 END;
 $batch3_postcheck$;
@@ -69,4 +79,4 @@ WHERE p.profile_type='system'
 GROUP BY p.profile_code, p.name, v.version_number, v.status, v.content_hash
 ORDER BY p.profile_code;
 
-SELECT 'BATCH3_POSTCHECK=PASS' AS result, 7 AS expected_system_profiles, 7 AS expected_published_versions, 63 AS expected_domain_grants;
+SELECT 'BATCH3_POSTCHECK=PASS' AS result, 7 AS expected_system_profile_identities, 7 AS expected_retained_v1_snapshots, 63 AS expected_domain_grants;

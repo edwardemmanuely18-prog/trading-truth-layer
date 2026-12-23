@@ -1,28 +1,26 @@
-# Role 06 — Billing Administrator
+# Role 05 — Approver
 
-A conservative billing-administration baseline. Dashboard and Administration are Read-only; the other seven operational domains are No Access. Billing-specific sub-capabilities are governed separately.
+A formal decision-readiness profile. The Approver examines a completed review package and the conditions required by its owning workflow before making a separately authorized institutional decision. The base profile is read-only; it does not itself grant Approve.
 
 ## 1. Purpose and use
 
-The Billing Administrator profile provides limited read-only workspace context for personnel supporting billing administration. It is deliberately narrower than a workspace-administrator profile and does not provide trading, evidence, claims, market, intelligence, investigation or public-disclosure access.
+The Approver considers whether an item is ready for a formal institutional decision. The function begins after the source-owning operator has assembled the item and the required independent review has been completed. The Approver checks the decision criteria, review findings, unresolved exceptions and supporting evidence, then uses the designated workflow only when a separate effective decision grant authorizes the exact action.
 
-This guide explains the system profile's starting access baseline. It is not an individual member authorization certificate, and it does not replace the workspace's current assignment, resource scope or the operating rules of the domain that owns a record.
+This guide explains the system profile's starting access baseline. It is not an individual member authorization certificate and does not replace the member's current assignment, resource scope, effective period or the operating rules of the domain that owns a record.
 
 ## 2. Nine-domain access baseline
-
-The profile template starts with the following base-access matrix:
 
 | TTL domain | Base access |
 | --- | --- |
 | Dashboard | Read-only |
 | Evidence Acquisition | No Access |
-| Evidence Registry | No Access |
-| Claim Operations | No Access |
+| Evidence Registry | Read-only |
+| Claim Operations | Read-only |
 | Market Environment | No Access |
-| Trust Intelligence | No Access |
-| Institutional Investigation Centre (IIS) | No Access |
-| Public Trust Layer | No Access |
-| Administration | Read-only |
+| Trust Intelligence | Read-only |
+| Institutional Investigation Centre (IIS) | Read-only |
+| Public Trust Layer | Read-only |
+| Administration | No Access |
 
 The three base levels have distinct meanings:
 
@@ -34,13 +32,12 @@ The matrix is a starting template. A member's effective access depends on the ex
 
 ## 3. Practical responsibilities
 
-The following practices describe the intended use of this profile:
-
-- Confirm the workspace identity and relevant commercial context before examining a billing-related request.
-- Use only billing records and controls made available through the separate Billing and Entitlements authorization model.
-- Keep membership permission, domain access, commercial plan and materialized entitlement state distinct when diagnosing an access question.
-- Route workspace membership and role-profile changes to an authorized Workspace Administrator or Owner.
-- Escalate subscription, invoice, payment, plan or entitlement discrepancies to the designated commercial owner.
+- Confirm the exact item, version, workspace, resource scope and decision being requested.
+- Check that the required independent review has been completed and that the review record is linked to the submitted version.
+- Assess whether mandatory evidence, eligibility conditions, policy gates and unresolved exceptions satisfy the owning workflow's decision criteria.
+- Distinguish a decision-ready item from an item that is complete only in a clerical or submission sense.
+- Where the workflow permits, record an approval, rejection or return decision with its rationale only after verifying the separate elevated grant.
+- Preserve decision provenance, effective period, scope and required audit context.
 
 ## 4. Authority and elevated actions
 
@@ -48,7 +45,7 @@ Base domain access and elevated permission are separate. The actions **Approve**
 
 A valid grant does not remove the owning domain's workflow requirements. Independent review, recipient and disclosure rules, canonical record controls, data classification and export rules continue to apply. Unsupported domain/action combinations must be denied.
 
-Read-only Administration access does not itself grant a billing-specific write action. This profile does not authorize changing subscriptions, plans, invoices, payment methods or commercial entitlements unless separate billing capabilities and entitlement checks authorize the exact operation. It provides no operational TTL-domain access.
+The Approver profile supplies decision-readiness visibility, not automatic decision authority. **Approve** is a separate member-assignment grant for a supported domain/action pair and resource scope. **Publish** and **Lock** are also separate grants and are not implied by approval. The workflow may require different authorized people for review, approval and publication. An Approver must not decide their own elevated-permission request or bypass mandatory independent review.
 
 ## 5. Assignment, scope and effective access
 
@@ -66,7 +63,7 @@ A profile name alone is not proof that a member has access. A page being visible
 
 Work should be handed to the domain that owns the record or decision. Evidence Acquisition owns collection and source operations; the Evidence Registry owns canonical evidence records and integrity; Claim Operations owns claim lifecycle and its verification process; Market Environment owns its observations and classifications; Trust Intelligence owns its computed assessment; IIS owns case-scoped investigation work; Public Trust Layer owns public representation and disclosure; Administration owns internal workspace access and delegated configuration.
 
-Commercial questions are routed to Billing and Entitlements, the source of subscription and plan decisions. Workspace access questions are routed to Administration. Operational teams remain responsible for evidence, claim, market, intelligence, investigation and PTL records.
+If the package does not satisfy the required conditions, the Approver returns it through the owning workflow with the reason and outstanding conditions. If the conditions are satisfied and the separate grant is effective, the Approver records the authorized decision. Subsequent publication, disclosure, canonical locking or other controlled transitions remain with their separately authorized workflow actors.
 
 Do not substitute one domain's visibility for another domain's authority. Collection does not establish evidence validity, registration does not establish verification, Operating access does not override computed assessments, and preparation of a public-trust draft does not publish it.
 
@@ -78,21 +75,12 @@ Where a reviewer, owner or administrator must make a decision, use the designate
 
 ## 8. Operational completion checklist
 
-Before starting:
-- Confirm active membership and the selected workspace.
-- Read the exact published profile version and assigned resource scope.
-- Check domain access, action-specific permission and commercial entitlement separately.
-
-During work:
-- Keep source records and decisions with their owning domains.
-- Preserve required evidence, version and audit context.
-- Stop when a workflow, scope or independent-review gate is not satisfied.
-
-At handoff:
-- Identify the receiving role or source-owning domain.
-- State what was completed, what remains pending and which evidence supports the handoff.
-- Do not mark a blocked or unapproved item as complete.
+- Confirm the exact submitted version and the assigned decision scope.
+- Verify the independent review and all mandatory workflow gates.
+- Inspect unresolved exceptions and confirm the evidence supports the requested decision.
+- Verify the separate, effective Approve grant for the exact domain, action and resource.
+- Record the decision rationale in the authorized workflow; do not treat approval as publication or locking.
 
 ## 9. Important limitations
 
-This guide explains a system profile baseline, not every possible custom assignment or every page-level control. A workspace may use a different published version, a narrower resource scope, a recorded member override or additional mandatory controls. The current member assignment and the authorization decision for the requested operation remain decisive.
+This profile does not widen base domain access or seed an Approve grant. The actual decision capability is derived from a separate effective grant and the owning workflow's controls. An assigned Approver profile without that grant remains read-only for the purposes of formal approval. A successful approval does not automatically authorize publication, export or canonical record locking.
