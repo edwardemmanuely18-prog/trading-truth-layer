@@ -38,78 +38,6 @@ def _log_pdf_performance(stage: str, started_at: float, document: ReportDocument
         pass
 
 
-def _configure_playwright_browser_path() -> None:
-    """Use the browser directory packaged by the Render build script.
-
-    Render's native runtime builds this service from
-    /opt/render/project/src/backend. The build script installs Playwright's
-    headless Chromium shell beneath that directory so it is included in the
-    deploy artifact. Outside Render, retain Playwright's normal cache behavior
-    unless the caller explicitly sets PLAYWRIGHT_BROWSERS_PATH.
-    """
-    if os.environ.get("PLAYWRIGHT_BROWSERS_PATH"):
-        return
-
-    render_backend_root = Path("/opt/render/project/src/backend")
-    try:
-        Path(__file__).resolve().relative_to(render_backend_root)
-    except ValueError:
-        return
-
-    os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(
-        render_backend_root / ".playwright-browsers"
-    )
-
-
-def _configure_playwright_browser_path() -> None:
-    """Point Render at the browser cache provisioned by its build command.
-
-    The Render service root directory is backend/. The build script installs
-    Chromium into backend/.playwright-browsers, which is included in the build
-    artifact and reused by the runtime. Other environments keep Playwright's
-    normal cache unless they explicitly set PLAYWRIGHT_BROWSERS_PATH.
-    """
-    if os.environ.get("PLAYWRIGHT_BROWSERS_PATH"):
-        return
-
-    source_path = Path(__file__).resolve()
-    render_backend_root = Path("/opt/render/project/src/backend")
-    try:
-        source_path.relative_to(render_backend_root)
-    except ValueError:
-        return
-
-    os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(
-        render_backend_root / ".playwright-browsers"
-    )
-
-
-def _find_chromium_headless_shell(browser_root: str | Path) -> Path | None:
-    """Return the Playwright headless-shell executable for the pinned browser."""
-    root = Path(browser_root)
-    candidates = sorted(
-        root.glob(
-            "chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell"
-        )
-    )
-    return candidates[-1] if candidates else None
-
-
-def _assert_chromium_headless_shell_available() -> None:
-    """Fail before launch with actionable build configuration guidance."""
-    browser_root = os.environ.get("PLAYWRIGHT_BROWSERS_PATH")
-    if not browser_root:
-        return
-
-    executable = _find_chromium_headless_shell(browser_root)
-    if executable is None or not executable.is_file():
-        raise PDFRendererRuntimeError(
-            "The Playwright Chromium headless shell is not installed in the configured "
-            "browser cache. Configure the Render build command to run "
-            "`bash render_build.sh` after installing backend requirements."
-        )
-
-
 class PDFRenderer:  # PTL_PERFORMANCE_INSTRUMENTATION_1_0_0
     """Render a self-contained report document to PDF using headless Chromium.
 
@@ -176,8 +104,11 @@ class PDFRenderer:  # PTL_PERFORMANCE_INSTRUMENTATION_1_0_0
             verification_description=verification_description,
         )
         _log_pdf_performance("pdf.html_render", html_started, document, html_bytes=len(html.encode("utf-8")))
-        _configure_playwright_browser_path()
-        _assert_chromium_headless_shell_available()
+        runtime_status = os.environ.get("TTL_PLAYWRIGHT_CHROMIUM_RUNTIME")
+        if runtime_status and runtime_status != "READY":
+            raise PDFRendererRuntimeError(
+                "PDF rendering is unavailable because the Chromium startup preflight did not pass."
+            )
         playwright_factory = self._playwright_factory
         if playwright_factory is None:
             try:
