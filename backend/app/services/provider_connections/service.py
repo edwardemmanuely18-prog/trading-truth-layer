@@ -162,6 +162,7 @@ from .workspace_isolation import connections_for_workspace
 from .credential_references import (
     CredentialReferenceError,
     ensure_provider_credential_override_encryption_ready,
+    open_provider_account_identity,
     persist_provider_credential_overrides,
     prepare_desktop_connection_credentials,
     prepare_provider_connection_credentials,
@@ -5356,6 +5357,16 @@ class ProviderConnectionsService:
                     or credentials.get("ctidTraderAccountId")
                     or credentials.get("account_id")
                 )
+            if canonical_account_id in (None, ""):
+                encrypted_account_identity = configuration.get("ctrader_account_identity_ciphertext")
+                if encrypted_account_identity:
+                    try:
+                        canonical_account_id = open_provider_account_identity(str(encrypted_account_identity))
+                    except CredentialReferenceError:
+                        if connect:
+                            raise CTraderTokenLifecycleError(
+                                "The encrypted cTrader account identity is unavailable. Reauthorize and select the account again."
+                            ) from None
             if canonical_account_id not in (None, ""):
                 credentials["account_id"] = str(canonical_account_id)
             authorization = configuration.get("ctrader_oauth_authorization") or {}
@@ -7934,6 +7945,10 @@ class ProviderConnectionsService:
         db: Any | None = None,
         actor_user_id: int | None = None,
         defer_runtime_activation: bool = False,
+        ctrader_account_identity_ciphertext: str | None = None,
+        ctrader_account_ref: str | None = None,
+        ctrader_enrollment_id: str | None = None,
+        ctrader_account_projection: dict[str, Any] | None = None,
     ) -> DesktopConnectionCreateResponse:
         """Create a Desktop connection after pre-network capacity reservation.
 
@@ -7956,6 +7971,12 @@ class ProviderConnectionsService:
         provider = provider.strip()
         if defer_runtime_activation and provider_key not in {"ctrader", "c trader"}:
             raise ValueError("Deferred runtime activation is supported only for finalized cTrader enrollments.")
+        if defer_runtime_activation and (
+            not ctrader_account_identity_ciphertext
+            or not ctrader_account_ref
+            or not ctrader_enrollment_id
+        ):
+            raise ValueError("Enrollment-first cTrader finalization requires an encrypted account identity and enrollment binding.")
         agent_native_mt5 = provider_key in {"metatrader 5", "metatrader5", "mt5"} and not credential_reference
         desktop_credentials, persisted_credential_config = prepare_desktop_connection_credentials(
             provider=provider,
@@ -8036,9 +8057,29 @@ class ProviderConnectionsService:
                     safe_credentials = strip_inline_ctrader_tokens(desktop_credentials)
                     safe_credentials.pop("client_id", None)
                     safe_credentials.pop("client_secret", None)
+                    if defer_runtime_activation:
+                        # The selected cTrader account ID is runtime material,
+                        # not ordinary JSON connection metadata.
+                        safe_credentials.pop("account_id", None)
+                        safe_credentials.pop("ctid_trader_account_id", None)
+                        safe_credentials.pop("ctidTraderAccountId", None)
                     persisted_credential_config = {
                         "credentials": safe_credentials,
                         CTRADER_OAUTH_VAULT_KEY: oauth_envelope,
+                    }
+                if defer_runtime_activation:
+                    persisted_credential_config["ctrader_account_identity_ciphertext"] = str(ctrader_account_identity_ciphertext)
+                    persisted_credential_config["ctrader_enrollment_id"] = str(ctrader_enrollment_id)
+                    persisted_credential_config["ctrader_account_ref"] = str(ctrader_account_ref)
+                    persisted_credential_config["ctrader_account"] = dict(ctrader_account_projection or {})
+                    persisted_credential_config["ctrader_oauth_authorization"] = {
+                        "status": "ACTIVE",
+                        "authorized_by_user_id": int(actor_user_id) if actor_user_id is not None else None,
+                        "initiated_by_user_id": int(actor_user_id) if actor_user_id is not None else None,
+                        "scope": "accounts",
+                        "selected_at": ctrader_utc_now().isoformat(),
+                        "environment": str(environment).strip().lower(),
+                        "enrollment_id": str(ctrader_enrollment_id),
                     }
                 desktop_credentials["token_expires_at"] = expires_at
 
