@@ -1091,7 +1091,70 @@ def get_institutional_claim_tvs_detail(
             ),
         }
 
+    def is_sha256(value: Any) -> bool:
+        normalized = str(value or "").strip().lower()
+        return len(normalized) == 64 and all(ch in "0123456789abcdef" for ch in normalized)
+
+    available_revision = _clean_text(projection.get("snapshot_revision_id"))
+    current_revision = _clean_text(projection.get("current_snapshot_revision_id"))
+    available_composite = _clean_text(projection.get("composite_snapshot_id"))
+    current_composite = _clean_text(projection.get("current_composite_snapshot_id"))
+    available_provenance = str(projection.get("provenance_status") or "").strip().upper()
+    current_provenance = str(projection.get("current_provenance_status") or "").strip().upper()
+    if (
+        projection.get("is_current") is not True
+        or available_provenance != "CURRENT_HASH_MATCH"
+        or current_provenance != "CURRENT_HASH_MATCH"
+        or not available_revision
+        or available_revision != current_revision
+        or not available_composite
+        or available_composite != current_composite
+    ):
+        return {
+            **base,
+            "availability": "CANONICAL_VERIFICATION_UNAVAILABLE",
+            "verification": {"available": False},
+            "notice": (
+                "The available revision could not be reconciled to the current immutable UCS snapshot. "
+                "TVS detail is withheld."
+            ),
+        }
+
+    canonical_hash = str(library_claim.get("claim_hash") or "").strip().lower()
+    snapshot_hash = str(projection.get("source_claim_hash") or "").strip().lower()
+    current_snapshot_hash = str(projection.get("current_source_claim_hash") or "").strip().lower()
+    if (
+        not is_sha256(canonical_hash)
+        or not is_sha256(snapshot_hash)
+        or not is_sha256(current_snapshot_hash)
+        or canonical_hash != snapshot_hash
+        or canonical_hash != current_snapshot_hash
+    ):
+        return {
+            **base,
+            "availability": "CANONICAL_VERIFICATION_UNAVAILABLE",
+            "verification": {"available": False},
+            "notice": (
+                "The available and current snapshot hashes do not both match the canonical claim version. "
+                "TVS detail is withheld."
+            ),
+        }
+
+    verification_projection = _normalize_verification_projection(
+        _mapping(projection.get("verification"))
+    )
     certificate_id = _clean_text(projection.get("certificate_id"))
+    nested_certificate_id = _clean_text(verification_projection.get("certificate_id"))
+    if not certificate_id or nested_certificate_id != certificate_id:
+        return {
+            **base,
+            "availability": "CANONICAL_VERIFICATION_UNAVAILABLE",
+            "verification": {"available": False},
+            "notice": (
+                "The exact current snapshot does not contain a consistent canonical TVS certificate identity. "
+                "TVS detail is withheld."
+            ),
+        }
     if certificate_id:
         locators, ambiguous_ids = _locate_public_verification_records(
             db,
