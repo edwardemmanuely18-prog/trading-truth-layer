@@ -44,6 +44,7 @@ jobs:
       APP_ENV: test
       SECRET_KEY: ttl-evidence-acquisition-ci-only
       TTL_ENTITLEMENTS_V2_ENABLED: "true"
+      PYTHONPATH: app/services
     steps:
       - name: Check out source
         uses: actions/checkout@v4
