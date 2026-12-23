@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -84,58 +83,26 @@ def test_find_chromium_headless_shell_returns_matching_executable(tmp_path):
     assert browser_runtime.find_chromium_headless_shell(tmp_path) == expected
 
 
-def test_missing_chromium_is_installed_and_smoke_tested(monkeypatch, tmp_path):
+def test_startup_smoke_test_launches_chromium_and_emits_pdf(monkeypatch, tmp_path):
     monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(tmp_path))
+    executable = _fake_headless_shell(tmp_path)
     chromium = _Chromium()
     monkeypatch.setattr(
         browser_runtime,
         "_load_sync_playwright",
         lambda: lambda: _PlaywrightManager(chromium),
     )
-    commands = []
-
-    def fake_run(command, **kwargs):
-        commands.append((command, kwargs))
-        _fake_headless_shell(tmp_path)
-        return subprocess.CompletedProcess(command, 0, stdout="installed", stderr="")
-
-    monkeypatch.setattr(browser_runtime.subprocess, "run", fake_run)
 
     result = browser_runtime.ensure_chromium_runtime()
 
-    assert result.executable_path.endswith(
-        "chromium_headless_shell-1223/chrome-headless-shell-linux64/chrome-headless-shell"
-    )
+    assert result.executable_path == str(executable)
     assert result.chromium_version == "Chromium Test Fixture"
     assert result.smoke_pdf_bytes > 0
     assert chromium.options == {"headless": True}
     assert chromium.browser.closed is True
-    assert len(commands) == 1
-    assert commands[0][0][-3:] == ["install", "chromium", "--only-shell"]
-    assert commands[0][1]["timeout"] == 300
 
 
-def test_existing_chromium_skips_download_and_runs_smoke_test(monkeypatch, tmp_path):
-    monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(tmp_path))
-    _fake_headless_shell(tmp_path)
-    chromium = _Chromium()
-    monkeypatch.setattr(
-        browser_runtime,
-        "_load_sync_playwright",
-        lambda: lambda: _PlaywrightManager(chromium),
-    )
-
-    def unexpected_download(*args, **kwargs):
-        raise AssertionError("Existing Chromium must be reused.")
-
-    monkeypatch.setattr(browser_runtime.subprocess, "run", unexpected_download)
-
-    result = browser_runtime.ensure_chromium_runtime()
-    assert result.smoke_pdf_bytes > 0
-    assert chromium.browser.closed is True
-
-
-def test_chromium_installation_nonzero_exit_fails_closed(monkeypatch, tmp_path):
+def test_startup_smoke_test_fails_if_headless_shell_is_missing(monkeypatch, tmp_path):
     monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(tmp_path))
     chromium = _Chromium()
     monkeypatch.setattr(
@@ -143,42 +110,15 @@ def test_chromium_installation_nonzero_exit_fails_closed(monkeypatch, tmp_path):
         "_load_sync_playwright",
         lambda: lambda: _PlaywrightManager(chromium),
     )
-    monkeypatch.setattr(
-        browser_runtime.subprocess,
-        "run",
-        lambda command, **kwargs: subprocess.CompletedProcess(
-            command, 1, stdout="", stderr="synthetic download failure"
-        ),
-    )
 
     with pytest.raises(
         browser_runtime.ChromiumRuntimeProvisionError,
-        match="installation failed",
+        match="headless-shell executable is missing",
     ):
         browser_runtime.ensure_chromium_runtime()
 
 
-def test_chromium_installation_timeout_fails_closed(monkeypatch, tmp_path):
-    monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(tmp_path))
-    monkeypatch.setattr(
-        browser_runtime,
-        "_load_sync_playwright",
-        lambda: lambda: _PlaywrightManager(_Chromium()),
-    )
-
-    def timeout(command, **kwargs):
-        raise subprocess.TimeoutExpired(command, kwargs["timeout"])
-
-    monkeypatch.setattr(browser_runtime.subprocess, "run", timeout)
-
-    with pytest.raises(
-        browser_runtime.ChromiumRuntimeProvisionError,
-        match="exceeded its startup timeout",
-    ):
-        browser_runtime.ensure_chromium_runtime()
-
-
-def test_chromium_launch_failure_is_reported(monkeypatch, tmp_path):
+def test_startup_smoke_test_reports_missing_linux_libraries(monkeypatch, tmp_path):
     monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(tmp_path))
     _fake_headless_shell(tmp_path)
     chromium = _Chromium(fail=True)
