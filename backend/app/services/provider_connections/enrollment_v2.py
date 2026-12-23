@@ -55,9 +55,9 @@ PROVIDER_ENROLLMENT_CATALOG: dict[str, dict[str, Any]] = {
     "ctrader": {
         "label": "cTrader",
         "authorization_method": "oauth",
-        "availability": "authorization_adapter_pending",
+        "availability": "available",
         "connector_required": False,
-        "notes": "The cTrader OAuth capability exists on Provider Connections; enrollment-first migration is Batch 2 and is not yet enabled here.",
+        "notes": "Customer OAuth, read-only accounts scope, opaque account discovery and explicit account selection.",
     },
     "tradestation": {
         "label": "TradeStation",
@@ -135,7 +135,10 @@ _ALLOWED_CATEGORIES = {
     "trades", "orders", "deals", "positions", "account", "balance", "equity",
     "margin", "history", "symbols", "execution", "sessions",
 }
-_ALLOWED_SYNCHRONIZATION_PROFILES = {"full_history", "incremental", "history_and_incremental", "read_only"}
+_ALLOWED_SYNCHRONIZATION_PROFILES = {
+    "full_history", "incremental", "history_and_incremental", "read_only",
+    "complete_verification", "standard", "custom",
+}
 
 
 def _utcnow() -> datetime:
@@ -636,6 +639,124 @@ class ProviderEnrollmentService:
             return open_provider_account_identity(str(selected["account_identity_ciphertext"]))
         except (KeyError, CredentialReferenceError):
             raise ProviderEnrollmentError("account_identity_unavailable", "The selected provider account identity is unavailable.", http_status=503) from None
+
+    def finalize_enrollment(
+        self,
+        db: Session,
+        *,
+        workspace_id: int,
+        enrollment_id: str,
+        user_id: int,
+        provider_connection_id: str,
+    ) -> dict[str, Any]:
+        """Bind the selected account to one canonical ProviderConnection exactly once."""
+        row = self._get(db, workspace_id=workspace_id, enrollment_id=enrollment_id, lock=True)
+        self._require_owner(row, user_id=user_id)
+        existing = (
+            db.query(ProviderConnectionAccountBindingModel)
+            .filter(
+                ProviderConnectionAccountBindingModel.workspace_id == int(workspace_id),
+                ProviderConnectionAccountBindingModel.enrollment_id == row.id,
+            )
+            .with_for_update()
+            .first()
+        )
+        if row.status == "completed" and existing is not None:
+            if str(existing.provider_connection_id) != str(provider_connection_id):
+                raise ProviderEnrollmentError("finalization_conflict", "This enrollment was already finalized to a different Provider Connection.")
+            return {
+                "enrollment_id": row.id,
+                "provider_connection_id": existing.provider_connection_id,
+                "status": "completed",
+                "account_ref": existing.account_ref,
+            }
+        if row.status != "account_selected" or not row.selected_snapshot_id or not row.selected_account_ref:
+            raise ProviderEnrollmentError("account_selection_required", "Select an authorized cTrader account before finalizing.")
+        if existing is not None:
+            if str(existing.provider_connection_id) != str(provider_connection_id):
+                raise ProviderEnrollmentError("finalization_conflict", "This enrollment is already bound to another Provider Connection.")
+            row.status = "completed"
+            row.updated_at = _utcnow()
+            db.flush()
+            return {
+                "enrollment_id": row.id,
+                "provider_connection_id": existing.provider_connection_id,
+                "status": "completed",
+                "account_ref": existing.account_ref,
+            }
+        snapshot = (
+            db.query(ProviderAccountDiscoverySnapshotModel)
+            .filter(
+                ProviderAccountDiscoverySnapshotModel.workspace_id == int(workspace_id),
+                ProviderAccountDiscoverySnapshotModel.enrollment_id == row.id,
+                ProviderAccountDiscoverySnapshotModel.id == row.selected_snapshot_id,
+                ProviderAccountDiscoverySnapshotModel.revision == row.selected_snapshot_revision,
+                ProviderAccountDiscoverySnapshotModel.expires_at > _utcnow(),
+            )
+            .with_for_update()
+            .first()
+        )
+        if snapshot is None:
+            raise ProviderEnrollmentError("account_snapshot_stale", "The selected cTrader account snapshot expired. Discover accounts again.")
+        selected = next(
+            (
+                item for item in (snapshot.accounts_json or [])
+                if hmac.compare_digest(str(item.get("account_ref") or ""), str(row.selected_account_ref))
+            ),
+            None,
+        )
+        if selected is None or not selected.get("eligible"):
+            raise ProviderEnrollmentError("account_not_in_snapshot", "The selected cTrader account is no longer in the authorized snapshot.")
+        authorization = (
+            db.query(ProviderAuthorizationModel)
+            .filter(
+                ProviderAuthorizationModel.workspace_id == int(workspace_id),
+                ProviderAuthorizationModel.enrollment_id == row.id,
+            )
+            .with_for_update()
+            .first()
+        )
+        if authorization is None or authorization.status != "authorized":
+            raise ProviderEnrollmentError("authorization_required", "The cTrader OAuth grant is no longer active.")
+        authorization.credential_ciphertext = None
+        authorization.credential_vault_ref = f"provider_connection:{provider_connection_id}"
+        authorization.updated_at = _utcnow()
+        binding = ProviderConnectionAccountBindingModel(
+            id=str(uuid4()),
+            workspace_id=int(workspace_id),
+            provider_connection_id=str(provider_connection_id),
+            enrollment_id=row.id,
+            authorization_id=authorization.id,
+            connector_id=None,
+            snapshot_id=snapshot.id,
+            account_ref=str(row.selected_account_ref),
+            account_identity_ciphertext=str(selected.get("account_identity_ciphertext") or ""),
+            account_projection_json={
+                key: selected.get(key)
+                for key in ("account_name", "account_type", "currency", "status", "environment")
+            },
+            approved_by_user_id=int(user_id),
+            approved_at=_utcnow(),
+            created_at=_utcnow(),
+        )
+        db.add(binding)
+        row.status = "completed"
+        row.metadata_json = {
+            **dict(row.metadata_json or {}),
+            "finalized_provider_connection_id": str(provider_connection_id),
+        }
+        row.updated_at = _utcnow()
+        db.flush()
+        return {
+            "enrollment_id": row.id,
+            "provider_connection_id": str(provider_connection_id),
+            "status": "completed",
+            "account_ref": str(row.selected_account_ref),
+            "selected_account": {
+                key: selected.get(key)
+                for key in ("account_name", "account_type", "currency", "environment")
+            },
+        }
 
     def attach_connector(
         self,
