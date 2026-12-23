@@ -72,7 +72,7 @@ A publication decision also has a validity period. A published representation ca
 
 IIS can assemble an internal report from the governed case record and exact source versions, verify the artifact against its recorded identity and integrity information, and prepare a disclosure projection for a permitted audience. The handoff to PTL is a distinct governance event.
 
-PTL reviews the eligible redacted disclosure projection, exact report version, source references, integrity information, approval quorum and handoff history. An IIS handoff does not itself publish the report. IIS does not declare the report publicly released.
+PTL reviews the eligible redacted disclosure projection, exact report version, source references, integrity information, approval quorum and handoff history. An IIS handoff does not itself publish the report. IIS does not publish the report or declare it publicly released.
 
 A generated PDF or integrity-verified artifact is not distribution authority. Follow the PTL decision and recipient controls before treating the report as an externally approved representation.
 
