@@ -14,6 +14,7 @@ const domain03ReaderRoute = readFileSync(resolve(appRoot, "src/app/guidebooks/do
 const domain04ReaderRoute = readFileSync(resolve(appRoot, "src/app/guidebooks/domains/market-environment/page.tsx"), "utf8");
 const domain05ReaderRoute = readFileSync(resolve(appRoot, "src/app/guidebooks/domains/trust-intelligence/page.tsx"), "utf8");
 const domain06ReaderRoute = readFileSync(resolve(appRoot, "src/app/guidebooks/domains/investigation-centre/page.tsx"), "utf8");
+const domain07ReaderRoute = readFileSync(resolve(appRoot, "src/app/guidebooks/domains/public-trust-layer/page.tsx"), "utf8");
 const publicContent = readFileSync(resolve(appRoot, "public/guidebooks/domain-01-evidence-acquisition.md"), "utf8");
 const sourceDocument = readFileSync(resolve(appRoot, "../docs/guidebooks/domain-01-evidence-acquisition.md"), "utf8");
 const publicStartMarker = "<!-- CUSTOMER_GUIDEBOOK_START -->";
@@ -23,11 +24,19 @@ const domain03PublicContent = readFileSync(resolve(appRoot, "public/guidebooks/d
 const domain04PublicContent = readFileSync(resolve(appRoot, "public/guidebooks/domain-04-market-environment.md"), "utf8");
 const domain05PublicContent = readFileSync(resolve(appRoot, "public/guidebooks/domain-05-trust-intelligence.md"), "utf8");
 const domain06PublicContent = readFileSync(resolve(appRoot, "public/guidebooks/domain-06-investigation-centre.md"), "utf8");
+const domain07PublicContent = readFileSync(resolve(appRoot, "public/guidebooks/domain-07-public-trust-layer.md"), "utf8");
 const domain02SourceDocument = readFileSync(resolve(appRoot, "../docs/guidebooks/domain-02-evidence-registry.md"), "utf8");
 const domain03SourceDocument = readFileSync(resolve(appRoot, "../docs/guidebooks/domain-03-claim-operations.md"), "utf8");
 const domain04SourceDocument = readFileSync(resolve(appRoot, "../docs/guidebooks/domain-04-market-environment.md"), "utf8");
 const domain05SourceDocument = readFileSync(resolve(appRoot, "../docs/guidebooks/domain-05-trust-intelligence.md"), "utf8");
 const domain06SourceDocument = readFileSync(resolve(appRoot, "../docs/guidebooks/domain-06-investigation-centre.md"), "utf8");
+const domain07SourceDocument = readFileSync(resolve(appRoot, "../docs/guidebooks/domain-07-public-trust-layer.md"), "utf8");
+const domain07PublicStart = domain07SourceDocument.indexOf(publicStartMarker);
+const domain07PublicEnd = domain07SourceDocument.indexOf(publicEndMarker, domain07PublicStart + publicStartMarker.length);
+assert.ok(domain07PublicStart >= 0 && domain07PublicEnd > domain07PublicStart, "The Domain 07 master source must clearly mark its public guidebook content.");
+const domain07CanonicalPublicSource = domain07SourceDocument
+  .slice(domain07PublicStart + publicStartMarker.length, domain07PublicEnd)
+  .trim();
 const domain06PublicStart = domain06SourceDocument.indexOf(publicStartMarker);
 const domain06PublicEnd = domain06SourceDocument.indexOf(publicEndMarker, domain06PublicStart + publicStartMarker.length);
 assert.ok(domain06PublicStart >= 0 && domain06PublicEnd > domain06PublicStart, "The Domain 06 master source must clearly mark its public guidebook content.");
@@ -71,10 +80,10 @@ const domainBlock = registry.match(
 assert.ok(domainBlock, "The canonical V2 domain guidebook registry must exist.");
 assert.equal((domainBlock.match(/number: "/g) ?? []).length, 8,
   "The operational guidebook programme must contain exactly eight domains.");
-assert.equal((domainBlock.match(/publicationState: "PUBLIC_PREVIEW"/g) ?? []).length, 6,
-  "Exactly six domains must be marked as available public previews.");
-assert.equal((domainBlock.match(/publicationState: "IN_PREPARATION"/g) ?? []).length, 2,
-  "The remaining two domains must remain in preparation.");
+assert.equal((domainBlock.match(/publicationState: "PUBLIC_PREVIEW"/g) ?? []).length, 7,
+  "Exactly seven domains must be marked as available public previews.");
+assert.equal((domainBlock.match(/publicationState: "IN_PREPARATION"/g) ?? []).length, 1,
+  "The remaining domain must remain in preparation.");
 assert.equal((domainBlock.match(/auditState: "AWAITING_AUDIT"/g) ?? []).length, 8,
   "Internal audit state must remain separately recorded for every domain.");
 assert.match(domainBlock, /number: "01"[\s\S]*?guidebookPath: "\/guidebooks\/domains\/evidence-acquisition"[\s\S]*?publicationState: "PUBLIC_PREVIEW"/,
@@ -239,6 +248,8 @@ assert.match(domainBlock, /number: "05"[\s\S]*?title: "Trust Intelligence"[\s\S]
   "Trust Intelligence must be the fifth public preview and have a dedicated reader route.");
 assert.match(domainBlock, /number: "06"[\s\S]*?title: "Investigation Centre"[\s\S]*?guidebookPath: "\/guidebooks\/domains\/investigation-centre"[\s\S]*?publicationState: "PUBLIC_PREVIEW"/,
   "Investigation Centre must be the sixth public preview and have a dedicated reader route.");
+assert.match(domainBlock, /number: "07"[\s\S]*?title: "Public Trust Layer"[\s\S]*?guidebookPath: "\/guidebooks\/domains\/public-trust-layer"[\s\S]*?publicationState: "PUBLIC_PREVIEW"/,
+  "Public Trust Layer must be the seventh public preview and have a dedicated reader route.");
 assert.match(domain03ReaderRoute, /Domain01GuidebookReader/);
 assert.match(domain03ReaderRoute, /readFile\(/);
 assert.match(domain03ReaderRoute, /domain-03-claim-operations\.md/);
@@ -400,4 +411,50 @@ assert.match(domain06PublicContent, /PTL.*independent review/i);
 assert.match(domain06PublicContent, /requester cannot approve their own closure/i);
 assert.match(domain06PublicContent, /reopened.*governed trigger/i);
 
-console.log("PASS: Guidebook Centre, eight-domain taxonomy, public Domain 01–06 readers, customer/internal publication boundaries and version-neutral assets.");
+assert.match(domain07ReaderRoute, /Domain01GuidebookReader/);
+assert.match(domain07ReaderRoute, /readFile\(/);
+assert.match(domain07ReaderRoute, /domain-07-public-trust-layer\.md/);
+assert.match(domain07ReaderRoute, /domainNumber="07"/);
+assert.match(domain07ReaderRoute, /domainTitle="Public Trust Layer"/);
+assert.match(domain07ReaderRoute, /operationalPath="public-trust-layer"/);
+assert.match(domain07ReaderRoute, /canonical:/);
+assert.match(domain07PublicContent, /^# Domain 07 — Public Trust Layer$/m,
+  "The customer article must begin directly with the Domain 07 title.");
+assert.equal((domain07PublicContent.match(/^## \d+\. /gm) ?? []).length, 12,
+  "The Domain 07 public reader must contain exactly twelve customer-facing sections.");
+assert.equal(domain07PublicContent.trim(), domain07CanonicalPublicSource,
+  "The Domain 07 public asset must exactly match the marked customer section in the master source.");
+assert.doesNotMatch(domain07CanonicalPublicSource, /\bV2\b|_v2|\/v2\b/i,
+  "The marked customer-facing Domain 07 content must remain version-neutral.");
+assert.doesNotMatch(domain07PublicContent, /Source audit snapshot|Internal reviewer appendix|Audit qualification|commit [0-9a-f]{7,}|backend\/app\//i,
+  "Internal audit, source-control and source-path details must not appear in the public Domain 07 article.");
+assert.doesNotMatch(domain07PublicContent, /\b(?:PostgreSQL|SQLAlchemy|JWT|RLS|API route|entitlement key|SQL migration|workspace_id|certificate_id)\b/i,
+  "Internal implementation and identifier details must not appear in the public Domain 07 article.");
+for (const area of [
+  "Fund / Institution & Strategy Profile",
+  "Public Claims & Verification Records",
+  "Evidence Transparency & Provenance",
+  "Trust Intelligence Disclosure",
+  "Historical Profile Intelligence",
+  "Investigation Disclosure Handoffs",
+  "Institutional Reports, Certificates & Evidence Packages",
+  "Publication, Sharing & Disclosure Governance",
+]) {
+  assert.ok(domain07PublicContent.includes(area), "Domain 07 must document PTL workspace area: " + area + ".");
+}
+assert.match(domain07PublicContent, /LOCKED and whose visibility is PUBLIC/i);
+assert.match(domain07PublicContent, /canonical public-verification service/i);
+assert.match(domain07PublicContent, /QR code is a locator/i);
+assert.match(domain07PublicContent, /does not establish issuer authenticity.*factual truth/i);
+assert.match(domain07PublicContent, /internal preview/i);
+assert.match(domain07PublicContent, /does not invoke Trust Intelligence synthesis/i);
+assert.match(domain07PublicContent, /IIS does not publish the report/i);
+assert.match(domain07PublicContent, /current profile-disclosure contract is deliberately narrow/i);
+assert.match(domain07PublicContent, /Account-profile external disclosure is not supported/i);
+assert.match(domain07PublicContent, /generic PUBLIC or unrestricted external recipient class/i);
+assert.match(domain07PublicContent, /one person cannot satisfy both independent approval stages/i);
+assert.match(domain07PublicContent, /new workspace association begins in PENDING VERIFICATION/i);
+assert.match(domain07PublicContent, /time-bounded/i);
+assert.match(domain07PublicContent, /does not provide a publish action, public share link, recipient grant or external delivery action/i);
+
+console.log("PASS: Guidebook Centre, eight-domain taxonomy, public Domain 01–07 readers, customer/internal publication boundaries and version-neutral assets.");
