@@ -443,7 +443,8 @@ BEGIN
         AND EXISTS (SELECT 1 FROM public.ttl_feedback_items_v1 i
           WHERE i.feedback_id=ttl_feedback_messages_v1.feedback_id
             AND i.workspace_id=ttl_feedback_messages_v1.workspace_id
-            AND i.submitter_user_id=NULLIF(current_setting('ttl.user_id',true),'')::integer)
+            AND (i.submitter_user_id=NULLIF(current_setting('ttl.user_id',true),'')::integer
+                 OR (i.visibility='WORKSPACE_SHARED' AND COALESCE(NULLIF(current_setting('ttl.feedback_shared_read',true),''),'false')='true')))
       )
     );
   DROP POLICY IF EXISTS ttl_feedback_messages_insert_v1 ON public.ttl_feedback_messages_v1;
@@ -471,11 +472,13 @@ BEGIN
         AND EXISTS (SELECT 1 FROM public.ttl_feedback_items_v1 i
           WHERE i.feedback_id=ttl_feedback_events_v1.feedback_id
             AND i.workspace_id=ttl_feedback_events_v1.workspace_id
-            AND i.submitter_user_id=NULLIF(current_setting('ttl.user_id',true),'')::integer)
+            AND (i.submitter_user_id=NULLIF(current_setting('ttl.user_id',true),'')::integer
+                 OR (i.visibility='WORKSPACE_SHARED' AND COALESCE(NULLIF(current_setting('ttl.feedback_shared_read',true),''),'false')='true')))
       )
     );
   DROP POLICY IF EXISTS ttl_feedback_events_insert_v1 ON public.ttl_feedback_events_v1;
-  CREATE POLICY ttl_feedback_events_insert_v1 ON public.ttl_feedback_events_v1 WITH CHECK (
+  CREATE POLICY ttl_feedback_events_insert_v1 ON public.ttl_feedback_events_v1
+    FOR INSERT TO ttl_app_runtime WITH CHECK (
     COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true'
     OR (
       workspace_id=NULLIF(current_setting('ttl.workspace_id',true),'')::integer
