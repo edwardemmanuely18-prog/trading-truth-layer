@@ -1125,7 +1125,7 @@ def load_artifact_bytes(db: Session, *, workspace_id: int, artifact_id: UUID, ar
         ) from exc
     if _sha256(content) != str(row.content_sha256).lower() or len(content) != int(row.byte_length):
         raise PTLArtifactSourceUnavailable("The stored PTL artifact failed its SHA-256 or byte-length integrity check.")
-    if row.artifact_type in {"VERIFICATION_CERTIFICATE", "INSTITUTIONAL_CLAIM_REPORT"}:
+    if row.artifact_type in {"VERIFICATION_CERTIFICATE", "INSTITUTIONAL_CLAIM_REPORT", "ALLOCATOR_DUE_DILIGENCE_REPORT"}:
         metadata = _mapping(row.artifact_metadata_json)
         reference = metadata.get("public_artifact_proof_reference_id")
         if reference:
@@ -1626,7 +1626,23 @@ def create_artifact(db: Session, *, ucs: ClaimOperationsService, workspace_id: i
             raise PTLArtifactSourceUnavailable(
                 "V2 non-claim report generation requires an available shared AIV2 registration runtime."
             )
-    proof_eligible_type = artifact_type in {"VERIFICATION_CERTIFICATE", "INSTITUTIONAL_CLAIM_REPORT"}
+    if artifact_type == "ALLOCATOR_DUE_DILIGENCE_REPORT":
+        # Allocator reports are integrity-verifiable artifacts, not published RPT2
+        # summaries. Do not emit a PDF that lacks its exact AIV2 proof locator.
+        if integrity_runtime is None:
+            raise PTLArtifactSourceUnavailable(
+                "Allocator due-diligence reports require the independent AIV2 registration runtime."
+            )
+        if not _public_verification_enabled():
+            raise PTLArtifactSourceUnavailable(
+                "Allocator due-diligence reports require enabled AIV2 public artifact verification."
+            )
+
+    proof_eligible_type = artifact_type in {
+        "VERIFICATION_CERTIFICATE",
+        "INSTITUTIONAL_CLAIM_REPORT",
+        "ALLOCATOR_DUE_DILIGENCE_REPORT",
+    }
     if proof_eligible_type and integrity_runtime is not None and not _public_verification_enabled():
         raise PTLArtifactSourceUnavailable(
             "Automatic public artifact-proof enrollment is required for eligible reports, but public verification is disabled by the approved AIV2 runtime configuration."
@@ -1679,7 +1695,18 @@ def create_artifact(db: Session, *, ucs: ClaimOperationsService, workspace_id: i
                 artifact_id=artifact_id, artifact_version=artifact_version,
             )
             _log_ptl_performance("artifact.allocator_source_assembly", source_assembly_started, workspace_id=workspace_id, artifact_type=artifact_type, selected_claim_count=len(payload.claims))
-            metadata = {"source_kind": "PTL_SUBJECT_AND_SELECTED_CANONICAL_CLAIMS", "publication_authorized": False}
+            metadata = {
+                "source_kind": "PTL_SUBJECT_AND_SELECTED_CANONICAL_CLAIMS",
+                "publication_authorized": False,
+                "public_artifact_proof_enrollment": "AUTOMATIC_ON_SUCCESSFUL_AIV2_REGISTRATION",
+                "public_artifact_proof_reference_id": str(proof_verification_id),
+            }
+            # Bind the QR to the exact artifact/version UUID before rendering.
+            # The opaque reference resolves only to the AIV2 proof projection;
+            # it never grants access to the PDF or authorizes publication.
+            verification_ref = str(proof_verification_id)
+            verification_uri = _canonical_artifact_verification_url(proof_verification_id)
+            verification_kind = "REPORT_ARTIFACT"
         elif artifact_type == "INVESTIGATION_REPORT_PROJECTION":
             document, lineage, scope, title = _build_investigation_projection(
                 db=db, workspace_id=workspace_id, handoff_id=str(payload.handoff_id),
@@ -1787,11 +1814,10 @@ def create_artifact(db: Session, *, ucs: ClaimOperationsService, workspace_id: i
                 request_started=request_started,
             )
 
-        # New non-claim report artifacts receive one RPT2 identity before final
-        # rendering. The QR is embedded before AIV2 hashes/signs the final PDF.
-        # The locator remains unavailable until the independent PTL review publishes
-        # the exact same report_id. Claim QR and legacy V1 producers are untouched.
-        if artifact_type in {"ALLOCATOR_DUE_DILIGENCE_REPORT", "INVESTIGATION_REPORT_PROJECTION"} and integrity_runtime is not None:
+        # IIS investigation projections use the separate RPT2 publication lifecycle.
+        # Allocator due-diligence reports use the artifact-specific AIV2 proof locator
+        # prepared above, because an internal preview must verify before publication.
+        if artifact_type == "INVESTIGATION_REPORT_PROJECTION" and integrity_runtime is not None:
             from app.services.public_report_verification_v2.service import public_report_verification_enabled
             if public_report_verification_enabled():
                 from app.services.public_report_verification_v2.producer_integration import (
