@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import os
 from importlib.metadata import PackageNotFoundError, version as package_version
 from time import perf_counter
 from typing import Any, Callable, Optional
@@ -35,6 +36,29 @@ def _log_pdf_performance(stage: str, started_at: float, document: ReportDocument
         print("[PTL PERF]", event, flush=True)
     except Exception:
         pass
+
+
+def _configure_playwright_browser_path() -> None:
+    """Use the browser directory packaged by the Render build script.
+
+    Render's native runtime builds this service from
+    /opt/render/project/src/backend. The build script installs Playwright's
+    headless Chromium shell beneath that directory so it is included in the
+    deploy artifact. Outside Render, retain Playwright's normal cache behavior
+    unless the caller explicitly sets PLAYWRIGHT_BROWSERS_PATH.
+    """
+    if os.environ.get("PLAYWRIGHT_BROWSERS_PATH"):
+        return
+
+    render_backend_root = Path("/opt/render/project/src/backend")
+    try:
+        Path(__file__).resolve().relative_to(render_backend_root)
+    except ValueError:
+        return
+
+    os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(
+        render_backend_root / ".playwright-browsers"
+    )
 
 
 class PDFRenderer:  # PTL_PERFORMANCE_INSTRUMENTATION_1_0_0
@@ -103,6 +127,7 @@ class PDFRenderer:  # PTL_PERFORMANCE_INSTRUMENTATION_1_0_0
             verification_description=verification_description,
         )
         _log_pdf_performance("pdf.html_render", html_started, document, html_bytes=len(html.encode("utf-8")))
+        _configure_playwright_browser_path()
         playwright_factory = self._playwright_factory
         if playwright_factory is None:
             try:
