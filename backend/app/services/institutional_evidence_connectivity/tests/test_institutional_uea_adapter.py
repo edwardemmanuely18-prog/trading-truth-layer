@@ -67,3 +67,26 @@ def test_registry_registration_metadata_preserves_trusted_source_environment():
     assert registry_metadata["institutional_source_environment_label"] == "Production EU"
     assert registry_metadata["institutional_source_environment_classification_version"] == "1.0"
     assert registry_metadata["environment"] == "institutional"  # generic account-state compatibility field, not source provenance
+
+    from app.services.source_native_contract_v2 import MappingRule, resolve_mapping
+
+    approved_rule = MappingRule(
+        source_adapter_family="INSTITUTIONAL_SOURCE_ADAPTER",
+        source_schema_version="risk-v1",
+        native_object_kind="INSTITUTIONAL_SOURCE_RECORD",
+        native_key="RISK_SNAPSHOT",
+        target_semantic_type="RISK_SNAPSHOT",
+        mapping_version="environment-provenance-regression-1",
+        approved=True,
+        source_system_id="RISK_ENGINE_PROD",
+        allowed_environments=("PRODUCTION",),
+        claim_types=("RISK",),
+        evidence_role="SUPPORTING",
+    )
+    mapping = resolve_mapping(
+        {"evidence_type": "INSTITUTIONAL_SOURCE_RECORD", "metadata": registry_metadata},
+        (approved_rule,),
+        object_kind="INSTITUTIONAL_SOURCE_RECORD",
+    )
+    assert mapping["mapping_status"] == "APPROVED"
+    assert mapping["mapping_reason"] == "EXACT_APPROVED_SOURCE_SCHEMA_NATIVE_KEY_MATCH"
