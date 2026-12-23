@@ -52,6 +52,8 @@ from app.services.public_trust_layer_v2.services.public_claims_service import (
 )
 from app.services.authorization_v2.capabilities import CLAIMS_READ
 from app.services.entitlements_v2.resource_mappings import PTL_ENTITLEMENT_RESOURCE_MAPPINGS
+from app.services.market_environment.api.dependencies import require_market_environment_page_access
+from app.services.market_environment.repositories.market_environment_repository import MarketEnvironmentRepository
 
 # Reuse the same canonical IIS read dependency as the Investigation Centre.
 # It includes the parent IIS commercial entitlement and the INVESTIGATION_READ capability.
@@ -715,6 +717,240 @@ def get_institutional_subject_claim_version_events(
         "read_mode": "EXACT_CLAIM_VERSION_BOUNDED_READ_ONLY",
         "historical_state_preserved": True,
     }
+
+
+
+
+_MARKET_OBSERVATION_SAMPLE_LIMIT = 8
+_MARKET_STATE_SAMPLE_LIMIT = 12
+
+
+def _safe_market_environment_claim_context_projection(
+    *,
+    row: Any,
+    workspace_id: int,
+    subject_id: UUID,
+    claim_id: int,
+    version_number: int,
+) -> dict[str, Any]:
+    """Project bounded, immutable Market Environment context without returning its raw payload."""
+    payload = getattr(row, "context_payload", None)
+    payload = payload if isinstance(payload, Mapping) else {}
+    relevance = payload.get("relevance")
+    relevance = relevance if isinstance(relevance, Mapping) else {}
+    context = payload.get("market_context")
+    context = context if isinstance(context, Mapping) else {}
+
+    raw_dimensions = context.get("dimensions")
+    dimensions = raw_dimensions if isinstance(raw_dimensions, list) else []
+    raw_observations = context.get("observations")
+    observations = raw_observations if isinstance(raw_observations, list) else []
+    raw_states = context.get("states")
+    states = raw_states if isinstance(raw_states, list) else []
+    raw_temporal = context.get("temporal_eligibility")
+    temporal = raw_temporal if isinstance(raw_temporal, Mapping) else {}
+    raw_scope = context.get("scope_resolution")
+    scope = raw_scope if isinstance(raw_scope, Mapping) else {}
+
+    def safe_strings(value: Any) -> list[str]:
+        if not isinstance(value, list):
+            return []
+        return [str(item)[:160] for item in value if isinstance(item, (str, int, float))][:32]
+
+    safe_observations = []
+    for item in observations[:_MARKET_OBSERVATION_SAMPLE_LIMIT]:
+        if not isinstance(item, Mapping):
+            continue
+        safe_observations.append({
+            "observation_id": item.get("observation_id"),
+            "dimension_code": item.get("dimension_code"),
+            "dimension_name": item.get("dimension_name"),
+            "series_code": item.get("series_code"),
+            "series_name": item.get("series_name"),
+            "provider_code": item.get("provider_code"),
+            "provider_name": item.get("provider_name"),
+            "producer_authority": item.get("producer_authority"),
+            "dataset_code": item.get("dataset_code"),
+            "dataset_name": item.get("dataset_name"),
+            "period": item.get("period"),
+            "period_end": item.get("period_end"),
+            "value": item.get("value"),
+            "unit": item.get("unit"),
+            "vintage_date": item.get("vintage_date"),
+            "released_at": item.get("released_at"),
+            "release_published_at": item.get("release_published_at"),
+            "temporal_availability_basis": item.get("temporal_availability_basis"),
+            "evidence_timestamp_source": item.get("evidence_timestamp_source"),
+            "revision_number": item.get("revision_number"),
+        })
+
+    safe_states = []
+    for item in states[:_MARKET_STATE_SAMPLE_LIMIT]:
+        if not isinstance(item, Mapping):
+            continue
+        safe_states.append({
+            "snapshot_id": item.get("snapshot_id"),
+            "scope_code": item.get("scope_code"),
+            "dimension_code": item.get("dimension_code"),
+            "dimension_name": item.get("dimension_name"),
+            "as_of_date": item.get("as_of_date"),
+            "generated_at": item.get("generated_at"),
+            "state_label": item.get("state_label"),
+            "directional_state": item.get("directional_state"),
+            "confidence_band": item.get("confidence_band"),
+            "series_observed": item.get("series_observed"),
+            "series_expected": item.get("series_expected"),
+            "freshness_status": item.get("freshness_status"),
+            "coherence_status": item.get("coherence_status"),
+            "methodology_version": item.get("methodology_version"),
+        })
+
+    safe_dimensions = [
+        {"code": item.get("code"), "name": item.get("name")}
+        for item in dimensions[:32]
+        if isinstance(item, Mapping)
+    ]
+    scope_summary = {
+        "status": scope.get("status"),
+        "requested_scope_code": scope.get("requested_scope_code"),
+        "scope_type": scope.get("scope_type"),
+        "matched_dimension_codes": safe_strings(scope.get("matched_dimension_codes")),
+        "missing_dimension_codes": safe_strings(scope.get("missing_dimension_codes")),
+        "matched_snapshot_id": scope.get("matched_snapshot_id"),
+        "matched_snapshot_generated_at": scope.get("matched_snapshot_generated_at"),
+        "matched_snapshot_as_of_date": scope.get("matched_snapshot_as_of_date"),
+        "global_fallback_used": bool(scope.get("global_fallback_used", False)),
+    }
+
+    schema_available = isinstance(payload.get("market_context"), Mapping)
+    return {
+        "workspace_id": int(workspace_id),
+        "subject_id": str(subject_id),
+        "claim_id": int(claim_id),
+        "version_number": int(version_number),
+        "availability": "AVAILABLE" if schema_available else "SNAPSHOT_SCHEMA_UNAVAILABLE",
+        "authority": "MARKET_ENVIRONMENT",
+        "read_mode": "EXACT_CLAIM_VERSION_SNAPSHOT_READ_ONLY",
+        "snapshot": {
+            "snapshot_id": str(getattr(row, "id", "")),
+            "snapshot_version": int(getattr(row, "snapshot_version", 0) or 0),
+            "snapshot_hash": str(getattr(row, "snapshot_hash", "")),
+            "created_at": _iso(getattr(row, "created_at", None)),
+            "scope_period_start": _iso(getattr(row, "scope_period_start", None)),
+            "scope_period_end": _iso(getattr(row, "scope_period_end", None)),
+            "market_scope_code": str(getattr(row, "market_scope_code", "") or ""),
+            "context_status": str(getattr(row, "context_status", "") or ""),
+            "dimension_count": len(dimensions),
+            "observation_reference_count": len(observations),
+            "environment_state_reference_count": len(states),
+        },
+        "relevance": {
+            "status": relevance.get("status"),
+            "relevance_methodology": relevance.get("relevance_methodology"),
+            "dimension_codes": safe_strings(relevance.get("dimension_codes")),
+            "reasons": safe_strings(relevance.get("reasons")),
+            "limitations": safe_strings(relevance.get("limitations")),
+        },
+        "market_context": {
+            "status": context.get("status"),
+            "dimensions": safe_dimensions,
+            "observations": safe_observations,
+            "observation_sample_limit": _MARKET_OBSERVATION_SAMPLE_LIMIT,
+            "observations_truncated": len(observations) > _MARKET_OBSERVATION_SAMPLE_LIMIT,
+            "states": safe_states,
+            "state_sample_limit": _MARKET_STATE_SAMPLE_LIMIT,
+            "states_truncated": len(states) > _MARKET_STATE_SAMPLE_LIMIT,
+            "temporal_eligibility": {
+                "eligible": int(temporal.get("eligible", 0) or 0),
+                "unknown": int(temporal.get("unknown", 0) or 0),
+                "future": int(temporal.get("future", 0) or 0),
+            },
+            "scope_resolution": scope_summary,
+            "limitations": safe_strings(context.get("limitations")),
+        },
+        "notice": (
+            "Market Environment supplies point-in-time context references only. "
+            "It does not establish, verify or causally attribute the canonical claim."
+        ),
+    }
+
+
+@router.get("/claims/{claim_id}/versions/{version_number}/market-environment-context")
+@with_workspace_rls_context
+def get_institutional_subject_claim_version_market_context(
+    workspace_id: int,
+    subject_id: UUID,
+    claim_id: int,
+    version_number: int,
+    db: Session = Depends(get_db),
+    ucs: Any = Depends(get_ucs_service),
+    _ptl_access: Any = Depends(_PTL_SUBJECT_READ),
+    _ptl_page_access: Any = Depends(_PTL_PROFILE_PAGE),
+    _claims_access: Any = Depends(_CLAIMS_READ),
+    _claim_operations_access: Any = Depends(require_v2_domain_access("claim_operations", "read_only")),
+    _market_environment_access: Any = Depends(
+        require_market_environment_page_access(
+            "claim_context",
+            operation_entitlements=("feature.market_environment.claim_context.read",),
+            requires_market_data=True,
+            requires_advanced_mode=False,
+        )
+    ),
+) -> dict[str, Any]:
+    """Read an already materialized Market Environment snapshot for an IEC-linked claim version.
+
+    This profile adapter never materializes context, probes providers or recomputes
+    relevance. It proves the claim's exact IEC subject linkage before reading the
+    existing workspace/claim/version snapshot.
+    """
+    _load_exact_subject_claim_version(
+        db=db,
+        ucs=ucs,
+        workspace_id=workspace_id,
+        subject_id=subject_id,
+        claim_id=claim_id,
+        version_number=version_number,
+    )
+    try:
+        row = MarketEnvironmentRepository(db).get_context(
+            workspace_id=int(workspace_id),
+            claim_id=int(claim_id),
+            version_number=int(version_number),
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "institutional_market_context_unavailable",
+                "message": "The canonical Market Environment context snapshot is temporarily unavailable.",
+            },
+        ) from exc
+
+    if row is None:
+        return {
+            "workspace_id": int(workspace_id),
+            "subject_id": str(subject_id),
+            "claim_id": int(claim_id),
+            "version_number": int(version_number),
+            "availability": "NOT_MATERIALIZED",
+            "authority": "MARKET_ENVIRONMENT",
+            "read_mode": "EXACT_CLAIM_VERSION_SNAPSHOT_READ_ONLY",
+            "snapshot": None,
+            "relevance": None,
+            "market_context": None,
+            "notice": (
+                "No Market Environment snapshot has been materialized for this exact claim version. "
+                "PTL does not trigger collection or materialization."
+            ),
+        }
+
+    return _safe_market_environment_claim_context_projection(
+        row=row,
+        workspace_id=workspace_id,
+        subject_id=subject_id,
+        claim_id=claim_id,
+        version_number=version_number,
+    )
 
 
 @router.get("/investigations")
