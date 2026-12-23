@@ -54,7 +54,8 @@ def test_ptl_qr_is_bound_only_to_an_exact_resolved_single_claim_verification():
     claim_report = source.split("def _build_claim_report(", 1)[1].split("def _build_allocator_report(", 1)[0]
     create = source.split("def create_artifact(", 1)[1]
     assert 'verification.get("available") is True and verification.get("certificate_id")' in claim_report
-    assert 'artifact_type in {"VERIFICATION_CERTIFICATE", "INSTITUTIONAL_CLAIM_REPORT"}' in create
+    assert 'proof_eligible_type = artifact_type in {' in create
+    assert '"ALLOCATOR_DUE_DILIGENCE_REPORT"' in create
     assert "_canonical_claim_verification_url(verification_ref)" in create
     assert 'verification_kind="TVS_CLAIM"' in create
     assert '"pdf_byte_integrity": "SEPARATE_ARTIFACT_SHA256"' in create
@@ -172,3 +173,22 @@ def test_evidence_limitation_is_a_native_table_note_for_coherent_pagination():
     )
     assert not any(getattr(block, "block_id", "") == "evidence-limits" for block in evidence_section.blocks)
     assert len(table.rows) == 5
+
+
+
+def test_allocator_report_qr_uses_exact_artifact_integrity_locator_not_public_report_registry():
+    from pathlib import Path
+
+    source = Path(artifact_service.__file__).read_text(encoding="utf-8")
+    create = source.split("def create_artifact(", 1)[1]
+    retry = source.split("def load_artifact_bytes(", 1)[1].split("def _build_claim_report(", 1)[0]
+
+    assert '"ALLOCATOR_DUE_DILIGENCE_REPORT"' in create
+    assert '"public_artifact_proof_reference_id": str(proof_verification_id)' in create
+    assert "_canonical_artifact_verification_url(proof_verification_id)" in create
+    assert 'verification_kind = "REPORT_ARTIFACT"' in create
+    assert 'if artifact_type == "INVESTIGATION_REPORT_PROJECTION" and integrity_runtime is not None' in create
+    assert "ensure_public_artifact_verification(" in retry
+    assert "ALLOCATOR_DUE_DILIGENCE_REPORT" in retry
+    assert "publication_authorized=False" in create
+    assert "external_access_enabled=False" in create
