@@ -386,7 +386,7 @@ def test_allocator_report_source_identity_accepts_exact_selected_claims_with_add
             },
             [],
             [],
-            "duplicate canonical claim version",
+            "selected-claim index does not match",
         ),
         (
             {
@@ -395,9 +395,9 @@ def test_allocator_report_source_identity_accepts_exact_selected_claims_with_add
                     {"claim_id": 61, "version_number": 0, "ucs_snapshot_ref": "ucs-v2:61:0:canonical"},
                 ],
             },
-            [],
-            [],
-            "selected-claim index does not match",
+            [_allocator_source_fixture(61, 0, "ucs-v2:61:0:canonical")[0]],
+            [_allocator_source_fixture(61, 0, "ucs-v2:61:0:canonical")[1]],
+            "exact canonical claim-version",
         ),
     ],
 )
