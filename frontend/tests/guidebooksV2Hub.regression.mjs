@@ -15,6 +15,7 @@ const domain04ReaderRoute = readFileSync(resolve(appRoot, "src/app/guidebooks/do
 const domain05ReaderRoute = readFileSync(resolve(appRoot, "src/app/guidebooks/domains/trust-intelligence/page.tsx"), "utf8");
 const domain06ReaderRoute = readFileSync(resolve(appRoot, "src/app/guidebooks/domains/investigation-centre/page.tsx"), "utf8");
 const domain07ReaderRoute = readFileSync(resolve(appRoot, "src/app/guidebooks/domains/public-trust-layer/page.tsx"), "utf8");
+const domain08ReaderRoute = readFileSync(resolve(appRoot, "src/app/guidebooks/domains/administration/page.tsx"), "utf8");
 const publicContent = readFileSync(resolve(appRoot, "public/guidebooks/domain-01-evidence-acquisition.md"), "utf8");
 const sourceDocument = readFileSync(resolve(appRoot, "../docs/guidebooks/domain-01-evidence-acquisition.md"), "utf8");
 const publicStartMarker = "<!-- CUSTOMER_GUIDEBOOK_START -->";
@@ -25,12 +26,20 @@ const domain04PublicContent = readFileSync(resolve(appRoot, "public/guidebooks/d
 const domain05PublicContent = readFileSync(resolve(appRoot, "public/guidebooks/domain-05-trust-intelligence.md"), "utf8");
 const domain06PublicContent = readFileSync(resolve(appRoot, "public/guidebooks/domain-06-investigation-centre.md"), "utf8");
 const domain07PublicContent = readFileSync(resolve(appRoot, "public/guidebooks/domain-07-public-trust-layer.md"), "utf8");
+const domain08PublicContent = readFileSync(resolve(appRoot, "public/guidebooks/domain-08-administration.md"), "utf8");
 const domain02SourceDocument = readFileSync(resolve(appRoot, "../docs/guidebooks/domain-02-evidence-registry.md"), "utf8");
 const domain03SourceDocument = readFileSync(resolve(appRoot, "../docs/guidebooks/domain-03-claim-operations.md"), "utf8");
 const domain04SourceDocument = readFileSync(resolve(appRoot, "../docs/guidebooks/domain-04-market-environment.md"), "utf8");
 const domain05SourceDocument = readFileSync(resolve(appRoot, "../docs/guidebooks/domain-05-trust-intelligence.md"), "utf8");
 const domain06SourceDocument = readFileSync(resolve(appRoot, "../docs/guidebooks/domain-06-investigation-centre.md"), "utf8");
 const domain07SourceDocument = readFileSync(resolve(appRoot, "../docs/guidebooks/domain-07-public-trust-layer.md"), "utf8");
+const domain08SourceDocument = readFileSync(resolve(appRoot, "../docs/guidebooks/domain-08-administration.md"), "utf8");
+const domain08PublicStart = domain08SourceDocument.indexOf(publicStartMarker);
+const domain08PublicEnd = domain08SourceDocument.indexOf(publicEndMarker, domain08PublicStart + publicStartMarker.length);
+assert.ok(domain08PublicStart >= 0 && domain08PublicEnd > domain08PublicStart, "The Domain 08 master source must clearly mark its public guidebook content.");
+const domain08CanonicalPublicSource = domain08SourceDocument
+  .slice(domain08PublicStart + publicStartMarker.length, domain08PublicEnd)
+  .trim();
 const domain07PublicStart = domain07SourceDocument.indexOf(publicStartMarker);
 const domain07PublicEnd = domain07SourceDocument.indexOf(publicEndMarker, domain07PublicStart + publicStartMarker.length);
 assert.ok(domain07PublicStart >= 0 && domain07PublicEnd > domain07PublicStart, "The Domain 07 master source must clearly mark its public guidebook content.");
@@ -80,10 +89,10 @@ const domainBlock = registry.match(
 assert.ok(domainBlock, "The canonical V2 domain guidebook registry must exist.");
 assert.equal((domainBlock.match(/number: "/g) ?? []).length, 8,
   "The operational guidebook programme must contain exactly eight domains.");
-assert.equal((domainBlock.match(/publicationState: "PUBLIC_PREVIEW"/g) ?? []).length, 7,
-  "Exactly seven domains must be marked as available public previews.");
-assert.equal((domainBlock.match(/publicationState: "IN_PREPARATION"/g) ?? []).length, 1,
-  "The remaining domain must remain in preparation.");
+assert.equal((domainBlock.match(/publicationState: "PUBLIC_PREVIEW"/g) ?? []).length, 8,
+  "All eight domains must be marked as available public previews.");
+assert.equal((domainBlock.match(/publicationState: "IN_PREPARATION"/g) ?? []).length, 0,
+  "No domain may remain in preparation after Domain 08 is published.");
 assert.equal((domainBlock.match(/auditState: "AWAITING_AUDIT"/g) ?? []).length, 8,
   "Internal audit state must remain separately recorded for every domain.");
 assert.match(domainBlock, /number: "01"[\s\S]*?guidebookPath: "\/guidebooks\/domains\/evidence-acquisition"[\s\S]*?publicationState: "PUBLIC_PREVIEW"/,
@@ -250,6 +259,8 @@ assert.match(domainBlock, /number: "06"[\s\S]*?title: "Investigation Centre"[\s\
   "Investigation Centre must be the sixth public preview and have a dedicated reader route.");
 assert.match(domainBlock, /number: "07"[\s\S]*?title: "Public Trust Layer"[\s\S]*?guidebookPath: "\/guidebooks\/domains\/public-trust-layer"[\s\S]*?publicationState: "PUBLIC_PREVIEW"/,
   "Public Trust Layer must be the seventh public preview and have a dedicated reader route.");
+assert.match(domainBlock, /number: "08"[\s\S]*?title: "Administration"[\s\S]*?guidebookPath: "\/guidebooks\/domains\/administration"[\s\S]*?publicationState: "PUBLIC_PREVIEW"/,
+  "Administration must be the eighth and final public preview and have a dedicated reader route.");
 assert.match(domain03ReaderRoute, /Domain01GuidebookReader/);
 assert.match(domain03ReaderRoute, /readFile\(/);
 assert.match(domain03ReaderRoute, /domain-03-claim-operations\.md/);
@@ -457,4 +468,72 @@ assert.match(domain07PublicContent, /new workspace association begins in PENDING
 assert.match(domain07PublicContent, /time-bounded/i);
 assert.match(domain07PublicContent, /does not provide a publish action, public share link, recipient grant or external delivery action/i);
 
-console.log("PASS: Guidebook Centre, eight-domain taxonomy, public Domain 01–07 readers, customer/internal publication boundaries and version-neutral assets.");
+assert.match(domain08ReaderRoute, /Domain01GuidebookReader/);
+assert.match(domain08ReaderRoute, /readFile\(/);
+assert.match(domain08ReaderRoute, /domain-08-administration\.md/);
+assert.match(domain08ReaderRoute, /domainNumber="08"/);
+assert.match(domain08ReaderRoute, /domainTitle="Administration"/);
+assert.match(domain08ReaderRoute, /operationalPath="administration"/);
+assert.match(domain08ReaderRoute, /canonical:/);
+assert.match(domain08PublicContent, /^# Domain 08 — Administration$/m,
+  "The customer article must begin directly with the Domain 08 title.");
+assert.equal((domain08PublicContent.match(/^## \d+\. /gm) ?? []).length, 13,
+  "The Domain 08 public reader must contain exactly thirteen customer-facing sections.");
+assert.equal(domain08PublicContent.trim(), domain08CanonicalPublicSource,
+  "The Domain 08 public asset must exactly match the marked customer section in the master source.");
+assert.doesNotMatch(domain08CanonicalPublicSource, /\bV2\b|_v2|\/v2\b/i,
+  "The marked customer-facing Domain 08 content must remain version-neutral.");
+assert.doesNotMatch(domain08PublicContent, /Source audit snapshot|Internal reviewer appendix|Audit qualification|commit [0-9a-f]{7,}|backend\/app\//i,
+  "Internal audit, source-control and source-path details must not appear in the public Domain 08 article.");
+assert.doesNotMatch(domain08PublicContent, /\b(?:PostgreSQL|SQLAlchemy|JWT|RLS|API route|entitlement key|SQL migration|workspace_id|certificate_id|SECURITY DEFINER)\b/i,
+  "Internal implementation and identifier details must not appear in the public Domain 08 article.");
+for (const domain of [
+  "Dashboard",
+  "Evidence Acquisition",
+  "Evidence Registry",
+  "Claim Operations",
+  "Market Environment",
+  "Trust Intelligence",
+  "Institutional Investigation Centre",
+  "Public Trust Layer",
+  "Administration",
+]) {
+  assert.ok(domain08PublicContent.includes(domain), "Domain 08 must document access catalogue domain: " + domain + ".");
+}
+for (const level of ["No Access", "Read-only", "Operating"]) {
+  assert.ok(domain08PublicContent.includes(level), "Domain 08 must explain base access level: " + level + ".");
+}
+for (const profile of [
+  "Workspace Owner",
+  "Workspace Administrator",
+  "Domain Operator",
+  "Reviewer / Approver",
+  "Auditor",
+  "Billing Administrator",
+  "Read-only Viewer",
+]) {
+  assert.ok(domain08PublicContent.includes(profile), "Domain 08 must document system access profile: " + profile + ".");
+}
+for (const action of ["Approve", "Publish", "Lock", "Export", "Administer"]) {
+  assert.ok(domain08PublicContent.includes(action), "Domain 08 must document elevated action: " + action + ".");
+}
+assert.match(domain08PublicContent, /all nine domains/);
+assert.match(domain08PublicContent, /No Access across the TTL domains/i);
+assert.match(domain08PublicContent, /Operating access does not silently grant Approve, Publish, Lock, Export or Administer/i);
+assert.match(domain08PublicContent, /workspace, institution, fund, strategy, account, claim, investigation and record/i);
+assert.match(domain08PublicContent, /published version is the version eligible for assignment/i);
+assert.match(domain08PublicContent, /cannot approve or reject their own elevated-permission request/i);
+assert.match(domain08PublicContent, /cannot be edited or removed through the ordinary member-access replacement route/i);
+assert.match(domain08PublicContent, /founder-authority bootstrap/);
+assert.match(domain08PublicContent, /data governance as partially implemented/i);
+assert.match(domain08PublicContent, /public-trust preferences as planned/i);
+assert.match(domain08PublicContent, /record-level expiry evaluation, preservation-hold integration, archival execution and disposition are not enabled/i);
+assert.match(domain08PublicContent, /does not hard-delete the workspace or cascade-delete/i);
+assert.match(domain08PublicContent, /reserved\\/future implementation route/i);
+assert.match(domain08PublicContent, /no dedicated digital-signature registry is exposed/i);
+assert.match(domain08PublicContent, /Administration owns the external participant, request, invitation and scoped-participation records/i);
+assert.match(domain08PublicContent, /does not itself create canonical evidence registration/i);
+assert.match(domain08PublicContent, /Billing, subscriptions, plan changes, invoices and commercial entitlement definitions remain owned by the Billing and Entitlements domains/i);
+assert.match(domain08PublicContent, /TVS approval/i);
+
+console.log("PASS: Guidebook Centre, eight-domain taxonomy, public Domain 01–08 readers, customer/internal publication boundaries and version-neutral assets.");
