@@ -356,7 +356,11 @@ def _verify_integrity_record(session: Session, record: Mapping[str, Any], *, wor
         or manifest.identity.artifact_id != artifact_id
         or manifest.identity.artifact_version != artifact_version):
         raise PublicArtifactVerificationValidationError("The signed manifest identity does not match the PTL artifact link.")
-    public_report_types = {"VERIFICATION_CERTIFICATE", "INSTITUTIONAL_CLAIM_REPORT"}
+    public_report_types = {
+        "VERIFICATION_CERTIFICATE",
+        "INSTITUTIONAL_CLAIM_REPORT",
+        "ALLOCATOR_DUE_DILIGENCE_REPORT",
+    }
     producer_kind = str(manifest.identity.producer_kind).strip().upper()
     if (manifest.identity.producer_domain != "PUBLIC_TRUST_LAYER"
         or producer_kind not in public_report_types
@@ -437,6 +441,70 @@ def _row_map(result: Any) -> list[Mapping[str, Any]]:
     return list(result.mappings().all())
 
 
+def _validate_allocator_source_identity(internal_refs: Mapping[str, Any], *, workspace_id: int) -> None:
+    """Validate the signed multi-claim identity of one allocator report artifact.
+
+    An allocator report intentionally has no single TVS certificate or canonical
+    claim identity: its immutable source lineage binds one subject and a bounded
+    set of explicitly selected locked claim versions.
+    """
+    source_workspace_id = internal_refs.get("workspace_id")
+    if (
+        isinstance(source_workspace_id, bool)
+        or not isinstance(source_workspace_id, int)
+        or source_workspace_id != workspace_id
+    ):
+        raise PublicArtifactVerificationValidationError(
+            "The allocator report source lineage does not match the authorized workspace."
+        )
+
+    subject_id = str(internal_refs.get("subject_id") or "").strip()
+    subject_version = internal_refs.get("subject_version")
+    if not subject_id or len(subject_id) > 160:
+        raise PublicArtifactVerificationValidationError(
+            "The allocator report source lineage lacks its exact PTL subject identity."
+        )
+    if isinstance(subject_version, bool) or not isinstance(subject_version, int) or subject_version <= 0:
+        raise PublicArtifactVerificationValidationError(
+            "The allocator report source lineage lacks a positive subject version."
+        )
+
+    selected_claims = internal_refs.get("claims")
+    if not isinstance(selected_claims, list) or not selected_claims or len(selected_claims) > 100:
+        raise PublicArtifactVerificationValidationError(
+            "The allocator report must retain one to 100 explicitly selected canonical claim versions."
+        )
+
+    seen: set[tuple[int, int]] = set()
+    for index, item in enumerate(selected_claims, start=1):
+        if not isinstance(item, Mapping):
+            raise PublicArtifactVerificationValidationError(
+                f"Allocator report source claim {index} is malformed."
+            )
+        claim_id = item.get("claim_id")
+        claim_version = item.get("version_number")
+        snapshot_ref = str(item.get("ucs_snapshot_ref") or "").strip()
+        if (
+            isinstance(claim_id, bool)
+            or not isinstance(claim_id, int)
+            or claim_id <= 0
+            or isinstance(claim_version, bool)
+            or not isinstance(claim_version, int)
+            or claim_version <= 0
+            or not snapshot_ref
+            or len(snapshot_ref) > 240
+        ):
+            raise PublicArtifactVerificationValidationError(
+                f"Allocator report source claim {index} lacks an exact canonical claim-version reference."
+            )
+        identity = (claim_id, claim_version)
+        if identity in seen:
+            raise PublicArtifactVerificationValidationError(
+                "The allocator report source lineage contains a duplicate canonical claim version."
+            )
+        seen.add(identity)
+
+
 def issue_public_artifact_verification(
     session: Session,
     *,
@@ -475,7 +543,11 @@ def issue_public_artifact_verification(
         }).mappings().first()
         if ptl is None:
             raise PublicArtifactVerificationNotFound("The PTL artifact version was not found in this workspace.")
-        if (str(ptl["artifact_type"] or "").strip().upper() not in {"VERIFICATION_CERTIFICATE", "INSTITUTIONAL_CLAIM_REPORT"}
+        if (str(ptl["artifact_type"] or "").strip().upper() not in {
+            "VERIFICATION_CERTIFICATE",
+            "INSTITUTIONAL_CLAIM_REPORT",
+            "ALLOCATOR_DUE_DILIGENCE_REPORT",
+        }
             or ptl["artifact_status"] != "GENERATED_INTERNAL_PREVIEW"
             or ptl["publication_authorized"] is not False
             or ptl["external_access_enabled"] is not False):
@@ -495,16 +567,25 @@ def issue_public_artifact_verification(
         artifact_type = str(ptl["artifact_type"] or "").strip().upper()
         if certificate_id is not None and not _CERTIFICATE_RE.fullmatch(certificate_id):
             raise PublicArtifactVerificationValidationError("The PTL artifact contains a malformed TVS certificate identity.")
-        if certificate_id is None and artifact_type != "INSTITUTIONAL_CLAIM_REPORT":
-            raise PublicArtifactVerificationValidationError("Only an institutional claim report may use artifact-specific verification without a TVS certificate.")
-        claim_id = internal_refs.get("claim_id")
-        claim_version = internal_refs.get("version_number")
-        if not isinstance(claim_id, int) or isinstance(claim_id, bool) or claim_id <= 0 or not isinstance(claim_version, int) or isinstance(claim_version, bool) or claim_version <= 0:
-            raise PublicArtifactVerificationValidationError("The PTL artifact lacks an exact canonical claim-version reference.")
-        if certificate_id is not None:
-            located = session.execute(_RESOLVE_CERTIFICATE, {"certificate_id": certificate_id}).first()
-            if located is None or int(located[0]) != workspace_id or int(located[1]) != claim_id or int(located[2]) != claim_version:
-                raise PublicArtifactVerificationValidationError("The canonical TVS certificate does not resolve to the PTL artifact's exact locked/public claim version.")
+        if artifact_type == "ALLOCATOR_DUE_DILIGENCE_REPORT":
+            if certificate_id is not None:
+                raise PublicArtifactVerificationValidationError(
+                    "Allocator due-diligence reports use an artifact-specific proof, not a single TVS claim certificate."
+                )
+            _validate_allocator_source_identity(internal_refs, workspace_id=workspace_id)
+        else:
+            if certificate_id is None and artifact_type != "INSTITUTIONAL_CLAIM_REPORT":
+                raise PublicArtifactVerificationValidationError(
+                    "Only an institutional claim report may use artifact-specific verification without a TVS certificate."
+                )
+            claim_id = internal_refs.get("claim_id")
+            claim_version = internal_refs.get("version_number")
+            if not isinstance(claim_id, int) or isinstance(claim_id, bool) or claim_id <= 0 or not isinstance(claim_version, int) or isinstance(claim_version, bool) or claim_version <= 0:
+                raise PublicArtifactVerificationValidationError("The PTL artifact lacks an exact canonical claim-version reference.")
+            if certificate_id is not None:
+                located = session.execute(_RESOLVE_CERTIFICATE, {"certificate_id": certificate_id}).first()
+                if located is None or int(located[0]) != workspace_id or int(located[1]) != claim_id or int(located[2]) != claim_version:
+                    raise PublicArtifactVerificationValidationError("The canonical TVS certificate does not resolve to the PTL artifact's exact locked/public claim version.")
         artifact_metadata = _mapping(ptl["artifact_metadata_json"])
         stored_reference = _validate_verification_reference(artifact_metadata.get("public_artifact_proof_reference_id"))
         if requested_verification_id is not None and stored_reference is not None and requested_verification_id != stored_reference:
@@ -822,6 +903,7 @@ def resolve_public_artifact_integrity_projections(
                 role_by_type = {
                     "VERIFICATION_CERTIFICATE": "PTL_VERIFICATION_CERTIFICATE",
                     "INSTITUTIONAL_CLAIM_REPORT": "PTL_INSTITUTIONAL_CLAIM_REPORT",
+                    "ALLOCATOR_DUE_DILIGENCE_REPORT": "PTL_ALLOCATOR_DUE_DILIGENCE_REPORT",
                 }
                 verified = (
                     result.signature_valid is True
@@ -950,6 +1032,7 @@ def resolve_public_artifact_integrity_projection_by_reference(
             role_by_type = {
                 "VERIFICATION_CERTIFICATE": "PTL_VERIFICATION_CERTIFICATE",
                 "INSTITUTIONAL_CLAIM_REPORT": "PTL_INSTITUTIONAL_CLAIM_REPORT",
+                "ALLOCATOR_DUE_DILIGENCE_REPORT": "PTL_ALLOCATOR_DUE_DILIGENCE_REPORT",
             }
             verified = (
                 result.signature_valid is True
