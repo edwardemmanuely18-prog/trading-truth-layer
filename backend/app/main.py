@@ -461,7 +461,7 @@ from app.api.routes import report_registry
 # SAFE STARTUP (CRITICAL)
 # =========================
 @app.on_event("startup")
-def on_startup():
+async def on_startup():
     print("=== STARTING APPLICATION ===", flush=True)
 
     _validate_auth_security_configuration()
