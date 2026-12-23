@@ -23,14 +23,27 @@ class PDFRendererRuntimeError(RuntimeError):
     """Raised when the Playwright Chromium browser runtime cannot be launched."""
 
 
+def _process_rss_kib() -> int | None:
+    """Return current process RSS in KiB from Linux procfs when available."""
+    try:
+        with open("/proc/self/status", "r", encoding="ascii") as status_file:
+            for line in status_file:
+                if line.startswith("VmRSS:"):
+                    return int(line.split()[1])
+    except (OSError, ValueError, IndexError):
+        return None
+    return None
+
+
 def _log_pdf_performance(stage: str, started_at: float, document: ReportDocument, **fields: Any) -> None:
-    """Emit content-free renderer timings for PTL report performance diagnosis."""
+    """Emit content-free renderer timings and current RSS for PTL diagnosis."""
     try:
         event = {
             "stage": str(stage),
             "elapsed_ms": round((perf_counter() - started_at) * 1000.0, 3),
             "artifact_type": str(document.metadata.report_type),
             "section_count": len(document.sections),
+            "rss_kib": _process_rss_kib(),
             **fields,
         }
         print("[PTL PERF]", event, flush=True)
@@ -56,7 +69,27 @@ class PDFRenderer:  # PTL_PERFORMANCE_INSTRUMENTATION_1_0_0
     ) -> None:
         self._html_renderer = html_renderer or HTMLDocumentRenderer()
         self._executable_path = executable_path
-        self._launch_args = list(launch_args) if launch_args is not None else []
+        if launch_args is not None:
+            self._launch_args = list(launch_args)
+        elif os.getenv("RENDER", "").strip().lower() == "true":
+            # Keep the production Chromium process tree small. PTL report HTML
+            # is server-generated, self-contained and static; it does not need
+            # GPU, browser extensions, background networking or extra renderers.
+            self._launch_args = [
+                "--disable-dev-shm-usage",
+                "--disable-gpu",
+                "--disable-extensions",
+                "--disable-background-networking",
+                "--disable-sync",
+                "--disable-default-apps",
+                "--disable-breakpad",
+                "--disable-component-update",
+                "--disable-features=Translate,BackForwardCache",
+                "--renderer-process-limit=1",
+                "--no-first-run",
+            ]
+        else:
+            self._launch_args = []
         self._playwright_factory = playwright_factory
 
     def render(self, document: ReportDocument) -> RenderedArtifact:
@@ -139,10 +172,27 @@ class PDFRenderer:  # PTL_PERFORMANCE_INSTRUMENTATION_1_0_0
                     "Chromium could not be launched after checking the configured headless-shell runtime."
                 ) from exc
             _log_pdf_performance("pdf.chromium_launch", launch_started, document)
+            context = None
             try:
                 page_started = perf_counter()
-                page = browser.new_page(viewport={"width": 1240, "height": 1754}, device_scale_factor=1)
-                _log_pdf_performance("pdf.new_page", page_started, document)
+                context_options: dict[str, Any] = {
+                    "viewport": {"width": 1240, "height": 1754},
+                    "device_scale_factor": 1,
+                }
+                if os.getenv("RENDER", "").strip().lower() == "true":
+                    # Report HTML is static and self-contained. Disabling page
+                    # JavaScript/service workers avoids renderer-side runtime work.
+                    context_options["java_script_enabled"] = False
+                    context_options["service_workers"] = "block"
+                context = browser.new_context(**context_options)
+                page = context.new_page()
+                _log_pdf_performance(
+                    "pdf.new_page",
+                    page_started,
+                    document,
+                    javascript_enabled=bool(context_options.get("java_script_enabled", True)),
+                    service_workers=context_options.get("service_workers", "allow"),
+                )
                 content_started = perf_counter()
                 page.set_content(html, wait_until="load")
                 page.emulate_media(media="print")
@@ -162,10 +212,17 @@ class PDFRenderer:  # PTL_PERFORMANCE_INSTRUMENTATION_1_0_0
                 )
                 _log_pdf_performance("pdf.chromium_pdf_emit", pdf_started, document, pdf_bytes=len(pdf_bytes))
             finally:
-                # Close the browser while the Playwright driver context is still alive.
+                # Always attempt browser shutdown even when context cleanup raises.
+                # Keep the Playwright driver alive until both cleanup attempts finish.
                 close_started = perf_counter()
-                browser.close()
-                _log_pdf_performance("pdf.chromium_close", close_started, document)
+                try:
+                    if context is not None:
+                        context.close()
+                finally:
+                    try:
+                        browser.close()
+                    finally:
+                        _log_pdf_performance("pdf.chromium_close", close_started, document)
 
         if not isinstance(pdf_bytes, bytes) or not pdf_bytes.startswith(b"%PDF-"):
             raise RuntimeError("Chromium did not return a valid PDF artifact")
