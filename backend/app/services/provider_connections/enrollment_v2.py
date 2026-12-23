@@ -159,20 +159,20 @@ def _safe_metadata(value: Any) -> dict[str, Any]:
         return {}
     if not isinstance(value, Mapping):
         raise ProviderEnrollmentError("metadata_invalid", "Enrollment metadata must be an object.", http_status=422)
-    forbidden = ("password", "secret", "token", "credential", "authorization", "private_key", "account_id", "login")
-    reserved = {"environment", "workspace_id", "user_id", "provider_key", "status", "connection_name", "idempotency_key"}
+    allowed = {"provider_region", "device_label", "provider_edition", "client_request_id"}
     result: dict[str, Any] = {}
     for raw_key, item in value.items():
-        key = str(raw_key).strip()
-        lowered = key.lower()
-        if lowered in reserved or any(part in lowered for part in forbidden):
+        key = str(raw_key).strip().lower()
+        if key not in allowed:
             raise ProviderEnrollmentError(
-                "sensitive_metadata_rejected",
-                "Enrollment metadata cannot include credentials, provider account identifiers or authorization material.",
+                "metadata_field_not_allowed",
+                "Enrollment metadata contains a field that is not on the allowlist.",
                 http_status=422,
             )
-        if not key or len(key) > 64 or not isinstance(item, (str, int, float, bool, type(None))):
+        if not isinstance(item, (str, int, float, bool, type(None))):
             raise ProviderEnrollmentError("metadata_invalid", "Enrollment metadata contains an unsupported field.", http_status=422)
+        if isinstance(item, str) and len(item) > 128:
+            raise ProviderEnrollmentError("metadata_invalid", "Enrollment metadata values are limited to 128 characters.", http_status=422)
         result[key] = item
     return result
 
@@ -389,6 +389,9 @@ class ProviderEnrollmentService:
     ) -> dict[str, Any]:
         row = self._get(db, workspace_id=workspace_id, enrollment_id=enrollment_id, lock=True)
         self._require_owner(row, user_id=user_id)
+        descriptor = PROVIDER_ENROLLMENT_CATALOG.get(row.provider_key)
+        if descriptor is None or descriptor.get("availability") != "available":
+            raise ProviderEnrollmentError("provider_not_available", "This provider is not approved for Provider Enrollment V2.")
         if row.status not in {"created", "authorizing", "authorized", "account_selection_required"}:
             raise ProviderEnrollmentError("enrollment_state_conflict", "This enrollment cannot accept an authorization grant.")
         normalized_scopes = sorted({str(scope).strip() for scope in (scopes or []) if str(scope).strip()})
@@ -456,6 +459,15 @@ class ProviderEnrollmentService:
         )
         if authorization is None:
             raise ProviderEnrollmentError("authorization_required", "Authorize the provider before account discovery.")
+        if authorization.expires_at is not None and _is_expired(authorization.expires_at):
+            authorization.status = "expired"
+            authorization.credential_ciphertext = None
+            authorization.updated_at = _utcnow()
+            row.status = "failed"
+            row.terminal_reason_code = "provider_authorization_expired"
+            row.updated_at = _utcnow()
+            db.flush()
+            raise ProviderEnrollmentError("authorization_expired", "Provider authorization expired. Reauthorize before account discovery.")
 
         secret = _enrollment_reference_secret()
         projected: list[dict[str, Any]] = []
@@ -573,6 +585,8 @@ class ProviderEnrollmentService:
     ) -> str:
         row = self._get(db, workspace_id=workspace_id, enrollment_id=enrollment_id, lock=True)
         self._require_owner(row, user_id=user_id)
+        if row.status in {"cancelled", "expired", "failed"}:
+            raise ProviderEnrollmentError("enrollment_not_active", "This enrollment is no longer active.")
         if row.status != "account_selected" or not row.selected_snapshot_id or not row.selected_account_ref:
             raise ProviderEnrollmentError("account_selection_required", "Select an account before finalizing this enrollment.")
         snapshot = (
