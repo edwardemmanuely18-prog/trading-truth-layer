@@ -360,6 +360,13 @@ BEGIN
     OR NEW.expected_outcome IS DISTINCT FROM OLD.expected_outcome
     OR NEW.actual_outcome IS DISTINCT FROM OLD.actual_outcome
     OR NEW.reproduction_steps IS DISTINCT FROM OLD.reproduction_steps
+    OR NEW.frequency_code IS DISTINCT FROM OLD.frequency_code
+    OR NEW.user_impact IS DISTINCT FROM OLD.user_impact
+    OR NEW.user_reported_impact IS DISTINCT FROM OLD.user_reported_impact
+    OR NEW.allow_contact IS DISTINCT FROM OLD.allow_contact
+    OR NEW.contact_channel IS DISTINCT FROM OLD.contact_channel
+    OR NEW.route_key IS DISTINCT FROM OLD.route_key
+    OR NEW.release_identifier IS DISTINCT FROM OLD.release_identifier
     OR NEW.created_at <> OLD.created_at THEN
    RAISE EXCEPTION 'FEEDBACK_ORIGINAL_SUBMISSION_FIELDS_IMMUTABLE';
  END IF;
@@ -441,8 +448,8 @@ BEGIN
   DROP POLICY IF EXISTS ttl_feedback_items_update_v1 ON public.ttl_feedback_items_v1;
   CREATE POLICY ttl_feedback_items_update_v1 ON public.ttl_feedback_items_v1
     FOR UPDATE TO ttl_app_runtime
-    USING (COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true')
-    WITH CHECK (COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true');
+    USING (COALESCE(NULLIF(current_setting('ttl.feedback_record_manage',true),''),'false')='true')
+    WITH CHECK (COALESCE(NULLIF(current_setting('ttl.feedback_record_manage',true),''),'false')='true');
 
   DROP POLICY IF EXISTS ttl_feedback_messages_select_v1 ON public.ttl_feedback_messages_v1;
   CREATE POLICY ttl_feedback_messages_select_v1 ON public.ttl_feedback_messages_v1
@@ -460,7 +467,7 @@ BEGIN
   DROP POLICY IF EXISTS ttl_feedback_messages_insert_v1 ON public.ttl_feedback_messages_v1;
   CREATE POLICY ttl_feedback_messages_insert_v1 ON public.ttl_feedback_messages_v1
     FOR INSERT TO ttl_app_runtime WITH CHECK (
-      COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true'
+      COALESCE(NULLIF(current_setting('ttl.feedback_respond_access',true),''),'false')='true'
       OR (
         workspace_id=NULLIF(current_setting('ttl.workspace_id',true),'')::integer
         AND author_user_id=NULLIF(current_setting('ttl.user_id',true),'')::integer
@@ -468,7 +475,8 @@ BEGIN
         AND EXISTS (SELECT 1 FROM public.ttl_feedback_items_v1 i
           WHERE i.feedback_id=ttl_feedback_messages_v1.feedback_id
             AND i.workspace_id=ttl_feedback_messages_v1.workspace_id
-            AND i.submitter_user_id=author_user_id)
+            AND i.submitter_user_id=author_user_id
+            AND i.workflow_status NOT IN ('RESOLVED','CLOSED'))
       )
     );
 
@@ -489,7 +497,7 @@ BEGIN
   DROP POLICY IF EXISTS ttl_feedback_events_insert_v1 ON public.ttl_feedback_events_v1;
   CREATE POLICY ttl_feedback_events_insert_v1 ON public.ttl_feedback_events_v1
     FOR INSERT TO ttl_app_runtime WITH CHECK (
-      COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true'
+      COALESCE(NULLIF(current_setting('ttl.feedback_record_manage',true),''),'false')='true'
       OR (
         workspace_id=NULLIF(current_setting('ttl.workspace_id',true),'')::integer
         AND actor_user_id=NULLIF(current_setting('ttl.user_id',true),'')::integer
@@ -559,17 +567,24 @@ END;
 $fc_policies$;
 
 GRANT SELECT ON public.ttl_feedback_categories_v1 TO ttl_app_runtime;
-GRANT SELECT,INSERT,UPDATE ON public.ttl_feedback_items_v1 TO ttl_app_runtime;
+GRANT SELECT,INSERT ON public.ttl_feedback_items_v1 TO ttl_app_runtime;
 GRANT SELECT,INSERT ON public.ttl_feedback_messages_v1 TO ttl_app_runtime;
 GRANT SELECT,INSERT ON public.ttl_feedback_events_v1 TO ttl_app_runtime;
-GRANT SELECT,INSERT ON public.ttl_feedback_assignments_v1 TO ttl_app_runtime;
-GRANT SELECT,INSERT ON public.ttl_feedback_decisions_v1 TO ttl_app_runtime;
-GRANT SELECT,INSERT,UPDATE ON public.ttl_feedback_links_v1 TO ttl_app_runtime;
--- Metadata-only in FC-P02: SELECT is permitted under platform RLS; no upload writer is enabled.
+GRANT SELECT ON public.ttl_feedback_assignments_v1 TO ttl_app_runtime;
+GRANT SELECT ON public.ttl_feedback_decisions_v1 TO ttl_app_runtime;
+GRANT SELECT ON public.ttl_feedback_links_v1 TO ttl_app_runtime;
+-- Metadata-only: no attachment INSERT/UPDATE privileges are enabled in FC-P02.
 GRANT SELECT ON public.ttl_feedback_attachments_v1 TO ttl_app_runtime;
-GRANT SELECT,INSERT,UPDATE ON public.ttl_feedback_platform_access_grants_v1 TO ttl_app_runtime;
--- Security-payload writes remain disabled until the restricted encryption/key-management service is approved.
--- AI table intentionally has no ttl_app_runtime privileges in FC-P02.
+-- Grant lifecycle writes are disabled until the approved dual-control grant service exists.
+GRANT SELECT ON public.ttl_feedback_platform_access_grants_v1 TO ttl_app_runtime;
+-- Security payload and AI assessment tables receive no ttl_app_runtime grants.
+REVOKE INSERT,UPDATE,DELETE ON public.ttl_feedback_assignments_v1 FROM ttl_app_runtime;
+REVOKE INSERT,UPDATE,DELETE ON public.ttl_feedback_decisions_v1 FROM ttl_app_runtime;
+REVOKE INSERT,UPDATE,DELETE ON public.ttl_feedback_links_v1 FROM ttl_app_runtime;
+REVOKE INSERT,UPDATE,DELETE ON public.ttl_feedback_attachments_v1 FROM ttl_app_runtime;
+REVOKE INSERT,UPDATE,DELETE ON public.ttl_feedback_platform_access_grants_v1 FROM ttl_app_runtime;
+REVOKE ALL ON public.ttl_feedback_security_payloads_v1 FROM ttl_app_runtime;
+REVOKE ALL ON public.ttl_feedback_ai_assessments_v1 FROM ttl_app_runtime;
 GRANT USAGE,SELECT ON SEQUENCE public.ttl_feedback_reference_seq_v1 TO ttl_app_runtime;
 
 COMMIT;
