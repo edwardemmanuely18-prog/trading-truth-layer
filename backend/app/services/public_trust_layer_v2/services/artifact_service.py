@@ -836,7 +836,7 @@ def _report_document(*, artifact_id: UUID, artifact_version: int, artifact_type:
         generated_by="PTL artifact service",
         classification=ReportClassification(classification),
         intended_audience=ReportAudience(audience),
-        purpose="INTERNAL_ARTIFACT_PREVIEW",
+        purpose="Internal Artifact Preview",
         confidentiality_label="INTERNAL PREVIEW — NOT PUBLISHED",
         tags=("PTL", "INTERNAL_PREVIEW", artifact_type),
     )
@@ -1336,8 +1336,49 @@ def _build_allocator_report(*, db: Session, ucs: ClaimOperationsService, workspa
             )),
         )),
     ]
+    selected_claim_rows = []
+    for context in contexts:
+        public_claim = _mapping(context.get("public_claim"))
+        definition = _mapping(public_claim.get("claim"))
+        lifecycle = _mapping(public_claim.get("claim_lifecycle"))
+        verification = _mapping(public_claim.get("verification"))
+        selected_claim_rows.append((
+            str(context.get("claim_number") or definition.get("claim_number") or context.get("claim_id") or "Not supplied"),
+            str(definition.get("name") or context.get("claim_name") or "Canonical claim"),
+            _semantic_table_value(definition.get("claim_type") or context.get("claim_type") or "Not supplied"),
+            int(context.get("version_number") or 0),
+            _semantic_table_value(lifecycle.get("status") or "Not established"),
+            _semantic_table_value(verification.get("state") or "Not available"),
+        ))
+    sections.append(ReportSection(
+        section_id="selected_claim_register",
+        title="Selected canonical claim register",
+        blocks=(
+            ParagraphBlock(
+                block_id="selected-claims-intro",
+                text="The following claim versions were explicitly selected for this allocator assessment. Each claim is assessed independently; selection does not imply a canonical legal, operational or ownership relationship with the subject.",
+            ),
+            TableBlock(
+                block_id="selected-claims-table",
+                title="Selected claim versions",
+                columns=("Claim", "Canonical claim", "Type", "Version", "Lifecycle", "Verification result"),
+                rows=tuple(selected_claim_rows),
+            ),
+        ),
+    ))
     for index, context in enumerate(contexts, start=1):
-        sections.extend(_claim_sections(context, include_evidence=True, include_ti=True, include_history=True, prefix=f"claim_{index}_"))
+        public_claim = _mapping(context.get("public_claim"))
+        definition = _mapping(public_claim.get("claim"))
+        claim_number = context.get("claim_number") or definition.get("claim_number") or context.get("claim_id")
+        claim_name = str(definition.get("name") or context.get("claim_name") or "Canonical claim").strip()
+        claim_sections = _claim_sections(
+            context, include_evidence=True, include_ti=True, include_history=True,
+            prefix=f"claim_{index}_",
+        )
+        sections.extend(
+            section.model_copy(update={"title": f"Claim {claim_number} — {claim_name}: {section.title}"})
+            for section in claim_sections
+        )
     sources = []
     methods = []
     source_internal_refs = []
