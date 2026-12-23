@@ -677,6 +677,13 @@ class EvidenceRegistry:
             "institutional_source_connection_id", "institutional_source_system_id",
             "institutional_source_system_name", "institutional_source_record_id",
             "institutional_source_record_type", "institutional_source_schema_version",
+            # This source-owned environment is distinct from the generic
+            # account/provider `environment` compatibility field below. Keep
+            # the canonical value, original label and classifier version as
+            # first-class Registry provenance for governed claim mapping.
+            "institutional_source_environment",
+            "institutional_source_environment_label",
+            "institutional_source_environment_classification_version",
             # These bounded metadata surfaces let UCS evaluate native scope and
             # record fields without having to flatten arbitrary source payload keys.
             # The full original payload remains preserved in canonical_payload.
