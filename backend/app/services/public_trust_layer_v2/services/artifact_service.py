@@ -57,6 +57,7 @@ from app.services.reporting_v2.contracts.report_metadata import ReportMetadata, 
 from app.services.reporting_v2.contracts.report_sections import ReportSection
 from app.services.reporting_v2.contracts.source_lineage import SourceLineage, SourceReference, MethodReference
 from app.services.reporting_v2.renderers.pdf_renderer import PDFRenderer, PDFRendererRuntimeError
+from app.services.reporting_v2.renderers.reportlab_allocator_renderer import ReportLabAllocatorPDFRenderer
 from app.services.reporting_v2.presentation import format_semantic_label
 from app.services.reporting_v2.renderers.service import ReportRenderService
 from app.services.reporting_v2.storage.artifact_storage import LocalArtifactStorage
@@ -1832,7 +1833,15 @@ def create_artifact(db: Session, *, ucs: ClaimOperationsService, workspace_id: i
 
         # Embed the exact canonical TVS locator before the final PDF bytes are
         # hashed, stored and registered. The QR is a locator, not PDF-byte proof.
-        renderer = PDFRenderer()
+        use_native_allocator_renderer = (
+            artifact_type == "ALLOCATOR_DUE_DILIGENCE_REPORT"
+            and os.getenv("RENDER", "").strip().lower() == "true"
+        )
+        renderer = (
+            ReportLabAllocatorPDFRenderer()
+            if use_native_allocator_renderer
+            else PDFRenderer()
+        )
         logical_storage_key = f"reports/{artifact_id}/{artifact_version}/{artifact_id}_v{artifact_version}.pdf"
         if integrity_runtime is not None:
             pdf_render_started = perf_counter()
@@ -1858,11 +1867,19 @@ def create_artifact(db: Session, *, ucs: ClaimOperationsService, workspace_id: i
                 raise PTLArtifactSourceUnavailable(
                     "The PDF renderer is unavailable because Chromium did not pass its startup preflight."
                 ) from exc
-            _log_ptl_performance("artifact.pdf_render_total", pdf_render_started, workspace_id=workspace_id, artifact_type=artifact_type, byte_length=len(rendered.content))
+            _log_ptl_performance(
+                "artifact.pdf_render_total",
+                pdf_render_started,
+                workspace_id=workspace_id,
+                artifact_type=artifact_type,
+                renderer_path=("REPORTLAB_NATIVE" if use_native_allocator_renderer else "PLAYWRIGHT_CHROMIUM"),
+                byte_length=len(rendered.content),
+            )
             renderer_json = {
                 "renderer_id": rendered.renderer_id,
                 "renderer_version": rendered.renderer_version,
                 "engine_version": rendered.engine_version,
+                "render_path": ("REPORTLAB_NATIVE" if use_native_allocator_renderer else "PLAYWRIGHT_CHROMIUM"),
                 "layout_id": rendered.layout_id,
                 "layout_version": rendered.layout_version,
                 "rendered_at": rendered.rendered_at.isoformat(),
