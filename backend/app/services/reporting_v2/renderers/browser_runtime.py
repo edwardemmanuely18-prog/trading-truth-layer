@@ -62,8 +62,10 @@ def ensure_chromium_runtime() -> ChromiumRuntimeStatus:
     operating-system packages; it only checks the executable, launches it,
     and produces a minimal PDF to prove the renderer is ready.
     """
+    browser_root = playwright_browser_cache_dir()
+    os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(browser_root)
     sync_playwright = _load_sync_playwright()
-    executable = find_chromium_headless_shell()
+    executable = find_chromium_headless_shell(browser_root)
     if executable is None or not executable.is_file():
         raise ChromiumRuntimeProvisionError(
             "The Playwright Chromium headless-shell executable is missing. "
