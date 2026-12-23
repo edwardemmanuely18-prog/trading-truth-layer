@@ -90,11 +90,12 @@ export const V2_DOMAIN_GUIDEBOOKS: readonly GuidebookDomain[] = [
   {
     number: "07",
     title: "Public Trust Layer",
-    descriptor: "External verification & reliance",
+    descriptor: "External representation & disclosure governance",
     description:
-      "Institutional profiles, authorized public claims, evidence transparency, Trust Intelligence disclosure, reports, certificates, evidence packages and publication governance.",
+      "Understand public claim verification, bounded evidence transparency, Trust Intelligence disclosure, controlled profile publication, recipient authorization and report governance.",
     route: "public-trust-layer",
-    publicationState: "IN_PREPARATION",
+    guidebookPath: "/guidebooks/domains/public-trust-layer",
+    publicationState: "PUBLIC_PREVIEW",
     auditState: "AWAITING_AUDIT",
   },
   {
