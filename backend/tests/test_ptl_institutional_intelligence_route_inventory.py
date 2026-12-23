@@ -8,7 +8,7 @@ def _backend_root() -> Path:
     return Path(__file__).resolve().parents[1]
 
 
-def test_five_institutional_intelligence_routes_are_registered_under_existing_ptl_read_policy():
+def test_six_institutional_intelligence_routes_are_registered_under_existing_ptl_read_policy():
     inventory_path = _backend_root() / "app" / "services" / "authorization_v2" / "route_policy_inventory.json"
     inventory = json.loads(inventory_path.read_text(encoding="utf-8"))
 
