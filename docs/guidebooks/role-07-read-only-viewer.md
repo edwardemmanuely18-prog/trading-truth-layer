@@ -1,6 +1,6 @@
 <!-- CUSTOMER_GUIDEBOOK_START -->
 
-# Role 07 — Read-only Viewer
+# Role 08 — Read-only Viewer
 
 A workspace-wide read-only starting point across all nine domains. Resource-level and confidentiality restrictions still apply. No create, edit, submit, approve, publish, lock, export or administer authority is implied.
 
