@@ -449,7 +449,7 @@ def test_allocator_report_source_identity_rejects_unselected_claim_source_rows()
     row_a, signed_a = _allocator_source_fixture(61, 1, "ucs-v2:61:1:canonical")
     row_b, signed_b = _allocator_source_fixture(60, 3, "ucs-v2:60:3:canonical")
     extra_row, extra_signed = _allocator_source_fixture(99, 1, "ucs-v2:99:1:canonical")
-    with pytest.raises(PublicArtifactVerificationValidationError, match="does not match"):
+    with pytest.raises(PublicArtifactVerificationValidationError, match="selected-claim index does not match"):
         _validate_allocator_source_identity(
             _allocator_internal_refs(),
             workspace_id=17,
