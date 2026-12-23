@@ -8686,7 +8686,7 @@ class ProviderConnectionsService:
                 raise
 
         runtime = RuntimeConnection(connection=runtime_connection, provider=desktop_provider)
-        if not waiting_for_bridge and not ctrader_oauth_pending and not agent_native_mt5 and not desktop_provider.connected:
+        if not waiting_for_bridge and not ctrader_oauth_pending and not tradestation_oauth_pending and not agent_native_mt5 and not desktop_provider.connected:
             try:
                 desktop_provider.connect()
             except Exception:
@@ -8705,7 +8705,7 @@ class ProviderConnectionsService:
             runtime_connection.status = ConnectionStatus.WAITING_FOR_BRIDGE
             runtime_connection.health = ConnectionHealth.UNKNOWN
             runtime_connection.connected = False
-        elif ctrader_oauth_pending or agent_native_mt5:
+        elif ctrader_oauth_pending or tradestation_oauth_pending or agent_native_mt5:
             runtime_connection.status = ConnectionStatus.DISCONNECTED
             runtime_connection.health = ConnectionHealth.UNKNOWN
             runtime_connection.connected = False
@@ -8730,7 +8730,7 @@ class ProviderConnectionsService:
         if registered_connection is not runtime_connection:
             return self._existing_desktop_create_response(registered_connection, workspace_id=workspace_id)
 
-        if provider_key in {"tradestation", "trade station", "trade_station"}:
+        if provider_key in {"tradestation", "trade station", "trade_station"} and not tradestation_oauth_pending:
             # The client exposes the existing Gateway adapter's rotated token;
             # persist it only after the ProviderConnection exists durably.
             self._persist_gateway_runtime_credentials(
