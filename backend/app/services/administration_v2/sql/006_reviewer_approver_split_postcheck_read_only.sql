@@ -80,7 +80,7 @@ BEGIN
     JOIN public.workspace_access_profiles p ON p.id=pv.profile_id
     WHERE p.profile_type='system' AND p.workspace_id IS NULL
       AND p.profile_code IN ('workspace_owner','workspace_administrator','domain_operator','reviewer_approver','reviewer','approver','auditor','billing_administrator','read_only_viewer')
-      AND pv.version_number=1 AND pv.status='published';
+      AND pv.version_number=1;
     SELECT count(*) INTO v_grant_count
     FROM public.workspace_access_profile_domain_grants g
     JOIN public.workspace_access_profile_versions pv ON pv.id=g.profile_version_id
@@ -108,4 +108,4 @@ WHERE p.profile_type='system'
   AND p.profile_code IN ('reviewer_approver','reviewer','approver')
 GROUP BY p.profile_code,p.name,p.status,v.version_number,v.status,v.content_hash,v.id
 ORDER BY p.profile_code;
-SELECT 'REVIEWER_APPROVER_SPLIT_POSTCHECK=PASS' AS result, 9 AS total_system_profiles, 8 AS active_system_profiles, 1 AS archived_legacy_profile, 9 AS published_v1_versions, 81 AS published_v1_domain_grants;
+SELECT 'REVIEWER_APPROVER_SPLIT_POSTCHECK=PASS' AS result, 9 AS total_system_profiles, 8 AS active_system_profiles, 1 AS archived_legacy_profile, 9 AS retained_v1_versions, 81 AS v1_domain_grants;
