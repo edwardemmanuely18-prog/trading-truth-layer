@@ -1783,6 +1783,174 @@ class TemporalTrustService:
             )
         return tuple(output)
 
+    def list_claim_version_event_timeline(
+        self,
+        *,
+        workspace_id: int,
+        claim_id: int,
+        version_number: int,
+        limit: int = 100,
+    ) -> tuple[Mapping[str, Any], ...]:
+        """Return a bounded event timeline for one exact canonical claim version.
+
+        Temporal Trust owns the event ledger. A record is included only when
+        its canonical TI state dependency key matches this exact version, its
+        temporal-resolution record contains this exact (claim_id,
+        version_number) pair, or an exact-version revalidation request links it
+        to the event. Claim-ID-only matches are deliberately not sufficient.
+
+        The returned PTL projection omits actor identifiers, raw event state
+        and arbitrary metadata. For TI state observations it exposes only the
+        small, explicitly whitelisted state summary.
+        """
+        workspace_value = int(workspace_id)
+        claim_value = int(claim_id)
+        version_value = int(version_number)
+        if workspace_value < 1 or claim_value < 1 or version_value < 1:
+            raise ValueError("workspace_id, claim_id and version_number must be positive.")
+
+        bounded_limit = max(1, min(int(limit), 100))
+        exact_resolution = json.dumps(
+            [{"claim_id": claim_value, "version_number": version_value}]
+        )
+        result = self.db.execute(
+            text(
+                """
+                SELECT event_id, event_type, source_type, dependency_key,
+                       source_reference, materiality, effective_at, observed_at,
+                       metadata, after_state
+                  FROM ttl_temporal_change_event AS event
+                 WHERE event.workspace_id = :workspace_id
+                   AND (
+                       event.dependency_key = :ti_state_key
+                       OR COALESCE(
+                           event.metadata->'temporal_resolution'->'resolutions',
+                           '[]'::JSONB
+                       ) @> CAST(:exact_resolution AS JSONB)
+                       OR EXISTS (
+                           SELECT 1
+                             FROM ttl_revalidation_request AS request
+                            WHERE request.workspace_id = event.workspace_id
+                              AND request.event_id = event.event_id
+                              AND request.claim_id = :claim_id
+                              AND request.version_number = :version_number
+                       )
+                   )
+                 ORDER BY COALESCE(event.effective_at, event.observed_at) DESC,
+                          event.event_id DESC
+                 LIMIT :limit
+                """
+            ),
+            {
+                "workspace_id": workspace_value,
+                "claim_id": claim_value,
+                "version_number": version_value,
+                "ti_state_key": f"ti-state:{claim_value}:{version_value}",
+                "exact_resolution": exact_resolution,
+                "limit": bounded_limit,
+            },
+        )
+
+        def decode(value: Any) -> Any:
+            if value is None:
+                return {}
+            if isinstance(value, Mapping):
+                return dict(value)
+            if hasattr(value, "items"):
+                try:
+                    return dict(value)
+                except Exception:
+                    pass
+            if isinstance(value, str):
+                try:
+                    decoded = json.loads(value)
+                    return decoded if isinstance(decoded, (Mapping, list, tuple)) else {}
+                except Exception:
+                    return {}
+            return {}
+
+        rows = list(result.fetchall())
+        # SQL selects the newest bounded window; reverse it for a stable
+        # oldest-to-newest timeline presentation.
+        rows.reverse()
+        output: list[Mapping[str, Any]] = []
+        state_summary_keys = (
+            "current_trust_state",
+            "confidence",
+            "readiness",
+            "trend",
+            "stability",
+            "methodology_version",
+        )
+
+        for row in rows:
+            metadata = decode(row[8])
+            metadata = metadata if isinstance(metadata, Mapping) else {}
+            temporal_resolution = metadata.get("temporal_resolution")
+            temporal_resolution = (
+                temporal_resolution if isinstance(temporal_resolution, Mapping) else {}
+            )
+            resolutions = temporal_resolution.get("resolutions")
+            resolutions = resolutions if isinstance(resolutions, (list, tuple)) else ()
+            exact_binding = next(
+                (
+                    item
+                    for item in resolutions
+                    if isinstance(item, Mapping)
+                    and str(item.get("claim_id")) == str(claim_value)
+                    and str(item.get("version_number")) == str(version_value)
+                ),
+                {},
+            )
+            after_state = decode(row[9])
+            after_state = after_state if isinstance(after_state, Mapping) else {}
+            is_ti_state_observation = (
+                str(row[1] or "").strip().upper() == "TI_STATE_OBSERVED"
+                and str(row[3] or "") == f"ti-state:{claim_value}:{version_value}"
+            )
+            state_summary = (
+                {
+                    key: after_state[key]
+                    for key in state_summary_keys
+                    if key in after_state
+                }
+                if is_ti_state_observation
+                else {}
+            )
+            effective_at = row[6]
+            observed_at = row[7]
+            output.append(
+                {
+                    "event_id": str(row[0]),
+                    "event_type": str(row[1] or ""),
+                    "source_type": str(row[2] or ""),
+                    "dependency_key": str(row[3] or ""),
+                    "source_reference": row[4],
+                    "materiality": str(row[5] or ""),
+                    "effective_at": (
+                        effective_at.isoformat()
+                        if hasattr(effective_at, "isoformat")
+                        else effective_at
+                    ),
+                    "observed_at": (
+                        observed_at.isoformat()
+                        if hasattr(observed_at, "isoformat")
+                        else observed_at
+                    ),
+                    "timestamp_basis": (
+                        "EFFECTIVE_AT" if effective_at is not None else "OBSERVED_AT"
+                    ),
+                    "affected_pillars": [
+                        str(value)
+                        for value in (exact_binding.get("affected_pillars") or ())
+                    ],
+                    "revalidation_scope": exact_binding.get("minimum_scope"),
+                    "trigger_family": exact_binding.get("trigger_family"),
+                    "state_observation": state_summary,
+                }
+            )
+        return tuple(output)
+
     def get_workspace_event_diagnostics(self, *, workspace_id: int) -> Mapping[str, int]:
         """Count canonical ledger categories without hydrating event payloads.
 
