@@ -32,6 +32,7 @@ BEGIN
                OR profile_row.profile_key <> template->>'profile_key'
                OR profile_row.workspace_id IS NOT NULL
                OR profile_row.name <> template->>'name'
+               OR profile_row.description NOT IN ('Review visibility baseline. The name does not confer Approve; approval remains a separate action-, scope- and workflow-governed privilege.', template->>'description')
                OR profile_row.status NOT IN ('active','archived') THEN
                 RAISE EXCEPTION 'Preflight failed: legacy combined profile identity is missing or divergent.';
             END IF;
@@ -39,6 +40,7 @@ BEGIN
             IF profile_row.profile_key <> template->>'profile_key'
                OR profile_row.workspace_id IS NOT NULL
                OR profile_row.name <> template->>'name'
+               OR profile_row.description IS DISTINCT FROM template->>'description'
                OR profile_row.status <> 'active' THEN
                 RAISE EXCEPTION 'Preflight failed: new system profile % exists with a divergent identity or inactive state.', template->>'profile_code';
             END IF;
@@ -49,6 +51,9 @@ BEGIN
             SELECT * INTO version_row
             FROM public.workspace_access_profile_versions
             WHERE profile_id=v_profile_id AND version_number=1;
+            IF NOT FOUND AND template->>'profile_code' = 'reviewer_approver' THEN
+                RAISE EXCEPTION 'Preflight failed: immutable legacy combined profile version 1 is missing.';
+            END IF;
             IF FOUND THEN
                 IF version_row.version_key <> template->>'version_key'
                    OR version_row.status <> 'published'
