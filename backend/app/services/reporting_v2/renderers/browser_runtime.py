@@ -35,6 +35,16 @@ def find_chromium_headless_shell(browser_root: str | Path | None = None) -> Path
     return candidates[-1] if candidates else None
 
 
+def _load_sync_playwright():
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError as exc:
+        raise ChromiumRuntimeProvisionError(
+            "The pinned Playwright Python package is unavailable."
+        ) from exc
+    return sync_playwright
+
+
 def ensure_chromium_runtime() -> ChromiumRuntimeStatus:
     """Verify the build-provisioned Playwright headless shell at app startup.
 
@@ -43,13 +53,7 @@ def ensure_chromium_runtime() -> ChromiumRuntimeStatus:
     operating-system packages; it only checks the executable, launches it,
     and produces a minimal PDF to prove the renderer is ready.
     """
-    try:
-        from playwright.sync_api import sync_playwright
-    except ImportError as exc:
-        raise ChromiumRuntimeProvisionError(
-            "The pinned Playwright Python package is unavailable."
-        ) from exc
-
+    sync_playwright = _load_sync_playwright()
     executable = find_chromium_headless_shell()
     if executable is None or not executable.is_file():
         raise ChromiumRuntimeProvisionError(
