@@ -5,7 +5,7 @@ from uuid import uuid4
 
 from sqlalchemy import (
     Boolean, CheckConstraint, Column, DateTime, ForeignKey, ForeignKeyConstraint,
-    Index, Integer, Numeric, String, Text, UniqueConstraint, func, text,
+    BigInteger, LargeBinary, Index, Integer, Numeric, String, Text, UniqueConstraint, func, text,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 
@@ -60,7 +60,6 @@ class FeedbackItemV1(Base):
     submitter_user_id = Column(Integer, nullable=False)
     public_reference = Column(String(32), nullable=False, unique=True)
     idempotency_key = Column(String(128), nullable=False)
-    idempotency_payload_sha256 = Column(String(64), nullable=True)
     feedback_type_code = Column(String(64), nullable=False)
     sentiment_code = Column(String(32), nullable=False, server_default=text("'unspecified'"))
     product_area_code = Column(String(64), nullable=False)
@@ -214,7 +213,7 @@ class FeedbackAttachmentV1(Base):
     opaque_storage_key = Column(String(512), nullable=False, unique=True)
     original_filename = Column(String(255), nullable=False)
     media_type = Column(String(160), nullable=False)
-    byte_length = Column(Integer, nullable=False)
+    byte_length = Column(BigInteger, nullable=False)
     sha256_hex = Column(String(64), nullable=False)
     scan_status = Column(String(16), nullable=False, server_default=text("'PENDING'"))
     visibility_class = Column(String(24), nullable=False, server_default=text("'CUSTOMER_VISIBLE'"))
@@ -257,7 +256,7 @@ class FeedbackSecurityPayloadV1(Base):
     )
     feedback_id = Column(UUID(as_uuid=True), primary_key=True)
     workspace_id = Column(Integer, nullable=False)
-    payload_ciphertext = Column(Text, nullable=False)
+    payload_ciphertext = Column(LargeBinary, nullable=False)
     encryption_key_reference = Column(String(128), nullable=False)
     created_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
