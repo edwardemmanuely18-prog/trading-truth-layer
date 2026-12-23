@@ -683,7 +683,10 @@ class ReportLabAllocatorPDFRenderer:
             PageBreak(),
             Paragraph("Source register and lineage", styles["section"]),
             Paragraph("This register identifies the canonical sources and methods referenced by the report input snapshot. It is not a publication approval.", styles["body"]),
-            Paragraph(f"<b>Snapshot reference:</b> {escape(lineage.snapshot_ref)}", styles["small"]),
+            Paragraph(
+                f"<b>Snapshot reference:</b> {escape(format_semantic_label(lineage.snapshot_ref.split(':', 1)[0]) + (':' + lineage.snapshot_ref.split(':', 1)[1] if ':' in lineage.snapshot_ref else ''))}",
+                styles["small"],
+            ),
             Paragraph(f"<b>Snapshot SHA-256:</b> {escape(lineage.snapshot_sha256 or 'Not supplied')}", styles["small"]),
             Paragraph(f"<b>Captured:</b> {escape(format_timestamp(lineage.captured_at))}", styles["small"]),
         ]
