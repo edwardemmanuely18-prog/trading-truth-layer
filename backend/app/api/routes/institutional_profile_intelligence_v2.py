@@ -757,6 +757,12 @@ def _safe_market_environment_claim_context_projection(
             return []
         return [str(item)[:160] for item in value if isinstance(item, (str, int, float))][:32]
 
+    def safe_int(value: Any) -> int:
+        try:
+            return max(0, int(value or 0))
+        except (TypeError, ValueError, OverflowError):
+            return 0
+
     safe_observations = []
     for item in observations[:_MARKET_OBSERVATION_SAMPLE_LIMIT]:
         if not isinstance(item, Mapping):
@@ -822,7 +828,14 @@ def _safe_market_environment_claim_context_projection(
         "global_fallback_used": bool(scope.get("global_fallback_used", False)),
     }
 
-    schema_available = isinstance(payload.get("market_context"), Mapping)
+    schema_available = (
+        isinstance(payload.get("market_context"), Mapping)
+        and isinstance(payload["market_context"].get("status"), str)
+        and isinstance(payload["market_context"].get("observations"), list)
+        and isinstance(payload["market_context"].get("states"), list)
+        and isinstance(payload["market_context"].get("temporal_eligibility"), Mapping)
+        and isinstance(payload["market_context"].get("scope_resolution"), Mapping)
+    )
     return {
         "workspace_id": int(workspace_id),
         "subject_id": str(subject_id),
@@ -834,7 +847,7 @@ def _safe_market_environment_claim_context_projection(
         "snapshot": {
             "snapshot_id": str(getattr(row, "id", "")),
             "snapshot_version": int(getattr(row, "snapshot_version", 0) or 0),
-            "snapshot_hash": str(getattr(row, "snapshot_hash", "")),
+            "snapshot_hash": str(getattr(row, "snapshot_hash", None) or ""),
             "created_at": _iso(getattr(row, "created_at", None)),
             "scope_period_start": _iso(getattr(row, "scope_period_start", None)),
             "scope_period_end": _iso(getattr(row, "scope_period_end", None)),
@@ -861,9 +874,9 @@ def _safe_market_environment_claim_context_projection(
             "state_sample_limit": _MARKET_STATE_SAMPLE_LIMIT,
             "states_truncated": len(states) > _MARKET_STATE_SAMPLE_LIMIT,
             "temporal_eligibility": {
-                "eligible": int(temporal.get("eligible", 0) or 0),
-                "unknown": int(temporal.get("unknown", 0) or 0),
-                "future": int(temporal.get("future", 0) or 0),
+                "eligible": safe_int(temporal.get("eligible")),
+                "unknown": safe_int(temporal.get("unknown")),
+                "future": safe_int(temporal.get("future")),
             },
             "scope_resolution": scope_summary,
             "limitations": safe_strings(context.get("limitations")),
