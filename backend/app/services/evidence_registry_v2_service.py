@@ -436,7 +436,7 @@ def _build_provenance_summary(records: list[dict[str, Any]]) -> dict[str, Any]:
         "synchronization_batches": synchronization_batches,
         "synchronization_sessions": synchronization_sessions,
         "registered_at_utc": registered_at,
-        "record_count": len(records),
+        "record_count": record_count,
         "payloads_available": any(
             bool(record.get("canonical_payload"))
             or bool(record.get("provenance_payload"))
@@ -1218,6 +1218,77 @@ def get_v2_evidence_registry(
     ]
 
 
+def _project_claim_registry_records(
+    records: list[Any],
+) -> tuple[
+    list[dict[str, Any]],
+    dict[str, list[dict[str, Any]]],
+    dict[str, int],
+    dict[str, int],
+    int,
+]:
+    """Serialize claim Registry rows without retaining overlapping payload copies.
+
+    The flat records response and type-grouped evidence response share the
+    same serialized dictionary objects. The former path copied every row
+    into a second dictionary while also retaining all hydrated domain objects.
+    This implementation releases each hydrated object as soon as it has been
+    serialized and groups the canonical serialized object without copying it.
+
+    Duplicate canonical identities remain visible in the flat compatibility
+    list and are excluded only from the deduplicated evidence projection.
+    """
+    record_count = len(records)
+    serialized_records: list[dict[str, Any]] = []
+    evidence_by_type: dict[str, list[dict[str, Any]]] = {}
+    raw_evidence_type_counts: dict[str, int] = {}
+    semantic_evidence_type_counts: dict[str, int] = {}
+    seen_canonical_ids: set[tuple[str, str]] = set()
+
+    for index in range(record_count):
+        source_record = records[index]
+        serialized_record = _serialize_record(source_record)
+        # Release the hydrated object immediately. The stable serializer has
+        # selected the canonical and provenance payload references it needs.
+        records[index] = None
+        serialized_records.append(serialized_record)
+
+        raw_evidence_type = str(serialized_record.get("evidence_type", "")).upper()
+        semantic_evidence_type = canonical_evidence_type(raw_evidence_type)
+        raw_evidence_type_counts[raw_evidence_type] = (
+            raw_evidence_type_counts.get(raw_evidence_type, 0) + 1
+        )
+
+        canonical_id = str(
+            serialized_record.get("canonical_evidence_id")
+            or serialized_record.get("evidence_id")
+            or serialized_record.get("id")
+            or ""
+        ).strip()
+        dedupe_key = (semantic_evidence_type, canonical_id) if canonical_id else ()
+        if dedupe_key and dedupe_key in seen_canonical_ids:
+            continue
+        if dedupe_key:
+            seen_canonical_ids.add(dedupe_key)
+
+        # Mutate the single serialized representation. Do not allocate a
+        # second dictionary containing the same canonical/provenance payloads.
+        serialized_record["registry_evidence_type"] = raw_evidence_type
+        serialized_record["semantic_evidence_type"] = semantic_evidence_type
+        semantic_evidence_type_counts[semantic_evidence_type] = (
+            semantic_evidence_type_counts.get(semantic_evidence_type, 0) + 1
+        )
+        evidence_by_type.setdefault(semantic_evidence_type, []).append(serialized_record)
+
+    records.clear()
+    return (
+        serialized_records,
+        evidence_by_type,
+        raw_evidence_type_counts,
+        semantic_evidence_type_counts,
+        record_count,
+    )
+
 def get_v2_claim_registry_context(
     workspace_id: int,
     *,
@@ -1289,55 +1360,16 @@ def get_v2_claim_registry_context(
     sort_elapsed = perf_counter() - sort_started
 
     serialization_started = perf_counter()
-    serialized_records = [
-        _serialize_record(record)
-        for record in records
-    ]
+    (
+        serialized_records,
+        evidence_by_type,
+        raw_evidence_type_counts,
+        semantic_evidence_type_counts,
+        record_count,
+    ) = _project_claim_registry_records(records)
     serialization_elapsed = perf_counter() - serialization_started
 
     projection_started = perf_counter()
-    evidence_by_type: dict[str, list[dict[str, Any]]] = {}
-    raw_evidence_type_counts: dict[str, int] = {}
-    semantic_evidence_type_counts: dict[str, int] = {}
-    seen_canonical_ids: set[tuple[str, str]] = set()
-
-    for record in serialized_records:
-        raw_evidence_type = str(
-            record.get(
-                "evidence_type",
-                "",
-            )
-        ).upper()
-        semantic_evidence_type = canonical_evidence_type(raw_evidence_type)
-
-        raw_evidence_type_counts[raw_evidence_type] = (
-            raw_evidence_type_counts.get(raw_evidence_type, 0) + 1
-        )
-
-        canonical_id = str(
-            record.get("canonical_evidence_id")
-            or record.get("evidence_id")
-            or record.get("id")
-            or ""
-        ).strip()
-        dedupe_key = (semantic_evidence_type, canonical_id) if canonical_id else ()
-        if dedupe_key and dedupe_key in seen_canonical_ids:
-            continue
-        if dedupe_key:
-            seen_canonical_ids.add(dedupe_key)
-
-        projected_record = dict(record)
-        projected_record["registry_evidence_type"] = raw_evidence_type
-        projected_record["semantic_evidence_type"] = semantic_evidence_type
-
-        semantic_evidence_type_counts[semantic_evidence_type] = (
-            semantic_evidence_type_counts.get(semantic_evidence_type, 0) + 1
-        )
-
-        evidence_by_type.setdefault(
-            semantic_evidence_type,
-            [],
-        ).append(projected_record)
 
     canonical_records = [
         record
