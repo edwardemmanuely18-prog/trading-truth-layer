@@ -3,6 +3,9 @@ from __future__ import annotations
 
 from pathlib import Path
 import os
+import subprocess
+import sys
+import threading
 from importlib.metadata import PackageNotFoundError, version as package_version
 from time import perf_counter
 from typing import Any, Callable, Optional
@@ -59,6 +62,61 @@ def _configure_playwright_browser_path() -> None:
     os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(
         render_backend_root / ".playwright-browsers"
     )
+
+
+_PLAYWRIGHT_BROWSER_INSTALL_LOCK = threading.Lock()
+
+
+def _ensure_playwright_chromium_headless_shell(executable_path: str | Path | None) -> None:
+    """Provision the pinned Chromium headless shell only when the configured cache is empty.
+
+    On Render, _configure_playwright_browser_path() points Playwright at an
+    application-local directory. The browser is downloaded on the first PDF
+    request and then reused for subsequent requests on that instance. Local
+    environments without PLAYWRIGHT_BROWSERS_PATH retain normal Playwright
+    installation behavior.
+    """
+    if not executable_path:
+        return
+
+    executable = Path(executable_path)
+    if executable.is_file():
+        return
+
+    if not os.environ.get("PLAYWRIGHT_BROWSERS_PATH"):
+        return
+
+    with _PLAYWRIGHT_BROWSER_INSTALL_LOCK:
+        if executable.is_file():
+            return
+
+        command = [
+            sys.executable,
+            "-m",
+            "playwright",
+            "install",
+            "chromium",
+            "--only-shell",
+        ]
+        try:
+            completed = subprocess.run(
+                command,
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=300,
+                env=os.environ.copy(),
+            )
+        except Exception as exc:
+            raise PDFRendererRuntimeError(
+                "Playwright Chromium headless-shell provisioning could not be completed."
+            ) from exc
+
+        if completed.returncode != 0 or not executable.is_file():
+            raise PDFRendererRuntimeError(
+                "Playwright Chromium headless shell is still unavailable after provisioning. "
+                "Check browser-download access and the configured browser directory."
+            )
 
 
 class PDFRenderer:  # PTL_PERFORMANCE_INSTRUMENTATION_1_0_0
@@ -152,11 +210,14 @@ class PDFRenderer:  # PTL_PERFORMANCE_INSTRUMENTATION_1_0_0
                 launch_options["executable_path"] = str(Path(self._executable_path))
             launch_started = perf_counter()
             try:
+                if not self._executable_path:
+                    _ensure_playwright_chromium_headless_shell(
+                        getattr(playwright.chromium, "executable_path", None)
+                    )
                 browser = playwright.chromium.launch(**launch_options)
             except Exception as exc:
                 raise PDFRendererRuntimeError(
-                    "Chromium could not be launched. Install the browser runtime with "
-                    "`python -m playwright install chromium` in the target environment."
+                    "Chromium could not be launched after checking the configured headless-shell runtime."
                 ) from exc
             _log_pdf_performance("pdf.chromium_launch", launch_started, document)
             try:
