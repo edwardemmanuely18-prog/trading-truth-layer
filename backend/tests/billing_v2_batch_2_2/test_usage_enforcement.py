@@ -405,3 +405,136 @@ def test_workspace_capacity_projection_uses_scoped_account_reservation_aggregate
     assert projection.reserved == Decimal(1)
     assert projection.remaining == Decimal(1)
 
+
+def test_manual_comp_monthly_window_uses_utc_calendar_month_without_provider_lookup():
+    db = FakeDB(lambda _sql, _params: pytest.fail(
+        "Manual-comp usage must not require a provider subscription-period lookup."
+    ))
+    local_now = datetime(2026, 12, 23, 16, 34, tzinfo=timezone(timedelta(hours=3)))
+
+    actual = usage._window_for(
+        db,
+        window_type="billing_period",
+        workspace_id=1,
+        billing_account_id="00000000-0000-0000-0000-000000000001",
+        source_reference="internal-manual-comp-grant",
+        grant_source="manual_comp",
+        now=local_now,
+        quota_key="quota.claims.monthly",
+    )
+
+    assert actual == (
+        datetime(2026, 12, 1, 0, 0, tzinfo=timezone.utc),
+        datetime(2027, 1, 1, 0, 0, tzinfo=timezone.utc),
+    )
+    assert db.calls == []
+
+
+def test_manual_comp_quota_reservation_uses_the_same_calendar_month_window(monkeypatch):
+    account_id = "00000000-0000-0000-0000-000000000001"
+    local_now = datetime(2026, 12, 23, 16, 34, tzinfo=timezone(timedelta(hours=3)))
+    entitlement = {
+        "value": 100,
+        "value_type": "integer",
+        "quota_window": "billing_period",
+        "billing_account_id": account_id,
+        "source_reference": "internal-manual-comp-grant",
+        "grant_source": "manual_comp",
+        "enforcement_class": "quota",
+        "unit_label": "claims",
+    }
+    monkeypatch.setattr(usage, "get_entitlement_value", lambda *_a, **_kw: entitlement)
+    monkeypatch.setattr(usage, "get_quota_projection", lambda *_a, **_kw: QuotaProjection(
+        workspace_id=1,
+        quota_key="quota.claims.monthly",
+        unit_label="claims",
+        window_type="billing_period",
+        window_start=datetime(2026, 12, 1, tzinfo=timezone.utc),
+        window_end=datetime(2027, 1, 1, tzinfo=timezone.utc),
+        limit=Decimal(100),
+        used=Decimal(0),
+        reserved=Decimal(0),
+        remaining=Decimal(100),
+        over_limit=Decimal(0),
+    ))
+
+    def handle(sql, params):
+        if "FROM public.ttl_usage_reservations_v2" in sql and "idempotency_key = :idempotency_key" in sql:
+            return Result(rows=[])
+        if "pg_advisory_xact_lock" in sql:
+            assert params["lock_key"].startswith("ttl-quota-v2:1:quota.claims.monthly:")
+            return Result()
+        if "INSERT INTO public.ttl_usage_reservations_v2" in sql:
+            assert params["window_start"] == datetime(2026, 12, 1, tzinfo=timezone.utc)
+            assert params["window_end"] == datetime(2027, 1, 1, tzinfo=timezone.utc)
+            assert params["billing_account_id"] == account_id
+            return Result(rows=[{
+                "usage_reservation_id": "00000000-0000-4000-8000-000000000101",
+                "workspace_id": 1,
+                "quota_key": "quota.claims.monthly",
+                "requested_quantity": Decimal(1),
+                "committed_quantity": Decimal(0),
+                "reservation_status": "reserved",
+                "idempotency_key": "manual-comp-claim-101",
+                "expires_at": datetime(2026, 12, 23, 14, 0, tzinfo=timezone.utc),
+                "window_start": datetime(2026, 12, 1, tzinfo=timezone.utc),
+                "window_end": datetime(2027, 1, 1, tzinfo=timezone.utc),
+                "operation_key": "ucs.claim.materialization",
+                "operation_reference": "ucs-snapshot:1:101:1:manual-comp",
+            }])
+        raise AssertionError(f"Unexpected SQL: {sql}")
+
+    db = FakeDB(handle)
+    result = usage.reserve_quota(
+        db,
+        workspace_id=1,
+        quota_key="quota.claims.monthly",
+        requested_quantity=1,
+        idempotency_key="manual-comp-claim-101",
+        operation_key="ucs.claim.materialization",
+        operation_reference="ucs-snapshot:1:101:1:manual-comp",
+        effective_at=local_now,
+    )
+
+    assert result["reservation_status"] == "reserved"
+    assert len(db.calls) == 4
+    assert all("FROM public.ttl_subscriptions_v2" not in sql for sql, _ in db.calls)
+
+
+def test_all_billing_period_window_calls_propagate_the_effective_grant_source():
+    import ast
+    from pathlib import Path
+
+    source_path = Path(usage.__file__)
+    tree = ast.parse(source_path.read_text(encoding="utf-8"))
+    functions = {
+        node.name: node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef)
+    }
+
+    expected = {
+        "get_quota_projection",
+        "reserve_quota",
+        "commit_quota_reservation",
+    }
+    for function_name in expected:
+        function = functions[function_name]
+        window_calls = [
+            node for node in ast.walk(function)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "_window_for"
+        ]
+        assert window_calls, f"{function_name} must resolve a quota window"
+        for call in window_calls:
+            assert any(
+                keyword.arg == "grant_source"
+                and isinstance(keyword.value, ast.Call)
+                and isinstance(keyword.value.func, ast.Attribute)
+                and keyword.value.func.attr == "get"
+                and len(keyword.value.args) == 1
+                and isinstance(keyword.value.args[0], ast.Constant)
+                and keyword.value.args[0].value == "grant_source"
+                for keyword in call.keywords
+            ), f"{function_name} must forward grant_source into _window_for"
