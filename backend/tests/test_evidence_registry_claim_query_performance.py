@@ -1,5 +1,6 @@
 import ast
 import inspect
+import textwrap
 from datetime import datetime, timezone
 
 from sqlalchemy.dialects import postgresql
@@ -72,7 +73,7 @@ def test_evidence_type_query_expansion_remains_deterministic_and_bounded():
 
 def test_claim_registry_pagination_uses_page_count_captured_before_clear():
     source = inspect.getsource(DatabaseEvidenceRegistryPersistence.workspace_records)
-    tree = ast.parse(source)
+    tree = ast.parse(textwrap.dedent(source))
 
     captured_count_lines = []
     cleared_page_lines = []
