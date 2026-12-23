@@ -4,7 +4,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import Navbar from "../../../../../../components/Navbar";
 import CTraderOAuthDesktopPanel from "../../../../../../components/provider-connections/CTraderOAuthDesktopPanel";
-import TradeStationOAuthEnrollmentPanel from "@/components/provider-connections/TradeStationOAuthEnrollmentPanel";
 import DesktopAgentEnrollmentPanel from "@/components/provider-connections/DesktopAgentEnrollmentPanel";
 import DesktopAgentProviderSelectionPanel, { type DesktopAgentProviderSelection } from "@/components/provider-connections/DesktopAgentProviderSelectionPanel";
 import ProviderSetupHeader from "../../../../../../components/provider-connections/ProviderSetupHeader";
@@ -1028,11 +1027,18 @@ export default function DesktopProviderConnectionPage() {
     }
 
     async function handleCreateConnection() {
+        if (isTradeStation) {
+            showActionFeedback(
+                "error",
+                "TradeStation enrollment is unavailable in this release. The enrollment-first authorization, account-selection and finalization workflow is still being completed; do not create a legacy connection here.",
+            );
+            return;
+        }
         let agentBindingFailedMessage: string | null = null;
-        let selectedAgentBinding = isTradeStation ? null : agentProviderSelection;
+        let selectedAgentBinding = agentProviderSelection;
         try {
             if (!validateSelectedProvider()) return;
-            if (!isMT4 && !isCTrader && !isMotiveWave && !isTradeStation && workflowState !== "test_success") {
+            if (!isMT4 && !isCTrader && !isMotiveWave && workflowState !== "test_success") {
                 showActionFeedback("error", "Run Test Connection successfully before creating this provider connection.");
                 return;
             }
@@ -1102,9 +1108,9 @@ export default function DesktopProviderConnectionPage() {
                 }
             }
 
-            if (!isCTrader && !isTradeStation && !validateCredentialReference()) return;
+            if (!isCTrader && !validateCredentialReference()) return;
 
-            const providerValidationError = (isCTrader || isTradeStation)
+            const providerValidationError = isCTrader
                 ? null
                 : validateProviderConfiguration(provider, credentials, "desktop_engine");
             if (providerValidationError) {
@@ -1130,8 +1136,8 @@ export default function DesktopProviderConnectionPage() {
                 evidence_categories: configuration.evidenceCategories.filter(
                     (category) => !isMT5Provider || (category !== "user" && category !== "activity"),
                 ),
-                credentials: (isCTrader || isTradeStation) ? {} : buildSubmittedCredentials(),
-                credential_reference: isCTrader || isTradeStation || isMT5
+                credentials: isCTrader ? {} : buildSubmittedCredentials(),
+                credential_reference: isCTrader || isMT5
                     ? undefined
                     : credentialReference.trim() || undefined,
             });
@@ -1189,14 +1195,6 @@ export default function DesktopProviderConnectionPage() {
                 showActionFeedback(
                     "success",
                     `cTrader connection "${response.connection_name}" created. Authorize this connection below, then explicitly select the permitted account.`,
-                );
-                return;
-            }
-            if (isTradeStation) {
-                setWorkflowState("created");
-                showActionFeedback(
-                    "success",
-                    `TradeStation connection "${response.connection_name}" created. Complete customer authorization below, then explicitly select the permitted account.`,
                 );
                 return;
             }
@@ -1428,7 +1426,7 @@ export default function DesktopProviderConnectionPage() {
 
                             <h2 className="text-base font-semibold tracking-tight">
 
-                                {isCTrader ? "cTrader OAuth Authorization" : isTradeStation ? "TradeStation OAuth Authorization" : isMT4 ? "MT4 Bridge Setup" : isMT5 ? "MT5 Native Windows Session" : isMotiveWave ? "MotiveWave Bridge Setup" : "Provider Authentication & Adapter Setup"}
+                                {isCTrader ? "cTrader OAuth Authorization" : isTradeStation ? "TradeStation Enrollment Status" : isMT4 ? "MT4 Bridge Setup" : isMT5 ? "MT5 Native Windows Session" : isMotiveWave ? "MotiveWave Bridge Setup" : "Provider Authentication & Adapter Setup"}
 
                             </h2>
 
@@ -1437,7 +1435,7 @@ export default function DesktopProviderConnectionPage() {
                                 {isCTrader
                                     ? "TTL manages the cTrader application credentials on the backend. Authorize each cTrader identity through Spotware, then choose the exact demo or live trading account. Access tokens and refresh tokens are exchanged and encrypted server-side; they are never entered or displayed here."
                                     : isTradeStation
-                                        ? "TTL manages the TradeStation application credentials on the backend. Authorize each TradeStation identity directly with TradeStation, then choose the exact permitted account. Access and refresh tokens are exchanged and encrypted server-side; no trading permissions are requested."
+                                        ? "TradeStation is not yet enabled in this release. TTL is completing the enrollment-first authorization and explicit account-binding workflow. Do not use a legacy credential reference or create a connection before that workflow is available."
                                     : isMT5
                                         ? "MT5 uses the selected, explicitly consented Windows Agent session. No terminal path, broker password or server-side credential reference is entered here. Verify the exact running installation and account before creating the connection."
                                     : provider.trim().toLowerCase() === "metatrader 4" ||
@@ -1465,10 +1463,12 @@ export default function DesktopProviderConnectionPage() {
                                 createdConnectionId={createdConnectionId}
                             />
                         ) : isTradeStation ? (
-                            <TradeStationOAuthEnrollmentPanel
-                                workspaceId={workspaceId}
-                                createdConnectionId={createdConnectionId}
-                            />
+                            <section className="rounded-xl border border-amber-200 bg-amber-50 p-5" role="status">
+                                <h3 className="text-sm font-semibold text-amber-950">TradeStation enrollment is not available yet</h3>
+                                <p className="mt-2 text-xs leading-5 text-amber-900">
+                                    The approved workflow requires authorization and account discovery first, followed by your explicit account selection and only then Provider Connection creation. That enrollment-first flow is not yet complete, so this legacy form is disabled.
+                                </p>
+                            </section>
                         ) : (
                             <ProviderConnectionForm
                                 provider={provider}
@@ -1828,11 +1828,11 @@ export default function DesktopProviderConnectionPage() {
 
                             className="rounded-xl bg-slate-900 px-8 py-3 font-medium text-white hover:bg-slate-800 disabled:opacity-50"
 
-                            disabled={submitting || (!isMT4 && !isCTrader && !isMotiveWave && !isTradeStation && workflowState !== "test_success")}
+                            disabled={submitting || isTradeStation || (!isMT4 && !isCTrader && !isMotiveWave && workflowState !== "test_success")}
 
                         >
 
-                            {isMT4 ? "Create MT4 Connection" : isMT5 ? "Create MT5 Connection & Acquire Evidence" : isCTrader ? "Create cTrader Connection" : isTradeStation ? "Create TradeStation Connection" : "Create Provider Connection"}
+                            {isTradeStation ? "TradeStation Enrollment Unavailable" : isMT4 ? "Create MT4 Connection" : isMT5 ? "Create MT5 Connection & Acquire Evidence" : isCTrader ? "Create cTrader Connection" : "Create Provider Connection"}
 
                         </button>
 
