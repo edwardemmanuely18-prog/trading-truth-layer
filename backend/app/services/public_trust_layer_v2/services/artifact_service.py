@@ -5,6 +5,7 @@ from app.services.public_trust_layer_v2.commercial_entitlements import (
     ptl_features_required,
 )
 
+import ctypes
 import gc
 import hashlib
 import io
@@ -164,13 +165,37 @@ def _serialize_pdf_artifact_generation(function):
     return wrapped
 
 
+def _process_rss_kib() -> int | None:
+    """Read this Linux process's current resident set without an added dependency."""
+    try:
+        with open("/proc/self/status", "r", encoding="ascii") as status_file:
+            for line in status_file:
+                if line.startswith("VmRSS:"):
+                    return int(line.split()[1])
+    except (OSError, ValueError, IndexError):
+        return None
+    return None
+
+
+def _trim_released_process_heap() -> bool:
+    """Return free glibc heap pages to the OS when supported by the runtime."""
+    try:
+        libc = ctypes.CDLL("libc.so.6")
+        malloc_trim = libc.malloc_trim
+        malloc_trim.argtypes = [ctypes.c_size_t]
+        malloc_trim.restype = ctypes.c_int
+        return bool(malloc_trim(0))
+    except (AttributeError, OSError):
+        return False
+
+
 def _release_artifact_source_read_state(
     db: Session,
     *,
     workspace_id: int,
     artifact_type: str,
 ) -> None:
-    """Detach source ORM entities and collect cycles before launching Chromium.
+    """Detach source ORM entities and collect/trim memory before launching Chromium.
 
     The report document, its canonical lineage, and the document snapshot are
     already plain Python values at this point. No ORM object from the source
@@ -180,9 +205,12 @@ def _release_artifact_source_read_state(
     transaction.
     """
     started = perf_counter()
+    rss_before_kib = _process_rss_kib()
     identity_map_size_before = len(db.identity_map)
     db.expunge_all()
     collected_objects = gc.collect()
+    heap_trimmed = _trim_released_process_heap()
+    rss_after_kib = _process_rss_kib()
     _log_ptl_performance(
         "artifact.source_read_state_release_before_pdf",
         started,
@@ -191,6 +219,9 @@ def _release_artifact_source_read_state(
         identity_map_size_before=identity_map_size_before,
         identity_map_size_after=len(db.identity_map),
         collected_objects=collected_objects,
+        heap_trimmed=heap_trimmed,
+        rss_before_kib=rss_before_kib,
+        rss_after_kib=rss_after_kib,
     )
 
 
