@@ -324,6 +324,96 @@ export type PTLInstitutionalEvidenceProjection = {
   generated_at: string;
 };
 
+export type PTLInstitutionalClaimVersionMarketContextProjection = {
+  workspace_id: number;
+  subject_id: string;
+  claim_id: number;
+  version_number: number;
+  availability: "AVAILABLE" | "NOT_MATERIALIZED" | "SNAPSHOT_SCHEMA_UNAVAILABLE";
+  authority: "MARKET_ENVIRONMENT";
+  read_mode: "EXACT_CLAIM_VERSION_SNAPSHOT_READ_ONLY";
+  snapshot: {
+    snapshot_id: string;
+    snapshot_version: number;
+    snapshot_hash: string;
+    created_at: string | null;
+    scope_period_start: string | null;
+    scope_period_end: string | null;
+    market_scope_code: string;
+    context_status: string;
+    dimension_count: number;
+    observation_reference_count: number;
+    environment_state_reference_count: number;
+  } | null;
+  relevance: {
+    status: string | null;
+    relevance_methodology: string | null;
+    dimension_codes: string[];
+    reasons: string[];
+    limitations: string[];
+  } | null;
+  market_context: {
+    status: string | null;
+    dimensions: Array<{ code: string | null; name: string | null }>;
+    observations: Array<{
+      observation_id: number | string | null;
+      dimension_code: string | null;
+      dimension_name: string | null;
+      series_code: string | null;
+      series_name: string | null;
+      provider_code: string | null;
+      provider_name: string | null;
+      producer_authority: string | null;
+      dataset_code: string | null;
+      dataset_name: string | null;
+      period: string | null;
+      period_end: string | null;
+      value: string | null;
+      unit: string | null;
+      vintage_date: string | null;
+      released_at: string | null;
+      release_published_at: string | null;
+      temporal_availability_basis: string | null;
+      evidence_timestamp_source: string | null;
+      revision_number: number | null;
+    }>;
+    observation_sample_limit: number;
+    observations_truncated: boolean;
+    states: Array<{
+      snapshot_id: string | null;
+      scope_code: string | null;
+      dimension_code: string | null;
+      dimension_name: string | null;
+      as_of_date: string | null;
+      generated_at: string | null;
+      state_label: string | null;
+      directional_state: string | null;
+      confidence_band: string | null;
+      series_observed: number | null;
+      series_expected: number | null;
+      freshness_status: string | null;
+      coherence_status: string | null;
+      methodology_version: string | null;
+    }>;
+    state_sample_limit: number;
+    states_truncated: boolean;
+    temporal_eligibility: { eligible: number; unknown: number; future: number };
+    scope_resolution: {
+      status: string | null;
+      requested_scope_code: string | null;
+      scope_type: string | null;
+      matched_dimension_codes: string[];
+      missing_dimension_codes: string[];
+      matched_snapshot_id: string | null;
+      matched_snapshot_generated_at: string | null;
+      matched_snapshot_as_of_date: string | null;
+      global_fallback_used: boolean;
+    };
+    limitations: string[];
+  } | null;
+  notice: string;
+};
+
 export type PTLClaimCEISummaryAvailability =
   | "CURRENT_HASH_MATCH"
   | "NO_CURRENT_HASH_MATCH"
@@ -621,6 +711,25 @@ export function getPTLInstitutionalClaims(
 ): Promise<PTLInstitutionalClaimsProjection> {
   return apiFetch<PTLInstitutionalClaimsProjection>(
     institutionalIntelligencePath(workspaceId, subjectId, "claims"),
+    { method: "GET", cache: "no-store" },
+  );
+}
+
+export function getPTLInstitutionalClaimVersionMarketContext(
+  workspaceId: number,
+  subjectId: string,
+  claimId: number,
+  versionNumber: number,
+): Promise<PTLInstitutionalClaimVersionMarketContextProjection> {
+  if (!Number.isSafeInteger(claimId) || claimId < 1 || !Number.isSafeInteger(versionNumber) || versionNumber < 1) {
+    throw new Error("A positive canonical claim ID and version number are required.");
+  }
+  return apiFetch<PTLInstitutionalClaimVersionMarketContextProjection>(
+    institutionalIntelligencePath(
+      workspaceId,
+      subjectId,
+      `claims/${encodeURIComponent(String(claimId))}/versions/${encodeURIComponent(String(versionNumber))}/market-environment-context`,
+    ),
     { method: "GET", cache: "no-store" },
   );
 }
