@@ -121,6 +121,8 @@ for(const code of ["reviewer","approver"]) {
 }
 const legacy=payloads[0].find(x=>x.profile_code==="reviewer_approver");
 assert.equal(legacy.status,"archived");
+assert.equal(payloads[0].filter(x=>x.status==="active").length,2);
+assert.equal(payloads[0].filter(x=>x.status==="archived").length,1);
 const apply=migrations[1].toLowerCase();
 assert.match(apply,/set status\s*=\s*'archived'/);
 assert.doesNotMatch(apply,/update public\.workspace_member_access_assignments/);
