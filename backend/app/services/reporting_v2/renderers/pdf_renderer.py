@@ -3,9 +3,6 @@ from __future__ import annotations
 
 from pathlib import Path
 import os
-import subprocess
-import sys
-import threading
 from importlib.metadata import PackageNotFoundError, version as package_version
 from time import perf_counter
 from typing import Any, Callable, Optional
@@ -64,59 +61,53 @@ def _configure_playwright_browser_path() -> None:
     )
 
 
-_PLAYWRIGHT_BROWSER_INSTALL_LOCK = threading.Lock()
+def _configure_playwright_browser_path() -> None:
+    """Point Render at the browser cache provisioned by its build command.
 
-
-def _ensure_playwright_chromium_headless_shell(executable_path: str | Path | None) -> None:
-    """Provision the pinned Chromium headless shell only when the configured cache is empty.
-
-    On Render, _configure_playwright_browser_path() points Playwright at an
-    application-local directory. The browser is downloaded on the first PDF
-    request and then reused for subsequent requests on that instance. Local
-    environments without PLAYWRIGHT_BROWSERS_PATH retain normal Playwright
-    installation behavior.
+    The Render service root directory is backend/. The build script installs
+    Chromium into backend/.playwright-browsers, which is included in the build
+    artifact and reused by the runtime. Other environments keep Playwright's
+    normal cache unless they explicitly set PLAYWRIGHT_BROWSERS_PATH.
     """
-    if not executable_path:
+    if os.environ.get("PLAYWRIGHT_BROWSERS_PATH"):
         return
 
-    executable = Path(executable_path)
-    if executable.is_file():
+    source_path = Path(__file__).resolve()
+    render_backend_root = Path("/opt/render/project/src/backend")
+    try:
+        source_path.relative_to(render_backend_root)
+    except ValueError:
         return
 
-    if not os.environ.get("PLAYWRIGHT_BROWSERS_PATH"):
+    os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(
+        render_backend_root / ".playwright-browsers"
+    )
+
+
+def _find_chromium_headless_shell(browser_root: str | Path) -> Path | None:
+    """Return the Playwright headless-shell executable for the pinned browser."""
+    root = Path(browser_root)
+    candidates = sorted(
+        root.glob(
+            "chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell"
+        )
+    )
+    return candidates[-1] if candidates else None
+
+
+def _assert_chromium_headless_shell_available() -> None:
+    """Fail before launch with actionable build configuration guidance."""
+    browser_root = os.environ.get("PLAYWRIGHT_BROWSERS_PATH")
+    if not browser_root:
         return
 
-    with _PLAYWRIGHT_BROWSER_INSTALL_LOCK:
-        if executable.is_file():
-            return
-
-        command = [
-            sys.executable,
-            "-m",
-            "playwright",
-            "install",
-            "chromium",
-            "--only-shell",
-        ]
-        try:
-            completed = subprocess.run(
-                command,
-                check=False,
-                capture_output=True,
-                text=True,
-                timeout=300,
-                env=os.environ.copy(),
-            )
-        except Exception as exc:
-            raise PDFRendererRuntimeError(
-                "Playwright Chromium headless-shell provisioning could not be completed."
-            ) from exc
-
-        if completed.returncode != 0 or not executable.is_file():
-            raise PDFRendererRuntimeError(
-                "Playwright Chromium headless shell is still unavailable after provisioning. "
-                "Check browser-download access and the configured browser directory."
-            )
+    executable = _find_chromium_headless_shell(browser_root)
+    if executable is None or not executable.is_file():
+        raise PDFRendererRuntimeError(
+            "The Playwright Chromium headless shell is not installed in the configured "
+            "browser cache. Configure the Render build command to run "
+            "`bash render_build.sh` after installing backend requirements."
+        )
 
 
 class PDFRenderer:  # PTL_PERFORMANCE_INSTRUMENTATION_1_0_0
@@ -186,6 +177,7 @@ class PDFRenderer:  # PTL_PERFORMANCE_INSTRUMENTATION_1_0_0
         )
         _log_pdf_performance("pdf.html_render", html_started, document, html_bytes=len(html.encode("utf-8")))
         _configure_playwright_browser_path()
+        _assert_chromium_headless_shell_available()
         playwright_factory = self._playwright_factory
         if playwright_factory is None:
             try:
