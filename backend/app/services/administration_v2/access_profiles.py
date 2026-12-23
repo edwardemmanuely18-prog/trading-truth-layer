@@ -48,7 +48,7 @@ from app.services.administration_v2.membership_lifecycle import (
 )
 
 
-# The seven system profiles are starting templates, not role-to-capability
+# The eight active system profiles are starting templates, not role-to-capability
 # mappings. A workspace administrator reviews the domain matrix and scope
 # before assigning a published version to a member.
 SYSTEM_ACCESS_PROFILE_TEMPLATES: tuple[dict[str, Any], ...] = (
@@ -91,9 +91,25 @@ SYSTEM_ACCESS_PROFILE_TEMPLATES: tuple[dict[str, Any], ...] = (
         },
     },
     {
-        "profile_code": "reviewer_approver",
-        "name": "Reviewer / Approver",
-        "description": "Review visibility baseline. The name does not confer Approve; approval remains a separate action-, scope- and workflow-governed privilege.",
+        "profile_code": "reviewer",
+        "name": "Reviewer",
+        "description": "Independent examination baseline. Reviewer examines assigned records, evidence, lineage and control exceptions, and returns findings to the source-owning operator. The profile is read-only and does not confer decision-writing, Approve, Publish or Lock authority.",
+        "domain_access": {
+            "dashboard": "read_only",
+            "evidence_acquisition": "no_access",
+            "evidence_registry": "read_only",
+            "claim_operations": "read_only",
+            "market_environment": "no_access",
+            "trust_intelligence": "read_only",
+            "iis": "read_only",
+            "public_trust_layer": "read_only",
+            "administration": "no_access",
+        },
+    },
+    {
+        "profile_code": "approver",
+        "name": "Approver",
+        "description": "Formal decision-readiness baseline. Approver examines completed review packages and applicable workflow conditions before making a separately authorized institutional decision. The profile is read-only; Approve, Publish and Lock require separate effective, domain-specific elevated grants and workflow controls.",
         "domain_access": {
             "dashboard": "read_only",
             "evidence_acquisition": "no_access",
@@ -133,6 +149,28 @@ SYSTEM_ACCESS_PROFILE_TEMPLATES: tuple[dict[str, Any], ...] = (
         "name": "Read-only Viewer",
         "description": "Workspace-wide read-only starting point. Resource-level and confidentiality restrictions continue to apply; no create, edit, submit, approve, publish, lock, export or administer authority is implied.",
         "domain_access": {domain: "read_only" for domain in DOMAIN_KEYS},
+    },
+)
+
+
+# Retired combined identity retained solely for historical lookup and assignment
+# reconstruction. New profile assignments must use Reviewer or Approver.
+LEGACY_SYSTEM_ACCESS_PROFILE_TEMPLATES: tuple[dict[str, Any], ...] = (
+    {
+        "profile_code": "reviewer_approver",
+        "name": "Reviewer / Approver",
+        "description": "Legacy combined review-visibility baseline. Archived for new assignments after the Reviewer and Approver profiles were separated. Existing published versions and member assignments are retained for historical reconstruction.",
+        "domain_access": {
+            "dashboard": "read_only",
+            "evidence_acquisition": "no_access",
+            "evidence_registry": "read_only",
+            "claim_operations": "read_only",
+            "market_environment": "no_access",
+            "trust_intelligence": "read_only",
+            "iis": "read_only",
+            "public_trust_layer": "read_only",
+            "administration": "no_access",
+        },
     },
 )
 
