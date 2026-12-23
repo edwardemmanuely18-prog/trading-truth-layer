@@ -33,3 +33,37 @@ def test_raw_institutional_observation_identity_does_not_change_when_connection_
     assert first.custom_fields["institutional_source_connection_id"] != second.custom_fields["institutional_source_connection_id"]
     assert first.custom_fields["source_native_payload_hash"] == second.custom_fields["source_native_payload_hash"]
     assert first.custom_fields["institutional_source_record_id"] == "risk-snapshot-123"
+
+
+def test_registry_registration_metadata_preserves_trusted_source_environment():
+    from app.services.universal_evidence_adapter.synchronization.evidence_registry import EvidenceRegistry
+
+    adapter = InstitutionalRawEvidenceAdapter()
+    evidence = adapter.adapt_records(
+        records=({
+            "record_type": "RISK_SNAPSHOT",
+            "source_record_id": "risk-snapshot-environment-123",
+            "observed_at": NOW - timedelta(hours=1),
+            "effective_at": NOW - timedelta(hours=1),
+            "scope": {"entity_id": "FUND-1"},
+            "fields": {"gross_exposure": 250000.0},
+            "raw_payload": {"risk_snapshot_id": "risk-snapshot-environment-123"},
+        },),
+        workspace_id=7,
+        institutional_profile_id="institution-7",
+        source_node_id="iec-source-node-7",
+        psc_id="psc-risk-7",
+        connection_id="iec-inst-api:connection-prod",
+        source_system_id="RISK_ENGINE_PROD",
+        source_schema_version="risk-v1",
+        acquired_at=NOW,
+        source_environment="PRODUCTION",
+        source_environment_label="Production EU",
+    )[0]
+
+    registry_metadata = EvidenceRegistry._build_registration_metadata(evidence)
+
+    assert registry_metadata["institutional_source_environment"] == "PRODUCTION"
+    assert registry_metadata["institutional_source_environment_label"] == "Production EU"
+    assert registry_metadata["institutional_source_environment_classification_version"] == "1.0"
+    assert registry_metadata["environment"] != registry_metadata["institutional_source_environment"] or registry_metadata["environment"] == "institutional"
