@@ -32,7 +32,8 @@ assert.match(reader, /contentLabel\?: "Domain" \| "Workflow" \| "Role"/, "Shared
 assert.match(reader, /Role Guidebook preview/, "Reader must identify role articles.");
 assert.match(catalogSource, /WORKSPACE_OWNER_BASELINE_CODE_V1/);
 assert.match(catalogSource, /WORKSPACE_OWNER_BASELINE_CODE = "workspace_owner_v2"/);
-assert.match(profileSource, /starting templates, not role-to-capability\s+mappings/i);
+assert.ok(profileSource.includes("starting templates, not role-to-capability"), "System profiles must remain templates, not implicit capabilities.");
+assert.match(profileSource, /# mappings\./, "Profile source must retain the role-to-capability mapping boundary.");
 
 for (const p of profiles) {
   const publicContent = readFileSync(resolve(appRoot,"public/guidebooks",`role-${p.n}-${p.slug}.md`),"utf8").trim();
