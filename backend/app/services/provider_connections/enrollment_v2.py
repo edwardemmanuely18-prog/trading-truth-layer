@@ -160,11 +160,12 @@ def _safe_metadata(value: Any) -> dict[str, Any]:
     if not isinstance(value, Mapping):
         raise ProviderEnrollmentError("metadata_invalid", "Enrollment metadata must be an object.", http_status=422)
     forbidden = ("password", "secret", "token", "credential", "authorization", "private_key", "account_id", "login")
+    reserved = {"environment", "workspace_id", "user_id", "provider_key", "status", "connection_name", "idempotency_key"}
     result: dict[str, Any] = {}
     for raw_key, item in value.items():
         key = str(raw_key).strip()
         lowered = key.lower()
-        if lowered == "environment" or lowered in {"workspace_id", "user_id", "provider_key", "status"} or any(part in lowered for part in forbidden):
+        if lowered in reserved or any(part in lowered for part in forbidden):
             raise ProviderEnrollmentError(
                 "sensitive_metadata_rejected",
                 "Enrollment metadata cannot include credentials, provider account identifiers or authorization material.",
@@ -245,7 +246,7 @@ class ProviderEnrollmentService:
                 and existing.connection_name == name
                 and existing.synchronization_profile == profile
                 and list(existing.requested_evidence_categories or []) == categories
-                and str((existing.metadata_json or {}).get("environment") or "") == environment_key
+                and dict(existing.metadata_json or {}) == {**safe_metadata, "environment": environment_key}
             )
             if not same_request:
                 raise ProviderEnrollmentError("idempotency_conflict", "This Idempotency-Key was already used for a different enrollment.", http_status=409)
@@ -289,7 +290,7 @@ class ProviderEnrollmentService:
                 and existing.connection_name == name
                 and existing.synchronization_profile == profile
                 and list(existing.requested_evidence_categories or []) == categories
-                and str((existing.metadata_json or {}).get("environment") or "") == environment_key
+                and dict(existing.metadata_json or {}) == {**safe_metadata, "environment": environment_key}
             )
             if not same_request:
                 raise ProviderEnrollmentError("idempotency_conflict", "This Idempotency-Key was already used for a different enrollment.", http_status=409)
@@ -353,10 +354,10 @@ class ProviderEnrollmentService:
     def get_authorization_credentials(
         self, db: Session, *, workspace_id: int, enrollment_id: str, user_id: int
     ) -> dict[str, str]:
-        row = self._get(db, workspace_id=workspace_id, enrollment_id=enrollment_id, lock=False)
+        row = self._get(db, workspace_id=workspace_id, enrollment_id=enrollment_id, lock=True)
         self._require_owner(row, user_id=user_id)
-        if row.status in {"cancelled", "expired", "failed"} or _is_expired(row.expires_at):
-            raise ProviderEnrollmentError("enrollment_not_active", "This enrollment is no longer active.")
+        if row.status not in {"account_discovery_required", "account_selection_required"}:
+            raise ProviderEnrollmentError("enrollment_not_active", "This enrollment is not authorized for account discovery.")
         authorization = (
             db.query(ProviderAuthorizationModel)
             .filter(
@@ -567,8 +568,11 @@ class ProviderEnrollmentService:
             },
         }
 
-    def selected_account_identity(self, db: Session, *, workspace_id: int, enrollment_id: str) -> str:
-        row = self._get(db, workspace_id=workspace_id, enrollment_id=enrollment_id, lock=False)
+    def selected_account_identity(
+        self, db: Session, *, workspace_id: int, enrollment_id: str, user_id: int
+    ) -> str:
+        row = self._get(db, workspace_id=workspace_id, enrollment_id=enrollment_id, lock=True)
+        self._require_owner(row, user_id=user_id)
         if row.status != "account_selected" or not row.selected_snapshot_id or not row.selected_account_ref:
             raise ProviderEnrollmentError("account_selection_required", "Select an account before finalizing this enrollment.")
         snapshot = (
@@ -653,11 +657,55 @@ class ProviderEnrollmentService:
         return row
 
     def _expire_if_needed(self, db: Session, row: ProviderEnrollmentModel) -> None:
-        if row.status not in {"completed", "cancelled", "expired", "failed"} and _is_expired(row.expires_at):
-            row.status = "expired"
-            row.terminal_reason_code = "enrollment_ttl_elapsed"
-            row.updated_at = _utcnow()
-            db.flush()
+        if row.status in {"completed", "cancelled", "expired", "failed"} or not _is_expired(row.expires_at):
+            return
+        now = _utcnow()
+        authorization = (
+            db.query(ProviderAuthorizationModel)
+            .filter(
+                ProviderAuthorizationModel.workspace_id == int(row.workspace_id),
+                ProviderAuthorizationModel.enrollment_id == row.id,
+            )
+            .with_for_update()
+            .first()
+        )
+        if authorization is not None:
+            authorization.status = "revoked"
+            authorization.revoked_at = now
+            authorization.credential_ciphertext = None
+            authorization.updated_at = now
+        connectors = (
+            db.query(ProviderConnectorModel)
+            .filter(
+                ProviderConnectorModel.workspace_id == int(row.workspace_id),
+                ProviderConnectorModel.enrollment_id == row.id,
+                ProviderConnectorModel.status.notin_(["revoked", "failed"]),
+            )
+            .with_for_update()
+            .all()
+        )
+        for connector in connectors:
+            connector.status = "revoked"
+            connector.revoked_at = now
+            connector.revocation_reason = "enrollment_expired"
+            connector.updated_at = now
+            commands = (
+                db.query(ProviderConnectorCommandModel)
+                .filter(
+                    ProviderConnectorCommandModel.workspace_id == int(row.workspace_id),
+                    ProviderConnectorCommandModel.connector_id == connector.id,
+                    ProviderConnectorCommandModel.status.in_(["queued", "claimed"]),
+                )
+                .with_for_update()
+                .all()
+            )
+            for command in commands:
+                command.status = "expired"
+                command.updated_at = now
+        row.status = "expired"
+        row.terminal_reason_code = "enrollment_ttl_elapsed"
+        row.updated_at = now
+        db.flush()
 
     @staticmethod
     def _require_owner(row: ProviderEnrollmentModel, *, user_id: int) -> None:
