@@ -695,6 +695,7 @@ class ReportLabAllocatorPDFRenderer:
             output.extend(
                 Paragraph(
                     f"<b>{escape(method.method_name)}</b> · {escape(method.method_version)}"
+                    + f"<br/><b>Method reference:</b> {escape(method.method_ref)}"
                     + (f"<br/>{escape(method.description)}" if method.description else ""),
                     styles["body"],
                 )
