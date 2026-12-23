@@ -474,19 +474,23 @@ function PTLEvidenceMarketSection({
               <p className="mt-0.5 text-[9px] text-slate-500">Exact canonical claim version · snapshot read only</p>
             </div>
             <StatusPill tone={market?.availability === "AVAILABLE" ? "green" : "amber"}>
-              {market?.availability === "AVAILABLE"
-                ? "Context available"
-                : market?.availability === "NOT_MATERIALIZED"
-                  ? "Not materialized"
-                  : market?.availability === "SNAPSHOT_SCHEMA_UNAVAILABLE"
-                    ? "Snapshot schema unavailable"
-                    : readState?.marketContextError
-                      ? "Context unavailable"
-                      : selectedClaim ? "Loading or unavailable" : "Claim version required"}
+              {subjectType !== "INSTITUTION"
+                ? "Institution subject required"
+                : market?.availability === "AVAILABLE"
+                  ? "Context available"
+                  : market?.availability === "NOT_MATERIALIZED"
+                    ? "Not materialized"
+                    : market?.availability === "SNAPSHOT_SCHEMA_UNAVAILABLE"
+                      ? "Snapshot schema unavailable"
+                      : readState?.marketContextError
+                        ? "Context unavailable"
+                        : selectedClaim ? "Loading or unavailable" : "Claim version required"}
             </StatusPill>
           </div>
 
-          {!selectedClaim ? (
+          {subjectType !== "INSTITUTION" ? (
+            <p className="mt-3 text-[10px] leading-5 text-slate-600">The current P03 Market Environment profile adapter requires an ACTIVE Institution subject linked to IEC. No Fund or Strategy market-context relationship is inferred.</p>
+          ) : !selectedClaim ? (
             <p className="mt-3 text-[10px] leading-5 text-slate-600">Select a canonical claim version in Events Timeline to inspect its existing Market Environment context snapshot.</p>
           ) : readState?.loading ? (
             <div role="status" className="mt-3 text-[10px] text-slate-500"><LoaderCircle className="mr-1 inline h-3 w-3 animate-spin" aria-hidden="true" /> Loading Market Environment snapshot…</div>
@@ -886,12 +890,14 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
           selectedClaimVersion,
         )
       : Promise.resolve(null);
-    const marketContextRequest = getPTLInstitutionalClaimVersionMarketContext(
-      workspaceId,
-      subjectId,
-      selectedClaimId,
-      selectedClaimVersion,
-    );
+    const marketContextRequest = loadState.subject?.subject_type === "INSTITUTION"
+      ? getPTLInstitutionalClaimVersionMarketContext(
+          workspaceId,
+          subjectId,
+          selectedClaimId,
+          selectedClaimVersion,
+        )
+      : Promise.resolve(null);
 
     void Promise.allSettled([analyticsRequest, timelineRequest, marketContextRequest]).then(([analyticsResult, timelineResult, marketContextResult]) => {
       if (!active) return;
@@ -920,7 +926,7 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
     });
 
     return () => { active = false; };
-  }, [workspaceId, subjectId, selectedClaimId, selectedClaimVersion, selectedReadKey, pillar?.pillar_number]);
+  }, [workspaceId, subjectId, selectedClaimId, selectedClaimVersion, selectedReadKey, pillar?.pillar_number, loadState.subject?.subject_type]);
 
   const isCurrentLoad = loadState.key === loadKey;
   const loading = !isCurrentLoad || loadState.loading;
