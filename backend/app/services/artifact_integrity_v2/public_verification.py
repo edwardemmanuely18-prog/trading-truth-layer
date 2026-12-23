@@ -460,9 +460,15 @@ def _validate_allocator_source_identity(internal_refs: Mapping[str, Any], *, wor
 
     subject_id = str(internal_refs.get("subject_id") or "").strip()
     subject_version = internal_refs.get("subject_version")
-    if not subject_id or len(subject_id) > 160:
+    try:
+        parsed_subject_id = UUID(subject_id)
+    except (TypeError, ValueError, AttributeError) as exc:
         raise PublicArtifactVerificationValidationError(
-            "The allocator report source lineage lacks its exact PTL subject identity."
+            "The allocator report source lineage contains an invalid PTL subject identifier."
+        ) from exc
+    if parsed_subject_id.version != 4:
+        raise PublicArtifactVerificationValidationError(
+            "The allocator report PTL subject identifier must be a UUIDv4."
         )
     if isinstance(subject_version, bool) or not isinstance(subject_version, int) or subject_version <= 0:
         raise PublicArtifactVerificationValidationError(
@@ -551,7 +557,7 @@ def issue_public_artifact_verification(
             or ptl["artifact_status"] != "GENERATED_INTERNAL_PREVIEW"
             or ptl["publication_authorized"] is not False
             or ptl["external_access_enabled"] is not False):
-            raise PublicArtifactVerificationValidationError("Only an unpublished PTL verification certificate or institutional claim report preview is eligible for public proof verification.")
+            raise PublicArtifactVerificationValidationError("Only unpublished verification certificates, institutional claim reports or allocator due-diligence reports are eligible for artifact proof verification.")
         integrity_id = ptl["integrity_artifact_id"]
         integrity_version = ptl["integrity_artifact_version"]
         manifest_digest = str(ptl["integrity_manifest_sha256"] or "").strip().lower()
