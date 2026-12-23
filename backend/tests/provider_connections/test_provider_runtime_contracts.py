@@ -16,6 +16,7 @@ from app.services.provider_connections.provider_dependencies import (
     ProviderRuntimeUnavailable,
 )
 from app.services.provider_connections.service import ProviderConnectionsService
+from app.services.provider_connections.tradestation_oauth_authorization import TradeStationOAuthError
 
 
 def _service() -> ProviderConnectionsService:
@@ -60,7 +61,7 @@ def test_tradestation_passive_hydration_allows_legacy_connection_without_account
 
 
 def test_tradestation_desktop_factory_uses_shared_server_managed_oauth_client():
-    with pytest.raises(ValueError, match="explicit account_id"):
+    with pytest.raises(TradeStationOAuthError) as error:
         _service()._resolve_desktop_adapter(
             provider="TradeStation",
             environment="live",
@@ -70,6 +71,7 @@ def test_tradestation_desktop_factory_uses_shared_server_managed_oauth_client():
                 "refresh_token": "runtime-only-refresh-token",
             },
         )
+    assert error.value.code == "oauth_account_selection_required"
 
     from app.services.evidence_acquisition.desktop_trading_engine.adapters.tradestation_adapter import (
         TradeStationAdapter as DesktopTradeStationAdapter,
