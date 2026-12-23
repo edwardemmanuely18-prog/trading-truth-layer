@@ -125,10 +125,6 @@ class DasReusePhaseTimingRegressionTests(unittest.TestCase):
         )
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class ClaimMaterializationMemoryBoundsRegressionTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -252,3 +248,64 @@ class ClaimMaterializationMemoryBoundsRegressionTests(unittest.TestCase):
         self.assertLess(capture_index, release_index)
         self.assertIn('"investigation_boundary"', self.materializer_source[capture_index:release_index])
 
+    def test_async_queue_does_not_capture_claim_or_scope_objects(self) -> None:
+        worker = next(
+            node for node in ast.walk(self.route_tree)
+            if isinstance(node, ast.FunctionDef)
+            and node.name == "_run_materialization_operation"
+        )
+        executor_submit = next(
+            node for node in ast.walk(self.route_tree)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "submit"
+            and any(
+                isinstance(arg, ast.Name)
+                and arg.id == "_run_materialization_operation"
+                for arg in node.args
+            )
+        )
+        submitted_keywords = {keyword.arg for keyword in executor_submit.keywords}
+        self.assertNotIn("claim", submitted_keywords)
+        self.assertNotIn("scope", submitted_keywords)
+        self.assertIn("claim_id", submitted_keywords)
+        self.assertIn("version_number", submitted_keywords)
+        worker_arguments = {
+            arg.arg for arg in worker.args.args
+        }
+        self.assertNotIn("claim", worker_arguments)
+        self.assertNotIn("scope", worker_arguments)
+
+    def test_worker_reloads_claim_after_workspace_rls_and_validates_hash(self) -> None:
+        worker = next(
+            node for node in ast.walk(self.route_tree)
+            if isinstance(node, ast.FunctionDef)
+            and node.name == "_run_materialization_operation"
+        )
+        calls = []
+        for node in ast.walk(worker):
+            if not isinstance(node, ast.Call):
+                continue
+            if isinstance(node.func, ast.Name):
+                calls.append((node.func.id, node.lineno))
+            elif isinstance(node.func, ast.Attribute):
+                calls.append((node.func.attr, node.lineno))
+        rls_line = next(
+            line for name, line in calls if name == "verified_workspace_rls_scope"
+        )
+        load_line = next(
+            line for name, line in calls if name == "load_claim_state"
+        )
+        hash_line = next(
+            line for name, line in calls if name == "_claim_source_hash"
+        )
+        materialize_line = next(
+            line for name, line in calls if name == "materialize"
+        )
+        self.assertLess(rls_line, load_line)
+        self.assertLess(load_line, hash_line)
+        self.assertLess(hash_line, materialize_line)
+
+
+if __name__ == "__main__":
+    unittest.main()
