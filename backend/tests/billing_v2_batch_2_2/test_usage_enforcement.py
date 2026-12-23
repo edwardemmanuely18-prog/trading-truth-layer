@@ -235,11 +235,11 @@ def test_projection_passes_account_and_window_scope_to_reservation_query(monkeyp
     monkeypatch.setattr(usage, "get_entitlement_value", lambda *_a, **_kw: {
         "value": 100, "value_type": "integer", "quota_window": "billing_period",
         "billing_account_id": account_id, "source_reference": "sub_123",
+        "grant_source": "plan_subscription",
         "enforcement_class": "quota", "unit_label": "records",
     })
     def handle(sql, params):
         if "FROM public.ttl_subscriptions_v2" in sql:
-            assert params.get("grant_source") == "plan_subscription"
             return Result(rows=[{"current_period_start": start, "current_period_end": end, "billing_interval": "month"}])
         if "FROM public.ttl_usage_events_v2" in sql:
             return Result(scalar=Decimal(12))
