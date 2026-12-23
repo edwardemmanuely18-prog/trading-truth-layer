@@ -122,7 +122,7 @@ Historical context is not a new performance calculation or a prediction. PTL doe
 
 The Investigation Disclosure Handoffs workspace receives selected report handoffs from IIS for a separate PTL review. The handoff is constrained to its governed recipient, purpose and delivery channel. PTL reviews the eligible redacted disclosure projection and its exact report version, source references, integrity information, approval quorum and handoff event history.
 
-A handoff is not itself a publication. The investigation report may have been internally approved, assembled and disclosed for a permitted audience, but PTL still performs its own independent publication review. An integrity-verified preview confirms the defined artifact and disclosure references under the applicable checks; it does not mean that the report has been publicly released or that all underlying investigative statements are independently proven.
+A handoff is not itself a publication. IIS does not publish the report; the investigation report may have been internally approved, assembled and disclosed for a permitted audience, but PTL still performs its own independent publication review. An integrity-verified preview confirms the defined artifact and disclosure references under the applicable checks; it does not mean that the report has been publicly released or that all underlying investigative statements are independently proven.
 
 Do not copy a restricted investigation report into a public channel or treat an IIS delivery receipt as PTL publication approval. Follow the handoff record and the separate PTL decision before any further external representation.
 
