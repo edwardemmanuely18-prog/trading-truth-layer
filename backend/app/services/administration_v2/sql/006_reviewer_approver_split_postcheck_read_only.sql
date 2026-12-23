@@ -26,7 +26,7 @@ BEGIN
         SELECT * INTO v FROM public.workspace_access_profile_versions
         WHERE profile_id=p.id AND version_number=1;
         IF NOT FOUND OR v.version_key <> template->>'version_key'
-           OR pv.status <> 'published' OR v.content_hash <> template->>'content_hash' THEN
+           OR v.status <> 'published' OR v.content_hash <> template->>'content_hash' THEN
             RAISE EXCEPTION 'Postcheck failed: profile % version 1 mismatch.',template->>'profile_code';
         END IF;
         FOR v_level IN SELECT key FROM jsonb_object_keys(template->'domain_access') AS item(key)
