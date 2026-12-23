@@ -97,3 +97,48 @@ def test_native_allocator_renderer_requires_verification_uri_and_reference_toget
             document,
             verification_uri="https://www.tradingtruthlayer.com/verify/report/RPT2-TEST-0001",
         )
+
+
+
+def test_native_allocator_renderer_embeds_artifact_integrity_verification_qr(sample_document):
+    document = _allocator_document(sample_document)
+    verification_ref = "d1b75f61-fbf9-4f66-9758-e8d9cf7eb6bf"
+    verification_uri = (
+        "https://www.tradingtruthlayer.com/verify/artifact/"
+        f"{verification_ref}"
+    )
+
+    artifact = ReportLabAllocatorPDFRenderer().render_with_verification(
+        document,
+        verification_uri=verification_uri,
+        verification_ref=verification_ref,
+        verification_kind="REPORT_ARTIFACT",
+    )
+
+    reader = PdfReader(BytesIO(artifact.content), strict=True)
+    extracted = "\\n".join(page.extract_text() or "" for page in reader.pages)
+    assert "VERIFY REPORT AUTHENTICITY" in extracted
+    assert verification_ref in extracted
+    assert verification_uri in extracted
+    assert "Ed25519" in extracted
+    assert artifact.sha256
+    assert artifact.byte_length == len(artifact.content)
+
+
+def test_allocator_semantic_status_display_preserves_opaque_identifiers():
+    from app.services.reporting_v2.renderers.reportlab_allocator_renderer import (
+        _display_semantic_codes,
+    )
+
+    narrative = (
+        "Verification posture: ESTABLISHMENT_READY. "
+        "Historical state: NOT_ESTABLISHED. "
+        "Ticker XAU_USD is a source identifier."
+    )
+    displayed = _display_semantic_codes(narrative)
+
+    assert "Establishment Ready" in displayed
+    assert "Not Established" in displayed
+    assert "ESTABLISHMENT_READY" not in displayed
+    assert "NOT_ESTABLISHED" not in displayed
+    assert "XAU_USD" in displayed
