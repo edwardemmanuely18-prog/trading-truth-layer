@@ -7933,8 +7933,15 @@ class ProviderConnectionsService:
         credential_reference: str | None = None,
         db: Any | None = None,
         actor_user_id: int | None = None,
+        defer_runtime_activation: bool = False,
     ) -> DesktopConnectionCreateResponse:
-        """Create a Desktop connection after pre-network capacity reservation."""
+        """Create a Desktop connection after pre-network capacity reservation.
+
+        Enrollment finalization may persist a preauthorized provider as
+        DISCONNECTED without opening its native session. The normal path is
+        unchanged; only explicitly approved cTrader enrollment finalization
+        may request deferred activation.
+        """
         from app.services.entitlements_v2.provider_connection_capacity import (
             provider_connection_metering_enabled,
         )
@@ -7942,11 +7949,13 @@ class ProviderConnectionsService:
         metering_enabled = provider_connection_metering_enabled()
         # Preserve the established non-metered engine startup sequence while
         # moving V2 metered startup behind the durable capacity reservation.
-        if not metering_enabled:
+        if not metering_enabled and not defer_runtime_activation:
             self._ensure_desktop_engine_running()
 
         provider_key = " ".join(provider.strip().lower().split())
         provider = provider.strip()
+        if defer_runtime_activation and provider_key not in {"ctrader", "c trader"}:
+            raise ValueError("Deferred runtime activation is supported only for finalized cTrader enrollments.")
         agent_native_mt5 = provider_key in {"metatrader 5", "metatrader5", "mt5"} and not credential_reference
         desktop_credentials, persisted_credential_config = prepare_desktop_connection_credentials(
             provider=provider,
@@ -8065,7 +8074,7 @@ class ProviderConnectionsService:
             # Agent-native MT5 connections are deliberately inert on the hosted
             # API. Native attach/test/acquisition occurs on the approved Windows
             # Agent, never by enabling the legacy hosted MT5 adapter.
-            require_runtime=not agent_native_mt5,
+            require_runtime=not agent_native_mt5 and not defer_runtime_activation,
         )
         bridge_configuration = {
             "mode": bridge_definition.mode.value,
@@ -8107,7 +8116,7 @@ class ProviderConnectionsService:
         if staged_existing is not None:
             return self._existing_desktop_create_response(staged_existing, workspace_id=workspace_id)
 
-        if staged:
+        if staged and not defer_runtime_activation:
             try:
                 self._ensure_desktop_engine_running()
             except Exception:
@@ -8118,7 +8127,7 @@ class ProviderConnectionsService:
                 raise
 
         runtime = RuntimeConnection(connection=runtime_connection, provider=desktop_provider)
-        if not waiting_for_bridge and not ctrader_oauth_pending and not agent_native_mt5 and not desktop_provider.connected:
+        if not defer_runtime_activation and not waiting_for_bridge and not ctrader_oauth_pending and not agent_native_mt5 and not desktop_provider.connected:
             try:
                 desktop_provider.connect()
             except Exception:
@@ -8137,7 +8146,7 @@ class ProviderConnectionsService:
             runtime_connection.status = ConnectionStatus.WAITING_FOR_BRIDGE
             runtime_connection.health = ConnectionHealth.UNKNOWN
             runtime_connection.connected = False
-        elif ctrader_oauth_pending or agent_native_mt5:
+        elif ctrader_oauth_pending or agent_native_mt5 or defer_runtime_activation:
             runtime_connection.status = ConnectionStatus.DISCONNECTED
             runtime_connection.health = ConnectionHealth.UNKNOWN
             runtime_connection.connected = False
