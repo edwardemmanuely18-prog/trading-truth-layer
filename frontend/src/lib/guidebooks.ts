@@ -131,6 +131,6 @@ export const GUIDEBOOK_FAMILIES = [
     label: "Role-based guidebooks",
     title: "Understand professional responsibilities",
     description:
-      "Map professional responsibilities to actual TTL membership, access profiles, page permissions, authorized operations and handoffs.",
+      "Explain the seven implemented system access profiles, their nine-domain base matrices, scoped member assignments, separate elevated permissions and operational handoffs.",
   },
 ] as const;

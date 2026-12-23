@@ -11,6 +11,7 @@ on:
       - "docs/guidebooks/**"
       - "frontend/src/lib/guidebooks.ts"
       - "frontend/tests/guidebooksV2Hub.regression.mjs"
+      - "frontend/tests/roleGuidebooks.regression.mjs"
       - ".github/workflows/guidebooks-v2-hub.yml"
 
 permissions:
@@ -38,13 +39,13 @@ jobs:
         run: npm ci
 
       - name: Check guidebooks hub taxonomy and release gates
-        run: node tests/guidebooksV2Hub.regression.mjs
+        run: node tests/guidebooksV2Hub.regression.mjs && node tests/roleGuidebooks.regression.mjs
 
       - name: Type-check frontend
         run: npx tsc --noEmit --pretty false
 
       - name: Lint guidebooks hub and reader
-        run: npx eslint src/app/guidebooks/page.tsx src/app/guidebooks/domains/evidence-acquisition/page.tsx src/app/guidebooks/domains/evidence-registry/page.tsx src/app/guidebooks/domains/claim-operations/page.tsx src/app/guidebooks/domains/market-environment/page.tsx src/app/guidebooks/domains/trust-intelligence/page.tsx src/app/guidebooks/domains/investigation-centre/page.tsx src/app/guidebooks/domains/public-trust-layer/page.tsx src/app/guidebooks/domains/administration/page.tsx src/app/guidebooks/workflows/evidence-to-claim-governance/page.tsx src/app/guidebooks/workflows/institutional-assessment-and-monitoring/page.tsx src/app/guidebooks/workflows/investigation-and-resolution/page.tsx src/app/guidebooks/workflows/external-verification-and-disclosure/page.tsx src/components/guidebooks/Domain01GuidebookReader.tsx src/lib/guidebooks.ts
+        run: npx eslint src/app/guidebooks/page.tsx src/app/guidebooks/domains/evidence-acquisition/page.tsx src/app/guidebooks/domains/evidence-registry/page.tsx src/app/guidebooks/domains/claim-operations/page.tsx src/app/guidebooks/domains/market-environment/page.tsx src/app/guidebooks/domains/trust-intelligence/page.tsx src/app/guidebooks/domains/investigation-centre/page.tsx src/app/guidebooks/domains/public-trust-layer/page.tsx src/app/guidebooks/domains/administration/page.tsx src/app/guidebooks/workflows/evidence-to-claim-governance/page.tsx src/app/guidebooks/workflows/institutional-assessment-and-monitoring/page.tsx src/app/guidebooks/workflows/investigation-and-resolution/page.tsx src/app/guidebooks/workflows/external-verification-and-disclosure/page.tsx src/app/guidebooks/roles/workspace-owner/page.tsx src/app/guidebooks/roles/workspace-administrator/page.tsx src/app/guidebooks/roles/domain-operator/page.tsx src/app/guidebooks/roles/reviewer-approver/page.tsx src/app/guidebooks/roles/auditor/page.tsx src/app/guidebooks/roles/billing-administrator/page.tsx src/app/guidebooks/roles/read-only-viewer/page.tsx src/components/guidebooks/Domain01GuidebookReader.tsx src/lib/guidebooks.ts
 
       - name: Build frontend
         run: npm run build
