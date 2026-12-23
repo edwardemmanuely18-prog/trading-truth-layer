@@ -116,7 +116,7 @@ def test_native_allocator_renderer_embeds_artifact_integrity_verification_qr(sam
     )
 
     reader = PdfReader(BytesIO(artifact.content), strict=True)
-    extracted = "\\n".join(page.extract_text() or "" for page in reader.pages)
+    extracted = "\n".join(page.extract_text() or "" for page in reader.pages)
     assert "VERIFY REPORT AUTHENTICITY" in extracted
     assert verification_ref in extracted
     assert verification_uri in extracted
