@@ -72,6 +72,7 @@ jobs:
             tests/provider_connections/test_tradestation_desktop_client.py \
             tests/provider_connections/test_tradestation_oauth_authorization.py \
             tests/provider_connections/test_tradestation_oauth_service.py \
+            tests/provider_connections/test_provider_enrollment_v2.py \
             tests/gateway_engine/test_provider_runtime_parity.py \
             -q
 
