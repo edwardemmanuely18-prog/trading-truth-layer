@@ -1,2 +1,3 @@
+# Support Netlify projects configured with either the repository root or frontend as their base directory.
 [build]
-  command = "npm --prefix frontend install && npm --prefix frontend run build"
+  command = "if [ -f frontend/package.json ]; then cd frontend; fi && npm install && npm run build"
