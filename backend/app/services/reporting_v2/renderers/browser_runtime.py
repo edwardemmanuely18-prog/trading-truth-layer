@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import os
+import re
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -8,12 +10,63 @@ from pathlib import Path
 class ChromiumRuntimeProvisionError(RuntimeError):
     """Raised when the pinned Playwright Chromium runtime is unavailable."""
 
+    def __init__(
+        self,
+        message: str,
+        *,
+        stage: str,
+        detail: str,
+        executable_path: str | None = None,
+        missing_libraries: tuple[str, ...] = (),
+    ) -> None:
+        super().__init__(message)
+        self.stage = stage
+        self.detail = _sanitize_runtime_detail(detail)
+        self.executable_path = executable_path
+        self.missing_libraries = tuple(missing_libraries)
+
 
 @dataclass(frozen=True, slots=True)
 class ChromiumRuntimeStatus:
     executable_path: str
     chromium_version: str
     smoke_pdf_bytes: int
+
+
+def _sanitize_runtime_detail(value: str, *, max_length: int = 500) -> str:
+    """Keep operational diagnostics useful without echoing credentials."""
+    detail = " ".join(str(value).split())
+    detail = re.sub(r"(?i)bearer\s+[^\s,;]+", "Bearer [redacted]", detail)
+    detail = re.sub(
+        r"(?i)(authorization|access[_ -]?token|secret|password)(\s*[:=]\s*)[^\s,;]+",
+        r"\1\2[redacted]",
+        detail,
+    )
+    return detail[:max_length]
+
+
+def _missing_shared_libraries(executable: str | Path) -> tuple[str, ...]:
+    """Return shared-library names that ldd cannot resolve for Chromium."""
+    try:
+        result = subprocess.run(
+            ["ldd", str(executable)],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+    except Exception:
+        return ()
+
+    if result.returncode not in (0, 1):
+        return ()
+
+    missing = re.findall(
+        r"^\s*(\S+)\s+=>\s+not found\s*$",
+        result.stdout or "",
+        flags=re.MULTILINE,
+    )
+    return tuple(sorted(set(missing)))
 
 
 def playwright_browser_cache_dir() -> Path:
@@ -49,7 +102,9 @@ def _load_sync_playwright():
         from playwright.sync_api import sync_playwright
     except ImportError as exc:
         raise ChromiumRuntimeProvisionError(
-            "The pinned Playwright Python package is unavailable."
+            "The pinned Playwright Python package is unavailable.",
+            stage="playwright_import",
+            detail=f"{type(exc).__name__}: {exc}",
         ) from exc
     return sync_playwright
 
@@ -57,19 +112,38 @@ def _load_sync_playwright():
 def ensure_chromium_runtime() -> ChromiumRuntimeStatus:
     """Verify the build-provisioned Playwright headless shell at app startup.
 
-    The Render build command installs Chromium and its Debian dependencies
-    through render_build.sh. Startup does not download browsers or install
-    operating-system packages; it only checks the executable, launches it,
-    and produces a minimal PDF to prove the renderer is ready.
+    The Render build command installs the pinned browser into the project-local
+    cache. Startup checks the cache, launches that browser, and generates a
+    minimal PDF. It does not download browsers or install operating-system
+    packages.
     """
     browser_root = playwright_browser_cache_dir()
     os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(browser_root)
     sync_playwright = _load_sync_playwright()
     executable = find_chromium_headless_shell(browser_root)
+
     if executable is None or not executable.is_file():
         raise ChromiumRuntimeProvisionError(
-            "The Playwright Chromium headless-shell executable is missing. "
-            "Configure the Render build command as bash render_build.sh and redeploy."
+            "The Playwright Chromium headless-shell executable is missing.",
+            stage="headless_shell_missing",
+            detail=(
+                f"browser_root={browser_root}; "
+                f"browser_root_exists={browser_root.is_dir()}; "
+                "headless_shell_found=false"
+            ),
+        )
+
+    executable_path = str(executable)
+    executable_mode = os.access(executable, os.X_OK)
+    missing_libraries = _missing_shared_libraries(executable)
+
+    if not executable_mode:
+        raise ChromiumRuntimeProvisionError(
+            "The Playwright Chromium headless-shell is not executable.",
+            stage="headless_shell_not_executable",
+            detail=f"executable={executable_path}; executable_permission=false",
+            executable_path=executable_path,
+            missing_libraries=missing_libraries,
         )
 
     try:
@@ -88,18 +162,38 @@ def ensure_chromium_runtime() -> ChromiumRuntimeStatus:
 
         if not isinstance(pdf_bytes, bytes) or not pdf_bytes.startswith(b"%PDF-"):
             raise ChromiumRuntimeProvisionError(
-                "The Chromium readiness smoke test did not produce a valid PDF."
+                "The Chromium readiness smoke test did not produce a valid PDF.",
+                stage="pdf_smoke_test_invalid",
+                detail=(
+                    f"executable={executable_path}; "
+                    f"pdf_bytes_type={type(pdf_bytes).__name__}; "
+                    f"pdf_header_valid={isinstance(pdf_bytes, bytes) and pdf_bytes.startswith(b'%PDF-')}"
+                ),
+                executable_path=executable_path,
+                missing_libraries=missing_libraries,
             )
 
         return ChromiumRuntimeStatus(
-            executable_path=str(executable),
+            executable_path=executable_path,
             chromium_version=version,
             smoke_pdf_bytes=len(pdf_bytes),
         )
     except ChromiumRuntimeProvisionError:
         raise
     except Exception as exc:
+        error_detail = f"{type(exc).__name__}: {exc}"
+        missing_text = (
+            ", ".join(missing_libraries) if missing_libraries else "none reported by ldd"
+        )
         raise ChromiumRuntimeProvisionError(
-            "Playwright Chromium is installed but failed its launch/PDF smoke test. "
-            "Check the Render build output and required Debian browser libraries."
+            "Playwright Chromium is installed but failed its launch/PDF smoke test.",
+            stage="chromium_launch_or_pdf_smoke_test",
+            detail=(
+                f"executable={executable_path}; "
+                f"executable_permission={executable_mode}; "
+                f"missing_shared_libraries={missing_text}; "
+                f"playwright_error={error_detail}"
+            ),
+            executable_path=executable_path,
+            missing_libraries=missing_libraries,
         ) from exc
