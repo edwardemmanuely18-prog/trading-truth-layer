@@ -376,3 +376,44 @@ def test_pdf_artifact_generation_is_single_flight():
     assert not worker.is_alive()
     assert finished.is_set()
     assert results == ["created"]
+
+
+
+def test_ptl_heap_release_reports_allocator_trim(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.services.public_trust_layer_v2.services import artifact_service
+
+    class FakeMallocTrim:
+        def __init__(self):
+            self.argtypes = None
+            self.restype = None
+            self.calls = []
+
+        def __call__(self, pad):
+            self.calls.append(pad)
+            return 1
+
+    malloc_trim = FakeMallocTrim()
+    monkeypatch.setattr(
+        artifact_service.ctypes,
+        "CDLL",
+        lambda library: SimpleNamespace(malloc_trim=malloc_trim),
+    )
+
+    assert artifact_service._trim_released_process_heap() is True
+    assert malloc_trim.argtypes == [artifact_service.ctypes.c_size_t]
+    assert malloc_trim.restype is artifact_service.ctypes.c_int
+    assert malloc_trim.calls == [0]
+
+
+def test_ptl_heap_release_is_portable_when_malloc_trim_is_unavailable(monkeypatch):
+    from app.services.public_trust_layer_v2.services import artifact_service
+
+    monkeypatch.setattr(
+        artifact_service.ctypes,
+        "CDLL",
+        lambda library: (_ for _ in ()).throw(OSError("libc unavailable")),
+    )
+
+    assert artifact_service._trim_released_process_heap() is False
