@@ -5861,6 +5861,12 @@ class ProviderConnectionsService:
             else:
                 credentials["account_id"] = str(selected_account_id)
 
+            if connect and credentials.get("_ttl_tradestation_oauth_pending"):
+                raise TradeStationOAuthError(
+                    "oauth_account_selection_required",
+                    "Complete TradeStation OAuth authorization and explicitly select an account before verification or synchronization.",
+                )
+
         if self._is_ctrader_provider(connection.provider):
             configuration = connection.configuration or {}
             selected_account = configuration.get("ctrader_account")
