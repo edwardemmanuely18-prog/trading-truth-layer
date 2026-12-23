@@ -2768,21 +2768,90 @@ class ClaimMaterializationService:
         # snapshot are assembled.
         trust_intelligence_registry_context: Mapping[str, Any] = {}
         if resolved_claim_type is ClaimType.TRUST_INTELLIGENCE:
-            source_metadata = dict(registry_context.get("metadata") or {})
-            ti_metadata_keys = (
-                "cross_pillar_dependency_states",
-                "cross_pillar_dependency_summary",
-                "cross_pillar_claim_inputs",
-                "verification_results",
-                "cross_pillar_analytics",
-            )
-            trust_intelligence_registry_context = {
-                "metadata": {
-                    key: source_metadata[key]
-                    for key in ti_metadata_keys
-                    if key in source_metadata
-                }
+            source_metadata = registry_context.get("metadata") or {}
+
+            def _compact_projection_rows(
+                values: Any,
+                allowed_keys: tuple[str, ...],
+            ) -> tuple[dict[str, Any], ...]:
+                if not isinstance(values, (list, tuple)):
+                    return ()
+                compacted: list[dict[str, Any]] = []
+                for value in values:
+                    if not isinstance(value, Mapping):
+                        continue
+                    compacted.append({
+                        key: value[key]
+                        for key in allowed_keys
+                        if key in value
+                    })
+                return tuple(compacted)
+
+            dependency_states = source_metadata.get("cross_pillar_dependency_states")
+            compact_dependency_states: dict[str, dict[str, Any]] = {}
+            if isinstance(dependency_states, Mapping):
+                dependency_keys = (
+                    "claim_id", "source_claim_id", "version_number",
+                    "claim_status", "lifecycle", "snapshot_state",
+                    "snapshot_materialized", "snapshot_current", "snapshot_id",
+                    "snapshot_generated_at", "verification_state",
+                    "verification_band", "verification_available",
+                    "certificate_id", "verification_verified_at", "verified_at",
+                    "analytics_materialized", "analytics_available",
+                    "analytics_snapshot_available", "analytics_state",
+                    "freshness_state", "dependency_state", "coverage_state",
+                    "authority_state", "revalidation_state",
+                    "revalidation_required", "provenance", "source",
+                )
+                for pillar, state in dependency_states.items():
+                    if isinstance(state, Mapping):
+                        compact_dependency_states[str(pillar)] = {
+                            key: state[key] for key in dependency_keys if key in state
+                        }
+
+            compact_analytics: dict[str, dict[str, Any]] = {}
+            analytics_by_pillar = source_metadata.get("cross_pillar_analytics")
+            if isinstance(analytics_by_pillar, Mapping):
+                for pillar, analytics in analytics_by_pillar.items():
+                    if not isinstance(analytics, Mapping):
+                        continue
+                    compact_analytics[str(pillar)] = {
+                        "available": bool(analytics.get("available")),
+                        "domain_outputs": bool(analytics.get("domain_outputs")),
+                        "domain_output_states": bool(analytics.get("domain_output_states")),
+                        "domain_output_metadata": bool(analytics.get("domain_output_metadata")),
+                        "analytical_coverage_ratio": analytics.get("analytical_coverage_ratio"),
+                        "analytics_version": analytics.get("analytics_version"),
+                    }
+
+            compact_metadata = {
+                "cross_pillar_dependency_states": compact_dependency_states,
+                "cross_pillar_dependency_summary": dict(
+                    source_metadata.get("cross_pillar_dependency_summary") or {}
+                ),
+                "cross_pillar_claim_inputs": _compact_projection_rows(
+                    source_metadata.get("cross_pillar_claim_inputs"),
+                    (
+                        "claim_type", "source_claim_id", "claim_id", "version_number",
+                        "claim_status", "snapshot_materialized", "snapshot_current",
+                        "snapshot_state", "snapshot_id", "snapshot_generated_at",
+                        "verification_state", "verification_band",
+                        "verification_available", "certificate_id",
+                        "verification_verified_at", "analytics_materialized",
+                        "analytics_available", "analytics_snapshot_available",
+                    ),
+                ),
+                "verification_results": _compact_projection_rows(
+                    source_metadata.get("verification_results"),
+                    (
+                        "source_claim_id", "claim_id", "version_number",
+                        "snapshot_state", "verification_state", "verification_band",
+                        "verification_available", "certificate_id", "verified_at",
+                    ),
+                ),
+                "cross_pillar_analytics": compact_analytics,
             }
+            trust_intelligence_registry_context = {"metadata": compact_metadata}
 
         # registry_context is no longer needed after both its downstream
         # projection and the bounded TI metadata have been captured.
