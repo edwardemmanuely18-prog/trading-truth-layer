@@ -903,30 +903,34 @@ def _run_materialization_operation(
                 require_temporal_trust=False,
             )
 
-        completion_status = str(
-            materialized.metadata.get("completion_status")
-            or "COMPLETED"
-        )
-        completion_message = str(
-            materialized.metadata.get("completion_message")
-            or "Canonical Plane B snapshot persisted. Refreshing the institutional state."
-        )
+            completion_status = str(
+                materialized.metadata.get("completion_status")
+                or "COMPLETED"
+            )
+            completion_message = str(
+                materialized.metadata.get("completion_message")
+                or "Canonical Plane B snapshot persisted. Refreshing the institutional state."
+            )
 
-        _set_materialization_progress(
-            operation_id,
-            {
-                "status": completion_status,
-                "progress_percent": 100,
-                "phase": "completed",
-                "stage": "Materialization complete",
-                "stage_index": 13,
-                "stage_count": 13,
-                "message": completion_message,
-                "snapshot_id": materialized.composite_snapshot_id,
-                "generated_at": materialized.generated_at,
-                "elapsed_seconds": materialized.elapsed_seconds,
-            },
-        )
+            _set_materialization_progress(
+                operation_id,
+                {
+                    "status": completion_status,
+                    "progress_percent": 100,
+                    "phase": "completed",
+                    "stage": "Materialization complete",
+                    "stage_index": 13,
+                    "stage_count": 13,
+                    "message": completion_message,
+                    "snapshot_id": materialized.composite_snapshot_id,
+                    "generated_at": materialized.generated_at,
+                    "elapsed_seconds": materialized.elapsed_seconds,
+                },
+            )
+            del materialized
+            del claim
+            import gc
+            gc.collect()
     except Exception as exc:
         traceback.print_exc()
         failure_recorded = False
@@ -2776,6 +2780,7 @@ def materialize_ucs_claim(
         flush=True,
     )
 
+    memory_gate_acquired = False
     try:
         if async_materialization:
             operation_id = reservation.operation_id
@@ -2847,21 +2852,22 @@ def materialize_ucs_claim(
             flush=True,
         )
 
-        with _MATERIALIZATION_MEMORY_GATE:
-            materialized = materializer.materialize(
-                claim=claim,
-                workspace=None,
-                claim_type=(
-                    claim.specification.claim_type
-                    if claim_type is None
-                    else claim_type
-                ),
-                scope=claim.specification.scope,
-                revision_request_id=reservation.request_id,
-                source_claim_hash=source_hash,
-                actor_user_id=access.user_id,
-                lease_owner=lease_owner,
-            )
+        _MATERIALIZATION_MEMORY_GATE.acquire()
+        memory_gate_acquired = True
+        materialized = materializer.materialize(
+            claim=claim,
+            workspace=None,
+            claim_type=(
+                claim.specification.claim_type
+                if claim_type is None
+                else claim_type
+            ),
+            scope=claim.specification.scope,
+            revision_request_id=reservation.request_id,
+            source_claim_hash=source_hash,
+            actor_user_id=access.user_id,
+            lease_owner=lease_owner,
+        )
         _stop_snapshot_request_lease_heartbeat(sync_lease_heartbeat)
 
         service_finished = perf_counter()
@@ -2882,6 +2888,9 @@ def materialize_ucs_claim(
         )
 
     except ClaimMaterializationError as exc:
+        if memory_gate_acquired:
+            _MATERIALIZATION_MEMORY_GATE.release()
+            memory_gate_acquired = False
         _stop_snapshot_request_lease_heartbeat(locals().get("sync_lease_heartbeat"))
         _fail_durable_snapshot_request(
             db, workspace_id=workspace_id, request_id=reservation.request_id,
@@ -2894,6 +2903,9 @@ def materialize_ucs_claim(
         ) from exc
 
     except ValueError as exc:
+        if memory_gate_acquired:
+            _MATERIALIZATION_MEMORY_GATE.release()
+            memory_gate_acquired = False
         _stop_snapshot_request_lease_heartbeat(locals().get("sync_lease_heartbeat"))
         _fail_durable_snapshot_request(
             db, workspace_id=workspace_id, request_id=reservation.request_id,
@@ -2911,6 +2923,9 @@ def materialize_ucs_claim(
         ) from exc
 
     except RuntimeError as exc:
+        if memory_gate_acquired:
+            _MATERIALIZATION_MEMORY_GATE.release()
+            memory_gate_acquired = False
         _stop_snapshot_request_lease_heartbeat(locals().get("sync_lease_heartbeat"))
         _fail_durable_snapshot_request(
             db, workspace_id=workspace_id, request_id=reservation.request_id,
@@ -2935,6 +2950,9 @@ def materialize_ucs_claim(
         ) from exc
 
     except OperationalError as exc:
+        if memory_gate_acquired:
+            _MATERIALIZATION_MEMORY_GATE.release()
+            memory_gate_acquired = False
         _stop_snapshot_request_lease_heartbeat(locals().get("sync_lease_heartbeat"))
         _fail_durable_snapshot_request(
             db, workspace_id=workspace_id, request_id=reservation.request_id,
@@ -2968,127 +2986,160 @@ def materialize_ucs_claim(
             ),
         ) from exc
 
-    materialization_finished = perf_counter()
-    identity = claim.specification.identity
-    print(
-        "[UCS DEBUG][MATERIALIZE]",
-        {
-            "workspace_id": workspace_id,
-            "claim_id": claim_id,
-            "version_number": identity.version_number,
-            "route_seconds": round(materialization_finished - materialization_started, 6),
-            "service_elapsed_seconds": round(materialized.elapsed_seconds, 6),
-            "phase_seconds": dict(materialized.metadata.get("phase_seconds", {})),
-        },
-        flush=True,
-    )
-
-    eligibility_counts = dict(
-        materialized.eligibility.counts
-    )
-
-    tps_payload = {
-        "required": materialized.metadata.get(
-            "tps_required",
-            False,
-        ),
-        "available": materialized.tps_available,
-    }
-
-    if materialized.tps_result is not None:
-        tps_payload["result_available"] = True
-
-        claim_metrics = getattr(
-            materialized.tps_result,
-            "claim_metrics",
-            None,
+    except Exception as exc:
+        if memory_gate_acquired:
+            _MATERIALIZATION_MEMORY_GATE.release()
+            memory_gate_acquired = False
+        if isinstance(exc, HTTPException):
+            raise
+        _stop_snapshot_request_lease_heartbeat(locals().get("sync_lease_heartbeat"))
+        _fail_durable_snapshot_request(
+            db,
+            workspace_id=workspace_id,
+            request_id=reservation.request_id,
+            actor_user_id=access.user_id,
+            failure_code="MATERIALIZATION_UNEXPECTED_FAILED",
+            lease_owner=lease_owner,
         )
+        _LOGGER.exception(
+            "Unexpected UCS materialization failure",
+            extra={"workspace_id": workspace_id, "claim_id": claim_id, "version_number": version_number},
+        )
+        raise HTTPException(
+            status_code=503,
+            detail="UCS materialization could not be completed. The durable request can be retried safely.",
+        ) from exc
 
-        if claim_metrics is not None:
-            tps_payload["claim_metrics"] = (
-                _json_safe(claim_metrics)
-            )
-
-            # Expose the canonical TPS derived-output map directly on the
-            # materialization response for diagnostics and downstream clients.
-            # Values are already computed by TPS; this route performs no
-            # analytical calculation.
-            derived_outputs = getattr(
-                claim_metrics,
-                "derived_outputs",
+        try:
+            materialization_finished = perf_counter()
+        identity = claim.specification.identity
+        print(
+            "[UCS DEBUG][MATERIALIZE]",
+            {
+                "workspace_id": workspace_id,
+                "claim_id": claim_id,
+                "version_number": identity.version_number,
+                "route_seconds": round(materialization_finished - materialization_started, 6),
+                "service_elapsed_seconds": round(materialized.elapsed_seconds, 6),
+                "phase_seconds": dict(materialized.metadata.get("phase_seconds", {})),
+            },
+            flush=True,
+        )
+    
+        eligibility_counts = dict(
+            materialized.eligibility.counts
+        )
+    
+        tps_payload = {
+            "required": materialized.metadata.get(
+                "tps_required",
+                False,
+            ),
+            "available": materialized.tps_available,
+        }
+    
+        if materialized.tps_result is not None:
+            tps_payload["result_available"] = True
+    
+            claim_metrics = getattr(
+                materialized.tps_result,
+                "claim_metrics",
                 None,
             )
-            if isinstance(derived_outputs, dict):
-                serialized_outputs = _json_safe(derived_outputs)
-                tps_payload["derived_outputs"] = serialized_outputs
-                tps_payload["computed_output_count"] = sum(
-                    value is not None
-                    for value in derived_outputs.values()
+    
+            if claim_metrics is not None:
+                tps_payload["claim_metrics"] = (
+                    _json_safe(claim_metrics)
                 )
-
-    tvs_payload = {
-        "available": materialized.tvs_available,
-    }
-
-    if materialized.tvs_certificate is not None:
-        tvs_payload["certificate"] = (
-            _json_safe(
-                materialized.tvs_certificate
+    
+                # Expose the canonical TPS derived-output map directly on the
+                # materialization response for diagnostics and downstream clients.
+                # Values are already computed by TPS; this route performs no
+                # analytical calculation.
+                derived_outputs = getattr(
+                    claim_metrics,
+                    "derived_outputs",
+                    None,
+                )
+                if isinstance(derived_outputs, dict):
+                    serialized_outputs = _json_safe(derived_outputs)
+                    tps_payload["derived_outputs"] = serialized_outputs
+                    tps_payload["computed_output_count"] = sum(
+                        value is not None
+                        for value in derived_outputs.values()
+                    )
+    
+        tvs_payload = {
+            "available": materialized.tvs_available,
+        }
+    
+        if materialized.tvs_certificate is not None:
+            tvs_payload["certificate"] = (
+                _json_safe(
+                    materialized.tvs_certificate
+                )
             )
-        )
-
-        tvs_payload["certificate_id"] = getattr(
-            materialized.tvs_certificate,
-            "certificate_id",
-            None,
-        )
-
-    das_payload = _json_safe(materialized.das_result) if materialized.das_result is not None else {}
-    cns_context = materialized.normalized_calculation_context
-    cns_payload = _json_safe(cns_context) if cns_context is not None else {}
-    reasoning_payload = _json_safe(materialized.evidence_reasoning_context) if materialized.evidence_reasoning_context is not None else {}
-
-    return UCSClaimMaterializationResponse(
-        workspace_id=workspace_id,
-        claim_id=identity.claim_id,
-        version_number=identity.version_number,
-        claim_type=(
-            claim.specification.claim_type.value
-        ),
-        snapshot_id=materialized.composite_snapshot_id,
-        generated_at=materialized.generated_at,
-        elapsed_seconds=materialized.elapsed_seconds,
-        eligibility=eligibility_counts,
-        tps=tps_payload,
-        das=das_payload,
-        cns=cns_payload,
-        reasoning=reasoning_payload,
-        tvs=tvs_payload,
-        navigation={
-            "internal_claim_path": (
-                f"/workspace/{workspace_id}/ucs/"
-                f"{identity.claim_id}"
+    
+            tvs_payload["certificate_id"] = getattr(
+                materialized.tvs_certificate,
+                "certificate_id",
+                None,
+            )
+    
+        das_payload = _json_safe(materialized.das_result) if materialized.das_result is not None else {}
+        cns_context = materialized.normalized_calculation_context
+        cns_payload = _json_safe(cns_context) if cns_context is not None else {}
+        reasoning_payload = _json_safe(materialized.evidence_reasoning_context) if materialized.evidence_reasoning_context is not None else {}
+    
+        return UCSClaimMaterializationResponse(
+            workspace_id=workspace_id,
+            claim_id=identity.claim_id,
+            version_number=identity.version_number,
+            claim_type=(
+                claim.specification.claim_type.value
             ),
-            "library_path": (
-                f"/workspace/{workspace_id}/claim-operations/library"
-            ),
-        },
-        metadata={
-            "ucs_version": ucs.VERSION,
-            "route_version": "1.0",
-            "operation": "MATERIALIZE_CLAIM",
-            "snapshot_id": materialized.composite_snapshot_id,
-            "metadata": {
-                "request_id": reservation.request_id,
-                "snapshot_revision_id": reservation.deterministic_revision_id,
-                "provenance_status": "CURRENT_HASH_MATCH",
+            snapshot_id=materialized.composite_snapshot_id,
+            generated_at=materialized.generated_at,
+            elapsed_seconds=materialized.elapsed_seconds,
+            eligibility=eligibility_counts,
+            tps=tps_payload,
+            das=das_payload,
+            cns=cns_payload,
+            reasoning=reasoning_payload,
+            tvs=tvs_payload,
+            navigation={
+                "internal_claim_path": (
+                    f"/workspace/{workspace_id}/ucs/"
+                    f"{identity.claim_id}"
+                ),
+                "library_path": (
+                    f"/workspace/{workspace_id}/claim-operations/library"
+                ),
             },
-            **dict(
-                materialized.metadata
-            ),
-        },
-    )
-
+            metadata={
+                "ucs_version": ucs.VERSION,
+                "route_version": "1.0",
+                "operation": "MATERIALIZE_CLAIM",
+                "snapshot_id": materialized.composite_snapshot_id,
+                "metadata": {
+                    "request_id": reservation.request_id,
+                    "snapshot_revision_id": reservation.deterministic_revision_id,
+                    "provenance_status": "CURRENT_HASH_MATCH",
+                },
+                **dict(
+                    materialized.metadata
+                ),
+            },
+        )
+    
+    finally:
+        if memory_gate_acquired:
+            del materialized
+            del claim
+            import gc
+            gc.collect()
+            _MATERIALIZATION_MEMORY_GATE.release()
+            memory_gate_acquired = False
 
 @router.get(
     "/workspaces/{workspace_id}/claims/{claim_id}/ucs/materialize/status/{operation_id}",
