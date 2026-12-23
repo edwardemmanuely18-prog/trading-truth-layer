@@ -19,6 +19,7 @@ from app.models.provider_enrollment import (
     ProviderConnectorCommandModel,
 )
 from app.services.provider_connections.credential_references import (
+    CredentialReferenceError,
     open_provider_enrollment_credentials,
     seal_provider_enrollment_credentials,
 )
@@ -297,11 +298,25 @@ def test_only_enrollment_owner_can_persist_authorization_or_select_account(enrol
     assert error.value.code == "enrollment_owner_mismatch"
 
 
-def test_trade_scope_is_rejected_by_the_shared_enrollment_service(enrollment_context):
+def test_trade_scope_is_rejected_by_the_shared_enrollment_service(enrollment_context, monkeypatch):
     service, db = enrollment_context
-    monkeypatch_descriptor = dict(PROVIDER_ENROLLMENT_CATALOG["test_oauth"])
-    monkeypatch_descriptor["availability"] = "available"
-    created = _create(service, db)
+    monkeypatch.setitem(
+        PROVIDER_ENROLLMENT_CATALOG,
+        "tradestation",
+        {
+            "label": "TradeStation",
+            "authorization_method": "oauth",
+            "availability": "available",
+            "connector_required": False,
+            "notes": "Synthetic test-only approval.",
+        },
+    )
+    created = _create(
+        service,
+        db,
+        provider_key="tradestation",
+        idempotency_key="enrollment-tradestation-scope-01",
+    )
 
     with pytest.raises(ProviderEnrollmentError) as error:
         service.persist_authorization(
@@ -313,10 +328,6 @@ def test_trade_scope_is_rejected_by_the_shared_enrollment_service(enrollment_con
             refresh_token="refresh",
             scopes=["ReadAccount", "Trade"],
         )
-    # The TradeStation provider is fail-closed in the catalog and cannot be
-    # enabled by this synthetic adapter; this test verifies scope rules through
-    # a synthetic descriptor carrying the TradeStation provider key.
-    PROVIDER_ENROLLMENT_CATALOG["test_oauth"].update(monkeypatch_descriptor)
     assert error.value.code == "authorization_scope_forbidden"
 
 
@@ -384,5 +395,5 @@ def test_expired_enrollment_revokes_authorization_and_clears_ciphertext(enrollme
 
 
 def test_enrollment_credential_sealer_rejects_partial_token_pairs(enrollment_context):
-    with pytest.raises(Exception):
+    with pytest.raises(CredentialReferenceError):
         seal_provider_enrollment_credentials({"refresh_token": "refresh-only"})
