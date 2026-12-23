@@ -131,6 +131,6 @@ export const GUIDEBOOK_FAMILIES = [
     label: "Role-based guidebooks",
     title: "Understand professional responsibilities",
     description:
-      "Explain the seven implemented system access profiles, their nine-domain base matrices, scoped member assignments, separate elevated permissions and operational handoffs.",
+      "Explain the eight active system access profiles, their nine-domain base matrices, scoped member assignments, separate elevated permissions and operational handoffs. The former combined Reviewer / Approver profile remains documented only for historical assignment reconstruction.",
   },
 ] as const;
