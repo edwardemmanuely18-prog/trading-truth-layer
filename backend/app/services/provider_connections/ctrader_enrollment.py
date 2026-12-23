@@ -577,22 +577,71 @@ class CTraderEnrollmentAdapter:
             "trader_login": selected.get("account_name"),
             "broker_title_short": selected.get("account_type"),
         }
-        result = provider_connections_service.create_desktop_connection(
-            workspace_id=int(workspace_id),
-            provider="cTrader",
-            connection_name=row.connection_name,
-            environment=environment,
-            synchronization_profile=row.synchronization_profile,
-            evidence_categories=list(row.requested_evidence_categories or []),
-            credentials=credentials,
-            credential_reference=None,
-            db=db,
-            actor_user_id=int(user_id),
-            defer_runtime_activation=True,
+        account_identity_ciphertext = str(selected.get("account_identity_ciphertext") or "")
+        if not account_identity_ciphertext:
+            raise ProviderEnrollmentError(
+                "account_identity_unavailable",
+                "The selected cTrader account identity is unavailable. Discover accounts again.",
+                http_status=503,
+            )
+        account_ref = str(row.selected_account_ref or "")
+        safe_projection = {
+            "account_ref": account_ref,
+            "account_name": selected.get("account_name"),
+            "account_type": selected.get("account_type"),
+            "currency": selected.get("currency"),
+            "status": selected.get("status"),
+            "environment": selected.get("environment"),
+        }
+        # The canonical ID is deterministic; recover only an exact connection
+        # already created by this same enrollment/account. This closes the
+        # commit gap between ProviderConnection creation and enrollment binding.
+        deterministic_connection_id = f"{int(workspace_id)}:cTrader:{row.connection_name}"
+        existing_connection = next(
+            (
+                item
+                for item in provider_connections_service.persistence.workspace_connections(int(workspace_id))
+                if str(item.id) == deterministic_connection_id
+            ),
+            None,
         )
-        connection_id = str(getattr(result, "id", "") or "")
-        if not connection_id:
-            raise ProviderEnrollmentError("connection_finalization_failed", "TTL did not create the canonical cTrader Provider Connection.", http_status=503)
+        if existing_connection is not None:
+            existing_configuration = dict(existing_connection.configuration or {})
+            if (
+                str(existing_connection.provider).strip().lower() not in {"ctrader", "c trader"}
+                or str(existing_configuration.get("ctrader_enrollment_id") or "") != str(row.id)
+                or str(existing_configuration.get("ctrader_account_ref") or "") != account_ref
+            ):
+                raise ProviderEnrollmentError(
+                    "connection_name_conflict",
+                    "A cTrader Provider Connection with this name already exists but is not owned by this enrollment and account. Choose a different name.",
+                )
+            connection_id = str(existing_connection.id)
+        else:
+            result = provider_connections_service.create_desktop_connection(
+                workspace_id=int(workspace_id),
+                provider="cTrader",
+                connection_name=row.connection_name,
+                environment=environment,
+                synchronization_profile=row.synchronization_profile,
+                evidence_categories=list(row.requested_evidence_categories or []),
+                credentials=credentials,
+                credential_reference=None,
+                db=db,
+                actor_user_id=int(user_id),
+                defer_runtime_activation=True,
+                ctrader_account_identity_ciphertext=account_identity_ciphertext,
+                ctrader_account_ref=account_ref,
+                ctrader_enrollment_id=str(row.id),
+                ctrader_account_projection=safe_projection,
+            )
+            connection_id = str(getattr(result, "id", "") or "")
+            if not connection_id:
+                raise ProviderEnrollmentError(
+                    "connection_finalization_failed",
+                    "TTL did not create the canonical cTrader Provider Connection.",
+                    http_status=503,
+                )
         binding = provider_enrollment_service.finalize_enrollment(
             db,
             workspace_id=workspace_id,
