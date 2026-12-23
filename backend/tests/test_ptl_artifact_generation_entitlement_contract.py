@@ -44,6 +44,26 @@ def test_create_artifact_uses_the_validated_reports_publish_entitlement():
     )
 
 
+
+def test_reports_publish_entitlement_maps_to_the_exact_operation_resource():
+    resource_mappings = (
+        ROOT / "backend/app/services/entitlements_v2/resource_mappings.py"
+    )
+    tree = ast.parse(resource_mappings.read_text(encoding="utf-8"))
+    assignment = next(
+        node
+        for node in tree.body
+        if isinstance(node, ast.AnnAssign)
+        and isinstance(node.target, ast.Name)
+        and node.target.id == "PTL_ENTITLEMENT_RESOURCE_MAPPINGS"
+    )
+    mappings = ast.literal_eval(assignment.value)
+    assert mappings[commercial_entitlements.PTL_REPORTS_PUBLISH_KEY] == (
+        "operation",
+        "public_trust_layer:institutional_reports.publish",
+    )
+
+
 def test_reports_publish_entitlement_is_checked_for_the_requested_workspace(monkeypatch):
     checks: list[tuple[object, int, str]] = []
     monkeypatch.setattr(
