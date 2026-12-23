@@ -290,7 +290,7 @@ def _allocator_source_fixture(claim_id: int, claim_version: int, snapshot_ref: s
 
     source_ref = (
         f"Canonical claim CLM-{claim_id:03d} · claim ID {claim_id} "
-        f"· version {claim_version}"
+        f"· version {claim_version} · snapshot {snapshot_ref}"
     )
     source_sha256 = hashlib.sha256(
         f"claim:{claim_id}:version:{claim_version}".encode("utf-8")
