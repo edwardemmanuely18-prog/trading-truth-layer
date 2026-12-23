@@ -103,9 +103,10 @@ export const V2_DOMAIN_GUIDEBOOKS: readonly GuidebookDomain[] = [
     title: "Administration",
     descriptor: "Workspace & access governance",
     description:
-      "Membership, access profiles, scoped assignments, permission areas, elevated actions, external participants, billing and workspace settings.",
+      "Understand workspace membership, invitations, nine-domain access, scoped assignments, access profiles, elevated permissions, institutional settings, data governance, lifecycle controls and IEAN.",
     route: "administration",
-    publicationState: "IN_PREPARATION",
+    guidebookPath: "/guidebooks/domains/administration",
+    publicationState: "PUBLIC_PREVIEW",
     auditState: "AWAITING_AUDIT",
   },
 ] as const;
