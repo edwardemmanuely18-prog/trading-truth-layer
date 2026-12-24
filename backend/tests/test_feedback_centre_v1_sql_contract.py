@@ -245,3 +245,46 @@ def test_fc_p02_attachment_upload_is_explicitly_deferred_and_no_upload_route_is_
     assert 'DEFERRED_PENDING_PRIVATE_STORAGE_AND_SCANNING_ACCEPTANCE' in forms
     assert '/attachments/intents' not in route
     assert 'UploadIntent' not in route
+
+
+def test_fc_p02_submission_route_requires_explicit_form_version_and_idempotency_headers():
+    import ast
+
+    route = ROUTE_PATH.read_text(encoding="utf-8")
+    tree = ast.parse(route)
+    submit = next(
+        node for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "submit_feedback"
+    )
+    argument_defaults = dict(zip(
+        [arg.arg for arg in submit.args.args[-len(submit.args.defaults):]],
+        submit.args.defaults,
+    ))
+    assert "form_version" in [arg.arg for arg in submit.args.args]
+    assert "idempotency_key" in [arg.arg for arg in submit.args.args]
+    form_header = ast.unparse(argument_defaults["form_version"])
+    idempotency_header = ast.unparse(argument_defaults["idempotency_key"])
+    assert "Feedback-Form-Version" in form_header
+    assert "default=" not in form_header
+    assert "Idempotency-Key" in idempotency_header
+    assert "default=" not in idempotency_header
+
+
+def test_fc_p02_form_catalogue_route_is_workspace_authenticated_and_has_no_upload_endpoint():
+    import ast
+
+    route = ROUTE_PATH.read_text(encoding="utf-8")
+    tree = ast.parse(route)
+    routes = {}
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef):
+            decorators = [ast.unparse(d) for d in node.decorator_list]
+            routes[node.name] = decorators
+
+    forms_decorators = " ".join(routes.get("feedback_forms", []))
+    assert "/workspaces/{workspace_id}/feedback/v1/forms" in forms_decorators
+    assert "Depends(require_v2_workspace_access)" in route[
+        route.index("def feedback_forms"):route.index("def feedback_categories")
+    ]
+    assert "/attachments" not in route
+    assert "upload_feedback_attachment" not in route
