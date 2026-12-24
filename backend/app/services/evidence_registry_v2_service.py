@@ -1316,14 +1316,17 @@ def _project_claim_registry_records(
         if dedupe_key:
             seen_canonical_ids.add(dedupe_key)
 
-        # Mutate the single serialized representation. Do not allocate a
-        # second dictionary containing the same canonical/provenance payloads.
-        serialized_record["registry_evidence_type"] = raw_evidence_type
-        serialized_record["semantic_evidence_type"] = semantic_evidence_type
+        # The flat compatibility list keeps its historical field surface.
+        # Only the grouped projection receives these two derived labels. This
+        # shallow copy duplicates the top-level index, never the nested
+        # canonical/provenance payloads that dominate the memory footprint.
+        projected_record = dict(serialized_record)
+        projected_record["registry_evidence_type"] = raw_evidence_type
+        projected_record["semantic_evidence_type"] = semantic_evidence_type
         semantic_evidence_type_counts[semantic_evidence_type] = (
             semantic_evidence_type_counts.get(semantic_evidence_type, 0) + 1
         )
-        evidence_by_type.setdefault(semantic_evidence_type, []).append(serialized_record)
+        evidence_by_type.setdefault(semantic_evidence_type, []).append(projected_record)
 
     return (
         serialized_records,
