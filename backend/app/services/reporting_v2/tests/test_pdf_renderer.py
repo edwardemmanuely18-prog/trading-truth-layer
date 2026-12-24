@@ -9,6 +9,7 @@ from reportlab.lib.pagesizes import A4
 from reportlab.pdfgen import canvas
 
 from app.services.reporting_v2.renderers import PDFRenderer
+from app.services.reporting_v2.renderers.html_document import HTMLDocumentRenderer
 
 
 def _valid_test_pdf() -> bytes:
@@ -298,17 +299,6 @@ def test_real_chromium_report_pdf_acceptance_artifact(sample_document):
         verification_ref=verification_ref,
     )
 
-    reader = PdfReader(BytesIO(artifact.content), strict=True)
-    extracted = "\n".join(page.extract_text() or "" for page in reader.pages)
-    assert artifact.content.startswith(b"%PDF-")
-    assert len(reader.pages) >= 3
-    assert len(reader.pages[0].images) >= 1
-    assert len(reader.pages[-1].images) >= 1
-    assert "Institutional Investigation Report" in extracted
-    assert "VERIFY REPORT AUTHENTICITY" in extracted
-    assert verification_ref in extracted
-    assert verification_uri in extracted
-
     output_dir = os.getenv("TTL_REPORT_ACCEPTANCE_ARTIFACT_DIR")
     assert output_dir, "The real Chromium acceptance artifact directory must be configured."
     directory = Path(output_dir)
@@ -316,3 +306,27 @@ def test_real_chromium_report_pdf_acceptance_artifact(sample_document):
     (directory / "reporting-v2-chromium-investigation-sample.pdf").write_bytes(
         artifact.content
     )
+
+    # Chromium converts the locally generated SVG QR into PDF vector paths;
+    # pypdf therefore does not expose it in page.images. Assert both QR image
+    # nodes and the two distinct placements in the exact HTML sent to Chromium.
+    html = HTMLDocumentRenderer().render_html(
+        document,
+        verification_uri=verification_uri,
+        verification_ref=verification_ref,
+    )
+    assert 'class="cover-verification"' in html
+    assert 'class="report-canonical-verification-qr"' in html
+    assert html.count("data:image/svg+xml;base64,") >= 2
+
+    reader = PdfReader(BytesIO(artifact.content), strict=True)
+    assert artifact.content.startswith(b"%PDF-")
+    assert len(reader.pages) >= 3
+    cover_text = reader.pages[0].extract_text() or ""
+    final_text = reader.pages[-1].extract_text() or ""
+    extracted = "\n".join(page.extract_text() or "" for page in reader.pages)
+    assert "Institutional Investigation Report" in cover_text
+    assert "VERIFY REPORT AUTHENTICITY" in html
+    assert "VERIFY REPORT AUTHENTICITY" in final_text
+    assert verification_ref in extracted
+    assert verification_uri in final_text
