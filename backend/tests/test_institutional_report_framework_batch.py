@@ -1,0 +1,111 @@
+from __future__ import annotations
+
+from hashlib import sha256
+from io import BytesIO
+from types import SimpleNamespace
+
+import pytest
+from pypdf import PdfReader
+from reportlab.platypus import Paragraph
+
+from app.services.pdf.common import institutional_payload_report as payload_report
+from app.services.pdf.common.institutional_tables import build_table
+from app.services.report_registry.models import ReportType
+from app.services.report_registry.registry import _PREFIX
+
+
+def test_institutional_tables_wrap_text_repeat_headers_and_reject_ragged_rows() -> None:
+    long_value = "Evidence provenance " * 30
+    table = build_table(
+        [
+            ["Reference", "Description"],
+            ["EV-001", long_value],
+        ]
+    )
+
+    assert table.repeatRows == 1
+    assert isinstance(table._cellvalues[0][0], Paragraph)
+    assert isinstance(table._cellvalues[1][1], Paragraph)
+
+    with pytest.raises(ValueError, match="expected 2"):
+        build_table([["Reference", "Description"], ["EV-001"]])
+
+
+def test_new_report_types_have_stable_registry_prefixes() -> None:
+    assert _PREFIX[ReportType.AUDIT] == "AUD"
+    assert _PREFIX[ReportType.DUE_DILIGENCE] == "DDL"
+    assert _PREFIX[ReportType.VERIFICATION] == "VRF"
+
+
+def test_report_center_payload_pdf_is_registered_and_contains_final_verification_page(monkeypatch) -> None:
+    class FakeRegistry:
+        def __init__(self, _db) -> None:
+            self.finalized = None
+
+        def reserve_report(self, *, report_type, workspace_id):
+            assert report_type is ReportType.AUDIT
+            assert workspace_id == 41
+            return SimpleNamespace(
+                report_id="AUD-20261224-AB12CD34",
+                verification_url="https://reports.example.test/report/AUD-20261224-AB12CD34",
+            )
+
+        def finalize_report(self, **kwargs):
+            self.finalized = kwargs
+            return SimpleNamespace(
+                report_id="AUD-20261224-AB12CD34",
+                sha256=sha256(kwargs["pdf_bytes"]).hexdigest(),
+            )
+
+    registry = FakeRegistry(object())
+    monkeypatch.setattr(payload_report, "ReportRegistryService", lambda _db: registry)
+
+    source_payload = {
+        "report_metadata": {"report_type": "AUDIT", "version": "1.0"},
+        "summary": {"claims": 3, "audit_events": 1, "governance_score": 100},
+        "audit_events": [
+            {
+                "id": 42,
+                "event_type": "CLAIM_LOCKED",
+                "entity_type": "CLAIM",
+                "entity_id": "CLM-42",
+                "detail": "Canonical lifecycle event",
+            }
+        ],
+        "additional_section": {"retention": "365 days"},
+    }
+
+    pdf_buffer, filename = payload_report.build_payload_report_pdf(
+        workspace_id=41,
+        db=object(),
+        payload_builder=lambda _workspace_id, _db: source_payload,
+        report_type=ReportType.AUDIT,
+        report_title="Institutional Audit Report",
+        report_subtitle="Governance and Integrity Oversight",
+        classification="CONFIDENTIAL — INSTITUTIONAL AUDIT REPORT",
+        file_prefix="audit_report",
+    )
+
+    pdf_bytes = pdf_buffer.getvalue()
+    assert filename == "audit_report_41.pdf"
+    assert pdf_bytes.startswith(b"%PDF-")
+    assert registry.finalized is not None
+    assert registry.finalized["pdf_bytes"] == pdf_bytes
+    assert registry.finalized["metadata"]["source_snapshot_sha256"] == sha256(
+        __import__("json").dumps(
+            source_payload,
+            default=str,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+    ).hexdigest()
+
+    reader = PdfReader(BytesIO(pdf_bytes), strict=True)
+    text = "\n".join(page.extract_text() or "" for page in reader.pages)
+    assert "Institutional Audit Report" in text
+    assert "CLAIM_LOCKED" in text
+    assert "Canonical lifecycle event" in text
+    assert "AUD-20261224-AB12CD34" in text
+    assert "https://reports.example.test/report/AUD-20261224-AB12CD34" in text
+    assert "Independent report verification" in text

@@ -26,6 +26,7 @@ Those belong to their dedicated modules.
 """
 
 from reportlab.pdfgen.canvas import Canvas
+from reportlab.pdfbase.pdfmetrics import stringWidth
 
 from .institutional_theme import (
     PAGE_MARGIN,
@@ -166,16 +167,19 @@ def _draw_report_identity(
 
     canvas.setFillColor(PRIMARY_TEXT)
 
-    canvas.setFont(
-        _HEADER_TITLE_FONT,
-        HEADER_REPORT_FONT_SIZE,
-    )
-
-    canvas.drawRightString(
-        right,
-        HEADER_REPORT_Y,
-        title,
-    )
+    # Constrain the right-hand report title so long names do not collide with
+    # the left-hand TTL brand block.
+    max_title_width = PAGE_WIDTH * 0.48
+    title_text = str(title or "Institutional Report")
+    title_size = float(HEADER_REPORT_FONT_SIZE)
+    while title_size > 7 and stringWidth(title_text, _HEADER_TITLE_FONT, title_size) > max_title_width:
+        title_size -= 0.5
+    if stringWidth(title_text, _HEADER_TITLE_FONT, title_size) > max_title_width:
+        while title_text and stringWidth(title_text + "…", _HEADER_TITLE_FONT, title_size) > max_title_width:
+            title_text = title_text[:-1]
+        title_text = title_text.rstrip() + "…"
+    canvas.setFont(_HEADER_TITLE_FONT, title_size)
+    canvas.drawRightString(right, HEADER_REPORT_Y, title_text)
 
     if subtitle:
 
@@ -333,7 +337,7 @@ def _draw_footer_page(
     canvas.drawRightString(
         PAGE_WIDTH - PAGE_MARGIN,
         FOOTER_TEXT_Y,
-        f"TTL VERIFIED   |   Page {page_number}",
+        f"TTL  |  INSTITUTIONAL REPORT  |  Page {page_number}",
     )
 
 

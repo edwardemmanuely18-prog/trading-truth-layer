@@ -283,13 +283,13 @@ def _build_table(
                 # Header
                 #
 
-                ("ALIGN", (0, 0), (-1, 0), "CENTER"),
+                ("ALIGN", (0, 0), (-1, 0), "LEFT"),
 
                 #
                 # Body
                 #
 
-                ("ALIGN", (0, 1), (-1, -1), "CENTER"),
+                ("ALIGN", (0, 1), (-1, -1), "LEFT"),
 
                 #
                 # Vertical Alignment

@@ -25,12 +25,13 @@ from app.services.pdf.common.institutional_header_footer import (
 
 from app.services.pdf.common.institutional_watermark import (
     draw_watermark,
-    draw_verified_stamp,
 )
 
 from app.services.pdf.common.institutional_qr import (
     build_qr,
 )
+
+from app.services.pdf.common.institutional_verification import append_verification_page
 
 from app.services.pdf.claim_report.context import (
     build_claim_report_context,
@@ -106,9 +107,6 @@ def _decorate_page(
         report_hash=report_hash,
     )
 
-    draw_verified_stamp(
-        canvas,
-    )
 
 # ==========================================================
 # STORY BUILDER
@@ -368,6 +366,13 @@ def generate_claim_report_pdf(
         context,
         report_hash=report_hash,
         verification_url=verification_url,
+    )
+    append_verification_page(
+        story,
+        verification_url=verification_url,
+        report_id=reserved_report.report_id,
+        report_title="Institutional Claim Report",
+        report_version=str(context["metadata"].get("report_version") or "1.0"),
     )
 
     #

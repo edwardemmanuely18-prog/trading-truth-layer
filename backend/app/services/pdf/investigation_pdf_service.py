@@ -86,6 +86,8 @@ def generate_investigation_pdf(
 
         verification_url=verification_url,
 
+        verification_ref=reserved_report.report_id,
+
     )
 
     metadata = {

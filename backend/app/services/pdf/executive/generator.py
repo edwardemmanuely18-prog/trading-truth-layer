@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from io import BytesIO
 
-from reportlab.lib.pagesizes import letter
+from reportlab.lib.pagesizes import A4
 from reportlab.platypus import (
     SimpleDocTemplate,
     PageBreak,
@@ -19,8 +19,9 @@ from app.services.pdf.common.institutional_header_footer import (
 
 from app.services.pdf.common.institutional_watermark import (
     draw_watermark,
-    draw_verified_stamp,
 )
+
+from app.services.pdf.common.institutional_verification import append_verification_page
 
 from app.services.pdf.common.institutional_theme import (
     PAGE_MARGIN,
@@ -55,7 +56,6 @@ def _draw_header_footer(canvas, doc):
         report_hash="",
     )
 
-    draw_verified_stamp(canvas)
 
 
 # ==========================================================
@@ -66,13 +66,14 @@ def generate_executive_report_pdf(
     *,
     report: InvestigationReport,
     verification_url: str,
+    verification_ref: str | None = None,
 ) -> bytes:
 
     buffer = BytesIO()
 
     doc = SimpleDocTemplate(
         buffer,
-        pagesize=letter,
+        pagesize=A4,
         leftMargin=PAGE_MARGIN,
         rightMargin=PAGE_MARGIN,
         topMargin=TOP_MARGIN + 28,
@@ -101,6 +102,15 @@ def generate_executive_report_pdf(
         report,
         verification_url,
     )
+
+    if verification_ref:
+        append_verification_page(
+            story,
+            verification_url=verification_url,
+            report_id=verification_ref,
+            report_title="Executive Investigation Report",
+            report_version="1.0",
+        )
 
     doc.build(
         story,
