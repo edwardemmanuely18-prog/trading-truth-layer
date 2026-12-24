@@ -207,7 +207,7 @@ def test_registry_inventory_covers_every_registered_endpoint_and_records_securit
             "public_bearer_contract_verified",
         }
         for row in ROUTE_INVENTORY
-    ) == 424  # Includes unresolved Agent bearer-token and device-code contract reviews.
+    ) == 423  # Includes unresolved Agent bearer-token and device-code contract reviews; one unused dashboard alias was retired.
 
 
 def test_workspace_settings_routes_are_accounted_for_without_rewriting_their_current_rollout_status():
