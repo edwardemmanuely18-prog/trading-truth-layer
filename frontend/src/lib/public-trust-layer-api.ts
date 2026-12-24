@@ -604,6 +604,114 @@ export type PTLInstitutionalClaimVersionTIAnalyticsProjection = {
   metadata: Record<string, unknown>;
 };
 
+
+export type PTLInstitutionalClaimVersionAnalyticsProjection = {
+  workspace_id: number;
+  subject_id: string;
+  claim: {
+    claim_id: number;
+    claim_number: number | null;
+    claim_type: string;
+    pillar_number: number;
+    version_number: number;
+    name: string;
+  };
+  authority: { expected_owners: string[]; read_mode: string };
+  availability: string;
+  analytics: {
+    availability: string;
+    claim_type: string;
+    claim_profile_version: string | null;
+    analytics_version: string | null;
+    analytics_families: string[];
+    domains_executed: string[];
+    interpretation: unknown;
+    applicable_output_count: number | null;
+    applicable_output_coverage_ratio: number | null;
+    das: {
+      availability: string; owner: "DAS"; output_count: number; computed_count: number;
+      unavailable_count: number; insufficient_count: number; not_applicable_count: number;
+      unknown_count: number; coverage_ratio: number | null;
+      outputs: Record<string, unknown>; output_states: Record<string, unknown>;
+      output_metadata: Record<string, unknown>;
+    };
+    tps: {
+      availability: string; owner: "TPS"; performance: Record<string, unknown>;
+      metrics: unknown[]; equity_curve: unknown; timeline: unknown[];
+      trade_distribution: unknown; pnl: unknown; exposure: unknown;
+    };
+    warnings: string[];
+    limitations: string[];
+    generated_at: string | null;
+    boundary: string;
+  } | null;
+  performance: Record<string, unknown> | null;
+  provenance: Record<string, unknown> | null;
+  notice: string;
+};
+
+export type PTLInstitutionalClaimVersionEvidenceMarketDependencies = {
+  workspace_id: number;
+  subject_id: string;
+  claim_id: number;
+  version_number: number;
+  claim_type: string;
+  pillar_number: number;
+  availability: string;
+  evidence: {
+    availability: string;
+    owner: string;
+    reference_count: number | null;
+    eligible_reference_count: number | null;
+    excluded_reference_count: number | null;
+    required_coverage_ratio: number | null;
+    registry_snapshot_id: string | null;
+    references: Array<{
+      canonical_evidence_id: string;
+      evidence_type: string;
+      evidence_version: number;
+      evidence_hash: string;
+      lifecycle: string;
+      registered_at: string | null;
+    }>;
+    references_returned: number;
+    sample_limit: number;
+    references_truncated: boolean;
+    notice: string;
+  };
+  market_context: Record<string, unknown>;
+  dependencies: {
+    availability: string; owner: string; supports: unknown[]; consumed_by: unknown[];
+    depends_on: unknown[]; related_claims: unknown[]; relationship_edges: unknown[];
+    relationship_summary: string | null; materialization_status: unknown;
+    intelligence_version: string | null; generated_at: string | null;
+  };
+  provenance: Record<string, unknown> | null;
+  read_mode: string;
+};
+
+export type PTLInstitutionalClaimVersionInvestigation = {
+  case: Record<string, unknown>;
+  findings: Array<Record<string, unknown>>;
+  remediations: Array<Record<string, unknown>>;
+  read_mode: string;
+};
+
+export type PTLInstitutionalClaimVersionInvestigations = {
+  workspace_id: number;
+  subject_id: string;
+  claim_id: number;
+  version_number: number;
+  pillar_number: number;
+  availability: string;
+  investigation_count: number;
+  investigations: PTLInstitutionalClaimVersionInvestigation[];
+  candidate_limit: number;
+  may_have_more: boolean;
+  generated_at: string;
+  notice: string;
+};
+
 export type PTLInstitutionalClaimVersionTimelineEvent = {
   event_id: string;
   event_type: string;
@@ -699,6 +807,73 @@ export function getPTLInstitutionalClaimEvidenceAssuranceDetail(
       `claims/${encodeURIComponent(String(claimId))}/versions/${encodeURIComponent(String(versionNumber))}/evidence-assurance-detail`,
     ),
     { method: "GET", cache: "no-store" },
+  );
+}
+
+
+export function getPTLInstitutionalClaimVersionAnalytics(
+  workspaceId: number,
+  subjectId: string,
+  claimId: number,
+  versionNumber: number,
+): Promise<PTLInstitutionalClaimVersionAnalyticsProjection> {
+  if (!Number.isSafeInteger(claimId) || claimId < 1 || !Number.isSafeInteger(versionNumber) || versionNumber < 1) {
+    throw new Error("A positive canonical claim ID and version number are required.");
+  }
+  return apiFetch<PTLInstitutionalClaimVersionAnalyticsProjection>(
+    institutionalIntelligencePath(
+      workspaceId,
+      subjectId,
+      `claims/${encodeURIComponent(String(claimId))}/versions/${encodeURIComponent(String(versionNumber))}/analytics`,
+    ),
+    { method: "GET", cache: "no-store" },
+  );
+}
+
+export function getPTLInstitutionalClaimVersionEvidenceMarketDependencies(
+  workspaceId: number,
+  subjectId: string,
+  claimId: number,
+  versionNumber: number,
+): Promise<PTLInstitutionalClaimVersionEvidenceMarketDependencies> {
+  if (!Number.isSafeInteger(claimId) || claimId < 1 || !Number.isSafeInteger(versionNumber) || versionNumber < 1) {
+    throw new Error("A positive canonical claim ID and version number are required.");
+  }
+  return apiFetch<PTLInstitutionalClaimVersionEvidenceMarketDependencies>(
+    institutionalIntelligencePath(
+      workspaceId,
+      subjectId,
+      `claims/${encodeURIComponent(String(claimId))}/versions/${encodeURIComponent(String(versionNumber))}/evidence-market-dependencies`,
+    ),
+    { method: "GET", cache: "no-store" },
+  );
+}
+
+export function getPTLInstitutionalClaimVersionInvestigations(
+  workspaceId: number,
+  subjectId: string,
+  claimId: number,
+  versionNumber: number,
+  accessPurpose: string,
+): Promise<PTLInstitutionalClaimVersionInvestigations> {
+  if (!Number.isSafeInteger(claimId) || claimId < 1 || !Number.isSafeInteger(versionNumber) || versionNumber < 1) {
+    throw new Error("A positive canonical claim ID and version number are required.");
+  }
+  const normalizedPurpose = normalizeIISAccessPurposeHeaderValue(accessPurpose);
+  if (normalizedPurpose.length < 8 || normalizedPurpose.length > 2_000 || !isIISAccessPurposeHeaderByteSafe(normalizedPurpose)) {
+    throw new Error("A valid applied IIS access purpose between 8 and 2,000 header-safe characters is required.");
+  }
+  return apiFetch<PTLInstitutionalClaimVersionInvestigations>(
+    institutionalIntelligencePath(
+      workspaceId,
+      subjectId,
+      `claims/${encodeURIComponent(String(claimId))}/versions/${encodeURIComponent(String(versionNumber))}/investigations`,
+    ),
+    {
+      method: "GET",
+      cache: "no-store",
+      headers: { "X-IIS-Access-Purpose": normalizedPurpose },
+    },
   );
 }
 
