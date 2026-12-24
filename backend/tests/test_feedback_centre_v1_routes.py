@@ -31,6 +31,9 @@ def feedback_route_client(monkeypatch):
         reply_not_found=False,
         reply_conflict=False,
         platform_grant_denied=False,
+        withdrawal_not_found=False,
+        withdrawal_conflict=False,
+        withdrawal_result=None,
         shared_list={"items": [], "limit": 25, "next_cursor": None},
     )
 
@@ -144,6 +147,22 @@ def feedback_route_client(monkeypatch):
         if state.platform_grant_denied:
             raise FeedbackAccessDenied("FEEDBACK_PLATFORM_CAPABILITY_REQUIRED")
 
+    def request_customer_feedback_withdrawal(_db, **kwargs):
+        if state.withdrawal_not_found:
+            raise FeedbackNotFound("FEEDBACK_NOT_FOUND")
+        if state.withdrawal_conflict:
+            raise FeedbackConflict("FEEDBACK_WITHDRAWAL_NOT_AVAILABLE")
+        if state.withdrawal_result is not None:
+            return dict(state.withdrawal_result)
+        return {
+            "feedback_id": kwargs["feedback_id"],
+            "event_id": UUID("00000000-0000-4000-8000-000000000003"),
+            "workflow_status": "RECEIVED",
+            "withdrawal_requested": True,
+            "duplicate_request": False,
+            "requested_at": datetime(2026, 12, 24, tzinfo=timezone.utc),
+        }
+
     service = _module(
         "app.services.feedback_centre_v1.service",
         FeedbackAccessDenied=FeedbackAccessDenied,
@@ -159,6 +178,7 @@ def feedback_route_client(monkeypatch):
         ),
         list_platform_feedback_queue=lambda *_args, **_kwargs: [],
         require_active_platform_feedback_grant=require_active_platform_feedback_grant,
+        request_customer_feedback_withdrawal=request_customer_feedback_withdrawal,
     )
 
     modules = {
@@ -423,3 +443,55 @@ def test_customer_route_rejects_workspace_context_mismatch(feedback_route_client
 
     assert response.status_code == 403
     assert response.json()["detail"]["code"] == "FEEDBACK_WORKSPACE_CONTEXT_MISMATCH"
+
+
+
+def test_customer_withdrawal_route_records_request_without_closing_item(feedback_route_client):
+    response = feedback_route_client.client.post(
+        "/api/workspaces/7/feedback/v1/items/00000000-0000-4000-8000-000000000001/withdraw"
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["withdrawal_requested"] is True
+    assert body["duplicate_request"] is False
+    assert body["workflow_status"] == "RECEIVED"
+
+
+def test_customer_withdrawal_route_returns_original_event_for_idempotent_retry(feedback_route_client):
+    feedback_route_client.state.withdrawal_result = {
+        "feedback_id": UUID("00000000-0000-4000-8000-000000000001"),
+        "event_id": UUID("00000000-0000-4000-8000-000000000003"),
+        "workflow_status": "CLOSED",
+        "withdrawal_requested": True,
+        "duplicate_request": True,
+        "requested_at": datetime(2026, 12, 24, tzinfo=timezone.utc),
+    }
+
+    response = feedback_route_client.client.post(
+        "/api/workspaces/7/feedback/v1/items/00000000-0000-4000-8000-000000000001/withdraw"
+    )
+
+    assert response.status_code == 200
+    assert response.json()["duplicate_request"] is True
+    assert response.json()["workflow_status"] == "CLOSED"
+
+
+def test_customer_withdrawal_route_maps_not_found_to_404(feedback_route_client):
+    feedback_route_client.state.withdrawal_not_found = True
+    response = feedback_route_client.client.post(
+        "/api/workspaces/7/feedback/v1/items/00000000-0000-4000-8000-000000000001/withdraw"
+    )
+
+    assert response.status_code == 404
+    assert response.json()["detail"]["code"] == "FEEDBACK_NOT_FOUND"
+
+
+def test_customer_withdrawal_route_maps_closed_state_conflict_to_409(feedback_route_client):
+    feedback_route_client.state.withdrawal_conflict = True
+    response = feedback_route_client.client.post(
+        "/api/workspaces/7/feedback/v1/items/00000000-0000-4000-8000-000000000001/withdraw"
+    )
+
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "FEEDBACK_WITHDRAWAL_NOT_AVAILABLE"
