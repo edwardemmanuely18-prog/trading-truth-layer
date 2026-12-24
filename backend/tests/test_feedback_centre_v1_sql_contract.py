@@ -76,7 +76,7 @@ def test_fc_p02_security_privacy_intake_is_not_available_through_ordinary_custom
 
     assert "FEEDBACK_SECURITY_RESTRICTED_INTAKE_REQUIRED" in schema
     assert "FEEDBACK_SECURITY_SUBMISSION_MUST_REMAIN_PRIVATE" in schema
-    assert "prevent_security_details_in_ordinary_intake" in (
+    assert "Security/privacy submission uses the restricted intake flow" in (
         BACKEND_ROOT / "app" / "schemas" / "feedback_centre_v1.py"
     ).read_text(encoding="utf-8")
     assert "security_privacy" in service
