@@ -608,6 +608,39 @@ def set_rls_context(
     return dict(current)
 
 
+def set_verified_provider_connector_rls_context(
+    session: Session,
+    *,
+    workspace_id: Any,
+    connector_id: Any,
+) -> dict[str, str]:
+    """Apply the connector scope only after a DB verifier has authenticated its token.
+
+    Callers must first invoke the security-definer connector credential or pairing
+    verifier. The verifier's returned workspace and connector identity must be
+    passed unchanged here. This function never authenticates a bearer itself.
+    """
+    expected_workspace_id = _positive_id(workspace_id, "workspace_id")
+    expected_connector_id = _uuid_id(connector_id, "provider_connector_id")
+    existing = context_values(session)
+    allowed_existing = {"workspace_id", "provider_connector_id"}
+    if any(value for key, value in existing.items() if key not in allowed_existing):
+        raise RuntimeError("PROVIDER_CONNECTOR_RLS_SCOPE_REQUIRES_EXCLUSIVE_CONNECTOR_CONTEXT")
+    if existing.get("workspace_id") and existing["workspace_id"] != expected_workspace_id:
+        raise RuntimeError("PROVIDER_CONNECTOR_RLS_WORKSPACE_CONTEXT_MISMATCH")
+    if existing.get("provider_connector_id") and existing["provider_connector_id"] != expected_connector_id:
+        raise RuntimeError("PROVIDER_CONNECTOR_RLS_IDENTITY_CONTEXT_MISMATCH")
+
+    return set_rls_context(
+        session,
+        user_id=None,
+        workspace_id=expected_workspace_id,
+        api_client_credential_hash=None,
+        api_client_id=None,
+        provider_connector_id=expected_connector_id,
+    )
+
+
 def set_rls_market_environment_state_write_context(session: Session, enabled: bool = True) -> dict[str, str]:
     """Authorize a single authenticated API operation to mutate global ME state snapshots.
 
