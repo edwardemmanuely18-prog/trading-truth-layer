@@ -5829,7 +5829,7 @@
       "module": "app.api.routes.provider_connections",
       "endpoint": "get_provider_enrollment",
       "router_alias": "router",
-      "source_file": "api/routes/provider_connections.py",
+      "source_file": "app/api/routes/provider_connections.py",
       "policy_id": "workspace.provider_connections.verify.manage",
       "required_domain": "evidence_acquisition",
       "minimum_level": "operating",
@@ -5840,7 +5840,10 @@
       "review_note": "Uses the existing Provider Connections Verify/Manage policy in addition to workspace membership, operator authorization, Evidence Acquisition manage capability and Desktop Trading entitlement. No new permission grant or entitlement is introduced.",
       "inventory_purpose": "provider_enrollment_and_native_connector_lifecycle",
       "header_aliases": [],
-      "query_aliases": []
+      "query_aliases": [],
+      "dependencies": [
+        "require_route_policy(workspace.provider_connections.verify.manage)"
+      ]
     },
     {
       "method": "GET",
@@ -5848,7 +5851,7 @@
       "module": "app.api.routes.provider_connections",
       "endpoint": "get_provider_enrollment_catalog",
       "router_alias": "router",
-      "source_file": "api/routes/provider_connections.py",
+      "source_file": "app/api/routes/provider_connections.py",
       "policy_id": "workspace.provider_connections.verify.manage",
       "required_domain": "evidence_acquisition",
       "minimum_level": "operating",
@@ -5859,7 +5862,10 @@
       "review_note": "Uses the existing Provider Connections Verify/Manage policy in addition to workspace membership, operator authorization, Evidence Acquisition manage capability and Desktop Trading entitlement. No new permission grant or entitlement is introduced.",
       "inventory_purpose": "provider_enrollment_and_native_connector_lifecycle",
       "header_aliases": [],
-      "query_aliases": []
+      "query_aliases": [],
+      "dependencies": [
+        "require_route_policy(workspace.provider_connections.verify.manage)"
+      ]
     },
     {
       "method": "GET",
@@ -5867,7 +5873,7 @@
       "module": "app.api.routes.provider_connections",
       "endpoint": "list_provider_enrollments",
       "router_alias": "router",
-      "source_file": "api/routes/provider_connections.py",
+      "source_file": "app/api/routes/provider_connections.py",
       "policy_id": "workspace.provider_connections.verify.manage",
       "required_domain": "evidence_acquisition",
       "minimum_level": "operating",
@@ -5878,7 +5884,10 @@
       "review_note": "Uses the existing Provider Connections Verify/Manage policy in addition to workspace membership, operator authorization, Evidence Acquisition manage capability and Desktop Trading entitlement. No new permission grant or entitlement is introduced.",
       "inventory_purpose": "provider_enrollment_and_native_connector_lifecycle",
       "header_aliases": [],
-      "query_aliases": []
+      "query_aliases": [],
+      "dependencies": [
+        "require_route_policy(workspace.provider_connections.verify.manage)"
+      ]
     },
     {
       "method": "GET",
@@ -9702,7 +9711,7 @@
       "module": "app.api.routes.provider_connector_agent",
       "endpoint": "complete_provider_connector_command",
       "router_alias": "router",
-      "source_file": "api/routes/provider_connector_agent.py",
+      "source_file": "app/api/routes/provider_connector_agent.py",
       "policy_id": null,
       "required_domain": null,
       "minimum_level": null,
@@ -9715,7 +9724,13 @@
       ],
       "query_aliases": [],
       "inventory_purpose": "headless_native_provider_connector_control_plane",
-      "review_note": "Bearer token is hashed and verified against one operational connector before connector-scoped RLS is applied. Keep in security review until token expiry, revocation, row-scope, command replay and end-to-end device tests are accepted."
+      "review_note": "Bearer token is hashed and verified against one operational connector before connector-scoped RLS is applied. Keep in security review until token expiry, revocation, row-scope, command replay and end-to-end device tests are accepted.",
+      "dependencies": [
+        "get_db",
+        "set_provider_connector_credential_bootstrap_context",
+        "ttl_provider_connector_authenticate_v1",
+        "set_verified_provider_connector_rls_context"
+      ]
     },
     {
       "method": "POST",
@@ -9723,7 +9738,7 @@
       "module": "app.api.routes.provider_connector_agent",
       "endpoint": "claim_provider_connector_commands",
       "router_alias": "router",
-      "source_file": "api/routes/provider_connector_agent.py",
+      "source_file": "app/api/routes/provider_connector_agent.py",
       "policy_id": null,
       "required_domain": null,
       "minimum_level": null,
@@ -9738,7 +9753,13 @@
         "limit"
       ],
       "inventory_purpose": "headless_native_provider_connector_control_plane",
-      "review_note": "Bearer token is hashed and verified against one operational connector before connector-scoped RLS is applied. Keep in security review until token expiry, revocation, row-scope, command replay and end-to-end device tests are accepted."
+      "review_note": "Bearer token is hashed and verified against one operational connector before connector-scoped RLS is applied. Keep in security review until token expiry, revocation, row-scope, command replay and end-to-end device tests are accepted.",
+      "dependencies": [
+        "get_db",
+        "set_provider_connector_credential_bootstrap_context",
+        "ttl_provider_connector_authenticate_v1",
+        "set_verified_provider_connector_rls_context"
+      ]
     },
     {
       "method": "POST",
@@ -9746,7 +9767,7 @@
       "module": "app.api.routes.provider_connector_agent",
       "endpoint": "heartbeat_provider_connector",
       "router_alias": "router",
-      "source_file": "api/routes/provider_connector_agent.py",
+      "source_file": "app/api/routes/provider_connector_agent.py",
       "policy_id": null,
       "required_domain": null,
       "minimum_level": null,
@@ -9759,7 +9780,13 @@
       ],
       "query_aliases": [],
       "inventory_purpose": "headless_native_provider_connector_control_plane",
-      "review_note": "Bearer token is hashed and verified against one operational connector before connector-scoped RLS is applied. Keep in security review until token expiry, revocation, row-scope, command replay and end-to-end device tests are accepted."
+      "review_note": "Bearer token is hashed and verified against one operational connector before connector-scoped RLS is applied. Keep in security review until token expiry, revocation, row-scope, command replay and end-to-end device tests are accepted.",
+      "dependencies": [
+        "get_db",
+        "set_provider_connector_credential_bootstrap_context",
+        "ttl_provider_connector_authenticate_v1",
+        "set_verified_provider_connector_rls_context"
+      ]
     },
     {
       "method": "POST",
@@ -9767,7 +9794,7 @@
       "module": "app.api.routes.provider_connector_agent",
       "endpoint": "pair_provider_connector",
       "router_alias": "router",
-      "source_file": "api/routes/provider_connector_agent.py",
+      "source_file": "app/api/routes/provider_connector_agent.py",
       "policy_id": null,
       "required_domain": null,
       "minimum_level": null,
@@ -9778,7 +9805,13 @@
       "header_aliases": [],
       "query_aliases": [],
       "inventory_purpose": "headless_native_provider_connector_control_plane",
-      "review_note": "One-time challenge hash resolves a pending connector and Ed25519 signature proves private-key possession; connector-scoped RLS is applied only after challenge verification. Keep in security review until replay, expiry, RLS and end-to-end device tests are accepted."
+      "review_note": "One-time challenge hash resolves a pending connector and Ed25519 signature proves private-key possession; connector-scoped RLS is applied only after challenge verification. Keep in security review until replay, expiry, RLS and end-to-end device tests are accepted.",
+      "dependencies": [
+        "get_db",
+        "set_provider_connector_pairing_challenge_context",
+        "ttl_provider_connector_pairing_lookup_v1",
+        "set_verified_provider_connector_rls_context"
+      ]
     },
     {
       "method": "POST",
@@ -14678,7 +14711,7 @@
       "module": "app.api.routes.provider_connections",
       "endpoint": "cancel_provider_enrollment",
       "router_alias": "router",
-      "source_file": "api/routes/provider_connections.py",
+      "source_file": "app/api/routes/provider_connections.py",
       "policy_id": "workspace.provider_connections.verify.manage",
       "required_domain": "evidence_acquisition",
       "minimum_level": "operating",
@@ -14689,7 +14722,10 @@
       "review_note": "Uses the existing Provider Connections Verify/Manage policy in addition to workspace membership, operator authorization, Evidence Acquisition manage capability and Desktop Trading entitlement. No new permission grant or entitlement is introduced.",
       "inventory_purpose": "provider_enrollment_and_native_connector_lifecycle",
       "header_aliases": [],
-      "query_aliases": []
+      "query_aliases": [],
+      "dependencies": [
+        "require_route_policy(workspace.provider_connections.verify.manage)"
+      ]
     },
     {
       "method": "POST",
@@ -14697,7 +14733,7 @@
       "module": "app.api.routes.provider_connections",
       "endpoint": "enqueue_provider_enrollment_connector_command",
       "router_alias": "router",
-      "source_file": "api/routes/provider_connections.py",
+      "source_file": "app/api/routes/provider_connections.py",
       "policy_id": "workspace.provider_connections.verify.manage",
       "required_domain": "evidence_acquisition",
       "minimum_level": "operating",
@@ -14708,7 +14744,10 @@
       "review_note": "Uses the existing Provider Connections Verify/Manage policy in addition to workspace membership, operator authorization, Evidence Acquisition manage capability and Desktop Trading entitlement. No new permission grant or entitlement is introduced.",
       "inventory_purpose": "provider_enrollment_and_native_connector_lifecycle",
       "header_aliases": [],
-      "query_aliases": []
+      "query_aliases": [],
+      "dependencies": [
+        "require_route_policy(workspace.provider_connections.verify.manage)"
+      ]
     },
     {
       "method": "POST",
@@ -14716,7 +14755,7 @@
       "module": "app.api.routes.provider_connections",
       "endpoint": "revoke_provider_enrollment_connector",
       "router_alias": "router",
-      "source_file": "api/routes/provider_connections.py",
+      "source_file": "app/api/routes/provider_connections.py",
       "policy_id": "workspace.provider_connections.verify.manage",
       "required_domain": "evidence_acquisition",
       "minimum_level": "operating",
@@ -14727,7 +14766,10 @@
       "review_note": "Uses the existing Provider Connections Verify/Manage policy in addition to workspace membership, operator authorization, Evidence Acquisition manage capability and Desktop Trading entitlement. No new permission grant or entitlement is introduced.",
       "inventory_purpose": "provider_enrollment_and_native_connector_lifecycle",
       "header_aliases": [],
-      "query_aliases": []
+      "query_aliases": [],
+      "dependencies": [
+        "require_route_policy(workspace.provider_connections.verify.manage)"
+      ]
     },
     {
       "method": "POST",
@@ -14735,7 +14777,7 @@
       "module": "app.api.routes.provider_connections",
       "endpoint": "attach_provider_enrollment_connector",
       "router_alias": "router",
-      "source_file": "api/routes/provider_connections.py",
+      "source_file": "app/api/routes/provider_connections.py",
       "policy_id": "workspace.provider_connections.verify.manage",
       "required_domain": "evidence_acquisition",
       "minimum_level": "operating",
@@ -14746,7 +14788,10 @@
       "review_note": "Uses the existing Provider Connections Verify/Manage policy in addition to workspace membership, operator authorization, Evidence Acquisition manage capability and Desktop Trading entitlement. No new permission grant or entitlement is introduced.",
       "inventory_purpose": "provider_enrollment_and_native_connector_lifecycle",
       "header_aliases": [],
-      "query_aliases": []
+      "query_aliases": [],
+      "dependencies": [
+        "require_route_policy(workspace.provider_connections.verify.manage)"
+      ]
     },
     {
       "method": "POST",
@@ -14754,7 +14799,7 @@
       "module": "app.api.routes.provider_connections",
       "endpoint": "discover_ctrader_enrollment_accounts",
       "router_alias": "router",
-      "source_file": "api/routes/provider_connections.py",
+      "source_file": "app/api/routes/provider_connections.py",
       "policy_id": "workspace.provider_connections.verify.manage",
       "required_domain": "evidence_acquisition",
       "minimum_level": "operating",
@@ -14765,7 +14810,10 @@
       "review_note": "Uses the existing Provider Connections Verify/Manage policy in addition to workspace membership, operator authorization, Evidence Acquisition manage capability and Desktop Trading entitlement. No new permission grant or entitlement is introduced.",
       "inventory_purpose": "provider_enrollment_and_native_connector_lifecycle",
       "header_aliases": [],
-      "query_aliases": []
+      "query_aliases": [],
+      "dependencies": [
+        "require_route_policy(workspace.provider_connections.verify.manage)"
+      ]
     },
     {
       "method": "POST",
@@ -14773,7 +14821,7 @@
       "module": "app.api.routes.provider_connections",
       "endpoint": "select_ctrader_enrollment_account",
       "router_alias": "router",
-      "source_file": "api/routes/provider_connections.py",
+      "source_file": "app/api/routes/provider_connections.py",
       "policy_id": "workspace.provider_connections.verify.manage",
       "required_domain": "evidence_acquisition",
       "minimum_level": "operating",
@@ -14784,7 +14832,10 @@
       "review_note": "Uses the existing Provider Connections Verify/Manage policy in addition to workspace membership, operator authorization, Evidence Acquisition manage capability and Desktop Trading entitlement. No new permission grant or entitlement is introduced.",
       "inventory_purpose": "provider_enrollment_and_native_connector_lifecycle",
       "header_aliases": [],
-      "query_aliases": []
+      "query_aliases": [],
+      "dependencies": [
+        "require_route_policy(workspace.provider_connections.verify.manage)"
+      ]
     },
     {
       "method": "POST",
@@ -14792,7 +14843,7 @@
       "module": "app.api.routes.provider_connections",
       "endpoint": "complete_ctrader_enrollment_authorization",
       "router_alias": "router",
-      "source_file": "api/routes/provider_connections.py",
+      "source_file": "app/api/routes/provider_connections.py",
       "policy_id": "workspace.provider_connections.verify.manage",
       "required_domain": "evidence_acquisition",
       "minimum_level": "operating",
@@ -14803,7 +14854,10 @@
       "review_note": "Uses the existing Provider Connections Verify/Manage policy in addition to workspace membership, operator authorization, Evidence Acquisition manage capability and Desktop Trading entitlement. No new permission grant or entitlement is introduced.",
       "inventory_purpose": "provider_enrollment_and_native_connector_lifecycle",
       "header_aliases": [],
-      "query_aliases": []
+      "query_aliases": [],
+      "dependencies": [
+        "require_route_policy(workspace.provider_connections.verify.manage)"
+      ]
     },
     {
       "method": "POST",
@@ -14811,7 +14865,7 @@
       "module": "app.api.routes.provider_connections",
       "endpoint": "start_ctrader_enrollment_authorization",
       "router_alias": "router",
-      "source_file": "api/routes/provider_connections.py",
+      "source_file": "app/api/routes/provider_connections.py",
       "policy_id": "workspace.provider_connections.verify.manage",
       "required_domain": "evidence_acquisition",
       "minimum_level": "operating",
@@ -14822,7 +14876,10 @@
       "review_note": "Uses the existing Provider Connections Verify/Manage policy in addition to workspace membership, operator authorization, Evidence Acquisition manage capability and Desktop Trading entitlement. No new permission grant or entitlement is introduced.",
       "inventory_purpose": "provider_enrollment_and_native_connector_lifecycle",
       "header_aliases": [],
-      "query_aliases": []
+      "query_aliases": [],
+      "dependencies": [
+        "require_route_policy(workspace.provider_connections.verify.manage)"
+      ]
     },
     {
       "method": "POST",
@@ -14830,7 +14887,7 @@
       "module": "app.api.routes.provider_connections",
       "endpoint": "finalize_ctrader_enrollment",
       "router_alias": "router",
-      "source_file": "api/routes/provider_connections.py",
+      "source_file": "app/api/routes/provider_connections.py",
       "policy_id": "workspace.provider_connections.verify.manage",
       "required_domain": "evidence_acquisition",
       "minimum_level": "operating",
@@ -14841,7 +14898,10 @@
       "review_note": "Uses the existing Provider Connections Verify/Manage policy in addition to workspace membership, operator authorization, Evidence Acquisition manage capability and Desktop Trading entitlement. No new permission grant or entitlement is introduced.",
       "inventory_purpose": "provider_enrollment_and_native_connector_lifecycle",
       "header_aliases": [],
-      "query_aliases": []
+      "query_aliases": [],
+      "dependencies": [
+        "require_route_policy(workspace.provider_connections.verify.manage)"
+      ]
     },
     {
       "method": "POST",
@@ -14849,7 +14909,7 @@
       "module": "app.api.routes.provider_connections",
       "endpoint": "create_provider_enrollment",
       "router_alias": "router",
-      "source_file": "api/routes/provider_connections.py",
+      "source_file": "app/api/routes/provider_connections.py",
       "policy_id": "workspace.provider_connections.verify.manage",
       "required_domain": "evidence_acquisition",
       "minimum_level": "operating",
@@ -14862,7 +14922,10 @@
       "header_aliases": [
         "Idempotency-Key"
       ],
-      "query_aliases": []
+      "query_aliases": [],
+      "dependencies": [
+        "require_route_policy(workspace.provider_connections.verify.manage)"
+      ]
     },
     {
       "method": "POST",
