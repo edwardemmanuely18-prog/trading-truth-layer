@@ -1900,9 +1900,9 @@ class DatabaseEvidenceRegistryPersistence(
         """Yield claim-scoped Registry records from bounded keyset pages.
 
         Unlike ``workspace_records``, this materialization-only path does not
-        accumulate every converted domain record before returning. It keeps
-        at most one ORM page and one converted page alive, yields each domain
-        record to the serializer, and closes the RLS-scoped Session on exit.
+        accumulate every converted domain record before returning. It retains
+        at most one ORM page, yields one converted domain record at a time,
+        and respects ownership if called inside a shared batch-session scope.
         The normal list-returning API remains unchanged for other callers.
         """
         normalized_types = sorted(
@@ -2023,7 +2023,8 @@ class DatabaseEvidenceRegistryPersistence(
                 conversion_seconds * 1000.0, (time.perf_counter() - started) * 1000.0, batch_size,
             )
         finally:
-            self._close_session_safely(db)
+            self._close_operation_session(db)
+
     def workspace_discovery_records_page(
         self,
         workspace_id: int,
