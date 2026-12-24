@@ -836,7 +836,7 @@ def _report_document(*, artifact_id: UUID, artifact_version: int, artifact_type:
         generated_by="PTL artifact service",
         classification=ReportClassification(classification),
         intended_audience=ReportAudience(audience),
-        purpose="INTERNAL_ARTIFACT_PREVIEW",
+        purpose="Internal Artifact Preview",
         confidentiality_label="INTERNAL PREVIEW — NOT PUBLISHED",
         tags=("PTL", "INTERNAL_PREVIEW", artifact_type),
     )
@@ -1125,7 +1125,7 @@ def load_artifact_bytes(db: Session, *, workspace_id: int, artifact_id: UUID, ar
         ) from exc
     if _sha256(content) != str(row.content_sha256).lower() or len(content) != int(row.byte_length):
         raise PTLArtifactSourceUnavailable("The stored PTL artifact failed its SHA-256 or byte-length integrity check.")
-    if row.artifact_type in {"VERIFICATION_CERTIFICATE", "INSTITUTIONAL_CLAIM_REPORT"}:
+    if row.artifact_type in {"VERIFICATION_CERTIFICATE", "INSTITUTIONAL_CLAIM_REPORT", "ALLOCATOR_DUE_DILIGENCE_REPORT"}:
         metadata = _mapping(row.artifact_metadata_json)
         reference = metadata.get("public_artifact_proof_reference_id")
         if reference:
@@ -1336,8 +1336,52 @@ def _build_allocator_report(*, db: Session, ucs: ClaimOperationsService, workspa
             )),
         )),
     ]
+    selected_claim_rows = []
+    for context in contexts:
+        public_claim = _mapping(context.get("public_claim"))
+        definition = _mapping(public_claim.get("claim"))
+        lifecycle = _mapping(public_claim.get("claim_lifecycle"))
+        verification = _mapping(public_claim.get("verification"))
+        claim_number = context.get("claim_number") or definition.get("claim_number") or context.get("claim_id") or "Not supplied"
+        claim_type = definition.get("claim_type") or context.get("claim_type") or "Not supplied"
+        claim_version = int(context.get("version_number") or 0)
+        lifecycle_status = lifecycle.get("status") or "Not established"
+        verification_state = verification.get("state") or "Not available"
+        selected_claim_rows.append((
+            f"{claim_number} · {format_semantic_label(claim_type)}",
+            str(definition.get("name") or context.get("claim_name") or "Canonical claim"),
+            f"Version {claim_version} · {format_semantic_label(lifecycle_status)}",
+            format_semantic_label(verification_state),
+        ))
+    sections.append(ReportSection(
+        section_id="selected_claim_register",
+        title="Selected canonical claim register",
+        blocks=(
+            ParagraphBlock(
+                block_id="selected-claims-intro",
+                text="The following claim versions were explicitly selected for this allocator assessment. Each claim is assessed independently; selection does not imply a canonical legal, operational or ownership relationship with the subject.",
+            ),
+            TableBlock(
+                block_id="selected-claims-table",
+                title="Selected claim versions",
+                columns=("Claim and type", "Canonical claim", "Version and lifecycle", "Verification result"),
+                rows=tuple(selected_claim_rows),
+            ),
+        ),
+    ))
     for index, context in enumerate(contexts, start=1):
-        sections.extend(_claim_sections(context, include_evidence=True, include_ti=True, include_history=True, prefix=f"claim_{index}_"))
+        public_claim = _mapping(context.get("public_claim"))
+        definition = _mapping(public_claim.get("claim"))
+        claim_number = context.get("claim_number") or definition.get("claim_number") or context.get("claim_id")
+        claim_name = str(definition.get("name") or context.get("claim_name") or "Canonical claim").strip()[:100]
+        claim_sections = _claim_sections(
+            context, include_evidence=True, include_ti=True, include_history=True,
+            prefix=f"claim_{index}_",
+        )
+        sections.extend(
+            section.model_copy(update={"title": f"Claim {claim_number} — {claim_name}: {section.title}"})
+            for section in claim_sections
+        )
     sources = []
     methods = []
     source_internal_refs = []
@@ -1345,13 +1389,25 @@ def _build_allocator_report(*, db: Session, ucs: ClaimOperationsService, workspa
     for context in contexts:
         claim = _mapping(context["public_claim"])
         verification = _mapping(claim.get("verification"))
+        claim_hash = str(context.get("claim_hash") or "").strip().lower()
+        if not re.fullmatch(r"[0-9a-f]{64}", claim_hash):
+            raise PTLArtifactSourceUnavailable(
+                f"Selected canonical claim {context.get('claim_number') or context['claim_id']} "
+                "does not expose a valid immutable SHA-256 source hash."
+            )
+        canonical_snapshot_ref = str(context.get("canonical_snapshot_ref") or "").strip()
+        if not canonical_snapshot_ref or len(canonical_snapshot_ref) > 240:
+            raise PTLArtifactSourceUnavailable(
+                f"Selected canonical claim {context.get('claim_number') or context['claim_id']} "
+                "does not expose an exact canonical UCS snapshot reference."
+            )
         sources.append({
-            "source_ref": f"Canonical claim {context.get('claim_number') or context['claim_id']} · version {context['version_number']}",
+            "source_ref": f"Canonical claim {context.get('claim_number') or context['claim_id']} · claim ID {context['claim_id']} · version {context['version_number']} · snapshot {canonical_snapshot_ref}",
             "source_domain": "CLAIM_OPERATIONS_UCS",
             "object_type": "LOCKED_PUBLIC_CLAIM_VERSION",
             "source_version": str(context["version_number"]),
-            "source_snapshot_ref": str(context["canonical_snapshot_ref"]),
-            "content_sha256": context.get("claim_hash"),
+            "source_snapshot_ref": canonical_snapshot_ref,
+            "content_sha256": claim_hash,
             "scope": f"{context['scope'].get('period_start') or 'start not supplied'} to {context['scope'].get('period_end') or 'end not supplied'}",
             "relationship": "SELECTED_REPORT_INPUT",
             "captured_at": datetime.now(timezone.utc),
@@ -1384,7 +1440,7 @@ def _build_allocator_report(*, db: Session, ucs: ClaimOperationsService, workspa
                 raise PTLArtifactValidationError(
                     f"Conflicting canonical method metadata for {method_ref}."
                 )
-        source_internal_refs.append({"claim_id": context["claim_id"], "version_number": context["version_number"], "ucs_snapshot_ref": context["canonical_snapshot_ref"]})
+        source_internal_refs.append({"claim_id": context["claim_id"], "version_number": context["version_number"], "ucs_snapshot_ref": canonical_snapshot_ref})
         for name in ("evidence_transparency", "trust_intelligence", "historical"):
             proj = _mapping(context.get(name))
             if proj.get("status") == "SOURCE_UNAVAILABLE":
@@ -1619,14 +1675,30 @@ def create_artifact(db: Session, *, ucs: ClaimOperationsService, workspace_id: i
     # DISABLED preserves the PTL-local legacy write path; ENFORCE requires the
     # runtime and does not permit a local-storage fallback.
     integrity_runtime = resolve_ptl_runtime_for_registration(db, workspace_id)
-    non_claim_report_type = artifact_type in {"ALLOCATOR_DUE_DILIGENCE_REPORT", "INVESTIGATION_REPORT_PROJECTION"}
+    non_claim_report_type = artifact_type == "INVESTIGATION_REPORT_PROJECTION"
     if non_claim_report_type:
         from app.services.public_report_verification_v2.service import public_report_verification_enabled
         if public_report_verification_enabled() and integrity_runtime is None:
             raise PTLArtifactSourceUnavailable(
                 "V2 non-claim report generation requires an available shared AIV2 registration runtime."
             )
-    proof_eligible_type = artifact_type in {"VERIFICATION_CERTIFICATE", "INSTITUTIONAL_CLAIM_REPORT"}
+    if artifact_type == "ALLOCATOR_DUE_DILIGENCE_REPORT":
+        # Allocator reports are integrity-verifiable artifacts, not published RPT2
+        # summaries. Do not emit a PDF that lacks its exact AIV2 proof locator.
+        if integrity_runtime is None:
+            raise PTLArtifactSourceUnavailable(
+                "Allocator due-diligence reports require the independent AIV2 registration runtime."
+            )
+        if not _public_verification_enabled():
+            raise PTLArtifactSourceUnavailable(
+                "Allocator due-diligence reports require enabled AIV2 public artifact verification."
+            )
+
+    proof_eligible_type = artifact_type in {
+        "VERIFICATION_CERTIFICATE",
+        "INSTITUTIONAL_CLAIM_REPORT",
+        "ALLOCATOR_DUE_DILIGENCE_REPORT",
+    }
     if proof_eligible_type and integrity_runtime is not None and not _public_verification_enabled():
         raise PTLArtifactSourceUnavailable(
             "Automatic public artifact-proof enrollment is required for eligible reports, but public verification is disabled by the approved AIV2 runtime configuration."
@@ -1679,7 +1751,18 @@ def create_artifact(db: Session, *, ucs: ClaimOperationsService, workspace_id: i
                 artifact_id=artifact_id, artifact_version=artifact_version,
             )
             _log_ptl_performance("artifact.allocator_source_assembly", source_assembly_started, workspace_id=workspace_id, artifact_type=artifact_type, selected_claim_count=len(payload.claims))
-            metadata = {"source_kind": "PTL_SUBJECT_AND_SELECTED_CANONICAL_CLAIMS", "publication_authorized": False}
+            metadata = {
+                "source_kind": "PTL_SUBJECT_AND_SELECTED_CANONICAL_CLAIMS",
+                "publication_authorized": False,
+                "public_artifact_proof_enrollment": "AUTOMATIC_ON_SUCCESSFUL_AIV2_REGISTRATION",
+                "public_artifact_proof_reference_id": str(proof_verification_id),
+            }
+            # Bind the QR to the exact artifact/version UUID before rendering.
+            # The opaque reference resolves only to the AIV2 proof projection;
+            # it never grants access to the PDF or authorizes publication.
+            verification_ref = str(proof_verification_id)
+            verification_uri = _canonical_artifact_verification_url(proof_verification_id)
+            verification_kind = "REPORT_ARTIFACT"
         elif artifact_type == "INVESTIGATION_REPORT_PROJECTION":
             document, lineage, scope, title = _build_investigation_projection(
                 db=db, workspace_id=workspace_id, handoff_id=str(payload.handoff_id),
@@ -1787,11 +1870,10 @@ def create_artifact(db: Session, *, ucs: ClaimOperationsService, workspace_id: i
                 request_started=request_started,
             )
 
-        # New non-claim report artifacts receive one RPT2 identity before final
-        # rendering. The QR is embedded before AIV2 hashes/signs the final PDF.
-        # The locator remains unavailable until the independent PTL review publishes
-        # the exact same report_id. Claim QR and legacy V1 producers are untouched.
-        if artifact_type in {"ALLOCATOR_DUE_DILIGENCE_REPORT", "INVESTIGATION_REPORT_PROJECTION"} and integrity_runtime is not None:
+        # IIS investigation projections use the separate RPT2 publication lifecycle.
+        # Allocator due-diligence reports use the artifact-specific AIV2 proof locator
+        # prepared above, because an internal preview must verify before publication.
+        if artifact_type == "INVESTIGATION_REPORT_PROJECTION" and integrity_runtime is not None:
             from app.services.public_report_verification_v2.service import public_report_verification_enabled
             if public_report_verification_enabled():
                 from app.services.public_report_verification_v2.producer_integration import (

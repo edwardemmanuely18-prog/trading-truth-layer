@@ -6,6 +6,10 @@ on:
       - main
     paths:
       - "backend/app/services/public_trust_layer_v2/services/artifact_service.py"
+      - "backend/app/services/artifact_integrity_v2/public_verification.py"
+      - "backend/tests/artifact_integrity_v2/test_ptl_artifact_integrity_bridge.py"
+      - "backend/tests/test_artifact_public_verification_v2.py"
+      - "backend/app/services/public_trust_layer_v2/tests/test_ptl_07_report_display_qr.py"
       - "backend/app/services/public_trust_layer_v2/commercial_entitlements.py"
       - "backend/app/services/entitlements_v2/resource_mappings.py"
       - "backend/app/services/reporting_v2/renderers/**"
@@ -83,6 +87,8 @@ jobs:
           python -m compileall -q \
             app/main.py \
             app/services/public_trust_layer_v2/services/artifact_service.py \
+            app/services/artifact_integrity_v2/public_verification.py \
+            tests/artifact_integrity_v2/test_ptl_artifact_integrity_bridge.py \
             app/services/public_trust_layer_v2/commercial_entitlements.py \
             app/services/entitlements_v2/resource_mappings.py \
             app/services/reporting_v2/renderers \
@@ -94,6 +100,9 @@ jobs:
           python -m pytest -q \
             tests/test_ptl_artifact_generation_entitlement_contract.py \
             app/services/public_trust_layer_v2/tests/test_ptl_07_artifacts.py \
+            app/services/public_trust_layer_v2/tests/test_ptl_07_report_display_qr.py \
+            tests/artifact_integrity_v2/test_ptl_artifact_integrity_bridge.py \
+            tests/test_artifact_public_verification_v2.py \
             app/services/reporting_v2/tests/test_pdf_renderer.py \
             app/services/reporting_v2/tests/test_pdf_renderer_browser_runtime.py \
             app/services/reporting_v2/tests/test_reportlab_allocator_renderer.py

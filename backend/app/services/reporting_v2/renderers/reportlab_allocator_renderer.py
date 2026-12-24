@@ -144,7 +144,7 @@ def _styles() -> dict[str, ParagraphStyle]:
         ),
         "table_cell": ParagraphStyle(
             "TTLTableCell", parent=base, fontName="Helvetica", fontSize=7.1,
-            leading=9.2, textColor=INK, spaceAfter=0,
+            leading=8.8, textColor=INK, spaceAfter=0, splitLongWords=1, wordWrap="CJK",
         ),
         "toc": ParagraphStyle(
             "TTLTOC", parent=base, fontName="Helvetica", fontSize=8.5,
@@ -157,8 +157,28 @@ def _styles() -> dict[str, ParagraphStyle]:
     }
 
 
+def _display_semantic_codes(value: str) -> str:
+    """Humanise known status codes while preserving opaque IDs and symbols."""
+    semantic_codes = {
+        "ESTABLISHMENT_READY",
+        "NOT_ESTABLISHED",
+        "GENERATED_INTERNAL_PREVIEW",
+        "NOT_APPROVED_FOR_PUBLICATION",
+        "SOURCE_UNAVAILABLE",
+        "NOT_CLASSIFIED_BY_PTL",
+        "TVS_V1",
+        "TVS_V2",
+    }
+    raw = str(value or "")
+    return re.sub(
+        r"\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b",
+        lambda match: format_semantic_label(match.group(0))
+        if match.group(0) in semantic_codes else match.group(0),
+        raw,
+    )
+
 def _markdown_markup(value: str) -> str:
-    safe = escape(str(value or ""))
+    safe = escape(_display_semantic_codes(str(value or "")))
     safe = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", safe)
     safe = re.sub(r"(?<!\*)\*([^*]+)\*(?!\*)", r"<i>\1</i>", safe)
     return safe.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "<br/>")
@@ -362,7 +382,7 @@ class ReportLabAllocatorPDFRenderer:
             ]))
             story.extend([metadata_table, Spacer(1, 12 * mm)])
             if document.metadata.purpose:
-                story.append(Paragraph(f"<b>Purpose:</b> {escape(document.metadata.purpose)}", styles["body"]))
+                story.append(Paragraph(f"<b>Purpose:</b> {escape(format_semantic_label(document.metadata.purpose))}", styles["body"]))
             story.append(PageBreak())
 
         if document.include_contents:
@@ -663,7 +683,10 @@ class ReportLabAllocatorPDFRenderer:
             PageBreak(),
             Paragraph("Source register and lineage", styles["section"]),
             Paragraph("This register identifies the canonical sources and methods referenced by the report input snapshot. It is not a publication approval.", styles["body"]),
-            Paragraph(f"<b>Snapshot reference:</b> {escape(lineage.snapshot_ref)}", styles["small"]),
+            Paragraph(
+                f"<b>Snapshot reference:</b> {escape(format_semantic_label(lineage.snapshot_ref.split(':', 1)[0]) + (':' + lineage.snapshot_ref.split(':', 1)[1] if ':' in lineage.snapshot_ref else ''))}",
+                styles["small"],
+            ),
             Paragraph(f"<b>Snapshot SHA-256:</b> {escape(lineage.snapshot_sha256 or 'Not supplied')}", styles["small"]),
             Paragraph(f"<b>Captured:</b> {escape(format_timestamp(lineage.captured_at))}", styles["small"]),
         ]
@@ -674,11 +697,11 @@ class ReportLabAllocatorPDFRenderer:
             for source in lineage.sources:
                 data.append([
                     Paragraph(escape(source.source_ref), styles["table_cell"]),
-                    Paragraph(escape(f"{source.source_domain} / {source.object_type}"), styles["table_cell"]),
-                    Paragraph(escape(f"{source.source_version} / {source.relationship}"), styles["table_cell"]),
+                    Paragraph(escape(f"{format_semantic_label(source.source_domain)} / {format_semantic_label(source.object_type)}"), styles["table_cell"]),
+                    Paragraph(escape(f"{source.source_version} / {format_semantic_label(source.relationship)}"), styles["table_cell"]),
                     Paragraph(escape(source.content_sha256 or source.source_snapshot_ref or "Not supplied"), styles["table_cell"]),
                 ])
-            table = LongTable(data, colWidths=[width * 0.28, width * 0.22, width * 0.22, width * 0.28], repeatRows=1, hAlign="LEFT")
+            table = LongTable(data, colWidths=[width * 0.24, width * 0.22, width * 0.24, width * 0.30], repeatRows=1, hAlign="LEFT")
             table.setStyle(TableStyle([
                 ("BACKGROUND", (0, 0), (-1, 0), INK),
                 ("ROWBACKGROUNDS", (0, 1), (-1, -1), [WHITE, SURFACE]),
@@ -694,7 +717,7 @@ class ReportLabAllocatorPDFRenderer:
             output.append(Paragraph("Methods", styles["subsection"]))
             output.extend(
                 Paragraph(
-                    f"<b>{escape(method.method_name)}</b> · {escape(method.method_version)}"
+                    f"<b>{escape(format_semantic_label(method.method_name))}</b> · {escape(method.method_version)}"
                     + f"<br/><b>Method reference:</b> {escape(method.method_ref)}"
                     + (f"<br/>{escape(method.description)}" if method.description else ""),
                     styles["body"],

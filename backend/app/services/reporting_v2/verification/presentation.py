@@ -21,18 +21,19 @@ class VerificationPresentation:
 _REPORT_ARTIFACT = VerificationPresentation(
     title="VERIFY REPORT AUTHENTICITY",
     description=(
-        "Scan to open the authoritative verification record for this report artifact. "
-        "Compare the registered SHA-256 digest with the downloaded PDF to check file integrity. "
-        "The QR route does not independently verify the downloaded PDF bytes."
+        "Scan to open the independent verification record for this exact report artifact version. "
+        "The service verifies the Ed25519 manifest signature and signing-key trust state, then "
+        "provides the registered SHA-256 fingerprint for local comparison with the saved PDF."
     ),
     image_alt="QR code opening the authoritative report-artifact verification record",
     reference_label="Artifact reference",
     link_label="Open report verification record",
     page_id="report-artifact-verification",
     page_note=(
-        "This QR opens the authoritative verification record for this report artifact. "
-        "It does not independently verify the downloaded PDF bytes. Compare the registered "
-        "artifact SHA-256 digest with the downloaded file to check file integrity."
+        "This QR opens the independent verification record for this exact report artifact version. "
+        "The service verifies the signed AIV2 manifest and trusted signing-key state. Select the "
+        "saved PDF on the verification page to compare its SHA-256 fingerprint locally. The PDF "
+        "is not uploaded, and the locator does not publish or distribute the report."
     ),
 )
 
