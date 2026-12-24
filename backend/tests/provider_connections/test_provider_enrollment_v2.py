@@ -30,6 +30,10 @@ from app.services.provider_connections.enrollment_v2 import (
     ProviderEnrollmentError,
     ProviderEnrollmentService,
 )
+from app.services.provider_connections import service as provider_connections_service_module
+from app.services.provider_connections.service import ProviderConnectionsService
+from app.services.provider_connections.registry import ConnectionRegistry
+from app.services.provider_connections.persistence.memory import MemoryConnectionPersistence
 import app.services.provider_connections.ctrader_enrollment as ctrader_enrollment_module
 
 
@@ -723,3 +727,111 @@ def test_ctrader_enrollment_adapter_completes_oauth_discovery_selection_and_fina
             code="synthetic-one-time-code",
             state=state,
         )
+
+
+
+def test_ctrader_desktop_finalization_uses_server_only_tokens_and_persists_ciphertext(
+    monkeypatch,
+):
+    captured = {}
+    registry = ConnectionRegistry()
+    persistence = MemoryConnectionPersistence()
+    service = ProviderConnectionsService(registry=registry, persistence=persistence)
+
+    monkeypatch.setattr(
+        "app.services.entitlements_v2.provider_connection_capacity.provider_connection_metering_enabled",
+        lambda: False,
+    )
+    monkeypatch.setattr(
+        service,
+        "_find_existing_connection_for_create",
+        lambda **_kwargs: None,
+    )
+    monkeypatch.setattr(
+        service,
+        "_build_desktop_provider",
+        lambda **kwargs: captured.setdefault("runtime_credentials", dict(kwargs["credentials"])) or SimpleNamespace(connected=False),
+    )
+    monkeypatch.setattr(
+        service,
+        "_stage_provider_connection_create",
+        lambda runtime_connection, **_kwargs: (False, None),
+    )
+
+    def fake_seal(**kwargs):
+        captured["sealed_tokens"] = {
+            "access_token": kwargs["access_token"],
+            "refresh_token": kwargs["refresh_token"],
+        }
+        return {
+            "version": 1,
+            "status": "ACTIVE",
+            "ciphertext": "authenticated-ciphertext-only",
+            "expires_at": "2026-12-24T14:00:00+00:00",
+            "updated_at": "2026-12-24T13:00:00+00:00",
+        }
+
+    monkeypatch.setattr(
+        provider_connections_service_module,
+        "seal_ctrader_token_bundle",
+        fake_seal,
+    )
+
+    registered = {}
+
+    def fake_register(runtime, **_kwargs):
+        registered["connection"] = runtime.connection
+        return runtime.connection
+
+    monkeypatch.setattr(service, "_register_connection", fake_register)
+
+    result = service.create_desktop_connection(
+        workspace_id=41,
+        provider="cTrader",
+        connection_name="Enrollment handoff test",
+        environment="demo",
+        synchronization_profile="complete_verification",
+        evidence_categories=["trades", "orders", "deals", "positions", "account", "balance", "equity", "margin", "history", "symbols"],
+        # This is the safe ordinary settings payload. OAuth token values are
+        # supplied separately through the internal server-only argument.
+        credentials={"account_id": "987654321", "expires_in": 3600},
+        credential_reference=None,
+        actor_user_id=72,
+        defer_runtime_activation=True,
+        ctrader_enrollment_token_bundle={
+            "access_token": "server-only-access-token",
+            "refresh_token": "server-only-refresh-token",
+        },
+        ctrader_account_identity_ciphertext="encrypted-account-id",
+        ctrader_account_ref="a" * 64,
+        ctrader_enrollment_id="enrollment-handoff-test",
+        ctrader_account_projection={
+            "account_ref": "a" * 64,
+            "account_name": "Demo portfolio",
+            "account_type": "Cash",
+            "currency": "USD",
+            "status": "active",
+            "environment": "demo",
+        },
+    )
+
+    persisted = registered["connection"].configuration
+    assert result.id == registered["connection"].id
+    assert registered["connection"].status.value == "disconnected"
+    assert captured["runtime_credentials"]["access_token"] == "server-only-access-token"
+    assert captured["runtime_credentials"]["refresh_token"] == "server-only-refresh-token"
+    assert captured["sealed_tokens"] == {
+        "access_token": "server-only-access-token",
+        "refresh_token": "server-only-refresh-token",
+    }
+    assert persisted[provider_connections_service_module.CTRADER_OAUTH_VAULT_KEY]["ciphertext"] == "authenticated-ciphertext-only"
+    assert persisted["ctrader_account_identity_ciphertext"] == "encrypted-account-id"
+    assert persisted["ctrader_account_ref"] == "a" * 64
+    assert persisted["ctrader_enrollment_id"] == "enrollment-handoff-test"
+    assert "account_id" not in persisted.get("credentials", {})
+    assert "access_token" not in persisted.get("credentials", {})
+    assert "refresh_token" not in persisted.get("credentials", {})
+    assert "987654321" not in str(persisted)
+    assert "server-only-access-token" not in str(persisted)
+    assert "server-only-refresh-token" not in str(persisted)
+
