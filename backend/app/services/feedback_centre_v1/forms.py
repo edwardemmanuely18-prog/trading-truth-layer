@@ -1,8 +1,15 @@
 """Versioned dynamic form and safe contextual-capture contracts for Feedback Centre V1."""
 from __future__ import annotations
 
+import re
 from typing import Any
 
+
+FORM_VERSION = "1.0"
+MAX_FORM_ANSWER_FIELDS = 12
+MAX_FORM_ANSWER_CHARACTERS = 8000
+
+_RELEASE_IDENTIFIER_PATTERN = re.compile(r"^[A-Za-z0-9._+-]{1,80}$")
 
 # Route identifiers are stable application surface codes, never URLs or query strings.
 ALLOWED_CONTEXT_ROUTE_KEYS = frozenset(
@@ -36,18 +43,13 @@ _FORM_FIELDS: dict[str, tuple[dict[str, Any], ...]] = {
     "improvement_suggestion": (
         {"key": "current_process", "label": "How do you handle this today?", "field_type": "textarea", "required": False, "max_length": 1800, "help_text": "Describe the current process."},
         {"key": "desired_outcome", "label": "What would be better?", "field_type": "textarea", "required": False, "max_length": 1800, "help_text": "Describe the improvement you want."},
-        {"key": "frequency", "label": "How often is this needed?", "field_type": "text", "required": False, "max_length": 120, "help_text": "For example: daily, weekly or every attempt."},
     ),
     "feature_request": (
         {"key": "target_user", "label": "Who would benefit?", "field_type": "text", "required": False, "max_length": 240, "help_text": "Describe the user group, not a named individual."},
         {"key": "capability_requested", "label": "What capability is missing?", "field_type": "textarea", "required": False, "max_length": 1800, "help_text": "Describe the capability."},
         {"key": "expected_benefit", "label": "What outcome would it create?", "field_type": "textarea", "required": False, "max_length": 1500, "help_text": "Describe the expected benefit."},
-        {"key": "frequency", "label": "How often is it needed?", "field_type": "text", "required": False, "max_length": 120, "help_text": "For example: daily, weekly or every attempt."},
     ),
     "bug_report": (
-        {"key": "expected_outcome", "label": "Expected result", "field_type": "textarea", "required": False, "max_length": 2000, "help_text": "What should have happened?"},
-        {"key": "actual_outcome", "label": "Observed result", "field_type": "textarea", "required": False, "max_length": 2000, "help_text": "What actually happened?"},
-        {"key": "reproduction_steps", "label": "Steps to reproduce", "field_type": "textarea", "required": False, "max_length": 2500, "help_text": "Use numbered steps. Do not paste scripts or executable markup."},
         {"key": "workaround", "label": "Workaround", "field_type": "textarea", "required": False, "max_length": 1200, "help_text": "Describe any safe workaround."},
     ),
     "performance": (
@@ -131,13 +133,21 @@ def validate_context_route_key(value: str | None) -> str | None:
     return value
 
 
+def validate_release_identifier(value: str | None) -> str | None:
+    if value is None:
+        return None
+    if not _RELEASE_IDENTIFIER_PATTERN.fullmatch(value):
+        raise ValueError("release_identifier must be a non-sensitive version identifier")
+    return value
+
+
 def validate_form_answers(feedback_type_code: str, answers: object) -> dict[str, str]:
     if answers is None:
         return {}
     if not isinstance(answers, dict):
         raise ValueError("form_answers must be an object")
-    if len(answers) > 12:
-        raise ValueError("form_answers may contain at most 12 fields")
+    if len(answers) > MAX_FORM_ANSWER_FIELDS:
+        raise ValueError(f"form_answers may contain at most {MAX_FORM_ANSWER_FIELDS} fields")
     permitted = {field["key"]: field for field in _FORM_FIELDS.get(feedback_type_code, ())}
     if feedback_type_code not in _FORM_FIELDS:
         raise ValueError("FEEDBACK_FORM_TYPE_UNSUPPORTED")
@@ -154,23 +164,31 @@ def validate_form_answers(feedback_type_code: str, answers: object) -> dict[str,
             raise ValueError(f"FEEDBACK_FORM_FIELD_TOO_LONG:{key}")
         total_length += len(clean)
         normalized[key] = clean
-    if total_length > 8000:
+    if total_length > MAX_FORM_ANSWER_CHARACTERS:
         raise ValueError("FEEDBACK_FORM_ANSWERS_TOO_LARGE")
     return normalized
 
 
-def get_feedback_form_catalogue() -> dict[str, Any]:
+def get_feedback_form_catalogue(active_type_codes: set[str] | None = None) -> dict[str, Any]:
     common_fields = [
         {"key": "feedback_type_code", "label": "Feedback type", "field_type": "select", "required": True},
         {"key": "sentiment_code", "label": "Sentiment", "field_type": "select", "required": False},
         {"key": "product_area_code", "label": "Product area", "field_type": "select", "required": True},
         {"key": "title", "label": "Title", "field_type": "text", "required": True, "max_length": 160},
-        {"key": "description", "label": "Description", "field_type": "textarea", "required": True, "max_length": 10000},
-        {"key": "visibility", "label": "Visibility", "field_type": "select", "required": True, "default": "PRIVATE"},
+        {"key": "description", "label": "Description", "field_type": "textarea", "required": True, "max_length": 10000, "help_text": "Do not include credentials, account identifiers, full logs or unrelated customer records."},
+        {"key": "expected_outcome", "label": "Expected result", "field_type": "textarea", "required": False, "max_length": 5000, "visible_for": ["bug_report"]},
+        {"key": "actual_outcome", "label": "Observed result", "field_type": "textarea", "required": False, "max_length": 5000, "visible_for": ["bug_report"]},
+        {"key": "reproduction_steps", "label": "Steps to reproduce", "field_type": "textarea", "required": False, "max_length": 5000, "visible_for": ["bug_report"], "help_text": "Use numbered text only; do not paste scripts or executable markup."},
+        {"key": "frequency_code", "label": "Frequency", "field_type": "select", "required": False, "options": ["once", "intermittent", "frequent", "every_attempt", "unknown"], "visible_for": ["improvement_suggestion", "feature_request", "bug_report", "performance", "reliability", "integration"]},
+        {"key": "user_reported_impact", "label": "Impact level", "field_type": "select", "required": False, "options": ["LOW", "MEDIUM", "HIGH", "CRITICAL"]},
+        {"key": "user_impact", "label": "Describe the impact", "field_type": "textarea", "required": False, "max_length": 2500},
+        {"key": "visibility", "label": "Visibility", "field_type": "select", "required": True, "default": "PRIVATE", "options": ["PRIVATE", "WORKSPACE_SHARED"], "help_text": "Private means only you can see your submission. Workspace-shared makes it visible to authorized workspace members."},
         {"key": "allow_contact", "label": "May TTL contact you in-app?", "field_type": "boolean", "required": True, "default": True},
     ]
     forms = []
     for code, fields in _FORM_FIELDS.items():
+        if active_type_codes is not None and code not in active_type_codes:
+            continue
         display_name, description = _FORM_LABELS[code]
         forms.append({
             "type_code": code,
@@ -179,7 +197,7 @@ def get_feedback_form_catalogue() -> dict[str, Any]:
             "fields": [dict(field) for field in fields],
         })
     return {
-        "version": "1.0",
+        "version": FORM_VERSION,
         "default_visibility": "PRIVATE",
         "common_fields": common_fields,
         "forms": forms,
@@ -190,6 +208,11 @@ def get_feedback_form_catalogue() -> dict[str, Any]:
             "capture_page_content": False,
             "capture_credentials": False,
             "capture_provider_or_trading_data": False,
+        },
+        "attachments": {
+            "enabled": False,
+            "state": "DEFERRED_PENDING_PRIVATE_STORAGE_AND_SCANNING_ACCEPTANCE",
+            "instruction": "Do not upload files in this release. Uploads will be enabled only after private storage ACLs, malware scanning, per-download authorization and retention approval pass acceptance.",
         },
         "security_privacy": {
             "ordinary_intake_available": False,
