@@ -17,6 +17,10 @@ on:
       - "backend/app/services/institutional_evidence_connectivity/**"
       - "backend/tests/test_evidence_registry_claim_query_performance.py"
       - "backend/tests/test_claim_registry_memory_projection.py"
+      - "backend/tests/test_ucs_memory_telemetry.py"
+      - "backend/tests/test_ucs_snapshot_memory_compaction.py"
+      - "backend/app/services/claim_operations_v2/memory_telemetry.py"
+      - "backend/app/services/claim_operations_v2/claim_service.py"
       - "backend/tests/test_claim_operations_v2_route.py"
       - "backend/tests/test_a0_3_route_policy_registry.py"
       - "backend/app/api/routes/claim_operations_v2.py"
@@ -79,6 +83,8 @@ jobs:
             app/api/routes/claim_operations_v2.py \
             app/services/evidence_registry_v2_service.py \
             app/services/evidence_registry_v2/persistence/database.py \
+            app/services/claim_operations_v2/claim_service.py \
+            app/services/claim_operations_v2/memory_telemetry.py \
             app/services/reporting_v2/renderers/browser_runtime.py
 
       - name: Run Evidence Acquisition projection regressions
@@ -88,6 +94,8 @@ jobs:
             tests/provider_connections/test_workspace_connection_summary_readonly.py \
             tests/test_evidence_registry_claim_query_performance.py \
             tests/test_claim_registry_memory_projection.py \
+            tests/test_ucs_memory_telemetry.py \
+            tests/test_ucs_snapshot_memory_compaction.py \
             tests/test_claim_operations_v2_route.py \
             tests/test_a0_3_route_policy_registry.py \
             app/services/reporting_v2/tests/test_pdf_renderer_browser_runtime.py \
