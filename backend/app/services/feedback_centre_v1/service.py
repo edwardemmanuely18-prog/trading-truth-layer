@@ -85,6 +85,24 @@ def list_active_categories(db: Session) -> list[dict[str, Any]]:
     ]
 
 
+def validate_active_feedback_selections(db: Session, payload: dict[str, Any]) -> None:
+    active = list_active_categories(db)
+    active_by_kind = {
+        kind: {row["code"] for row in active if row["category_kind"] == kind}
+        for kind in ("TYPE", "SENTIMENT", "PRODUCT_AREA", "FREQUENCY")
+    }
+
+    if payload.get("feedback_type_code") not in active_by_kind["TYPE"]:
+        raise ValueError("FEEDBACK_TYPE_CODE_INACTIVE_OR_INVALID")
+    if payload.get("product_area_code") not in active_by_kind["PRODUCT_AREA"]:
+        raise ValueError("FEEDBACK_PRODUCT_AREA_INACTIVE_OR_INVALID")
+    if payload.get("sentiment_code", "unspecified") not in active_by_kind["SENTIMENT"]:
+        raise ValueError("FEEDBACK_SENTIMENT_INACTIVE_OR_INVALID")
+    frequency = payload.get("frequency_code")
+    if frequency is not None and frequency not in active_by_kind["FREQUENCY"]:
+        raise ValueError("FEEDBACK_FREQUENCY_INACTIVE_OR_INVALID")
+
+
 def get_active_feedback_form_catalogue(db: Session) -> dict[str, Any]:
     categories = list_active_categories(db)
     by_kind = {
@@ -132,6 +150,7 @@ def create_feedback_item(
     )
     payload["route_key"] = validate_context_route_key(payload.get("route_key"))
     payload["release_identifier"] = validate_release_identifier(payload.get("release_identifier"))
+    validate_active_feedback_selections(db, payload)
     now = _utcnow()
     try:
         with db.begin_nested():
