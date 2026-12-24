@@ -151,6 +151,15 @@ class FeedbackCreateResponse(BaseModel):
     duplicate_request: bool = False
 
 
+class FeedbackWithdrawalResponse(BaseModel):
+    feedback_id: UUID
+    event_id: UUID
+    workflow_status: str
+    withdrawal_requested: bool
+    duplicate_request: bool
+    requested_at: datetime
+
+
 class FeedbackQueueItemResponse(BaseModel):
     feedback_id: UUID
     workspace_id: int
