@@ -337,7 +337,7 @@ def _draw_footer_page(
     canvas.drawRightString(
         PAGE_WIDTH - PAGE_MARGIN,
         FOOTER_TEXT_Y,
-        f"TTL  |  INSTITUTIONAL REPORT  |  Page {page_number}",
+        f"TTL  |  Page {page_number}",
     )
 
 

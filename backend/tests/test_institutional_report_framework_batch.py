@@ -175,3 +175,26 @@ def test_new_registry_reservations_are_private_unless_explicitly_public(monkeypa
     assert private_report.verification_url.endswith("/private")
     assert public_report.metadata["public_access"] is True
     assert not public_report.verification_url.endswith("/private")
+
+def test_shared_pdf_footer_remains_family_neutral_for_guidebook_publications() -> None:
+    from app.services.pdf.common.institutional_header_footer import _draw_footer_page
+
+    class RecordingCanvas:
+        def __init__(self) -> None:
+            self.text: list[str] = []
+
+        def setFont(self, *_args, **_kwargs) -> None:
+            pass
+
+        def setFillColor(self, *_args, **_kwargs) -> None:
+            pass
+
+        def drawRightString(self, _x, _y, value: str) -> None:
+            self.text.append(value)
+
+    canvas = RecordingCanvas()
+    _draw_footer_page(canvas, 2)
+
+    assert canvas.text == ["TTL  |  Page 2"]
+    assert "INSTITUTIONAL REPORT" not in canvas.text[0]
+    assert "TTL VERIFIED" not in canvas.text[0]
