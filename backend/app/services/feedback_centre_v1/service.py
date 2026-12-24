@@ -580,7 +580,10 @@ def create_customer_feedback_attachment_intent(
     )
     if item is None or item.feedback_type_code == "security_privacy":
         raise FeedbackAttachmentNotFound("FEEDBACK_ATTACHMENT_PARENT_NOT_FOUND")
+    if item.workflow_status in {"CLOSED", "DUPLICATE"}:
+        raise FeedbackAttachmentConflict("FEEDBACK_ATTACHMENT_PARENT_CLOSED")
 
+    now = _utcnow()
     current = (
         db.query(
             func.count(FeedbackAttachmentV1.attachment_id),
@@ -591,6 +594,10 @@ def create_customer_feedback_attachment_intent(
             FeedbackAttachmentV1.workspace_id == workspace_id,
             FeedbackAttachmentV1.uploaded_by_user_id == user_id,
             FeedbackAttachmentV1.scan_status.notin_(("REJECTED", "ERROR", "EXPIRED", "PURGED")),
+            or_(
+                FeedbackAttachmentV1.scan_status != "PENDING",
+                FeedbackAttachmentV1.upload_expires_at > now,
+            ),
         )
         .one()
     )
@@ -705,6 +712,10 @@ def confirm_customer_feedback_attachment(
     now = _utcnow()
     if attachment.scan_status != "PENDING" or attachment.uploaded_at is not None:
         raise FeedbackAttachmentConflict("FEEDBACK_ATTACHMENT_INTENT_ALREADY_USED")
+
+    # Enable the narrowly scoped server transition only after the owned item
+    # and pending intent have both been resolved under row locks.
+    set_rls_feedback_context(db, attachment_scan_access=True)
     if attachment.upload_expires_at <= now:
         attachment.scan_status = "EXPIRED"
         db.commit()
@@ -735,9 +746,6 @@ def confirm_customer_feedback_attachment(
         db.commit()
         raise
 
-    # This scope is established only after the owner, parent and intent have
-    # been resolved on the server. Customer input can never set this GUC.
-    set_rls_feedback_context(db, attachment_scan_access=True)
     quarantine_key = attachment.opaque_storage_key
     clean_key = quarantine_key.replace("feedback/quarantine/", "feedback/clean/", 1)
     try:
@@ -759,7 +767,9 @@ def confirm_customer_feedback_attachment(
         attachment.scan_status = "CLEAN"
         attachment.scanned_at = _utcnow()
         attachment.retention_policy_code = retention_policy_code
-        attachment.retention_expires_at = attachment.scanned_at + timedelta(days=retention_days)
+        # Retention begins when the parent feedback item is formally closed.
+        # Until then a clean attachment has no purge deadline.
+        attachment.retention_expires_at = None
         attachment.retention_state = "ACTIVE"
         log_audit_event(
             db,
@@ -870,7 +880,10 @@ def get_customer_feedback_attachment(
         FeedbackAttachmentV1.scan_status == "CLEAN",
         FeedbackAttachmentV1.visibility_class == "CUSTOMER_VISIBLE",
         FeedbackAttachmentV1.retention_state == "ACTIVE",
-        FeedbackAttachmentV1.retention_expires_at > now,
+        or_(
+            FeedbackAttachmentV1.retention_expires_at.is_(None),
+            FeedbackAttachmentV1.retention_expires_at > now,
+        ),
     )
     if item.submitter_user_id == user_id:
         attachment_query = attachment_query.filter(
