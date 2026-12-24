@@ -34,6 +34,7 @@ from app.services.provider_connections import service as provider_connections_se
 from app.services.provider_connections.service import ProviderConnectionsService
 from app.services.provider_connections.registry import ConnectionRegistry
 from app.services.provider_connections.persistence.memory import MemoryConnectionPersistence
+from app.services.provider_connections.ctrader_token_lifecycle import open_token_bundle
 import app.services.provider_connections.ctrader_enrollment as ctrader_enrollment_module
 
 
@@ -737,6 +738,8 @@ def test_ctrader_desktop_finalization_uses_server_only_tokens_and_persists_ciphe
     registry = ConnectionRegistry()
     persistence = MemoryConnectionPersistence()
     service = ProviderConnectionsService(registry=registry, persistence=persistence)
+    token_encryption_key = Fernet.generate_key().decode("ascii")
+    monkeypatch.setattr(settings, "CTRADER_TOKEN_ENCRYPTION_KEY", SecretStr(token_encryption_key))
 
     monkeypatch.setattr(
         "app.services.entitlements_v2.provider_connection_capacity.provider_connection_metering_enabled",
@@ -760,25 +763,6 @@ def test_ctrader_desktop_finalization_uses_server_only_tokens_and_persists_ciphe
         service,
         "_stage_provider_connection_create",
         lambda runtime_connection, **_kwargs: (False, None),
-    )
-
-    def fake_seal(**kwargs):
-        captured["sealed_tokens"] = {
-            "access_token": kwargs["access_token"],
-            "refresh_token": kwargs["refresh_token"],
-        }
-        return {
-            "version": 1,
-            "status": "ACTIVE",
-            "ciphertext": "authenticated-ciphertext-only",
-            "expires_at": "2026-12-24T14:00:00+00:00",
-            "updated_at": "2026-12-24T13:00:00+00:00",
-        }
-
-    monkeypatch.setattr(
-        provider_connections_service_module,
-        "seal_ctrader_token_bundle",
-        fake_seal,
     )
 
     registered = {}
@@ -824,11 +808,19 @@ def test_ctrader_desktop_finalization_uses_server_only_tokens_and_persists_ciphe
     assert registered["connection"].status.value == "disconnected"
     assert captured["runtime_credentials"]["access_token"] == "server-only-access-token"
     assert captured["runtime_credentials"]["refresh_token"] == "server-only-refresh-token"
-    assert captured["sealed_tokens"] == {
+    token_envelope = persisted[provider_connections_service_module.CTRADER_OAUTH_VAULT_KEY]
+    assert token_envelope["status"] == "ACTIVE"
+    assert token_envelope["ciphertext"] != "server-only-access-token"
+    assert token_envelope["ciphertext"] != "server-only-refresh-token"
+    assert open_token_bundle(
+        encryption_key=token_encryption_key,
+        workspace_id=41,
+        connection_id=registered["connection"].id,
+        envelope=token_envelope,
+    ) == {
         "access_token": "server-only-access-token",
         "refresh_token": "server-only-refresh-token",
     }
-    assert persisted[provider_connections_service_module.CTRADER_OAUTH_VAULT_KEY]["ciphertext"] == "authenticated-ciphertext-only"
     assert persisted["ctrader_account_identity_ciphertext"] == "encrypted-account-id"
     assert persisted["ctrader_account_ref"] == "a" * 64
     assert persisted["ctrader_enrollment_id"] == "enrollment-handoff-test"
