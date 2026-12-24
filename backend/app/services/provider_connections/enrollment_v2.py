@@ -313,7 +313,39 @@ class ProviderEnrollmentService:
 
     def get_enrollment(self, db: Session, *, workspace_id: int, enrollment_id: str) -> dict[str, Any]:
         row = self._get(db, workspace_id=workspace_id, enrollment_id=enrollment_id, lock=False)
-        return self._serialize_enrollment(row)
+        result = self._serialize_enrollment(row)
+        connectors = (
+            db.query(ProviderConnectorModel)
+            .filter(
+                ProviderConnectorModel.workspace_id == int(workspace_id),
+                ProviderConnectorModel.enrollment_id == row.id,
+            )
+            .order_by(ProviderConnectorModel.created_at.asc())
+            .all()
+        )
+        # Operator-visible lifecycle metadata only. Never return public key
+        # material, challenge hashes, token hashes or the one-time bearer.
+        result["connectors"] = [
+            {
+                "connector_id": connector.id,
+                "provider_key": connector.provider_key,
+                "fingerprint": connector.public_key_fingerprint,
+                "software_name": connector.software_name,
+                "software_version": connector.software_version,
+                "device_label": connector.device_label,
+                "status": connector.status,
+                "paired_at": connector.paired_at.isoformat() if connector.paired_at else None,
+                "last_seen_at": connector.last_seen_at.isoformat() if connector.last_seen_at else None,
+                "credential_expires_at": (
+                    connector.credential_expires_at.isoformat()
+                    if connector.credential_expires_at else None
+                ),
+                "revoked_at": connector.revoked_at.isoformat() if connector.revoked_at else None,
+                "revocation_reason": connector.revocation_reason,
+            }
+            for connector in connectors
+        ]
+        return result
 
     def list_enrollments(self, db: Session, *, workspace_id: int, limit: int = 50) -> list[dict[str, Any]]:
         bounded = max(1, min(int(limit), 100))
