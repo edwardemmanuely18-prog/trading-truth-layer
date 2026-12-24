@@ -51,9 +51,11 @@ from app.services.universal_evidence_adapter.domain.transport.raw_metadata impor
 
 _NATIVE_RECORD_TYPES = {
     "TRADE", "ORDER", "POSITION", "EXECUTION", "DEAL",
-    "ACCOUNT", "BALANCE", "EQUITY", "MARGIN", "BUYING_POWER",
+    "ACCOUNT", "BALANCE", "EQUITY", "MARGIN", "DEPOSIT", "WITHDRAWAL",
+    "BUYING_POWER", "COLLATERAL",
     "SYMBOL", "INSTRUMENT", "PRICE", "QUOTE", "MARKET_DATA",
-    "HISTORY", "ACTIVITY",
+    "HISTORY", "ACTIVITY", "CASH_FUNDING_TRANSACTION", "FEE_COMMISSION",
+    "DIVIDEND_INCOME", "CORPORATE_ACTION", "ADJUSTMENT", "PROVIDER_SOURCE_RECORD",
 }
 _NATIVE_RECORD_KEYS = {
     "evidence_type", "status", "provider_ids", "instrument",
@@ -307,21 +309,29 @@ def _native_raw_evidence(
             http_status=422,
         )
 
-    instrument_raw = record.get("instrument") or {}
+    instrument_raw = record.get("instrument")
+    if instrument_raw is None:
+        instrument_raw = {}
+    if not isinstance(instrument_raw, Mapping):
+        raise ProviderEnrollmentError(
+            "native_evidence_field_invalid",
+            "Native evidence 'instrument' must be an object.",
+            http_status=422,
+        )
     instrument_strings = _native_string_map(
         {
             key: value
-            for key, value in (instrument_raw.items() if isinstance(instrument_raw, Mapping) else [])
+            for key, value in instrument_raw.items()
             if key in {"symbol", "asset_class", "exchange", "market"}
         },
         field_name="instrument",
         allowed={"symbol", "asset_class", "exchange", "market"},
     )
-    instrument_numeric_raw = (
-        {key: value for key, value in instrument_raw.items() if key in {"contract_size", "point_size"}}
-        if isinstance(instrument_raw, Mapping) else {}
-    )
-    if isinstance(instrument_raw, Mapping) and set(instrument_raw) - _NATIVE_INSTRUMENT_KEYS:
+    instrument_numeric_raw = {
+        key: value for key, value in instrument_raw.items()
+        if key in {"contract_size", "point_size"}
+    }
+    if set(instrument_raw) - _NATIVE_INSTRUMENT_KEYS:
         raise ProviderEnrollmentError(
             "native_evidence_field_not_allowed",
             "Native evidence 'instrument' contains unsupported fields.",
@@ -405,7 +415,8 @@ def _native_raw_evidence(
             "Native evidence custom_fields contains unsupported fields.",
             http_status=422,
         )
-    custom_fields = dict(custom_raw)
+    source_custom_fields = dict(custom_raw)
+    custom_fields = dict(source_custom_fields)
     custom_fields.update({
         "source_engine": "NATIVE_PROVIDER_CONNECTOR",
         "acquisition_engine": "NATIVE_PROVIDER_CONNECTOR",
@@ -437,7 +448,11 @@ def _native_raw_evidence(
             for key, value in timing_values.items()
         },
         "raw_payload": raw_payload,
-        "custom_fields": custom_fields,
+        # Hash source evidence, not the command/session envelope. A later
+        # history or incremental command carrying the same broker record must
+        # resolve to the same fingerprint and deduplicate in the Registry.
+        "custom_fields": source_custom_fields,
+        "environment": str(environment).strip().lower(),
         "status": status.value,
         "tags": tags,
     }
@@ -469,7 +484,7 @@ def _native_raw_evidence(
                 broker_account_id=str(provider_account_id),
                 broker_account_name=str(account_projection.get("account_name") or "") or None,
                 broker_account_type=str(account_projection.get("account_type") or "") or None,
-                account_state=str(environment or "UNKNOWN").strip().upper(),
+                account_state=str(account_projection.get("status") or "UNKNOWN").strip().upper(),
                 account_currency=str(account_projection.get("currency") or "") or None,
             ),
             workspace=WorkspaceInformation(
@@ -754,6 +769,7 @@ class NativeConnectorEnrollmentAdapter:
         enrollment_id: str,
         connector_id: str,
         command_id: str,
+        provider_connection_id: str,
         user_id: int,
         synchronizer: Any | None = None,
     ) -> dict[str, Any]:
@@ -786,7 +802,7 @@ class NativeConnectorEnrollmentAdapter:
             .with_for_update()
             .first()
         )
-        if connector is None or connector.status not in {"paired", "connected", "degraded"}:
+        if connector is None or connector.status not in {"paired", "connected", "degraded", "disconnected"}:
             raise ProviderEnrollmentError(
                 "connector_not_operational",
                 "The paired connector is not operational for evidence ingestion.",
@@ -821,10 +837,6 @@ class NativeConnectorEnrollmentAdapter:
             )
 
         response = dict(command.response_json or {})
-        existing_ingestion = response.get("ingestion")
-        if isinstance(existing_ingestion, Mapping) and existing_ingestion.get("status") in {"completed", "completed_empty"}:
-            return dict(existing_ingestion)
-
         binding = (
             db.query(ProviderConnectionAccountBindingModel)
             .filter(
@@ -843,12 +855,19 @@ class NativeConnectorEnrollmentAdapter:
             or str(binding.account_ref or "") != selected_account_ref
             or not command.account_ref
             or str(command.account_ref) != selected_account_ref
+            or str(binding.provider_connection_id or "") != str(provider_connection_id)
         ):
             raise ProviderEnrollmentError(
                 "connector_account_binding_mismatch",
                 "The completed command is not bound to the exact human-approved account.",
                 http_status=403,
             )
+
+        # Idempotent replay is returned only after the selected account and
+        # canonical Provider Connection have been revalidated above.
+        existing_ingestion = response.get("ingestion")
+        if isinstance(existing_ingestion, Mapping) and existing_ingestion.get("status") in {"completed", "completed_empty"}:
+            return dict(existing_ingestion)
 
         records = response.get("records")
         if not isinstance(records, list) or len(records) > 500:
@@ -1010,6 +1029,10 @@ class NativeConnectorEnrollmentAdapter:
                 "provider_source_context_id": provider_source_context_id,
                 "processed_at": datetime.now(timezone.utc).isoformat(),
             }
+            if complete and receipts_count != registered_count:
+                ingestion["status"] = "partial"
+                complete = False
+
             if complete:
                 # The canonical connection only becomes healthy after every
                 # submitted record is accepted by the UEA and the durable
@@ -1032,6 +1055,42 @@ class NativeConnectorEnrollmentAdapter:
                         http_status=503,
                     )
                 updater(db, connection)
+
+                # Evidence acceptance moves a native Provider Source Context
+                # out of DRAFT, but does not certify capabilities or activate
+                # the PSC. Those remain separate governed operations.
+                from app.services.provider_source_context.service import (
+                    provider_source_context_service,
+                )
+                from app.services.provider_source_context.models.enums import PSCState
+
+                psc = provider_source_context_service.get_for_provider_connection(
+                    workspace_id=int(workspace_id),
+                    provider_connection_id=provider_connection_id,
+                )
+                if psc is not None and psc.state == PSCState.DRAFT:
+                    psc = provider_source_context_service.discover_from_connection(
+                        workspace_id=int(workspace_id),
+                        psc_id=psc.psc_id,
+                        actor_id=str(user_id),
+                        reason="Native connector evidence completed through UEA and Evidence Registry.",
+                    )
+                if psc is not None and psc.state in {PSCState.DISCOVERING, PSCState.REFRESHING}:
+                    provider_source_context_service.establish(
+                        workspace_id=int(workspace_id),
+                        psc_id=psc.psc_id,
+                        actor_id=str(user_id),
+                        reason="Native connector history/incremental evidence is durably registered.",
+                        health_state="HEALTHY",
+                        discovery_details={
+                            "provider_connection_id": provider_connection_id,
+                            "connector_id": str(connector.id),
+                            "command_id": str(command.id),
+                            "evidence_count": len(evidences),
+                            "registry_receipt_count": receipts_count,
+                            "synchronization_method": synchronization_method,
+                        },
+                    )
 
         response["ingestion"] = ingestion
         command.response_json = response
