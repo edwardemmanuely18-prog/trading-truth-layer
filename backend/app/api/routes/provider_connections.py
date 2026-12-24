@@ -149,6 +149,23 @@ class ProviderEnrollmentCreateRequest(BaseModel):
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 
+class ProviderConnectorAttachRequest(BaseModel):
+    """Public identity only; connector private keys are generated and retained on-device."""
+
+    public_key: str = Field(min_length=80, max_length=4096)
+    software_name: str = Field(min_length=1, max_length=96)
+    software_version: str = Field(min_length=1, max_length=64)
+    device_label: str = Field(min_length=1, max_length=128)
+
+
+class ProviderConnectorCommandRequest(BaseModel):
+    command_type: str = Field(min_length=3, max_length=48)
+    idempotency_key: str = Field(min_length=8, max_length=128)
+    payload: dict[str, Any] = Field(default_factory=dict)
+    account_ref: str | None = Field(default=None, min_length=64, max_length=96)
+    ttl_seconds: int = Field(default=300, ge=30, le=900)
+
+
 class DesktopAgentBindingRequest(BaseModel):
     """Opaque selection from the latest approved Windows Agent inventory."""
 
@@ -756,6 +773,121 @@ def cancel_provider_enrollment(
 
 
 # ============================================================================
+
+
+
+@router.post(
+    "/enrollments/{enrollment_id}/connectors",
+    dependencies=[Depends(_require_workspace_operator), Depends(_DESKTOP_ENGINE_MANAGE)],
+    summary="Attach a native provider connector public identity to an enrollment",
+    status_code=201,
+)
+@with_workspace_rls_context
+def attach_provider_enrollment_connector(
+    workspace_id: int,
+    enrollment_id: str,
+    connector_request: ProviderConnectorAttachRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.verify.manage")),
+):
+    _require_provider_enrollment_enabled()
+    try:
+        result = provider_enrollment_service.attach_connector(
+            db,
+            workspace_id=int(workspace_id),
+            enrollment_id=str(enrollment_id),
+            user_id=int(current_user.id),
+            public_key=connector_request.public_key,
+            software_name=connector_request.software_name,
+            software_version=connector_request.software_version,
+            device_label=connector_request.device_label,
+        )
+        db.commit()
+        return result
+    except ProviderEnrollmentError as exc:
+        db.rollback()
+        raise _provider_enrollment_error(exc) from None
+    except Exception:
+        db.rollback()
+        raise
+
+
+@router.post(
+    "/enrollments/{enrollment_id}/connectors/{connector_id}/commands",
+    dependencies=[Depends(_require_workspace_operator), Depends(_DESKTOP_ENGINE_MANAGE)],
+    summary="Queue one allowlisted command for a paired native connector",
+    status_code=202,
+)
+@with_workspace_rls_context
+def enqueue_provider_enrollment_connector_command(
+    workspace_id: int,
+    enrollment_id: str,
+    connector_id: UUID,
+    command_request: ProviderConnectorCommandRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.verify.manage")),
+):
+    _require_provider_enrollment_enabled()
+    try:
+        result = provider_enrollment_service.enqueue_connector_command(
+            db,
+            workspace_id=int(workspace_id),
+            enrollment_id=str(enrollment_id),
+            connector_id=str(connector_id),
+            user_id=int(current_user.id),
+            command_type=command_request.command_type,
+            idempotency_key=command_request.idempotency_key,
+            payload=command_request.payload,
+            account_ref=command_request.account_ref,
+            ttl_seconds=command_request.ttl_seconds,
+        )
+        db.commit()
+        return result
+    except ProviderEnrollmentError as exc:
+        db.rollback()
+        raise _provider_enrollment_error(exc) from None
+    except Exception:
+        db.rollback()
+        raise
+
+
+@router.post(
+    "/enrollments/{enrollment_id}/connectors/{connector_id}/revoke",
+    dependencies=[Depends(_require_workspace_operator), Depends(_DESKTOP_ENGINE_MANAGE)],
+    summary="Revoke a native provider connector and cancel pending commands",
+)
+@with_workspace_rls_context
+def revoke_provider_enrollment_connector(
+    workspace_id: int,
+    enrollment_id: str,
+    connector_id: UUID,
+    reason: str = "revoked_by_workspace_operator",
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.verify.manage")),
+):
+    _require_provider_enrollment_enabled()
+    try:
+        result = provider_enrollment_service.revoke_connector(
+            db,
+            workspace_id=int(workspace_id),
+            enrollment_id=str(enrollment_id),
+            connector_id=str(connector_id),
+            user_id=int(current_user.id),
+            reason=reason,
+        )
+        db.commit()
+        return result
+    except ProviderEnrollmentError as exc:
+        db.rollback()
+        raise _provider_enrollment_error(exc) from None
+    except Exception:
+        db.rollback()
+        raise
+
+
 # cTrader Provider Enrollment V2 OAuth and account binding
 # ============================================================================
 
