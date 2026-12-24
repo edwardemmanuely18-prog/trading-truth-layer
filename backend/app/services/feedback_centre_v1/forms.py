@@ -125,6 +125,12 @@ _FORM_LABELS = {
 }
 
 
+def validate_form_version(value: str) -> str:
+    if value != FORM_VERSION:
+        raise ValueError("FEEDBACK_FORM_VERSION_UNSUPPORTED")
+    return value
+
+
 def validate_context_route_key(value: str | None) -> str | None:
     if value is None:
         return None
@@ -176,9 +182,9 @@ def get_feedback_form_catalogue(active_type_codes: set[str] | None = None) -> di
         {"key": "product_area_code", "label": "Product area", "field_type": "select", "required": True},
         {"key": "title", "label": "Title", "field_type": "text", "required": True, "max_length": 160},
         {"key": "description", "label": "Description", "field_type": "textarea", "required": True, "max_length": 10000, "help_text": "Do not include credentials, account identifiers, full logs or unrelated customer records."},
-        {"key": "expected_outcome", "label": "Expected result", "field_type": "textarea", "required": False, "max_length": 5000, "visible_for": ["bug_report"]},
-        {"key": "actual_outcome", "label": "Observed result", "field_type": "textarea", "required": False, "max_length": 5000, "visible_for": ["bug_report"]},
-        {"key": "reproduction_steps", "label": "Steps to reproduce", "field_type": "textarea", "required": False, "max_length": 5000, "visible_for": ["bug_report"], "help_text": "Use numbered text only; do not paste scripts or executable markup."},
+        {"key": "expected_outcome", "label": "Expected result", "field_type": "textarea", "required": True, "max_length": 5000, "visible_for": ["bug_report"]},
+        {"key": "actual_outcome", "label": "Observed result", "field_type": "textarea", "required": True, "max_length": 5000, "visible_for": ["bug_report"]},
+        {"key": "reproduction_steps", "label": "Steps to reproduce", "field_type": "textarea", "required": True, "max_length": 5000, "visible_for": ["bug_report"], "help_text": "Use numbered text only; do not paste scripts or executable markup."},
         {"key": "frequency_code", "label": "Frequency", "field_type": "select", "required": False, "options": ["once", "intermittent", "frequent", "every_attempt", "unknown"], "visible_for": ["improvement_suggestion", "feature_request", "bug_report", "performance", "reliability", "integration"]},
         {"key": "user_reported_impact", "label": "Impact level", "field_type": "select", "required": False, "options": ["LOW", "MEDIUM", "HIGH", "CRITICAL"]},
         {"key": "user_impact", "label": "Describe the impact", "field_type": "textarea", "required": False, "max_length": 2500},
@@ -213,6 +219,11 @@ def get_feedback_form_catalogue(active_type_codes: set[str] | None = None) -> di
             "enabled": False,
             "state": "DEFERRED_PENDING_PRIVATE_STORAGE_AND_SCANNING_ACCEPTANCE",
             "instruction": "Do not upload files in this release. Uploads will be enabled only after private storage ACLs, malware scanning, per-download authorization and retention approval pass acceptance.",
+        },
+        "form_version_validation": {
+            "submitted_version_required": True,
+            "current_version": FORM_VERSION,
+            "unknown_version_behavior": "REJECT_WITH_422",
         },
         "security_privacy": {
             "ordinary_intake_available": False,
