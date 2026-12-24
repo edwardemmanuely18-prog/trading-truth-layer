@@ -28,6 +28,7 @@ from app.services.provider_connections.credential_references import (
     CredentialReferenceError,
     open_provider_enrollment_credentials,
     seal_provider_enrollment_credentials,
+    seal_provider_account_identity,
 )
 from app.services.provider_connections.enrollment_v2 import (
     PROVIDER_ENROLLMENT_CATALOG,
@@ -1361,7 +1362,11 @@ def test_ctrader_desktop_finalization_uses_server_only_tokens_and_persists_ciphe
     persistence = MemoryConnectionPersistence()
     service = ProviderConnectionsService(registry=registry, persistence=persistence)
     token_encryption_key = Fernet.generate_key().decode("ascii")
+    account_identity_key = Fernet.generate_key().decode("ascii")
+    monkeypatch.setenv("TTL_PROVIDER_CREDENTIAL_ENCRYPTION_KEY", account_identity_key)
     monkeypatch.setattr(settings, "CTRADER_TOKEN_ENCRYPTION_KEY", SecretStr(token_encryption_key))
+    monkeypatch.setattr(settings, "CTRADER_CLIENT_ID", "ttl-test-client")
+    monkeypatch.setattr(settings, "CTRADER_CLIENT_SECRET", SecretStr("ttl-test-client-secret"))
 
     monkeypatch.setattr(
         "app.services.entitlements_v2.provider_connection_capacity.provider_connection_metering_enabled",
@@ -1395,6 +1400,7 @@ def test_ctrader_desktop_finalization_uses_server_only_tokens_and_persists_ciphe
 
     monkeypatch.setattr(service, "_register_connection", fake_register)
 
+    account_identity_ciphertext = seal_provider_account_identity("987654321")
     result = service.create_desktop_connection(
         workspace_id=41,
         provider="cTrader",
@@ -1412,7 +1418,7 @@ def test_ctrader_desktop_finalization_uses_server_only_tokens_and_persists_ciphe
             "access_token": "server-only-access-token",
             "refresh_token": "server-only-refresh-token",
         },
-        ctrader_account_identity_ciphertext="encrypted-account-id",
+        ctrader_account_identity_ciphertext=account_identity_ciphertext,
         ctrader_account_ref="a" * 64,
         ctrader_enrollment_id="enrollment-handoff-test",
         ctrader_account_projection={
@@ -1443,11 +1449,44 @@ def test_ctrader_desktop_finalization_uses_server_only_tokens_and_persists_ciphe
         "access_token": "server-only-access-token",
         "refresh_token": "server-only-refresh-token",
     }
-    assert persisted["ctrader_account_identity_ciphertext"] == "encrypted-account-id"
+    assert persisted["ctrader_account_identity_ciphertext"] == account_identity_ciphertext
     assert persisted["ctrader_account_ref"] == "a" * 64
     assert persisted["ctrader_enrollment_id"] == "enrollment-handoff-test"
     assert "account_id" not in persisted.get("credentials", {})
     assert "access_token" not in persisted.get("credentials", {})
+
+    # Rehydrate the persisted connection through the normal runtime boundary.
+    # Account identity and OAuth tokens must be recovered only in process memory.
+    hydrated = {}
+
+    def capture_hydrated_credentials(**kwargs):
+        hydrated.update(kwargs)
+        return SimpleNamespace(connected=False)
+
+    monkeypatch.setattr(service, "_build_desktop_provider", capture_hydrated_credentials)
+    runtime = service._hydrate_runtime_connection(registered["connection"], connect=False)
+    assert runtime.connection.id == result.id
+    assert hydrated["credentials"]["account_id"] == "987654321"
+    assert hydrated["credentials"]["access_token"] == "server-only-access-token"
+    assert hydrated["credentials"]["refresh_token"] == "server-only-refresh-token"
+    assert "987654321" not in str(persisted)
+    assert "server-only-access-token" not in str(persisted)
+    assert "server-only-refresh-token" not in str(persisted)
+
+    # The canonical adapter obtains application credentials from TTL backend
+    # settings while using the decrypted account/token material in memory.
+    adapter = service._resolve_desktop_adapter(
+        provider="cTrader",
+        environment="demo",
+        credentials=hydrated["credentials"],
+        require_runtime=False,
+    )
+    assert adapter.client_id == "ttl-test-client"
+    assert adapter.client_secret == "ttl-test-client-secret"
+    assert adapter.access_token == "server-only-access-token"
+    assert adapter.refresh_token == "server-only-refresh-token"
+    assert adapter.requested_account_id == "987654321"
+    assert adapter.environment == "demo"
     assert "refresh_token" not in persisted.get("credentials", {})
     assert "987654321" not in str(persisted)
     assert "server-only-access-token" not in str(persisted)
