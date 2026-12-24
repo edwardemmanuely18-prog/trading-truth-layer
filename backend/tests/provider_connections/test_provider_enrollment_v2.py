@@ -592,8 +592,8 @@ def test_native_connector_pairing_heartbeat_commands_and_revocation(enrollment_c
         enrollment_id=created["enrollment_id"],
         connector_id=attached["connector_id"],
         user_id=72,
-        command_type="discover_accounts",
-        idempotency_key="connector-command-discovery-0001",
+        command_type="verify_connection",
+        idempotency_key="connector-command-verification-0001",
         payload={"requested_environment": "demo", "maximum_accounts": 25},
     )
     replay = service.enqueue_connector_command(
@@ -602,8 +602,8 @@ def test_native_connector_pairing_heartbeat_commands_and_revocation(enrollment_c
         enrollment_id=created["enrollment_id"],
         connector_id=attached["connector_id"],
         user_id=72,
-        command_type="discover_accounts",
-        idempotency_key="connector-command-discovery-0001",
+        command_type="verify_connection",
+        idempotency_key="connector-command-verification-0001",
         payload={"requested_environment": "demo", "maximum_accounts": 25},
     )
     assert replay["command_id"] == command["command_id"]
