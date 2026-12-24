@@ -370,14 +370,30 @@ ALTER TABLE public.provider_connectors FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS provider_connectors_workspace_select ON public.provider_connectors;
 CREATE POLICY provider_connectors_workspace_select
     ON public.provider_connectors FOR SELECT TO ttl_app_runtime
-    USING (workspace_id = NULLIF(current_setting('ttl.workspace_id', true), '')::integer
-        AND (
-            (
-                NULLIF(current_setting('ttl.user_id', true), '') IS NOT NULL
-                AND NULLIF(current_setting('ttl.provider_connector_id', true), '') IS NULL
+    USING (
+        (
+            workspace_id = NULLIF(current_setting('ttl.workspace_id', true), '')::integer
+            AND (
+                (
+                    NULLIF(current_setting('ttl.user_id', true), '') IS NOT NULL
+                    AND NULLIF(current_setting('ttl.provider_connector_id', true), '') IS NULL
+                )
+                OR id = NULLIF(current_setting('ttl.provider_connector_id', true), '')
             )
-            OR id = NULLIF(current_setting('ttl.provider_connector_id', true), '')
-        ));
+        )
+        OR (
+            NULLIF(current_setting('ttl.provider_connector_pairing_challenge_hash', true), '') IS NOT NULL
+            AND pairing_challenge_hash = NULLIF(current_setting('ttl.provider_connector_pairing_challenge_hash', true), '')
+            AND status = 'pending'
+            AND pairing_expires_at > now()
+        )
+        OR (
+            NULLIF(current_setting('ttl.provider_connector_credential_token_hash', true), '') IS NOT NULL
+            AND credential_token_hash = NULLIF(current_setting('ttl.provider_connector_credential_token_hash', true), '')
+            AND status IN ('paired', 'connected', 'degraded', 'disconnected')
+            AND credential_expires_at > now()
+        )
+    );
 DROP POLICY IF EXISTS provider_connectors_workspace_insert ON public.provider_connectors;
 CREATE POLICY provider_connectors_workspace_insert
     ON public.provider_connectors FOR INSERT TO ttl_app_runtime
