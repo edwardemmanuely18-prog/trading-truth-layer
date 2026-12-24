@@ -2081,6 +2081,15 @@ def synchronize_connection(
                 status_code=403,
                 detail={"code": "native_connector_connection_binding_mismatch"},
             )
+        # Native connector ingestion uses a device-owned acquisition runtime,
+        # but it still requires the workspace's Desktop Engine entitlement.
+        # Do not require a hosted adapter certification for this headless path.
+        _ensure_connection_engine_entitlement(
+            db,
+            workspace_id=int(workspace_id),
+            service=service,
+            connection_id=str(connection_id),
+        )
         try:
             ingestion = native_connector_enrollment_adapter.ingest_completed_sync_command(
                 db,
