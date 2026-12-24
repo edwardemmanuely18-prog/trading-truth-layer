@@ -860,27 +860,59 @@ class ProviderEnrollmentService:
         )
         if selected is None or not selected.get("eligible"):
             raise ProviderEnrollmentError("account_not_in_snapshot", "The selected cTrader account is no longer in the authorized snapshot.")
-        authorization = (
-            db.query(ProviderAuthorizationModel)
-            .filter(
-                ProviderAuthorizationModel.workspace_id == int(workspace_id),
-                ProviderAuthorizationModel.enrollment_id == row.id,
+        if snapshot.connector_id is not None:
+            # Native connector snapshots have no OAuth authorization row.
+            # Require the same connector to remain operational at finalization.
+            connector = (
+                db.query(ProviderConnectorModel)
+                .filter(
+                    ProviderConnectorModel.workspace_id == int(workspace_id),
+                    ProviderConnectorModel.enrollment_id == row.id,
+                    ProviderConnectorModel.id == snapshot.connector_id,
+                )
+                .with_for_update()
+                .first()
             )
-            .with_for_update()
-            .first()
-        )
-        if authorization is None or authorization.status != "authorized":
-            raise ProviderEnrollmentError("authorization_required", "The cTrader OAuth grant is no longer active.")
-        authorization.credential_ciphertext = None
-        authorization.credential_vault_ref = f"provider_connection:{provider_connection_id}"
-        authorization.updated_at = _utcnow()
+            if connector is None or connector.status not in {"paired", "connected", "degraded", "disconnected"}:
+                raise ProviderEnrollmentError(
+                    "connector_not_operational",
+                    "The native connector that supplied this account snapshot is no longer paired.",
+                )
+            authorization = None
+        else:
+            authorization = (
+                db.query(ProviderAuthorizationModel)
+                .filter(
+                    ProviderAuthorizationModel.workspace_id == int(workspace_id),
+                    ProviderAuthorizationModel.enrollment_id == row.id,
+                )
+                .with_for_update()
+                .first()
+            )
+            if authorization is None or authorization.status != "authorized":
+                raise ProviderEnrollmentError("authorization_required", "The provider OAuth grant is no longer active.")
+            if authorization.expires_at is not None and _is_expired(authorization.expires_at):
+                authorization.status = "expired"
+                authorization.credential_ciphertext = None
+                authorization.updated_at = _utcnow()
+                row.status = "failed"
+                row.terminal_reason_code = "provider_authorization_expired"
+                row.updated_at = _utcnow()
+                db.flush()
+                raise ProviderEnrollmentError(
+                    "authorization_expired",
+                    "Provider authorization expired before enrollment finalization.",
+                )
+            authorization.credential_ciphertext = None
+            authorization.credential_vault_ref = f"provider_connection:{provider_connection_id}"
+            authorization.updated_at = _utcnow()
         binding = ProviderConnectionAccountBindingModel(
             id=str(uuid4()),
             workspace_id=int(workspace_id),
             provider_connection_id=str(provider_connection_id),
             enrollment_id=row.id,
-            authorization_id=authorization.id,
-            connector_id=None,
+            authorization_id=authorization.id if authorization is not None else None,
+            connector_id=snapshot.connector_id,
             snapshot_id=snapshot.id,
             account_ref=str(row.selected_account_ref),
             account_identity_ciphertext=str(selected.get("account_identity_ciphertext") or ""),
