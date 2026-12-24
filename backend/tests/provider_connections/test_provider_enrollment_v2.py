@@ -965,6 +965,63 @@ def test_native_connector_finalizer_creates_canonical_disconnected_connection(en
     assert binding.authorization_id is None
     assert binding.account_ref == account_ref
 
+    # Runtime synchronization is available only after the human-approved
+    # account is bound to this exact connector and canonical connection.
+    history_command = service.enqueue_connector_command(
+        db,
+        workspace_id=41,
+        enrollment_id=created["enrollment_id"],
+        connector_id=attached["connector_id"],
+        user_id=72,
+        command_type="synchronize_history",
+        idempotency_key="native-history-after-finalize-0001",
+        account_ref=account_ref,
+        payload={"range_days": 365, "environment": "demo"},
+    )
+    assert history_command["status"] == "queued"
+    assert history_command["account_ref"] == account_ref
+
+    with pytest.raises(ProviderEnrollmentError) as wrong_account:
+        service.enqueue_connector_command(
+            db,
+            workspace_id=41,
+            enrollment_id=created["enrollment_id"],
+            connector_id=attached["connector_id"],
+            user_id=72,
+            command_type="synchronize_incremental",
+            idempotency_key="native-incremental-wrong-account-0001",
+            account_ref="f" * 64,
+            payload={"environment": "demo"},
+        )
+    assert wrong_account.value.code == "connector_account_binding_mismatch"
+
+    # The enrollment projection exposes command lifecycle to the workspace UI,
+    # but never exposes bearer hashes, public-key material or encrypted IDs.
+    enrollment_detail = service.get_enrollment(
+        db,
+        workspace_id=41,
+        enrollment_id=created["enrollment_id"],
+    )
+    connector_detail = next(
+        item for item in enrollment_detail["connectors"]
+        if item["connector_id"] == attached["connector_id"]
+    )
+    assert any(
+        item["command_id"] == history_command["command_id"]
+        and item["status"] == "queued"
+        and item["command_type"] == "synchronize_history"
+        for item in connector_detail["commands"]
+    )
+    for forbidden in (
+        "credential_token",
+        "credential_token_hash",
+        "pairing_challenge_hash",
+        "public_key",
+        "account_identity_ciphertext",
+        "RAW-NATIVE-ID-00042",
+    ):
+        assert forbidden not in str(connector_detail)
+
 
 def test_native_connector_pairing_rejects_invalid_signature_and_replay(enrollment_context):
     service, db = enrollment_context
