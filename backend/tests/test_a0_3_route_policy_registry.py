@@ -55,7 +55,7 @@ def test_route_policy_registry_is_unique_and_bound_to_inventory():
     assert inventory_policy_ids == set(ROUTE_POLICY_REGISTRY)
     assert all_bound == inventory_policy_route_ids
     shared_provider_policy = get_route_policy("workspace.provider_connections.verify.manage")
-    assert len(shared_provider_policy.route_ids) == 5
+    assert len(shared_provider_policy.route_ids) == 18
     assert set(shared_provider_policy.route_ids) == {
         row["route_id"] for row in ROUTE_INVENTORY
         if row.get("policy_id") == "workspace.provider_connections.verify.manage"
@@ -84,7 +84,7 @@ def test_shared_route_policy_rejects_inconsistent_access_contracts(monkeypatch):
         registry_module._build_registry()
 
 def test_registry_inventory_covers_every_registered_endpoint_and_records_security_debt():
-    assert ROUTE_INVENTORY_SUMMARY["router_registration_count"] == 65
+    assert ROUTE_INVENTORY_SUMMARY["router_registration_count"] == 66
     assert ROUTE_INVENTORY_SUMMARY["route_registration_count"] == len(ROUTE_INVENTORY)
     assert ROUTE_INVENTORY_SUMMARY["unique_method_path_count"] == len({(row["method"], row["path"]) for row in ROUTE_INVENTORY})
     b3_routes = [
