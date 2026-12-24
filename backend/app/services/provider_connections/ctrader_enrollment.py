@@ -567,14 +567,12 @@ class CTraderEnrollmentAdapter:
             expires_in = max(1, min(2_700_000, int((expiry_dt - _utcnow()).total_seconds())))
         except (TypeError, ValueError):
             raise ProviderEnrollmentError("token_expiry_unavailable", "The cTrader access-token expiry is unavailable. Reauthorize before finalizing.", http_status=409) from None
+        # Only non-secret runtime metadata is passed through the ordinary
+        # Desktop credential validator. OAuth tokens use a dedicated
+        # server-only handoff and are sealed by ProviderConnectionsService.
         credentials = {
-            "access_token": tokens["access_token"],
-            "refresh_token": tokens["refresh_token"],
             "account_id": account_id,
-            "ctid_trader_account_id": account_id,
             "expires_in": expires_in,
-            "trader_login": selected.get("account_name"),
-            "broker_title_short": selected.get("account_type"),
         }
         account_identity_ciphertext = str(selected.get("account_identity_ciphertext") or "")
         if not account_identity_ciphertext:
@@ -629,6 +627,10 @@ class CTraderEnrollmentAdapter:
                 db=db,
                 actor_user_id=int(user_id),
                 defer_runtime_activation=True,
+                ctrader_enrollment_token_bundle={
+                    "access_token": tokens["access_token"],
+                    "refresh_token": tokens["refresh_token"],
+                },
                 ctrader_account_identity_ciphertext=account_identity_ciphertext,
                 ctrader_account_ref=account_ref,
                 ctrader_enrollment_id=str(row.id),
