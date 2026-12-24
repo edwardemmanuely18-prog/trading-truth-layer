@@ -6,6 +6,7 @@ sets the feedback-platform RLS context only after that grant is verified.
 """
 from __future__ import annotations
 
+import re
 from typing import Literal
 from uuid import UUID
 
@@ -90,6 +91,12 @@ def submit_feedback(
     access: V2WorkspaceAuthorization = Depends(require_v2_workspace_access),
 ):
     _require_matching_workspace(workspace_id, access)
+    normalized_idempotency_key = idempotency_key.strip()
+    if not re.fullmatch(r"[A-Za-z0-9._:-]{16,128}", normalized_idempotency_key):
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "FEEDBACK_IDEMPOTENCY_KEY_INVALID"},
+        )
     if payload.visibility == "WORKSPACE_SHARED":
         _require_shared_access(access)
         set_rls_feedback_context(db, shared_read=True)
@@ -98,7 +105,7 @@ def submit_feedback(
             db,
             workspace_id=access.workspace_id,
             submitter_user_id=access.user_id,
-            idempotency_key=idempotency_key.strip(),
+            idempotency_key=normalized_idempotency_key,
             payload=payload.model_dump(),
         )
     except FeedbackConflict as exc:
