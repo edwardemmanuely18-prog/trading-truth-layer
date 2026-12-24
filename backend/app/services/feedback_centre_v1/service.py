@@ -48,7 +48,13 @@ def _public_reference(db: Session, now: datetime) -> str:
 def list_active_categories(db: Session) -> list[dict[str, Any]]:
     rows = (
         db.query(FeedbackCategoryV1)
-        .filter(FeedbackCategoryV1.is_active.is_(True))
+        .filter(
+            FeedbackCategoryV1.is_active.is_(True),
+            or_(
+                FeedbackCategoryV1.category_kind != "TYPE",
+                FeedbackCategoryV1.code != "security_privacy",
+            ),
+        )
         .order_by(FeedbackCategoryV1.category_kind, FeedbackCategoryV1.sort_order, FeedbackCategoryV1.code)
         .all()
     )
@@ -167,7 +173,6 @@ def create_feedback_item(
             "frequency_code": existing.frequency_code,
             "user_impact": existing.user_impact,
             "user_reported_impact": existing.user_reported_impact,
-            "user_impact": existing.user_impact,
             "visibility": existing.visibility,
             "allow_contact": existing.allow_contact,
             "contact_channel": existing.contact_channel,
@@ -344,6 +349,8 @@ def add_customer_feedback_message(
     ).first()
     if item is None:
         raise FeedbackNotFound("FEEDBACK_NOT_FOUND")
+    if item.workflow_status in {"RESOLVED", "CLOSED"}:
+        raise FeedbackConflict("FEEDBACK_REPLY_WINDOW_CLOSED")
     message = FeedbackMessageV1(
         feedback_id=feedback_id,
         workspace_id=workspace_id,
