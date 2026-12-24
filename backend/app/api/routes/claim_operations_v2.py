@@ -568,6 +568,60 @@ def _resolve_workspace_reporting_currency(db: Session, workspace_id: int) -> str
     return currency
 
 
+_PROGRESS_TERMINAL_STATUSES = frozenset({
+    "COMPLETED",
+    "COMPLETED_WITH_WARNINGS",
+    "FAILED",
+})
+_PROGRESS_TERMINAL_RETENTION = timedelta(hours=6)
+_PROGRESS_TERMINAL_MAX_ENTRIES = 256
+
+
+def _progress_updated_at(payload: Mapping[str, Any]) -> datetime:
+    raw = payload.get("updated_at")
+    if isinstance(raw, datetime):
+        value = raw
+    else:
+        try:
+            value = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+        except (TypeError, ValueError):
+            return datetime.min.replace(tzinfo=timezone.utc)
+    if value.tzinfo is None or value.utcoffset() is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+def _prune_terminal_progress(
+    cache: dict[str, dict[str, Any]],
+    *,
+    now: datetime,
+) -> None:
+    """Bound process-local history without deleting active operation state."""
+    terminal_items = [
+        (operation_id, payload)
+        for operation_id, payload in cache.items()
+        if str(payload.get("status") or "").strip().upper()
+        in _PROGRESS_TERMINAL_STATUSES
+    ]
+    cutoff = now - _PROGRESS_TERMINAL_RETENTION
+    for operation_id, payload in terminal_items:
+        if _progress_updated_at(payload) < cutoff:
+            cache.pop(operation_id, None)
+
+    terminal_items = [
+        (operation_id, payload)
+        for operation_id, payload in cache.items()
+        if str(payload.get("status") or "").strip().upper()
+        in _PROGRESS_TERMINAL_STATUSES
+    ]
+    if len(terminal_items) > _PROGRESS_TERMINAL_MAX_ENTRIES:
+        terminal_items.sort(key=lambda item: _progress_updated_at(item[1]))
+        for operation_id, _payload in terminal_items[
+            : len(terminal_items) - _PROGRESS_TERMINAL_MAX_ENTRIES
+        ]:
+            cache.pop(operation_id, None)
+
+
 def _set_materialization_progress(
     operation_id: str,
     payload: Mapping[str, Any],
@@ -578,6 +632,10 @@ def _set_materialization_progress(
         current["operation_id"] = operation_id
         current["updated_at"] = _now_iso()
         _MATERIALIZATION_PROGRESS[operation_id] = current
+        _prune_terminal_progress(
+            _MATERIALIZATION_PROGRESS,
+            now=datetime.now(timezone.utc),
+        )
 
 
 def _get_materialization_progress(
@@ -595,6 +653,10 @@ def _set_lifecycle_progress(operation_id: str, payload: Mapping[str, Any]) -> No
         current["operation_id"] = operation_id
         current["updated_at"] = _now_iso()
         _LIFECYCLE_PROGRESS[operation_id] = current
+        _prune_terminal_progress(
+            _LIFECYCLE_PROGRESS,
+            now=datetime.now(timezone.utc),
+        )
 
 
 def _get_lifecycle_progress(operation_id: str) -> dict[str, Any] | None:
