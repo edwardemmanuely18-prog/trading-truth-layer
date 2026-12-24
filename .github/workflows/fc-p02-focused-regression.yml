@@ -13,6 +13,7 @@ on:
       - "backend/app/services/feedback_centre_v1/**"
       - "backend/tests/test_feedback_centre_v1_rls_context.py"
       - "backend/tests/test_feedback_centre_v1_sql_contract.py"
+      - "backend/tests/test_feedback_centre_v1_forms.py"
       - "backend/tests/test_g0_p0_c2_rls_context.py"
       - "backend/tests/test_workspace_rls_session_context_visibility.py"
       - ".github/workflows/fc-p02-focused-regression.yml"
@@ -59,13 +60,14 @@ jobs:
       - name: Install focused test dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install "pytest>=8,<10" "SQLAlchemy==2.0.48"
+          python -m pip install "pytest>=8,<10" "SQLAlchemy==2.0.48" "pydantic==2.12.5"
 
       - name: Run FC-P02 and RLS isolation regressions
         run: |
           python -m pytest \
             tests/test_feedback_centre_v1_rls_context.py \
             tests/test_feedback_centre_v1_sql_contract.py \
+            tests/test_feedback_centre_v1_forms.py \
             tests/test_g0_p0_c2_rls_context.py \
             tests/test_workspace_rls_session_context_visibility.py \
             -q
