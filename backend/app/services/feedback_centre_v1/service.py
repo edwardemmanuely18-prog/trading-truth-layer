@@ -22,6 +22,10 @@ from app.models.feedback_centre_v1 import (
     FeedbackMessageV1,
 )
 from app.services.audit_service import log_audit_event
+from app.services.feedback_centre_v1.forms import (
+    FORM_VERSION,
+    get_feedback_form_catalogue,
+)
 
 
 class FeedbackNotFound(LookupError):
@@ -76,6 +80,32 @@ def list_active_categories(db: Session) -> list[dict[str, Any]]:
     ]
 
 
+def get_active_feedback_form_catalogue(db: Session) -> dict[str, Any]:
+    categories = list_active_categories(db)
+    by_kind = {
+        kind: [
+            {"code": row["code"], "display_name": row["display_name"]}
+            for row in categories
+            if row["category_kind"] == kind
+        ]
+        for kind in ("TYPE", "SENTIMENT", "PRODUCT_AREA", "FREQUENCY")
+    }
+    active_types = {row["code"] for row in by_kind["TYPE"]}
+    catalogue = get_feedback_form_catalogue(active_type_codes=active_types)
+    for field in catalogue["common_fields"]:
+        key = field["key"]
+        if key == "feedback_type_code":
+            field["options"] = by_kind["TYPE"]
+        elif key == "sentiment_code":
+            field["options"] = by_kind["SENTIMENT"]
+        elif key == "product_area_code":
+            field["options"] = by_kind["PRODUCT_AREA"]
+        elif key == "frequency_code":
+            field["options"] = by_kind["FREQUENCY"]
+    catalogue["categories"] = by_kind
+    return catalogue
+
+
 def create_feedback_item(
     db: Session,
     *,
@@ -97,6 +127,8 @@ def create_feedback_item(
                 product_area_code=payload["product_area_code"],
                 title=payload["title"],
                 description=payload["description"],
+                form_version=payload.get("form_version", FORM_VERSION),
+                form_answers_json=dict(payload.get("form_answers") or {}),
                 expected_outcome=payload.get("expected_outcome"),
                 actual_outcome=payload.get("actual_outcome"),
                 reproduction_steps=payload.get("reproduction_steps"),
@@ -169,6 +201,8 @@ def create_feedback_item(
             raise
         comparable = {
             "feedback_type_code": existing.feedback_type_code,
+            "form_version": existing.form_version,
+            "form_answers": existing.form_answers_json or {},
             "sentiment_code": existing.sentiment_code,
             "product_area_code": existing.product_area_code,
             "title": existing.title,
@@ -186,6 +220,8 @@ def create_feedback_item(
             "release_identifier": existing.release_identifier,
         }
         requested = {key: payload.get(key) for key in comparable}
+        requested["form_version"] = requested["form_version"] or FORM_VERSION
+        requested["form_answers"] = requested["form_answers"] or {}
         # Defaults are normalized to their persisted values before comparison.
         requested["sentiment_code"] = requested["sentiment_code"] or "unspecified"
         requested["visibility"] = requested["visibility"] or "PRIVATE"
@@ -214,6 +250,8 @@ def _customer_item(item: FeedbackItemV1, messages: list[FeedbackMessageV1] | Non
         "public_reference": item.public_reference,
         "feedback_type_code": item.feedback_type_code,
         "sentiment_code": item.sentiment_code,
+        "form_version": item.form_version,
+        "form_answers": item.form_answers_json or {},
         "product_area_code": item.product_area_code,
         "title": item.title,
         "description": item.description,
