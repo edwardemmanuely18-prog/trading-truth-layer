@@ -169,6 +169,14 @@ class ProviderConnectorCommandRequest(BaseModel):
     ttl_seconds: int = Field(default=300, ge=30, le=900)
 
 
+class NativeConnectorSyncIngestionRequest(BaseModel):
+    """Reference one completed native synchronization command for UEA ingestion."""
+
+    enrollment_id: str = Field(min_length=36, max_length=64)
+    connector_id: str = Field(min_length=36, max_length=64)
+    command_id: str = Field(min_length=36, max_length=64)
+
+
 class DesktopAgentBindingRequest(BaseModel):
     """Opaque selection from the latest approved Windows Agent inventory."""
 
@@ -2010,6 +2018,7 @@ def _enqueue_mt5_agent_acquisition(
 def synchronize_connection(
     workspace_id: int,
     connection_id: str,
+    native_ingestion: NativeConnectorSyncIngestionRequest | None = Body(default=None),
     service: ProviderConnectionsService = Depends(
         get_provider_connections_service,
     ),
@@ -2021,17 +2030,110 @@ def synchronize_connection(
     Trigger institutional evidence acquisition for an
     authenticated provider connection.
     """
-    if entitlements_v2_enabled():
-        _ensure_connection_engine(db, workspace_id, service, connection_id)
+    # Resolve the persisted connection through the caller's verified workspace
+    # RLS session before selecting a runtime path. Native connectors must never
+    # fall through to a hosted desktop adapter.
+    request_session_getter = getattr(
+        service.persistence,
+        "get_for_workspace_readonly_in_session",
+        None,
+    )
+    persisted_connection = (
+        request_session_getter(
+            db,
+            workspace_id=int(workspace_id),
+            connection_id=str(connection_id),
+        )
+        if callable(request_session_getter)
+        else service.persistence.get(
+            str(connection_id),
+            workspace_id=int(workspace_id),
+        )
+    )
+    if persisted_connection is None:
+        raise HTTPException(status_code=404, detail={"code": "provider_connection_not_found"})
 
-    # Capture only non-secret connection metadata before acquisition. The
-    # authenticated workspace operator is derived from verified RLS context.
+    configuration = dict(getattr(persisted_connection, "configuration", {}) or {})
+    native_binding = configuration.get("native_connector_enrollment")
     connection_context = service.get_connection(
         workspace_id=int(workspace_id),
         connection_id=str(connection_id),
         db=db,
     )
     operation_id = str(uuid4())
+
+    if isinstance(native_binding, dict):
+        _require_provider_enrollment_enabled()
+        if native_ingestion is None:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "native_connector_sync_command_required",
+                    "message": "This connection is operated by its paired native connector. Submit a completed history or incremental command for governed ingestion.",
+                },
+            )
+        if (
+            str(native_binding.get("enrollment_id") or "") != native_ingestion.enrollment_id
+            or str(native_binding.get("connector_id") or "") != native_ingestion.connector_id
+            or str(native_binding.get("account_ref") or "") == ""
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail={"code": "native_connector_connection_binding_mismatch"},
+            )
+        try:
+            ingestion = native_connector_enrollment_adapter.ingest_completed_sync_command(
+                db,
+                workspace_id=int(workspace_id),
+                enrollment_id=native_ingestion.enrollment_id,
+                connector_id=native_ingestion.connector_id,
+                command_id=native_ingestion.command_id,
+                provider_connection_id=str(connection_id),
+                user_id=int(current_user.id),
+            )
+            db.commit()
+        except ProviderEnrollmentError as exc:
+            db.rollback()
+            raise _provider_enrollment_error(exc) from None
+        except Exception:
+            db.rollback()
+            _LOGGER.exception(
+                "Native connector evidence ingestion failed: workspace_id=%s connection_id=%s command_id=%s",
+                int(workspace_id),
+                str(connection_id),
+                native_ingestion.command_id,
+            )
+            raise HTTPException(
+                status_code=503,
+                detail={"code": "native_connector_evidence_ingestion_unavailable"},
+            ) from None
+
+        outcome = {
+            "synchronization_id": str(native_ingestion.command_id),
+            "command_id": str(native_ingestion.command_id),
+            "connection_id": str(connection_id),
+            "provider": str(connection_context.get("provider") or "provider"),
+            **ingestion,
+        }
+        _record_provider_sync_notification(
+            db,
+            workspace_id=int(workspace_id),
+            connection_id=str(connection_id),
+            connection_context=connection_context,
+            result=outcome,
+            operation_id=operation_id,
+            failed=str(ingestion.get("status") or "") not in {"completed", "completed_empty"},
+        )
+        return outcome
+
+    if native_ingestion is not None:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "native_connector_connection_required"},
+        )
+
+    if entitlements_v2_enabled():
+        _ensure_connection_engine(db, workspace_id, service, connection_id)
 
     provider_key = str(connection_context.get("provider") or "").strip().casefold()
     if provider_key in {"metatrader 5", "metatrader5", "mt5"}:
