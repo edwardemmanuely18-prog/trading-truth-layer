@@ -1946,6 +1946,7 @@ class DatabaseEvidenceRegistryPersistence(
         query_seconds = 0.0
         conversion_seconds = 0.0
         started = time.perf_counter()
+        batch: list[Any] = []
         try:
             while True:
                 query = build_query(db).order_by(
@@ -1960,7 +1961,13 @@ class DatabaseEvidenceRegistryPersistence(
                 try:
                     batch = query.limit(batch_size).all()
                 except OperationalError as error:
-                    if not self._is_closed_connection_error(error):
+                    # A batch-scoped Session is owned by its outer UEA
+                    # scope. Invalidating it here cannot be repaired by _session(),
+                    # which intentionally returns the same ContextVar Session.
+                    if (
+                        not self._is_closed_connection_error(error)
+                        or self._is_active_batch_session(db)
+                    ):
                         raise
                     self._invalidate_session_after_connection_failure(db)
                     logger.warning(
@@ -2003,17 +2010,21 @@ class DatabaseEvidenceRegistryPersistence(
                 # Convert and yield one domain record at a time. The consumer
                 # serializes it immediately; no second page-sized list of domain
                 # objects is created alongside the ORM page.
-                for model in batch:
+                for model_index in range(page_count):
+                    model = batch[model_index]
                     conversion_started = time.perf_counter()
                     record = self._to_domain(model, include_payload=include_payload)
                     conversion_elapsed = time.perf_counter() - conversion_started
                     conversion_seconds += conversion_elapsed
                     db.expunge(model)
+                    # Remove the page's reference before yielding. The ORM
+                    # identity map and the page list must not retain prior rows
+                    # while the consumer builds the canonical serialized view.
+                    batch[model_index] = None
                     del model
                     yield record
 
                 batch.clear()
-                del batch
                 if page_count < batch_size:
                     break
 
@@ -2023,6 +2034,7 @@ class DatabaseEvidenceRegistryPersistence(
                 conversion_seconds * 1000.0, (time.perf_counter() - started) * 1000.0, batch_size,
             )
         finally:
+            batch.clear()
             self._close_operation_session(db)
 
     def workspace_discovery_records_page(
