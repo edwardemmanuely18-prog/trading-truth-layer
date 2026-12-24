@@ -1044,7 +1044,12 @@ class ProviderEnrollmentService:
         connector_id: str,
         challenge: str,
         signature: str,
+        user_id: int | None = None,
     ) -> dict[str, Any]:
+        # Human callers must still own the enrollment. The device route may
+        # omit user_id only after the database pairing verifier has returned
+        # the exact connector/workspace identity and the connector RLS scope
+        # has been established for this request.
         connector = (
             db.query(ProviderConnectorModel)
             .filter(
@@ -1108,6 +1113,8 @@ class ProviderEnrollmentService:
         enrollment = self._get(
             db, workspace_id=workspace_id, enrollment_id=connector.enrollment_id, lock=True
         )
+        if user_id is not None:
+            self._require_owner(enrollment, user_id=user_id)
         if enrollment.status == "connector_pairing_required":
             enrollment.status = "account_discovery_required"
             enrollment.updated_at = now
