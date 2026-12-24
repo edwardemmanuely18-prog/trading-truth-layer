@@ -8004,17 +8004,27 @@ class ProviderConnectionsService:
                 ProviderEnrollmentError,
             )
 
-            provider_code = provider_key.replace(" ", "_").replace("-", "_")
-            if provider_code not in {"metatrader_4", "metatrader_5"}:
-                provider_code = {
-                    "motivewave": "motivewave",
-                    "ninjatrader": "ninjatrader",
-                    "quantower": "quantower",
-                    "sierra_chart": "sierra_chart",
-                    "multicharts": "multicharts",
-                    "interactive_brokers": "interactive_brokers",
-                    "trading_technologies": "trading_technologies",
-                }.get(provider_code, provider_code)
+            provider_code = {
+                "metatrader 4": "metatrader_4",
+                "metatrader4": "metatrader_4",
+                "mt4": "metatrader_4",
+                "metatrader 5": "metatrader_5",
+                "metatrader5": "metatrader_5",
+                "mt5": "metatrader_5",
+                "motivewave": "motivewave",
+                "ninjatrader": "ninjatrader",
+                "ninja trader": "ninjatrader",
+                "quantower": "quantower",
+                "sierra chart": "sierra_chart",
+                "sierra_chart": "sierra_chart",
+                "multicharts": "multicharts",
+                "multi charts": "multicharts",
+                "interactive brokers desktop": "interactive_brokers",
+                "interactive brokers": "interactive_brokers",
+                "interactive_brokers": "interactive_brokers",
+                "trading technologies": "trading_technologies",
+                "trading_technologies": "trading_technologies",
+            }.get(provider_key, provider_key.replace(" ", "_").replace("-", "_"))
             descriptor = PROVIDER_ENROLLMENT_CATALOG.get(provider_code)
             if (
                 descriptor is None
