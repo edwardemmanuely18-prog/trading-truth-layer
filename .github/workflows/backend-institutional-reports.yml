@@ -38,6 +38,7 @@ jobs:
       APP_ENV: test
       SECRET_KEY: ttl-institutional-report-framework-ci-only
       TTL_ENTITLEMENTS_V2_ENABLED: "true"
+      TTL_REPORT_ACCEPTANCE_ARTIFACT_DIR: ${{ runner.temp }}/ttl-report-acceptance
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -80,3 +81,12 @@ jobs:
             tests/test_institutional_report_framework_batch.py \
             app/services/reporting_v2/tests/test_reportlab_allocator_renderer.py \
             app/services/reporting_v2/tests/test_pdf_renderer.py
+
+      - name: Upload generated report PDF acceptance samples
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ttl-institutional-report-acceptance
+          path: ${{ runner.temp }}/ttl-report-acceptance/*.pdf
+          if-no-files-found: error
+          retention-days: 7

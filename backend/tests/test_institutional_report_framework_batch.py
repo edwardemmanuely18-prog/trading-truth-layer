@@ -3,6 +3,8 @@ from __future__ import annotations
 from hashlib import sha256
 from io import BytesIO
 import json
+import os
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -14,6 +16,15 @@ from app.services.pdf.common.institutional_tables import build_table
 from app.services.report_registry.verification_page import build_verification_page
 from app.services.report_registry.models import ReportType
 from app.services.report_registry.registry import _PREFIX
+
+
+def _write_acceptance_pdf(filename: str, pdf_bytes: bytes) -> None:
+    output_dir = os.getenv("TTL_REPORT_ACCEPTANCE_ARTIFACT_DIR")
+    if not output_dir:
+        return
+    directory = Path(output_dir)
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / filename).write_bytes(pdf_bytes)
 
 
 def test_institutional_tables_wrap_text_repeat_headers_and_reject_ragged_rows() -> None:
@@ -89,6 +100,7 @@ def test_report_center_payload_pdf_is_registered_and_contains_final_verification
     )
 
     pdf_bytes = pdf_buffer.getvalue()
+    _write_acceptance_pdf("reportlab-audit-report-sample.pdf", pdf_bytes)
     assert filename == "audit_report_41.pdf"
     assert pdf_bytes.startswith(b"%PDF-")
     assert registry.finalized is not None

@@ -1,4 +1,6 @@
 from io import BytesIO
+import os
+from pathlib import Path
 
 import pytest
 from pypdf import PdfReader
@@ -10,6 +12,15 @@ from app.services.reporting_v2.contracts.report_metadata import (
     ReportAudience,
     ReportClassification,
 )
+
+
+def _write_acceptance_pdf(filename: str, pdf_bytes: bytes) -> None:
+    output_dir = os.getenv("TTL_REPORT_ACCEPTANCE_ARTIFACT_DIR")
+    if not output_dir:
+        return
+    directory = Path(output_dir)
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / filename).write_bytes(pdf_bytes)
 
 
 def _allocator_document(sample_document):
@@ -123,6 +134,7 @@ def test_native_allocator_renderer_embeds_artifact_integrity_verification_qr(sam
     assert "Ed25519" in extracted
     assert artifact.sha256
     assert artifact.byte_length == len(artifact.content)
+    _write_acceptance_pdf("reporting-v2-native-allocator-sample.pdf", artifact.content)
 
 
 def test_allocator_semantic_status_display_preserves_opaque_identifiers():

@@ -1,6 +1,10 @@
 from io import BytesIO
+import os
+from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+from pypdf import PdfReader
 from reportlab.lib.pagesizes import A4
 from reportlab.pdfgen import canvas
 
@@ -272,3 +276,43 @@ def test_pdf_renderer_always_closes_browser_when_context_close_raises(monkeypatc
 
     assert context.browser.closed is True
     assert context.events == ["context.close", "browser.close", "playwright.exit"]
+
+
+
+@pytest.mark.skipif(
+    os.getenv("TTL_RUN_REAL_CHROMIUM_SAMPLE") != "true",
+    reason="Real Chromium PDF sample is generated only in the browser-enabled CI workflow.",
+)
+def test_real_chromium_report_pdf_acceptance_artifact(sample_document):
+    document = sample_document.model_copy(
+        update={"include_cover": True, "include_contents": True}
+    )
+    verification_ref = "RPT-IIS-CI-ACCEPTANCE-0001"
+    verification_uri = (
+        "https://reports.example.test/verify/report/"
+        f"{verification_ref}"
+    )
+    artifact = PDFRenderer().render_with_verification(
+        document,
+        verification_uri=verification_uri,
+        verification_ref=verification_ref,
+    )
+
+    reader = PdfReader(BytesIO(artifact.content), strict=True)
+    extracted = "\\n".join(page.extract_text() or "" for page in reader.pages)
+    assert artifact.content.startswith(b"%PDF-")
+    assert len(reader.pages) >= 3
+    assert len(reader.pages[0].images) >= 1
+    assert len(reader.pages[-1].images) >= 1
+    assert "Institutional Investigation Report" in extracted
+    assert "VERIFY REPORT AUTHENTICITY" in extracted
+    assert verification_ref in extracted
+    assert verification_uri in extracted
+
+    output_dir = os.getenv("TTL_REPORT_ACCEPTANCE_ARTIFACT_DIR")
+    assert output_dir, "The real Chromium acceptance artifact directory must be configured."
+    directory = Path(output_dir)
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "reporting-v2-chromium-investigation-sample.pdf").write_bytes(
+        artifact.content
+    )
