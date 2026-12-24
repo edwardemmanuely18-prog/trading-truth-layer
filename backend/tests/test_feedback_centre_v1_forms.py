@@ -170,3 +170,97 @@ def test_catalogue_declares_version_and_keeps_attachments_disabled():
     assert catalogue["context_capture"]["capture_query_strings"] is False
     assert catalogue["context_capture"]["capture_page_content"] is False
     assert catalogue["security_privacy"]["ordinary_intake_available"] is False
+
+
+def _active_categories():
+    return [
+        {"category_kind": "TYPE", "code": "positive_feedback", "display_name": "Positive feedback", "description": "", "sort_order": 1},
+        {"category_kind": "TYPE", "code": "bug_report", "display_name": "Bug report", "description": "", "sort_order": 2},
+        {"category_kind": "SENTIMENT", "code": "positive", "display_name": "Positive", "description": "", "sort_order": 1},
+        {"category_kind": "SENTIMENT", "code": "unspecified", "display_name": "Unspecified", "description": "", "sort_order": 2},
+        {"category_kind": "PRODUCT_AREA", "code": "dashboard", "display_name": "Dashboard", "description": "", "sort_order": 1},
+        {"category_kind": "FREQUENCY", "code": "once", "display_name": "Once", "description": "", "sort_order": 1},
+    ]
+
+
+def test_service_accepts_only_effective_dated_active_taxonomy_codes(monkeypatch):
+    import app.services.feedback_centre_v1.service as feedback_service
+
+    monkeypatch.setattr(feedback_service, "list_active_categories", lambda _db: _active_categories())
+
+    feedback_service.validate_active_feedback_selections(
+        object(),
+        {
+            "feedback_type_code": "positive_feedback",
+            "sentiment_code": "positive",
+            "product_area_code": "dashboard",
+            "frequency_code": "once",
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    "payload,error_code",
+    [
+        (
+            {
+                "feedback_type_code": "expired_or_unknown_type",
+                "sentiment_code": "positive",
+                "product_area_code": "dashboard",
+            },
+            "FEEDBACK_TYPE_CODE_INACTIVE_OR_INVALID",
+        ),
+        (
+            {
+                "feedback_type_code": "positive_feedback",
+                "sentiment_code": "obsolete",
+                "product_area_code": "dashboard",
+            },
+            "FEEDBACK_SENTIMENT_INACTIVE_OR_INVALID",
+        ),
+        (
+            {
+                "feedback_type_code": "positive_feedback",
+                "sentiment_code": "positive",
+                "product_area_code": "unknown_area",
+            },
+            "FEEDBACK_PRODUCT_AREA_INACTIVE_OR_INVALID",
+        ),
+        (
+            {
+                "feedback_type_code": "positive_feedback",
+                "sentiment_code": "positive",
+                "product_area_code": "dashboard",
+                "frequency_code": "hourly",
+            },
+            "FEEDBACK_FREQUENCY_INACTIVE_OR_INVALID",
+        ),
+    ],
+)
+def test_service_rejects_inactive_or_unknown_taxonomy_codes(monkeypatch, payload, error_code):
+    import app.services.feedback_centre_v1.service as feedback_service
+
+    monkeypatch.setattr(feedback_service, "list_active_categories", lambda _db: _active_categories())
+
+    with pytest.raises(ValueError, match=error_code):
+        feedback_service.validate_active_feedback_selections(object(), payload)
+
+
+def test_service_rejects_unknown_form_type_before_touching_database():
+    import app.services.feedback_centre_v1.service as feedback_service
+
+    with pytest.raises(ValueError, match="FEEDBACK_FORM_TYPE_UNSUPPORTED"):
+        feedback_service.create_feedback_item(
+            object(),
+            workspace_id=1,
+            submitter_user_id=1,
+            idempotency_key="feedback-test-key-0001",
+            payload={
+                "feedback_type_code": "not_in_the_catalogue",
+                "form_version": FORM_VERSION,
+                "form_answers": {},
+                "product_area_code": "dashboard",
+                "title": "Test",
+                "description": "Test description",
+            },
+        )
