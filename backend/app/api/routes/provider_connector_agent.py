@@ -19,7 +19,11 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.db import get_db
-from app.core.rls_context import set_verified_provider_connector_rls_context
+from app.core.rls_context import (
+    set_provider_connector_credential_bootstrap_context,
+    set_provider_connector_pairing_challenge_context,
+    set_verified_provider_connector_rls_context,
+)
 from app.services.provider_connections.enrollment_v2 import (
     ProviderEnrollmentError,
     provider_enrollment_service,
@@ -87,6 +91,7 @@ def _set_verified_connector_scope(
 ) -> int:
     """Verify the bearer in a SECURITY DEFINER function, then scope this Session."""
     token_hash = hashlib.sha256(credential_token.encode("utf-8")).hexdigest()
+    set_provider_connector_credential_bootstrap_context(db, token_hash)
     verified = db.execute(
         text(
             """
@@ -129,6 +134,7 @@ def pair_provider_connector(
     _require_connector_feature()
     normalized_id = str(connector_id)
     challenge_hash = hashlib.sha256(pairing.challenge.encode("utf-8")).hexdigest()
+    set_provider_connector_pairing_challenge_context(db, challenge_hash)
     verified = db.execute(
         text(
             """
