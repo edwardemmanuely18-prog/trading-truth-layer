@@ -735,7 +735,7 @@ def get_institutional_subject_claim_version_analytics(
     claim_type = str(getattr(specification.claim_type, "value", specification.claim_type) or "").upper()
     pillar_number = int(specification.pillar_number)
     expected_owners = (
-        ("TPS", "DAS") if claim_type in {"TRADING", "RISK"} else ("DAS",)
+        ("TPS", "DAS") if claim_type in {"FINANCIAL", "TRADING", "RISK"} else ("DAS",)
     )
     row = _profile_current_snapshot_row(
         db, workspace_id=workspace_id, claim_id=claim_id, version_number=version_number
@@ -793,8 +793,9 @@ def get_institutional_subject_claim_version_analytics(
     domain_outputs = analytics_raw.get("domain_outputs") if isinstance(analytics_raw.get("domain_outputs"), Mapping) else {}
     domain_states = analytics_raw.get("domain_output_states") if isinstance(analytics_raw.get("domain_output_states"), Mapping) else {}
     domain_metadata = analytics_raw.get("domain_output_metadata") if isinstance(analytics_raw.get("domain_output_metadata"), Mapping) else {}
-    das_available = bool(domain_outputs) or bool(domain_states) or bool(analytics_raw.get("available"))
-    tps_available = bool(
+    das_available = bool(domain_outputs) or bool(domain_states)
+    tps_expected = "TPS" in expected_owners
+    tps_available = tps_expected and bool(
         performance_raw.get("available")
         or analytics_raw.get("metrics")
         or analytics_raw.get("performance")
@@ -892,7 +893,16 @@ def get_institutional_subject_claim_version_evidence_market_dependencies(
         "claim_type": str(getattr(claim.specification.claim_type, "value", claim.specification.claim_type)),
         "pillar_number": int(claim.specification.pillar_number),
     }
-    if row is None or str(row[3] or "").upper() != "CURRENT_HASH_MATCH":
+    lineage = getattr(claim, "lineage", None)
+    canonical_hash = str(getattr(lineage, "claim_hash", "") or "").strip().lower()
+    source_hash = str(row[2] or "").strip().lower() if row is not None else ""
+    if (
+        row is None
+        or str(row[3] or "").upper() != "CURRENT_HASH_MATCH"
+        or not source_hash
+        or not canonical_hash
+        or source_hash != canonical_hash
+    ):
         return {
             **identity,
             "availability": "NO_CURRENT_HASH_MATCH",
