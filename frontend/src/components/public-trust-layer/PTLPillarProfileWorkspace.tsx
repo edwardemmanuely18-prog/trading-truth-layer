@@ -217,6 +217,37 @@ function ClaimCard({
   const graph = detailRecord(assurance.relationship_dependencies);
   const graphSummary = detailRecord(graph.graph_summary);
   const verification = detail?.tvs_verification.verification;
+  const requirementAssessments = Array.isArray(assessment.requirement_assessments)
+    ? assessment.requirement_assessments.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object" && !Array.isArray(item))
+    : [];
+  const supportingFindings = Array.isArray(detailRecord(decisionIntelligence.supporting_findings).items)
+    ? detailRecord(decisionIntelligence.supporting_findings).items as Array<Record<string, unknown>>
+    : [];
+  const observedControls = Array.isArray(detailRecord(evidenceQuality.observed_controls).items)
+    ? detailRecord(evidenceQuality.observed_controls).items as Array<Record<string, unknown>>
+    : [];
+  const observedRisks = Array.isArray(detailRecord(evidenceQuality.observed_risks).items)
+    ? detailRecord(evidenceQuality.observed_risks).items as Array<Record<string, unknown>>
+    : [];
+  const revalidationImpacts = Array.isArray(detailRecord(assurance.revalidation_impact).items)
+    ? detailRecord(assurance.revalidation_impact).items as Array<Record<string, unknown>>
+    : [];
+  const trustDrivers = Array.isArray(detailRecord(assurance.trust_drivers).items)
+    ? detailRecord(assurance.trust_drivers).items as Array<Record<string, unknown>>
+    : [];
+  const revalidationTriggers = Array.isArray(detailRecord(assurance.revalidation_triggers).items)
+    ? detailRecord(assurance.revalidation_triggers).items as Array<Record<string, unknown>>
+    : [];
+  const ceiTimelineItems = Array.isArray(timeline.items)
+    ? timeline.items as Array<Record<string, unknown>>
+    : [];
+  const relationshipSection = detailRecord(graph.section);
+  const relationshipItems = Array.isArray(relationshipSection.items)
+    ? relationshipSection.items as Array<Record<string, unknown>>
+    : [];
+  const evidenceBackedEdges = Array.isArray(graph.evidence_backed_edges)
+    ? graph.evidence_backed_edges as Array<Record<string, unknown>>
+    : [];
 
   return (
     <article className="rounded-xl border border-slate-200 bg-white p-3.5">
@@ -283,6 +314,79 @@ function ClaimCard({
                 <div className="rounded-lg bg-slate-50 p-2"><div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Snapshot provenance</div><div className="mt-1 text-[10px] font-semibold text-slate-900">{detailText(ceiDetail?.snapshot?.provenance_status)}</div><div className="mt-1 text-[9px] text-slate-500">{detailText(ceiDetail?.snapshot?.generated_at)}</div></div>
               </div>
               {decision.summary ? <p className="rounded-lg border border-slate-200 p-3 text-[10px] leading-5 text-slate-700">{detailText(decision.summary)}</p> : null}
+              <div className="rounded-lg border border-slate-200 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h4 className="text-[10px] font-semibold text-slate-900">Requirement-by-requirement assessment</h4>
+                  <StatusPill>{requirementAssessments.length} returned</StatusPill>
+                </div>
+                <div className="mt-1 grid gap-1 text-[9px] text-slate-500 sm:grid-cols-3">
+                  <span>Profile requirements: {detailText(detailRecord(assessment.requirement_summary).profile_requirement_count)}</span>
+                  <span>Evaluated: {detailText(detailRecord(assessment.requirement_summary).evaluated_requirement_count)}</span>
+                  <span>Not evaluated: {detailText(detailRecord(assessment.requirement_summary).not_evaluated_requirement_count)}</span>
+                </div>
+                {requirementAssessments.length ? (
+                  <div className="mt-3 space-y-2">
+                    {requirementAssessments.map((item, index) => {
+                      const coverage = detailRecord(item.evidence_coverage);
+                      const missing = Array.isArray(coverage.missing_expected_classes) ? coverage.missing_expected_classes : [];
+                      return (
+                        <div key={String(item.requirement_id ?? item.requirement_code ?? index)} className="rounded-lg bg-slate-50 p-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="text-[10px] font-semibold text-slate-900">{detailText(item.requirement_title ?? item.title ?? item.requirement_code ?? item.requirement_id)}</div>
+                            <StatusPill>{detailText(item.outcome ?? item.assessment_state ?? item.state ?? "Not supplied")}</StatusPill>
+                          </div>
+                          <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[9px] text-slate-600">
+                            <span>Applicability: {detailText(item.applicability_state ?? item.applicability)}</span>
+                            <span>Epistemic support: {detailText(item.epistemic_support)}</span>
+                            <span>Evidence condition: {detailText(item.evidence_condition)}</span>
+                          </div>
+                          {coverage.expected_class_count !== undefined ? (
+                            <div className="mt-1 text-[9px] text-slate-600">
+                              Evidence classes: {detailText(coverage.eligible_class_count)} eligible / {detailText(coverage.observed_class_count)} observed / {detailText(coverage.expected_class_count)} expected
+                              {coverage.eligibility_state ? ` · ${String(coverage.eligibility_state)}` : ""}
+                            </div>
+                          ) : null}
+                          {missing.length ? <div className="mt-1 text-[9px] leading-4 text-amber-900">Missing expected classes: {missing.map(detailText).join(" · ")}</div> : null}
+                          {item.next_step ? <div className="mt-1 text-[9px] leading-4 text-slate-600">Next step: {detailText(item.next_step)}</div> : null}
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="mt-2 text-[10px] leading-4 text-slate-600">No requirement-level assessment records were supplied by this CEI projection. The profile does not infer requirement outcomes from Registry volume.</p>
+                )}
+                {assessment.requirement_assessments_truncated ? <p className="mt-2 text-[9px] text-slate-500">The canonical requirement assessment list is bounded; additional assessments remain in the CEI source.</p> : null}
+                {decision.boundary ? <p className="mt-2 text-[9px] leading-4 text-slate-500">{String(decision.boundary)}</p> : null}
+              </div>
+              <div className="grid gap-2 lg:grid-cols-2">
+                <DetailItems title="Key findings" items={Array.isArray(detailRecord(decisionIntelligence.key_findings).items) ? detailRecord(decisionIntelligence.key_findings).items as Array<Record<string, unknown>> : []} />
+                <DetailItems title="Supporting findings" items={supportingFindings} />
+                <DetailItems title="Observed controls" items={observedControls} />
+                <DetailItems title="Observed risks" items={observedRisks} />
+                <DetailItems title="Evidence limitations" items={Array.isArray(detailRecord(evidenceQuality.weaknesses_limitations).items) ? detailRecord(evidenceQuality.weaknesses_limitations).items as Array<Record<string, unknown>> : []} />
+                <DetailItems title="Revalidation impact" items={revalidationImpacts} />
+                <DetailItems title="Trust drivers" items={trustDrivers} />
+                <DetailItems title="Revalidation triggers" items={revalidationTriggers} />
+              </div>
+              {ceiTimelineItems.length ? (
+                <div className="rounded-lg border border-slate-200 p-3">
+                  <div className="text-[10px] font-semibold text-slate-900">CEI evidence timeline</div>
+                  <div className="mt-2 space-y-2">
+                    {ceiTimelineItems.map((item, index) => (
+                      <div key={String(item.item_id ?? item.event_type ?? index)} className="border-l-2 border-slate-200 pl-2">
+                        <div className="text-[10px] font-semibold text-slate-800">{detailText(item.event_type ?? item.title ?? item.source_label)}</div>
+                        <div className="mt-0.5 text-[9px] leading-4 text-slate-600">{detailText(item.statement ?? item.display_summary ?? item.meaning)}</div>
+                        <div className="mt-0.5 text-[9px] text-slate-500">{detailText(item.source_system ?? item.source_type)} · {detailText(item.timing_basis ?? item.source_event_time ?? item.source_observed_at)}</div>
+                      </div>
+                    ))}
+                  </div>
+                  <p className="mt-2 text-[9px] text-slate-500">CEI evidence timeline is a source-evidence chronology; it is distinct from Temporal Trust ledger events below. Chronological proximity does not establish causation.</p>
+                </div>
+              ) : null}
+              <div className="grid gap-2 lg:grid-cols-2">
+                <DetailItems title="Relationship dependencies" items={relationshipItems} />
+                <DetailItems title="Evidence-backed relationship edges" items={evidenceBackedEdges} />
+              </div>
               <div className="grid gap-2 lg:grid-cols-2">
                 <DetailItems title="Key findings" items={Array.isArray(detailRecord(decisionIntelligence.key_findings).items) ? detailRecord(decisionIntelligence.key_findings).items as Array<Record<string, unknown>> : []} />
                 <DetailItems title="Evidence limitations" items={Array.isArray(detailRecord(evidenceQuality.weaknesses_limitations).items) ? detailRecord(evidenceQuality.weaknesses_limitations).items as Array<Record<string, unknown>> : []} />
