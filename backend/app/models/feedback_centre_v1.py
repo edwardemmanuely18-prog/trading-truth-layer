@@ -65,6 +65,8 @@ class FeedbackItemV1(Base):
     product_area_code = Column(String(64), nullable=False)
     title = Column(String(160), nullable=False)
     description = Column(Text, nullable=False)
+    form_version = Column(String(16), nullable=False, server_default=text("'1.0'"))
+    form_answers_json = Column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
     expected_outcome = Column(Text, nullable=True)
     actual_outcome = Column(Text, nullable=True)
     reproduction_steps = Column(Text, nullable=True)
