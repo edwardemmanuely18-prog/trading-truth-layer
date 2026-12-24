@@ -6004,28 +6004,36 @@ class SQLAlchemyUCSApplicationPersistence:
 
         method_started = perf_counter()
         preparation_started = perf_counter()
+
+        # Compact the already-governed TI persistence projection before walking
+        # the bundle. The prior order serialized the full workspace-expanded TI
+        # object graph into a second Python mapping and only then removed
+        # workspace-wide read-model expansions, creating an avoidable transient
+        # peak at the exact memory-sensitive persistence boundary. This is
+        # non-mutating: the live materialization bundle/result remains complete.
+        serialization_bundle = bundle
+        raw_bundle_ti = getattr(bundle, "trust_intelligence", None)
+        if isinstance(raw_bundle_ti, Mapping):
+            compact_bundle_ti = _compact_trust_intelligence_for_persistence(
+                raw_bundle_ti
+            )
+            if compact_bundle_ti is not raw_bundle_ti:
+                serialization_bundle = replace(
+                    bundle,
+                    trust_intelligence=compact_bundle_ti,
+                )
+
         canonical_serialize_started = perf_counter()
-        payload = _canonical_to_json(bundle)
+        payload = _canonical_to_json(serialization_bundle)
         canonical_serialize_seconds = perf_counter() - canonical_serialize_started
         if not isinstance(payload, Mapping):
             raise ValueError(
                 "CanonicalSnapshotBundle serialization must produce a mapping."
             )
 
-        # Keep the full in-memory TI result for the current materialization, but
-        # do not persist workspace-wide monitoring inside every TI claim snapshot.
-        # The workspace monitoring is already reconstructable from the compact
-        # lower-pillar projections and is intentionally treated as a workspace
-        # read model. This is the critical boundary that prevents a single TI
-        # snapshot from becoming tens of megabytes.
-        ti_compaction_started = perf_counter()
-        payload = dict(payload)
-        raw_persisted_ti = payload.get("trust_intelligence")
-        if isinstance(raw_persisted_ti, Mapping):
-            payload["trust_intelligence"] = _compact_trust_intelligence_for_persistence(
-                raw_persisted_ti
-            )
-        ti_compaction_seconds = perf_counter() - ti_compaction_started
+        # The TI value was compacted before recursive serialization above,
+        # avoiding a second full-size serialized workspace monitoring tree.
+        ti_compaction_seconds = 0.0
 
         evidence_snapshot_id = (
             bundle.evidence_meta.snapshot_id
