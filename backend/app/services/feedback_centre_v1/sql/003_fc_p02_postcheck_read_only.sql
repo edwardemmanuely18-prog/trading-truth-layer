@@ -12,6 +12,7 @@ DECLARE
   v_forced integer;
   v_bad integer;
   v_policy_count integer;
+  v_public_acl_count integer;
 BEGIN
   SELECT count(*) INTO v_count FROM unnest(v_expected) e(name)
   WHERE to_regclass('public.'||e.name) IS NOT NULL;
@@ -60,10 +61,85 @@ BEGIN
   ) THEN
     RAISE EXCEPTION 'FC_P02_POSTCHECK_FAIL: restricted security payload policy missing';
   END IF;
-  IF has_table_privilege('ttl_app_runtime','public.ttl_feedback_ai_assessments_v1','SELECT')
-     OR has_table_privilege('ttl_app_runtime','public.ttl_feedback_attachments_v1','INSERT') THEN
-    RAISE EXCEPTION 'FC_P02_POSTCHECK_FAIL: deferred AI or attachment write privilege unexpectedly enabled';
+  -- Positive runtime privilege allow-list for the FC-P02 customer-intake API.
+  IF NOT has_table_privilege('ttl_app_runtime','public.ttl_feedback_categories_v1','SELECT')
+     OR NOT has_table_privilege('ttl_app_runtime','public.ttl_feedback_items_v1','SELECT')
+     OR NOT has_table_privilege('ttl_app_runtime','public.ttl_feedback_items_v1','INSERT')
+     OR NOT has_table_privilege('ttl_app_runtime','public.ttl_feedback_messages_v1','SELECT')
+     OR NOT has_table_privilege('ttl_app_runtime','public.ttl_feedback_messages_v1','INSERT')
+     OR NOT has_table_privilege('ttl_app_runtime','public.ttl_feedback_events_v1','SELECT')
+     OR NOT has_table_privilege('ttl_app_runtime','public.ttl_feedback_events_v1','INSERT')
+     OR NOT has_table_privilege('ttl_app_runtime','public.ttl_feedback_platform_access_grants_v1','SELECT')
+     OR NOT has_sequence_privilege('ttl_app_runtime','public.ttl_feedback_reference_seq_v1','USAGE')
+     OR NOT has_sequence_privilege('ttl_app_runtime','public.ttl_feedback_reference_seq_v1','SELECT') THEN
+    RAISE EXCEPTION 'FC_P02_POSTCHECK_FAIL: required customer-intake runtime privilege missing';
   END IF;
-  RAISE NOTICE 'FC_P02_POSTCHECK=PASS; tables=11; forced_rls=11; policies>=20; categories>=30; initial_staff_grants=0; AI/upload disabled';
+
+  -- Runtime cannot mutate immutable intake receipts, messages or event history.
+  IF has_table_privilege('ttl_app_runtime','public.ttl_feedback_items_v1','UPDATE')
+     OR has_table_privilege('ttl_app_runtime','public.ttl_feedback_items_v1','DELETE')
+     OR has_table_privilege('ttl_app_runtime','public.ttl_feedback_messages_v1','UPDATE')
+     OR has_table_privilege('ttl_app_runtime','public.ttl_feedback_messages_v1','DELETE')
+     OR has_table_privilege('ttl_app_runtime','public.ttl_feedback_events_v1','UPDATE')
+     OR has_table_privilege('ttl_app_runtime','public.ttl_feedback_events_v1','DELETE')
+     OR has_table_privilege('ttl_app_runtime','public.ttl_feedback_platform_access_grants_v1','INSERT')
+     OR has_table_privilege('ttl_app_runtime','public.ttl_feedback_platform_access_grants_v1','UPDATE')
+     OR has_table_privilege('ttl_app_runtime','public.ttl_feedback_platform_access_grants_v1','DELETE') THEN
+    RAISE EXCEPTION 'FC_P02_POSTCHECK_FAIL: runtime received an unapproved mutation privilege';
+  END IF;
+
+  -- FC-P04/P05 writers are deliberately unavailable in FC-P02.
+  IF has_table_privilege('ttl_app_runtime','public.ttl_feedback_assignments_v1','SELECT')
+     OR has_table_privilege('ttl_app_runtime','public.ttl_feedback_assignments_v1','INSERT')
+     OR has_table_privilege('ttl_app_runtime','public.ttl_feedback_decisions_v1','SELECT')
+     OR has_table_privilege('ttl_app_runtime','public.ttl_feedback_decisions_v1','INSERT')
+     OR has_table_privilege('ttl_app_runtime','public.ttl_feedback_links_v1','SELECT')
+     OR has_table_privilege('ttl_app_runtime','public.ttl_feedback_links_v1','INSERT')
+     OR has_table_privilege('ttl_app_runtime','public.ttl_feedback_attachments_v1','SELECT')
+     OR has_table_privilege('ttl_app_runtime','public.ttl_feedback_attachments_v1','INSERT')
+     OR has_table_privilege('ttl_app_runtime','public.ttl_feedback_security_payloads_v1','SELECT')
+     OR has_table_privilege('ttl_app_runtime','public.ttl_feedback_security_payloads_v1','INSERT')
+     OR has_table_privilege('ttl_app_runtime','public.ttl_feedback_ai_assessments_v1','SELECT')
+     OR has_table_privilege('ttl_app_runtime','public.ttl_feedback_ai_assessments_v1','INSERT') THEN
+    RAISE EXCEPTION 'FC_P02_POSTCHECK_FAIL: deferred assignment, decision, link, attachment, security or AI privilege is enabled';
+  END IF;
+
+  -- No feedback table or sequence may be accessible through PUBLIC ACLs.
+  SELECT count(*) INTO v_public_acl_count
+  FROM pg_class c
+  JOIN pg_namespace n ON n.oid=c.relnamespace
+  CROSS JOIN LATERAL aclexplode(
+    COALESCE(c.relacl, acldefault(CASE WHEN c.relkind='S' THEN 'S' ELSE 'r' END, c.relowner))
+  ) acl
+  WHERE n.nspname='public'
+    AND (c.relname=ANY(v_expected) OR c.relname='ttl_feedback_reference_seq_v1')
+    AND acl.grantee=0;
+  IF v_public_acl_count <> 0 THEN
+    RAISE EXCEPTION 'FC_P02_POSTCHECK_FAIL: PUBLIC ACLs found on Feedback Centre objects: %',v_public_acl_count;
+  END IF;
+
+  -- Restricted security access must be present in every platform read and
+  -- write path that touches ordinary item, message, event or attachment rows.
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies WHERE schemaname='public'
+      AND tablename='ttl_feedback_items_v1' AND policyname='ttl_feedback_items_select_v1'
+      AND qual ILIKE '%ttl.feedback_security_access%'
+  ) OR NOT EXISTS (
+    SELECT 1 FROM pg_policies WHERE schemaname='public'
+      AND tablename='ttl_feedback_messages_v1' AND policyname='ttl_feedback_messages_select_v1'
+      AND qual ILIKE '%ttl.feedback_security_access%'
+  ) OR NOT EXISTS (
+    SELECT 1 FROM pg_policies WHERE schemaname='public'
+      AND tablename='ttl_feedback_events_v1' AND policyname='ttl_feedback_events_select_v1'
+      AND qual ILIKE '%ttl.feedback_security_access%'
+  ) OR NOT EXISTS (
+    SELECT 1 FROM pg_policies WHERE schemaname='public'
+      AND tablename='ttl_feedback_attachments_v1' AND policyname='ttl_feedback_attachments_platform_read_v1'
+      AND qual ILIKE '%ttl.feedback_security_access%'
+  ) THEN
+    RAISE EXCEPTION 'FC_P02_POSTCHECK_FAIL: ordinary platform read boundary does not exclude restricted security data';
+  END IF;
+
+  RAISE NOTICE 'FC_P02_POSTCHECK=PASS; tables=11; forced_rls=11; policies>=17; categories>=30; runtime_privileges=allowlisted; PUBLIC=denied; security_boundary=checked; initial_staff_grants=0; AI/upload disabled';
 END;
 $fc_p02_postcheck$;
