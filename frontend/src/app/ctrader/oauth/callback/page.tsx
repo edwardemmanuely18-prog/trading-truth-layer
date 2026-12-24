@@ -320,10 +320,12 @@ function CallbackContent() {
                   type="radio"
                   name="ctrader-enrollment-account"
                   value={account.account_ref}
-                  disabled={!account.eligible || selecting}
-                  checked={selected === account.account_ref}
-                  onChange={() => setSelected(account.account_ref)}
                   disabled={!account.eligible || selecting || accountSelectionSaved}
+                  checked={selected === account.account_ref}
+                  onChange={() => {
+                    setSelected(account.account_ref);
+                    setAccountSelectionSaved(false);
+                  }}
                   className="mt-1"
                 />
                 <span className="min-w-0 flex-1">
