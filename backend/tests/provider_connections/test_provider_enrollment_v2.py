@@ -568,6 +568,18 @@ def test_native_connector_pairing_heartbeat_commands_and_revocation(enrollment_c
     )
     assert enrollment_after_pair["status"] == "account_discovery_required"
 
+    connector_detail = service.get_enrollment(
+        db,
+        workspace_id=41,
+        enrollment_id=created["enrollment_id"],
+    )["connectors"][0]
+    assert connector_detail["connector_id"] == attached["connector_id"]
+    assert connector_detail["status"] == "paired"
+    assert connector_detail["fingerprint"] == attached["fingerprint"]
+    assert "credential_token_hash" not in connector_detail
+    assert "pairing_challenge_hash" not in connector_detail
+    assert "public_key" not in connector_detail
+
     heartbeat = service.heartbeat_connector(
         db, workspace_id=41, connector_id=attached["connector_id"], credential_token=token
     )
