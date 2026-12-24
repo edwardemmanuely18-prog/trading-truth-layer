@@ -596,15 +596,31 @@ BEGIN
       OR (
         workspace_id=NULLIF(current_setting('ttl.workspace_id',true),'')::integer
         AND actor_user_id=NULLIF(current_setting('ttl.user_id',true),'')::integer
-        AND actor_kind='CUSTOMER' AND visibility_class='CUSTOMER_VISIBLE'
-        AND event_code='SUBMITTED'
-        AND from_status IS NULL AND to_status='RECEIVED'
+        AND actor_kind='CUSTOMER'
+        AND visibility_class='CUSTOMER_VISIBLE'
         AND EXISTS (
           SELECT 1 FROM public.ttl_feedback_items_v1 i
           WHERE i.feedback_id=ttl_feedback_events_v1.feedback_id
             AND i.workspace_id=ttl_feedback_events_v1.workspace_id
             AND i.submitter_user_id=actor_user_id
             AND i.feedback_type_code <> 'security_privacy'
+            AND (
+              (
+                event_code='SUBMITTED'
+                AND from_status IS NULL
+                AND to_status='RECEIVED'
+                AND i.workflow_status='RECEIVED'
+              )
+              OR (
+                event_code='WITHDRAWAL_REQUESTED'
+                AND from_status=to_status
+                AND from_status IN (
+                  'RECEIVED','TRIAGE','UNDER_REVIEW','INVESTIGATION',
+                  'AWAITING_SUBMITTER','ACTION_TRACKING','RESOLVED'
+                )
+                AND i.workflow_status=from_status
+              )
+            )
         )
       )
     );
