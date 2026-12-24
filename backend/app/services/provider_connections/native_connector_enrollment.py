@@ -7,6 +7,7 @@ never opens a provider session or accepts browser-supplied credentials.
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -111,9 +112,7 @@ class NativeConnectorEnrollmentAdapter:
                 ProviderAccountDiscoverySnapshotModel.id == enrollment.selected_snapshot_id,
                 ProviderAccountDiscoverySnapshotModel.revision == enrollment.selected_snapshot_revision,
                 ProviderAccountDiscoverySnapshotModel.connector_id.is_not(None),
-                ProviderAccountDiscoverySnapshotModel.expires_at > provider_enrollment_service._utcnow()
-                if hasattr(provider_enrollment_service, "_utcnow")
-                else ProviderAccountDiscoverySnapshotModel.expires_at > __import__("datetime").datetime.now(__import__("datetime").timezone.utc),
+                ProviderAccountDiscoverySnapshotModel.expires_at > datetime.now(timezone.utc),
             )
             .with_for_update()
             .first()
