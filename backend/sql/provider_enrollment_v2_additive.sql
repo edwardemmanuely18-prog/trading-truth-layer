@@ -216,6 +216,73 @@ CREATE INDEX IF NOT EXISTS ix_provider_connector_commands_workspace_status_expir
 CREATE INDEX IF NOT EXISTS ix_provider_connector_commands_connector_status_created
     ON public.provider_connector_commands(connector_id, status, created_at);
 
+-- Connector authentication verifiers. These are the only functions
+-- allowed to disclose the workspace/connector identity before connector RLS
+-- context is established. They return public identity fields only.
+CREATE OR REPLACE FUNCTION public.ttl_provider_connector_pairing_lookup_v1(
+    p_connector_id VARCHAR(36),
+    p_challenge_hash VARCHAR(64)
+) RETURNS TABLE (
+    workspace_id INTEGER,
+    connector_id VARCHAR(36),
+    enrollment_id VARCHAR(36),
+    public_key TEXT,
+    public_key_fingerprint VARCHAR(64),
+    pairing_expires_at TIMESTAMPTZ
+)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path TO pg_catalog, public
+AS $function$
+BEGIN
+    IF session_user <> 'ttl_app_runtime' THEN
+        RAISE EXCEPTION USING ERRCODE='42501', MESSAGE='Provider connector pairing verifier requires ttl_app_runtime';
+    END IF;
+    RETURN QUERY
+    SELECT c.workspace_id, c.id, c.enrollment_id, c.public_key,
+           c.public_key_fingerprint, c.pairing_expires_at
+      FROM public.provider_connectors AS c
+     WHERE c.id = p_connector_id
+       AND c.pairing_challenge_hash = p_challenge_hash
+       AND c.status = 'pending'
+       AND c.pairing_expires_at IS NOT NULL
+       AND c.pairing_expires_at > clock_timestamp()
+     LIMIT 1;
+END;
+$function$;
+
+CREATE OR REPLACE FUNCTION public.ttl_provider_connector_authenticate_v1(
+    p_connector_id VARCHAR(36),
+    p_credential_token_hash VARCHAR(64)
+) RETURNS TABLE (
+    workspace_id INTEGER,
+    connector_id VARCHAR(36)
+)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path TO pg_catalog, public
+AS $function$
+BEGIN
+    IF session_user <> 'ttl_app_runtime' THEN
+        RAISE EXCEPTION USING ERRCODE='42501', MESSAGE='Provider connector credential verifier requires ttl_app_runtime';
+    END IF;
+    RETURN QUERY
+    SELECT c.workspace_id, c.id
+      FROM public.provider_connectors AS c
+     WHERE c.id = p_connector_id
+       AND c.credential_token_hash = p_credential_token_hash
+       AND c.status IN ('paired', 'connected', 'degraded', 'disconnected')
+       AND c.credential_expires_at IS NOT NULL
+       AND c.credential_expires_at > clock_timestamp()
+     LIMIT 1;
+END;
+$function$;
+
+REVOKE ALL ON FUNCTION public.ttl_provider_connector_pairing_lookup_v1(VARCHAR, VARCHAR) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.ttl_provider_connector_authenticate_v1(VARCHAR, VARCHAR) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.ttl_provider_connector_pairing_lookup_v1(VARCHAR, VARCHAR) TO ttl_app_runtime;
+GRANT EXECUTE ON FUNCTION public.ttl_provider_connector_authenticate_v1(VARCHAR, VARCHAR) TO ttl_app_runtime;
+
 -- Tenant isolation: every read/write policy uses the transaction-local
 -- ttl.workspace_id set by the existing workspace RLS context hook.
 ALTER TABLE public.provider_enrollments ENABLE ROW LEVEL SECURITY;
@@ -223,16 +290,56 @@ ALTER TABLE public.provider_enrollments FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS provider_enrollments_workspace_select ON public.provider_enrollments;
 CREATE POLICY provider_enrollments_workspace_select
     ON public.provider_enrollments FOR SELECT TO ttl_app_runtime
-    USING (workspace_id = NULLIF(current_setting('ttl.workspace_id', true), '')::integer);
+    USING (workspace_id = NULLIF(current_setting('ttl.workspace_id', true), '')::integer
+        AND (
+            (
+                NULLIF(current_setting('ttl.user_id', true), '') IS NOT NULL
+                AND NULLIF(current_setting('ttl.provider_connector_id', true), '') IS NULL
+            )
+            OR id = (
+                SELECT c.enrollment_id
+                  FROM public.provider_connectors AS c
+                 WHERE c.id = NULLIF(current_setting('ttl.provider_connector_id', true), '')
+                   AND c.workspace_id = NULLIF(current_setting('ttl.workspace_id', true), '')::integer
+                 LIMIT 1
+            )
+        ));
 DROP POLICY IF EXISTS provider_enrollments_workspace_insert ON public.provider_enrollments;
 CREATE POLICY provider_enrollments_workspace_insert
     ON public.provider_enrollments FOR INSERT TO ttl_app_runtime
-    WITH CHECK (workspace_id = NULLIF(current_setting('ttl.workspace_id', true), '')::integer);
+    WITH CHECK (workspace_id = NULLIF(current_setting('ttl.workspace_id', true), '')::integer
+        AND NULLIF(current_setting('ttl.provider_connector_id', true), '') IS NULL);
 DROP POLICY IF EXISTS provider_enrollments_workspace_update ON public.provider_enrollments;
 CREATE POLICY provider_enrollments_workspace_update
     ON public.provider_enrollments FOR UPDATE TO ttl_app_runtime
-    USING (workspace_id = NULLIF(current_setting('ttl.workspace_id', true), '')::integer)
-    WITH CHECK (workspace_id = NULLIF(current_setting('ttl.workspace_id', true), '')::integer);
+    USING (workspace_id = NULLIF(current_setting('ttl.workspace_id', true), '')::integer
+        AND (
+            (
+                NULLIF(current_setting('ttl.user_id', true), '') IS NOT NULL
+                AND NULLIF(current_setting('ttl.provider_connector_id', true), '') IS NULL
+            )
+            OR id = (
+                SELECT c.enrollment_id
+                  FROM public.provider_connectors AS c
+                 WHERE c.id = NULLIF(current_setting('ttl.provider_connector_id', true), '')
+                   AND c.workspace_id = NULLIF(current_setting('ttl.workspace_id', true), '')::integer
+                 LIMIT 1
+            )
+        ))
+    WITH CHECK (workspace_id = NULLIF(current_setting('ttl.workspace_id', true), '')::integer
+        AND (
+            (
+                NULLIF(current_setting('ttl.user_id', true), '') IS NOT NULL
+                AND NULLIF(current_setting('ttl.provider_connector_id', true), '') IS NULL
+            )
+            OR id = (
+                SELECT c.enrollment_id
+                  FROM public.provider_connectors AS c
+                 WHERE c.id = NULLIF(current_setting('ttl.provider_connector_id', true), '')
+                   AND c.workspace_id = NULLIF(current_setting('ttl.workspace_id', true), '')::integer
+                 LIMIT 1
+            )
+        ));
 REVOKE ALL ON TABLE public.provider_enrollments FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON TABLE public.provider_enrollments TO ttl_app_runtime;
 
@@ -241,16 +348,20 @@ ALTER TABLE public.provider_authorizations FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS provider_authorizations_workspace_select ON public.provider_authorizations;
 CREATE POLICY provider_authorizations_workspace_select
     ON public.provider_authorizations FOR SELECT TO ttl_app_runtime
-    USING (workspace_id = NULLIF(current_setting('ttl.workspace_id', true), '')::integer);
+    USING (workspace_id = NULLIF(current_setting('ttl.workspace_id', true), '')::integer
+        AND NULLIF(current_setting('ttl.provider_connector_id', true), '') IS NULL);
 DROP POLICY IF EXISTS provider_authorizations_workspace_insert ON public.provider_authorizations;
 CREATE POLICY provider_authorizations_workspace_insert
     ON public.provider_authorizations FOR INSERT TO ttl_app_runtime
-    WITH CHECK (workspace_id = NULLIF(current_setting('ttl.workspace_id', true), '')::integer);
+    WITH CHECK (workspace_id = NULLIF(current_setting('ttl.workspace_id', true), '')::integer
+        AND NULLIF(current_setting('ttl.provider_connector_id', true), '') IS NULL);
 DROP POLICY IF EXISTS provider_authorizations_workspace_update ON public.provider_authorizations;
 CREATE POLICY provider_authorizations_workspace_update
     ON public.provider_authorizations FOR UPDATE TO ttl_app_runtime
-    USING (workspace_id = NULLIF(current_setting('ttl.workspace_id', true), '')::integer)
-    WITH CHECK (workspace_id = NULLIF(current_setting('ttl.workspace_id', true), '')::integer);
+    USING (workspace_id = NULLIF(current_setting('ttl.workspace_id', true), '')::integer
+        AND NULLIF(current_setting('ttl.provider_connector_id', true), '') IS NULL)
+    WITH CHECK (workspace_id = NULLIF(current_setting('ttl.workspace_id', true), '')::integer
+        AND NULLIF(current_setting('ttl.provider_connector_id', true), '') IS NULL);
 REVOKE ALL ON TABLE public.provider_authorizations FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON TABLE public.provider_authorizations TO ttl_app_runtime;
 
@@ -259,16 +370,38 @@ ALTER TABLE public.provider_connectors FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS provider_connectors_workspace_select ON public.provider_connectors;
 CREATE POLICY provider_connectors_workspace_select
     ON public.provider_connectors FOR SELECT TO ttl_app_runtime
-    USING (workspace_id = NULLIF(current_setting('ttl.workspace_id', true), '')::integer);
+    USING (workspace_id = NULLIF(current_setting('ttl.workspace_id', true), '')::integer
+        AND (
+            (
+                NULLIF(current_setting('ttl.user_id', true), '') IS NOT NULL
+                AND NULLIF(current_setting('ttl.provider_connector_id', true), '') IS NULL
+            )
+            OR id = NULLIF(current_setting('ttl.provider_connector_id', true), '')
+        ));
 DROP POLICY IF EXISTS provider_connectors_workspace_insert ON public.provider_connectors;
 CREATE POLICY provider_connectors_workspace_insert
     ON public.provider_connectors FOR INSERT TO ttl_app_runtime
-    WITH CHECK (workspace_id = NULLIF(current_setting('ttl.workspace_id', true), '')::integer);
+    WITH CHECK (workspace_id = NULLIF(current_setting('ttl.workspace_id', true), '')::integer
+        AND NULLIF(current_setting('ttl.provider_connector_id', true), '') IS NULL);
 DROP POLICY IF EXISTS provider_connectors_workspace_update ON public.provider_connectors;
 CREATE POLICY provider_connectors_workspace_update
     ON public.provider_connectors FOR UPDATE TO ttl_app_runtime
-    USING (workspace_id = NULLIF(current_setting('ttl.workspace_id', true), '')::integer)
-    WITH CHECK (workspace_id = NULLIF(current_setting('ttl.workspace_id', true), '')::integer);
+    USING (workspace_id = NULLIF(current_setting('ttl.workspace_id', true), '')::integer
+        AND (
+            (
+                NULLIF(current_setting('ttl.user_id', true), '') IS NOT NULL
+                AND NULLIF(current_setting('ttl.provider_connector_id', true), '') IS NULL
+            )
+            OR id = NULLIF(current_setting('ttl.provider_connector_id', true), '')
+        ))
+    WITH CHECK (workspace_id = NULLIF(current_setting('ttl.workspace_id', true), '')::integer
+        AND (
+            (
+                NULLIF(current_setting('ttl.user_id', true), '') IS NOT NULL
+                AND NULLIF(current_setting('ttl.provider_connector_id', true), '') IS NULL
+            )
+            OR id = NULLIF(current_setting('ttl.provider_connector_id', true), '')
+        ));
 REVOKE ALL ON TABLE public.provider_connectors FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON TABLE public.provider_connectors TO ttl_app_runtime;
 
@@ -277,11 +410,13 @@ ALTER TABLE public.provider_account_discovery_snapshots FORCE ROW LEVEL SECURITY
 DROP POLICY IF EXISTS provider_account_snapshots_workspace_select ON public.provider_account_discovery_snapshots;
 CREATE POLICY provider_account_snapshots_workspace_select
     ON public.provider_account_discovery_snapshots FOR SELECT TO ttl_app_runtime
-    USING (workspace_id = NULLIF(current_setting('ttl.workspace_id', true), '')::integer);
+    USING (workspace_id = NULLIF(current_setting('ttl.workspace_id', true), '')::integer
+        AND NULLIF(current_setting('ttl.provider_connector_id', true), '') IS NULL);
 DROP POLICY IF EXISTS provider_account_snapshots_workspace_insert ON public.provider_account_discovery_snapshots;
 CREATE POLICY provider_account_snapshots_workspace_insert
     ON public.provider_account_discovery_snapshots FOR INSERT TO ttl_app_runtime
-    WITH CHECK (workspace_id = NULLIF(current_setting('ttl.workspace_id', true), '')::integer);
+    WITH CHECK (workspace_id = NULLIF(current_setting('ttl.workspace_id', true), '')::integer
+        AND NULLIF(current_setting('ttl.provider_connector_id', true), '') IS NULL);
 REVOKE ALL ON TABLE public.provider_account_discovery_snapshots FROM PUBLIC;
 GRANT SELECT, INSERT ON TABLE public.provider_account_discovery_snapshots TO ttl_app_runtime;
 
@@ -290,11 +425,13 @@ ALTER TABLE public.provider_connection_account_bindings FORCE ROW LEVEL SECURITY
 DROP POLICY IF EXISTS provider_connection_account_bindings_workspace_select ON public.provider_connection_account_bindings;
 CREATE POLICY provider_connection_account_bindings_workspace_select
     ON public.provider_connection_account_bindings FOR SELECT TO ttl_app_runtime
-    USING (workspace_id = NULLIF(current_setting('ttl.workspace_id', true), '')::integer);
+    USING (workspace_id = NULLIF(current_setting('ttl.workspace_id', true), '')::integer
+        AND NULLIF(current_setting('ttl.provider_connector_id', true), '') IS NULL);
 DROP POLICY IF EXISTS provider_connection_account_bindings_workspace_insert ON public.provider_connection_account_bindings;
 CREATE POLICY provider_connection_account_bindings_workspace_insert
     ON public.provider_connection_account_bindings FOR INSERT TO ttl_app_runtime
-    WITH CHECK (workspace_id = NULLIF(current_setting('ttl.workspace_id', true), '')::integer);
+    WITH CHECK (workspace_id = NULLIF(current_setting('ttl.workspace_id', true), '')::integer
+        AND NULLIF(current_setting('ttl.provider_connector_id', true), '') IS NULL);
 REVOKE ALL ON TABLE public.provider_connection_account_bindings FROM PUBLIC;
 GRANT SELECT, INSERT ON TABLE public.provider_connection_account_bindings TO ttl_app_runtime;
 
@@ -303,16 +440,38 @@ ALTER TABLE public.provider_connector_commands FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS provider_connector_commands_workspace_select ON public.provider_connector_commands;
 CREATE POLICY provider_connector_commands_workspace_select
     ON public.provider_connector_commands FOR SELECT TO ttl_app_runtime
-    USING (workspace_id = NULLIF(current_setting('ttl.workspace_id', true), '')::integer);
+    USING (workspace_id = NULLIF(current_setting('ttl.workspace_id', true), '')::integer
+        AND (
+            (
+                NULLIF(current_setting('ttl.user_id', true), '') IS NOT NULL
+                AND NULLIF(current_setting('ttl.provider_connector_id', true), '') IS NULL
+            )
+            OR connector_id = NULLIF(current_setting('ttl.provider_connector_id', true), '')
+        ));
 DROP POLICY IF EXISTS provider_connector_commands_workspace_insert ON public.provider_connector_commands;
 CREATE POLICY provider_connector_commands_workspace_insert
     ON public.provider_connector_commands FOR INSERT TO ttl_app_runtime
-    WITH CHECK (workspace_id = NULLIF(current_setting('ttl.workspace_id', true), '')::integer);
+    WITH CHECK (workspace_id = NULLIF(current_setting('ttl.workspace_id', true), '')::integer
+        AND NULLIF(current_setting('ttl.provider_connector_id', true), '') IS NULL);
 DROP POLICY IF EXISTS provider_connector_commands_workspace_update ON public.provider_connector_commands;
 CREATE POLICY provider_connector_commands_workspace_update
     ON public.provider_connector_commands FOR UPDATE TO ttl_app_runtime
-    USING (workspace_id = NULLIF(current_setting('ttl.workspace_id', true), '')::integer)
-    WITH CHECK (workspace_id = NULLIF(current_setting('ttl.workspace_id', true), '')::integer);
+    USING (workspace_id = NULLIF(current_setting('ttl.workspace_id', true), '')::integer
+        AND (
+            (
+                NULLIF(current_setting('ttl.user_id', true), '') IS NOT NULL
+                AND NULLIF(current_setting('ttl.provider_connector_id', true), '') IS NULL
+            )
+            OR connector_id = NULLIF(current_setting('ttl.provider_connector_id', true), '')
+        ))
+    WITH CHECK (workspace_id = NULLIF(current_setting('ttl.workspace_id', true), '')::integer
+        AND (
+            (
+                NULLIF(current_setting('ttl.user_id', true), '') IS NOT NULL
+                AND NULLIF(current_setting('ttl.provider_connector_id', true), '') IS NULL
+            )
+            OR connector_id = NULLIF(current_setting('ttl.provider_connector_id', true), '')
+        ));
 REVOKE ALL ON TABLE public.provider_connector_commands FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON TABLE public.provider_connector_commands TO ttl_app_runtime;
 
