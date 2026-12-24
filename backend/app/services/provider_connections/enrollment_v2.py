@@ -1180,7 +1180,7 @@ class ProviderEnrollmentService:
         supplied_hash = hashlib.sha256(token.encode("utf-8")).hexdigest() if token else ""
         stored_hash = str(connector.credential_token_hash or "")
         if (
-            connector.status == "revoked"
+            connector.status not in {"paired", "connected", "degraded", "disconnected"}
             or not stored_hash
             or not hmac.compare_digest(stored_hash, supplied_hash)
         ):
