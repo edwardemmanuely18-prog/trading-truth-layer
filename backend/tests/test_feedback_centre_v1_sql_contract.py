@@ -150,7 +150,7 @@ def test_fc_p02_read_only_preflight_and_postcheck_cover_release_boundaries():
     assert "has_sequence_privilege" in postcheck
     assert "PUBLIC ACLs found" in postcheck
     assert "security_boundary=checked" in postcheck
-    assert "policies>=17" in postcheck
+    assert "policies>=20" in postcheck
 
 
 def test_fc_p02_customer_reply_after_resolution_is_a_conflict_not_an_unhandled_sql_error():
@@ -289,7 +289,7 @@ def test_fc_p02_submission_route_requires_explicit_form_version_and_idempotency_
     assert "default=" not in idempotency_header
 
 
-def test_fc_p02_form_catalogue_route_is_workspace_authenticated_and_has_no_upload_endpoint():
+def test_fc_p02_form_catalogue_route_is_workspace_authenticated_and_attachment_routes_are_workspace_scoped():
     import ast
 
     route = ROUTE_PATH.read_text(encoding="utf-8")
@@ -297,16 +297,22 @@ def test_fc_p02_form_catalogue_route_is_workspace_authenticated_and_has_no_uploa
     routes = {}
     for node in tree.body:
         if isinstance(node, ast.FunctionDef):
-            decorators = [ast.unparse(d) for d in node.decorator_list]
-            routes[node.name] = decorators
+            routes[node.name] = [ast.unparse(d) for d in node.decorator_list]
 
     forms_decorators = " ".join(routes.get("feedback_forms", []))
     assert "/workspaces/{workspace_id}/feedback/v1/forms" in forms_decorators
     assert "Depends(require_v2_workspace_access)" in route[
         route.index("def feedback_forms"):route.index("def feedback_categories")
     ]
-    assert "/attachments" not in route
-    assert "upload_feedback_attachment" not in route
+    for route_name in (
+        "create_feedback_attachment_intent",
+        "upload_feedback_attachment_content",
+        "download_feedback_attachment_content",
+    ):
+        assert route_name in routes
+        assert "Depends(require_v2_workspace_access)" in route[
+            route.index(f"def {route_name}"):route.index("\n\n",route.index(f"def {route_name}"))
+        ]
 
 
 def test_fc_p02_customer_withdrawal_is_append_only_idempotent_and_does_not_change_status():
