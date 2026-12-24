@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from datetime import timedelta
+from types import SimpleNamespace
+from urllib.parse import parse_qs, urlparse
 
 import pytest
 from cryptography.fernet import Fernet
@@ -28,6 +30,7 @@ from app.services.provider_connections.enrollment_v2 import (
     ProviderEnrollmentError,
     ProviderEnrollmentService,
 )
+import app.services.provider_connections.ctrader_enrollment as ctrader_enrollment_module
 
 
 ENROLLMENT_TABLES = [
@@ -424,3 +427,190 @@ def test_expired_enrollment_revokes_authorization_and_clears_ciphertext(enrollme
 def test_enrollment_credential_sealer_rejects_partial_token_pairs(enrollment_context):
     with pytest.raises(CredentialReferenceError):
         seal_provider_enrollment_credentials({"refresh_token": "refresh-only"})
+
+
+def test_ctrader_enrollment_adapter_completes_oauth_discovery_selection_and_finalization(
+    enrollment_context,
+    monkeypatch,
+):
+    service, db = enrollment_context
+    monkeypatch.setattr(ctrader_enrollment_module, "provider_enrollment_service", service)
+    monkeypatch.setattr(settings, "CTRADER_CLIENT_ID", "ttl-test-client")
+    monkeypatch.setattr(settings, "CTRADER_CLIENT_SECRET", SecretStr("ttl-test-client-secret"))
+    monkeypatch.setattr(settings, "CTRADER_OAUTH_STATE_SIGNING_KEY", SecretStr("ctrader-test-state-signing-key-at-least-32"))
+    monkeypatch.setattr(settings, "ENVIRONMENT", "staging")
+    monkeypatch.setattr(
+        ctrader_enrollment_module.provider_connections_service,
+        "_ctrader_oauth_redirect_uri",
+        lambda *, browser_origin=None: "https://tradingtruthlayer.com/ctrader/oauth/callback",
+    )
+
+    enrollment = service.create_enrollment(
+        db,
+        workspace_id=41,
+        user_id=72,
+        provider_key="ctrader",
+        connection_name="cTrader primary demo",
+        environment="demo",
+        synchronization_profile="complete_verification",
+        evidence_categories=["trades", "orders", "deals", "positions", "account", "balance", "equity", "margin", "history", "symbols"],
+        idempotency_key="ctrader-e2e-enrollment-0001",
+        metadata={},
+    )
+    enrollment_id = enrollment["enrollment_id"]
+
+    started = ctrader_enrollment_module.ctrader_enrollment_adapter.start_authorization(
+        db,
+        workspace_id=41,
+        enrollment_id=enrollment_id,
+        user_id=72,
+        browser_origin="https://tradingtruthlayer.com",
+    )
+    state = (parse_qs(urlparse(started["authorization_url"]).query).get("state") or [None])[0]
+    assert state
+    assert started["authorization_url"].startswith("https://id.ctrader.com/")
+    assert started["_oauth_cookie_secure"] is True
+
+    authorization = (
+        db.query(ProviderAuthorizationModel)
+        .filter_by(workspace_id=41, enrollment_id=enrollment_id)
+        .one()
+    )
+    assert authorization.status == "pending"
+    assert authorization.state_hash
+    assert authorization.credential_ciphertext is None
+
+    def fake_exchange(**kwargs):
+        assert kwargs["code"] == "synthetic-one-time-code"
+        assert kwargs["client_id"] == "ttl-test-client"
+        assert kwargs["client_secret"] == "ttl-test-client-secret"
+        assert kwargs["redirect_uri"] == "https://tradingtruthlayer.com/ctrader/oauth/callback"
+        return {
+            "access_token": "synthetic-ctrader-access-token",
+            "refresh_token": "synthetic-ctrader-refresh-token",
+            "expires_in": 3600,
+            "scope": "accounts",
+        }
+
+    monkeypatch.setattr(ctrader_enrollment_module, "exchange_ctrader_authorization_code", fake_exchange)
+    completed = ctrader_enrollment_module.ctrader_enrollment_adapter.complete_authorization(
+        db,
+        workspace_id=41,
+        enrollment_id=enrollment_id,
+        user_id=72,
+        code="synthetic-one-time-code",
+        state=state,
+    )
+    assert completed["status"] == "ACCOUNT_DISCOVERY_REQUIRED"
+    assert completed["scope"] == "accounts"
+
+    db.refresh(authorization)
+    assert authorization.status == "authorized"
+    assert authorization.state_hash is None
+    assert "synthetic-ctrader-access-token" not in str(authorization.credential_ciphertext)
+    assert open_provider_enrollment_credentials(authorization.credential_ciphertext) == {
+        "access_token": "synthetic-ctrader-access-token",
+        "refresh_token": "synthetic-ctrader-refresh-token",
+    }
+
+    def fake_discovery(**kwargs):
+        assert kwargs["access_token"] == "synthetic-ctrader-access-token"
+        assert kwargs["environment"] == "demo"
+        return [{"provider_account_id": "987654321"}]
+
+    monkeypatch.setattr(
+        ctrader_enrollment_module,
+        "CTraderAdapter",
+        SimpleNamespace(discover_authorized_accounts=staticmethod(fake_discovery)),
+    )
+    monkeypatch.setattr(
+        ctrader_enrollment_module,
+        "normalize_authorized_accounts",
+        lambda raw_accounts, *, environment: [
+            {
+                "account_id": "987654321",
+                "broker_title_short": "Demo Broker",
+                "trader_login": "700001",
+                "environment": "demo",
+                "eligible": True,
+            }
+        ],
+    )
+
+    discovered = ctrader_enrollment_module.ctrader_enrollment_adapter.discover_accounts(
+        db,
+        workspace_id=41,
+        enrollment_id=enrollment_id,
+        user_id=72,
+    )
+    assert len(discovered["accounts"]) == 1
+    selected_account = discovered["accounts"][0]
+    assert selected_account["account_ref"] != "987654321"
+    assert "987654321" not in str(selected_account)
+    assert selected_account["eligible"] is True
+    assert selected_account["environment"] == "demo"
+
+    selected = ctrader_enrollment_module.ctrader_enrollment_adapter.select_account(
+        db,
+        workspace_id=41,
+        enrollment_id=enrollment_id,
+        user_id=72,
+        snapshot_id=discovered["snapshot_id"],
+        revision=discovered["revision"],
+        account_ref=selected_account["account_ref"],
+    )
+    assert selected["status"] == "account_selected"
+
+    connection_id = "41:cTrader:cTrader primary demo"
+    monkeypatch.setattr(
+        ctrader_enrollment_module.provider_connections_service.persistence,
+        "workspace_connections",
+        lambda workspace_id: [],
+    )
+    captured = {}
+
+    def fake_create_connection(**kwargs):
+        captured.update(kwargs)
+        return SimpleNamespace(id=connection_id)
+
+    monkeypatch.setattr(
+        ctrader_enrollment_module.provider_connections_service,
+        "create_desktop_connection",
+        fake_create_connection,
+    )
+
+    finalized = ctrader_enrollment_module.ctrader_enrollment_adapter.finalize(
+        db,
+        workspace_id=41,
+        enrollment_id=enrollment_id,
+        user_id=72,
+    )
+    assert finalized["status"] == "completed"
+    assert finalized["provider_connection_id"] == connection_id
+    assert finalized["connection"]["status"] == "disconnected"
+    assert finalized["connection"]["verified"] is False
+    assert captured["provider"] == "cTrader"
+    assert captured["credentials"]["account_id"] == "987654321"
+    assert captured["credentials"]["access_token"] == "synthetic-ctrader-access-token"
+
+    binding = (
+        db.query(ProviderConnectionAccountBindingModel)
+        .filter_by(workspace_id=41, enrollment_id=enrollment_id)
+        .one()
+    )
+    assert binding.provider_connection_id == connection_id
+    assert binding.account_ref == selected_account["account_ref"]
+    assert binding.account_identity_ciphertext
+    db.refresh(authorization)
+    assert authorization.credential_ciphertext is None
+    assert authorization.credential_vault_ref == f"provider_connection:{connection_id}"
+
+    with pytest.raises(Exception):
+        ctrader_enrollment_module.ctrader_enrollment_adapter.complete_authorization(
+            db,
+            workspace_id=41,
+            enrollment_id=enrollment_id,
+            user_id=72,
+            code="synthetic-one-time-code",
+            state=state,
+        )
