@@ -329,4 +329,15 @@ def test_real_chromium_report_pdf_acceptance_artifact(sample_document):
     assert "VERIFY REPORT AUTHENTICITY" in html
     assert "VERIFY REPORT AUTHENTICITY" in final_text
     assert verification_ref in extracted
-    assert verification_uri in final_text
+
+    def page_link_uris(page):
+        uris = []
+        for annotation_ref in page.get("/Annots", []):
+            annotation = annotation_ref.get_object()
+            action = annotation.get("/A")
+            if action and action.get("/URI"):
+                uris.append(str(action.get("/URI")))
+        return uris
+
+    assert verification_uri in page_link_uris(reader.pages[0])
+    assert verification_uri in page_link_uris(reader.pages[-1])
