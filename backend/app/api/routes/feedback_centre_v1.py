@@ -104,7 +104,7 @@ def submit_feedback(
     workspace_id: int,
     payload: FeedbackCreateRequest,
     idempotency_key: str = Header(alias="Idempotency-Key", min_length=16, max_length=128),
-    form_version: str = Header(default="1.0", alias="Feedback-Form-Version", min_length=1, max_length=16),
+    form_version: str = Header(alias="Feedback-Form-Version", min_length=1, max_length=16),
     db: Session = Depends(get_db),
     access: V2WorkspaceAuthorization = Depends(require_v2_workspace_access),
 ):
