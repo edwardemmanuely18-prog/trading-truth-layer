@@ -690,6 +690,34 @@ export type PTLInstitutionalClaimVersionEvidenceMarketDependencies = {
   read_mode: string;
 };
 
+
+export type PTLInstitutionalClaimVersionMarketContext = {
+  workspace_id: number;
+  subject_id: string;
+  claim_id: number;
+  version_number: number;
+  claim_type: string;
+  pillar_number: number;
+  availability: string;
+  owner: "MARKET_ENVIRONMENT";
+  market_context: {
+    snapshot_id: string;
+    snapshot_version: number;
+    snapshot_hash: string;
+    context_status: string;
+    market_scope_code: string;
+    period_start: string | null;
+    period_end: string | null;
+    dimension_codes: string[];
+    observation_reference_count: number;
+    environment_state_reference_count: number;
+    materialized_at: string | null;
+    relevance_basis: Record<string, unknown>;
+  } | null;
+  notice: string;
+  read_mode?: string;
+};
+
 export type PTLInstitutionalClaimVersionInvestigation = {
   case: Record<string, unknown>;
   findings: Array<Record<string, unknown>>;
@@ -844,6 +872,26 @@ export function getPTLInstitutionalClaimVersionEvidenceMarketDependencies(
       workspaceId,
       subjectId,
       `claims/${encodeURIComponent(String(claimId))}/versions/${encodeURIComponent(String(versionNumber))}/evidence-market-dependencies`,
+    ),
+    { method: "GET", cache: "no-store" },
+  );
+}
+
+
+export function getPTLInstitutionalClaimVersionMarketContext(
+  workspaceId: number,
+  subjectId: string,
+  claimId: number,
+  versionNumber: number,
+): Promise<PTLInstitutionalClaimVersionMarketContext> {
+  if (!Number.isSafeInteger(claimId) || claimId < 1 || !Number.isSafeInteger(versionNumber) || versionNumber < 1) {
+    throw new Error("A positive canonical claim ID and version number are required.");
+  }
+  return apiFetch<PTLInstitutionalClaimVersionMarketContext>(
+    institutionalIntelligencePath(
+      workspaceId,
+      subjectId,
+      `claims/${encodeURIComponent(String(claimId))}/versions/${encodeURIComponent(String(versionNumber))}/market-context`,
     ),
     { method: "GET", cache: "no-store" },
   );
