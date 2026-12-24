@@ -358,7 +358,7 @@ def test_customer_feedback_detail_route_returns_versioned_customer_projection(fe
     body = response.json()
     assert body["form_version"] == "1.0"
     assert body["form_answers"] == {"what_worked_well": "Clear status."}
-    assert body["internal_severity"] is None
+    assert "internal_severity" not in body
 
 
 def test_customer_feedback_detail_maps_not_found_to_404(feedback_route_client):
