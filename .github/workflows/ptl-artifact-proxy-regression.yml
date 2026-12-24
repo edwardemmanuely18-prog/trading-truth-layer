@@ -1,0 +1,51 @@
+name: PTL artifact generation proxy regression
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "frontend/src/app/api/internal/ptl-artifact-gateway/**"
+      - "frontend/src/lib/ptl-artifact-proxy.ts"
+      - "frontend/src/lib/public-trust-layer-api.ts"
+      - "frontend/next.config.ts"
+      - "frontend/package.json"
+      - "frontend/tests/ptlArtifactProxy*"
+      - ".github/workflows/ptl-artifact-proxy-regression.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "frontend/src/app/api/internal/ptl-artifact-gateway/**"
+      - "frontend/src/lib/ptl-artifact-proxy.ts"
+      - "frontend/next.config.ts"
+      - "frontend/package.json"
+      - "frontend/tests/ptlArtifactProxy*"
+      - ".github/workflows/ptl-artifact-proxy-regression.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  proxy-regression:
+    name: PTL artifact generation proxy
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Test PTL artifact proxy transport and rewrite contract
+        run: npm run test:ptl-artifact-proxy
