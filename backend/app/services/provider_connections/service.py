@@ -8072,10 +8072,32 @@ class ProviderConnectionsService:
         if defer_runtime_activation:
             desktop_credentials.update(token_bundle)
         connection_name = " ".join(connection_name.strip().split())
-        bridge_definition = get_bridge_definition(provider)
-        pairing_supported = bool(bridge_definition.pairing_supported)
-        bridge_required = pairing_supported or bridge_definition.mode == DesktopConnectionMode.LOCAL_BRIDGE
-        waiting_for_bridge = bridge_required
+        if native_connector_deferred:
+            # Native enrollment has already paired the customer's connector
+            # with an Ed25519 proof. Do not create a second legacy bridge token
+            # or leave the canonical connection waiting for an MQL/HTTP bridge.
+            pairing_supported = False
+            bridge_required = False
+            waiting_for_bridge = False
+            bridge_configuration = {
+                "mode": "native_connector",
+                "name": None,
+                "version": None,
+                "pairing_supported": False,
+                "pairing_state": BridgePairingState.NOT_APPLICABLE.value,
+            }
+        else:
+            bridge_definition = get_bridge_definition(provider)
+            pairing_supported = bool(bridge_definition.pairing_supported)
+            bridge_required = pairing_supported or bridge_definition.mode == DesktopConnectionMode.LOCAL_BRIDGE
+            waiting_for_bridge = bridge_required
+            bridge_configuration = {
+                "mode": bridge_definition.mode.value,
+                "name": bridge_definition.bridge_name,
+                "version": bridge_definition.bridge_version,
+                "pairing_supported": pairing_supported,
+                "pairing_state": BridgePairingState.PENDING.value if pairing_supported else BridgePairingState.NOT_APPLICABLE.value,
+            }
         runtime_connection_id = f"{workspace_id}:{provider}:{connection_name}"
         existing = self._find_existing_connection_for_create(
             workspace_id=workspace_id,
@@ -8239,13 +8261,6 @@ class ProviderConnectionsService:
             # Agent, never by enabling the legacy hosted MT5 adapter.
             require_runtime=not agent_native_mt5 and not defer_runtime_activation,
         )
-        bridge_configuration = {
-            "mode": bridge_definition.mode.value,
-            "name": bridge_definition.bridge_name,
-            "version": bridge_definition.bridge_version,
-            "pairing_supported": pairing_supported,
-            "pairing_state": BridgePairingState.PENDING.value if pairing_supported else BridgePairingState.NOT_APPLICABLE.value,
-        }
         if pairing_token is not None:
             bridge_configuration["pairing_token"] = pairing_token
 
