@@ -127,6 +127,7 @@ class FeedbackItemCustomerResponse(BaseModel):
     updated_at: datetime
     row_version: int
     messages: list["FeedbackMessageCustomerResponse"] = Field(default_factory=list)
+    attachments: list["FeedbackAttachmentSummaryResponse"] = Field(default_factory=list)
 
 
 class FeedbackMessageCustomerResponse(BaseModel):
@@ -149,6 +150,17 @@ class FeedbackCreateResponse(BaseModel):
     workflow_status: str
     created_at: datetime
     duplicate_request: bool = False
+
+
+class FeedbackAttachmentSummaryResponse(BaseModel):
+    attachment_id: UUID
+    filename: str
+    media_type: str
+    byte_length: int
+    scan_status: Literal["CLEAN"]
+    scanned_at: datetime
+    retention_expires_at: datetime | None = None
+    download_path: str
 
 
 class FeedbackAttachmentIntentCreate(BaseModel):
@@ -180,7 +192,7 @@ class FeedbackAttachmentCustomerResponse(BaseModel):
     byte_length: int
     scan_status: Literal["CLEAN"]
     scanned_at: datetime
-    retention_expires_at: datetime
+    retention_expires_at: datetime | None = None
     download_path: str
 
 
