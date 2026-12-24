@@ -700,7 +700,10 @@ app.include_router(invites_router, prefix="/api")
 app.include_router(workspaces_router, prefix="/api")
 app.include_router(workspace_settings_v2_router, prefix="/api")
 app.include_router(notifications_v2_router, prefix="/api")
-app.include_router(feedback_centre_v1_router, prefix="/api")
+# FC-P02 routes remain closed until the isolated acceptance schema and release
+# gates have passed. The setting defaults to false for rollback-safe deployment.
+if settings.TTL_FEEDBACK_CENTRE_V1_ENABLED:
+    app.include_router(feedback_centre_v1_router, prefix="/api")
 app.include_router(trades_router, prefix="/api")
 app.include_router(claim_schemas_router, prefix="/api")
 
