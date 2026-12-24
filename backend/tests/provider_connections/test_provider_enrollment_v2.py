@@ -674,6 +674,137 @@ def test_native_connector_pairing_heartbeat_commands_and_revocation(enrollment_c
     assert revoked_auth.value.code == "connector_credential_invalid"
 
 
+def test_native_connector_discovery_materializes_encrypted_snapshot_and_human_finalization(enrollment_context):
+    service, db = enrollment_context
+    private_key = Ed25519PrivateKey.generate()
+    public_key_pem = private_key.public_key().public_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PublicFormat.SubjectPublicKeyInfo,
+    ).decode("ascii")
+    created = _create(
+        service,
+        db,
+        provider_key="test_native",
+        idempotency_key="enrollment-native-discovery-0001",
+    )
+    attached = service.attach_connector(
+        db,
+        workspace_id=41,
+        enrollment_id=created["enrollment_id"],
+        user_id=72,
+        public_key=public_key_pem,
+        software_name="TTL Native Connector",
+        software_version="1.2.0",
+        device_label="Discovery workstation",
+    )
+    proof_message = base64.urlsafe_b64decode(
+        attached["proof_message"] + "=" * (-len(attached["proof_message"]) % 4)
+    )
+    signature = base64.urlsafe_b64encode(private_key.sign(proof_message)).decode("ascii").rstrip("=")
+    paired = service.pair_connector(
+        db,
+        workspace_id=41,
+        connector_id=attached["connector_id"],
+        challenge=attached["challenge"],
+        signature=signature,
+    )
+    token = paired["credential_token"]
+
+    command = service.enqueue_connector_command(
+        db,
+        workspace_id=41,
+        enrollment_id=created["enrollment_id"],
+        connector_id=attached["connector_id"],
+        user_id=72,
+        command_type="discover_accounts",
+        idempotency_key="native-discovery-workflow-0001",
+        payload={"environment": "demo", "include_inactive": False},
+    )
+    claimed = service.claim_connector_commands(
+        db,
+        workspace_id=41,
+        connector_id=attached["connector_id"],
+        credential_token=token,
+    )
+    assert [item["command_id"] for item in claimed["commands"]] == [command["command_id"]]
+
+    provider_account_id = "RAW-NATIVE-ACCOUNT-987654321"
+    completed = service.complete_connector_command(
+        db,
+        workspace_id=41,
+        connector_id=attached["connector_id"],
+        credential_token=token,
+        command_id=command["command_id"],
+        response={
+            "accounts": [
+                {
+                    "account_id": provider_account_id,
+                    "account_name": "Demo Main",
+                    "account_type": "netting",
+                    "currency": "USD",
+                    "status": "active",
+                    "environment": "demo",
+                    "eligible": True,
+                }
+            ]
+        },
+    )
+    assert completed["status"] == "completed"
+    assert len(completed["response"]["accounts"]) == 1
+    projected = completed["response"]["accounts"][0]
+    assert projected["account_ref"]
+    assert projected["account_ref"] != provider_account_id
+    assert provider_account_id not in str(completed["response"])
+    assert "account_identity_ciphertext" not in projected
+
+    snapshot = (
+        db.query(ProviderAccountDiscoverySnapshotModel)
+        .filter_by(
+            workspace_id=41,
+            enrollment_id=created["enrollment_id"],
+            connector_id=attached["connector_id"],
+        )
+        .one()
+    )
+    assert snapshot.authorization_id is None
+    assert snapshot.snapshot_sha256
+    assert snapshot.accounts_json[0]["account_identity_ciphertext"]
+    assert provider_account_id not in str(snapshot.accounts_json)
+
+    # The device discovers; a human workspace operator explicitly selects.
+    selected = service.select_account(
+        db,
+        workspace_id=41,
+        enrollment_id=created["enrollment_id"],
+        user_id=72,
+        snapshot_id=completed["response"]["snapshot_id"],
+        revision=completed["response"]["revision"],
+        account_ref=projected["account_ref"],
+    )
+    assert selected["status"] == "account_selected"
+    assert selected["selected_account"]["account_ref"] == projected["account_ref"]
+
+    finalized = service.finalize_enrollment(
+        db,
+        workspace_id=41,
+        enrollment_id=created["enrollment_id"],
+        user_id=72,
+        provider_connection_id="41:cTrader:test-native-desktop-connection",
+    )
+    assert finalized["status"] == "completed"
+    binding = (
+        db.query(ProviderConnectionAccountBindingModel)
+        .filter_by(workspace_id=41, enrollment_id=created["enrollment_id"])
+        .one()
+    )
+    assert binding.provider_connection_id == "41:cTrader:test-native-desktop-connection"
+    assert binding.connector_id == attached["connector_id"]
+    assert binding.authorization_id is None
+    assert binding.account_ref == projected["account_ref"]
+    assert binding.account_identity_ciphertext
+    assert provider_account_id not in str(binding.account_projection_json)
+
+
 def test_native_connector_pairing_rejects_invalid_signature_and_replay(enrollment_context):
     service, db = enrollment_context
     private_key = Ed25519PrivateKey.generate()
