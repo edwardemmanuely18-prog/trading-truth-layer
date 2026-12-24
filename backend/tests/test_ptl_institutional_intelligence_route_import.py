@@ -10,7 +10,7 @@ def _dependency_names(dependant):
     return names
 
 
-def test_institutional_intelligence_router_registers_six_read_only_subject_routes():
+def test_institutional_intelligence_router_registers_ten_read_only_subject_routes():
     from fastapi.routing import APIRoute
     from app.api.routes.institutional_profile_intelligence_v2 import router
 
@@ -26,6 +26,10 @@ def test_institutional_intelligence_router_registers_six_read_only_subject_route
         "/workspaces/{workspace_id}/public-trust-layer/subjects/{subject_id}/institutional-intelligence/claims/{claim_id}/versions/{version_number}/trust-intelligence-analytics",
         "/workspaces/{workspace_id}/public-trust-layer/subjects/{subject_id}/institutional-intelligence/claims/{claim_id}/versions/{version_number}/events-timeline",
         "/workspaces/{workspace_id}/public-trust-layer/subjects/{subject_id}/institutional-intelligence/claims/{claim_id}/versions/{version_number}/evidence-assurance-detail",
+        "/workspaces/{workspace_id}/public-trust-layer/subjects/{subject_id}/institutional-intelligence/claims/{claim_id}/versions/{version_number}/analytics",
+        "/workspaces/{workspace_id}/public-trust-layer/subjects/{subject_id}/institutional-intelligence/claims/{claim_id}/versions/{version_number}/evidence-market-dependencies",
+        "/workspaces/{workspace_id}/public-trust-layer/subjects/{subject_id}/institutional-intelligence/claims/{claim_id}/versions/{version_number}/market-context",
+        "/workspaces/{workspace_id}/public-trust-layer/subjects/{subject_id}/institutional-intelligence/claims/{claim_id}/versions/{version_number}/investigations",
     }
     assert set(routes) == expected
     assert all(route.methods == {"GET"} for route in routes.values())
@@ -36,6 +40,10 @@ def test_institutional_intelligence_router_registers_six_read_only_subject_route
     ti = routes[next(path for path in routes if path.endswith("/trust-intelligence-analytics"))]
     timeline = routes[next(path for path in routes if path.endswith("/events-timeline"))]
     evidence_assurance = routes[next(path for path in routes if path.endswith("/evidence-assurance-detail"))]
+    analytics = routes[next(path for path in routes if path.endswith("/versions/{version_number}/analytics"))]
+    evidence_dependencies = routes[next(path for path in routes if path.endswith("/versions/{version_number}/evidence-market-dependencies"))]
+    market_context = routes[next(path for path in routes if path.endswith("/versions/{version_number}/market-context"))]
+    claim_investigations = routes[next(path for path in routes if path.endswith("/versions/{version_number}/investigations"))]
 
     evidence_deps = _dependency_names(evidence.dependant)
     claims_deps = _dependency_names(claims.dependant)
@@ -43,6 +51,10 @@ def test_institutional_intelligence_router_registers_six_read_only_subject_route
     ti_deps = _dependency_names(ti.dependant)
     timeline_deps = _dependency_names(timeline.dependant)
     evidence_assurance_deps = _dependency_names(evidence_assurance.dependant)
+    analytics_deps = _dependency_names(analytics.dependant)
+    evidence_dependencies_deps = _dependency_names(evidence_dependencies.dependant)
+    market_context_deps = _dependency_names(market_context.dependant)
+    claim_investigation_deps = _dependency_names(claim_investigations.dependant)
 
     assert "require_route_policy_ptl_subjects_read" in evidence_deps
     assert "require_v2_domain_evidence_registry_read_only" in evidence_deps
@@ -61,6 +73,17 @@ def test_institutional_intelligence_router_registers_six_read_only_subject_route
     assert "require_v2_optional_mapped_entitlement_feature_public_trust_page_public_claims_verification_records_access" in evidence_assurance_deps
     assert "require_v2_optional_mapped_entitlement_feature_trust_intelligence_core" in ti_deps
 
+    # The new P03 routes retain the subject/page/Claim Operations boundary.
+    for dependencies in (analytics_deps, evidence_dependencies_deps, market_context_deps, claim_investigation_deps):
+        assert "require_route_policy_ptl_subjects_read" in dependencies
+        assert "require_v2_capability_claims_read_and_optional_entitlement_feature_claim_operations_access" in dependencies
+
+    assert "require_v2_domain_evidence_registry_read_only" in evidence_dependencies_deps
+    assert "require_registry_core_access" in evidence_dependencies_deps
+    assert "require_market_environment_page_access" in market_context_deps or any("market_environment" in name.lower() for name in market_context_deps)
+    assert any("investigation_read" in name and "feature_iis_access" in name for name in claim_investigation_deps)
+
+
     import inspect
     from app.api.routes.institutional_profile_intelligence_v2 import (
         get_institutional_subject_investigations,
@@ -71,6 +94,22 @@ def test_institutional_intelligence_router_registers_six_read_only_subject_route
     assert "_load_exact_subject_claim_version(" in inspect.getsource(get_institutional_subject_claim_version_ti)
     assert "_load_exact_subject_claim_version(" in inspect.getsource(get_institutional_subject_claim_version_events)
     assert "list_claim_version_event_timeline(" in inspect.getsource(get_institutional_subject_claim_version_events)
+
+    from app.api.routes.institutional_profile_intelligence_v2 import (
+        get_institutional_subject_claim_version_analytics,
+        get_institutional_subject_claim_version_evidence_market_dependencies,
+        get_institutional_subject_claim_version_market_context,
+        get_institutional_subject_claim_version_investigations,
+    )
+    assert "_load_exact_subject_claim_version(" in inspect.getsource(get_institutional_subject_claim_version_analytics)
+    assert "_profile_current_snapshot_row(" in inspect.getsource(get_institutional_subject_claim_version_analytics)
+    assert "_load_exact_subject_claim_version(" in inspect.getsource(get_institutional_subject_claim_version_evidence_market_dependencies)
+    assert "_profile_current_snapshot_row(" in inspect.getsource(get_institutional_subject_claim_version_evidence_market_dependencies)
+    assert "require_market_environment_page_access" in inspect.getsource(get_institutional_subject_claim_version_market_context)
+    assert "_load_exact_subject_claim_version(" in inspect.getsource(get_institutional_subject_claim_version_market_context)
+    assert "require_case_access(" in inspect.getsource(get_institutional_subject_claim_version_investigations)
+    assert "version_number" in inspect.getsource(get_institutional_subject_claim_version_investigations)
+
 
 
 def test_exact_claim_version_loader_checks_workspace_version_and_institutional_connection(monkeypatch):
