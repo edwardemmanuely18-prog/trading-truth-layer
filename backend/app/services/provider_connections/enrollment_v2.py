@@ -590,7 +590,7 @@ class ProviderEnrollmentService:
     ) -> dict[str, Any]:
         row = self._get(db, workspace_id=workspace_id, enrollment_id=enrollment_id, lock=True)
         self._require_owner(row, user_id=user_id)
-        if row.status != "account_selection_required":
+        if row.status not in {"account_selection_required", "account_selected"}:
             raise ProviderEnrollmentError("account_selection_not_ready", "This enrollment is not awaiting account selection.")
         now = _utcnow()
         snapshot = (
@@ -634,12 +634,26 @@ class ProviderEnrollmentService:
         )
         if selected is None or not selected.get("eligible"):
             raise ProviderEnrollmentError("account_not_in_snapshot", "The selected account is not in the current authorized account snapshot.", http_status=422)
-        row.selected_snapshot_id = snapshot.id
-        row.selected_snapshot_revision = snapshot.revision
-        row.selected_account_ref = str(account_ref)
-        row.status = "account_selected"
-        row.updated_at = now
-        db.flush()
+        if row.status == "account_selected":
+            # The browser may lose the response after this transaction commits.
+            # Treat an exact replay of the same snapshot/account as success,
+            # but never allow a retry to silently switch the selected account.
+            if (
+                str(row.selected_snapshot_id or "") != str(snapshot.id)
+                or str(row.selected_snapshot_revision or "") != str(snapshot.revision)
+                or not hmac.compare_digest(str(row.selected_account_ref or ""), str(account_ref))
+            ):
+                raise ProviderEnrollmentError(
+                    "account_selection_conflict",
+                    "A different cTrader account is already selected for this enrollment. Start a fresh enrollment to change the approved account.",
+                )
+        else:
+            row.selected_snapshot_id = snapshot.id
+            row.selected_snapshot_revision = snapshot.revision
+            row.selected_account_ref = str(account_ref)
+            row.status = "account_selected"
+            row.updated_at = now
+            db.flush()
         return {
             "enrollment_id": row.id,
             "status": row.status,
