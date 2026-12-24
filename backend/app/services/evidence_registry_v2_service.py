@@ -1364,6 +1364,10 @@ def get_v2_claim_registry_context(
     is accepted as a compatibility alias for older callers.
     """
 
+    # Include registry retrieval, streaming serialization, and projection in the
+    # context timing metric. This timer must start before the iterator is consumed.
+    context_profile_started = perf_counter()
+
     requested_types = (
         required_evidence_types
         if required_evidence_types is not None
