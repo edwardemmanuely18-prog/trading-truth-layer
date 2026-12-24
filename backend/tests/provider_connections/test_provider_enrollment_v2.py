@@ -294,6 +294,55 @@ def test_account_discovery_returns_opaque_reference_and_explicit_selection(enrol
     assert resolved_identity == "PROVIDER-ACCOUNT-987654"
 
 
+def test_account_discovery_reuses_fresh_snapshot_and_revisions_expired_refresh(enrollment_context):
+    service, db = enrollment_context
+    created = _create(service, db)
+    enrollment_id = created["enrollment_id"]
+    _authorize(service, db, enrollment_id)
+    accounts = [
+        {
+            "account_id": "STABLE-ACCOUNT-001",
+            "account_name": "Stable Demo",
+            "account_type": "cash",
+            "currency": "USD",
+            "status": "active",
+            "environment": "demo",
+            "eligible": True,
+        }
+    ]
+
+    first = service.persist_discovery_snapshot(
+        db, workspace_id=41, enrollment_id=enrollment_id, user_id=72, accounts=accounts
+    )
+    repeated = service.persist_discovery_snapshot(
+        db, workspace_id=41, enrollment_id=enrollment_id, user_id=72, accounts=accounts
+    )
+    assert repeated["snapshot_id"] == first["snapshot_id"]
+    assert repeated["revision"] == first["revision"]
+
+    stored = (
+        db.query(ProviderAccountDiscoverySnapshotModel)
+        .filter_by(id=first["snapshot_id"], workspace_id=41, enrollment_id=enrollment_id)
+        .one()
+    )
+    original_hash = stored.snapshot_sha256
+    stored.expires_at = stored.observed_at - timedelta(seconds=1)
+    db.flush()
+
+    refreshed = service.persist_discovery_snapshot(
+        db, workspace_id=41, enrollment_id=enrollment_id, user_id=72, accounts=accounts
+    )
+    assert refreshed["snapshot_id"] != first["snapshot_id"]
+    assert refreshed["revision"] != first["revision"]
+    assert refreshed["expires_at"] > refreshed["observed_at"]
+    refreshed_row = (
+        db.query(ProviderAccountDiscoverySnapshotModel)
+        .filter_by(id=refreshed["snapshot_id"], workspace_id=41, enrollment_id=enrollment_id)
+        .one()
+    )
+    assert refreshed_row.snapshot_sha256 == original_hash
+
+
 def test_account_selection_rejects_an_account_not_in_current_snapshot(enrollment_context):
     service, db = enrollment_context
     created = _create(service, db)
