@@ -451,12 +451,12 @@ def test_reconciled_inventory_preserves_retired_v1_routes_and_adds_live_routes()
     assert payload["schema_version"] == 2
     assert payload["route_registration_count"] == len(payload["routes"])
     assert payload["unique_method_path_count"] == len({(row["method"], row["path"]) for row in payload["routes"]})
-    assert payload["retired_route_count"] == 18
-    assert len(payload["retired_routes"]) == 18
+    assert payload["retired_route_count"] == 19
+    assert len(payload["retired_routes"]) == 19
     active_ids = {row["route_id"] for row in payload["routes"]}
     retired_ids = {row["route_id"] for row in payload["retired_routes"]}
     assert len(active_ids) == len(payload["routes"])
-    assert len(retired_ids) == 18
+    assert len(retired_ids) == 19
     assert not (active_ids & retired_ids)
     assert sum(row["module"] == "app.api.routes.billing" for row in payload["retired_routes"]) == 15
     import_center_v1_ids = {
@@ -834,7 +834,7 @@ def test_batch_d_live_route_graph_reconciliation_preserves_agent_and_entitlement
     assert desktop_binding["minimum_level"] == "operating"
     assert len(payload["routes"]) == payload["route_registration_count"]
     assert payload["unique_method_path_count"] == len({(row["method"], row["path"]) for row in payload["routes"]})
-    assert payload["retired_route_count"] == 18
+    assert payload["retired_route_count"] == 19
 
 
 def test_main_py_uses_only_the_canonical_api_dashboard_summary_route():
