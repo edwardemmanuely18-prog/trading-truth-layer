@@ -12,8 +12,6 @@ import {
   FileCheck2,
   Layers3,
   LoaderCircle,
-  Network,
-  Search,
   ShieldCheck,
 } from "lucide-react";
 import WorkspaceRequestFailureNotice from "@/components/WorkspaceRequestFailureNotice";
@@ -42,7 +40,6 @@ import {
   formatPTLPillarLayer,
   getPTLPillarBySlug,
   getPTLPillarDirectoryHref,
-  type PTLPillarProfileSection,
 } from "@/lib/ptl-pillar-profiles";
 
 type Props = { workspaceId: number; subjectId: string; pillarSlug: string };
@@ -313,32 +310,6 @@ function getPillarClaims(
 ): PTLInstitutionalClaimPillar | null {
   return projection?.pillars.find((pillar) => pillar.pillar_number === pillarNumber) ?? null;
 }
-
-function IntegrationSection({ section }: { section: PTLPillarProfileSection }) {
-  const Icon = SECTION_ICONS[section.id];
-  return (
-    <section id={section.id} aria-labelledby={`${section.id}-heading`} className="scroll-mt-28 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
-      <div className="flex flex-wrap items-start gap-3">
-        <span className="inline-flex h-9 min-w-9 items-center justify-center rounded-xl bg-slate-100 px-2 text-xs font-bold text-slate-700">{section.number}</span>
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 id={`${section.id}-heading`} className="text-sm font-semibold text-slate-950">{section.title}</h2>
-            <StatusPill tone={section.integration === "AVAILABLE" ? "green" : "amber"}>
-              {section.integration === "AVAILABLE" ? "Canonical projection available" : "P03 domain integration"}
-            </StatusPill>
-          </div>
-          <p className="mt-1 text-xs leading-5 text-slate-600">{section.description}</p>
-        </div>
-        <Icon className="h-4 w-4 text-slate-400" aria-hidden="true" />
-      </div>
-      <div className="mt-4 rounded-xl border border-dashed border-slate-200 bg-slate-50/70 p-3">
-        <div className="text-[9px] font-bold uppercase tracking-[0.12em] text-slate-500">Canonical authority</div>
-        <p className="mt-1 text-[10px] leading-5 text-slate-700">{section.authority}</p>
-      </div>
-    </section>
-  );
-}
-
 
 function PTLAnalyticsSection({
   pillarNumber,
@@ -797,6 +768,10 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
     analyticsError: null,
     timeline: null,
     timelineError: null,
+    nativeAnalytics: null,
+    nativeAnalyticsError: null,
+    evidenceDependencies: null,
+    evidenceDependenciesError: null,
   });
 
   useEffect(() => {
@@ -886,41 +861,60 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
       return () => { active = false; };
     }
 
-    const timelineRequest = getPTLInstitutionalClaimVersionEventsTimeline(
-      workspaceId,
-      subjectId,
-      selectedClaimId,
-      selectedClaimVersion,
-      25,
-    );
     const analyticsRequest = pillar?.pillar_number === 12
       ? getPTLInstitutionalClaimVersionTrustIntelligenceAnalytics(
-          workspaceId,
-          subjectId,
-          selectedClaimId,
-          selectedClaimVersion,
+          workspaceId, subjectId, selectedClaimId, selectedClaimVersion,
         )
-      : Promise.resolve(null);
+      : getPTLInstitutionalClaimVersionAnalytics(
+          workspaceId, subjectId, selectedClaimId, selectedClaimVersion,
+        );
+    const evidenceRequest = getPTLInstitutionalClaimVersionEvidenceMarketDependencies(
+      workspaceId, subjectId, selectedClaimId, selectedClaimVersion,
+    );
+    const timelineRequest = getPTLInstitutionalClaimVersionEventsTimeline(
+      workspaceId, subjectId, selectedClaimId, selectedClaimVersion, 25,
+    );
 
-    void Promise.allSettled([analyticsRequest, timelineRequest]).then(([analyticsResult, timelineResult]) => {
-      if (!active) return;
-      setReadState({
-        key: selectedReadKey,
-        loading: false,
-        analytics: analyticsResult.status === "fulfilled" ? analyticsResult.value : null,
-        analyticsError: analyticsResult.status === "rejected"
-          ? analyticsResult.reason instanceof Error
-            ? analyticsResult.reason
-            : new Error("The canonical Trust Intelligence projection is unavailable.")
-          : null,
-        timeline: timelineResult.status === "fulfilled" ? timelineResult.value : null,
-        timelineError: timelineResult.status === "rejected"
-          ? timelineResult.reason instanceof Error
-            ? timelineResult.reason
-            : new Error("The Temporal Trust timeline is unavailable.")
-          : null,
-      });
-    });
+    void Promise.allSettled([analyticsRequest, evidenceRequest, timelineRequest]).then(
+      ([analyticsResult, evidenceResult, timelineResult]) => {
+        if (!active) return;
+        const isTrustIntelligence = pillar?.pillar_number === 12;
+        setReadState({
+          key: selectedReadKey,
+          loading: false,
+          analytics: isTrustIntelligence && analyticsResult.status === "fulfilled"
+            ? analyticsResult.value as PTLInstitutionalClaimVersionTIAnalyticsProjection
+            : null,
+          analyticsError: isTrustIntelligence && analyticsResult.status === "rejected"
+            ? analyticsResult.reason instanceof Error
+              ? analyticsResult.reason
+              : new Error("The canonical Trust Intelligence projection is unavailable.")
+            : null,
+          nativeAnalytics: !isTrustIntelligence && analyticsResult.status === "fulfilled"
+            ? analyticsResult.value as PTLInstitutionalClaimVersionAnalyticsProjection
+            : null,
+          nativeAnalyticsError: !isTrustIntelligence && analyticsResult.status === "rejected"
+            ? analyticsResult.reason instanceof Error
+              ? analyticsResult.reason
+              : new Error("The native DAS/TPS analytics projection is unavailable.")
+            : null,
+          evidenceDependencies: evidenceResult.status === "fulfilled"
+            ? evidenceResult.value as PTLInstitutionalClaimVersionEvidenceMarketDependencies
+            : null,
+          evidenceDependenciesError: evidenceResult.status === "rejected"
+            ? evidenceResult.reason instanceof Error
+              ? evidenceResult.reason
+              : new Error("Evidence, Market Environment and dependency projections are unavailable.")
+            : null,
+          timeline: timelineResult.status === "fulfilled" ? timelineResult.value : null,
+          timelineError: timelineResult.status === "rejected"
+            ? timelineResult.reason instanceof Error
+              ? timelineResult.reason
+              : new Error("The Temporal Trust timeline is unavailable.")
+            : null,
+        });
+      },
+    );
 
     return () => { active = false; };
   }, [workspaceId, subjectId, selectedClaimId, selectedClaimVersion, selectedReadKey, pillar?.pillar_number]);
@@ -941,6 +935,10 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
           analyticsError: null,
           timeline: null,
           timelineError: null,
+          nativeAnalytics: null,
+          nativeAnalyticsError: null,
+          evidenceDependencies: null,
+          evidenceDependenciesError: null,
         }
     : null;
 
@@ -1038,7 +1036,7 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
 
       <PTLAnalyticsSection
         pillarNumber={pillar.pillar_number}
-        selectedClaim={pillar.pillar_number === 12 ? selectedClaim : null}
+        selectedClaim={selectedClaim}
         readState={profileReadState}
       />
       <PTLEventsTimelineSection
@@ -1048,9 +1046,15 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
         onSelectionChange={setSelectedClaimVersionKey}
         readState={profileReadState}
       />
-      {PTL_PILLAR_PROFILE_SECTIONS.filter((section) => !["overview", "analytics", "events-timeline", "claim-governance"].includes(section.id)).map((section) => (
-        <IntegrationSection key={section.id} section={section} />
-      ))}
+      <PTLEvidenceMarketDependenciesSection
+        selectedClaim={selectedClaim}
+        readState={profileReadState}
+      />
+      <PTLInvestigationsSection
+        workspaceId={workspaceId}
+        subjectId={subjectId}
+        selectedClaim={selectedClaim}
+      />
 
       <section id="claim-governance" aria-labelledby="claim-governance-heading" className="scroll-mt-28 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
         <div className="flex flex-wrap items-start gap-3">
