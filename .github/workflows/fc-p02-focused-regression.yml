@@ -6,8 +6,11 @@ on:
       - feat/fc-p02-feedback-foundation-20261223
     paths:
       - "backend/app/core/rls_context.py"
-      - "backend/app/api/workspace_rls_scope.py"
+      - "backend/app/api/routes/feedback_centre_v1.py"
+      - "backend/app/schemas/feedback_centre_v1.py"
+      - "backend/app/services/feedback_centre_v1/**"
       - "backend/tests/test_feedback_centre_v1_rls_context.py"
+      - "backend/tests/test_feedback_centre_v1_sql_contract.py"
       - "backend/tests/test_g0_p0_c2_rls_context.py"
       - "backend/tests/test_workspace_rls_session_context_visibility.py"
       - ".github/workflows/fc-p02-focused-regression.yml"
@@ -16,8 +19,11 @@ on:
       - main
     paths:
       - "backend/app/core/rls_context.py"
-      - "backend/app/api/workspace_rls_scope.py"
+      - "backend/app/api/routes/feedback_centre_v1.py"
+      - "backend/app/schemas/feedback_centre_v1.py"
+      - "backend/app/services/feedback_centre_v1/**"
       - "backend/tests/test_feedback_centre_v1_rls_context.py"
+      - "backend/tests/test_feedback_centre_v1_sql_contract.py"
       - "backend/tests/test_g0_p0_c2_rls_context.py"
       - "backend/tests/test_workspace_rls_session_context_visibility.py"
       - ".github/workflows/fc-p02-focused-regression.yml"
@@ -55,6 +61,7 @@ jobs:
         run: |
           python -m pytest \
             tests/test_feedback_centre_v1_rls_context.py \
+            tests/test_feedback_centre_v1_sql_contract.py \
             tests/test_g0_p0_c2_rls_context.py \
             tests/test_workspace_rls_session_context_visibility.py \
             -q
