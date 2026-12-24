@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import Navbar from "../../../../../../components/Navbar";
-import CTraderOAuthDesktopPanel from "../../../../../../components/provider-connections/CTraderOAuthDesktopPanel";
+import CTraderEnrollmentDesktopPanel from "../../../../../../components/provider-connections/CTraderEnrollmentDesktopPanel";
 import DesktopAgentEnrollmentPanel from "@/components/provider-connections/DesktopAgentEnrollmentPanel";
 import DesktopAgentProviderSelectionPanel, { type DesktopAgentProviderSelection } from "@/components/provider-connections/DesktopAgentProviderSelectionPanel";
 import ProviderSetupHeader from "../../../../../../components/provider-connections/ProviderSetupHeader";
@@ -1458,9 +1458,12 @@ export default function DesktopProviderConnectionPage() {
                     <div className="mt-10">
 
                         {isCTrader ? (
-                            <CTraderOAuthDesktopPanel
+                            <CTraderEnrollmentDesktopPanel
                                 workspaceId={workspaceId}
-                                createdConnectionId={createdConnectionId}
+                                connectionName={configuration.connectionName}
+                                environment={configuration.environment}
+                                synchronizationProfile={configuration.synchronizationProfile}
+                                evidenceCategories={configuration.evidenceCategories}
                             />
                         ) : isTradeStation ? (
                             <section className="rounded-xl border border-amber-200 bg-amber-50 p-5" role="status">
@@ -1822,19 +1825,21 @@ export default function DesktopProviderConnectionPage() {
                             </button>
                         ) : null}
 
-                        <button
-
-                            onClick={handleCreateConnection}
-
-                            className="rounded-xl bg-slate-900 px-8 py-3 font-medium text-white hover:bg-slate-800 disabled:opacity-50"
-
-                            disabled={submitting || isTradeStation || (!isMT4 && !isCTrader && !isMotiveWave && workflowState !== "test_success")}
-
-                        >
-
-                            {isTradeStation ? "TradeStation Enrollment Unavailable" : isMT4 ? "Create MT4 Connection" : isMT5 ? "Create MT5 Connection & Acquire Evidence" : isCTrader ? "Create cTrader Connection" : "Create Provider Connection"}
-
-                        </button>
+                        {!isCTrader ? (
+                                                    <button
+                            
+                                                        onClick={handleCreateConnection}
+                            
+                                                        className="rounded-xl bg-slate-900 px-8 py-3 font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+                            
+                                                        disabled={submitting || isTradeStation || (!isMT4 && !isCTrader && !isMotiveWave && workflowState !== "test_success")}
+                            
+                                                    >
+                            
+                                                        {isTradeStation ? "TradeStation Enrollment Unavailable" : isMT4 ? "Create MT4 Connection" : isMT5 ? "Create MT5 Connection & Acquire Evidence" : isCTrader ? "Create cTrader Connection" : "Create Provider Connection"}
+                            
+                                                    </button>
+                        ) : null}
 
                         </div>
 
