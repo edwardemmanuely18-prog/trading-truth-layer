@@ -466,15 +466,33 @@ def test_ucs_route_contract_is_sub_second():
 
 
 
-def test_heavy_operation_slot_rejects_competing_work_without_running_handler():
+
+def test_completed_idempotent_replay_does_not_acquire_heavy_operation_slot():
     slot = claim_operations_route._UCS_HEAVY_OPERATION_SLOT
     assert slot.acquire(blocking=False)
-    called = False
+
+    @claim_operations_route._bounded_ucs_heavy_operation(transfer_when_queued=True)
+    def completed_replay():
+        return SimpleNamespace(status="COMPLETED")
+
+    try:
+        result = completed_replay()
+        assert result.status == "COMPLETED"
+        assert not slot.acquire(blocking=False)
+    finally:
+        slot.release()
+
+
+def test_new_heavy_operation_rejects_busy_capacity_before_worker_lease():
+    slot = claim_operations_route._UCS_HEAVY_OPERATION_SLOT
+    assert slot.acquire(blocking=False)
+    reached_capacity_check = False
 
     @claim_operations_route._bounded_ucs_heavy_operation()
     def competing_operation():
-        nonlocal called
-        called = True
+        nonlocal reached_capacity_check
+        reached_capacity_check = True
+        claim_operations_route._require_ucs_heavy_operation_capacity()
         return SimpleNamespace(status="COMPLETED")
 
     try:
@@ -484,7 +502,8 @@ def test_heavy_operation_slot_rejects_competing_work_without_running_handler():
         except Exception as exc:
             assert getattr(exc, "status_code", None) == 429
             assert getattr(exc, "detail", {}).get("code") == "ucs_heavy_operation_capacity_busy"
-        assert called is False
+        assert reached_capacity_check is True
+        assert not slot.acquire(blocking=False)
     finally:
         slot.release()
 
@@ -494,6 +513,7 @@ def test_heavy_operation_slot_releases_after_sync_success_and_exception():
 
     @claim_operations_route._bounded_ucs_heavy_operation()
     def successful_operation():
+        claim_operations_route._require_ucs_heavy_operation_capacity()
         return SimpleNamespace(status="COMPLETED")
 
     successful_operation()
@@ -502,6 +522,7 @@ def test_heavy_operation_slot_releases_after_sync_success_and_exception():
 
     @claim_operations_route._bounded_ucs_heavy_operation()
     def failing_operation():
+        claim_operations_route._require_ucs_heavy_operation_capacity()
         raise RuntimeError("synthetic operation failure")
 
     try:
@@ -521,7 +542,7 @@ def test_queued_heavy_operation_transfers_release_once_to_worker_lease():
 
     @claim_operations_route._bounded_ucs_heavy_operation(transfer_when_queued=True)
     def queued_operation():
-        leases.append(claim_operations_route._UCS_HEAVY_OPERATION_CONTEXT.lease)
+        leases.append(claim_operations_route._require_ucs_heavy_operation_capacity())
         return SimpleNamespace(status="QUEUED")
 
     queued_operation()
@@ -530,6 +551,31 @@ def test_queued_heavy_operation_transfers_release_once_to_worker_lease():
 
     leases[0].release()
     leases[0].release()
+    assert slot.acquire(blocking=False)
+    slot.release()
+
+
+def test_memory_admission_threshold_rejects_before_capacity_acquisition(monkeypatch):
+    slot = claim_operations_route._UCS_HEAVY_OPERATION_SLOT
+    monkeypatch.setenv("TTL_UCS_MEMORY_ADMISSION_LIMIT_MIB", "480")
+    monkeypatch.setattr(
+        claim_operations_route,
+        "process_memory_snapshot",
+        lambda: {"rss_mib": 490.0, "peak_rss_mib": 500.0},
+    )
+
+    @claim_operations_route._bounded_ucs_heavy_operation()
+    def memory_pressure_operation():
+        claim_operations_route._require_ucs_heavy_operation_capacity()
+        return SimpleNamespace(status="COMPLETED")
+
+    try:
+        memory_pressure_operation()
+        raise AssertionError("Memory admission should reject above the configured threshold.")
+    except Exception as exc:
+        assert getattr(exc, "status_code", None) == 429
+        assert getattr(exc, "detail", {}).get("code") == "ucs_memory_admission_threshold_reached"
+
     assert slot.acquire(blocking=False)
     slot.release()
 
