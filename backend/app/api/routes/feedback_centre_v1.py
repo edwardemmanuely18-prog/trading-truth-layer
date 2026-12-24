@@ -30,6 +30,7 @@ from app.schemas.feedback_centre_v1 import (
     FeedbackMessageCustomerResponse,
     FeedbackPageResponse,
     FeedbackQueueItemResponse,
+    FeedbackWithdrawalResponse,
 )
 from app.services.authorization_v2.capabilities import FEEDBACK_SHARED_READ
 from app.services.feedback_centre_v1.forms import validate_form_version
@@ -45,6 +46,7 @@ from app.services.feedback_centre_v1.service import (
     list_customer_feedback,
     list_platform_feedback_queue,
     require_active_platform_feedback_grant,
+    request_customer_feedback_withdrawal,
 )
 
 router = APIRouter(tags=["Feedback Centre V1"])
@@ -211,6 +213,30 @@ def reply_to_feedback(
             user_id=access.user_id,
             feedback_id=feedback_id,
             body_text=payload.body_text,
+        )
+    except FeedbackNotFound as exc:
+        raise HTTPException(status_code=404, detail={"code": "FEEDBACK_NOT_FOUND"}) from exc
+    except FeedbackConflict as exc:
+        raise HTTPException(status_code=409, detail={"code": str(exc)}) from exc
+
+
+@router.post(
+    "/workspaces/{workspace_id}/feedback/v1/items/{feedback_id}/withdraw",
+    response_model=FeedbackWithdrawalResponse,
+)
+def withdraw_feedback(
+    workspace_id: int,
+    feedback_id: UUID,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_v2_workspace_access),
+):
+    _require_matching_workspace(workspace_id, access)
+    try:
+        return request_customer_feedback_withdrawal(
+            db,
+            workspace_id=access.workspace_id,
+            user_id=access.user_id,
+            feedback_id=feedback_id,
         )
     except FeedbackNotFound as exc:
         raise HTTPException(status_code=404, detail={"code": "FEEDBACK_NOT_FOUND"}) from exc
