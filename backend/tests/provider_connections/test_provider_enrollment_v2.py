@@ -747,10 +747,14 @@ def test_ctrader_desktop_finalization_uses_server_only_tokens_and_persists_ciphe
         "_find_existing_connection_for_create",
         lambda **_kwargs: None,
     )
+    def fake_build_desktop_provider(**kwargs):
+        captured["runtime_credentials"] = dict(kwargs["credentials"])
+        return SimpleNamespace(connected=False)
+
     monkeypatch.setattr(
         service,
         "_build_desktop_provider",
-        lambda **kwargs: captured.setdefault("runtime_credentials", dict(kwargs["credentials"])) or SimpleNamespace(connected=False),
+        fake_build_desktop_provider,
     )
     monkeypatch.setattr(
         service,
