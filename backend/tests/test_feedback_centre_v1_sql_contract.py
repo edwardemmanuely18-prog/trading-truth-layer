@@ -192,3 +192,56 @@ def test_fc_p02_customer_routes_are_closed_until_release_gate_is_enabled():
     assert "TTL_FEEDBACK_CENTRE_V1_ENABLED: bool = False" in config
     assert "if settings.TTL_FEEDBACK_CENTRE_V1_ENABLED:" in main
     assert "app.include_router(feedback_centre_v1_router, prefix=\"/api\")" in main
+
+
+def test_fc_p02_versioned_form_contract_migration_is_additive_and_immutable():
+    preflight = _sql("004_fc_p02_form_contract_preflight_read_only.sql")
+    apply = _sql("005_fc_p02_form_contract_apply.sql")
+    postcheck = _sql("006_fc_p02_form_contract_postcheck_read_only.sql")
+
+    assert "FC_P02_FORM_PREFLIGHT=PASS" in preflight
+    assert "ADD COLUMN IF NOT EXISTS form_version varchar(16)" in apply
+    assert "ADD COLUMN IF NOT EXISTS form_answers_json jsonb" in apply
+    assert "DEFAULT '1.0'" in apply
+    assert "DEFAULT '{}'::jsonb" in apply
+    assert "form_version IS DISTINCT FROM OLD.form_version" in apply
+    assert "form_answers_json IS DISTINCT FROM OLD.form_answers_json" in apply
+    assert "FC_P02_FORM_POSTCHECK=PASS" in postcheck
+
+
+def test_fc_p02_dynamic_form_catalogue_is_authenticated_and_database_taxonomy_backed():
+    route = ROUTE_PATH.read_text(encoding="utf-8")
+    service = SERVICE_PATH.read_text(encoding="utf-8")
+    assert '/feedback/v1/forms' in route
+    assert 'Depends(require_v2_workspace_access)' in route
+    assert 'get_active_feedback_form_catalogue(db)' in route
+    assert 'list_active_categories(db)' in service
+    assert 'get_feedback_form_catalogue(active_type_codes=active_types)' in service
+
+
+def test_fc_p02_form_version_answers_and_safe_context_are_persisted_and_idempotent():
+    schema = (BACKEND_ROOT / "app" / "schemas" / "feedback_centre_v1.py").read_text(encoding="utf-8")
+    model = (BACKEND_ROOT / "app" / "models" / "feedback_centre_v1.py").read_text(encoding="utf-8")
+    service = SERVICE_PATH.read_text(encoding="utf-8")
+    route = ROUTE_PATH.read_text(encoding="utf-8")
+
+    assert 'form_answers: dict[str, str]' in schema
+    assert 'validate_form_answers(self.feedback_type_code, self.form_answers)' in schema
+    assert 'validate_context_route_key' in schema
+    assert 'validate_release_identifier' in schema
+    assert 'form_version = Column(String(16)' in model
+    assert 'form_answers_json = Column(JSONB' in model
+    assert 'form_answers_json=dict(payload.get("form_answers") or {})' in service
+    assert '"form_answers": existing.form_answers_json or {}' in service
+    assert '"form_answers": item.form_answers_json or {}' in service
+    assert 'Feedback-Form-Version' in route
+    assert 'validate_form_version(form_version)' in route
+
+
+def test_fc_p02_attachment_upload_is_explicitly_deferred_and_no_upload_route_is_registered():
+    forms = (BACKEND_ROOT / "app" / "services" / "feedback_centre_v1" / "forms.py").read_text(encoding="utf-8")
+    route = ROUTE_PATH.read_text(encoding="utf-8")
+    assert '"enabled": False' in forms
+    assert 'DEFERRED_PENDING_PRIVATE_STORAGE_AND_SCANNING_ACCEPTANCE' in forms
+    assert '/attachments/intents' not in route
+    assert 'UploadIntent' not in route
