@@ -487,28 +487,68 @@ class ProviderEnrollmentService:
         *,
         workspace_id: int,
         enrollment_id: str,
-        user_id: int,
+        user_id: int | None = None,
+        connector_id: str | None = None,
         accounts: list[Mapping[str, Any]],
     ) -> dict[str, Any]:
         row = self._get(db, workspace_id=workspace_id, enrollment_id=enrollment_id, lock=True)
-        self._require_owner(row, user_id=user_id)
+        connector = None
+        authorization = None
+        if connector_id is not None:
+            if user_id is not None:
+                raise ProviderEnrollmentError(
+                    "account_discovery_identity_conflict",
+                    "Connector account discovery cannot be combined with a human user identity.",
+                )
+            connector = (
+                db.query(ProviderConnectorModel)
+                .filter(
+                    ProviderConnectorModel.workspace_id == int(workspace_id),
+                    ProviderConnectorModel.enrollment_id == row.id,
+                    ProviderConnectorModel.id == str(connector_id),
+                )
+                .with_for_update()
+                .first()
+            )
+            descriptor = PROVIDER_ENROLLMENT_CATALOG.get(row.provider_key, {})
+            if (
+                connector is None
+                or not descriptor.get("connector_required")
+                or descriptor.get("authorization_method") != "native_connector"
+                or connector.status not in {"paired", "connected", "degraded", "disconnected"}
+            ):
+                raise ProviderEnrollmentError(
+                    "native_connector_required",
+                    "A paired native provider connector is required to discover this enrollment's accounts.",
+                    http_status=403,
+                )
+        else:
+            if user_id is None:
+                raise ProviderEnrollmentError(
+                    "enrollment_owner_required",
+                    "A verified workspace owner is required for direct provider account discovery.",
+                    http_status=403,
+                )
+            self._require_owner(row, user_id=user_id)
+
         if row.status not in {"account_discovery_required", "account_selection_required"}:
             raise ProviderEnrollmentError("enrollment_state_conflict", "Provider authorization must complete before account discovery.")
         if not accounts or len(accounts) > 500:
             raise ProviderEnrollmentError("account_discovery_empty", "No eligible provider accounts were returned.", http_status=422)
-        authorization = (
-            db.query(ProviderAuthorizationModel)
-            .filter(
-                ProviderAuthorizationModel.workspace_id == int(workspace_id),
-                ProviderAuthorizationModel.enrollment_id == row.id,
-                ProviderAuthorizationModel.status == "authorized",
+        if connector is None:
+            authorization = (
+                db.query(ProviderAuthorizationModel)
+                .filter(
+                    ProviderAuthorizationModel.workspace_id == int(workspace_id),
+                    ProviderAuthorizationModel.enrollment_id == row.id,
+                    ProviderAuthorizationModel.status == "authorized",
+                )
+                .with_for_update()
+                .first()
             )
-            .with_for_update()
-            .first()
-        )
-        if authorization is None:
-            raise ProviderEnrollmentError("authorization_required", "Authorize the provider before account discovery.")
-        if authorization.expires_at is not None and _is_expired(authorization.expires_at):
+            if authorization is None:
+                raise ProviderEnrollmentError("authorization_required", "Authorize the provider before account discovery.")
+        if authorization is not None and authorization.expires_at is not None and _is_expired(authorization.expires_at):
             authorization.status = "expired"
             authorization.credential_ciphertext = None
             authorization.updated_at = _utcnow()
@@ -574,6 +614,7 @@ class ProviderEnrollmentService:
             .filter(
                 ProviderAccountDiscoverySnapshotModel.workspace_id == int(workspace_id),
                 ProviderAccountDiscoverySnapshotModel.enrollment_id == row.id,
+                ProviderAccountDiscoverySnapshotModel.connector_id == (connector.id if connector is not None else None),
                 ProviderAccountDiscoverySnapshotModel.snapshot_sha256 == snapshot_sha256,
                 ProviderAccountDiscoverySnapshotModel.expires_at > now,
             )
@@ -590,7 +631,8 @@ class ProviderEnrollmentService:
                 id=str(uuid4()),
                 workspace_id=int(workspace_id),
                 enrollment_id=row.id,
-                authorization_id=authorization.id,
+                connector_id=connector.id if connector is not None else None,
+                authorization_id=authorization.id if authorization is not None else None,
                 provider_key=row.provider_key,
                 revision=revision,
                 snapshot_sha256=snapshot_sha256,
@@ -645,19 +687,36 @@ class ProviderEnrollmentService:
         )
         if snapshot is None:
             raise ProviderEnrollmentError("account_snapshot_stale", "Refresh account discovery before choosing an account.")
-        authorization = (
-            db.query(ProviderAuthorizationModel)
-            .filter(
-                ProviderAuthorizationModel.workspace_id == int(workspace_id),
-                ProviderAuthorizationModel.enrollment_id == row.id,
-                ProviderAuthorizationModel.status == "authorized",
+        if snapshot.connector_id is not None:
+            # Native connector account discovery is authorized by the signed
+            # connector identity that created this snapshot. The human user is
+            # still required to review and select the account explicitly.
+            connector = (
+                db.query(ProviderConnectorModel)
+                .filter(
+                    ProviderConnectorModel.workspace_id == int(workspace_id),
+                    ProviderConnectorModel.enrollment_id == row.id,
+                    ProviderConnectorModel.id == snapshot.connector_id,
+                )
+                .first()
             )
-            .with_for_update()
-            .first()
-        )
-        if authorization is None:
-            raise ProviderEnrollmentError("authorization_required", "Provider authorization is no longer active.")
-        if authorization.expires_at is not None and _is_expired(authorization.expires_at):
+            if connector is None or connector.status not in {"paired", "connected", "degraded", "disconnected"}:
+                raise ProviderEnrollmentError("connector_not_operational", "The native connector that supplied this snapshot is no longer paired.")
+            authorization = None
+        else:
+            authorization = (
+                db.query(ProviderAuthorizationModel)
+                .filter(
+                    ProviderAuthorizationModel.workspace_id == int(workspace_id),
+                    ProviderAuthorizationModel.enrollment_id == row.id,
+                    ProviderAuthorizationModel.status == "authorized",
+                )
+                .with_for_update()
+                .first()
+            )
+            if authorization is None:
+                raise ProviderEnrollmentError("authorization_required", "Provider authorization is no longer active.")
+        if authorization is not None and authorization.expires_at is not None and _is_expired(authorization.expires_at):
             authorization.status = "expired"
             authorization.credential_ciphertext = None
             authorization.updated_at = now
@@ -1403,6 +1462,38 @@ class ProviderEnrollmentService:
             db.flush()
             raise ProviderEnrollmentError("connector_command_expired", "The command expired before completion.")
         safe_response = self._connector_command_safe_json(response, maximum_bytes=256_000)
+        if not failed and command.command_type == "discover_accounts":
+            accounts = safe_response.get("accounts")
+            if not isinstance(accounts, list):
+                raise ProviderEnrollmentError(
+                    "connector_account_discovery_response_invalid",
+                    "A successful discover_accounts command must return an accounts array.",
+                    http_status=422,
+                )
+            if not accounts or len(accounts) > 500:
+                raise ProviderEnrollmentError(
+                    "connector_account_discovery_response_invalid",
+                    "Connector account discovery must return between 1 and 500 accounts.",
+                    http_status=422,
+                )
+            discovery = self.persist_discovery_snapshot(
+                db,
+                workspace_id=int(workspace_id),
+                enrollment_id=connector.enrollment_id,
+                user_id=None,
+                connector_id=connector.id,
+                accounts=accounts,
+            )
+            # Raw provider account IDs are encrypted in the discovery snapshot.
+            # The command result stores only opaque references and safe display
+            # metadata, never the raw account identifiers.
+            safe_response = {
+                "snapshot_id": discovery["snapshot_id"],
+                "revision": discovery["revision"],
+                "observed_at": discovery["observed_at"],
+                "expires_at": discovery["expires_at"],
+                "accounts": discovery["accounts"],
+            }
         now = _utcnow()
         command.response_json = safe_response
         command.status = "failed" if failed else "completed"
