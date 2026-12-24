@@ -9,7 +9,7 @@ from __future__ import annotations
 from html import escape
 
 from reportlab.lib import colors
-from reportlab.platypus import PageBreak, Paragraph, Spacer, Table, TableStyle
+from reportlab.platypus import KeepTogether, PageBreak, Paragraph, Spacer, Table, TableStyle
 
 from .institutional_qr import build_qr
 from .institutional_sections import build_section_title
@@ -52,7 +52,7 @@ def build_verification_page(
         ),
     ]
     panel = Table(
-        [[qr, copy]],
+        [[qr, KeepTogether(copy)]],
         colWidths=[126, CONTENT_WIDTH - 126],
         hAlign="LEFT",
     )

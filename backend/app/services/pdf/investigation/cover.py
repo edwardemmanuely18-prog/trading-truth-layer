@@ -36,6 +36,7 @@ def build_investigation_cover(
     story: list[Any],
     report: InvestigationReport,
     verification_url: str,
+    report_id: str | None = None,
 ) -> None:
     """
     Investigation Report cover.
@@ -57,6 +58,8 @@ def build_investigation_cover(
     )
 
     metadata = {
+        "Report ID": report_id or "Not supplied",
+        "Version": "1.0",
         "Investigation Engine": "Institutional Investigation System (IIS)",
         "Workspace ID": str(report.workspace_id),
         "Generated": str(report.generated_at),

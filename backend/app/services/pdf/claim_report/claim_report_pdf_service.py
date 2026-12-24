@@ -298,6 +298,8 @@ def generate_claim_report_pdf(
     verification_url = reserved_report.verification_url
 
     context["metadata"]["verification_url"] = verification_url
+    context["metadata"]["report_id"] = reserved_report.report_id
+    context["metadata"]["report_version"] = "1.0"
 
     #
     # ------------------------------------------------------

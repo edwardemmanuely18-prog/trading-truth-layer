@@ -86,6 +86,7 @@ def generate_executive_report_pdf(
         story,
         report,
         verification_url,
+        report_id=verification_ref,
     )
 
     story.append(PageBreak())

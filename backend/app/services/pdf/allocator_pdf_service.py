@@ -156,6 +156,8 @@ def generate_allocator_report_pdf(
 
             verification_url=verification_url,
 
+            report_id=reserved_report.report_id,
+
         )
 
     )

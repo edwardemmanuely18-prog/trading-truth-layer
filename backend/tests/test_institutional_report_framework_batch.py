@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from hashlib import sha256
 from io import BytesIO
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -92,7 +93,7 @@ def test_report_center_payload_pdf_is_registered_and_contains_final_verification
     assert registry.finalized is not None
     assert registry.finalized["pdf_bytes"] == pdf_bytes
     assert registry.finalized["metadata"]["source_snapshot_sha256"] == sha256(
-        __import__("json").dumps(
+        json.dumps(
             source_payload,
             default=str,
             ensure_ascii=False,
@@ -102,6 +103,9 @@ def test_report_center_payload_pdf_is_registered_and_contains_final_verification
     ).hexdigest()
 
     reader = PdfReader(BytesIO(pdf_bytes), strict=True)
+    assert len(reader.pages) >= 3
+    assert len(reader.pages[0].images) >= 1
+    assert len(reader.pages[-1].images) >= 1
     text = "\n".join(page.extract_text() or "" for page in reader.pages)
     assert "Institutional Audit Report" in text
     assert "CLAIM_LOCKED" in text
