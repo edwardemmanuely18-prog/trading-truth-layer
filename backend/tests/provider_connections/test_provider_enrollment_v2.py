@@ -691,8 +691,16 @@ def test_ctrader_enrollment_adapter_completes_oauth_discovery_selection_and_fina
     assert finalized["connection"]["status"] == "disconnected"
     assert finalized["connection"]["verified"] is False
     assert captured["provider"] == "cTrader"
-    assert captured["credentials"]["account_id"] == "987654321"
-    assert captured["credentials"]["access_token"] == "synthetic-ctrader-access-token"
+    assert captured["credentials"] == {
+        "account_id": "987654321",
+        "expires_in": 3600,
+    }
+    assert "access_token" not in captured["credentials"]
+    assert "refresh_token" not in captured["credentials"]
+    assert captured["ctrader_enrollment_token_bundle"] == {
+        "access_token": "synthetic-ctrader-access-token",
+        "refresh_token": "synthetic-ctrader-refresh-token",
+    }
 
     binding = (
         db.query(ProviderConnectionAccountBindingModel)
