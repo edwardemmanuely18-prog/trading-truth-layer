@@ -67,6 +67,21 @@ def test_fc_p02_runtime_privileges_start_from_deny_all_and_allowlist_customer_in
             schema,
         )
 
+    assert re.search(
+        r"GRANT SELECT,INSERT,UPDATE ON public\.ttl_feedback_attachments_v1 TO ttl_app_runtime",
+        schema,
+    )
+    assert not re.search(
+        r"GRANT [A-Z, ]*DELETE[A-Z, ]* ON public\.ttl_feedback_attachments_v1 TO ttl_app_runtime",
+        schema,
+    )
+    for policy in (
+        "ttl_feedback_attachments_customer_read_v1",
+        "ttl_feedback_attachments_customer_insert_v1",
+        "ttl_feedback_attachments_controlled_update_v1",
+    ):
+        assert policy in schema
+
 
 def test_fc_p02_security_privacy_intake_is_not_available_through_ordinary_customer_flow():
     schema = _sql("002_fc_p02_schema_rls_apply.sql")
