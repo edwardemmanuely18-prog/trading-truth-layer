@@ -328,13 +328,16 @@ ON CONFLICT(category_kind,code) DO NOTHING;
 CREATE OR REPLACE FUNCTION public.ttl_feedback_assert_categories_v1()
 RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
- IF NOT EXISTS (SELECT 1 FROM public.ttl_feedback_categories_v1 WHERE category_kind='TYPE' AND code=NEW.feedback_type_code AND is_active) THEN
+ IF NOT EXISTS (SELECT 1 FROM public.ttl_feedback_categories_v1 WHERE category_kind='TYPE' AND code=NEW.feedback_type_code AND is_active
+   AND effective_from <= now() AND (effective_to IS NULL OR effective_to > now())) THEN
    RAISE EXCEPTION 'FEEDBACK_TYPE_CODE_INVALID';
  END IF;
- IF NOT EXISTS (SELECT 1 FROM public.ttl_feedback_categories_v1 WHERE category_kind='PRODUCT_AREA' AND code=NEW.product_area_code AND is_active) THEN
+ IF NOT EXISTS (SELECT 1 FROM public.ttl_feedback_categories_v1 WHERE category_kind='PRODUCT_AREA' AND code=NEW.product_area_code AND is_active
+   AND effective_from <= now() AND (effective_to IS NULL OR effective_to > now())) THEN
    RAISE EXCEPTION 'FEEDBACK_PRODUCT_AREA_CODE_INVALID';
  END IF;
- IF NEW.frequency_code IS NOT NULL AND NOT EXISTS (SELECT 1 FROM public.ttl_feedback_categories_v1 WHERE category_kind='FREQUENCY' AND code=NEW.frequency_code AND is_active) THEN
+ IF NEW.frequency_code IS NOT NULL AND NOT EXISTS (SELECT 1 FROM public.ttl_feedback_categories_v1 WHERE category_kind='FREQUENCY' AND code=NEW.frequency_code AND is_active
+   AND effective_from <= now() AND (effective_to IS NULL OR effective_to > now())) THEN
    RAISE EXCEPTION 'FEEDBACK_FREQUENCY_CODE_INVALID';
  END IF;
  IF NEW.feedback_type_code='security_privacy' THEN
@@ -349,7 +352,7 @@ BEGIN
 END $$;
 DROP TRIGGER IF EXISTS trg_ttl_feedback_assert_categories_v1 ON public.ttl_feedback_items_v1;
 CREATE TRIGGER trg_ttl_feedback_assert_categories_v1
-BEFORE INSERT OR UPDATE OF feedback_type_code,product_area_code,frequency_code
+BEFORE INSERT OR UPDATE OF feedback_type_code,product_area_code,frequency_code,visibility
 ON public.ttl_feedback_items_v1 FOR EACH ROW EXECUTE FUNCTION public.ttl_feedback_assert_categories_v1();
 
 CREATE OR REPLACE FUNCTION public.ttl_feedback_protect_item_identity_v1()
@@ -527,6 +530,7 @@ BEGIN
               i.feedback_type_code <> 'security_privacy'
               OR COALESCE(NULLIF(current_setting('ttl.feedback_security_access',true),''),'false')='true'
             )
+            AND i.workflow_status NOT IN ('RESOLVED','CLOSED')
         )
       )
       OR (
