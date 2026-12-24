@@ -30,7 +30,7 @@ router = APIRouter(
     tags=["Provider Connector Agent"],
 )
 
-_BEARER_RE = re.compile(r"^Bearer\\s+(.+)$", re.IGNORECASE)
+_BEARER_RE = re.compile(r"^Bearer\s+(.+)$", re.IGNORECASE)
 
 
 class ConnectorPairRequest(BaseModel):
