@@ -174,7 +174,7 @@ class ClamAVNetworkScanner:
             with socket.create_connection((self.host, self.port), timeout=self.timeout_seconds) as stream:
                 stream.settimeout(self.timeout_seconds)
                 stream.sendall(b"zPING\\x00")
-                response = stream.recv(64).strip()
+                response = stream.recv(64).strip(b"\\x00\\r\\n ")
         except (OSError, TimeoutError, socket.timeout):
             raise FeedbackAttachmentScanError("FEEDBACK_ATTACHMENT_SCANNER_UNAVAILABLE") from None
         if response != b"PONG":
