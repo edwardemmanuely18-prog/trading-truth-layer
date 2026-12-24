@@ -58,7 +58,7 @@ async function testPostForwardsSessionAndReturnsCreatedArtifact(): Promise<void>
   assert.equal(new Headers(seenInit?.headers).get("cookie"), "ttl_session=session-value");
   assert.equal(new Headers(seenInit?.headers).get("x-csrf-token"), "csrf-value");
   assert.equal(new Headers(seenInit?.headers).get("origin"), "https://www.tradingtruthlayer.com");
-  assert.deepEqual(JSON.parse(String(seenInit?.body)), payload);
+  assert.deepEqual(JSON.parse(new TextDecoder().decode(seenInit?.body as ArrayBuffer)), payload);
   assert.equal(response.status, 201);
   assert.equal(response.headers.get("x-request-id"), "render-request-201");
   assert.equal(
