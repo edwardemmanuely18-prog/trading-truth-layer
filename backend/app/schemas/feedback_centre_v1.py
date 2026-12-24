@@ -12,6 +12,8 @@ from app.services.feedback_centre_v1.forms import (
     validate_context_route_key,
     validate_form_answers,
     validate_release_identifier,
+    validate_form_version,
+    validate_bug_report_fields,
 )
 
 FeedbackSentiment = Literal["positive", "negative", "neutral", "mixed", "unspecified"]
@@ -74,6 +76,12 @@ class FeedbackCreateRequest(BaseModel):
         if self.feedback_type_code == "security_privacy":
             raise ValueError("Security/privacy submission uses the restricted intake flow, which is not enabled in FC-P02.")
         self.form_answers = validate_form_answers(self.feedback_type_code, self.form_answers)
+        validate_bug_report_fields(
+            self.feedback_type_code,
+            expected_outcome=self.expected_outcome,
+            actual_outcome=self.actual_outcome,
+            reproduction_steps=self.reproduction_steps,
+        )
         return self
 
 
