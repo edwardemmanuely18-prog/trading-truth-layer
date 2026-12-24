@@ -36,9 +36,6 @@ const nextConfig: NextConfig = {
       // the collision-free /api/aurum/* namespace.
       { source: "/api/aurum/:path*", destination: `${normalizedBackendBase}/aurum/:path*` },
       { source: "/auth/:path*", destination: `${normalizedBackendBase}/auth/:path*` },
-      // PTL artifact generation can exceed Vercel's 120-second external rewrite limit.
-      // Route list/create through a bounded Next.js function instead of the external proxy.
-      { source: "/api/workspaces/:workspaceId/public-trust-layer/artifacts", destination: "/api/internal/ptl-artifact-gateway/:workspaceId" },
       { source: "/api/:path*", destination: `${normalizedBackendBase}/api/:path*` },
     ];
   },
