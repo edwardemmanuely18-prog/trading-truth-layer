@@ -170,15 +170,15 @@ def validate_bug_report_fields(
 
 
 def validate_form_answers(feedback_type_code: str, answers: object) -> dict[str, str]:
+    if feedback_type_code not in _FORM_FIELDS:
+        raise ValueError("FEEDBACK_FORM_TYPE_UNSUPPORTED")
     if answers is None:
         return {}
     if not isinstance(answers, dict):
         raise ValueError("form_answers must be an object")
     if len(answers) > MAX_FORM_ANSWER_FIELDS:
         raise ValueError(f"form_answers may contain at most {MAX_FORM_ANSWER_FIELDS} fields")
-    permitted = {field["key"]: field for field in _FORM_FIELDS.get(feedback_type_code, ())}
-    if feedback_type_code not in _FORM_FIELDS:
-        raise ValueError("FEEDBACK_FORM_TYPE_UNSUPPORTED")
+    permitted = {field["key"]: field for field in _FORM_FIELDS[feedback_type_code]}
     normalized: dict[str, str] = {}
     total_length = 0
     for key, value in answers.items():
