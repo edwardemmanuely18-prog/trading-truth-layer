@@ -79,6 +79,9 @@ from app.services.provider_connections.ctrader_oauth_authorization import (
 from app.services.provider_connections.ctrader_enrollment import (
     ctrader_enrollment_adapter,
 )
+from app.services.provider_connections.native_connector_enrollment import (
+    native_connector_enrollment_adapter,
+)
 from app.services.provider_connections.ctrader_token_lifecycle import (
     CTraderTokenLifecycleError,
     CTraderReauthorizationRequired,
@@ -1125,14 +1128,37 @@ def finalize_ctrader_enrollment(
 ):
     _require_provider_enrollment_enabled()
     try:
-        ensure_acquisition_engine_entitlement(db, workspace_id=int(workspace_id), engine_key="desktop_trading", provider_code="ctrader")
-        _require_ctrader_enrollment_context(db, workspace_id=workspace_id, enrollment_id=enrollment_id)
-        result = ctrader_enrollment_adapter.finalize(
+        enrollment = provider_enrollment_service.get_enrollment(
             db,
             workspace_id=int(workspace_id),
             enrollment_id=str(enrollment_id),
-            user_id=int(current_user.id),
         )
+        provider_key = str(enrollment.get("provider_key") or "").strip().lower()
+        ensure_acquisition_engine_entitlement(
+            db,
+            workspace_id=int(workspace_id),
+            engine_key="desktop_trading",
+            provider_code=provider_key,
+        )
+        if provider_key == "ctrader":
+            _require_ctrader_enrollment_context(
+                db,
+                workspace_id=workspace_id,
+                enrollment_id=enrollment_id,
+            )
+            result = ctrader_enrollment_adapter.finalize(
+                db,
+                workspace_id=int(workspace_id),
+                enrollment_id=str(enrollment_id),
+                user_id=int(current_user.id),
+            )
+        else:
+            result = native_connector_enrollment_adapter.finalize(
+                db,
+                workspace_id=int(workspace_id),
+                enrollment_id=str(enrollment_id),
+                user_id=int(current_user.id),
+            )
         db.commit()
         return result
     except ProviderEnrollmentError as exc:
