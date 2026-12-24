@@ -1993,6 +1993,7 @@ class DatabaseEvidenceRegistryPersistence(
                 last = batch[-1]
                 next_cursor_registered_at = last.registered_at
                 next_cursor_evidence_id = last.canonical_evidence_id
+                del last
                 page_count = len(batch)
                 # Capture cursor values before releasing the page. The cursor
                 # is independent of SQLAlchemy ORM identity-map lifetime.
