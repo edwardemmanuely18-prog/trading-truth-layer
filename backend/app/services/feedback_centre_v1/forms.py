@@ -1,0 +1,198 @@
+"""Versioned dynamic form and safe contextual-capture contracts for Feedback Centre V1."""
+from __future__ import annotations
+
+from typing import Any
+
+
+# Route identifiers are stable application surface codes, never URLs or query strings.
+ALLOWED_CONTEXT_ROUTE_KEYS = frozenset(
+    {
+        "dashboard.overview",
+        "evidence.acquisition",
+        "evidence.registry",
+        "claim.operations",
+        "trust.intelligence",
+        "investigation.centre",
+        "public.trust.layer",
+        "workspace.administration",
+        "provider.connections",
+        "windows.agent",
+        "billing",
+        "guidebooks",
+        "feedback.centre",
+    }
+)
+
+_FORM_FIELDS: dict[str, tuple[dict[str, Any], ...]] = {
+    "positive_feedback": (
+        {"key": "what_worked_well", "label": "What worked well?", "field_type": "textarea", "required": False, "max_length": 2000, "help_text": "Describe the feature or workflow that helped."},
+        {"key": "benefit", "label": "What was the benefit?", "field_type": "textarea", "required": False, "max_length": 1200, "help_text": "Describe the outcome without including confidential records."},
+    ),
+    "negative_experience": (
+        {"key": "issue_summary", "label": "What was difficult?", "field_type": "textarea", "required": False, "max_length": 2000, "help_text": "Describe the user-experience problem."},
+        {"key": "expected_experience", "label": "What did you expect?", "field_type": "textarea", "required": False, "max_length": 1500, "help_text": "Describe the expected behaviour."},
+        {"key": "workaround", "label": "Did you use a workaround?", "field_type": "textarea", "required": False, "max_length": 1200, "help_text": "Do not include credentials or private customer data."},
+    ),
+    "improvement_suggestion": (
+        {"key": "current_process", "label": "How do you handle this today?", "field_type": "textarea", "required": False, "max_length": 1800, "help_text": "Describe the current process."},
+        {"key": "desired_outcome", "label": "What would be better?", "field_type": "textarea", "required": False, "max_length": 1800, "help_text": "Describe the improvement you want."},
+        {"key": "frequency", "label": "How often is this needed?", "field_type": "text", "required": False, "max_length": 120, "help_text": "For example: daily, weekly or every attempt."},
+    ),
+    "feature_request": (
+        {"key": "target_user", "label": "Who would benefit?", "field_type": "text", "required": False, "max_length": 240, "help_text": "Describe the user group, not a named individual."},
+        {"key": "capability_requested", "label": "What capability is missing?", "field_type": "textarea", "required": False, "max_length": 1800, "help_text": "Describe the capability."},
+        {"key": "expected_benefit", "label": "What outcome would it create?", "field_type": "textarea", "required": False, "max_length": 1500, "help_text": "Describe the expected benefit."},
+        {"key": "frequency", "label": "How often is it needed?", "field_type": "text", "required": False, "max_length": 120, "help_text": "For example: daily, weekly or every attempt."},
+    ),
+    "bug_report": (
+        {"key": "expected_outcome", "label": "Expected result", "field_type": "textarea", "required": False, "max_length": 2000, "help_text": "What should have happened?"},
+        {"key": "actual_outcome", "label": "Observed result", "field_type": "textarea", "required": False, "max_length": 2000, "help_text": "What actually happened?"},
+        {"key": "reproduction_steps", "label": "Steps to reproduce", "field_type": "textarea", "required": False, "max_length": 2500, "help_text": "Use numbered steps. Do not paste scripts or executable markup."},
+        {"key": "workaround", "label": "Workaround", "field_type": "textarea", "required": False, "max_length": 1200, "help_text": "Describe any safe workaround."},
+    ),
+    "performance": (
+        {"key": "operation_name", "label": "Which operation was slow?", "field_type": "text", "required": False, "max_length": 160, "help_text": "Name the page or operation."},
+        {"key": "approximate_duration", "label": "Approximate duration", "field_type": "text", "required": False, "max_length": 120, "help_text": "For example: about 8 seconds."},
+        {"key": "affected_scope", "label": "What was affected?", "field_type": "text", "required": False, "max_length": 300, "help_text": "Describe the affected workflow or scope."},
+        {"key": "occurrence_time_utc", "label": "Approximate time (UTC)", "field_type": "text", "required": False, "max_length": 64, "help_text": "An approximate timestamp is sufficient."},
+        {"key": "non_secret_error_code", "label": "Non-sensitive error code", "field_type": "text", "required": False, "max_length": 120, "help_text": "Never include tokens, credentials, URLs with query strings or raw logs."},
+    ),
+    "reliability": (
+        {"key": "operation_name", "label": "Which operation failed?", "field_type": "text", "required": False, "max_length": 160, "help_text": "Name the page or operation."},
+        {"key": "failure_pattern", "label": "How often does it happen?", "field_type": "text", "required": False, "max_length": 180, "help_text": "Describe the frequency or pattern."},
+        {"key": "recovery_details", "label": "How did you recover?", "field_type": "textarea", "required": False, "max_length": 1200, "help_text": "Describe the recovery steps."},
+        {"key": "occurrence_time_utc", "label": "Approximate time (UTC)", "field_type": "text", "required": False, "max_length": 64, "help_text": "An approximate timestamp is sufficient."},
+    ),
+    "data_quality": (
+        {"key": "field_or_record", "label": "Which field or record is incorrect?", "field_type": "text", "required": False, "max_length": 240, "help_text": "Identify the affected field without pasting private records."},
+        {"key": "expected_state", "label": "Expected state", "field_type": "textarea", "required": False, "max_length": 1500, "help_text": "Describe the expected value or state."},
+        {"key": "observed_state", "label": "Observed state", "field_type": "textarea", "required": False, "max_length": 1500, "help_text": "Describe the observed issue without attaching canonical evidence."},
+    ),
+    "integration": (
+        {"key": "provider_or_connector", "label": "Provider or connector", "field_type": "text", "required": False, "max_length": 160, "help_text": "Name the provider or connector; never include account identifiers."},
+        {"key": "operation_stage", "label": "Operation stage", "field_type": "text", "required": False, "max_length": 160, "help_text": "For example: authorization, connection test or synchronization."},
+        {"key": "software_version", "label": "Software version", "field_type": "text", "required": False, "max_length": 80, "help_text": "Use a version number only."},
+        {"key": "non_secret_error_code", "label": "Non-sensitive error code", "field_type": "text", "required": False, "max_length": 120, "help_text": "Do not include tokens, credentials or raw diagnostic logs."},
+        {"key": "occurrence_time_utc", "label": "Approximate time (UTC)", "field_type": "text", "required": False, "max_length": 64, "help_text": "An approximate timestamp is sufficient."},
+    ),
+    "usability": (
+        {"key": "page_or_workflow", "label": "Which page or workflow?", "field_type": "text", "required": False, "max_length": 180, "help_text": "Name the page or workflow."},
+        {"key": "confusion_point", "label": "What was confusing or missing?", "field_type": "textarea", "required": False, "max_length": 1600, "help_text": "Describe the usability issue."},
+        {"key": "desired_behavior", "label": "What would make it clearer?", "field_type": "textarea", "required": False, "max_length": 1600, "help_text": "Describe the desired behaviour."},
+    ),
+    "documentation": (
+        {"key": "guide_or_topic", "label": "Which guide or topic?", "field_type": "text", "required": False, "max_length": 180, "help_text": "Name the guide or topic."},
+        {"key": "missing_information", "label": "What information is missing?", "field_type": "textarea", "required": False, "max_length": 1600, "help_text": "Describe the missing information."},
+        {"key": "suggested_correction", "label": "Suggested correction", "field_type": "textarea", "required": False, "max_length": 1600, "help_text": "Describe the improvement."},
+    ),
+    "billing": (
+        {"key": "billing_area", "label": "Which billing area?", "field_type": "text", "required": False, "max_length": 160, "help_text": "For example: checkout, invoice or entitlement. Never include card or payment credentials."},
+        {"key": "expected_vs_observed", "label": "Expected versus observed", "field_type": "textarea", "required": False, "max_length": 1600, "help_text": "Describe the issue without payment secrets."},
+    ),
+    "accessibility": (
+        {"key": "page_or_component", "label": "Page or component", "field_type": "text", "required": False, "max_length": 180, "help_text": "Identify the interface component."},
+        {"key": "assistive_technology", "label": "Assistive technology (optional)", "field_type": "text", "required": False, "max_length": 180, "help_text": "Share only what is relevant to reproducing the interface issue."},
+        {"key": "barrier_description", "label": "What barrier occurred?", "field_type": "textarea", "required": False, "max_length": 1600, "help_text": "Describe the barrier and its impact."},
+    ),
+    "customer_support": (
+        {"key": "interaction_reference", "label": "Support interaction reference", "field_type": "text", "required": False, "max_length": 120, "help_text": "Use a non-sensitive reference only."},
+        {"key": "unresolved_need", "label": "What remains unresolved?", "field_type": "textarea", "required": False, "max_length": 1600, "help_text": "Describe the outstanding need."},
+        {"key": "preferred_resolution", "label": "Preferred resolution", "field_type": "textarea", "required": False, "max_length": 1200, "help_text": "Describe the outcome you would like."},
+    ),
+    "other": (
+        {"key": "context_details", "label": "Additional context", "field_type": "textarea", "required": False, "max_length": 1800, "help_text": "Include only information needed to understand the feedback."},
+    ),
+}
+
+_FORM_LABELS = {
+    "positive_feedback": ("Positive feedback", "Tell us what worked well."),
+    "negative_experience": ("Negative experience", "Tell us what did not work as expected."),
+    "improvement_suggestion": ("Improvement suggestion", "Describe a better way to complete the workflow."),
+    "feature_request": ("Feature request", "Describe a missing capability and its expected benefit."),
+    "bug_report": ("Bug or defect", "Provide safe reproduction information."),
+    "performance": ("Performance", "Describe latency or responsiveness."),
+    "reliability": ("Reliability", "Describe interruptions or recovery issues."),
+    "data_quality": ("Data quality", "Describe an incorrect or missing value without attaching canonical evidence."),
+    "integration": ("Integration or Agent", "Describe provider, gateway or desktop-agent behaviour without secrets."),
+    "usability": ("Usability", "Describe a confusing page or workflow."),
+    "documentation": ("Documentation", "Describe missing or unclear guidebook content."),
+    "billing": ("Billing", "Describe checkout, invoice or entitlement feedback without payment details."),
+    "accessibility": ("Accessibility", "Describe an interface barrier."),
+    "customer_support": ("Customer support", "Describe the support outcome needed."),
+    "other": ("Other feedback", "Choose this when no other type fits."),
+}
+
+
+def validate_context_route_key(value: str | None) -> str | None:
+    if value is None:
+        return None
+    if value not in ALLOWED_CONTEXT_ROUTE_KEYS:
+        raise ValueError("route_key must be an allowlisted stable product-surface code")
+    return value
+
+
+def validate_form_answers(feedback_type_code: str, answers: object) -> dict[str, str]:
+    if answers is None:
+        return {}
+    if not isinstance(answers, dict):
+        raise ValueError("form_answers must be an object")
+    if len(answers) > 12:
+        raise ValueError("form_answers may contain at most 12 fields")
+    permitted = {field["key"]: field for field in _FORM_FIELDS.get(feedback_type_code, ())}
+    if feedback_type_code not in _FORM_FIELDS:
+        raise ValueError("FEEDBACK_FORM_TYPE_UNSUPPORTED")
+    normalized: dict[str, str] = {}
+    total_length = 0
+    for key, value in answers.items():
+        if not isinstance(key, str) or key not in permitted:
+            raise ValueError("FEEDBACK_FORM_FIELD_NOT_ALLOWED_FOR_TYPE")
+        if not isinstance(value, str):
+            raise ValueError("FEEDBACK_FORM_FIELD_MUST_BE_TEXT")
+        clean = value.replace("\x00", "").strip()
+        maximum = int(permitted[key]["max_length"])
+        if len(clean) > maximum:
+            raise ValueError(f"FEEDBACK_FORM_FIELD_TOO_LONG:{key}")
+        total_length += len(clean)
+        normalized[key] = clean
+    if total_length > 8000:
+        raise ValueError("FEEDBACK_FORM_ANSWERS_TOO_LARGE")
+    return normalized
+
+
+def get_feedback_form_catalogue() -> dict[str, Any]:
+    common_fields = [
+        {"key": "feedback_type_code", "label": "Feedback type", "field_type": "select", "required": True},
+        {"key": "sentiment_code", "label": "Sentiment", "field_type": "select", "required": False},
+        {"key": "product_area_code", "label": "Product area", "field_type": "select", "required": True},
+        {"key": "title", "label": "Title", "field_type": "text", "required": True, "max_length": 160},
+        {"key": "description", "label": "Description", "field_type": "textarea", "required": True, "max_length": 10000},
+        {"key": "visibility", "label": "Visibility", "field_type": "select", "required": True, "default": "PRIVATE"},
+        {"key": "allow_contact", "label": "May TTL contact you in-app?", "field_type": "boolean", "required": True, "default": True},
+    ]
+    forms = []
+    for code, fields in _FORM_FIELDS.items():
+        display_name, description = _FORM_LABELS[code]
+        forms.append({
+            "type_code": code,
+            "display_name": display_name,
+            "description": description,
+            "fields": [dict(field) for field in fields],
+        })
+    return {
+        "version": "1.0",
+        "default_visibility": "PRIVATE",
+        "common_fields": common_fields,
+        "forms": forms,
+        "context_capture": {
+            "route_key_allowlist": sorted(ALLOWED_CONTEXT_ROUTE_KEYS),
+            "release_identifier": {"max_length": 80, "pattern": "^[A-Za-z0-9._+-]{1,80}$"},
+            "capture_query_strings": False,
+            "capture_page_content": False,
+            "capture_credentials": False,
+            "capture_provider_or_trading_data": False,
+        },
+        "security_privacy": {
+            "ordinary_intake_available": False,
+            "instruction": "Security and privacy concerns must use a restricted secure intake flow; do not put vulnerability details in ordinary feedback.",
+        },
+    }
