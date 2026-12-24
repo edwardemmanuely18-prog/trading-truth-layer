@@ -121,7 +121,12 @@ class S3FeedbackAttachmentStorage:
                 IfNoneMatch="*",
                 Metadata={"sha256": sha256_hex, "declared-media-type": media_type},
             )
-            return response.get("VersionId")
+            version_id = response.get("VersionId")
+            if not version_id:
+                raise FeedbackAttachmentStorageError("FEEDBACK_ATTACHMENT_STORAGE_VERSION_REQUIRED")
+            return version_id
+        except FeedbackAttachmentStorageError:
+            raise
         except Exception:
             raise FeedbackAttachmentStorageError("FEEDBACK_ATTACHMENT_STORAGE_WRITE_FAILED") from None
 
