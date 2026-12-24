@@ -186,6 +186,8 @@ def reply_to_feedback(
         )
     except FeedbackNotFound as exc:
         raise HTTPException(status_code=404, detail={"code": "FEEDBACK_NOT_FOUND"}) from exc
+    except FeedbackConflict as exc:
+        raise HTTPException(status_code=409, detail={"code": str(exc)}) from exc
 
 
 @router.get(
