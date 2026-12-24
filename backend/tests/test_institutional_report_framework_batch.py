@@ -49,7 +49,7 @@ def test_report_center_payload_pdf_is_registered_and_contains_final_verification
             assert workspace_id == 41
             return SimpleNamespace(
                 report_id="AUD-20261224-AB12CD34",
-                verification_url="https://reports.example.test/report/AUD-20261224-AB12CD34",
+                verification_url="https://reports.example.test/report/AUD-20261224-AB12CD34/private",
             )
 
         def finalize_report(self, **kwargs):
@@ -112,7 +112,7 @@ def test_report_center_payload_pdf_is_registered_and_contains_final_verification
     assert "CLAIM_LOCKED" in text
     assert "Canonical lifecycle event" in text
     assert "AUD-20261224-AB12CD34" in text
-    assert "https://reports.example.test/report/AUD-20261224-AB12CD34" in text
+    assert "https://reports.example.test/report/AUD-20261224-AB12CD34/private" in text
     assert "Independent report verification" in text
 
 
