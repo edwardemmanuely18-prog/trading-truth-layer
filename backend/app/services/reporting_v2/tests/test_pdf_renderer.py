@@ -322,7 +322,7 @@ def test_real_chromium_report_pdf_acceptance_artifact(sample_document):
     reader = PdfReader(BytesIO(artifact.content), strict=True)
     assert artifact.content.startswith(b"%PDF-")
     assert len(reader.pages) >= 3
-    cover_text = reader.pages[0].extract_text() or ""
+    cover_text = " ".join((reader.pages[0].extract_text() or "").split())
     final_text = reader.pages[-1].extract_text() or ""
     extracted = "\n".join(page.extract_text() or "" for page in reader.pages)
     assert "Institutional Investigation Report" in cover_text
