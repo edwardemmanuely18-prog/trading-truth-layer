@@ -7,6 +7,7 @@ DECLARE
   v_answers_nullable text;
   v_constraint_count integer;
   v_trigger_definition text;
+  v_trigger_function text;
 BEGIN
   SELECT data_type,is_nullable INTO v_version_type,v_version_nullable
   FROM information_schema.columns
@@ -48,6 +49,18 @@ BEGIN
      OR position('ttl_feedback_protect_item_identity_v1' in v_trigger_definition)=0
      OR position('BEFORE UPDATE' in v_trigger_definition)=0 THEN
     RAISE EXCEPTION 'FC_P02_FORM_POSTCHECK_FAIL: immutable submission trigger missing';
+  END IF;
+
+  SELECT pg_get_functiondef(t.tgfoid) INTO v_trigger_function
+  FROM pg_trigger t
+  WHERE t.tgrelid='public.ttl_feedback_items_v1'::regclass
+    AND t.tgname='trg_ttl_feedback_protect_item_identity_v1'
+    AND NOT t.tgisinternal;
+
+  IF v_trigger_function IS NULL
+     OR position('NEW.form_version' in v_trigger_function)=0
+     OR position('NEW.form_answers_json' in v_trigger_function)=0 THEN
+    RAISE EXCEPTION 'FC_P02_FORM_POSTCHECK_FAIL: form answer immutability is not enforced by trigger function';
   END IF;
 
   IF EXISTS (
