@@ -34,6 +34,10 @@ def feedback_route_client(monkeypatch):
         withdrawal_not_found=False,
         withdrawal_conflict=False,
         withdrawal_result=None,
+        attachment_runtime_enabled=False,
+        attachment_intent=None,
+        attachment_confirm=None,
+        attachment_download=None,
         shared_list={"items": [], "limit": 25, "next_cursor": None},
     )
 
@@ -65,6 +69,74 @@ def feedback_route_client(monkeypatch):
 
     class FeedbackNotFound(LookupError):
         pass
+
+    class FeedbackAttachmentConflict(FeedbackConflict):
+        pass
+
+    class FeedbackAttachmentNotFound(FeedbackNotFound):
+        pass
+
+    class FeedbackAttachmentError(RuntimeError):
+        pass
+
+    class FeedbackAttachmentUnavailable(FeedbackAttachmentError):
+        pass
+
+    def build_attachment_runtime(_settings):
+        if not state.attachment_runtime_enabled:
+            raise FeedbackAttachmentUnavailable("FEEDBACK_ATTACHMENT_UPLOAD_DISABLED")
+        return (object(), SimpleNamespace(health_check=lambda: None, scan=lambda _data: None), "TEST_RETENTION", 365)
+
+    def build_attachment_storage(_settings):
+        if not state.attachment_runtime_enabled:
+            raise FeedbackAttachmentUnavailable("FEEDBACK_ATTACHMENT_STORAGE_CONFIGURATION_INCOMPLETE")
+        return SimpleNamespace(get=lambda _key, _version=None: b"clean-data")
+
+    def create_customer_feedback_attachment_intent(_db, **kwargs):
+        if state.attachment_intent is not None:
+            return dict(state.attachment_intent)
+        return {
+            "attachment_id": UUID("00000000-0000-4000-8000-000000000004"),
+            "feedback_id": kwargs["feedback_id"],
+            "filename": kwargs["filename"],
+            "media_type": kwargs["media_type"],
+            "byte_length": kwargs["byte_length"],
+            "sha256_hex": kwargs["sha256_hex"],
+            "scan_status": "PENDING",
+            "upload_expires_at": datetime(2026, 12, 24, tzinfo=timezone.utc),
+            "upload_intent_ttl_seconds": 900,
+        }
+
+    def confirm_customer_feedback_attachment(_db, **kwargs):
+        if state.attachment_confirm is not None:
+            return dict(state.attachment_confirm)
+        return {
+            "attachment_id": kwargs["attachment_id"],
+            "feedback_id": kwargs["feedback_id"],
+            "filename": "evidence.txt",
+            "media_type": "text/plain",
+            "byte_length": len(kwargs["content"]),
+            "scan_status": "CLEAN",
+            "scanned_at": datetime(2026, 12, 24, tzinfo=timezone.utc),
+            "retention_expires_at": None,
+        }
+
+    def get_customer_feedback_attachment(_db, **kwargs):
+        if state.attachment_download is not None:
+            return dict(state.attachment_download)
+        return {
+            "attachment_id": kwargs["attachment_id"],
+            "opaque_storage_key": "feedback/clean/7/00000000-0000-4000-8000-000000000001/00000000-0000-4000-8000-000000000004",
+            "storage_version_id": "v1",
+            "filename": "evidence.txt",
+            "media_type": "text/plain",
+            "byte_length": 10,
+            "sha256_hex": "c6f44b2a0a3c97b1d8d9d1b60c7e5630c279fbfa5b65ea670e6b3e8b5a0e9d2",
+            "uploaded_by_user_id": 11,
+        }
+
+    def record_customer_feedback_attachment_download(*_args, **_kwargs):
+        return None
 
     def get_active_feedback_form_catalogue(_db):
         return {
@@ -191,6 +263,10 @@ def feedback_route_client(monkeypatch):
             "app.api.deps",
             get_current_user=get_current_user,
         ),
+        "app.core.config": _module(
+            "app.core.config",
+            settings=SimpleNamespace(TTL_FEEDBACK_ATTACHMENT_UPLOAD_ENABLED=state.attachment_runtime_enabled),
+        ),
         "app.core.db": _module("app.core.db", get_db=get_db),
         "app.core.rls_context": _module(
             "app.core.rls_context",
@@ -201,7 +277,23 @@ def feedback_route_client(monkeypatch):
             "app.services.authorization_v2.capabilities",
             FEEDBACK_SHARED_READ="feedback.shared.read",
         ),
-        "app.services.feedback_centre_v1.service": service,
+        "app.services.feedback_centre_v1.service": _module(
+            "app.services.feedback_centre_v1.service",
+            **{
+                **service.__dict__,
+                "FeedbackAttachmentConflict": FeedbackAttachmentConflict,
+                "FeedbackAttachmentNotFound": FeedbackAttachmentNotFound,
+                "create_customer_feedback_attachment_intent": create_customer_feedback_attachment_intent,
+                "confirm_customer_feedback_attachment": confirm_customer_feedback_attachment,
+                "get_customer_feedback_attachment": get_customer_feedback_attachment,
+                "record_customer_feedback_attachment_download": record_customer_feedback_attachment_download,
+            },
+        ),
+        "app.services.feedback_centre_v1.attachment_storage": _module(
+            "app.services.feedback_centre_v1.attachment_storage",
+            build_feedback_attachment_runtime=build_attachment_runtime,
+            build_feedback_attachment_storage=build_attachment_storage,
+        ),
     }
 
     for name, module in modules.items():
