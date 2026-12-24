@@ -219,6 +219,17 @@ for _logger_name in ("uvicorn.access", "uvicorn.error"):
 for _handler in logging.getLogger().handlers:
     _handler.addFilter(_sensitive_access_filter)
 
+def _bounded_sentry_sample_rate(name: str, default: float) -> float:
+    """Read a bounded Sentry sample rate with a low-overhead production default."""
+    try:
+        value = float(os.getenv(name, str(default)))
+    except (TypeError, ValueError):
+        value = default
+    if not math.isfinite(value):
+        return default
+    return min(1.0, max(0.0, value))
+
+
 SENTRY_DSN = os.getenv("SENTRY_DSN")
 
 if SENTRY_DSN:
@@ -230,9 +241,9 @@ if SENTRY_DSN:
             SqlalchemyIntegration(),
         ],
 
-        traces_sample_rate=1.0,
+        traces_sample_rate=_bounded_sentry_sample_rate("TTL_SENTRY_TRACES_SAMPLE_RATE", 0.10),
 
-        profiles_sample_rate=1.0,
+        profiles_sample_rate=_bounded_sentry_sample_rate("TTL_SENTRY_PROFILES_SAMPLE_RATE", 0.0),
 
         send_default_pii=False,
         before_send=redact_sentry_event,
