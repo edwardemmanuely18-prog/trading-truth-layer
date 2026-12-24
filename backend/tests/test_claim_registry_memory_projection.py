@@ -116,3 +116,200 @@ def test_claim_registry_iterator_uses_bounded_persistence_stream(monkeypatch):
     assert captured["evidence_types"] == ["ACCOUNT", "ACCOUNTS", "TRADE", "TRADES"]
     assert captured["include_payload"] is True
     assert captured["batch_size"] == 100
+
+
+
+def test_database_claim_iterator_streams_bounded_keyset_pages_and_closes_session(monkeypatch):
+    from datetime import datetime, timezone
+
+    from app.models.evidence_registry import EvidenceRegistryModel
+    from app.services.evidence_registry_v2.persistence import database as database_module
+
+    stamp = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    rows = [
+        SimpleNamespace(registered_at=stamp, canonical_evidence_id=f"ev-{index:03d}")
+        for index in range(5)
+    ]
+    cursor_marker = object()
+
+    class FakeQuery:
+        def __init__(self, session):
+            self.session = session
+            self.cursor = None
+            self.limit_value = None
+
+        def filter(self, *expressions):
+            if cursor_marker in expressions:
+                self.cursor = self.session.cursor
+            return self
+
+        def order_by(self, *expressions):
+            return self
+
+        def limit(self, value):
+            self.limit_value = value
+            return self
+
+        def all(self):
+            candidates = sorted(
+                rows,
+                key=lambda row: (row.registered_at, row.canonical_evidence_id),
+                reverse=True,
+            )
+            if self.cursor is not None:
+                candidates = [
+                    row for row in candidates
+                    if (row.registered_at, row.canonical_evidence_id) < self.cursor
+                ]
+            page = candidates[: self.limit_value]
+            if page:
+                self.session.cursor = (
+                    page[-1].registered_at,
+                    page[-1].canonical_evidence_id,
+                )
+            return page
+
+    class FakeSession:
+        def __init__(self):
+            self.cursor = None
+            self.expunged = []
+            self.closed = False
+
+        def query(self, model):
+            assert model is EvidenceRegistryModel
+            return FakeQuery(self)
+
+        def expunge(self, model):
+            self.expunged.append(model.canonical_evidence_id)
+
+        def close(self):
+            self.closed = True
+
+    session = FakeSession()
+    persistence = database_module.DatabaseEvidenceRegistryPersistence(
+        session_factory=lambda: session
+    )
+    monkeypatch.setattr(
+        database_module,
+        "_registry_keyset_cursor_expression",
+        lambda registered_at, evidence_id: cursor_marker,
+    )
+    monkeypatch.setattr(
+        persistence,
+        "_to_domain",
+        lambda model, include_payload=False: SimpleNamespace(
+            canonical_evidence_id=model.canonical_evidence_id,
+            include_payload=include_payload,
+        ),
+    )
+
+    records = list(
+        persistence.iter_claim_workspace_records(
+            17,
+            evidence_types=("TRADE",),
+            include_payload=True,
+            batch_size=2,
+        )
+    )
+
+    assert [record.canonical_evidence_id for record in records] == [
+        "ev-004", "ev-003", "ev-002", "ev-001", "ev-000"
+    ]
+    assert all(record.include_payload is True for record in records)
+    assert session.expunged == [record.canonical_evidence_id for record in records]
+    assert session.closed is True
+
+
+def test_database_claim_iterator_closes_session_when_consumer_stops_early(monkeypatch):
+    from datetime import datetime, timezone
+
+    from app.models.evidence_registry import EvidenceRegistryModel
+    from app.services.evidence_registry_v2.persistence import database as database_module
+
+    stamp = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    rows = [
+        SimpleNamespace(registered_at=stamp, canonical_evidence_id=f"ev-{index:03d}")
+        for index in range(4)
+    ]
+    cursor_marker = object()
+
+    class FakeQuery:
+        def __init__(self, session):
+            self.session = session
+            self.cursor = None
+
+        def filter(self, *expressions):
+            if cursor_marker in expressions:
+                self.cursor = self.session.cursor
+            return self
+
+        def order_by(self, *expressions):
+            return self
+
+        def limit(self, value):
+            self.limit_value = value
+            return self
+
+        def all(self):
+            candidates = sorted(
+                rows,
+                key=lambda row: (row.registered_at, row.canonical_evidence_id),
+                reverse=True,
+            )
+            if self.cursor is not None:
+                candidates = [
+                    row for row in candidates
+                    if (row.registered_at, row.canonical_evidence_id) < self.cursor
+                ]
+            page = candidates[: self.limit_value]
+            if page:
+                self.session.cursor = (
+                    page[-1].registered_at,
+                    page[-1].canonical_evidence_id,
+                )
+            return page
+
+    class FakeSession:
+        def __init__(self):
+            self.cursor = None
+            self.closed = False
+            self.expunged = []
+
+        def query(self, model):
+            assert model is EvidenceRegistryModel
+            return FakeQuery(self)
+
+        def expunge(self, model):
+            self.expunged.append(model.canonical_evidence_id)
+
+        def close(self):
+            self.closed = True
+
+    session = FakeSession()
+    persistence = database_module.DatabaseEvidenceRegistryPersistence(
+        session_factory=lambda: session
+    )
+    monkeypatch.setattr(
+        database_module,
+        "_registry_keyset_cursor_expression",
+        lambda registered_at, evidence_id: cursor_marker,
+    )
+    monkeypatch.setattr(
+        persistence,
+        "_to_domain",
+        lambda model, include_payload=False: SimpleNamespace(
+            canonical_evidence_id=model.canonical_evidence_id
+        ),
+    )
+
+    iterator = persistence.iter_claim_workspace_records(
+        17,
+        evidence_types=("TRADE",),
+        batch_size=2,
+    )
+    first = next(iterator)
+    assert first.canonical_evidence_id == "ev-003"
+    iterator.close()
+
+    assert session.closed is True
+    assert session.expunged == ["ev-003"]
