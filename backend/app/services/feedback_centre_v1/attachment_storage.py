@@ -91,18 +91,21 @@ class S3FeedbackAttachmentStorage:
     @staticmethod
     def _validate_key(key: str) -> None:
         if (
-            not isinstance(key, str) or not key.startswith("feedback/quarantine/")
+            not isinstance(key, str)
+            or not (key.startswith("feedback/quarantine/") or key.startswith("feedback/clean/"))
             or len(key) > 512 or "\\" in key or "\x00" in key
             or any(part in {"", ".", ".."} for part in key.split("/"))
         ):
             raise FeedbackAttachmentStorageError("FEEDBACK_ATTACHMENT_STORAGE_KEY_INVALID")
 
-    def put_quarantine(self, key: str, content: bytes, media_type: str, sha256_hex: str) -> None:
+    def put_quarantine(self, key: str, content: bytes, media_type: str, sha256_hex: str) -> str | None:
         self._validate_key(key)
+        if not key.startswith("feedback/quarantine/"):
+            raise FeedbackAttachmentStorageError("FEEDBACK_ATTACHMENT_QUARANTINE_KEY_REQUIRED")
         if hashlib.sha256(content).hexdigest() != sha256_hex:
             raise FeedbackAttachmentStorageError("FEEDBACK_ATTACHMENT_DIGEST_MISMATCH")
         try:
-            self._client.put_object(
+            response = self._client.put_object(
                 **self._bucket_args(),
                 Key=key,
                 Body=content,
@@ -111,15 +114,50 @@ class S3FeedbackAttachmentStorage:
                 ContentDisposition="attachment",
                 CacheControl="private, no-store",
                 ServerSideEncryption="AES256",
+                IfNoneMatch="*",
                 Metadata={"sha256": sha256_hex, "declared-media-type": media_type},
             )
+            return response.get("VersionId")
         except Exception:
             raise FeedbackAttachmentStorageError("FEEDBACK_ATTACHMENT_STORAGE_WRITE_FAILED") from None
 
-    def get(self, key: str) -> bytes:
-        self._validate_key(key)
+    def promote_clean(self, quarantine_key: str, version_id: str | None, clean_key: str) -> str | None:
+        self._validate_key(quarantine_key)
+        self._validate_key(clean_key)
+        if not quarantine_key.startswith("feedback/quarantine/") or not clean_key.startswith("feedback/clean/"):
+            raise FeedbackAttachmentStorageError("FEEDBACK_ATTACHMENT_CLEAN_PROMOTION_KEY_INVALID")
         try:
-            response = self._client.get_object(**self._bucket_args(), Key=key)
+            copy_source: dict[str, str] = {"Bucket": self.bucket_name, "Key": quarantine_key}
+            if version_id:
+                copy_source["VersionId"] = version_id
+            response = self._client.copy_object(
+                **self._bucket_args(),
+                Key=clean_key,
+                CopySource=copy_source,
+                MetadataDirective="COPY",
+                ServerSideEncryption="AES256",
+            )
+            clean_version = response.get("VersionId")
+            if not clean_version:
+                raise FeedbackAttachmentStorageError("FEEDBACK_ATTACHMENT_STORAGE_VERSION_REQUIRED")
+            self.delete_all_versions(quarantine_key)
+            return clean_version
+        except FeedbackAttachmentStorageError:
+            raise
+        except Exception:
+            # Never advertise a clean key if promotion or quarantine removal failed.
+            self.delete_all_versions(clean_key)
+            raise FeedbackAttachmentStorageError("FEEDBACK_ATTACHMENT_CLEAN_PROMOTION_FAILED") from None
+
+    def get(self, key: str, version_id: str | None = None) -> bytes:
+        self._validate_key(key)
+        if not key.startswith("feedback/clean/"):
+            raise FeedbackAttachmentStorageError("FEEDBACK_ATTACHMENT_NOT_CLEAN")
+        try:
+            args = {**self._bucket_args(), "Key": key}
+            if version_id:
+                args["VersionId"] = version_id
+            response = self._client.get_object(**args)
             body = response["Body"]
             try:
                 return body.read()
@@ -153,3 +191,49 @@ class S3FeedbackAttachmentStorage:
                 args["VersionIdMarker"] = response.get("NextVersionIdMarker")
         except Exception:
             raise FeedbackAttachmentStorageError("FEEDBACK_ATTACHMENT_STORAGE_DELETE_FAILED") from None
+
+
+def build_feedback_attachment_runtime(settings):
+    """Build and preflight isolated private storage plus ClamAV; fail closed."""
+    from app.services.feedback_centre_v1.attachments import ClamAVNetworkScanner, FeedbackAttachmentUnavailable
+
+    if not settings.TTL_FEEDBACK_ATTACHMENT_UPLOAD_ENABLED:
+        raise FeedbackAttachmentUnavailable("FEEDBACK_ATTACHMENT_UPLOAD_DISABLED")
+    required = {
+        "bucket": settings.TTL_FEEDBACK_ATTACHMENT_STORAGE_BUCKET,
+        "region": settings.TTL_FEEDBACK_ATTACHMENT_STORAGE_REGION,
+        "expected_bucket_owner": settings.TTL_FEEDBACK_ATTACHMENT_EXPECTED_BUCKET_OWNER,
+        "retention_policy_code": settings.TTL_FEEDBACK_ATTACHMENT_RETENTION_POLICY_CODE,
+        "retention_days": settings.TTL_FEEDBACK_ATTACHMENT_RETENTION_DAYS,
+        "clamav_host": settings.TTL_FEEDBACK_ATTACHMENT_CLAMAV_HOST,
+    }
+    if any(value in (None, "") for value in required.values()):
+        raise FeedbackAttachmentUnavailable("FEEDBACK_ATTACHMENT_CONFIGURATION_INCOMPLETE")
+    if (
+        isinstance(required["retention_days"], bool)
+        or not isinstance(required["retention_days"], int)
+        or not 1 <= required["retention_days"] <= 36500
+    ):
+        raise FeedbackAttachmentUnavailable("FEEDBACK_ATTACHMENT_RETENTION_POLICY_INVALID")
+    if not re.fullmatch(r"[A-Z0-9][A-Z0-9._-]{1,63}", str(required["retention_policy_code"])):
+        raise FeedbackAttachmentUnavailable("FEEDBACK_ATTACHMENT_RETENTION_POLICY_INVALID")
+
+    try:
+        import boto3
+        client = boto3.client("s3", region_name=required["region"])
+    except Exception:
+        raise FeedbackAttachmentUnavailable("FEEDBACK_ATTACHMENT_STORAGE_PROVIDER_UNAVAILABLE") from None
+
+    storage = S3FeedbackAttachmentStorage(
+        client,
+        bucket_name=required["bucket"],
+        region_name=required["region"],
+        expected_bucket_owner=required["expected_bucket_owner"],
+        verify_configuration=True,
+    )
+    scanner = ClamAVNetworkScanner(
+        settings.TTL_FEEDBACK_ATTACHMENT_CLAMAV_HOST,
+        settings.TTL_FEEDBACK_ATTACHMENT_CLAMAV_PORT,
+        settings.TTL_FEEDBACK_ATTACHMENT_CLAMAV_TIMEOUT_SECONDS,
+    )
+    return storage, scanner, str(required["retention_policy_code"]), int(required["retention_days"])
