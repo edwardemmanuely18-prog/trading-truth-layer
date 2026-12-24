@@ -137,7 +137,8 @@ _ALLOWED_CATEGORIES = {
 }
 _ALLOWED_SYNCHRONIZATION_PROFILES = {
     "full_history", "incremental", "history_and_incremental", "read_only",
-    "complete_verification", "standard", "custom",
+    "complete_verification", "performance_analytics", "risk_monitoring",
+    "standard", "custom",
 }
 
 
