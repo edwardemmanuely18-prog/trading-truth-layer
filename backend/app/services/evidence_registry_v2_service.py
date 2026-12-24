@@ -1298,6 +1298,7 @@ def _project_claim_registry_records(
         # no workspace-sized domain-record list is retained by this projection.
         record_count += 1
         serialized_records.append(serialized_record)
+        del source_record
 
         raw_evidence_type = str(serialized_record.get("evidence_type", "")).upper()
         semantic_evidence_type = canonical_evidence_type(raw_evidence_type)
