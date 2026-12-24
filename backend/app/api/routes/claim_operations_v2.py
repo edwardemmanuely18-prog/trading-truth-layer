@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 from contextlib import ExitStack
+from functools import wraps
 import logging
-from dataclasses import fields, is_dataclass, replace
+import os
+from dataclasses import dataclass, field, fields, is_dataclass, replace
 from enum import Enum
 from time import perf_counter
 import re
@@ -51,6 +53,7 @@ from app.services.claim_operations_v2.notifications import (
 
 from app.core.db import get_db
 from app.core.config import settings
+from app.services.claim_operations_v2.memory_telemetry import process_memory_snapshot
 from app.core.rls_context import set_rls_workspace_context, verified_workspace_rls_scope
 from app.models.user import User
 from app.models.claim_governance import UCSClaimGovernanceRecord
@@ -422,15 +425,140 @@ def _publish_claim_notification_best_effort(
             int(workspace_id), event_label, type(exc).__name__,
         )
 
-_MATERIALIZATION_EXECUTOR = ThreadPoolExecutor(
-    max_workers=2,
-    thread_name_prefix="ucs-materialization",
+# One in-process heavy-operation slot protects the existing 512 MiB runtime.
+# Both background domains share one worker; synchronous materialization is
+# protected by the same slot through the endpoint decorator below. This is
+# admission control, not an evidence quota: requests that cannot acquire the
+# slot are rejected before a durable request lease is claimed and can be
+# retried with the same Idempotency-Key.
+_UCS_HEAVY_OPERATION_SLOT = threading.BoundedSemaphore(1)
+_UCS_HEAVY_OPERATION_EXECUTOR = ThreadPoolExecutor(
+    max_workers=1,
+    thread_name_prefix="ucs-heavy-operation",
 )
+_MATERIALIZATION_EXECUTOR = _UCS_HEAVY_OPERATION_EXECUTOR
+_LIFECYCLE_EXECUTOR = _UCS_HEAVY_OPERATION_EXECUTOR
 _MATERIALIZATION_PROGRESS: dict[str, dict[str, Any]] = {}
 _MATERIALIZATION_PROGRESS_LOCK = threading.Lock()
-_LIFECYCLE_EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="ucs-lifecycle")
 _LIFECYCLE_PROGRESS: dict[str, dict[str, Any]] = {}
 _LIFECYCLE_PROGRESS_LOCK = threading.Lock()
+
+
+@dataclass
+class _UCSHeavyOperationLease:
+    """Idempotent ownership token acquired only after durable idempotency checks."""
+
+    acquired: bool = False
+    released: bool = False
+    lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+
+    def acquire(self) -> tuple[bool, str | None, dict[str, float] | None]:
+        with self.lock:
+            if self.released:
+                return False, "lease_already_released", None
+            if self.acquired:
+                return True, None, None
+
+        memory = process_memory_snapshot()
+        raw_limit = os.getenv("TTL_UCS_MEMORY_ADMISSION_LIMIT_MIB", "480")
+        try:
+            memory_limit = min(500.0, max(128.0, float(raw_limit)))
+        except (TypeError, ValueError):
+            memory_limit = 480.0
+
+        current_rss = memory.get("rss_mib") if memory else None
+        if current_rss is not None and current_rss >= memory_limit:
+            return False, "ucs_memory_admission_threshold_reached", memory
+
+        if not _UCS_HEAVY_OPERATION_SLOT.acquire(blocking=False):
+            return False, "ucs_heavy_operation_capacity_busy", memory
+
+        with self.lock:
+            if self.released:
+                _UCS_HEAVY_OPERATION_SLOT.release()
+                return False, "lease_already_released", memory
+            self.acquired = True
+        return True, None, memory
+
+    def release(self) -> None:
+        with self.lock:
+            if self.released:
+                return
+            self.released = True
+            should_release = self.acquired
+            self.acquired = False
+        if should_release:
+            _UCS_HEAVY_OPERATION_SLOT.release()
+
+
+_UCS_HEAVY_OPERATION_CONTEXT = threading.local()
+
+
+def _require_ucs_heavy_operation_capacity() -> _UCSHeavyOperationLease:
+    """Acquire memory capacity before claiming a new durable worker lease."""
+    lease = getattr(_UCS_HEAVY_OPERATION_CONTEXT, "lease", None)
+    if not isinstance(lease, _UCSHeavyOperationLease):
+        raise RuntimeError("Claim Operations heavy-operation lease context is unavailable.")
+    admitted, reason, memory = lease.acquire()
+    if admitted:
+        return lease
+
+    if reason == "ucs_memory_admission_threshold_reached":
+        message = (
+            "The API process is above its configured memory-admission threshold. "
+            "No worker lease was claimed; retry after memory usage falls."
+        )
+    elif reason == "ucs_heavy_operation_capacity_busy":
+        message = (
+            "Another memory-intensive Claim Operations task is running. "
+            "No new worker or durable lease was started. Retry with the same Idempotency-Key."
+        )
+    else:
+        message = "Claim Operations worker capacity is unavailable; retry with the same Idempotency-Key."
+
+    raise HTTPException(
+        status_code=429,
+        detail={
+            "code": reason or "ucs_heavy_operation_capacity_unavailable",
+            "message": message,
+            "retryable": True,
+            "memory": memory,
+        },
+    )
+
+
+def _bounded_ucs_heavy_operation(*, transfer_when_queued: bool = False):
+    """Admit one memory-intensive operation and transfer its slot to async work."""
+    def decorate(function):
+        @wraps(function)
+        def wrapped(*args, **kwargs):
+            # The handler checks idempotent completion / active request state
+            # first, then calls _require_ucs_heavy_operation_capacity() before
+            # claiming a fresh durable worker lease.
+            lease = _UCSHeavyOperationLease()
+            previous_lease = getattr(_UCS_HEAVY_OPERATION_CONTEXT, "lease", None)
+            _UCS_HEAVY_OPERATION_CONTEXT.lease = lease
+            slot_transferred = False
+            try:
+                result = function(*args, **kwargs)
+                status = str(getattr(result, "status", "") or "").strip().upper()
+                if transfer_when_queued and status == "QUEUED" and lease.acquired:
+                    # The queued worker receives this exact token and releases
+                    # the slot once its complete pipeline reaches a terminal path.
+                    slot_transferred = True
+                return result
+            finally:
+                if previous_lease is None:
+                    try:
+                        del _UCS_HEAVY_OPERATION_CONTEXT.lease
+                    except AttributeError:
+                        pass
+                else:
+                    _UCS_HEAVY_OPERATION_CONTEXT.lease = previous_lease
+                if not slot_transferred:
+                    lease.release()
+        return wrapped
+    return decorate
 
 
 def _metric_alternative_policy_ready_for_missing_requirements(
@@ -497,6 +625,60 @@ def _resolve_workspace_reporting_currency(db: Session, workspace_id: int) -> str
     return currency
 
 
+_PROGRESS_TERMINAL_STATUSES = frozenset({
+    "COMPLETED",
+    "COMPLETED_WITH_WARNINGS",
+    "FAILED",
+})
+_PROGRESS_TERMINAL_RETENTION = timedelta(hours=6)
+_PROGRESS_TERMINAL_MAX_ENTRIES = 256
+
+
+def _progress_updated_at(payload: Mapping[str, Any]) -> datetime:
+    raw = payload.get("updated_at")
+    if isinstance(raw, datetime):
+        value = raw
+    else:
+        try:
+            value = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+        except (TypeError, ValueError):
+            return datetime.min.replace(tzinfo=timezone.utc)
+    if value.tzinfo is None or value.utcoffset() is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+def _prune_terminal_progress(
+    cache: dict[str, dict[str, Any]],
+    *,
+    now: datetime,
+) -> None:
+    """Bound process-local history without deleting active operation state."""
+    terminal_items = [
+        (operation_id, payload)
+        for operation_id, payload in cache.items()
+        if str(payload.get("status") or "").strip().upper()
+        in _PROGRESS_TERMINAL_STATUSES
+    ]
+    cutoff = now - _PROGRESS_TERMINAL_RETENTION
+    for operation_id, payload in terminal_items:
+        if _progress_updated_at(payload) < cutoff:
+            cache.pop(operation_id, None)
+
+    terminal_items = [
+        (operation_id, payload)
+        for operation_id, payload in cache.items()
+        if str(payload.get("status") or "").strip().upper()
+        in _PROGRESS_TERMINAL_STATUSES
+    ]
+    if len(terminal_items) > _PROGRESS_TERMINAL_MAX_ENTRIES:
+        terminal_items.sort(key=lambda item: _progress_updated_at(item[1]))
+        for operation_id, _payload in terminal_items[
+            : len(terminal_items) - _PROGRESS_TERMINAL_MAX_ENTRIES
+        ]:
+            cache.pop(operation_id, None)
+
+
 def _set_materialization_progress(
     operation_id: str,
     payload: Mapping[str, Any],
@@ -507,6 +689,10 @@ def _set_materialization_progress(
         current["operation_id"] = operation_id
         current["updated_at"] = _now_iso()
         _MATERIALIZATION_PROGRESS[operation_id] = current
+        _prune_terminal_progress(
+            _MATERIALIZATION_PROGRESS,
+            now=datetime.now(timezone.utc),
+        )
 
 
 def _get_materialization_progress(
@@ -524,6 +710,10 @@ def _set_lifecycle_progress(operation_id: str, payload: Mapping[str, Any]) -> No
         current["operation_id"] = operation_id
         current["updated_at"] = _now_iso()
         _LIFECYCLE_PROGRESS[operation_id] = current
+        _prune_terminal_progress(
+            _LIFECYCLE_PROGRESS,
+            now=datetime.now(timezone.utc),
+        )
 
 
 def _get_lifecycle_progress(operation_id: str) -> dict[str, Any] | None:
@@ -776,6 +966,7 @@ def _materialization_progress_response(
             "phase": progress.get("phase"),
             "started_at": progress.get("started_at"),
             "updated_at": progress.get("updated_at"),
+            "memory": progress.get("memory"),
             **(dict(progress.get("metadata") or {}) if isinstance(progress.get("metadata"), Mapping) else {}),
         },
     )
@@ -794,6 +985,7 @@ def _run_materialization_operation(
     version_number: int,
     claim_type: ClaimType,
     scope: Any,
+    slot_lease: _UCSHeavyOperationLease | None = None,
 ) -> None:
     db_generator = get_db()
     db: Session | None = None
@@ -947,6 +1139,8 @@ def _run_materialization_operation(
             if db is not None:
                 db.close()
         finally:
+            if slot_lease is not None:
+                slot_lease.release()
             try:
                 next(db_generator)
             except StopIteration:
@@ -971,6 +1165,7 @@ def _run_lifecycle_operation(
     scope: Any,
     actor_id: str,
     reason: str | None,
+    slot_lease: _UCSHeavyOperationLease | None = None,
 ) -> None:
     db_generator = get_db()
     db: Session | None = None
@@ -1719,6 +1914,8 @@ def _run_lifecycle_operation(
         if db is not None:
             try: db.close()
             except Exception: pass
+        if slot_lease is not None:
+            slot_lease.release()
         try: next(db_generator)
         except Exception: pass
 
@@ -1763,6 +1960,7 @@ def get_ucs_claim_lifecycle_status(
     "/workspaces/{workspace_id}/claims/{claim_id}/ucs/lifecycle/start/{action}",
     response_model=UCSClaimLifecycleProgressResponse,
 )
+@_bounded_ucs_heavy_operation(transfer_when_queued=True)
 def start_ucs_claim_lifecycle_async(
     workspace_id: int,
     claim_id: int,
@@ -1836,6 +2034,22 @@ def start_ucs_claim_lifecycle_async(
     if reservation.source_claim_hash and reservation.source_claim_hash.casefold() != source_hash.casefold():
         raise HTTPException(status_code=409, detail={"code": "snapshot_request_source_changed", "message": "The canonical claim changed after this lifecycle request was reserved; submit a new operation with a new Idempotency-Key."})
     source_hash = reservation.source_claim_hash or source_hash
+    if (
+        str(reservation.status).upper() == "RUNNING"
+        and reservation.lease_expires_at is not None
+        and reservation.lease_expires_at > datetime.now(timezone.utc)
+    ):
+        existing_progress = _get_lifecycle_progress(operation_id)
+        return _lifecycle_progress_response(existing_progress or {
+            "workspace_id": workspace_id, "claim_id": claim_id,
+            "version_number": canonical_version,
+            "claim_type": claim.specification.claim_type.value,
+            "action": action, "status": "RUNNING", "operation_id": operation_id,
+            "progress_percent": 1, "stage": "Running", "stage_index": 1, "stage_count": 5,
+            "message": "The durable lifecycle request is already owned by an active worker lease.",
+            "metadata": {"request_id": reservation.request_id},
+        })
+    _require_ucs_heavy_operation_capacity()
     lease_owner = _try_claim_durable_snapshot_request(
         db,
         workspace_id=workspace_id,
@@ -1884,6 +2098,7 @@ def start_ucs_claim_lifecycle_async(
         scope=claim.specification.scope,
         actor_id=str(access.user_id),
             reason=reason,
+            slot_lease=getattr(_UCS_HEAVY_OPERATION_CONTEXT, "lease", None),
         )
     except Exception as exc:
         _fail_durable_snapshot_request(
@@ -2593,6 +2808,7 @@ def _build_defined_state_payload(
     response_model=UCSClaimMaterializationResponse,
     status_code=200,
 )
+@_bounded_ucs_heavy_operation(transfer_when_queued=True)
 def materialize_ucs_claim(
     workspace_id: int,
     claim_id: int,
@@ -2706,6 +2922,22 @@ def materialize_ucs_claim(
     if reservation.source_claim_hash and reservation.source_claim_hash.casefold() != source_hash.casefold():
         raise HTTPException(status_code=409, detail={"code": "snapshot_request_source_changed", "message": "The canonical claim changed after this materialization request was reserved; submit a new operation with a new Idempotency-Key."})
     source_hash = reservation.source_claim_hash or source_hash
+    if (
+        str(reservation.status).upper() == "RUNNING"
+        and reservation.lease_expires_at is not None
+        and reservation.lease_expires_at > datetime.now(timezone.utc)
+    ):
+        existing_progress = _get_materialization_progress(reservation.operation_id)
+        return _materialization_progress_response(existing_progress or {
+            "workspace_id": workspace_id, "claim_id": claim_id,
+            "version_number": canonical_version,
+            "claim_type": claim.specification.claim_type.value,
+            "status": "RUNNING", "operation_id": reservation.operation_id,
+            "progress_percent": 1, "stage": "Running", "stage_index": 1, "stage_count": 13,
+            "message": "The durable materialization request is already owned by an active worker lease.",
+            "metadata": {"request_id": reservation.request_id},
+        })
+    _require_ucs_heavy_operation_capacity()
     lease_owner = _try_claim_durable_snapshot_request(
         db,
         workspace_id=workspace_id,
@@ -2776,6 +3008,7 @@ def materialize_ucs_claim(
                     else claim_type
                 ),
                     scope=claim.specification.scope,
+                    slot_lease=getattr(_UCS_HEAVY_OPERATION_CONTEXT, "lease", None),
                 )
             except Exception as exc:
                 _fail_durable_snapshot_request(

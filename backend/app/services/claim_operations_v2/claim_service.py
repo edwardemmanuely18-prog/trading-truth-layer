@@ -903,6 +903,25 @@ def _compact_trust_intelligence_for_persistence(value: Any) -> dict[str, Any]:
     return compact
 
 
+
+def _prepare_snapshot_bundle_for_persistence(bundle: Any) -> Any:
+    """Return a persistence-only bundle with the existing TI compaction applied.
+
+    This is deliberately non-mutating: live materialization and PTL projections
+    retain the complete in-memory Trust Intelligence result, while recursive
+    snapshot serialization receives the smaller claim-scoped persistence view.
+    """
+    raw_trust_intelligence = getattr(bundle, "trust_intelligence", None)
+    if not isinstance(raw_trust_intelligence, Mapping):
+        return bundle
+    compact_trust_intelligence = _compact_trust_intelligence_for_persistence(
+        raw_trust_intelligence
+    )
+    if compact_trust_intelligence is raw_trust_intelligence:
+        return bundle
+    return replace(bundle, trust_intelligence=compact_trust_intelligence)
+
+
 CLAIM_LIBRARY_ANALYTICAL_CAPABILITIES: dict[str, dict[str, tuple[str, ...]]] = {
     "IDENTITY": {
         "tps": (),
@@ -6004,28 +6023,26 @@ class SQLAlchemyUCSApplicationPersistence:
 
         method_started = perf_counter()
         preparation_started = perf_counter()
+
+        # Compact the already-governed TI persistence projection before walking
+        # the bundle. The prior order serialized the full workspace-expanded TI
+        # object graph into a second Python mapping and only then removed
+        # workspace-wide read-model expansions, creating an avoidable transient
+        # peak at the exact memory-sensitive persistence boundary. This is
+        # non-mutating: the live materialization bundle/result remains complete.
+        serialization_bundle = _prepare_snapshot_bundle_for_persistence(bundle)
+
         canonical_serialize_started = perf_counter()
-        payload = _canonical_to_json(bundle)
+        payload = _canonical_to_json(serialization_bundle)
         canonical_serialize_seconds = perf_counter() - canonical_serialize_started
         if not isinstance(payload, Mapping):
             raise ValueError(
                 "CanonicalSnapshotBundle serialization must produce a mapping."
             )
 
-        # Keep the full in-memory TI result for the current materialization, but
-        # do not persist workspace-wide monitoring inside every TI claim snapshot.
-        # The workspace monitoring is already reconstructable from the compact
-        # lower-pillar projections and is intentionally treated as a workspace
-        # read model. This is the critical boundary that prevents a single TI
-        # snapshot from becoming tens of megabytes.
-        ti_compaction_started = perf_counter()
-        payload = dict(payload)
-        raw_persisted_ti = payload.get("trust_intelligence")
-        if isinstance(raw_persisted_ti, Mapping):
-            payload["trust_intelligence"] = _compact_trust_intelligence_for_persistence(
-                raw_persisted_ti
-            )
-        ti_compaction_seconds = perf_counter() - ti_compaction_started
+        # The TI value was compacted before recursive serialization above,
+        # avoiding a second full-size serialized workspace monitoring tree.
+        ti_compaction_seconds = 0.0
 
         evidence_snapshot_id = (
             bundle.evidence_meta.snapshot_id

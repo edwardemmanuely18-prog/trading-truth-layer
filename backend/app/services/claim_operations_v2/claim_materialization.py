@@ -92,6 +92,8 @@ from app.services.temporal_trust_v2 import TemporalTrustService
 from app.services.trust_intelligence_v2 import TrustIntelligenceService
 from app.services.trust_intelligence_v2.pillar_intelligence import build_workspace_pillar_claim_history
 from .claim_integrity_monitor import ClaimIntegrityMonitorV2
+from .memory_telemetry import process_memory_snapshot
+
 from .source_metric_intelligence import (
     build_requirement_metric_alternatives,
     build_source_metric_inventory,
@@ -305,6 +307,9 @@ class ClaimMaterializationService:
             "stage_count": stage_count,
             "progress_percent": max(0, min(100, int(progress_percent))),
         }
+        memory = process_memory_snapshot()
+        if memory is not None:
+            event["memory"] = memory
         if snapshot_id is not None:
             event["snapshot_id"] = snapshot_id
         try:

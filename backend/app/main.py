@@ -1,4 +1,5 @@
 import os
+import math
 import logging
 
 from pathlib import Path
@@ -116,9 +117,6 @@ from app.api.routes import (
 from app.api.routes import (
     integrity_alert_feed,
 )
-from app.api.routes.dashboard_summary import (
-    router as dashboard_summary_router
-)
 from app.api.routes.evidence_analytics import (
     router as evidence_analytics_router,
 )
@@ -222,6 +220,17 @@ for _logger_name in ("uvicorn.access", "uvicorn.error"):
 for _handler in logging.getLogger().handlers:
     _handler.addFilter(_sensitive_access_filter)
 
+def _bounded_sentry_sample_rate(name: str, default: float) -> float:
+    """Read a bounded Sentry sample rate with a low-overhead production default."""
+    try:
+        value = float(os.getenv(name, str(default)))
+    except (TypeError, ValueError):
+        value = default
+    if not math.isfinite(value):
+        return default
+    return min(1.0, max(0.0, value))
+
+
 SENTRY_DSN = os.getenv("SENTRY_DSN")
 
 if SENTRY_DSN:
@@ -233,9 +242,9 @@ if SENTRY_DSN:
             SqlalchemyIntegration(),
         ],
 
-        traces_sample_rate=1.0,
+        traces_sample_rate=_bounded_sentry_sample_rate("TTL_SENTRY_TRACES_SAMPLE_RATE", 0.10),
 
-        profiles_sample_rate=1.0,
+        profiles_sample_rate=_bounded_sentry_sample_rate("TTL_SENTRY_PROFILES_SAMPLE_RATE", 0.0),
 
         send_default_pii=False,
         before_send=redact_sentry_event,
@@ -487,18 +496,18 @@ async def on_startup():
     # END TTL ARTIFACT INTEGRITY B2 CLOUDFLARE PROVIDER BOOTSTRAP V1
 
     # BEGIN TTL PLAYWRIGHT CHROMIUM PDF RUNTIME V1
-    # Render's native runtime supplies RENDER=true. Provision the pinned
-    # headless shell before accepting traffic there. Local/test environments
-    # keep Playwright's normal caller-managed browser setup.
+    # The Render build command performs the full pinned-browser launch/PDF
+    # smoke test. Runtime startup only verifies the provisioned executable;
+    # it must not launch a second Chromium process or allocate a PDF workspace
+    # on every API restart.
     if os.getenv("RENDER", "").strip().lower() == "true":
         try:
-            from app.services.reporting_v2.renderers.browser_runtime import ensure_chromium_runtime
-            _ttl_chromium_runtime = await ensure_chromium_runtime()
+            from app.services.reporting_v2.renderers.browser_runtime import verify_chromium_runtime_installed
+            _ttl_chromium_runtime = verify_chromium_runtime_installed()
             os.environ["TTL_PLAYWRIGHT_CHROMIUM_RUNTIME"] = "READY"
             print(
                 "TTL Playwright Chromium PDF runtime: READY "
-                f"(chromium={_ttl_chromium_runtime.chromium_version}, "
-                f"smoke_pdf_bytes={_ttl_chromium_runtime.smoke_pdf_bytes})",
+                f"(executable={_ttl_chromium_runtime.executable_path}, build_preflight=PASS)",
                 flush=True,
             )
         except Exception as _ttl_chromium_exc:
@@ -514,16 +523,12 @@ async def on_startup():
             _ttl_chromium_executable = getattr(
                 _ttl_chromium_exc, "executable_path", None
             )
-            _ttl_chromium_missing_libraries = getattr(
-                _ttl_chromium_exc, "missing_libraries", ()
-            )
             print(
                 "TTL Playwright Chromium PDF runtime: UNAVAILABLE "
                 f"(stage={_ttl_chromium_stage}, "
                 f"error_type={type(_ttl_chromium_exc).__name__}, "
                 f"detail={str(_ttl_chromium_detail)[:500]}, "
-                f"executable={_ttl_chromium_executable or 'unresolved'}, "
-                f"missing_shared_libraries={','.join(_ttl_chromium_missing_libraries) or 'none'}); "
+                f"executable={_ttl_chromium_executable or 'unresolved'}); "
                 "PDF generation remains disabled until the browser runtime is provisioned.",
                 flush=True,
             )
@@ -677,9 +682,6 @@ def shutdown_ttl_artifact_integrity_b2_cloudflare_provider():
 app.include_router(verify.router)
 app.include_router(health_router)
 app.include_router(auth_router)
-app.include_router(
-    dashboard_summary_router
-)
 app.include_router(
     authorization_router,
 )

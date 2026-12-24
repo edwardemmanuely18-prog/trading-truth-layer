@@ -1887,6 +1887,157 @@ class DatabaseEvidenceRegistryPersistence(
         finally:
             self._close_session_safely(db)
 
+    def iter_claim_workspace_records(
+        self,
+        workspace_id: int,
+        *,
+        evidence_types: list[str] | tuple[str, ...],
+        include_payload: bool = True,
+        registered_at_start: datetime | None = None,
+        registered_at_end: datetime | None = None,
+        batch_size: int = 100,
+    ) -> Iterator[EvidenceRegistryRecord]:
+        """Yield claim-scoped Registry records from bounded keyset pages.
+
+        Unlike ``workspace_records``, this materialization-only path does not
+        accumulate every converted domain record before returning. It retains
+        at most one ORM page, yields one converted domain record at a time,
+        and respects ownership if called inside a shared batch-session scope.
+        The normal list-returning API remains unchanged for other callers.
+        """
+        normalized_types = sorted(
+            {str(value).strip().upper() for value in evidence_types if str(value).strip()}
+        )
+        if not normalized_types:
+            raise ValueError("Claim-scoped Registry iteration requires evidence types.")
+        if batch_size < 1 or batch_size > 500:
+            raise ValueError("Claim Registry batch_size must be between 1 and 500.")
+
+        if registered_at_start is not None:
+            registered_at_start = (
+                registered_at_start.replace(tzinfo=timezone.utc)
+                if registered_at_start.tzinfo is None or registered_at_start.utcoffset() is None
+                else registered_at_start.astimezone(timezone.utc)
+            )
+        if registered_at_end is not None:
+            registered_at_end = (
+                registered_at_end.replace(tzinfo=timezone.utc)
+                if registered_at_end.tzinfo is None or registered_at_end.utcoffset() is None
+                else registered_at_end.astimezone(timezone.utc)
+            )
+        if registered_at_start is not None and registered_at_end is not None and registered_at_start > registered_at_end:
+            raise ValueError("registered_at_start must not be later than registered_at_end.")
+
+        def build_query(session: Session):
+            query = session.query(EvidenceRegistryModel).filter(
+                EvidenceRegistryModel.workspace_id == workspace_id
+            )
+            if registered_at_start is not None:
+                query = query.filter(EvidenceRegistryModel.registered_at >= registered_at_start)
+            if registered_at_end is not None:
+                query = query.filter(EvidenceRegistryModel.registered_at <= registered_at_end)
+            return query.filter(_evidence_type_filter_expression(normalized_types))
+
+        db = self._session()
+        cursor_registered_at: datetime | None = None
+        cursor_evidence_id: str | None = None
+        batch_index = 0
+        total_rows = 0
+        query_seconds = 0.0
+        conversion_seconds = 0.0
+        started = time.perf_counter()
+        batch: list[Any] = []
+        try:
+            while True:
+                query = build_query(db).order_by(
+                    EvidenceRegistryModel.registered_at.desc(),
+                    EvidenceRegistryModel.canonical_evidence_id.desc(),
+                )
+                if cursor_registered_at is not None:
+                    query = query.filter(
+                        _registry_keyset_cursor_expression(cursor_registered_at, cursor_evidence_id)
+                    )
+                query_started = time.perf_counter()
+                try:
+                    batch = query.limit(batch_size).all()
+                except OperationalError as error:
+                    # A batch-scoped Session is owned by its outer UEA
+                    # scope. Invalidating it here cannot be repaired by _session(),
+                    # which intentionally returns the same ContextVar Session.
+                    if (
+                        not self._is_closed_connection_error(error)
+                        or self._is_active_batch_session(db)
+                    ):
+                        raise
+                    self._invalidate_session_after_connection_failure(db)
+                    logger.warning(
+                        "Recovered a closed PostgreSQL connection while streaming claim Registry records; retrying once",
+                        extra={"workspace_id": workspace_id, "registry_operation": "claim_stream_batch"},
+                    )
+                    db = self._session()
+                    query = build_query(db).order_by(
+                        EvidenceRegistryModel.registered_at.desc(),
+                        EvidenceRegistryModel.canonical_evidence_id.desc(),
+                    )
+                    if cursor_registered_at is not None:
+                        query = query.filter(
+                            _registry_keyset_cursor_expression(cursor_registered_at, cursor_evidence_id)
+                        )
+                    query_started = time.perf_counter()
+                    batch = query.limit(batch_size).all()
+                query_elapsed = time.perf_counter() - query_started
+                query_seconds += query_elapsed
+                if not batch:
+                    break
+
+                last = batch[-1]
+                next_cursor_registered_at = last.registered_at
+                next_cursor_evidence_id = last.canonical_evidence_id
+                del last
+                page_count = len(batch)
+                # Capture cursor values before releasing the page. The cursor
+                # is independent of SQLAlchemy ORM identity-map lifetime.
+                cursor_registered_at = next_cursor_registered_at
+                cursor_evidence_id = next_cursor_evidence_id
+
+                batch_index += 1
+                total_rows += page_count
+                logger.info(
+                    "TTL_PERF event=registry_claim_stream_batch workspace_id=%s batch_index=%s row_count=%s query_ms=%.3f total_rows=%s",
+                    workspace_id, batch_index, page_count, query_elapsed * 1000.0,
+                    total_rows,
+                )
+
+                # Convert and yield one domain record at a time. The consumer
+                # serializes it immediately; no second page-sized list of domain
+                # objects is created alongside the ORM page.
+                for model_index in range(page_count):
+                    model = batch[model_index]
+                    conversion_started = time.perf_counter()
+                    record = self._to_domain(model, include_payload=include_payload)
+                    conversion_elapsed = time.perf_counter() - conversion_started
+                    conversion_seconds += conversion_elapsed
+                    db.expunge(model)
+                    # Remove the page's reference before yielding. The ORM
+                    # identity map and the page list must not retain prior rows
+                    # while the consumer builds the canonical serialized view.
+                    batch[model_index] = None
+                    del model
+                    yield record
+
+                batch.clear()
+                if page_count < batch_size:
+                    break
+
+            logger.info(
+                "TTL_PERF event=registry_claim_stream_complete workspace_id=%s record_count=%s batch_count=%s query_ms=%.3f conversion_ms=%.3f total_ms=%.3f batch_size=%s",
+                workspace_id, total_rows, batch_index, query_seconds * 1000.0,
+                conversion_seconds * 1000.0, (time.perf_counter() - started) * 1000.0, batch_size,
+            )
+        finally:
+            batch.clear()
+            self._close_operation_session(db)
+
     def workspace_discovery_records_page(
         self,
         workspace_id: int,

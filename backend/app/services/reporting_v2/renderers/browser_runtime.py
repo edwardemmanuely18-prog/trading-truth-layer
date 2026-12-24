@@ -116,6 +116,45 @@ def _load_async_playwright():
     return async_playwright
 
 
+def verify_chromium_runtime_installed() -> ChromiumRuntimeStatus:
+    """Verify the build-provisioned headless shell without starting a browser.
+
+    Render's build command remains responsible for the pinned Playwright
+    installation and full Chromium/PDF smoke test. Runtime startup performs
+    only filesystem and executable-permission checks so each API restart does
+    not spawn Chromium or allocate a second browser working set.
+    """
+    browser_root = playwright_browser_cache_dir()
+    os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(browser_root)
+    executable = find_chromium_headless_shell(browser_root)
+
+    if executable is None or not executable.is_file():
+        raise ChromiumRuntimeProvisionError(
+            "The Playwright Chromium headless-shell executable is missing.",
+            stage="headless_shell_missing",
+            detail=(
+                f"browser_root={browser_root}; "
+                f"browser_root_exists={browser_root.is_dir()}; "
+                "headless_shell_found=false"
+            ),
+        )
+
+    executable_path = str(executable)
+    if not os.access(executable, os.X_OK):
+        raise ChromiumRuntimeProvisionError(
+            "The Playwright Chromium headless-shell is not executable.",
+            stage="headless_shell_not_executable",
+            detail=f"executable={executable_path}; executable_permission=false",
+            executable_path=executable_path,
+        )
+
+    return ChromiumRuntimeStatus(
+        executable_path=executable_path,
+        chromium_version="BUILD_PREFLIGHTED",
+        smoke_pdf_bytes=0,
+    )
+
+
 async def ensure_chromium_runtime() -> ChromiumRuntimeStatus:
     """Verify the build-provisioned Playwright headless shell at app startup.
 

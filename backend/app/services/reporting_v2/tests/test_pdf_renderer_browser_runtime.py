@@ -204,3 +204,30 @@ def test_chromium_launch_error_records_runtime_stage_and_executable(
     assert captured.value.executable_path == str(executable)
     assert captured.value.missing_libraries == ("libnss3.so", "libgbm.so.1")
     assert "missing_shared_libraries=libnss3.so, libgbm.so.1" in captured.value.detail
+
+
+
+def test_runtime_installation_preflight_does_not_launch_chromium(monkeypatch, tmp_path):
+    monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(tmp_path))
+    executable = _fake_headless_shell(tmp_path)
+
+    def unexpected_launch():
+        raise AssertionError("Runtime preflight must not import or launch Chromium.")
+
+    monkeypatch.setattr(browser_runtime, "_load_async_playwright", unexpected_launch)
+
+    result = browser_runtime.verify_chromium_runtime_installed()
+
+    assert result.executable_path == str(executable)
+    assert result.chromium_version == "BUILD_PREFLIGHTED"
+    assert result.smoke_pdf_bytes == 0
+
+
+def test_runtime_installation_preflight_fails_if_browser_executable_is_missing(monkeypatch, tmp_path):
+    monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(tmp_path))
+
+    with pytest.raises(
+        browser_runtime.ChromiumRuntimeProvisionError,
+        match="headless-shell executable is missing",
+    ):
+        browser_runtime.verify_chromium_runtime_installed()

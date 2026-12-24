@@ -16,6 +16,20 @@ on:
       - "backend/app/services/universal_evidence_adapter/synchronization/evidence_registry.py"
       - "backend/app/services/institutional_evidence_connectivity/**"
       - "backend/tests/test_evidence_registry_claim_query_performance.py"
+      - "backend/tests/test_claim_registry_memory_projection.py"
+      - "backend/tests/test_ucs_memory_telemetry.py"
+      - "backend/tests/test_ucs_snapshot_memory_compaction.py"
+      - "backend/app/services/claim_operations_v2/memory_telemetry.py"
+      - "backend/app/services/claim_operations_v2/claim_service.py"
+      - "backend/tests/test_claim_operations_v2_route.py"
+      - "backend/tests/test_a0_3_route_policy_registry.py"
+      - "backend/app/api/routes/claim_operations_v2.py"
+      - "backend/app/main.py"
+      - "backend/app/services/reporting_v2/renderers/browser_runtime.py"
+      - "backend/app/services/reporting_v2/tests/test_pdf_renderer_browser_runtime.py"
+      - "backend/app/services/authorization_v2/route_policy_inventory.json"
+      - "backend/app/services/authorization_v2/route_coverage_validator.py"
+      - "backend/app/services/evidence_registry_v2_service.py"
       - "backend/tests/test_source_native_contract_v2.py"
       - "backend/tests/test_claim_source_environment_scope.py"
       - "backend/tests/test_evidence_acquisition_overview_contract.py"
@@ -62,12 +76,29 @@ jobs:
           python -m pip install -r requirements.txt
           python -m pip install pytest
 
+      - name: Compile memory, route, and runtime modules
+        run: |
+          python -m compileall -q \
+            app/main.py \
+            app/api/routes/claim_operations_v2.py \
+            app/services/evidence_registry_v2_service.py \
+            app/services/evidence_registry_v2/persistence/database.py \
+            app/services/claim_operations_v2/claim_service.py \
+            app/services/claim_operations_v2/memory_telemetry.py \
+            app/services/reporting_v2/renderers/browser_runtime.py
+
       - name: Run Evidence Acquisition projection regressions
         run: |
           python -m pytest \
             tests/test_evidence_acquisition_overview_contract.py \
             tests/provider_connections/test_workspace_connection_summary_readonly.py \
             tests/test_evidence_registry_claim_query_performance.py \
+            tests/test_claim_registry_memory_projection.py \
+            tests/test_ucs_memory_telemetry.py \
+            tests/test_ucs_snapshot_memory_compaction.py \
+            tests/test_claim_operations_v2_route.py \
+            tests/test_a0_3_route_policy_registry.py \
+            app/services/reporting_v2/tests/test_pdf_renderer_browser_runtime.py \
             tests/test_source_native_contract_v2.py \
             tests/test_claim_source_environment_scope.py \
             app/services/institutional_evidence_connectivity/tests/test_institutional_uea_adapter.py \
