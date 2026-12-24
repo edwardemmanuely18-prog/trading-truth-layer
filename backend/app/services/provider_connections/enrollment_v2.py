@@ -325,8 +325,21 @@ class ProviderEnrollmentService:
         )
         # Operator-visible lifecycle metadata only. Never return public key
         # material, challenge hashes, token hashes or the one-time bearer.
-        result["connectors"] = [
-            {
+        # Include a bounded status projection so the workspace UI can poll
+        # discovery/verification/synchronization commands without a second API.
+        connector_projection = []
+        for connector in connectors:
+            commands = (
+                db.query(ProviderConnectorCommandModel)
+                .filter(
+                    ProviderConnectorCommandModel.workspace_id == int(workspace_id),
+                    ProviderConnectorCommandModel.connector_id == connector.id,
+                )
+                .order_by(ProviderConnectorCommandModel.created_at.desc())
+                .limit(20)
+                .all()
+            )
+            connector_projection.append({
                 "connector_id": connector.id,
                 "provider_key": connector.provider_key,
                 "fingerprint": connector.public_key_fingerprint,
@@ -342,9 +355,12 @@ class ProviderEnrollmentService:
                 ),
                 "revoked_at": connector.revoked_at.isoformat() if connector.revoked_at else None,
                 "revocation_reason": connector.revocation_reason,
-            }
-            for connector in connectors
-        ]
+                "commands": [
+                    self._serialize_connector_command_summary(command)
+                    for command in commands
+                ],
+            })
+        result["connectors"] = connector_projection
         return result
 
     def list_enrollments(self, db: Session, *, workspace_id: int, limit: int = 50) -> list[dict[str, Any]]:
@@ -1353,7 +1369,38 @@ class ProviderEnrollmentService:
         if not _IDEMPOTENCY_RE.fullmatch(key):
             raise ProviderEnrollmentError("connector_command_idempotency_invalid", "A stable 8–128 character Idempotency-Key is required.", http_status=422)
         safe_payload = self._connector_command_safe_json(payload, maximum_bytes=16_384)
-        if account_ref is not None:
+        if kind in {"synchronize_history", "synchronize_incremental"}:
+            # Historical and incremental acquisition must remain bound to the
+            # exact account approved by the workspace operator. A newer
+            # discovery snapshot must never silently switch the runtime account.
+            if enrollment.status != "completed" or not enrollment.selected_account_ref:
+                raise ProviderEnrollmentError(
+                    "connector_enrollment_not_finalized",
+                    "Finalize the human-selected provider account before requesting synchronization.",
+                )
+            binding = (
+                db.query(ProviderConnectionAccountBindingModel)
+                .filter(
+                    ProviderConnectionAccountBindingModel.workspace_id == int(workspace_id),
+                    ProviderConnectionAccountBindingModel.enrollment_id == enrollment.id,
+                )
+                .with_for_update()
+                .first()
+            )
+            selected_ref = str(enrollment.selected_account_ref)
+            if (
+                binding is None
+                or str(binding.connector_id or "") != str(connector.id)
+                or not hmac.compare_digest(str(binding.account_ref or ""), selected_ref)
+                or account_ref is None
+                or not hmac.compare_digest(str(account_ref).strip(), selected_ref)
+            ):
+                raise ProviderEnrollmentError(
+                    "connector_account_binding_mismatch",
+                    "Synchronization commands must target the exact account selected and bound to this canonical Provider Connection.",
+                    http_status=403,
+                )
+        elif account_ref is not None:
             ref = str(account_ref).strip()
             snapshot = (
                 db.query(ProviderAccountDiscoverySnapshotModel)
@@ -1597,6 +1644,40 @@ class ProviderEnrollmentService:
             "payload": dict(row.payload_json or {}),
             "response": dict(row.response_json or {}) if row.response_json is not None else None,
             "status": row.status,
+            "expires_at": row.expires_at.isoformat() if row.expires_at else None,
+            "claimed_at": row.claimed_at.isoformat() if row.claimed_at else None,
+            "completed_at": row.completed_at.isoformat() if row.completed_at else None,
+        }
+
+    @staticmethod
+    def _serialize_connector_command_summary(row: ProviderConnectorCommandModel) -> dict[str, Any]:
+        """Return bounded command status for the workspace enrollment view."""
+        response = dict(row.response_json or {})
+        summary_keys = {
+            "verified", "connected", "environment", "records_acquired",
+            "evidence_published", "registered", "duplicates", "failed",
+            "error_code", "message", "snapshot_id", "revision",
+            "observed_at", "expires_at",
+        }
+        summary = {key: response[key] for key in summary_keys if key in response}
+        if row.command_type == "discover_accounts" and isinstance(response.get("accounts"), list):
+            # Discovery accounts are already redacted projections containing
+            # opaque refs. Do not expose encrypted account identity envelopes.
+            summary["accounts"] = [
+                {
+                    key: item.get(key)
+                    for key in ("account_ref", "account_name", "account_type", "currency", "status", "environment", "eligible")
+                    if key in item
+                }
+                for item in response["accounts"][:500]
+                if isinstance(item, Mapping)
+            ]
+        return {
+            "command_id": row.id,
+            "command_type": row.command_type,
+            "account_ref": row.account_ref,
+            "status": row.status,
+            "response_summary": summary or None,
             "expires_at": row.expires_at.isoformat() if row.expires_at else None,
             "claimed_at": row.claimed_at.isoformat() if row.claimed_at else None,
             "completed_at": row.completed_at.isoformat() if row.completed_at else None,
