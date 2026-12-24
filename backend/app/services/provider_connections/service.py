@@ -8281,7 +8281,7 @@ class ProviderConnectionsService:
             },
             status=(
                 ConnectionStatus.WAITING_FOR_BRIDGE if waiting_for_bridge
-                else ConnectionStatus.DISCONNECTED if agent_native_mt5
+                else ConnectionStatus.DISCONNECTED if agent_native_mt5 or native_connector_deferred or defer_runtime_activation
                 else ConnectionStatus.CONNECTING
             ),
             health=ConnectionHealth.UNKNOWN,
@@ -8385,12 +8385,16 @@ class ProviderConnectionsService:
             created_at=runtime_connection.created_at,
             bridge_required=bridge_required,
             bridge_pairing_state=bridge_configuration["pairing_state"],
-            bridge_name=bridge_definition.bridge_name,
-            bridge_version=bridge_definition.bridge_version,
+            bridge_name=bridge_configuration.get("name"),
+            bridge_version=bridge_configuration.get("version"),
             bridge_download_url=(
                 f"/api/workspaces/{workspace_id}/provider-connections/"
                 f"{quote(runtime_connection.id, safe='')}/bridge/download"
-                if bridge_definition.template_path and pairing_token
+                if (
+                    not native_connector_deferred
+                    and bridge_definition.template_path
+                    and pairing_token
+                )
                 else None
             ),
             bridge_pairing_token=pairing_token,
