@@ -896,7 +896,10 @@ def complete_ctrader_enrollment_authorization(
         db.rollback()
         raise _provider_enrollment_error(exc) from None
     except CTraderOAuthAuthorizationError as exc:
-        db.rollback()
+        # The adapter marks a consumed callback failed/expired and clears its
+        # state digest before raising. Commit that one-time consumption within
+        # this workspace-scoped transaction so callback replay is impossible.
+        db.commit()
         raise HTTPException(status_code=503 if exc.retryable else 409, detail={"code": exc.code, "message": exc.message}) from None
     except EntitlementError as exc:
         db.rollback()
