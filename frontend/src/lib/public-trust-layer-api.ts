@@ -2051,13 +2051,6 @@ export type PTLArtifactCreatePayload = {
   included_artifacts?: Array<{ artifact_id: string; artifact_version: number }>;
 };
 
-function artifactGatewayPath(workspaceId: number): string {
-  // Reuse the canonical workspace validation before selecting the same-origin
-  // Next.js function route with a 300-second execution window.
-  workspaceRoot(workspaceId);
-  return `/api/internal/ptl-artifact-gateway/${workspaceId}`;
-}
-
 export function listPTLArtifacts(
   workspaceId: number,
   options: { page?: number; pageSize?: number; artifactType?: PTLArtifactType } = {},
@@ -2066,14 +2059,14 @@ export function listPTLArtifacts(
   query.set("page", String(options.page ?? 1));
   query.set("page_size", String(options.pageSize ?? 25));
   if (options.artifactType) query.set("artifact_type", options.artifactType);
-  return apiFetch<PTLArtifactList>(`${artifactGatewayPath(workspaceId)}?${query.toString()}`, {
+  return apiFetch<PTLArtifactList>(`${workspaceRoot(workspaceId)}/artifacts?${query.toString()}`, {
     method: "GET",
     cache: "no-store",
   });
 }
 
 export function createPTLArtifact(workspaceId: number, payload: PTLArtifactCreatePayload): Promise<PTLArtifactRecord> {
-  return apiFetch<PTLArtifactRecord>(artifactGatewayPath(workspaceId), {
+  return apiFetch<PTLArtifactRecord>(`${workspaceRoot(workspaceId)}/artifacts`, {
     method: "POST",
     body: JSON.stringify(payload),
   });

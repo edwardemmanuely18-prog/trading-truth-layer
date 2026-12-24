@@ -7,6 +7,7 @@ on:
     paths:
       - "frontend/src/app/api/internal/ptl-artifact-gateway/**"
       - "frontend/src/lib/ptl-artifact-proxy.ts"
+      - "frontend/src/lib/public-trust-layer-api.ts"
       - "frontend/next.config.ts"
       - "frontend/package.json"
       - "frontend/tests/ptlArtifactProxy*"
