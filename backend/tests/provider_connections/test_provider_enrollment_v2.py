@@ -165,17 +165,18 @@ def test_enrollment_accepts_desktop_provider_evidence_categories(enrollment_cont
     assert unsupported.value.code == "evidence_categories_invalid"
 
 
-def test_enrollment_rejects_unapproved_real_provider_adapters(enrollment_context):
+def test_enrollment_enables_ctrader_but_rejects_unapproved_adapters(enrollment_context):
     service, db = enrollment_context
 
-    with pytest.raises(ProviderEnrollmentError) as ctrader:
-        _create(
-            service,
-            db,
-            provider_key="ctrader",
-            idempotency_key="enrollment-ctrader-0001",
-        )
-    assert ctrader.value.code == "provider_not_available"
+    ctrader = _create(
+        service,
+        db,
+        provider_key="ctrader",
+        idempotency_key="enrollment-ctrader-0001",
+    )
+    assert ctrader["provider_key"] == "ctrader"
+    assert ctrader["status"] == "created"
+    assert ctrader["environment"] == "demo"
 
     with pytest.raises(ProviderEnrollmentError) as tradestation:
         _create(
