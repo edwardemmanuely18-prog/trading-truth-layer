@@ -145,7 +145,7 @@ function ArtifactIntegrityProofCard({
         <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-500">Public artifact proof</div>
         <h3 className="mt-2 text-lg font-semibold text-slate-900">No public artifact proof is available</h3>
         <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-600">
-          This certificate page does not currently carry an active public artifact-verification proof. This does not change the status of the canonical claim record and does not authorize document distribution.
+          This page does not currently carry an active public artifact-verification proof for this report version. This does not change the canonical record or authorize document distribution.
         </p>
       </div>
     );
