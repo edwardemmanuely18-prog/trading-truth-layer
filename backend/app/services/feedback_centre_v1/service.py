@@ -46,10 +46,16 @@ def _public_reference(db: Session, now: datetime) -> str:
 
 
 def list_active_categories(db: Session) -> list[dict[str, Any]]:
+    now = _utcnow()
     rows = (
         db.query(FeedbackCategoryV1)
         .filter(
             FeedbackCategoryV1.is_active.is_(True),
+            FeedbackCategoryV1.effective_from <= now,
+            or_(
+                FeedbackCategoryV1.effective_to.is_(None),
+                FeedbackCategoryV1.effective_to > now,
+            ),
             or_(
                 FeedbackCategoryV1.category_kind != "TYPE",
                 FeedbackCategoryV1.code != "security_privacy",
@@ -346,7 +352,7 @@ def add_customer_feedback_message(
         FeedbackItemV1.feedback_id == feedback_id,
         FeedbackItemV1.workspace_id == workspace_id,
         FeedbackItemV1.submitter_user_id == user_id,
-    ).first()
+    ).with_for_update().first()
     if item is None:
         raise FeedbackNotFound("FEEDBACK_NOT_FOUND")
     if item.workflow_status in {"RESOLVED", "CLOSED"}:
