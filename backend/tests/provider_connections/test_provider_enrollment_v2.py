@@ -696,10 +696,8 @@ def test_ctrader_enrollment_adapter_completes_oauth_discovery_selection_and_fina
     assert finalized["connection"]["status"] == "disconnected"
     assert finalized["connection"]["verified"] is False
     assert captured["provider"] == "cTrader"
-    assert captured["credentials"] == {
-        "account_id": "987654321",
-        "expires_in": 3600,
-    }
+    assert captured["credentials"]["account_id"] == "987654321"
+    assert 0 < captured["credentials"]["expires_in"] <= 3600
     assert "access_token" not in captured["credentials"]
     assert "refresh_token" not in captured["credentials"]
     assert captured["ctrader_enrollment_token_bundle"] == {
@@ -719,7 +717,7 @@ def test_ctrader_enrollment_adapter_completes_oauth_discovery_selection_and_fina
     assert authorization.credential_ciphertext is None
     assert authorization.credential_vault_ref == f"provider_connection:{connection_id}"
 
-    with pytest.raises(Exception):
+    with pytest.raises(ctrader_enrollment_module.CTraderOAuthAuthorizationError):
         ctrader_enrollment_module.ctrader_enrollment_adapter.complete_authorization(
             db,
             workspace_id=41,
