@@ -299,7 +299,7 @@ def test_real_chromium_report_pdf_acceptance_artifact(sample_document):
     )
 
     reader = PdfReader(BytesIO(artifact.content), strict=True)
-    extracted = "\\n".join(page.extract_text() or "" for page in reader.pages)
+    extracted = "\n".join(page.extract_text() or "" for page in reader.pages)
     assert artifact.content.startswith(b"%PDF-")
     assert len(reader.pages) >= 3
     assert len(reader.pages[0].images) >= 1

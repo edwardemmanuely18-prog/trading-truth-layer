@@ -38,7 +38,7 @@ jobs:
       APP_ENV: test
       SECRET_KEY: ttl-institutional-report-framework-ci-only
       TTL_ENTITLEMENTS_V2_ENABLED: "true"
-      TTL_REPORT_ACCEPTANCE_ARTIFACT_DIR: ${{ runner.temp }}/ttl-report-acceptance
+      TTL_REPORT_ACCEPTANCE_ARTIFACT_DIR: ${{ github.workspace }}/ttl-report-acceptance
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -87,6 +87,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ttl-institutional-report-acceptance
-          path: ${{ runner.temp }}/ttl-report-acceptance/*.pdf
+          path: ${{ github.workspace }}/ttl-report-acceptance/*.pdf
           if-no-files-found: error
           retention-days: 7
