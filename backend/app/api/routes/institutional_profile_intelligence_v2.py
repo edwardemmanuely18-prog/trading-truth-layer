@@ -639,7 +639,9 @@ _PROFILE_BLOCKED_KEYS = frozenset({
     "bic", "swift_code", "date_of_birth", "birth_date", "first_name",
     "last_name", "full_name", "person_name", "owner_name", "actor_id",
     "actor_user_id", "principal_id", "initiated_by_user_id", "assigned_by_user_id",
-    "metadata", "canonical_payload", "provenance_payload", "raw_payload",
+    "account_id", "account_name", "broker_account_id", "broker_account_name", "provider_account_id",
+    "customer_id", "client_id", "user_id", "member_id",
+    "canonical_payload", "provenance_payload", "raw_payload",
     "payload_transport",
 })
 
@@ -795,8 +797,21 @@ def get_institutional_subject_claim_version_analytics(
     domain_metadata = analytics_raw.get("domain_output_metadata") if isinstance(analytics_raw.get("domain_output_metadata"), Mapping) else {}
     das_available = bool(domain_outputs) or bool(domain_states)
     tps_expected = "TPS" in expected_owners
+    tps_scalar_fields = (
+        "trade_count", "net_profit", "gross_profit", "gross_loss",
+        "profit_factor", "expectancy", "average_win", "average_loss",
+        "payoff_ratio", "winning_trades", "losing_trades", "win_rate",
+        "loss_rate", "max_drawdown", "recovery_factor", "volatility",
+        "sharpe", "sortino", "performance_band",
+    )
+    tps_has_scalar_output = any(
+        performance_raw.get(key) is not None for key in tps_scalar_fields
+    )
     tps_available = tps_expected and bool(
         performance_raw.get("available")
+        or tps_has_scalar_output
+        or performance_raw.get("derived_outputs")
+        or performance_raw.get("derived_output_states")
         or analytics_raw.get("metrics")
         or analytics_raw.get("performance")
         or analytics_raw.get("equity_curve")
