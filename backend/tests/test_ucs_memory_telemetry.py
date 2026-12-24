@@ -17,7 +17,7 @@ def test_process_memory_snapshot_converts_linux_status_kib_to_mib(monkeypatch):
     monkeypatch.setattr(
         "builtins.open",
         lambda *args, **kwargs: FakeFile(
-            "Name:\\tpython\\nVmRSS:\\t409600 kB\\nVmHWM:\\t512000 kB\\n"
+            "Name:\tpython\nVmRSS:\t409600 kB\nVmHWM:\t512000 kB\n"
         ),
     )
 
