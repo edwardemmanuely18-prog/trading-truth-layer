@@ -151,6 +151,39 @@ class FeedbackCreateResponse(BaseModel):
     duplicate_request: bool = False
 
 
+class FeedbackAttachmentIntentCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    filename: str = Field(min_length=1, max_length=255)
+    media_type: str = Field(min_length=3, max_length=160)
+    byte_length: int = Field(ge=1, le=10 * 1024 * 1024)
+    sha256_hex: str = Field(pattern=r"^[0-9a-fA-F]{64}$")
+
+
+class FeedbackAttachmentIntentResponse(BaseModel):
+    attachment_id: UUID
+    feedback_id: UUID
+    filename: str
+    media_type: str
+    byte_length: int
+    sha256_hex: str
+    scan_status: Literal["PENDING"]
+    upload_expires_at: datetime
+    upload_intent_ttl_seconds: int
+    upload_path: str
+
+
+class FeedbackAttachmentCustomerResponse(BaseModel):
+    attachment_id: UUID
+    feedback_id: UUID
+    filename: str
+    media_type: str
+    byte_length: int
+    scan_status: Literal["CLEAN"]
+    scanned_at: datetime
+    retention_expires_at: datetime
+    download_path: str
+
+
 class FeedbackWithdrawalResponse(BaseModel):
     feedback_id: UUID
     event_id: UUID
