@@ -470,9 +470,6 @@ def request_customer_feedback_withdrawal(
     )
     if item is None:
         raise FeedbackNotFound("FEEDBACK_NOT_FOUND")
-    if item.workflow_status in {"CLOSED", "DUPLICATE"}:
-        raise FeedbackConflict("FEEDBACK_WITHDRAWAL_NOT_AVAILABLE")
-
     existing = (
         db.query(FeedbackEventV1)
         .filter(
@@ -492,6 +489,9 @@ def request_customer_feedback_withdrawal(
             "duplicate_request": True,
             "requested_at": existing.occurred_at,
         }
+
+    if item.workflow_status in {"CLOSED", "DUPLICATE"}:
+        raise FeedbackConflict("FEEDBACK_WITHDRAWAL_NOT_AVAILABLE")
 
     now = _utcnow()
     event = FeedbackEventV1(
