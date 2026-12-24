@@ -204,106 +204,46 @@ class FeedbackLinkV1(Base):
 class FeedbackAttachmentV1(Base):
     __tablename__ = "ttl_feedback_attachments_v1"
     __table_args__ = (
-        ForeignKeyConstraint(["feedback_id", "workspace_id"], ["ttl_feedback_items_v1.feedback_id", "ttl_feedback_items_v1.workspace_id"], name="fk_ttl_feedback_attachment_item_v1"),
+        ForeignKeyConstraint(
+            ["feedback_id", "workspace_id"],
+            ["ttl_feedback_items_v1.feedback_id", "ttl_feedback_items_v1.workspace_id"],
+            name="fk_ttl_feedback_attachment_item_v1",
+        ),
         CheckConstraint("byte_length BETWEEN 1 AND 10485760", name="ck_ttl_feedback_attachment_bytes_v1"),
-        CheckConstraint("sha256_hex ~ '^[0-9a-f]{64}
-    attachment_id = Column(UUID(as_uuid=True), primary_key=True, default=uuid4, server_default=text("gen_random_uuid()"))
-    feedback_id = Column(UUID(as_uuid=True), nullable=False)
-    workspace_id = Column(Integer, nullable=False)
-    uploaded_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
-    opaque_storage_key = Column(String(512), nullable=False, unique=True)
-    original_filename = Column(String(255), nullable=False)
-    media_type = Column(String(160), nullable=False)
-    byte_length = Column(BigInteger, nullable=False)
-    sha256_hex = Column(String(64), nullable=False)
-    scan_status = Column(String(16), nullable=False, server_default=text("'PENDING'"))
-    visibility_class = Column(String(24), nullable=False, server_default=text("'CUSTOMER_VISIBLE'"))
-    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
-    upload_expires_at = Column(DateTime(timezone=True), nullable=False)
-    uploaded_at = Column(DateTime(timezone=True), nullable=True)
-    storage_version_id = Column(String(512), nullable=True)
-    scanned_at = Column(DateTime(timezone=True), nullable=True)
-    retention_policy_code = Column(String(64), nullable=True)
-    retention_expires_at = Column(DateTime(timezone=True), nullable=True)
-    retention_state = Column(String(24), nullable=False, server_default=text("'UNSET'"))
-
-
-class FeedbackPlatformAccessGrantV1(Base):
-    __tablename__ = "ttl_feedback_platform_access_grants_v1"
-    __table_args__ = (
-        CheckConstraint("capability_code IN ('feedback.triage','feedback.assign','feedback.investigate','feedback.decide','feedback.respond','feedback.manage','feedback.analytics.read','feedback.security.read','feedback.security.manage','feedback.access.manage')", name="ck_ttl_feedback_platform_capability_v1"),
-        CheckConstraint("grant_status IN ('PENDING','ACTIVE','REVOKED','EXPIRED','REJECTED')", name="ck_ttl_feedback_platform_status_v1"),
-        CheckConstraint("capability_code NOT IN ('feedback.security.read','feedback.security.manage','feedback.access.manage') OR grant_status <> 'ACTIVE' OR (approved_by_user_id IS NOT NULL AND approved_by_user_id <> requested_by_user_id)", name="ck_ttl_feedback_platform_dual_control_v1"),
-        CheckConstraint("expires_at IS NULL OR expires_at > effective_from", name="ck_ttl_feedback_platform_expiry_v1"),
-        CheckConstraint("(grant_status='REVOKED' AND revoked_at IS NOT NULL AND revoked_by_user_id IS NOT NULL) OR grant_status<>'REVOKED'", name="ck_ttl_feedback_platform_revocation_v1"),
-        CheckConstraint("row_version >= 1", name="ck_ttl_feedback_platform_version_v1"),
-        Index("uq_ttl_feedback_platform_active_grant_v1", "user_id", "capability_code", unique=True, postgresql_where=text("grant_status='ACTIVE'")),
-    )
-    grant_id = Column(UUID(as_uuid=True), primary_key=True, default=uuid4, server_default=text("gen_random_uuid()"))
-    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
-    capability_code = Column(String(64), nullable=False)
-    grant_status = Column(String(16), nullable=False, server_default=text("'PENDING'"))
-    requested_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
-    approved_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
-    reason = Column(String(1000), nullable=False)
-    effective_from = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
-    expires_at = Column(DateTime(timezone=True), nullable=True)
-    revoked_at = Column(DateTime(timezone=True), nullable=True)
-    revoked_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
-    row_version = Column(Integer, nullable=False, server_default=text("1"))
-    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
-
-
-class FeedbackSecurityPayloadV1(Base):
-    __tablename__ = "ttl_feedback_security_payloads_v1"
-    __table_args__ = (
-        ForeignKeyConstraint(["feedback_id", "workspace_id"], ["ttl_feedback_items_v1.feedback_id", "ttl_feedback_items_v1.workspace_id"], name="fk_ttl_feedback_security_item_v1"),
-        CheckConstraint("octet_length(payload_ciphertext) BETWEEN 1 AND 1048576", name="ck_ttl_feedback_security_ciphertext_v1"),
-        CheckConstraint("length(btrim(encryption_key_reference)) BETWEEN 1 AND 128", name="ck_ttl_feedback_security_keyref_v1"),
-    )
-    feedback_id = Column(UUID(as_uuid=True), primary_key=True)
-    workspace_id = Column(Integer, nullable=False)
-    payload_ciphertext = Column(LargeBinary, nullable=False)
-    encryption_key_reference = Column(String(128), nullable=False)
-    created_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
-    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
-    updated_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
-
-
-class FeedbackAIAssessmentV1(Base):
-    __tablename__ = "ttl_feedback_ai_assessments_v1"
-    __table_args__ = (
-        ForeignKeyConstraint(["feedback_id", "workspace_id"], ["ttl_feedback_items_v1.feedback_id", "ttl_feedback_items_v1.workspace_id"], name="fk_ttl_feedback_ai_item_v1"),
-        CheckConstraint("confidence IS NULL OR confidence BETWEEN 0 AND 1", name="ck_ttl_feedback_ai_confidence_v1"),
-        CheckConstraint("review_state IN ('PENDING_HUMAN','CONFIRMED','REJECTED','SUPERSEDED')", name="ck_ttl_feedback_ai_review_state_v1"),
-        CheckConstraint("jsonb_typeof(assessment_payload_json)='object' AND octet_length(assessment_payload_json::text) <= 16384", name="ck_ttl_feedback_ai_payload_v1"),
-    )
-    assessment_id = Column(UUID(as_uuid=True), primary_key=True, default=uuid4, server_default=text("gen_random_uuid()"))
-    feedback_id = Column(UUID(as_uuid=True), nullable=False)
-    workspace_id = Column(Integer, nullable=False)
-    model_identifier = Column(String(128), nullable=False)
-    prompt_version = Column(String(64), nullable=False)
-    suggested_type_code = Column(String(64), nullable=True)
-    suggested_sentiment_code = Column(String(32), nullable=True)
-    suggested_product_area_code = Column(String(64), nullable=True)
-    confidence = Column(Numeric(5, 4), nullable=True)
-    summary_text = Column(String(2000), nullable=True)
-    similar_feedback_ids = Column(ARRAY(UUID(as_uuid=True)), nullable=False, server_default=text("'{}'::uuid[]"))
-    assessment_payload_json = Column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
-    review_state = Column(String(24), nullable=False, server_default=text("'PENDING_HUMAN'"))
-    reviewed_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
-    reviewed_at = Column(DateTime(timezone=True), nullable=True)
-    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
-", name="ck_ttl_feedback_attachment_hash_v1"),
-        CheckConstraint("scan_status IN ('PENDING','QUARANTINED','CLEAN','REJECTED','ERROR','EXPIRED','PURGED')", name="ck_ttl_feedback_attachment_scan_v1"),
-        CheckConstraint("retention_state IN ('UNSET','ACTIVE','PURGE_PENDING','PURGED','LEGAL_HOLD')", name="ck_ttl_feedback_attachment_retention_v1"),
-        CheckConstraint("(scan_status='CLEAN' AND retention_policy_code IS NOT NULL AND retention_state IN ('ACTIVE','PURGE_PENDING','LEGAL_HOLD','PURGED')) OR scan_status<>'CLEAN'", name="ck_ttl_feedback_attachment_clean_retention_v1"),
-        CheckConstraint("media_type IN ('image/png','image/jpeg','image/webp','application/pdf','text/plain','text/csv')", name="ck_ttl_feedback_attachment_media_type_v1"),
-        CheckConstraint("(scan_status IN ('QUARANTINED','CLEAN') AND uploaded_at IS NOT NULL AND storage_version_id IS NOT NULL) OR scan_status NOT IN ('QUARANTINED','CLEAN')", name="ck_ttl_feedback_attachment_uploaded_version_v1"),
-        CheckConstraint("(scan_status='QUARANTINED' AND opaque_storage_key LIKE 'feedback/quarantine/%') OR (scan_status IN ('CLEAN','PURGED') AND opaque_storage_key LIKE 'feedback/clean/%') OR scan_status NOT IN ('QUARANTINED','CLEAN','PURGED')", name="ck_ttl_feedback_attachment_storage_class_v1"),
-        CheckConstraint("opaque_storage_key = 'feedback/quarantine/' || workspace_id::text || '/' || feedback_id::text || '/' || attachment_id::text OR opaque_storage_key = 'feedback/clean/' || workspace_id::text || '/' || feedback_id::text || '/' || attachment_id::text", name="ck_ttl_feedback_attachment_opaque_key_v1"),
+        CheckConstraint("sha256_hex ~ '^[0-9a-f]{64}$'", name="ck_ttl_feedback_attachment_hash_v1"),
+        CheckConstraint(
+            "scan_status IN ('PENDING','QUARANTINED','CLEAN','REJECTED','ERROR','EXPIRED','PURGED')",
+            name="ck_ttl_feedback_attachment_scan_v1",
+        ),
+        CheckConstraint(
+            "retention_state IN ('UNSET','ACTIVE','PURGE_PENDING','PURGED','LEGAL_HOLD')",
+            name="ck_ttl_feedback_attachment_retention_v1",
+        ),
+        CheckConstraint(
+            "scan_status <> 'CLEAN' OR (retention_policy_code IS NOT NULL AND retention_state IN ('ACTIVE','PURGE_PENDING','PURGED','LEGAL_HOLD'))",
+            name="ck_ttl_feedback_attachment_clean_retention_v1",
+        ),
+        CheckConstraint(
+            "media_type IN ('image/png','image/jpeg','image/webp','application/pdf','text/plain','text/csv')",
+            name="ck_ttl_feedback_attachment_media_type_v1",
+        ),
+        CheckConstraint(
+            "(scan_status IN ('QUARANTINED','CLEAN') AND uploaded_at IS NOT NULL AND storage_version_id IS NOT NULL) OR scan_status NOT IN ('QUARANTINED','CLEAN')",
+            name="ck_ttl_feedback_attachment_uploaded_version_v1",
+        ),
+        CheckConstraint(
+            "(scan_status='QUARANTINED' AND opaque_storage_key LIKE 'feedback/quarantine/%') OR (scan_status IN ('CLEAN','PURGED') AND opaque_storage_key LIKE 'feedback/clean/%') OR scan_status NOT IN ('QUARANTINED','CLEAN','PURGED')",
+            name="ck_ttl_feedback_attachment_storage_class_v1",
+        ),
+        CheckConstraint(
+            "opaque_storage_key = 'feedback/quarantine/' || workspace_id::text || '/' || feedback_id::text || '/' || attachment_id::text OR opaque_storage_key = 'feedback/clean/' || workspace_id::text || '/' || feedback_id::text || '/' || attachment_id::text",
+            name="ck_ttl_feedback_attachment_opaque_key_v1",
+        ),
         CheckConstraint("upload_expires_at > created_at", name="ck_ttl_feedback_attachment_upload_expiry_v1"),
-        CheckConstraint("visibility_class IN ('CUSTOMER_VISIBLE','INTERNAL_ONLY','SECURITY_RESTRICTED')", name="ck_ttl_feedback_attachment_visibility_v1"),
+        CheckConstraint(
+            "visibility_class IN ('CUSTOMER_VISIBLE','INTERNAL_ONLY','SECURITY_RESTRICTED')",
+            name="ck_ttl_feedback_attachment_visibility_v1",
+        ),
         Index("ix_ttl_feedback_attachment_item_created_v1", "workspace_id", "feedback_id", "created_at"),
         Index("ix_ttl_feedback_attachment_retention_v1", "retention_state", "retention_expires_at"),
     )
