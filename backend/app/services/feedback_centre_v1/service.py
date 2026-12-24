@@ -7,15 +7,16 @@ from __future__ import annotations
 
 import base64
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import and_, or_, text
+from sqlalchemy import and_, func, or_, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models.feedback_centre_v1 import (
+    FeedbackAttachmentV1,
     FeedbackCategoryV1,
     FeedbackEventV1,
     FeedbackItemV1,
@@ -44,6 +45,14 @@ class FeedbackConflict(RuntimeError):
 
 class FeedbackAccessDenied(PermissionError):
     """The authenticated principal does not have the required feedback grant."""
+
+
+class FeedbackAttachmentNotFound(FeedbackNotFound):
+    """An attachment is not visible in the verified customer scope."""
+
+
+class FeedbackAttachmentConflict(FeedbackConflict):
+    """An attachment intent is expired or already consumed."""
 
 
 def _utcnow() -> datetime:
@@ -529,6 +538,343 @@ def request_customer_feedback_withdrawal(
         "withdrawal_requested": True,
         "duplicate_request": False,
         "requested_at": event.occurred_at,
+    }
+
+
+def create_customer_feedback_attachment_intent(
+    db: Session,
+    *,
+    workspace_id: int,
+    user_id: int,
+    feedback_id: UUID,
+    filename: str,
+    media_type: str,
+    byte_length: int,
+    sha256_hex: str,
+) -> dict[str, Any]:
+    from uuid import uuid4
+
+    from app.services.feedback_centre_v1.attachments import (
+        MAX_ATTACHMENT_BYTES,
+        MAX_ATTACHMENTS_PER_ITEM,
+        MAX_ATTACHMENT_BYTES_PER_ITEM,
+        UPLOAD_INTENT_TTL_SECONDS,
+        validate_attachment_intent,
+    )
+
+    intent = validate_attachment_intent(
+        filename=filename,
+        media_type=media_type,
+        byte_length=byte_length,
+        sha256_hex=sha256_hex,
+    )
+    item = (
+        db.query(FeedbackItemV1)
+        .filter(
+            FeedbackItemV1.feedback_id == feedback_id,
+            FeedbackItemV1.workspace_id == workspace_id,
+            FeedbackItemV1.submitter_user_id == user_id,
+        )
+        .with_for_update()
+        .first()
+    )
+    if item is None or item.feedback_type_code == "security_privacy":
+        raise FeedbackAttachmentNotFound("FEEDBACK_ATTACHMENT_PARENT_NOT_FOUND")
+
+    current = (
+        db.query(
+            func.count(FeedbackAttachmentV1.attachment_id),
+            func.coalesce(func.sum(FeedbackAttachmentV1.byte_length), 0),
+        )
+        .filter(
+            FeedbackAttachmentV1.feedback_id == feedback_id,
+            FeedbackAttachmentV1.workspace_id == workspace_id,
+            FeedbackAttachmentV1.uploaded_by_user_id == user_id,
+            FeedbackAttachmentV1.scan_status.notin_(("REJECTED", "ERROR", "EXPIRED", "PURGED")),
+        )
+        .one()
+    )
+    count = int(current[0] or 0)
+    total = int(current[1] or 0)
+    if count >= MAX_ATTACHMENTS_PER_ITEM:
+        raise FeedbackAttachmentConflict("FEEDBACK_ATTACHMENT_COUNT_LIMIT_EXCEEDED")
+    if total + intent.byte_length > MAX_ATTACHMENT_BYTES_PER_ITEM:
+        raise FeedbackAttachmentConflict("FEEDBACK_ATTACHMENT_TOTAL_SIZE_LIMIT_EXCEEDED")
+    if intent.byte_length > MAX_ATTACHMENT_BYTES:
+        raise FeedbackAttachmentConflict("FEEDBACK_ATTACHMENT_SIZE_LIMIT_EXCEEDED")
+
+    attachment_id = uuid4()
+    now = _utcnow()
+    upload_expires_at = now + timedelta(seconds=UPLOAD_INTENT_TTL_SECONDS)
+    opaque_storage_key = (
+        f"feedback/quarantine/{workspace_id}/{feedback_id}/{attachment_id}"
+    )
+    attachment = FeedbackAttachmentV1(
+        attachment_id=attachment_id,
+        feedback_id=feedback_id,
+        workspace_id=workspace_id,
+        uploaded_by_user_id=user_id,
+        opaque_storage_key=opaque_storage_key,
+        original_filename=intent.filename,
+        media_type=intent.media_type,
+        byte_length=intent.byte_length,
+        sha256_hex=intent.sha256_hex,
+        scan_status="PENDING",
+        visibility_class="CUSTOMER_VISIBLE",
+        created_at=now,
+        upload_expires_at=upload_expires_at,
+        retention_state="UNSET",
+    )
+    db.add(attachment)
+    db.flush()
+    log_audit_event(
+        db,
+        event_type="FEEDBACK_ATTACHMENT_INTENT_CREATED",
+        entity_type="feedback_attachment",
+        entity_id=str(attachment_id),
+        actor_id=str(user_id),
+        workspace_id=str(workspace_id),
+        metadata={
+            "feedback_id": str(feedback_id),
+            "byte_length": intent.byte_length,
+            "media_type": intent.media_type,
+        },
+        commit=False,
+    )
+    db.commit()
+    return {
+        "attachment_id": attachment_id,
+        "feedback_id": feedback_id,
+        "filename": intent.filename,
+        "media_type": intent.media_type,
+        "byte_length": intent.byte_length,
+        "sha256_hex": intent.sha256_hex,
+        "scan_status": "PENDING",
+        "upload_expires_at": upload_expires_at,
+        "upload_intent_ttl_seconds": UPLOAD_INTENT_TTL_SECONDS,
+    }
+
+
+def confirm_customer_feedback_attachment(
+    db: Session,
+    *,
+    workspace_id: int,
+    user_id: int,
+    feedback_id: UUID,
+    attachment_id: UUID,
+    content: bytes,
+    storage: Any,
+    scanner: Any,
+    retention_policy_code: str,
+    retention_days: int,
+) -> dict[str, Any]:
+    from app.core.rls_context import set_rls_feedback_context
+    from app.services.feedback_centre_v1.attachments import (
+        FeedbackAttachmentInfected,
+        FeedbackAttachmentScanError,
+        FeedbackAttachmentValidationError,
+        ValidatedAttachment,
+        validate_uploaded_attachment,
+    )
+
+    item = (
+        db.query(FeedbackItemV1)
+        .filter(
+            FeedbackItemV1.feedback_id == feedback_id,
+            FeedbackItemV1.workspace_id == workspace_id,
+            FeedbackItemV1.submitter_user_id == user_id,
+        )
+        .with_for_update()
+        .first()
+    )
+    if item is None or item.feedback_type_code == "security_privacy":
+        raise FeedbackAttachmentNotFound("FEEDBACK_ATTACHMENT_PARENT_NOT_FOUND")
+    attachment = (
+        db.query(FeedbackAttachmentV1)
+        .filter(
+            FeedbackAttachmentV1.attachment_id == attachment_id,
+            FeedbackAttachmentV1.feedback_id == feedback_id,
+            FeedbackAttachmentV1.workspace_id == workspace_id,
+            FeedbackAttachmentV1.uploaded_by_user_id == user_id,
+        )
+        .with_for_update()
+        .first()
+    )
+    if attachment is None:
+        raise FeedbackAttachmentNotFound("FEEDBACK_ATTACHMENT_NOT_FOUND")
+    now = _utcnow()
+    if attachment.scan_status != "PENDING" or attachment.uploaded_at is not None:
+        raise FeedbackAttachmentConflict("FEEDBACK_ATTACHMENT_INTENT_ALREADY_USED")
+    if attachment.upload_expires_at <= now:
+        attachment.scan_status = "EXPIRED"
+        db.commit()
+        raise FeedbackAttachmentConflict("FEEDBACK_ATTACHMENT_INTENT_EXPIRED")
+
+    validated = ValidatedAttachment(
+        filename=attachment.original_filename,
+        media_type=attachment.media_type,
+        byte_length=attachment.byte_length,
+        sha256_hex=attachment.sha256_hex,
+    )
+    try:
+        validate_uploaded_attachment(validated, content)
+    except FeedbackAttachmentValidationError:
+        attachment.scan_status = "REJECTED"
+        attachment.uploaded_at = now
+        db.add(attachment)
+        log_audit_event(
+            db,
+            event_type="FEEDBACK_ATTACHMENT_REJECTED",
+            entity_type="feedback_attachment",
+            entity_id=str(attachment_id),
+            actor_id=str(user_id),
+            workspace_id=str(workspace_id),
+            metadata={"reason_code": "CONTENT_VALIDATION_FAILED"},
+            commit=False,
+        )
+        db.commit()
+        raise
+
+    # This scope is established only after the owner, parent and intent have
+    # been resolved on the server. Customer input can never set this GUC.
+    set_rls_feedback_context(db, attachment_scan_access=True)
+    quarantine_key = attachment.opaque_storage_key
+    clean_key = quarantine_key.replace("feedback/quarantine/", "feedback/clean/", 1)
+    try:
+        quarantine_version = storage.put_quarantine(
+            quarantine_key, content, attachment.media_type, attachment.sha256_hex
+        )
+        attachment.storage_version_id = quarantine_version
+        attachment.uploaded_at = now
+        attachment.scan_status = "QUARANTINED"
+        db.flush()
+
+        scanner.scan(content)
+
+        clean_version = storage.promote_clean(
+            quarantine_key, quarantine_version, clean_key
+        )
+        attachment.opaque_storage_key = clean_key
+        attachment.storage_version_id = clean_version
+        attachment.scan_status = "CLEAN"
+        attachment.scanned_at = _utcnow()
+        attachment.retention_policy_code = retention_policy_code
+        attachment.retention_expires_at = attachment.scanned_at + timedelta(days=retention_days)
+        attachment.retention_state = "ACTIVE"
+        log_audit_event(
+            db,
+            event_type="FEEDBACK_ATTACHMENT_SCANNED_CLEAN",
+            entity_type="feedback_attachment",
+            entity_id=str(attachment_id),
+            actor_id=str(user_id),
+            workspace_id=str(workspace_id),
+            metadata={
+                "feedback_id": str(feedback_id),
+                "sha256": attachment.sha256_hex,
+                "byte_length": attachment.byte_length,
+                "media_type": attachment.media_type,
+                "retention_policy_code": retention_policy_code,
+            },
+            commit=False,
+        )
+        db.commit()
+        return {
+            "attachment_id": attachment_id,
+            "feedback_id": feedback_id,
+            "filename": attachment.original_filename,
+            "media_type": attachment.media_type,
+            "byte_length": attachment.byte_length,
+            "scan_status": "CLEAN",
+            "scanned_at": attachment.scanned_at,
+            "retention_expires_at": attachment.retention_expires_at,
+        }
+    except FeedbackAttachmentInfected:
+        try:
+            storage.delete_all_versions(quarantine_key)
+        finally:
+            attachment.scan_status = "REJECTED"
+            attachment.uploaded_at = now
+            attachment.opaque_storage_key = quarantine_key
+            attachment.storage_version_id = None
+            attachment.retention_state = "UNSET"
+            log_audit_event(
+                db,
+                event_type="FEEDBACK_ATTACHMENT_REJECTED",
+                entity_type="feedback_attachment",
+                entity_id=str(attachment_id),
+                actor_id=str(user_id),
+                workspace_id=str(workspace_id),
+                metadata={"reason_code": "MALWARE_DETECTED"},
+                commit=False,
+            )
+            db.commit()
+        raise
+    except (FeedbackAttachmentScanError, FeedbackAttachmentValidationError):
+        try:
+            storage.delete_all_versions(quarantine_key)
+        finally:
+            attachment.scan_status = "ERROR"
+            attachment.uploaded_at = now
+            attachment.storage_version_id = None
+            attachment.retention_state = "UNSET"
+            log_audit_event(
+                db,
+                event_type="FEEDBACK_ATTACHMENT_SCAN_FAILED",
+                entity_type="feedback_attachment",
+                entity_id=str(attachment_id),
+                actor_id=str(user_id),
+                workspace_id=str(workspace_id),
+                metadata={"reason_code": "SCANNER_OR_VALIDATION_FAILED"},
+                commit=False,
+            )
+            db.commit()
+        raise
+    except Exception:
+        db.rollback()
+        try:
+            storage.delete_all_versions(quarantine_key)
+            storage.delete_all_versions(clean_key)
+        except Exception:
+            pass
+        raise
+
+
+def get_customer_feedback_attachment(
+    db: Session,
+    *,
+    workspace_id: int,
+    user_id: int,
+    feedback_id: UUID,
+    attachment_id: UUID,
+) -> dict[str, Any]:
+    now = _utcnow()
+    item = db.query(FeedbackItemV1).filter(
+        FeedbackItemV1.feedback_id == feedback_id,
+        FeedbackItemV1.workspace_id == workspace_id,
+        FeedbackItemV1.submitter_user_id == user_id,
+    ).first()
+    if item is None or item.feedback_type_code == "security_privacy":
+        raise FeedbackAttachmentNotFound("FEEDBACK_ATTACHMENT_NOT_FOUND")
+    attachment = db.query(FeedbackAttachmentV1).filter(
+        FeedbackAttachmentV1.attachment_id == attachment_id,
+        FeedbackAttachmentV1.feedback_id == feedback_id,
+        FeedbackAttachmentV1.workspace_id == workspace_id,
+        FeedbackAttachmentV1.uploaded_by_user_id == user_id,
+        FeedbackAttachmentV1.scan_status == "CLEAN",
+        FeedbackAttachmentV1.visibility_class == "CUSTOMER_VISIBLE",
+        FeedbackAttachmentV1.retention_state == "ACTIVE",
+        FeedbackAttachmentV1.retention_expires_at > now,
+    ).first()
+    if attachment is None:
+        raise FeedbackAttachmentNotFound("FEEDBACK_ATTACHMENT_NOT_FOUND")
+    return {
+        "attachment_id": attachment.attachment_id,
+        "opaque_storage_key": attachment.opaque_storage_key,
+        "storage_version_id": attachment.storage_version_id,
+        "filename": attachment.original_filename,
+        "media_type": attachment.media_type,
+        "byte_length": attachment.byte_length,
+        "sha256_hex": attachment.sha256_hex,
     }
 
 
