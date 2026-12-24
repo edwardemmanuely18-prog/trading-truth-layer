@@ -152,3 +152,43 @@ def test_fc_p02_idempotency_payload_comparison_has_one_canonical_user_impact_fie
     service = SERVICE_PATH.read_text(encoding="utf-8")
     assert service.count('"user_impact": existing.user_impact') == 1
     assert '"user_reported_impact": existing.user_reported_impact' in service
+
+
+def test_fc_p02_taxonomy_effective_dates_and_visibility_are_enforced_by_database():
+    schema = _sql("002_fc_p02_schema_rls_apply.sql")
+    service = SERVICE_PATH.read_text(encoding="utf-8")
+
+    assert "effective_from <= now()" in schema
+    assert "effective_to IS NULL OR effective_to > now()" in schema
+    assert "frequency_code,visibility" in schema
+    assert "FeedbackCategoryV1.effective_from <= now()" in service
+    assert "FeedbackCategoryV1.effective_to > now()" in service
+
+
+def test_fc_p02_customer_reply_serialization_and_staff_terminal_state_guard():
+    schema = _sql("002_fc_p02_schema_rls_apply.sql")
+    service = SERVICE_PATH.read_text(encoding="utf-8")
+
+    assert ".with_for_update().first()" in service
+    staff_insert = schema.split(
+        "CREATE POLICY ttl_feedback_messages_insert_v1", 1
+    )[1].split("DROP POLICY IF EXISTS ttl_feedback_events_select_v1", 1)[0]
+    assert "i.workflow_status NOT IN ('RESOLVED','CLOSED')" in staff_insert
+
+
+def test_fc_p02_idempotency_header_is_normalized_and_validated():
+    route = ROUTE_PATH.read_text(encoding="utf-8")
+
+    assert 'normalized_idempotency_key = idempotency_key.strip()' in route
+    assert 'r"[A-Za-z0-9._:-]{16,128}"' in route
+    assert "FEEDBACK_IDEMPOTENCY_KEY_INVALID" in route
+    assert "idempotency_key=normalized_idempotency_key" in route
+
+
+def test_fc_p02_customer_routes_are_closed_until_release_gate_is_enabled():
+    config = (BACKEND_ROOT / "app" / "core" / "config.py").read_text(encoding="utf-8")
+    main = (BACKEND_ROOT / "app" / "main.py").read_text(encoding="utf-8")
+
+    assert "TTL_FEEDBACK_CENTRE_V1_ENABLED: bool = False" in config
+    assert "if settings.TTL_FEEDBACK_CENTRE_V1_ENABLED:" in main
+    assert "app.include_router(feedback_centre_v1_router, prefix=\"/api\")" in main
