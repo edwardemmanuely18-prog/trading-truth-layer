@@ -98,6 +98,26 @@ CREATE TABLE IF NOT EXISTS public.provider_connectors (
         ))
 );
 
+-- Connector lifecycle extension. The table may already exist on the
+-- sanitized staging branch from the original six-table foundation, so evolve
+-- it additively instead of relying on CREATE TABLE IF NOT EXISTS.
+ALTER TABLE public.provider_connectors
+    ADD COLUMN IF NOT EXISTS pairing_challenge_hash VARCHAR(64) NULL,
+    ADD COLUMN IF NOT EXISTS pairing_expires_at TIMESTAMPTZ NULL,
+    ADD COLUMN IF NOT EXISTS credential_token_hash VARCHAR(64) NULL,
+    ADD COLUMN IF NOT EXISTS credential_issued_at TIMESTAMPTZ NULL,
+    ADD COLUMN IF NOT EXISTS credential_expires_at TIMESTAMPTZ NULL;
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_provider_connectors_credential_token_hash
+    ON public.provider_connectors (credential_token_hash)
+    WHERE credential_token_hash IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS ix_provider_connectors_pairing_expiry
+    ON public.provider_connectors (workspace_id, status, pairing_expires_at);
+
+CREATE INDEX IF NOT EXISTS ix_provider_connectors_credential_expiry
+    ON public.provider_connectors (workspace_id, status, credential_expires_at);
+
 CREATE TABLE IF NOT EXISTS public.provider_account_discovery_snapshots (
     id VARCHAR(36) PRIMARY KEY,
     workspace_id INTEGER NOT NULL,
