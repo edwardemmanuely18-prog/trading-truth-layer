@@ -367,6 +367,7 @@ def _build_observed_scope(records: list[dict[str, Any]]) -> dict[str, Any]:
 
 def _build_provenance_summary(records: list[dict[str, Any]]) -> dict[str, Any]:
     """Summarize persisted provenance facts without scoring evidence quality."""
+    record_count = len(records)
     synchronization_batches = _unique_values(
         [record.get("synchronization_batch") for record in records]
     )
