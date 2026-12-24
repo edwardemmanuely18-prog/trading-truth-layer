@@ -1,0 +1,154 @@
+from __future__ import annotations
+
+from pathlib import Path
+import re
+
+
+BACKEND_ROOT = Path(__file__).resolve().parents[1]
+SQL_ROOT = BACKEND_ROOT / "app" / "services" / "feedback_centre_v1" / "sql"
+SERVICE_PATH = BACKEND_ROOT / "app" / "services" / "feedback_centre_v1" / "service.py"
+ROUTE_PATH = BACKEND_ROOT / "app" / "api" / "routes" / "feedback_centre_v1.py"
+
+
+def _sql(name: str) -> str:
+    return (SQL_ROOT / name).read_text(encoding="utf-8")
+
+
+def test_fc_p02_schema_defines_eleven_forced_rls_tables():
+    schema = _sql("002_fc_p02_schema_rls_apply.sql")
+    expected = (
+        "ttl_feedback_categories_v1",
+        "ttl_feedback_items_v1",
+        "ttl_feedback_messages_v1",
+        "ttl_feedback_events_v1",
+        "ttl_feedback_assignments_v1",
+        "ttl_feedback_decisions_v1",
+        "ttl_feedback_links_v1",
+        "ttl_feedback_attachments_v1",
+        "ttl_feedback_platform_access_grants_v1",
+        "ttl_feedback_security_payloads_v1",
+        "ttl_feedback_ai_assessments_v1",
+    )
+
+    for table in expected:
+        assert f"CREATE TABLE IF NOT EXISTS public.{table}" in schema
+        assert f"ALTER TABLE public.{table} ENABLE ROW LEVEL SECURITY" in schema
+        assert f"ALTER TABLE public.{table} FORCE ROW LEVEL SECURITY" in schema
+
+
+def test_fc_p02_runtime_privileges_start_from_deny_all_and_allowlist_customer_intake():
+    schema = _sql("002_fc_p02_schema_rls_apply.sql")
+
+    assert "REVOKE ALL PRIVILEGES ON TABLE" in schema
+    assert "FROM PUBLIC, ttl_app_runtime" in schema
+    assert "REVOKE ALL PRIVILEGES ON SEQUENCE" in schema
+
+    for table in (
+        "ttl_feedback_categories_v1",
+        "ttl_feedback_items_v1",
+        "ttl_feedback_messages_v1",
+        "ttl_feedback_events_v1",
+        "ttl_feedback_platform_access_grants_v1",
+    ):
+        assert re.search(
+            rf"GRANT SELECT(?:,INSERT)? ON public\.{table} TO ttl_app_runtime",
+            schema,
+        )
+
+    for table in (
+        "ttl_feedback_assignments_v1",
+        "ttl_feedback_decisions_v1",
+        "ttl_feedback_links_v1",
+        "ttl_feedback_attachments_v1",
+        "ttl_feedback_security_payloads_v1",
+        "ttl_feedback_ai_assessments_v1",
+    ):
+        assert not re.search(
+            rf"GRANT [A-Z, ]+ ON public\.{table} TO ttl_app_runtime",
+            schema,
+        )
+
+
+def test_fc_p02_security_privacy_intake_is_not_available_through_ordinary_customer_flow():
+    schema = _sql("002_fc_p02_schema_rls_apply.sql")
+    service = SERVICE_PATH.read_text(encoding="utf-8")
+    route = ROUTE_PATH.read_text(encoding="utf-8")
+
+    assert "FEEDBACK_SECURITY_RESTRICTED_INTAKE_REQUIRED" in schema
+    assert "FEEDBACK_SECURITY_SUBMISSION_MUST_REMAIN_PRIVATE" in schema
+    assert "prevent_security_details_in_ordinary_intake" in (
+        BACKEND_ROOT / "app" / "schemas" / "feedback_centre_v1.py"
+    ).read_text(encoding="utf-8")
+    assert "security_privacy" in service
+    assert "security_privacy" not in route
+
+
+def test_fc_p02_security_data_is_excluded_from_ordinary_platform_and_shared_reads():
+    schema = _sql("002_fc_p02_schema_rls_apply.sql")
+
+    for table, policy in (
+        ("ttl_feedback_items_v1", "ttl_feedback_items_select_v1"),
+        ("ttl_feedback_messages_v1", "ttl_feedback_messages_select_v1"),
+        ("ttl_feedback_events_v1", "ttl_feedback_events_select_v1"),
+        ("ttl_feedback_attachments_v1", "ttl_feedback_attachments_platform_read_v1"),
+    ):
+        assert policy in schema
+        start = schema.index(policy)
+        policy_sql = schema[start : start + 1800]
+        assert "ttl.feedback_security_access" in policy_sql
+
+    item_select = schema.split("CREATE POLICY ttl_feedback_items_select_v1", 1)[1]
+    item_select = item_select.split(");", 1)[0]
+    assert "feedback_type_code <> 'security_privacy'" in item_select
+    assert "ttl.feedback_shared_read" in item_select
+
+
+def test_fc_p02_staff_message_and_event_writes_bind_authenticated_actor_and_operation_scope():
+    schema = _sql("002_fc_p02_schema_rls_apply.sql")
+
+    message_insert = schema.split(
+        "CREATE POLICY ttl_feedback_messages_insert_v1", 1
+    )[1].split(");", 1)[0]
+    assert "ttl.feedback_platform_access" in message_insert
+    assert "ttl.feedback_respond_access" in message_insert
+    assert "author_user_id=NULLIF(current_setting('ttl.user_id'" in message_insert
+    assert "author_kind='TTL_STAFF'" in message_insert
+    assert "visibility_class='CUSTOMER_VISIBLE'" in message_insert
+
+    event_insert = schema.split(
+        "CREATE POLICY ttl_feedback_events_insert_v1", 1
+    )[1].split(");", 1)[0]
+    assert "ttl.feedback_record_manage" in event_insert
+    assert "actor_user_id=NULLIF(current_setting('ttl.user_id'" in event_insert
+    assert "actor_kind='TTL_STAFF'" in event_insert
+
+
+def test_fc_p02_read_only_preflight_and_postcheck_cover_release_boundaries():
+    preflight = _sql("001_fc_p02_preflight_read_only.sql")
+    postcheck = _sql("003_fc_p02_postcheck_read_only.sql")
+
+    assert "FC_P02_PREFLIGHT=PASS" in preflight
+    assert "CREATE TABLE" not in preflight.upper()
+    assert "ALTER TABLE" not in preflight.upper()
+
+    assert "FC_P02_POSTCHECK=PASS" in postcheck
+    assert "has_table_privilege" in postcheck
+    assert "has_sequence_privilege" in postcheck
+    assert "PUBLIC ACLs found" in postcheck
+    assert "security_boundary=checked" in postcheck
+    assert "policies>=17" in postcheck
+
+
+def test_fc_p02_customer_reply_after_resolution_is_a_conflict_not_an_unhandled_sql_error():
+    service = SERVICE_PATH.read_text(encoding="utf-8")
+    route = ROUTE_PATH.read_text(encoding="utf-8")
+
+    assert 'item.workflow_status in {"RESOLVED", "CLOSED"}' in service
+    assert 'FeedbackConflict("FEEDBACK_REPLY_WINDOW_CLOSED")' in service
+    assert 'status_code=409, detail={"code": str(exc)}' in route
+
+
+def test_fc_p02_idempotency_payload_comparison_has_one_canonical_user_impact_field():
+    service = SERVICE_PATH.read_text(encoding="utf-8")
+    assert service.count('"user_impact": existing.user_impact') == 1
+    assert '"user_reported_impact": existing.user_reported_impact' in service
