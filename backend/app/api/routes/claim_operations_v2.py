@@ -4,7 +4,7 @@ from __future__ import annotations
 from contextlib import ExitStack
 from functools import wraps
 import logging
-from dataclasses import fields, is_dataclass, replace
+from dataclasses import dataclass, field, fields, is_dataclass, replace
 from enum import Enum
 from time import perf_counter
 import re
@@ -442,12 +442,22 @@ _LIFECYCLE_PROGRESS: dict[str, dict[str, Any]] = {}
 _LIFECYCLE_PROGRESS_LOCK = threading.Lock()
 
 
-def _release_ucs_heavy_operation_slot() -> None:
-    """Release a slot transferred to a background worker, tolerating test calls."""
-    try:
+@dataclass
+class _UCSHeavyOperationLease:
+    """Idempotent ownership token for the single in-process heavy-operation slot."""
+
+    released: bool = False
+    lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+
+    def release(self) -> None:
+        with self.lock:
+            if self.released:
+                return
+            self.released = True
         _UCS_HEAVY_OPERATION_SLOT.release()
-    except ValueError:
-        _LOGGER.warning("UCS heavy-operation slot release was not owned by an active task.")
+
+
+_UCS_HEAVY_OPERATION_CONTEXT = threading.local()
 
 
 def _bounded_ucs_heavy_operation(*, transfer_when_queued: bool = False):
@@ -468,18 +478,28 @@ def _bounded_ucs_heavy_operation(*, transfer_when_queued: bool = False):
                         "retryable": True,
                     },
                 )
+            lease = _UCSHeavyOperationLease()
+            previous_lease = getattr(_UCS_HEAVY_OPERATION_CONTEXT, "lease", None)
+            _UCS_HEAVY_OPERATION_CONTEXT.lease = lease
             slot_transferred = False
             try:
                 result = function(*args, **kwargs)
                 status = str(getattr(result, "status", "") or "").strip().upper()
                 if transfer_when_queued and status == "QUEUED":
-                    # The worker's finally block releases the slot after its
-                    # complete materialization/lifecycle pipeline terminates.
+                    # The queued worker receives this exact token and releases
+                    # the slot once its complete pipeline reaches a terminal path.
                     slot_transferred = True
                 return result
             finally:
+                if previous_lease is None:
+                    try:
+                        del _UCS_HEAVY_OPERATION_CONTEXT.lease
+                    except AttributeError:
+                        pass
+                else:
+                    _UCS_HEAVY_OPERATION_CONTEXT.lease = previous_lease
                 if not slot_transferred:
-                    _release_ucs_heavy_operation_slot()
+                    lease.release()
         return wrapped
     return decorate
 
@@ -845,6 +865,7 @@ def _run_materialization_operation(
     version_number: int,
     claim_type: ClaimType,
     scope: Any,
+    slot_lease: _UCSHeavyOperationLease | None = None,
 ) -> None:
     db_generator = get_db()
     db: Session | None = None
@@ -998,7 +1019,8 @@ def _run_materialization_operation(
             if db is not None:
                 db.close()
         finally:
-            _release_ucs_heavy_operation_slot()
+            if slot_lease is not None:
+                slot_lease.release()
             try:
                 next(db_generator)
             except StopIteration:
@@ -1023,6 +1045,7 @@ def _run_lifecycle_operation(
     scope: Any,
     actor_id: str,
     reason: str | None,
+    slot_lease: _UCSHeavyOperationLease | None = None,
 ) -> None:
     db_generator = get_db()
     db: Session | None = None
@@ -1771,7 +1794,8 @@ def _run_lifecycle_operation(
         if db is not None:
             try: db.close()
             except Exception: pass
-        _release_ucs_heavy_operation_slot()
+        if slot_lease is not None:
+            slot_lease.release()
         try: next(db_generator)
         except Exception: pass
 
@@ -1938,6 +1962,7 @@ def start_ucs_claim_lifecycle_async(
         scope=claim.specification.scope,
         actor_id=str(access.user_id),
             reason=reason,
+            slot_lease=getattr(_UCS_HEAVY_OPERATION_CONTEXT, "lease", None),
         )
     except Exception as exc:
         _fail_durable_snapshot_request(
@@ -2831,6 +2856,7 @@ def materialize_ucs_claim(
                     else claim_type
                 ),
                     scope=claim.specification.scope,
+                    slot_lease=getattr(_UCS_HEAVY_OPERATION_CONTEXT, "lease", None),
                 )
             except Exception as exc:
                 _fail_durable_snapshot_request(
