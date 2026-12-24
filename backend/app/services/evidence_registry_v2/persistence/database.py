@@ -1987,31 +1987,33 @@ class DatabaseEvidenceRegistryPersistence(
                 next_cursor_registered_at = last.registered_at
                 next_cursor_evidence_id = last.canonical_evidence_id
                 conversion_started = time.perf_counter()
-                converted = [
-                    self._to_domain(model, include_payload=include_payload)
-                    for model in batch
-                ]
-                conversion_elapsed = time.perf_counter() - conversion_started
-                conversion_seconds += conversion_elapsed
-                page_count = len(converted)
-                for model in batch:
-                    db.expunge(model)
-                batch.clear()
-                del batch
+                page_count = len(batch)
+                # Capture cursor values before releasing the page. The cursor
+                # is independent of SQLAlchemy ORM identity-map lifetime.
+                cursor_registered_at = next_cursor_registered_at
+                cursor_evidence_id = next_cursor_evidence_id
 
                 batch_index += 1
                 total_rows += page_count
                 logger.info(
-                    "TTL_PERF event=registry_claim_stream_batch workspace_id=%s batch_index=%s row_count=%s query_ms=%.3f domain_conversion_ms=%.3f total_rows=%s",
+                    "TTL_PERF event=registry_claim_stream_batch workspace_id=%s batch_index=%s row_count=%s query_ms=%.3f total_rows=%s",
                     workspace_id, batch_index, page_count, query_elapsed * 1000.0,
-                    conversion_elapsed * 1000.0, total_rows,
+                    total_rows,
                 )
-                cursor_registered_at = next_cursor_registered_at
-                cursor_evidence_id = next_cursor_evidence_id
-                for record in converted:
+
+                # Convert and yield one domain record at a time. The consumer
+                # serializes it immediately; no second page-sized list of domain
+                # objects is created alongside the ORM page.
+                for model in batch:
+                    conversion_started = time.perf_counter()
+                    record = self._to_domain(model, include_payload=include_payload)
+                    conversion_elapsed = time.perf_counter() - conversion_started
+                    conversion_seconds += conversion_elapsed
+                    db.expunge(model)
                     yield record
-                converted.clear()
-                del converted
+
+                batch.clear()
+                del batch
                 if page_count < batch_size:
                     break
 
