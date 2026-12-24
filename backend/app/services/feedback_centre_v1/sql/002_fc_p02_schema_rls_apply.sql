@@ -337,6 +337,14 @@ BEGIN
  IF NEW.frequency_code IS NOT NULL AND NOT EXISTS (SELECT 1 FROM public.ttl_feedback_categories_v1 WHERE category_kind='FREQUENCY' AND code=NEW.frequency_code AND is_active) THEN
    RAISE EXCEPTION 'FEEDBACK_FREQUENCY_CODE_INVALID';
  END IF;
+ IF NEW.feedback_type_code='security_privacy' THEN
+   IF COALESCE(NULLIF(current_setting('ttl.feedback_security_access',true),''),'false') <> 'true' THEN
+     RAISE EXCEPTION 'FEEDBACK_SECURITY_RESTRICTED_INTAKE_REQUIRED';
+   END IF;
+   IF NEW.visibility <> 'PRIVATE' THEN
+     RAISE EXCEPTION 'FEEDBACK_SECURITY_SUBMISSION_MUST_REMAIN_PRIVATE';
+   END IF;
+ END IF;
  RETURN NEW;
 END $$;
 DROP TRIGGER IF EXISTS trg_ttl_feedback_assert_categories_v1 ON public.ttl_feedback_items_v1;
@@ -419,14 +427,24 @@ BEGIN
   DROP POLICY IF EXISTS ttl_feedback_items_select_v1 ON public.ttl_feedback_items_v1;
   CREATE POLICY ttl_feedback_items_select_v1 ON public.ttl_feedback_items_v1
     FOR SELECT TO ttl_app_runtime USING (
+      (
       COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true'
-      OR (
-        workspace_id = NULLIF(current_setting('ttl.workspace_id',true),'')::integer
-        AND (
-          submitter_user_id = NULLIF(current_setting('ttl.user_id',true),'')::integer
-          OR (visibility='WORKSPACE_SHARED' AND COALESCE(NULLIF(current_setting('ttl.feedback_shared_read',true),''),'false')='true')
+      AND (
+        feedback_type_code <> 'security_privacy'
+        OR COALESCE(NULLIF(current_setting('ttl.feedback_security_access',true),''),'false')='true'
+      )
+    )
+    OR (
+      workspace_id = NULLIF(current_setting('ttl.workspace_id',true),'')::integer
+      AND (
+        submitter_user_id = NULLIF(current_setting('ttl.user_id',true),'')::integer
+        OR (
+          feedback_type_code <> 'security_privacy'
+          AND visibility='WORKSPACE_SHARED'
+          AND COALESCE(NULLIF(current_setting('ttl.feedback_shared_read',true),''),'false')='true'
         )
       )
+    )
     );
   DROP POLICY IF EXISTS ttl_feedback_items_insert_v1 ON public.ttl_feedback_items_v1;
   CREATE POLICY ttl_feedback_items_insert_v1 ON public.ttl_feedback_items_v1
@@ -454,14 +472,29 @@ BEGIN
   DROP POLICY IF EXISTS ttl_feedback_messages_select_v1 ON public.ttl_feedback_messages_v1;
   CREATE POLICY ttl_feedback_messages_select_v1 ON public.ttl_feedback_messages_v1
     FOR SELECT TO ttl_app_runtime USING (
-      COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true'
-      OR (
-        visibility_class='CUSTOMER_VISIBLE'
-        AND EXISTS (SELECT 1 FROM public.ttl_feedback_items_v1 i
-          WHERE i.feedback_id=ttl_feedback_messages_v1.feedback_id
-            AND i.workspace_id=ttl_feedback_messages_v1.workspace_id
-            AND (i.submitter_user_id=NULLIF(current_setting('ttl.user_id',true),'')::integer
-                 OR (i.visibility='WORKSPACE_SHARED' AND COALESCE(NULLIF(current_setting('ttl.feedback_shared_read',true),''),'false')='true')))
+      EXISTS (SELECT 1 FROM public.ttl_feedback_items_v1 i
+        WHERE i.feedback_id=ttl_feedback_messages_v1.feedback_id
+          AND i.workspace_id=ttl_feedback_messages_v1.workspace_id
+          AND (
+            (
+              COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true'
+              AND (
+                i.feedback_type_code <> 'security_privacy'
+                OR COALESCE(NULLIF(current_setting('ttl.feedback_security_access',true),''),'false')='true'
+              )
+            )
+            OR (
+              visibility_class='CUSTOMER_VISIBLE'
+              AND (
+                i.submitter_user_id=NULLIF(current_setting('ttl.user_id',true),'')::integer
+                OR (
+                  i.feedback_type_code <> 'security_privacy'
+                  AND i.visibility='WORKSPACE_SHARED'
+                  AND COALESCE(NULLIF(current_setting('ttl.feedback_shared_read',true),''),'false')='true'
+                )
+              )
+            )
+          )
       )
     );
   DROP POLICY IF EXISTS ttl_feedback_messages_insert_v1 ON public.ttl_feedback_messages_v1;
@@ -483,15 +516,30 @@ BEGIN
   DROP POLICY IF EXISTS ttl_feedback_events_select_v1 ON public.ttl_feedback_events_v1;
   CREATE POLICY ttl_feedback_events_select_v1 ON public.ttl_feedback_events_v1
     FOR SELECT TO ttl_app_runtime USING (
-      COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true'
-      OR (
-        visibility_class='CUSTOMER_VISIBLE'
-        AND workspace_id=NULLIF(current_setting('ttl.workspace_id',true),'')::integer
-        AND EXISTS (SELECT 1 FROM public.ttl_feedback_items_v1 i
-          WHERE i.feedback_id=ttl_feedback_events_v1.feedback_id
-            AND i.workspace_id=ttl_feedback_events_v1.workspace_id
-            AND (i.submitter_user_id=NULLIF(current_setting('ttl.user_id',true),'')::integer
-                 OR (i.visibility='WORKSPACE_SHARED' AND COALESCE(NULLIF(current_setting('ttl.feedback_shared_read',true),''),'false')='true')))
+      EXISTS (SELECT 1 FROM public.ttl_feedback_items_v1 i
+        WHERE i.feedback_id=ttl_feedback_events_v1.feedback_id
+          AND i.workspace_id=ttl_feedback_events_v1.workspace_id
+          AND (
+            (
+              COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true'
+              AND (
+                i.feedback_type_code <> 'security_privacy'
+                OR COALESCE(NULLIF(current_setting('ttl.feedback_security_access',true),''),'false')='true'
+              )
+            )
+            OR (
+              visibility_class='CUSTOMER_VISIBLE'
+              AND workspace_id=NULLIF(current_setting('ttl.workspace_id',true),'')::integer
+              AND (
+                i.submitter_user_id=NULLIF(current_setting('ttl.user_id',true),'')::integer
+                OR (
+                  i.feedback_type_code <> 'security_privacy'
+                  AND i.visibility='WORKSPACE_SHARED'
+                  AND COALESCE(NULLIF(current_setting('ttl.feedback_shared_read',true),''),'false')='true'
+                )
+              )
+            )
+          )
       )
     );
   DROP POLICY IF EXISTS ttl_feedback_events_insert_v1 ON public.ttl_feedback_events_v1;
@@ -530,6 +578,18 @@ BEGIN
   CREATE POLICY ttl_feedback_attachments_platform_read_v1 ON public.ttl_feedback_attachments_v1
     FOR SELECT TO ttl_app_runtime USING (
       COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true'
+      AND (
+        visibility_class <> 'SECURITY_RESTRICTED'
+        OR COALESCE(NULLIF(current_setting('ttl.feedback_security_access',true),''),'false')='true'
+      )
+      AND EXISTS (SELECT 1 FROM public.ttl_feedback_items_v1 i
+        WHERE i.feedback_id=ttl_feedback_attachments_v1.feedback_id
+          AND i.workspace_id=ttl_feedback_attachments_v1.workspace_id
+          AND (
+            i.feedback_type_code <> 'security_privacy'
+            OR COALESCE(NULLIF(current_setting('ttl.feedback_security_access',true),''),'false')='true'
+          )
+      )
     );
 
   DROP POLICY IF EXISTS ttl_feedback_grants_self_read_v1 ON public.ttl_feedback_platform_access_grants_v1;
@@ -566,25 +626,35 @@ BEGIN
 END;
 $fc_policies$;
 
+-- Start from an explicit deny-all privilege baseline on these new objects.
+-- This also neutralizes permissive default ACLs or PUBLIC grants.
+REVOKE ALL PRIVILEGES ON TABLE
+  public.ttl_feedback_categories_v1,
+  public.ttl_feedback_items_v1,
+  public.ttl_feedback_messages_v1,
+  public.ttl_feedback_events_v1,
+  public.ttl_feedback_assignments_v1,
+  public.ttl_feedback_decisions_v1,
+  public.ttl_feedback_links_v1,
+  public.ttl_feedback_attachments_v1,
+  public.ttl_feedback_platform_access_grants_v1,
+  public.ttl_feedback_security_payloads_v1,
+  public.ttl_feedback_ai_assessments_v1
+FROM PUBLIC, ttl_app_runtime;
+REVOKE ALL PRIVILEGES ON SEQUENCE public.ttl_feedback_reference_seq_v1
+FROM PUBLIC, ttl_app_runtime;
+
+-- FC-P02 runtime surface: customer intake/read/reply, immutable receipt ledger,
+-- active-category lookup and self-scoped active-grant verification only.
 GRANT SELECT ON public.ttl_feedback_categories_v1 TO ttl_app_runtime;
 GRANT SELECT,INSERT ON public.ttl_feedback_items_v1 TO ttl_app_runtime;
 GRANT SELECT,INSERT ON public.ttl_feedback_messages_v1 TO ttl_app_runtime;
 GRANT SELECT,INSERT ON public.ttl_feedback_events_v1 TO ttl_app_runtime;
-GRANT SELECT ON public.ttl_feedback_assignments_v1 TO ttl_app_runtime;
-GRANT SELECT ON public.ttl_feedback_decisions_v1 TO ttl_app_runtime;
-GRANT SELECT ON public.ttl_feedback_links_v1 TO ttl_app_runtime;
--- Metadata-only: no attachment INSERT/UPDATE privileges are enabled in FC-P02.
-GRANT SELECT ON public.ttl_feedback_attachments_v1 TO ttl_app_runtime;
--- Grant lifecycle writes are disabled until the approved dual-control grant service exists.
 GRANT SELECT ON public.ttl_feedback_platform_access_grants_v1 TO ttl_app_runtime;
--- Security payload and AI assessment tables receive no ttl_app_runtime grants.
-REVOKE INSERT,UPDATE,DELETE ON public.ttl_feedback_assignments_v1 FROM ttl_app_runtime;
-REVOKE INSERT,UPDATE,DELETE ON public.ttl_feedback_decisions_v1 FROM ttl_app_runtime;
-REVOKE INSERT,UPDATE,DELETE ON public.ttl_feedback_links_v1 FROM ttl_app_runtime;
-REVOKE INSERT,UPDATE,DELETE ON public.ttl_feedback_attachments_v1 FROM ttl_app_runtime;
-REVOKE INSERT,UPDATE,DELETE ON public.ttl_feedback_platform_access_grants_v1 FROM ttl_app_runtime;
-REVOKE ALL ON public.ttl_feedback_security_payloads_v1 FROM ttl_app_runtime;
-REVOKE ALL ON public.ttl_feedback_ai_assessments_v1 FROM ttl_app_runtime;
+
+-- Assignment, decision, product-link, attachment, security-payload and AI
+-- tables remain inaccessible to the application role until their dedicated
+-- FC-P04 / FC-P05 services and permission contracts are accepted.
 GRANT USAGE,SELECT ON SEQUENCE public.ttl_feedback_reference_seq_v1 TO ttl_app_runtime;
 
 COMMIT;
