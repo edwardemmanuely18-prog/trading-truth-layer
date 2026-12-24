@@ -7949,6 +7949,7 @@ class ProviderConnectionsService:
         ctrader_account_ref: str | None = None,
         ctrader_enrollment_id: str | None = None,
         ctrader_account_projection: dict[str, Any] | None = None,
+        ctrader_enrollment_token_bundle: dict[str, str] | None = None,
     ) -> DesktopConnectionCreateResponse:
         """Create a Desktop connection after pre-network capacity reservation.
 
@@ -7977,12 +7978,27 @@ class ProviderConnectionsService:
             or not ctrader_enrollment_id
         ):
             raise ValueError("Enrollment-first cTrader finalization requires an encrypted account identity and enrollment binding.")
+        if defer_runtime_activation:
+            token_bundle = dict(ctrader_enrollment_token_bundle or {})
+            if (
+                set(token_bundle) != {"access_token", "refresh_token"}
+                or any(not isinstance(value, str) or not value.strip() for value in token_bundle.values())
+            ):
+                raise ValueError("Enrollment-first cTrader finalization requires a complete server-held OAuth token pair.")
+        elif ctrader_enrollment_token_bundle is not None:
+            raise ValueError("The server-held cTrader enrollment token bundle is not accepted outside deferred enrollment finalization.")
+
         agent_native_mt5 = provider_key in {"metatrader 5", "metatrader5", "mt5"} and not credential_reference
+        # Browser/API credential validation remains strict. Enrollment OAuth
+        # tokens arrive through the separate server-only argument above and
+        # are merged only into the in-memory runtime credential dictionary.
         desktop_credentials, persisted_credential_config = prepare_desktop_connection_credentials(
             provider=provider,
             credentials=credentials,
             credential_reference=credential_reference,
         )
+        if defer_runtime_activation:
+            desktop_credentials.update(token_bundle)
         connection_name = " ".join(connection_name.strip().split())
         bridge_definition = get_bridge_definition(provider)
         pairing_supported = bool(bridge_definition.pairing_supported)
