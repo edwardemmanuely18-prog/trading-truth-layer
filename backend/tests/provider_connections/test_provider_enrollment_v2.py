@@ -343,6 +343,58 @@ def test_account_discovery_reuses_fresh_snapshot_and_revisions_expired_refresh(e
     assert refreshed_row.snapshot_sha256 == original_hash
 
 
+def test_account_selection_replay_is_idempotent_but_cannot_change_approved_account(enrollment_context):
+    service, db = enrollment_context
+    created = _create(service, db)
+    enrollment_id = created["enrollment_id"]
+    _authorize(service, db, enrollment_id)
+    snapshot = service.persist_discovery_snapshot(
+        db,
+        workspace_id=41,
+        enrollment_id=enrollment_id,
+        user_id=72,
+        accounts=[
+            {"account_id": "ACCOUNT-A", "account_name": "Alpha", "environment": "demo", "eligible": True},
+            {"account_id": "ACCOUNT-B", "account_name": "Beta", "environment": "demo", "eligible": True},
+        ],
+    )
+    refs = {row["account_name"]: row["account_ref"] for row in snapshot["accounts"]}
+
+    first = service.select_account(
+        db,
+        workspace_id=41,
+        enrollment_id=enrollment_id,
+        user_id=72,
+        snapshot_id=snapshot["snapshot_id"],
+        revision=snapshot["revision"],
+        account_ref=refs["Alpha"],
+    )
+    replay = service.select_account(
+        db,
+        workspace_id=41,
+        enrollment_id=enrollment_id,
+        user_id=72,
+        snapshot_id=snapshot["snapshot_id"],
+        revision=snapshot["revision"],
+        account_ref=refs["Alpha"],
+    )
+    assert first["status"] == "account_selected"
+    assert replay["status"] == "account_selected"
+    assert replay["selected_account"]["account_ref"] == refs["Alpha"]
+
+    with pytest.raises(ProviderEnrollmentError) as conflict:
+        service.select_account(
+            db,
+            workspace_id=41,
+            enrollment_id=enrollment_id,
+            user_id=72,
+            snapshot_id=snapshot["snapshot_id"],
+            revision=snapshot["revision"],
+            account_ref=refs["Beta"],
+        )
+    assert conflict.value.code == "account_selection_conflict"
+
+
 def test_account_selection_rejects_an_account_not_in_current_snapshot(enrollment_context):
     service, db = enrollment_context
     created = _create(service, db)
