@@ -162,7 +162,7 @@ def test_fc_p02_taxonomy_effective_dates_and_visibility_are_enforced_by_database
     assert "effective_to IS NULL OR effective_to > now()" in schema
     assert "frequency_code,visibility" in schema
     assert "FeedbackCategoryV1.effective_from <= now" in service
-    assert "FeedbackCategoryV1.effective_to > now()" in service
+    assert "FeedbackCategoryV1.effective_to > now" in service
 
 
 def test_fc_p02_customer_reply_serialization_and_staff_terminal_state_guard():
