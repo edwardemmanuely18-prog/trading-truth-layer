@@ -6,6 +6,8 @@ from urllib.parse import parse_qs, urlparse
 
 import pytest
 from cryptography.fernet import Fernet
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from pydantic import SecretStr
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
@@ -469,6 +471,11 @@ def test_trade_scope_is_rejected_by_the_shared_enrollment_service(enrollment_con
 
 def test_native_connector_enrollment_revokes_connector_on_cancel(enrollment_context):
     service, db = enrollment_context
+    private_key = Ed25519PrivateKey.generate()
+    public_key_pem = private_key.public_key().public_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PublicFormat.SubjectPublicKeyInfo,
+    ).decode("ascii")
     created = _create(
         service,
         db,
@@ -480,7 +487,7 @@ def test_native_connector_enrollment_revokes_connector_on_cancel(enrollment_cont
         workspace_id=41,
         enrollment_id=created["enrollment_id"],
         user_id=72,
-        public_key="ssh-ed25519 synthetic-public-key-value",
+        public_key=public_key_pem,
         software_name="TTL Native Connector",
         software_version="1.0.0",
         device_label="Test workstation",
