@@ -690,19 +690,139 @@ def _profile_current_snapshot_row(
     claim_id: int,
     version_number: int,
 ):
-    return (
-        db.query(
-            UCSClaimSnapshotCurrent.snapshot_revision_id,
-            UCSClaimSnapshotCurrent.composite_snapshot_id,
-            UCSClaimSnapshotCurrent.source_claim_hash,
-            UCSClaimSnapshotCurrent.provenance_status,
-            UCSClaimSnapshotCurrent.generated_at,
-            UCSClaimSnapshotCurrent.bundle_json["analytics"].label("analytics"),
-            UCSClaimSnapshotCurrent.bundle_json["performance"].label("performance"),
-            UCSClaimSnapshotCurrent.bundle_json["observed_scope"].label("observed_scope"),
-            UCSClaimSnapshotCurrent.bundle_json["evidence"].label("evidence"),
-            UCSClaimSnapshotCurrent.bundle_json["relationships"].label("relationships"),
-        )
+    """Select only bounded source-owned projections, never the complete UCS bundle."""
+    bundle = UCSClaimSnapshotCurrent.bundle_json
+    analytics = bundle["analytics"]
+    performance = bundle["performance"]
+    observed_scope = bundle["observed_scope"]
+    evidence = bundle["evidence"]
+    relationships = bundle["relationships"]
+
+    analytics_fields = (
+        "domain_outputs",
+        "domain_output_states",
+        "domain_output_metadata",
+        "domain_output_count",
+        "domain_computed_count",
+        "domain_unavailable_count",
+        "domain_insufficient_count",
+        "domain_not_applicable_count",
+        "domain_unknown_count",
+        "analytical_coverage_ratio",
+        "claim_profile_version",
+        "analytics_version",
+        "analytics_families",
+        "domains_executed",
+        "interpretation",
+        "applicable_output_count",
+        "applicable_output_coverage_ratio",
+        "warnings",
+        "limitations",
+        "generated_at",
+    )
+    performance_fields = (
+        "available",
+        "version",
+        "trade_count",
+        "net_profit",
+        "gross_profit",
+        "gross_loss",
+        "profit_factor",
+        "expectancy",
+        "average_win",
+        "average_loss",
+        "payoff_ratio",
+        "winning_trades",
+        "losing_trades",
+        "win_rate",
+        "loss_rate",
+        "max_drawdown",
+        "recovery_factor",
+        "volatility",
+        "sharpe",
+        "sortino",
+        "performance_band",
+        "generated_at",
+        "derived_outputs",
+        "derived_output_states",
+        "derived_output_metadata",
+    )
+    observed_fields = (
+        "registry_evidence_ids",
+        "registry_snapshot_id",
+        "evidence_count",
+        "source_count",
+        "evidence_types",
+        "resolution_status",
+        "generated_at",
+    )
+    evidence_fields = (
+        "source_count",
+        "evidence_count",
+        "evidence_type_count",
+        "evidence_type_counts",
+        "eligible_evidence_type_counts",
+        "coverage_ratio",
+        "object_coverage_ratio",
+        "eligible_object_coverage_ratio",
+        "evidence_class_coverage_ratio",
+        "observed_required_evidence_class_count",
+        "required_evidence_class_count",
+        "eligible_required_evidence_class_count",
+        "eligible_evidence_class_coverage_ratio",
+        "required_evidence_coverage_ratio",
+        "source_count_state",
+        "independent_source_count",
+        "coverage_basis",
+        "mapped_count",
+        "eligible_count",
+        "excluded_count",
+        "mapped_excluded_count",
+        "unmapped_count",
+        "non_eligible_or_unmapped_count",
+        "required_requirement_count",
+        "mapped_required_requirement_count",
+        "requirement_mapping_coverage_ratio",
+        "matched_required_requirement_count",
+        "missing_required_requirement_count",
+        "requirement_status",
+        "evidence_quality",
+        "primary_tier",
+        "freshness_status",
+        "reconciliation_status",
+        "missing_required",
+        "conflicts",
+        "capabilities",
+        "registry_snapshot_id",
+        "registry_generated_at",
+        "generated_at",
+    )
+    relationship_fields = (
+        "supports",
+        "consumed_by",
+        "depends_on",
+        "related_claims",
+        "relationship_edges",
+        "relationship_summary",
+        "materialization_status",
+        "intelligence_version",
+        "generated_at",
+    )
+    columns = [
+        UCSClaimSnapshotCurrent.snapshot_revision_id,
+        UCSClaimSnapshotCurrent.composite_snapshot_id,
+        UCSClaimSnapshotCurrent.source_claim_hash,
+        UCSClaimSnapshotCurrent.provenance_status,
+        UCSClaimSnapshotCurrent.generated_at,
+    ]
+    columns.extend(analytics[key].label(f"analytics__{key}") for key in analytics_fields)
+    columns.extend(performance[key].label(f"performance__{key}") for key in performance_fields)
+    columns.extend(observed_scope[key].label(f"observed__{key}") for key in observed_fields)
+    columns.extend(evidence[key].label(f"evidence__{key}") for key in evidence_fields)
+    columns.extend(relationships[key].label(f"relationships__{key}") for key in relationship_fields)
+
+    row = (
+        db.query(*columns)
         .filter(
             UCSClaimSnapshotCurrent.workspace_id == int(workspace_id),
             UCSClaimSnapshotCurrent.claim_id == int(claim_id),
@@ -710,6 +830,37 @@ def _profile_current_snapshot_row(
         )
         .limit(1)
         .first()
+    )
+    if row is None:
+        return None
+
+    values = row._mapping if hasattr(row, "_mapping") else {}
+    offset = 5
+
+    def collect(fields: tuple[str, ...], prefix: str) -> dict[str, Any]:
+        nonlocal offset
+        result: dict[str, Any] = {}
+        for field in fields:
+            result[field] = values.get(f"{prefix}__{field}") if values else row[offset]
+            offset += 1
+        return {key: value for key, value in result.items() if value is not None}
+
+    analytics_projection = collect(analytics_fields, "analytics")
+    performance_projection = collect(performance_fields, "performance")
+    observed_projection = collect(observed_fields, "observed")
+    evidence_projection = collect(evidence_fields, "evidence")
+    relationship_projection = collect(relationship_fields, "relationships")
+    return (
+        row[0],
+        row[1],
+        row[2],
+        row[3],
+        row[4],
+        analytics_projection,
+        performance_projection,
+        observed_projection,
+        evidence_projection,
+        relationship_projection,
     )
 
 
@@ -995,6 +1146,36 @@ def get_institutional_subject_claim_version_evidence_market_dependencies(
         "availability": "AVAILABLE",
         "evidence": {
             "availability": "AVAILABLE" if evidence_rows else ("NO_MATCHING_REFERENCES" if registry_ids else "NOT_REPORTED"),
+            "observed_registry_object_count": int(evidence_summary.get("evidence_count") or observed_scope.get("evidence_count") or len(registry_ids)),
+            "canonical_reference_id_count": len(registry_ids),
+            "source_count": evidence_summary.get("source_count", observed_scope.get("source_count")),
+            "independent_source_count": evidence_summary.get("independent_source_count"),
+            "evidence_type_counts": _profile_safe_value(evidence_summary.get("evidence_type_counts")) or {},
+            "eligible_evidence_type_counts": _profile_safe_value(evidence_summary.get("eligible_evidence_type_counts")) or {},
+            "object_coverage_ratio": evidence_summary.get("object_coverage_ratio"),
+            "eligible_object_coverage_ratio": evidence_summary.get("eligible_object_coverage_ratio"),
+            "evidence_class_coverage_ratio": evidence_summary.get("evidence_class_coverage_ratio"),
+            "required_evidence_class_count": evidence_summary.get("required_evidence_class_count"),
+            "observed_required_evidence_class_count": evidence_summary.get("observed_required_evidence_class_count"),
+            "eligible_required_evidence_class_count": evidence_summary.get("eligible_required_evidence_class_count"),
+            "eligible_evidence_class_coverage_ratio": evidence_summary.get("eligible_evidence_class_coverage_ratio"),
+            "required_requirement_count": evidence_summary.get("required_requirement_count"),
+            "mapped_required_requirement_count": evidence_summary.get("mapped_required_requirement_count"),
+            "matched_required_requirement_count": evidence_summary.get("matched_required_requirement_count"),
+            "missing_required_requirement_count": evidence_summary.get("missing_required_requirement_count"),
+            "requirement_mapping_coverage_ratio": evidence_summary.get("requirement_mapping_coverage_ratio"),
+            "requirement_status": _profile_safe_value(evidence_summary.get("requirement_status")) or {},
+            "missing_required": _profile_safe_value(evidence_summary.get("missing_required")) or [],
+            "conflicts": _profile_safe_value(evidence_summary.get("conflicts")) or [],
+            "capabilities": _profile_safe_value(evidence_summary.get("capabilities")) or [],
+            "evidence_quality": evidence_summary.get("evidence_quality"),
+            "primary_tier": evidence_summary.get("primary_tier"),
+            "freshness_status": evidence_summary.get("freshness_status"),
+            "reconciliation_status": evidence_summary.get("reconciliation_status"),
+            "coverage_basis": evidence_summary.get("coverage_basis"),
+            "source_count_state": evidence_summary.get("source_count_state"),
+            "registry_generated_at": _iso(evidence_summary.get("registry_generated_at")),
+            "registry_snapshot_id": evidence_summary.get("registry_snapshot_id") or observed_scope.get("registry_snapshot_id"),
             "owner": "EVIDENCE_REGISTRY",
             "reference_count": int(evidence_summary.get("evidence_count") or len(registry_ids)),
             "eligible_reference_count": evidence_summary.get("eligible_count"),
@@ -1244,13 +1425,27 @@ def get_institutional_subject_claim_version_market_context(
         claim_id=claim_id, version_number=version_number,
     )
     market = (
-        db.query(MarketEnvironmentClaimContextSnapshot)
+        db.query(
+            MarketEnvironmentClaimContextSnapshot.id,
+            MarketEnvironmentClaimContextSnapshot.snapshot_version,
+            MarketEnvironmentClaimContextSnapshot.snapshot_hash,
+            MarketEnvironmentClaimContextSnapshot.context_status,
+            MarketEnvironmentClaimContextSnapshot.market_scope_code,
+            MarketEnvironmentClaimContextSnapshot.scope_period_start,
+            MarketEnvironmentClaimContextSnapshot.scope_period_end,
+            MarketEnvironmentClaimContextSnapshot.dimension_codes,
+            func.jsonb_array_length(MarketEnvironmentClaimContextSnapshot.observation_references).label("observation_reference_count"),
+            func.jsonb_array_length(MarketEnvironmentClaimContextSnapshot.environment_state_references).label("environment_state_reference_count"),
+            MarketEnvironmentClaimContextSnapshot.created_at,
+            MarketEnvironmentClaimContextSnapshot.relevance_basis,
+        )
         .filter(
             MarketEnvironmentClaimContextSnapshot.workspace_id == workspace_id,
             MarketEnvironmentClaimContextSnapshot.claim_id == claim_id,
             MarketEnvironmentClaimContextSnapshot.version_number == version_number,
         )
         .order_by(MarketEnvironmentClaimContextSnapshot.snapshot_version.desc())
+        .limit(1)
         .first()
     )
     identity = {
@@ -1271,21 +1466,21 @@ def get_institutional_subject_claim_version_market_context(
         }
     return {
         **identity,
-        "availability": "AVAILABLE" if str(market.context_status or "").upper() in {"AVAILABLE", "PARTIAL", "CONTEXTUAL"} else str(market.context_status or "UNKNOWN").upper(),
+        "availability": "AVAILABLE" if str(market[3] or "").upper() in {"AVAILABLE", "PARTIAL", "CONTEXTUAL"} else str(market[3] or "UNKNOWN").upper(),
         "owner": "MARKET_ENVIRONMENT",
         "market_context": {
-            "snapshot_id": str(market.id),
-            "snapshot_version": int(market.snapshot_version),
-            "snapshot_hash": str(market.snapshot_hash),
-            "context_status": str(market.context_status),
-            "market_scope_code": str(market.market_scope_code),
-            "period_start": market.scope_period_start.isoformat() if market.scope_period_start else None,
-            "period_end": market.scope_period_end.isoformat() if market.scope_period_end else None,
-            "dimension_codes": _profile_safe_value(market.dimension_codes) or [],
-            "observation_reference_count": len(market.observation_references or []),
-            "environment_state_reference_count": len(market.environment_state_references or []),
-            "materialized_at": _iso(market.created_at),
-            "relevance_basis": _profile_safe_value(market.relevance_basis) or {},
+            "snapshot_id": str(market[0]),
+            "snapshot_version": int(market[1]),
+            "snapshot_hash": str(market[2]),
+            "context_status": str(market[3]),
+            "market_scope_code": str(market[4]),
+            "period_start": market[5].isoformat() if market[5] else None,
+            "period_end": market[6].isoformat() if market[6] else None,
+            "dimension_codes": _profile_safe_value(market[7]) or [],
+            "observation_reference_count": int(market[8] or 0),
+            "environment_state_reference_count": int(market[9] or 0),
+            "materialized_at": _iso(market[10]),
+            "relevance_basis": _profile_safe_value(market[11]) or {},
         },
         "notice": "Market Environment context is source-owned and exact-version scoped. PTL does not derive market observations, eligibility or environment state.",
         "read_mode": "EXACT_CLAIM_VERSION_MARKET_ENVIRONMENT_READ_ONLY",
