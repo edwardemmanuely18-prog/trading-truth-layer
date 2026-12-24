@@ -103,8 +103,12 @@ _NATIVE_CUSTOM_FIELDS = {
     "symbol", "description", "account_value", "available_funds",
 }
 _NATIVE_SNAPSHOT_TYPES = {
-    "ACCOUNT", "BALANCE", "EQUITY", "MARGIN", "BUYING_POWER",
+    "ACCOUNT", "BALANCE", "EQUITY", "MARGIN", "BUYING_POWER", "COLLATERAL",
     "SYMBOL", "INSTRUMENT", "PRICE", "QUOTE", "MARKET_DATA",
+}
+_NATIVE_EVENT_TYPES = {
+    "DEPOSIT", "WITHDRAWAL", "CASH_FUNDING_TRANSACTION", "FEE_COMMISSION",
+    "DIVIDEND_INCOME", "CORPORATE_ACTION", "ADJUSTMENT", "ACTIVITY", "HISTORY",
 }
 
 
@@ -217,7 +221,12 @@ def _native_numeric_map(value: Any, *, field_name: str, allowed: set[str]) -> di
 
 def _native_redact_account_identity(value: Any) -> Any:
     """Remove account-identifying values from the retained raw provider payload."""
-    blocked = {"account_id", "ctid_trader_account_id", "ctidtraderaccountid", "login"}
+    blocked = {
+        "account_id", "accountid", "ctid_trader_account_id",
+        "ctidtraderaccountid", "login", "broker_account_id",
+        "brokeraccountid", "provider_account_id", "provideraccountid",
+        "account_number", "accountnumber",
+    }
     if isinstance(value, Mapping):
         return {
             str(key): _native_redact_account_identity(item)
@@ -289,10 +298,11 @@ def _native_raw_evidence(
         allowed=_NATIVE_PROVIDER_ID_KEYS,
     )
     if evidence_type_value == "ACCOUNT" and not provider_ids:
-        # This is the provider's already-approved account, not a client-selected
-        # workspace or tenant identity. Reuse the exact encrypted binding value
-        # only when the provider omitted a distinct account-reference object ID.
-        provider_ids["external_id"] = str(provider_account_id)
+        # Never copy the decrypted provider account identifier into the
+        # provider-ID payload. The approved opaque account reference is the
+        # stable correlation token; the protected account ID stays only in
+        # the typed account metadata owned by the UEA transport.
+        provider_ids["external_id"] = str(account_ref)
 
     required_identifier_fields = {
         "ORDER": ("order_id", "ticket_id", "external_id"),
@@ -396,6 +406,14 @@ def _native_raw_evidence(
         raise ProviderEnrollmentError(
             "native_evidence_observation_timestamp_required",
             f"{evidence_type_value} evidence must include its provider observation timestamp.",
+            http_status=422,
+        )
+    elif evidence_type_value in _NATIVE_EVENT_TYPES and not (
+        timing_values["executed_at"] or timing_values["created_at"] or timing_values["observed_at"]
+    ):
+        raise ProviderEnrollmentError(
+            "native_evidence_semantic_timestamp_required",
+            f"{evidence_type_value} evidence must include its provider event or observation timestamp.",
             http_status=422,
         )
 
