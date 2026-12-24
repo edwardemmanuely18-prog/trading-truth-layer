@@ -169,6 +169,17 @@ class ClamAVNetworkScanner:
         if not self.host or not 1 <= self.port <= 65535 or not 1 <= self.timeout_seconds <= 60:
             raise ValueError("ClamAV scanner configuration is invalid")
 
+    def health_check(self) -> None:
+        try:
+            with socket.create_connection((self.host, self.port), timeout=self.timeout_seconds) as stream:
+                stream.settimeout(self.timeout_seconds)
+                stream.sendall(b"zPING\\x00")
+                response = stream.recv(64).strip()
+        except (OSError, TimeoutError, socket.timeout):
+            raise FeedbackAttachmentScanError("FEEDBACK_ATTACHMENT_SCANNER_UNAVAILABLE") from None
+        if response != b"PONG":
+            raise FeedbackAttachmentScanError("FEEDBACK_ATTACHMENT_SCANNER_FAILED")
+
     def scan(self, content: bytes) -> None:
         if not isinstance(content, bytes) or not content:
             raise FeedbackAttachmentValidationError("FEEDBACK_ATTACHMENT_EMPTY")
