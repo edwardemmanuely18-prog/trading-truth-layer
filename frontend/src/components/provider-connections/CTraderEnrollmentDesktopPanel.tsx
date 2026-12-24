@@ -85,10 +85,7 @@ export default function CTraderEnrollmentDesktopPanel({
             environment,
             synchronization_profile: synchronizationProfile,
             evidence_categories: evidenceCategories,
-            metadata: {
-              enrollment_origin: "desktop_provider_connections",
-              authorization_scope: "accounts",
-            },
+            metadata: {},
           }),
         },
       );
