@@ -296,7 +296,7 @@ def test_fc_p02_form_catalogue_route_is_workspace_authenticated_and_attachment_r
     tree = ast.parse(route)
     routes = {}
     for node in tree.body:
-        if isinstance(node, ast.FunctionDef):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             routes[node.name] = [ast.unparse(d) for d in node.decorator_list]
 
     forms_decorators = " ".join(routes.get("feedback_forms", []))
