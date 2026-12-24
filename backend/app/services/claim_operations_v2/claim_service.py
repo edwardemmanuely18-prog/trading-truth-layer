@@ -903,6 +903,25 @@ def _compact_trust_intelligence_for_persistence(value: Any) -> dict[str, Any]:
     return compact
 
 
+
+def _prepare_snapshot_bundle_for_persistence(bundle: Any) -> Any:
+    """Return a persistence-only bundle with the existing TI compaction applied.
+
+    This is deliberately non-mutating: live materialization and PTL projections
+    retain the complete in-memory Trust Intelligence result, while recursive
+    snapshot serialization receives the smaller claim-scoped persistence view.
+    """
+    raw_trust_intelligence = getattr(bundle, "trust_intelligence", None)
+    if not isinstance(raw_trust_intelligence, Mapping):
+        return bundle
+    compact_trust_intelligence = _compact_trust_intelligence_for_persistence(
+        raw_trust_intelligence
+    )
+    if compact_trust_intelligence is raw_trust_intelligence:
+        return bundle
+    return replace(bundle, trust_intelligence=compact_trust_intelligence)
+
+
 CLAIM_LIBRARY_ANALYTICAL_CAPABILITIES: dict[str, dict[str, tuple[str, ...]]] = {
     "IDENTITY": {
         "tps": (),
@@ -6011,17 +6030,7 @@ class SQLAlchemyUCSApplicationPersistence:
         # workspace-wide read-model expansions, creating an avoidable transient
         # peak at the exact memory-sensitive persistence boundary. This is
         # non-mutating: the live materialization bundle/result remains complete.
-        serialization_bundle = bundle
-        raw_bundle_ti = getattr(bundle, "trust_intelligence", None)
-        if isinstance(raw_bundle_ti, Mapping):
-            compact_bundle_ti = _compact_trust_intelligence_for_persistence(
-                raw_bundle_ti
-            )
-            if compact_bundle_ti is not raw_bundle_ti:
-                serialization_bundle = replace(
-                    bundle,
-                    trust_intelligence=compact_bundle_ti,
-                )
+        serialization_bundle = _prepare_snapshot_bundle_for_persistence(bundle)
 
         canonical_serialize_started = perf_counter()
         payload = _canonical_to_json(serialization_bundle)
