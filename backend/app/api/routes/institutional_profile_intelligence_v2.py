@@ -1216,6 +1216,144 @@ def get_institutional_subject_claim_version_evidence_assurance(
     }
 
 
+
+@router.get("/claims/{claim_id}/versions/{version_number}/investigations")
+@with_workspace_rls_context
+def get_institutional_subject_claim_version_investigations(
+    workspace_id: int,
+    subject_id: UUID,
+    claim_id: int,
+    version_number: int,
+    access_purpose: str = Header(..., alias="X-IIS-Access-Purpose", min_length=8, max_length=2_000),
+    authorization: Any = Depends(_IIS_READ),
+    db: Session = Depends(get_db),
+    ucs: Any = Depends(get_ucs_service),
+    _ptl_access: Any = Depends(_PTL_SUBJECT_READ),
+    _ptl_page_access: Any = Depends(_PTL_PROFILE_PAGE),
+    _claims_access: Any = Depends(_CLAIMS_READ),
+) -> dict[str, Any]:
+    """Return only case-level-authorized IIS cases explicitly tied to this exact subject/claim version."""
+    if claim_id < 1 or version_number < 1:
+        raise HTTPException(status_code=422, detail={"code": "institutional_claim_version_identity_invalid"})
+    claim = _load_exact_subject_claim_version(
+        db=db, ucs=ucs, workspace_id=workspace_id, subject_id=subject_id,
+        claim_id=claim_id, version_number=version_number,
+    )
+    profile_id = str(_active_institution_subject(
+        db, workspace_id=workspace_id, subject_id=subject_id
+    )[1].institutional_profile_id)
+    principal_id = str(getattr(authorization, "user_id", "") or "")
+    if not principal_id:
+        raise HTTPException(status_code=401, detail={"code": "iis_principal_required"})
+    try:
+        accessible = InvestigationCenterService(db).list_accessible(
+            workspace_id=workspace_id,
+            principal_id=principal_id,
+            status=None,
+            claim_id=claim_id,
+            limit=_MAX_IIS_CASES,
+            subject_reference={"type": "INSTITUTION", "id": profile_id},
+        )
+    except EntitlementError as exc:
+        raise HTTPException(status_code=exc.http_status, detail={"code": exc.code, "message": exc.message}) from exc
+
+    # Keep only exact version matches, then revalidate case-level purpose,
+    # READ action, clearance, assignment boundary and conflicts immediately
+    # before requesting the detail projection.
+    output: list[dict[str, Any]] = []
+    safe_case_fields = (
+        "investigation_id", "title", "case_type", "status",
+        "case_classification", "materiality", "detected_at",
+        "created_at", "updated_at",
+    )
+    safe_finding_fields = (
+        "finding_id", "finding_type", "title", "summary", "description",
+        "status", "materiality", "severity", "detected_at", "created_at",
+        "updated_at", "evidence_count", "source_reference_count",
+        "recommendation",
+    )
+    safe_remediation_fields = (
+        "remediation_id", "title", "summary", "description", "status",
+        "priority", "due_at", "completed_at", "created_at", "updated_at",
+    )
+    for candidate in accessible:
+        if int(candidate.get("claim_id") or 0) != claim_id:
+            continue
+        if int(candidate.get("version_number") or 0) != version_number:
+            continue
+        subject_reference = candidate.get("subject_reference_json")
+        if not isinstance(subject_reference, Mapping):
+            continue
+        if str(subject_reference.get("type") or "").upper() != "INSTITUTION":
+            continue
+        if str(subject_reference.get("id") or "") != profile_id:
+            continue
+        investigation_id = str(candidate.get("investigation_id") or "")
+        if not investigation_id:
+            continue
+        try:
+            require_case_access(
+                db,
+                workspace_id=workspace_id,
+                investigation_id=investigation_id,
+                principal_id=principal_id,
+                action="READ",
+                purpose=access_purpose,
+            )
+            detail = InvestigationCenterService(db).get_case_detail(
+                workspace_id=workspace_id,
+                investigation_id=investigation_id,
+            )
+        except (CaseAccessDenied, KeyError):
+            continue
+        except EntitlementError as exc:
+            raise HTTPException(status_code=exc.http_status, detail={"code": exc.code, "message": exc.message}) from exc
+
+        raw_case = detail.get("case") if isinstance(detail.get("case"), Mapping) else candidate
+        case_projection = {
+            key: _iso(raw_case.get(key)) if key.endswith("_at") else raw_case.get(key)
+            for key in safe_case_fields if raw_case.get(key) is not None
+        }
+        def project_rows(raw_rows: Any, allowed: tuple[str, ...], limit: int) -> list[dict[str, Any]]:
+            if not isinstance(raw_rows, (list, tuple)):
+                return []
+            rows: list[dict[str, Any]] = []
+            for raw in raw_rows[:limit]:
+                if not isinstance(raw, Mapping):
+                    continue
+                projected: dict[str, Any] = {}
+                for key in allowed:
+                    value = raw.get(key)
+                    if value is None:
+                        continue
+                    projected[key] = _iso(value) if key.endswith("_at") else _profile_safe_value(value)
+                if projected:
+                    rows.append(projected)
+            return rows
+
+        output.append({
+            "case": case_projection,
+            "findings": project_rows(detail.get("findings"), safe_finding_fields, 20),
+            "remediations": project_rows(detail.get("remediations"), safe_remediation_fields, 20),
+            "read_mode": "EXACT_SUBJECT_CLAIM_VERSION_CASE_ACCESS_REVALIDATED",
+        })
+
+    return {
+        "workspace_id": int(workspace_id),
+        "subject_id": str(subject_id),
+        "claim_id": claim_id,
+        "version_number": version_number,
+        "pillar_number": int(claim.specification.pillar_number),
+        "availability": "AVAILABLE" if output else "NO_AUTHORIZED_MATCHING_CASES",
+        "investigation_count": len(output),
+        "investigations": output,
+        "candidate_limit": _MAX_IIS_CASES,
+        "may_have_more": len(accessible) == _MAX_IIS_CASES,
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "notice": "Only exact subject/claim/version cases passing current IIS case-level READ and purpose checks are returned. Empty results do not establish that no other restricted case exists.",
+    }
+
+
 @router.get("/investigations")
 @with_workspace_rls_context
 def get_institutional_subject_investigations(
