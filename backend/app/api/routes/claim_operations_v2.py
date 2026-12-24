@@ -2039,13 +2039,14 @@ def start_ucs_claim_lifecycle_async(
         and reservation.lease_expires_at is not None
         and reservation.lease_expires_at > datetime.now(timezone.utc)
     ):
-        existing_progress = _get_materialization_progress(reservation.operation_id)
-        return _materialization_progress_response(existing_progress or {
+        existing_progress = _get_lifecycle_progress(operation_id)
+        return _lifecycle_progress_response(existing_progress or {
             "workspace_id": workspace_id, "claim_id": claim_id,
-            "version_number": canonical_version, "claim_type": claim.specification.claim_type.value,
-            "status": "RUNNING", "operation_id": reservation.operation_id,
-            "progress_percent": 1, "stage": "Running", "stage_index": 1, "stage_count": 13,
-            "message": "The durable materialization request is already owned by an active worker lease.",
+            "version_number": canonical_version,
+            "claim_type": claim.specification.claim_type.value,
+            "action": action, "status": "RUNNING", "operation_id": operation_id,
+            "progress_percent": 1, "stage": "Running", "stage_index": 1, "stage_count": 5,
+            "message": "The durable lifecycle request is already owned by an active worker lease.",
             "metadata": {"request_id": reservation.request_id},
         })
     _require_ucs_heavy_operation_capacity()
@@ -2926,13 +2927,14 @@ def materialize_ucs_claim(
         and reservation.lease_expires_at is not None
         and reservation.lease_expires_at > datetime.now(timezone.utc)
     ):
-        return _lifecycle_progress_response(existing_progress or {
+        existing_progress = _get_materialization_progress(reservation.operation_id)
+        return _materialization_progress_response(existing_progress or {
             "workspace_id": workspace_id, "claim_id": claim_id,
             "version_number": canonical_version,
             "claim_type": claim.specification.claim_type.value,
-            "action": action, "status": "RUNNING", "operation_id": operation_id,
-            "progress_percent": 1, "stage": "Running", "stage_index": 1, "stage_count": 5,
-            "message": "The durable lifecycle request is already owned by an active worker lease.",
+            "status": "RUNNING", "operation_id": reservation.operation_id,
+            "progress_percent": 1, "stage": "Running", "stage_index": 1, "stage_count": 13,
+            "message": "The durable materialization request is already owned by an active worker lease.",
             "metadata": {"request_id": reservation.request_id},
         })
     _require_ucs_heavy_operation_capacity()
