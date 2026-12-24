@@ -173,7 +173,7 @@ def test_registry_inventory_covers_every_registered_endpoint_and_records_securit
         assert len(observed_bindings) == 1, (
             row["route_id"], policy_id, sorted(dependencies), sorted(accepted_bindings)
         )
-    assert sum(row["coverage_status"] == "existing_v2_dependency_review" for row in ROUTE_INVENTORY) == 120
+    assert sum(row["coverage_status"] == "existing_v2_dependency_review" for row in ROUTE_INVENTORY) == 121
     assert sum(row["coverage_status"] == "v2_dependency_alias_resolved_review_required" for row in ROUTE_INVENTORY) == 171
     assert sum(row.get("lifecycle_class") == "legacy_compatibility" for row in ROUTE_INVENTORY) == 7
     inventory_payload = json.loads(
@@ -416,7 +416,7 @@ def test_live_fastapi_route_graph_matches_the_source_controlled_inventory():
     assert len(report.legacy_duplicate_exemptions) == 4
     assert report.unresolved_duplicate_method_paths == ()
     assert report.policy_enforced_route_count == 174
-    # Four cTrader OAuth operations share their existing policy; the two IIS
+    # Six cTrader OAuth operations share their existing policy; the two IIS
     # report operations remain independently measured as capability-alias routes.
     # These coverage counters do not imply authorization readiness.
     # The IIS case-events route is inventoried with its existing analysis-read dependency alias.
@@ -424,7 +424,7 @@ def test_live_fastapi_route_graph_matches_the_source_controlled_inventory():
     # overview entitlement gate. IIS Action Oversight retains _IIS_READ and the
     # purpose-bound case authorization service. Neither adds a new route-policy grant.
     # WLC lifecycle routes remain policy-registry coverage, not dependency-alias guards.
-    assert report.existing_v2_guard_route_count == 291
+    assert report.existing_v2_guard_route_count == 292
     assert report.v2_dependency_alias_route_count == 171
     assert report.dependency_alias_bindings_missing == ()
     assert report.account_session_guard_route_count == 8
@@ -696,7 +696,7 @@ def test_provider_connections_operations_are_policy_bound_and_deletion_is_govern
     assert all(row["coverage_status"] == "v2_route_policy_registry" for row in provider_rows)
     assert len({row["policy_id"] for row in provider_rows}) == 15
     oauth_rows = [row for row in provider_rows if "/ctrader/oauth/" in row["path"]]
-    assert len(oauth_rows) == 4
+    assert len(oauth_rows) == 6
     assert {row["policy_id"] for row in oauth_rows} == {"workspace.provider_connections.verify.manage"}
     assert all(row["required_domain"] == "evidence_acquisition" for row in oauth_rows)
     assert all(row["minimum_level"] == "operating" for row in oauth_rows)
