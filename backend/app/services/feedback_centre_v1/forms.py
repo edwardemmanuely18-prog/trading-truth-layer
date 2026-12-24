@@ -147,6 +147,28 @@ def validate_release_identifier(value: str | None) -> str | None:
     return value
 
 
+def validate_bug_report_fields(
+    feedback_type_code: str,
+    *,
+    expected_outcome: str | None,
+    actual_outcome: str | None,
+    reproduction_steps: str | None,
+) -> None:
+    if feedback_type_code != "bug_report":
+        return
+    missing = [
+        name
+        for name, value in (
+            ("expected_outcome", expected_outcome),
+            ("actual_outcome", actual_outcome),
+            ("reproduction_steps", reproduction_steps),
+        )
+        if not value or not str(value).strip()
+    ]
+    if missing:
+        raise ValueError("FEEDBACK_BUG_REPORT_REQUIRED_FIELDS:" + ",".join(missing))
+
+
 def validate_form_answers(feedback_type_code: str, answers: object) -> dict[str, str]:
     if answers is None:
         return {}
