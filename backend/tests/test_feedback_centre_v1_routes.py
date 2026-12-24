@@ -27,6 +27,11 @@ def feedback_route_client(monkeypatch):
         created=[],
         rls_context_calls=[],
         db=object(),
+        detail_not_found=False,
+        reply_not_found=False,
+        reply_conflict=False,
+        platform_grant_denied=False,
+        shared_list={"items": [], "limit": 25, "next_cursor": None},
     )
 
     class V2WorkspaceAuthorization:
@@ -93,19 +98,67 @@ def feedback_route_client(monkeypatch):
             "duplicate_request": False,
         }
 
+    def get_customer_feedback_item(_db, **_kwargs):
+        if state.detail_not_found:
+            raise FeedbackNotFound("FEEDBACK_NOT_FOUND")
+        return {
+            "feedback_id": UUID("00000000-0000-4000-8000-000000000001"),
+            "workspace_id": 7,
+            "public_reference": "TTL-FB-2026-000001",
+            "feedback_type_code": "positive_feedback",
+            "sentiment_code": "positive",
+            "product_area_code": "dashboard",
+            "title": "Helpful dashboard",
+            "description": "The dashboard summary is clear.",
+            "expected_outcome": None,
+            "actual_outcome": None,
+            "reproduction_steps": None,
+            "frequency_code": None,
+            "user_impact": None,
+            "form_version": "1.0",
+            "form_answers": {"what_worked_well": "Clear status."},
+            "visibility": "PRIVATE",
+            "customer_status_label": "Received",
+            "customer_status_summary": None,
+            "customer_decision_code": None,
+            "customer_decision_rationale": None,
+            "created_at": datetime(2026, 12, 24, tzinfo=timezone.utc),
+            "updated_at": datetime(2026, 12, 24, tzinfo=timezone.utc),
+            "row_version": 1,
+            "messages": [],
+        }
+
+    def add_customer_feedback_message(_db, **kwargs):
+        if state.reply_not_found:
+            raise FeedbackNotFound("FEEDBACK_NOT_FOUND")
+        if state.reply_conflict:
+            raise FeedbackConflict("FEEDBACK_REPLY_WINDOW_CLOSED")
+        return {
+            "message_id": UUID("00000000-0000-4000-8000-000000000002"),
+            "author_kind": "CUSTOMER",
+            "body_text": kwargs["body_text"],
+            "created_at": datetime(2026, 12, 24, tzinfo=timezone.utc),
+        }
+
+    def require_active_platform_feedback_grant(*_args, **_kwargs):
+        if state.platform_grant_denied:
+            raise FeedbackAccessDenied("FEEDBACK_PLATFORM_CAPABILITY_REQUIRED")
+
     service = _module(
         "app.services.feedback_centre_v1.service",
         FeedbackAccessDenied=FeedbackAccessDenied,
         FeedbackConflict=FeedbackConflict,
         FeedbackNotFound=FeedbackNotFound,
-        add_customer_feedback_message=lambda *_args, **_kwargs: {},
+        add_customer_feedback_message=add_customer_feedback_message,
         create_feedback_item=create_feedback_item,
-        get_customer_feedback_item=lambda *_args, **_kwargs: {},
+        get_customer_feedback_item=get_customer_feedback_item,
         get_active_feedback_form_catalogue=get_active_feedback_form_catalogue,
         list_active_categories=list_active_categories,
-        list_customer_feedback=lambda *_args, **_kwargs: {"items": [], "limit": 25, "next_cursor": None},
+        list_customer_feedback=lambda _db, **kwargs: (
+            state.shared_list if kwargs.get("include_shared") else {"items": [], "limit": kwargs.get("limit", 25), "next_cursor": None}
+        ),
         list_platform_feedback_queue=lambda *_args, **_kwargs: [],
-        require_active_platform_feedback_grant=lambda *_args, **_kwargs: None,
+        require_active_platform_feedback_grant=require_active_platform_feedback_grant,
     )
 
     modules = {
@@ -268,3 +321,105 @@ def test_submission_endpoint_rejects_path_or_query_data_as_context(feedback_rout
 def test_feedback_router_does_not_expose_attachment_upload_before_storage_acceptance(feedback_route_client):
     paths = {route.path for route in feedback_route_client.router.routes}
     assert not any("attachment" in path.lower() or "upload" in path.lower() for path in paths)
+
+
+def test_customer_feedback_list_route_returns_authenticated_empty_page(feedback_route_client):
+    response = feedback_route_client.client.get("/api/workspaces/7/feedback/v1/items")
+
+    assert response.status_code == 200
+    assert response.json() == {"items": [], "limit": 25, "next_cursor": None}
+
+
+def test_customer_feedback_list_shared_scope_requires_capability(feedback_route_client):
+    response = feedback_route_client.client.get(
+        "/api/workspaces/7/feedback/v1/items?include_shared=true"
+    )
+
+    assert response.status_code == 403
+    assert feedback_route_client.state.rls_context_calls == []
+
+
+def test_customer_feedback_list_shared_scope_sets_rls_context(feedback_route_client):
+    feedback_route_client.state.capabilities.add("feedback.shared.read")
+    response = feedback_route_client.client.get(
+        "/api/workspaces/7/feedback/v1/items?include_shared=true"
+    )
+
+    assert response.status_code == 200
+    assert feedback_route_client.state.rls_context_calls == [(True, True)]
+
+
+def test_customer_feedback_detail_route_returns_versioned_customer_projection(feedback_route_client):
+    response = feedback_route_client.client.get(
+        "/api/workspaces/7/feedback/v1/items/00000000-0000-4000-8000-000000000001"
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["form_version"] == "1.0"
+    assert body["form_answers"] == {"what_worked_well": "Clear status."}
+    assert body["internal_severity"] is None
+
+
+def test_customer_feedback_detail_maps_not_found_to_404(feedback_route_client):
+    feedback_route_client.state.detail_not_found = True
+    response = feedback_route_client.client.get(
+        "/api/workspaces/7/feedback/v1/items/00000000-0000-4000-8000-000000000001"
+    )
+
+    assert response.status_code == 404
+    assert response.json()["detail"]["code"] == "FEEDBACK_NOT_FOUND"
+
+
+def test_customer_reply_route_returns_customer_visible_message(feedback_route_client):
+    response = feedback_route_client.client.post(
+        "/api/workspaces/7/feedback/v1/items/00000000-0000-4000-8000-000000000001/messages",
+        json={"body_text": "  Please let me know when it is reviewed.  "},
+    )
+
+    assert response.status_code == 201
+    assert response.json()["body_text"] == "Please let me know when it is reviewed."
+    assert response.json()["author_kind"] == "CUSTOMER"
+
+
+def test_customer_reply_route_maps_terminal_state_conflict_to_409(feedback_route_client):
+    feedback_route_client.state.reply_conflict = True
+    response = feedback_route_client.client.post(
+        "/api/workspaces/7/feedback/v1/items/00000000-0000-4000-8000-000000000001/messages",
+        json={"body_text": "Can I add context?"},
+    )
+
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "FEEDBACK_REPLY_WINDOW_CLOSED"
+
+
+def test_customer_reply_route_maps_not_found_to_404(feedback_route_client):
+    feedback_route_client.state.reply_not_found = True
+    response = feedback_route_client.client.post(
+        "/api/workspaces/7/feedback/v1/items/00000000-0000-4000-8000-000000000001/messages",
+        json={"body_text": "Can I add context?"},
+    )
+
+    assert response.status_code == 404
+
+
+def test_platform_feedback_queue_requires_an_active_grant(feedback_route_client):
+    feedback_route_client.state.platform_grant_denied = True
+    response = feedback_route_client.client.get("/api/platform/feedback/v1/queues/new")
+
+    assert response.status_code == 403
+    assert response.json()["detail"]["code"] == "FEEDBACK_PLATFORM_GRANT_REQUIRED"
+
+
+def test_platform_feedback_queue_sets_platform_rls_only_after_grant(feedback_route_client):
+    response = feedback_route_client.client.get("/api/platform/feedback/v1/queues/new")
+
+    assert response.status_code == 200
+    assert feedback_route_client.state.rls_context_calls == [(True, False)]
+
+
+def test_customer_route_rejects_workspace_context_mismatch(feedback_route_client):
+    response = feedback_route_client.client.get("/api/workspaces/8/feedback/v1/forms")
+
+    assert response.status_code == 403
+    assert response.json()["detail"]["code"] == "FEEDBACK_WORKSPACE_CONTEXT_MISMATCH"
