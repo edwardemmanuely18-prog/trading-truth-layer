@@ -22,7 +22,7 @@ from __future__ import annotations
 from datetime import date, datetime, time, timezone
 from math import ceil
 from time import perf_counter
-from typing import Any, Mapping
+from typing import Any, Iterable, Iterator, Mapping
 
 from app.services.evidence_registry_v2.persistence.database import (
     database_evidence_registry_persistence,
@@ -1218,8 +1218,54 @@ def get_v2_evidence_registry(
     ]
 
 
+def _iter_claim_workspace_records(
+    workspace_id: int,
+    *,
+    required_evidence_types: list[str] | tuple[str, ...],
+    registered_at_start: datetime | None = None,
+    registered_at_end: datetime | None = None,
+    preserve_order: bool = True,
+) -> Iterator[Any]:
+    """Yield bounded claim Registry records where the adapter supports it.
+
+    The production SQLAlchemy adapter streams one keyset page at a time. Older
+    test adapters and alternate implementations retain the list-based fallback.
+    All paths preserve the same canonical type and ClaimScope query boundaries.
+    """
+    normalized_types = sorted(
+        {str(value).strip().upper() for value in required_evidence_types if str(value).strip()}
+    )
+    query_types = _expand_evidence_type_query_variants(normalized_types)
+    iterator_loader = getattr(database_evidence_registry_persistence, "iter_claim_workspace_records", None)
+    if callable(iterator_loader):
+        yield from iterator_loader(
+            workspace_id,
+            evidence_types=list(query_types),
+            include_payload=True,
+            registered_at_start=registered_at_start,
+            registered_at_end=registered_at_end,
+            batch_size=100,
+        )
+        return
+
+    # Compatibility fallback for persistence adapters that implement only
+    # the existing list-returning contract. Sort before yielding so output
+    # ordering remains identical to the streamed production path.
+    fallback_records = _claim_workspace_records(
+        workspace_id,
+        required_evidence_types=normalized_types,
+        registered_at_start=registered_at_start,
+        registered_at_end=registered_at_end,
+        preserve_order=preserve_order,
+    )
+    fallback_records.sort(
+        key=lambda record: record.registered_at or datetime.min,
+        reverse=True,
+    )
+    yield from fallback_records
+
 def _project_claim_registry_records(
-    records: list[Any],
+    records: Iterable[Any],
 ) -> tuple[
     list[dict[str, Any]],
     dict[str, list[dict[str, Any]]],
@@ -1238,19 +1284,18 @@ def _project_claim_registry_records(
     Duplicate canonical identities remain visible in the flat compatibility
     list and are excluded only from the deduplicated evidence projection.
     """
-    record_count = len(records)
+    record_count = 0
     serialized_records: list[dict[str, Any]] = []
     evidence_by_type: dict[str, list[dict[str, Any]]] = {}
     raw_evidence_type_counts: dict[str, int] = {}
     semantic_evidence_type_counts: dict[str, int] = {}
     seen_canonical_ids: set[tuple[str, str]] = set()
 
-    for index in range(record_count):
-        source_record = records[index]
+    for source_record in records:
         serialized_record = _serialize_record(source_record)
-        # Release the hydrated object immediately. The stable serializer has
-        # selected the canonical and provenance payload references it needs.
-        records[index] = None
+        # The source domain record falls out of scope on the next iteration;
+        # no workspace-sized domain-record list is retained by this projection.
+        record_count += 1
         serialized_records.append(serialized_record)
 
         raw_evidence_type = str(serialized_record.get("evidence_type", "")).upper()
@@ -1280,7 +1325,6 @@ def _project_claim_registry_records(
         )
         evidence_by_type.setdefault(semantic_evidence_type, []).append(serialized_record)
 
-    records.clear()
     return (
         serialized_records,
         evidence_by_type,
@@ -1342,23 +1386,17 @@ def get_v2_claim_registry_context(
     registered_at_start, registered_at_end = _registered_at_scope_bounds(scope)
 
     context_profile_started = perf_counter()
-    records = _claim_workspace_records(
+    record_iterator = _iter_claim_workspace_records(
         workspace_id,
         required_evidence_types=normalized_types,
         registered_at_start=registered_at_start,
         registered_at_end=registered_at_end,
         preserve_order=preserve_order,
     )
-    registry_fetch_elapsed = perf_counter() - context_profile_started
 
-    sort_started = perf_counter()
-    records.sort(
-        key=lambda record: record.registered_at
-        or datetime.min,
-        reverse=True,
-    )
-    sort_elapsed = perf_counter() - sort_started
-
+    # The production persistence iterator pages and yields each domain record.
+    # Projection serializes it immediately, so the service never holds the
+    # complete ORM/domain population in parallel with serialized payloads.
     serialization_started = perf_counter()
     (
         serialized_records,
@@ -1366,8 +1404,10 @@ def get_v2_claim_registry_context(
         raw_evidence_type_counts,
         semantic_evidence_type_counts,
         record_count,
-    ) = _project_claim_registry_records(records)
+    ) = _project_claim_registry_records(record_iterator)
     serialization_elapsed = perf_counter() - serialization_started
+    registry_fetch_elapsed = serialization_elapsed
+    sort_elapsed = 0.0
 
     projection_started = perf_counter()
 
@@ -1469,7 +1509,7 @@ def get_v2_claim_registry_context(
             "workspace_id": workspace_id,
             "claim_id": claim_id,
             "claim_type": claim_type_value,
-            "record_count": len(records),
+            "record_count": record_count,
             "serialized_record_count": len(serialized_records),
             "registry_fetch_seconds": round(registry_fetch_elapsed, 6),
             "sort_seconds": round(sort_elapsed, 6),
