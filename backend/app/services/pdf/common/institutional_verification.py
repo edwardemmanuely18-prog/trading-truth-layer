@@ -31,7 +31,8 @@ def build_verification_page(
     if not isinstance(report_title, str) or not report_title.strip():
         raise ValueError("A report title is required.")
 
-    qr = build_qr(verification_url.strip(), size=104)
+    # Keep the QR inside the first table column after its horizontal padding.
+    qr = build_qr(verification_url.strip(), size=88)
     copy = [
         Paragraph("INDEPENDENT REPORT VERIFICATION", CAPTION_STYLE),
         Spacer(1, 5),
