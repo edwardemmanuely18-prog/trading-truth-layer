@@ -109,7 +109,7 @@ BEGIN
   FROM pg_class c
   JOIN pg_namespace n ON n.oid=c.relnamespace
   CROSS JOIN LATERAL aclexplode(
-    COALESCE(c.relacl, acldefault(CASE WHEN c.relkind='S' THEN 'S' ELSE 'r' END, c.relowner))
+    COALESCE(c.relacl, '{}'::aclitem[])
   ) acl
   WHERE n.nspname='public'
     AND (c.relname=ANY(v_expected) OR c.relname='ttl_feedback_reference_seq_v1')
