@@ -7,6 +7,13 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.services.feedback_centre_v1.forms import (
+    FORM_VERSION,
+    validate_context_route_key,
+    validate_form_answers,
+    validate_release_identifier,
+)
+
 FeedbackSentiment = Literal["positive", "negative", "neutral", "mixed", "unspecified"]
 FeedbackVisibility = Literal["PRIVATE", "WORKSPACE_SHARED"]
 FeedbackFrequency = Literal["once", "intermittent", "frequent", "every_attempt", "unknown"]
@@ -32,6 +39,7 @@ class FeedbackCreateRequest(BaseModel):
     contact_channel: Literal["IN_APP", "EMAIL_OPT_IN"] = "IN_APP"
     route_key: str | None = Field(default=None, max_length=160, pattern=r"^[a-zA-Z0-9/_{}.-]{1,160}$")
     release_identifier: str | None = Field(default=None, max_length=80, pattern=r"^[a-zA-Z0-9._+-]{1,80}$")
+    form_answers: dict[str, str] = Field(default_factory=dict)
 
     @field_validator("title", "description", "expected_outcome", "actual_outcome", "reproduction_steps", "user_impact", mode="before")
     @classmethod
@@ -51,10 +59,21 @@ class FeedbackCreateRequest(BaseModel):
             raise ValueError("Email contact is not enabled in FC-P02; use in-app contact.")
         return value
 
+    @field_validator("route_key")
+    @classmethod
+    def allowlisted_context_route(cls, value):
+        return validate_context_route_key(value)
+
+    @field_validator("release_identifier")
+    @classmethod
+    def safe_release_identifier(cls, value):
+        return validate_release_identifier(value)
+
     @model_validator(mode="after")
-    def prevent_security_details_in_ordinary_intake(self):
+    def validate_submission_contract(self):
         if self.feedback_type_code == "security_privacy":
             raise ValueError("Security/privacy submission uses the restricted intake flow, which is not enabled in FC-P02.")
+        self.form_answers = validate_form_answers(self.feedback_type_code, self.form_answers)
         return self
 
 
@@ -90,6 +109,8 @@ class FeedbackItemCustomerResponse(BaseModel):
     reproduction_steps: str | None
     frequency_code: str | None
     user_impact: str | None
+    form_version: str
+    form_answers: dict[str, str] = Field(default_factory=dict)
     visibility: FeedbackVisibility
     customer_status_label: str
     customer_status_summary: str | None
@@ -117,6 +138,7 @@ class FeedbackPageResponse(BaseModel):
 class FeedbackCreateResponse(BaseModel):
     feedback_id: UUID
     public_reference: str
+    form_version: str = FORM_VERSION
     workflow_status: str
     created_at: datetime
     duplicate_request: bool = False
