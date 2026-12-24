@@ -103,6 +103,10 @@ class ProviderConnectorModel(Base):
             "workspace_id", "public_key_fingerprint",
             name="uq_provider_connectors_workspace_key_fingerprint",
         ),
+        UniqueConstraint(
+            "credential_token_hash",
+            name="uq_provider_connectors_credential_token_hash",
+        ),
         Index(
             "ix_provider_connectors_workspace_provider_status",
             "workspace_id", "provider_key", "status",
@@ -119,6 +123,11 @@ class ProviderConnectorModel(Base):
     software_version = Column(String(64), nullable=False)
     device_label = Column(String(128), nullable=False)
     status = Column(String(32), nullable=False, default="pending", index=True)
+    pairing_challenge_hash = Column(String(64), nullable=True)
+    pairing_expires_at = Column(DateTime(timezone=True), nullable=True)
+    credential_token_hash = Column(String(64), nullable=True)
+    credential_issued_at = Column(DateTime(timezone=True), nullable=True)
+    credential_expires_at = Column(DateTime(timezone=True), nullable=True)
     paired_at = Column(DateTime(timezone=True), nullable=True)
     last_seen_at = Column(DateTime(timezone=True), nullable=True)
     revoked_at = Column(DateTime(timezone=True), nullable=True)
