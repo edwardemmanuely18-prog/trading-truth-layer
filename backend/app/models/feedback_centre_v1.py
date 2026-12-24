@@ -51,6 +51,8 @@ class FeedbackItemV1(Base):
         CheckConstraint("length(btrim(title)) BETWEEN 1 AND 160", name="ck_ttl_feedback_item_title_v1"),
         CheckConstraint("length(btrim(description)) BETWEEN 1 AND 10000", name="ck_ttl_feedback_item_description_v1"),
         CheckConstraint("jsonb_typeof(safe_context_json)='object' AND octet_length(safe_context_json::text) <= 8192", name="ck_ttl_feedback_item_safe_context_v1"),
+        CheckConstraint("length(btrim(form_version)) BETWEEN 1 AND 16", name="ck_ttl_feedback_item_form_version_v1"),
+        CheckConstraint("jsonb_typeof(form_answers_json)='object' AND octet_length(form_answers_json::text) <= 65536", name="ck_ttl_feedback_item_form_answers_v1"),
         Index("ix_ttl_feedback_items_submitter_created_v1", "workspace_id", "submitter_user_id", "created_at"),
         Index("ix_ttl_feedback_items_queue_v1", "workflow_status", "internal_priority", "updated_at"),
         Index("ix_ttl_feedback_items_product_area_v1", "workspace_id", "product_area_code", "created_at"),
