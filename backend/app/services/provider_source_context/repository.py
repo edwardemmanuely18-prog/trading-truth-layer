@@ -193,8 +193,15 @@ class ProviderSourceContextRepository:
         finally:
             db.close()
 
-    def get(self, workspace_id: int, psc_id: str) -> ProviderSourceContext | None:
-        db = self._session()
+    def get(
+        self,
+        workspace_id: int,
+        psc_id: str,
+        *,
+        db_session: Session | None = None,
+    ) -> ProviderSourceContext | None:
+        owns_session = db_session is None
+        db = db_session if db_session is not None else self._session()
         try:
             row = (
                 db.query(ProviderSourceContextModel)
@@ -206,7 +213,8 @@ class ProviderSourceContextRepository:
             )
             return self._context_from_model(row) if row else None
         finally:
-            db.close()
+            if owns_session:
+                db.close()
 
     def list(self, workspace_id: int) -> list[ProviderSourceContext]:
         db = self._session()
@@ -311,8 +319,14 @@ class ProviderSourceContextRepository:
             if owns_session:
                 db.close()
 
-    def update(self, context: ProviderSourceContext) -> None:
-        db = self._session()
+    def update(
+        self,
+        context: ProviderSourceContext,
+        *,
+        db_session: Session | None = None,
+    ) -> None:
+        owns_session = db_session is None
+        db = db_session if db_session is not None else self._session()
         try:
             row = (
                 db.query(ProviderSourceContextModel)
@@ -333,12 +347,17 @@ class ProviderSourceContextRepository:
                 "health_json", "created_by", "updated_at", "revoked_at", "archived_at",
             ):
                 setattr(row, field_name, getattr(mapped, field_name))
-            db.commit()
+            if owns_session:
+                db.commit()
+            else:
+                db.flush()
         except Exception:
-            db.rollback()
+            if owns_session:
+                db.rollback()
             raise
         finally:
-            db.close()
+            if owns_session:
+                db.close()
 
     def record_version(
         self,
@@ -351,8 +370,10 @@ class ProviderSourceContextRepository:
         actor_type: SourceLifecycleActorType,
         actor_id: str | None,
         effective_at: datetime,
+        db_session: Session | None = None,
     ) -> None:
-        db = self._session()
+        owns_session = db_session is None
+        db = db_session if db_session is not None else self._session()
         try:
             db.add(
                 ProviderSourceContextVersionModel(
@@ -368,12 +389,17 @@ class ProviderSourceContextRepository:
                     actor_id=actor_id,
                 )
             )
-            db.commit()
+            if owns_session:
+                db.commit()
+            else:
+                db.flush()
         except Exception:
-            db.rollback()
+            if owns_session:
+                db.rollback()
             raise
         finally:
-            db.close()
+            if owns_session:
+                db.close()
 
     def record_event(
         self,
@@ -391,8 +417,10 @@ class ProviderSourceContextRepository:
         reason: str | None,
         metadata: dict[str, Any],
         occurred_at: datetime,
+        db_session: Session | None = None,
     ) -> None:
-        db = self._session()
+        owns_session = db_session is None
+        db = db_session if db_session is not None else self._session()
         try:
             db.add(
                 ProviderSourceContextEventModel(
@@ -411,12 +439,17 @@ class ProviderSourceContextRepository:
                     occurred_at=occurred_at,
                 )
             )
-            db.commit()
+            if owns_session:
+                db.commit()
+            else:
+                db.flush()
         except Exception:
-            db.rollback()
+            if owns_session:
+                db.rollback()
             raise
         finally:
-            db.close()
+            if owns_session:
+                db.close()
 
     def update_provenance_and_bind_connection(
         self,
