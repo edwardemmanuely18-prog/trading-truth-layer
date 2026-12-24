@@ -466,8 +466,14 @@ BEGIN
   DROP POLICY IF EXISTS ttl_feedback_items_update_v1 ON public.ttl_feedback_items_v1;
   CREATE POLICY ttl_feedback_items_update_v1 ON public.ttl_feedback_items_v1
     FOR UPDATE TO ttl_app_runtime
-    USING (COALESCE(NULLIF(current_setting('ttl.feedback_record_manage',true),''),'false')='true')
-    WITH CHECK (COALESCE(NULLIF(current_setting('ttl.feedback_record_manage',true),''),'false')='true');
+    USING (
+      COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true'
+      AND COALESCE(NULLIF(current_setting('ttl.feedback_record_manage',true),''),'false')='true'
+    )
+    WITH CHECK (
+      COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true'
+      AND COALESCE(NULLIF(current_setting('ttl.feedback_record_manage',true),''),'false')='true'
+    );
 
   DROP POLICY IF EXISTS ttl_feedback_messages_select_v1 ON public.ttl_feedback_messages_v1;
   CREATE POLICY ttl_feedback_messages_select_v1 ON public.ttl_feedback_messages_v1
@@ -500,7 +506,21 @@ BEGIN
   DROP POLICY IF EXISTS ttl_feedback_messages_insert_v1 ON public.ttl_feedback_messages_v1;
   CREATE POLICY ttl_feedback_messages_insert_v1 ON public.ttl_feedback_messages_v1
     FOR INSERT TO ttl_app_runtime WITH CHECK (
-      COALESCE(NULLIF(current_setting('ttl.feedback_respond_access',true),''),'false')='true'
+      (
+        COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true'
+        AND COALESCE(NULLIF(current_setting('ttl.feedback_respond_access',true),''),'false')='true'
+        AND author_user_id=NULLIF(current_setting('ttl.user_id',true),'')::integer
+        AND author_kind='TTL_STAFF'
+        AND visibility_class='CUSTOMER_VISIBLE'
+        AND EXISTS (SELECT 1 FROM public.ttl_feedback_items_v1 i
+          WHERE i.feedback_id=ttl_feedback_messages_v1.feedback_id
+            AND i.workspace_id=ttl_feedback_messages_v1.workspace_id
+            AND (
+              i.feedback_type_code <> 'security_privacy'
+              OR COALESCE(NULLIF(current_setting('ttl.feedback_security_access',true),''),'false')='true'
+            )
+        )
+      )
       OR (
         workspace_id=NULLIF(current_setting('ttl.workspace_id',true),'')::integer
         AND author_user_id=NULLIF(current_setting('ttl.user_id',true),'')::integer
@@ -509,6 +529,7 @@ BEGIN
           WHERE i.feedback_id=ttl_feedback_messages_v1.feedback_id
             AND i.workspace_id=ttl_feedback_messages_v1.workspace_id
             AND i.submitter_user_id=author_user_id
+            AND i.feedback_type_code <> 'security_privacy'
             AND i.workflow_status NOT IN ('RESOLVED','CLOSED'))
       )
     );
@@ -545,7 +566,13 @@ BEGIN
   DROP POLICY IF EXISTS ttl_feedback_events_insert_v1 ON public.ttl_feedback_events_v1;
   CREATE POLICY ttl_feedback_events_insert_v1 ON public.ttl_feedback_events_v1
     FOR INSERT TO ttl_app_runtime WITH CHECK (
-      COALESCE(NULLIF(current_setting('ttl.feedback_record_manage',true),''),'false')='true'
+      (
+        COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true'
+        AND COALESCE(NULLIF(current_setting('ttl.feedback_record_manage',true),''),'false')='true'
+        AND actor_user_id=NULLIF(current_setting('ttl.user_id',true),'')::integer
+        AND actor_kind='TTL_STAFF'
+        AND visibility_class='INTERNAL_ONLY'
+      )
       OR (
         workspace_id=NULLIF(current_setting('ttl.workspace_id',true),'')::integer
         AND actor_user_id=NULLIF(current_setting('ttl.user_id',true),'')::integer
@@ -557,6 +584,7 @@ BEGIN
           WHERE i.feedback_id=ttl_feedback_events_v1.feedback_id
             AND i.workspace_id=ttl_feedback_events_v1.workspace_id
             AND i.submitter_user_id=actor_user_id
+            AND i.feedback_type_code <> 'security_privacy'
         )
       )
     );
@@ -601,8 +629,14 @@ BEGIN
   DROP POLICY IF EXISTS ttl_feedback_grants_manage_v1 ON public.ttl_feedback_platform_access_grants_v1;
   CREATE POLICY ttl_feedback_grants_manage_v1 ON public.ttl_feedback_platform_access_grants_v1
     FOR ALL TO ttl_app_runtime
-    USING (COALESCE(NULLIF(current_setting('ttl.feedback_access_manage',true),''),'false')='true')
-    WITH CHECK (COALESCE(NULLIF(current_setting('ttl.feedback_access_manage',true),''),'false')='true');
+    USING (
+      COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true'
+      AND COALESCE(NULLIF(current_setting('ttl.feedback_access_manage',true),''),'false')='true'
+    )
+    WITH CHECK (
+      COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true'
+      AND COALESCE(NULLIF(current_setting('ttl.feedback_access_manage',true),''),'false')='true'
+    );
 
   DROP POLICY IF EXISTS ttl_feedback_security_platform_v1 ON public.ttl_feedback_security_payloads_v1;
   CREATE POLICY ttl_feedback_security_platform_v1 ON public.ttl_feedback_security_payloads_v1
