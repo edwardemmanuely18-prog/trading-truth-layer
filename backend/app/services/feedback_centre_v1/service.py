@@ -276,7 +276,11 @@ def create_feedback_item(
         raise
 
 
-def _customer_item(item: FeedbackItemV1, messages: list[FeedbackMessageV1] | None = None) -> dict[str, Any]:
+def _customer_item(
+    item: FeedbackItemV1,
+    messages: list[FeedbackMessageV1] | None = None,
+    attachments: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     # Deliberately omit internal severity, priority, assignment, safe context,
     # internal status, internal messages, storage keys, staff identities and AI.
     return {
@@ -303,6 +307,7 @@ def _customer_item(item: FeedbackItemV1, messages: list[FeedbackMessageV1] | Non
         "created_at": item.created_at,
         "updated_at": item.updated_at,
         "row_version": item.row_version,
+        "attachments": attachments or [],
         "messages": [
             {
                 "message_id": message.message_id,
@@ -371,8 +376,58 @@ def list_customer_feedback(
     rows = query.order_by(FeedbackItemV1.created_at.desc(), FeedbackItemV1.feedback_id.desc()).limit(limit + 1).all()
     has_more = len(rows) > limit
     rows = rows[:limit]
+    attachment_map: dict[UUID, list[dict[str, Any]]] = {row.feedback_id: [] for row in rows}
+    if rows:
+        visible_attachment_rows = (
+            db.query(FeedbackAttachmentV1)
+            .join(
+                FeedbackItemV1,
+                and_(
+                    FeedbackItemV1.feedback_id == FeedbackAttachmentV1.feedback_id,
+                    FeedbackItemV1.workspace_id == FeedbackAttachmentV1.workspace_id,
+                ),
+            )
+            .filter(
+                FeedbackAttachmentV1.feedback_id.in_([row.feedback_id for row in rows]),
+                FeedbackAttachmentV1.workspace_id == workspace_id,
+                FeedbackAttachmentV1.scan_status == "CLEAN",
+                FeedbackAttachmentV1.visibility_class == "CUSTOMER_VISIBLE",
+                FeedbackAttachmentV1.retention_state == "ACTIVE",
+                or_(
+                    FeedbackAttachmentV1.retention_expires_at.is_(None),
+                    FeedbackAttachmentV1.retention_expires_at > _utcnow(),
+                ),
+                FeedbackItemV1.feedback_type_code != "security_privacy",
+                or_(
+                    FeedbackItemV1.submitter_user_id == user_id,
+                    and_(
+                        include_shared,
+                        FeedbackItemV1.visibility == "WORKSPACE_SHARED",
+                    ),
+                ),
+            )
+            .order_by(FeedbackAttachmentV1.created_at.asc())
+            .all()
+        )
+        for attachment in visible_attachment_rows:
+            attachment_map[attachment.feedback_id].append({
+                "attachment_id": attachment.attachment_id,
+                "filename": attachment.original_filename,
+                "media_type": attachment.media_type,
+                "byte_length": attachment.byte_length,
+                "scan_status": "CLEAN",
+                "scanned_at": attachment.scanned_at,
+                "retention_expires_at": attachment.retention_expires_at,
+                "download_path": (
+                    f"/api/workspaces/{workspace_id}/feedback/v1/items/{attachment.feedback_id}"
+                    f"/attachments/{attachment.attachment_id}/content"
+                ),
+            })
     return {
-        "items": [_customer_item(row) for row in rows],
+        "items": [
+            _customer_item(row, attachments=attachment_map.get(row.feedback_id, []))
+            for row in rows
+        ],
         "limit": limit,
         "next_cursor": _encode_cursor(rows[-1]) if has_more and rows else None,
     }
@@ -410,7 +465,39 @@ def get_customer_feedback_item(
         .order_by(FeedbackMessageV1.created_at.asc())
         .all()
     )
-    return _customer_item(item, messages)
+    attachment_rows = (
+        db.query(FeedbackAttachmentV1)
+        .filter(
+            FeedbackAttachmentV1.feedback_id == feedback_id,
+            FeedbackAttachmentV1.workspace_id == workspace_id,
+            FeedbackAttachmentV1.scan_status == "CLEAN",
+            FeedbackAttachmentV1.visibility_class == "CUSTOMER_VISIBLE",
+            FeedbackAttachmentV1.retention_state == "ACTIVE",
+            or_(
+                FeedbackAttachmentV1.retention_expires_at.is_(None),
+                FeedbackAttachmentV1.retention_expires_at > _utcnow(),
+            ),
+        )
+        .order_by(FeedbackAttachmentV1.created_at.asc())
+        .all()
+    )
+    attachments = [
+        {
+            "attachment_id": attachment.attachment_id,
+            "filename": attachment.original_filename,
+            "media_type": attachment.media_type,
+            "byte_length": attachment.byte_length,
+            "scan_status": "CLEAN",
+            "scanned_at": attachment.scanned_at,
+            "retention_expires_at": attachment.retention_expires_at,
+            "download_path": (
+                f"/api/workspaces/{workspace_id}/feedback/v1/items/{feedback_id}"
+                f"/attachments/{attachment.attachment_id}/content"
+            ),
+        }
+        for attachment in attachment_rows
+    ]
+    return _customer_item(item, messages, attachments)
 
 
 def add_customer_feedback_message(
