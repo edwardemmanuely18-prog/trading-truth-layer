@@ -39,6 +39,10 @@ class Settings(BaseSettings):
     # Set per process: api, market_environment_worker, iec_dispatcher, billing_processor, notifications_dispatcher, notifications_source_projector, or trust_intelligence_projection_worker.
     TTL_DATABASE_SERVICE: str = "api"
 
+    # Feedback Centre V1 routes remain closed until the acceptance database,
+    # RLS contracts and FC-P02 release gate have been verified.
+    TTL_FEEDBACK_CENTRE_V1_ENABLED: bool = False
+
     # Dedicated Notifications V2 dispatcher. Disabled until the worker role and secret are provisioned.
     TTL_NOTIFICATIONS_DISPATCHER_ENABLED: bool = False
     TTL_NOTIFICATIONS_DISPATCHER_POLL_SECONDS: float = 5.0
