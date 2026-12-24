@@ -54,6 +54,7 @@ function CallbackContent() {
   const [accounts, setAccounts] = useState<AuthorizedAccount[]>([]);
   const [snapshot, setSnapshot] = useState<EnrollmentDiscoverySnapshot | null>(null);
   const [selected, setSelected] = useState("");
+  const [accountSelectionSaved, setAccountSelectionSaved] = useState(false);
   const [selecting, setSelecting] = useState(false);
 
   useEffect(() => {
@@ -146,9 +147,10 @@ function CallbackContent() {
           }
 
           setSnapshot(discovered);
-          const firstEligible = discovered.accounts.find((account) => account.eligible);
-          if (firstEligible) {
-            setSelected(firstEligible.account_ref);
+          const hasEligibleAccount = discovered.accounts.some((account) => account.eligible);
+          if (hasEligibleAccount) {
+            // Require deliberate selection; do not silently choose the first account.
+            setSelected("");
             setStatus("Select the exact demo or live account to bind to this new Provider Connection.");
           } else {
             setStatus("No account matches the selected environment. Return to the workspace, correct the environment, and start a new enrollment.");
@@ -236,18 +238,21 @@ function CallbackContent() {
         const workspacePath = `/workspaces/${encodeURIComponent(String(enrollmentClaims.workspace_id))}/provider-connections`;
         const enrollmentPath = `${workspacePath}/enrollments/${encodeURIComponent(enrollmentClaims.enrollment_id)}`;
 
-        await apiFetch(
-          `${enrollmentPath}/ctrader/accounts/select`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              snapshot_id: snapshot.snapshot_id,
-              revision: snapshot.revision,
-              account_ref: selected,
-            }),
-          },
-        );
+        if (!accountSelectionSaved) {
+          await apiFetch(
+            `${enrollmentPath}/ctrader/accounts/select`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                snapshot_id: snapshot.snapshot_id,
+                revision: snapshot.revision,
+                account_ref: selected,
+              }),
+            },
+          );
+          setAccountSelectionSaved(true);
+        }
 
         setStatus("Account selected. Creating the canonical Provider Connection…");
         const finalized = await apiFetch<{ provider_connection_id?: string }>(
