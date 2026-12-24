@@ -32,6 +32,7 @@ from app.schemas.feedback_centre_v1 import (
     FeedbackQueueItemResponse,
 )
 from app.services.authorization_v2.capabilities import FEEDBACK_SHARED_READ
+from app.services.feedback_centre_v1.forms import validate_form_version
 from app.services.feedback_centre_v1.service import (
     FeedbackAccessDenied,
     FeedbackConflict,
@@ -118,8 +119,9 @@ def submit_feedback(
         _require_shared_access(access)
         set_rls_feedback_context(db, shared_read=True)
     try:
+        validated_form_version = validate_form_version(form_version)
         submission = payload.model_dump()
-        submission["form_version"] = form_version
+        submission["form_version"] = validated_form_version
         return create_feedback_item(
             db,
             workspace_id=access.workspace_id,
