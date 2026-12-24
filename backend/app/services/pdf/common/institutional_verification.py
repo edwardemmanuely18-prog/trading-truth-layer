@@ -13,7 +13,7 @@ import qrcode
 from qrcode.constants import ERROR_CORRECT_H
 from reportlab.lib import colors
 from reportlab.lib.utils import ImageReader
-from reportlab.platypus import Flowable, KeepTogether, PageBreak, Paragraph, Spacer, Table, TableStyle
+from reportlab.platypus import Flowable, PageBreak, Paragraph, Spacer, Table, TableStyle
 
 from .institutional_sections import build_section_title
 from .institutional_theme import BODY_STYLE, CAPTION_STYLE, CONTENT_WIDTH, SPACE_MD, TTL_BORDER
@@ -92,7 +92,7 @@ def build_verification_page(
         ),
     ]
     panel = Table(
-        [[qr, KeepTogether(copy)]],
+        [[qr, copy]],
         colWidths=[112, CONTENT_WIDTH - 112],
         hAlign="LEFT",
     )
