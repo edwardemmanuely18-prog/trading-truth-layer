@@ -25,6 +25,11 @@ from app.services.audit_service import log_audit_event
 from app.services.feedback_centre_v1.forms import (
     FORM_VERSION,
     get_feedback_form_catalogue,
+    validate_bug_report_fields,
+    validate_context_route_key,
+    validate_form_answers,
+    validate_form_version,
+    validate_release_identifier,
 )
 
 
@@ -114,6 +119,19 @@ def create_feedback_item(
     idempotency_key: str,
     payload: dict[str, Any],
 ) -> dict[str, Any]:
+    payload = dict(payload)
+    payload["form_version"] = validate_form_version(str(payload.get("form_version") or FORM_VERSION))
+    payload["form_answers"] = validate_form_answers(
+        payload["feedback_type_code"], payload.get("form_answers")
+    )
+    validate_bug_report_fields(
+        payload["feedback_type_code"],
+        expected_outcome=payload.get("expected_outcome"),
+        actual_outcome=payload.get("actual_outcome"),
+        reproduction_steps=payload.get("reproduction_steps"),
+    )
+    payload["route_key"] = validate_context_route_key(payload.get("route_key"))
+    payload["release_identifier"] = validate_release_identifier(payload.get("release_identifier"))
     now = _utcnow()
     try:
         with db.begin_nested():
