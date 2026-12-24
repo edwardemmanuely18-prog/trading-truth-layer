@@ -1812,11 +1812,11 @@ def get_ucs_claim_lifecycle_status(
     return _lifecycle_progress_response(progress)
 
 
-@_bounded_ucs_heavy_operation(transfer_when_queued=True)
 @router.post(
     "/workspaces/{workspace_id}/claims/{claim_id}/ucs/lifecycle/start/{action}",
     response_model=UCSClaimLifecycleProgressResponse,
 )
+@_bounded_ucs_heavy_operation(transfer_when_queued=True)
 def start_ucs_claim_lifecycle_async(
     workspace_id: int,
     claim_id: int,
@@ -2642,12 +2642,12 @@ def _build_defined_state_payload(
     }
 
 
-@_bounded_ucs_heavy_operation(transfer_when_queued=True)
 @router.post(
     "/workspaces/{workspace_id}/claims/{claim_id}/ucs/materialize",
     response_model=UCSClaimMaterializationResponse,
     status_code=200,
 )
+@_bounded_ucs_heavy_operation(transfer_when_queued=True)
 def materialize_ucs_claim(
     workspace_id: int,
     claim_id: int,
