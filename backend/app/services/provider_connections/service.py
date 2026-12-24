@@ -8069,7 +8069,9 @@ class ProviderConnectionsService:
             credentials=credentials,
             credential_reference=credential_reference,
         )
-        if defer_runtime_activation:
+        if defer_runtime_activation and not native_connector_deferred:
+            # cTrader OAuth uses its dedicated server-held token bundle;
+            # native connector finalization intentionally has no OAuth tokens.
             desktop_credentials.update(token_bundle)
         connection_name = " ".join(connection_name.strip().split())
         if native_connector_deferred:
