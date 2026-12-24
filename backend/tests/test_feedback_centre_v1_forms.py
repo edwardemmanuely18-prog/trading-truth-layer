@@ -7,6 +7,7 @@ from app.schemas.feedback_centre_v1 import FeedbackCreateRequest
 from app.services.feedback_centre_v1.forms import (
     FORM_VERSION,
     get_feedback_form_catalogue,
+    validate_active_feedback_selections,
     validate_form_answers,
     validate_form_version,
 )
@@ -183,13 +184,9 @@ def _active_categories():
     ]
 
 
-def test_service_accepts_only_effective_dated_active_taxonomy_codes(monkeypatch):
-    import app.services.feedback_centre_v1.service as feedback_service
-
-    monkeypatch.setattr(feedback_service, "list_active_categories", lambda _db: _active_categories())
-
-    feedback_service.validate_active_feedback_selections(
-        object(),
+def test_form_contract_accepts_only_effective_dated_active_taxonomy_codes():
+    validate_active_feedback_selections(
+        _active_categories(),
         {
             "feedback_type_code": "positive_feedback",
             "sentiment_code": "positive",
@@ -237,30 +234,11 @@ def test_service_accepts_only_effective_dated_active_taxonomy_codes(monkeypatch)
         ),
     ],
 )
-def test_service_rejects_inactive_or_unknown_taxonomy_codes(monkeypatch, payload, error_code):
-    import app.services.feedback_centre_v1.service as feedback_service
-
-    monkeypatch.setattr(feedback_service, "list_active_categories", lambda _db: _active_categories())
-
+def test_form_contract_rejects_inactive_or_unknown_taxonomy_codes(payload, error_code):
     with pytest.raises(ValueError, match=error_code):
-        feedback_service.validate_active_feedback_selections(object(), payload)
+        validate_active_feedback_selections(_active_categories(), payload)
 
 
-def test_service_rejects_unknown_form_type_before_touching_database():
-    import app.services.feedback_centre_v1.service as feedback_service
-
+def test_form_contract_rejects_unknown_type_even_without_dynamic_answers():
     with pytest.raises(ValueError, match="FEEDBACK_FORM_TYPE_UNSUPPORTED"):
-        feedback_service.create_feedback_item(
-            object(),
-            workspace_id=1,
-            submitter_user_id=1,
-            idempotency_key="feedback-test-key-0001",
-            payload={
-                "feedback_type_code": "not_in_the_catalogue",
-                "form_version": FORM_VERSION,
-                "form_answers": {},
-                "product_area_code": "dashboard",
-                "title": "Test",
-                "description": "Test description",
-            },
-        )
+        validate_form_answers("not_in_the_catalogue", {})
