@@ -28,7 +28,6 @@ from app.services.provider_connections.enrollment_v2 import (
 )
 from app.services.provider_connections.service import provider_connections_service
 from app.services.provider_connections.models import ConnectionHealth, ConnectionStatus
-from app.services.provider_connections.credential_references import open_provider_account_identity
 from app.services.evidence_acquisition.desktop_trading_engine.engine import desktop_trading_engine
 from app.services.universal_evidence_adapter.domain.transport.raw_evidence import (
     EvidenceStatus,
@@ -245,7 +244,6 @@ def _native_raw_evidence(
     provider_key: str,
     provider_label: str,
     provider_connection_id: str,
-    provider_account_id: str,
     account_ref: str,
     account_projection: Mapping[str, Any],
     environment: str,
@@ -499,7 +497,10 @@ def _native_raw_evidence(
                 provider_version=str(connector_version or "") or None,
             ),
             account=BrokerAccountInformation(
-                broker_account_id=str(provider_account_id),
+                # Use the workspace-approved opaque account reference. The
+                # decrypted provider account number remains inside the encrypted
+                # enrollment binding and is never persisted into UEA metadata.
+                broker_account_id=str(account_ref),
                 broker_account_name=str(account_projection.get("account_name") or "") or None,
                 broker_account_type=str(account_projection.get("account_type") or "") or None,
                 account_state=str(account_projection.get("status") or "UNKNOWN").strip().upper(),
@@ -949,17 +950,6 @@ class NativeConnectorEnrollmentAdapter:
                 http_status=503,
             )
 
-        try:
-            provider_account_id = open_provider_account_identity(
-                str(binding.account_identity_ciphertext)
-            )
-        except Exception:
-            raise ProviderEnrollmentError(
-                "native_account_identity_unavailable",
-                "The protected provider account identity could not be opened. Re-discover and re-finalize this account.",
-                http_status=503,
-            ) from None
-
         metadata = dict(enrollment.metadata_json or {})
         environment = str(metadata.get("environment") or "demo").strip().lower()
         account_projection = dict(binding.account_projection_json or {})
@@ -973,7 +963,6 @@ class NativeConnectorEnrollmentAdapter:
                     provider_key=str(enrollment.provider_key),
                     provider_label=provider_label,
                     provider_connection_id=provider_connection_id,
-                    provider_account_id=str(provider_account_id),
                     account_ref=selected_account_ref,
                     account_projection=account_projection,
                     environment=environment,
@@ -1082,9 +1071,10 @@ class NativeConnectorEnrollmentAdapter:
                 )
                 from app.services.provider_source_context.models.enums import PSCState
 
-                psc = provider_source_context_service.get_for_provider_connection(
-                    workspace_id=int(workspace_id),
-                    provider_connection_id=provider_connection_id,
+                psc = provider_source_context_service.repository.get_by_provider_connection_id(
+                    int(workspace_id),
+                    provider_connection_id,
+                    db_session=db,
                 )
                 if psc is not None and psc.state == PSCState.DRAFT:
                     psc = provider_source_context_service.discover_from_connection(
