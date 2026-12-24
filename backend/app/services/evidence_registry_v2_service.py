@@ -1275,11 +1275,11 @@ def _project_claim_registry_records(
 ]:
     """Serialize claim Registry rows without retaining overlapping payload copies.
 
-    The flat records response and type-grouped evidence response share the
-    same serialized dictionary objects. The former path copied every row
-    into a second dictionary while also retaining all hydrated domain objects.
-    This implementation releases each hydrated object as soon as it has been
-    serialized and groups the canonical serialized object without copying it.
+    The flat records response and type-grouped evidence response retain their
+    existing, distinct top-level field contracts. The grouped projection makes
+    only a shallow dictionary copy; nested canonical/provenance payloads remain
+    shared. A one-record-at-a-time iterator prevents the full hydrated domain
+    population from coexisting with the serialized payload population.
 
     Duplicate canonical identities remain visible in the flat compatibility
     list and are excluded only from the deduplicated evidence projection.
