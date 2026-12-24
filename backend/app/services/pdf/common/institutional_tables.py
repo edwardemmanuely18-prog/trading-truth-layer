@@ -24,6 +24,10 @@ directly. Every table should flow through this module.
 
 from reportlab.lib import colors
 from reportlab.lib.units import inch
+from reportlab.lib.enums import TA_LEFT
+from reportlab.lib.styles import ParagraphStyle
+from reportlab.platypus import Paragraph
+from xml.sax.saxutils import escape
 
 from reportlab.platypus import (
     Table,
@@ -205,33 +209,58 @@ def _build_table(
     #
     rows = validate_table_rows(rows)
 
-    #
-    # Normalize every table cell into a string.
-    # This prevents unsupported objects from
-    # reaching ReportLab.
-    #
+    # Normalize scalar values into wrapping Paragraphs. Existing ReportLab
+    # flowables remain intact so specialist tables can still compose charts
+    # or other presentation components without being flattened to strings.
+    header_style = ParagraphStyle(
+        "TTLInstitutionalTableHeader",
+        fontName=TABLE_HEADER_FONT_NAME,
+        fontSize=TABLE_HEADER_FONT_SIZE,
+        leading=TABLE_HEADER_FONT_SIZE + 2,
+        textColor=colors.white,
+        alignment=TA_LEFT,
+        splitLongWords=1,
+        wordWrap="CJK",
+    )
+    cell_style = ParagraphStyle(
+        "TTLInstitutionalTableCell",
+        fontName=TABLE_FONT_NAME,
+        fontSize=TABLE_FONT_SIZE,
+        leading=TABLE_FONT_SIZE + 2.2,
+        textColor=colors.HexColor("#17243A"),
+        alignment=TA_LEFT,
+        splitLongWords=1,
+        wordWrap="CJK",
+    )
     normalized = []
-
-    for row in rows:
-
+    expected_columns = len(rows[0]) if rows and isinstance(rows[0], (list, tuple)) else 0
+    if expected_columns == 0:
+        raise ValueError("Institutional tables require a non-empty header row.")
+    for row_index, row in enumerate(rows):
+        if not isinstance(row, (list, tuple)):
+            raise TypeError(f"Table row {row_index} must be a list or tuple.")
+        if len(row) != expected_columns:
+            raise ValueError(
+                f"Table row {row_index} has {len(row)} cells; expected {expected_columns}."
+            )
         current = []
-
         for cell in row:
-
-            if isinstance(cell, str):
+            if isinstance(cell, (list, tuple)):
+                raise TypeError("Nested list/tuple table cells are not supported.")
+            if hasattr(cell, "wrap") and hasattr(cell, "draw"):
                 current.append(cell)
             else:
-                current.append(str(cell))
-
+                cell_text = "—" if cell is None or (isinstance(cell, str) and not cell) else str(cell)
+                markup = escape(cell_text).replace("\r\n", "\n").replace("\r", "\n").replace("\n", "<br/>")
+                current.append(Paragraph(markup, header_style if row_index == 0 else cell_style))
         normalized.append(current)
-
     rows = normalized
 
     table = Table(
         rows,
         colWidths=col_widths,
         repeatRows=repeat_rows,
-        hAlign="CENTER",
+        hAlign=h_align,
         splitByRow=True,
     )
 
@@ -246,17 +275,11 @@ def _build_table(
     # Small institutional tables should stay
     # together.
     #
-    if row_count <= 8:
-
-        table.keepTogether = True
-
-    else:
-
-        #
-        # Large analytical tables should
-        # split naturally.
-        #
-        table.keepTogether = False
+    text_volume = sum(
+        len(str(cell.getPlainText() if isinstance(cell, Paragraph) else cell))
+        for row in rows for cell in row
+    )
+    table.keepTogether = row_count <= 8 and text_volume <= 520
 
     table.repeatRows = repeat_rows
 
@@ -283,13 +306,13 @@ def _build_table(
                 # Header
                 #
 
-                ("ALIGN", (0, 0), (-1, 0), "CENTER"),
+                ("ALIGN", (0, 0), (-1, 0), "LEFT"),
 
                 #
                 # Body
                 #
 
-                ("ALIGN", (0, 1), (-1, -1), "CENTER"),
+                ("ALIGN", (0, 1), (-1, -1), "LEFT"),
 
                 #
                 # Vertical Alignment
@@ -301,9 +324,9 @@ def _build_table(
                 # Padding
                 #
 
-                ("TOPPADDING", (0, 0), (-1, -1), 8),
+                ("TOPPADDING", (0, 0), (-1, -1), 6),
 
-                ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
 
             ]
 
@@ -311,7 +334,7 @@ def _build_table(
     )
 
     table.spaceBefore = 2
-    table.spaceAfter = 14
+    table.spaceAfter = 8
 
     #
     # The section builder already keeps
@@ -319,13 +342,6 @@ def _build_table(
     # Large tables may split naturally.
     #
     table.keepWithNext = False
-
-    for r, row in enumerate(rows):
-        for c, cell in enumerate(row):
-            if isinstance(cell, (list, tuple)):
-                raise TypeError(
-                    f"Nested list detected at row {r}, column {c}."
-            )
 
     return table
 

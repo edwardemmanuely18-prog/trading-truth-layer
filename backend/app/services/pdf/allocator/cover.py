@@ -16,6 +16,7 @@ def build_cover_page(
     workspace_id: int,
     report_hash: str,
     verification_url: str,
+    report_id: str | None = None,
 ):
     """
     Allocator Report Cover Adapter.
@@ -96,6 +97,12 @@ def build_cover_page(
 
     metadata = {
 
+        "Report ID":
+            report_id or "Not supplied",
+
+        "Version":
+            "1.0",
+
         "Workspace":
             f"Workspace {workspace_id}",
 
@@ -113,7 +120,7 @@ def build_cover_page(
                 "2.0",
             ),
 
-        "Report Hash":
+        "Source Snapshot SHA-256":
             report_hash,
 
         "Verification Engine":

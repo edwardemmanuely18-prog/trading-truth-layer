@@ -108,6 +108,10 @@ def build_cover(
 
         cover["Verification URL"] = verification_url
 
+    # Reuse the exact registry identity embedded in the report final page.
+    cover["Report ID"] = metadata.get("report_id", "Not supplied")
+    cover["Version"] = metadata.get("report_version", "1.0")
+
     workspace = metadata.get("workspace_name")
 
     if workspace and workspace != "Not Available":

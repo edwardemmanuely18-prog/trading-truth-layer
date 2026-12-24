@@ -42,6 +42,12 @@ _PREFIX = {
 
     ReportType.EXECUTIVE: "EXE",
 
+    ReportType.AUDIT: "AUD",
+
+    ReportType.DUE_DILIGENCE: "DDL",
+
+    ReportType.VERIFICATION: "VRF",
+
 }
 
 

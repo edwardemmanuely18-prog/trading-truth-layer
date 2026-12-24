@@ -83,6 +83,8 @@ def generate_executive_pdf(
 
         verification_url=verification_url,
 
+        verification_ref=reserved_report.report_id,
+
     )
 
     metadata = {

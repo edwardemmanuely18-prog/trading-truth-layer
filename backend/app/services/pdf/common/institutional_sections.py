@@ -65,7 +65,7 @@ def _section_break():
     #
 
     return CondPageBreak(
-        3.50 * inch,
+        2.10 * inch,
     )
 
 
@@ -254,23 +254,12 @@ def build_metric_block(
 
     story.append(_section_break())
 
-    story.append(
-
-        KeepTogether(
-
-            [
-
-                _gap(SPACE_MD),
-
-                *heading,
-
-                table,
-
-            ]
-
-        )
-
-    )
+    story.extend([_gap(SPACE_MD), *heading])
+    # Keep the heading attached to its first content paragraph through
+    # Paragraph.keepWithNext, but let the table split across pages when it
+    # exceeds the remaining frame. Keeping a large table indivisible caused
+    # avoidable layout failures in evidence and audit schedules.
+    story.append(table)
 
     story.append(
         _gap(

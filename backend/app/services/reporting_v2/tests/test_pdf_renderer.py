@@ -1,10 +1,15 @@
 from io import BytesIO
+import os
+from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+from pypdf import PdfReader
 from reportlab.lib.pagesizes import A4
 from reportlab.pdfgen import canvas
 
 from app.services.reporting_v2.renderers import PDFRenderer
+from app.services.reporting_v2.renderers.html_document import HTMLDocumentRenderer
 
 
 def _valid_test_pdf() -> bytes:
@@ -272,3 +277,67 @@ def test_pdf_renderer_always_closes_browser_when_context_close_raises(monkeypatc
 
     assert context.browser.closed is True
     assert context.events == ["context.close", "browser.close", "playwright.exit"]
+
+
+
+@pytest.mark.skipif(
+    os.getenv("TTL_RUN_REAL_CHROMIUM_SAMPLE") != "true",
+    reason="Real Chromium PDF sample is generated only in the browser-enabled CI workflow.",
+)
+def test_real_chromium_report_pdf_acceptance_artifact(sample_document):
+    document = sample_document.model_copy(
+        update={"include_cover": True, "include_contents": True}
+    )
+    verification_ref = "RPT-IIS-CI-ACCEPTANCE-0001"
+    verification_uri = (
+        "https://reports.example.test/verify/report/"
+        f"{verification_ref}"
+    )
+    artifact = PDFRenderer().render_with_verification(
+        document,
+        verification_uri=verification_uri,
+        verification_ref=verification_ref,
+    )
+
+    output_dir = os.getenv("TTL_REPORT_ACCEPTANCE_ARTIFACT_DIR")
+    assert output_dir, "The real Chromium acceptance artifact directory must be configured."
+    directory = Path(output_dir)
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "reporting-v2-chromium-investigation-sample.pdf").write_bytes(
+        artifact.content
+    )
+
+    # Chromium converts the locally generated SVG QR into PDF vector paths;
+    # pypdf therefore does not expose it in page.images. Assert both QR image
+    # nodes and the two distinct placements in the exact HTML sent to Chromium.
+    html = HTMLDocumentRenderer().render_html(
+        document,
+        verification_uri=verification_uri,
+        verification_ref=verification_ref,
+    )
+    assert 'class="cover-verification"' in html
+    assert 'class="report-canonical-verification-qr"' in html
+    assert html.count("data:image/svg+xml;base64,") >= 2
+
+    reader = PdfReader(BytesIO(artifact.content), strict=True)
+    assert artifact.content.startswith(b"%PDF-")
+    assert len(reader.pages) >= 3
+    cover_text = " ".join((reader.pages[0].extract_text() or "").split())
+    final_text = reader.pages[-1].extract_text() or ""
+    extracted = "\n".join(page.extract_text() or "" for page in reader.pages)
+    assert "Institutional Investigation Report" in cover_text
+    assert "VERIFY REPORT AUTHENTICITY" in html
+    assert "VERIFY REPORT AUTHENTICITY" in final_text
+    assert verification_ref in extracted
+
+    def page_link_uris(page):
+        uris = []
+        for annotation_ref in page.get("/Annots", []):
+            annotation = annotation_ref.get_object()
+            action = annotation.get("/A")
+            if action and action.get("/URI"):
+                uris.append(str(action.get("/URI")))
+        return uris
+
+    assert verification_uri in page_link_uris(reader.pages[0])
+    assert verification_uri in page_link_uris(reader.pages[-1])

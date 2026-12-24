@@ -27,6 +27,7 @@ from app.services.report_registry.storage import (
 )
 
 from app.services.report_registry.urls import (
+    build_private_report_verification_url,
     build_report_verification_url,
 )
 
@@ -76,6 +77,7 @@ class ReportRegistryService:
         *,
         report_type: ReportType,
         workspace_id: int,
+        public_access: bool = False,
     ) -> RegisteredReport:
         """
         Reserves a report identity before the PDF is rendered.
@@ -88,8 +90,10 @@ class ReportRegistryService:
             report_type,
         )
 
-        verification_url = build_report_verification_url(
-            report_id=report_id,
+        verification_url = (
+            build_report_verification_url(report_id=report_id)
+            if public_access
+            else build_private_report_verification_url(report_id=report_id)
         )
 
         return RegisteredReport(
@@ -114,7 +118,7 @@ class ReportRegistryService:
 
             file_size=0,
 
-            metadata={},
+            metadata={"public_access": bool(public_access)},
 
         )
 
@@ -161,7 +165,10 @@ class ReportRegistryService:
 
         reserved_report.file_size = fingerprint.file_size
 
-        reserved_report.metadata = metadata or {}
+        reserved_report.metadata = {
+            **(reserved_report.metadata or {}),
+            **(metadata or {}),
+        }
 
         reserved_report.status = (
             ReportStatus.GENERATED

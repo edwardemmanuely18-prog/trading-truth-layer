@@ -171,13 +171,16 @@ def _score_panel(
     Institutional executive score panel.
     """
 
+    if score is None and not band:
+        return []
+
     table = build_scorecard_table(
 
-        title="Verification Score",
+        title="Assessment",
 
-        score=score,
+        score=score if score is not None else "Not supplied",
 
-        band=band,
+        band=band or "Not supplied",
 
     )
 
@@ -254,16 +257,24 @@ def _qr_block(
     )
 
     caption = _paragraph(
-        "Scan to verify this report",
+        "Scan to open the canonical verification record for this report.",
         CAPTION_STYLE,
     )
 
-    # Keep the caption attached to the QR table
+    # Keep the exact report reference and version adjacent to the code.
     caption.keepWithPrevious = True
+    reference = metadata.get("Report ID")
+    version = metadata.get("Version")
+    details = []
+    if reference:
+        details.append(_paragraph(f"Report reference: {reference}", CAPTION_STYLE))
+    if version:
+        details.append(_paragraph(f"Version: {version}", CAPTION_STYLE))
 
     return [
         qr_table,
         caption,
+        *details,
         _gap(2),
     ]
 

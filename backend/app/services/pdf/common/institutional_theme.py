@@ -40,14 +40,14 @@ from reportlab.lib.styles import (
 )
 
 from reportlab.lib.units import inch
+from reportlab.lib.pagesizes import A4
 
 
 # ==========================================================
 # DOCUMENT GEOMETRY
 # ==========================================================
 
-PAGE_WIDTH = 8.5 * inch
-PAGE_HEIGHT = 11 * inch
+PAGE_WIDTH, PAGE_HEIGHT = A4
 
 PAGE_MARGIN = 0.70 * inch
 
@@ -204,7 +204,7 @@ TABLE_FONT_NAME = "Helvetica"
 
 TABLE_HEADER_FONT_NAME = "Helvetica-Bold"
 
-TABLE_FONT_SIZE = 8
+TABLE_FONT_SIZE = 8.2
 
 TABLE_HEADER_FONT_SIZE = 8
 
@@ -212,27 +212,27 @@ TABLE_HEADER_FONT_SIZE = 8
 # BRAND PALETTE
 # ==========================================================
 
-TTL_NAVY = colors.HexColor("#0F172A")
+TTL_NAVY = colors.HexColor("#17243A")
 
-TTL_BLUE = colors.HexColor("#2563EB")
+TTL_BLUE = colors.HexColor("#1D4ED8")
 
-TTL_GREEN = colors.HexColor("#16A34A")
+TTL_GREEN = colors.HexColor("#18794E")
 
-TTL_RED = colors.HexColor("#DC2626")
+TTL_RED = colors.HexColor("#B42318")
 
 TTL_ORANGE = colors.HexColor("#EA580C")
 
-TTL_AMBER = colors.HexColor("#D97706")
+TTL_AMBER = colors.HexColor("#9A6700")
 
 TTL_GOLD = colors.HexColor("#C9A227")
 
-TTL_GREY = colors.HexColor("#64748B")
+TTL_GREY = colors.HexColor("#5C6878")
 
-TTL_LIGHT = colors.HexColor("#F8FAFC")
+TTL_LIGHT = colors.HexColor("#F4F6F9")
 
-TTL_BORDER = colors.HexColor("#CBD5E1")
+TTL_BORDER = colors.HexColor("#D9E0E8")
 
-TTL_WATERMARK = colors.HexColor("#CBD5E1")
+TTL_WATERMARK = colors.HexColor("#D9E0E8")
 
 TTL_WHITE = colors.white
 
@@ -347,6 +347,7 @@ SECTION_STYLE = ParagraphStyle(
     textColor=PRIMARY_TEXT,
     spaceBefore=4,
     spaceAfter=10,
+    keepWithNext=True,
 )
 
 SUBSECTION_STYLE = ParagraphStyle(
@@ -358,6 +359,7 @@ SUBSECTION_STYLE = ParagraphStyle(
     textColor=INFO_COLOUR,
     spaceBefore=2,
     spaceAfter=6,
+    keepWithNext=True,
 )
 
 # ----------------------------------------------------------

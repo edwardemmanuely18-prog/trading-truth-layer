@@ -10,8 +10,10 @@ from app.services.report_registry.report_registry_service import (
     ReportRegistryService,
 )
 
-from reportlab.lib.pagesizes import letter
+from reportlab.lib.pagesizes import A4
 from reportlab.platypus import SimpleDocTemplate
+
+from app.services.pdf.common.institutional_verification import append_verification_page
 
 from app.services.reports.allocator_report_service import (
     build_allocator_report_payload,
@@ -24,8 +26,6 @@ from app.services.pdf.common.institutional_header_footer import (
 
 from app.services.pdf.common.institutional_watermark import (
     draw_watermark,
-    draw_verified_stamp,
-    draw_hash_watermark,
 )
 
 from app.services.pdf.allocator.cover import (
@@ -87,14 +87,6 @@ def _draw_header_footer(canvas, doc):
     )
 
 
-    draw_verified_stamp(canvas)
-
-   
-    draw_hash_watermark(
-        canvas,
-        report_hash="",
-    )
-
 
 
 def generate_allocator_report_pdf(
@@ -140,7 +132,7 @@ def generate_allocator_report_pdf(
 
     doc = SimpleDocTemplate(
         buffer,
-        pagesize=letter,
+        pagesize=A4,
 
         leftMargin=PAGE_MARGIN,
         rightMargin=PAGE_MARGIN,
@@ -163,6 +155,8 @@ def generate_allocator_report_pdf(
             report_hash=report_hash,
 
             verification_url=verification_url,
+
+            report_id=reserved_report.report_id,
 
         )
 
@@ -201,7 +195,13 @@ def generate_allocator_report_pdf(
     )
 
     story.extend(section)
-
+    append_verification_page(
+        story,
+        verification_url=verification_url,
+        report_id=reserved_report.report_id,
+        report_title="Allocator Due Diligence Report",
+        report_version="1.0",
+    )
 
     doc.build(
 

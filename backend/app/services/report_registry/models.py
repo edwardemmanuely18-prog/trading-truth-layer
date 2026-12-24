@@ -20,6 +20,12 @@ class ReportType(str, Enum):
 
     EXECUTIVE = "EXECUTIVE"
 
+    AUDIT = "AUDIT"
+
+    DUE_DILIGENCE = "DUE_DILIGENCE"
+
+    VERIFICATION = "VERIFICATION"
+
 
 # ==========================================================
 # Report Status

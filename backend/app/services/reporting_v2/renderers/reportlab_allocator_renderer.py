@@ -383,6 +383,33 @@ class ReportLabAllocatorPDFRenderer:
             story.extend([metadata_table, Spacer(1, 12 * mm)])
             if document.metadata.purpose:
                 story.append(Paragraph(f"<b>Purpose:</b> {escape(format_semantic_label(document.metadata.purpose))}", styles["body"]))
+            # Use the same canonical QR locator on the cover and final page.
+            # This is a locator only; the registry page supplies the artifact hash.
+            if verification_uri and verification_ref and presentation:
+                cover_copy = [
+                    Paragraph(escape(verification_title or presentation.title), styles["callout_title"]),
+                    Paragraph(escape(verification_description or presentation.description), styles["small"]),
+                    Paragraph(
+                        f"<b>{escape(presentation.reference_label)}:</b> {escape(verification_ref)}",
+                        styles["small"],
+                    ),
+                ]
+                cover_qr = _VerificationQR(verification_uri, size=24 * mm)
+                cover_verification = Table(
+                    [[cover_qr, cover_copy]],
+                    colWidths=[29 * mm, doc.width - 29 * mm],
+                    hAlign="LEFT",
+                )
+                cover_verification.setStyle(TableStyle([
+                    ("BACKGROUND", (0, 0), (-1, -1), WHITE),
+                    ("BOX", (0, 0), (-1, -1), 0.5, BORDER),
+                    ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 7),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 7),
+                    ("TOPPADDING", (0, 0), (-1, -1), 7),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 7),
+                ]))
+                story.extend([cover_verification, Spacer(1, 4 * mm)])
             story.append(PageBreak())
 
         if document.include_contents:
