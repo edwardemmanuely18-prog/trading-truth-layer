@@ -7950,13 +7950,19 @@ class ProviderConnectionsService:
         ctrader_enrollment_id: str | None = None,
         ctrader_account_projection: dict[str, Any] | None = None,
         ctrader_enrollment_token_bundle: dict[str, str] | None = None,
+        native_connector_enrollment_id: str | None = None,
+        native_connector_id: str | None = None,
+        native_account_identity_ciphertext: str | None = None,
+        native_account_ref: str | None = None,
+        native_account_projection: dict[str, Any] | None = None,
     ) -> DesktopConnectionCreateResponse:
         """Create a Desktop connection after pre-network capacity reservation.
 
-        Enrollment finalization may persist a preauthorized provider as
-        DISCONNECTED without opening its native session. The normal path is
-        unchanged; only explicitly approved cTrader enrollment finalization
-        may request deferred activation.
+        Enrollment finalization may persist a preauthorized or paired
+        provider as DISCONNECTED without opening its native session. The
+        normal path is unchanged; only explicit cTrader OAuth finalization or
+        an approved native-connector account selection may request deferred
+        activation.
         """
         from app.services.entitlements_v2.provider_connection_capacity import (
             provider_connection_metering_enabled,
@@ -7970,23 +7976,79 @@ class ProviderConnectionsService:
 
         provider_key = " ".join(provider.strip().lower().split())
         provider = provider.strip()
-        if defer_runtime_activation and provider_key not in {"ctrader", "c trader"}:
-            raise ValueError("Deferred runtime activation is supported only for finalized cTrader enrollments.")
-        if defer_runtime_activation and (
-            not ctrader_account_identity_ciphertext
-            or not ctrader_account_ref
-            or not ctrader_enrollment_id
-        ):
-            raise ValueError("Enrollment-first cTrader finalization requires an encrypted account identity and enrollment binding.")
-        if defer_runtime_activation:
+        native_connector_deferred = False
+        if defer_runtime_activation and provider_key in {"ctrader", "c trader"}:
+            if (
+                not ctrader_account_identity_ciphertext
+                or not ctrader_account_ref
+                or not ctrader_enrollment_id
+            ):
+                raise ValueError("cTrader enrollment finalization requires an encrypted account identity and enrollment binding.")
             token_bundle = dict(ctrader_enrollment_token_bundle or {})
             if (
                 set(token_bundle) != {"access_token", "refresh_token"}
                 or any(not isinstance(value, str) or not value.strip() for value in token_bundle.values())
             ):
-                raise ValueError("Enrollment-first cTrader finalization requires a complete server-held OAuth token pair.")
-        elif ctrader_enrollment_token_bundle is not None:
-            raise ValueError("The server-held cTrader enrollment token bundle is not accepted outside deferred enrollment finalization.")
+                raise ValueError("cTrader enrollment finalization requires a complete server-held OAuth token pair.")
+            if any((
+                native_connector_enrollment_id,
+                native_connector_id,
+                native_account_identity_ciphertext,
+                native_account_ref,
+                native_account_projection,
+            )):
+                raise ValueError("Native connector enrollment fields cannot be mixed with cTrader OAuth finalization.")
+        elif defer_runtime_activation:
+            from app.services.provider_connections.enrollment_v2 import (
+                PROVIDER_ENROLLMENT_CATALOG,
+                ProviderEnrollmentError,
+            )
+
+            provider_code = provider_key.replace(" ", "_").replace("-", "_")
+            if provider_code not in {"metatrader_4", "metatrader_5"}:
+                provider_code = {
+                    "motivewave": "motivewave",
+                    "ninjatrader": "ninjatrader",
+                    "quantower": "quantower",
+                    "sierra_chart": "sierra_chart",
+                    "multicharts": "multicharts",
+                    "interactive_brokers": "interactive_brokers",
+                    "trading_technologies": "trading_technologies",
+                }.get(provider_code, provider_code)
+            descriptor = PROVIDER_ENROLLMENT_CATALOG.get(provider_code)
+            if (
+                descriptor is None
+                or not descriptor.get("connector_required")
+                or descriptor.get("authorization_method") != "native_connector"
+                or descriptor.get("availability") != "available"
+            ):
+                raise ValueError("Deferred native connection creation requires an available native connector provider.")
+            if not all((
+                native_connector_enrollment_id,
+                native_connector_id,
+                native_account_identity_ciphertext,
+                native_account_ref,
+            )):
+                raise ValueError("Native connector finalization requires an encrypted account identity and connector/enrollment binding.")
+            if ctrader_enrollment_token_bundle is not None:
+                raise ValueError("Native connector finalization cannot accept OAuth token bundles.")
+            ordinary_credentials = dict(credentials or {})
+            sensitive_account_keys = {
+                "account_id", "ctid_trader_account_id", "ctidTraderAccountId",
+                "login", "password", "secret", "access_token", "refresh_token",
+            }
+            if any(key in ordinary_credentials for key in sensitive_account_keys):
+                raise ValueError("Native connector account identity and credentials cannot be supplied as ordinary connection credentials.")
+            native_connector_deferred = True
+        else:
+            if ctrader_enrollment_token_bundle is not None or any((
+                native_connector_enrollment_id,
+                native_connector_id,
+                native_account_identity_ciphertext,
+                native_account_ref,
+                native_account_projection,
+            )):
+                raise ValueError("Server-held enrollment material is not accepted outside deferred enrollment finalization.")
 
         agent_native_mt5 = provider_key in {"metatrader 5", "metatrader5", "mt5"} and not credential_reference
         # Browser/API credential validation remains strict. Enrollment OAuth
@@ -8105,6 +8167,33 @@ class ProviderConnectionsService:
                         "enrollment_id": str(ctrader_enrollment_id),
                     }
                 desktop_credentials["token_expires_at"] = expires_at
+
+        if native_connector_deferred:
+            safe_credentials = dict(persisted_credential_config.get("credentials") or {})
+            for sensitive_key in (
+                "account_id", "ctid_trader_account_id", "ctidTraderAccountId",
+                "login", "password", "secret", "access_token", "refresh_token",
+            ):
+                safe_credentials.pop(sensitive_key, None)
+            projection = dict(native_account_projection or {})
+            if str(projection.get("account_ref") or "") != str(native_account_ref):
+                raise ValueError("The native account projection does not match the selected opaque account reference.")
+            for sensitive_key in (
+                "account_id", "ctid_trader_account_id", "ctidTraderAccountId",
+                "login", "password", "secret", "access_token", "refresh_token",
+            ):
+                projection.pop(sensitive_key, None)
+            persisted_credential_config = {
+                "credentials": safe_credentials,
+                "native_connector_enrollment": {
+                    "enrollment_id": str(native_connector_enrollment_id),
+                    "connector_id": str(native_connector_id),
+                    "account_identity_ciphertext": str(native_account_identity_ciphertext),
+                    "account_ref": str(native_account_ref),
+                    "account": projection,
+                    "approved_by_user_id": int(actor_user_id) if actor_user_id is not None else None,
+                },
+            }
 
         pairing_token: str | None = None
         if pairing_supported:
