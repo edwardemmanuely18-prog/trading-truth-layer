@@ -12,6 +12,8 @@ import {
   FileCheck2,
   Layers3,
   LoaderCircle,
+  Network,
+  Search,
   ShieldCheck,
 } from "lucide-react";
 import WorkspaceRequestFailureNotice from "@/components/WorkspaceRequestFailureNotice";
@@ -22,6 +24,7 @@ import {
   getPTLInstitutionalClaimVersionEventsTimeline,
   getPTLInstitutionalClaimVersionAnalytics,
   getPTLInstitutionalClaimVersionEvidenceMarketDependencies,
+  getPTLInstitutionalClaimVersionMarketContext,
   getPTLInstitutionalClaimVersionInvestigations,
   getPTLSubject,
   type PTLInstitutionalClaim,
@@ -32,6 +35,7 @@ import {
   type PTLInstitutionalClaimVersionEventsTimeline,
   type PTLInstitutionalClaimVersionAnalyticsProjection,
   type PTLInstitutionalClaimVersionEvidenceMarketDependencies,
+  type PTLInstitutionalClaimVersionMarketContext,
   type PTLInstitutionalClaimVersionInvestigations,
   type PTLSubjectDetail,
 } from "@/lib/public-trust-layer-api";
@@ -64,6 +68,8 @@ type PTLPillarProfileReadState = {
   nativeAnalyticsError: Error | null;
   evidenceDependencies: PTLInstitutionalClaimVersionEvidenceMarketDependencies | null;
   evidenceDependenciesError: Error | null;
+  marketContext: PTLInstitutionalClaimVersionMarketContext | null;
+  marketContextError: Error | null;
 };
 
 function formatTimelineTimestamp(value: string | null): string {
@@ -106,13 +112,27 @@ function detailText(value: unknown): string {
   return "Structured detail available";
 }
 
+function uniqueDetailItems(items: Array<Record<string, unknown>>): Array<Record<string, unknown>> {
+  const seen = new Set<string>();
+  return items.filter((item) => {
+    const identity = String(
+      item.item_id ?? item.finding_id ?? item.action_id ??
+      JSON.stringify([item.title, item.summary, item.description, item.limitation, item.rationale]),
+    );
+    if (seen.has(identity)) return false;
+    seen.add(identity);
+    return true;
+  });
+}
+
 function DetailItems({ title, items }: { title: string; items: Array<Record<string, unknown>> }) {
-  if (!items.length) return null;
+  const uniqueItems = uniqueDetailItems(items);
+  if (!uniqueItems.length) return null;
   return (
     <div className="rounded-lg border border-slate-200 p-3">
       <div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">{title}</div>
       <div className="mt-2 space-y-2">
-        {items.map((item, index) => (
+        {uniqueItems.map((item, index) => (
           <div key={String(item.item_id ?? item.finding_id ?? item.action_id ?? index)} className="border-l-2 border-slate-200 pl-2">
             <div className="text-[10px] font-semibold text-slate-900">
               {detailText(item.title ?? item.label ?? item.action_category ?? item.finding_kind ?? item.status)}
@@ -488,7 +508,8 @@ function PTLEvidenceMarketDependenciesSection({
 }) {
   const projection = readState?.evidenceDependencies;
   const evidence = projection?.evidence;
-  const market = detailRecord(projection?.market_context);
+  const marketResponse = readState?.marketContext;
+  const market = detailRecord(marketResponse?.market_context);
   const dependencies = projection?.dependencies;
   const evidenceReferences = evidence?.references ?? [];
   return (
@@ -517,7 +538,7 @@ function PTLEvidenceMarketDependenciesSection({
             <div className="rounded-xl border border-slate-200 p-3"><div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Registry references</div><div className="mt-1 text-sm font-semibold text-slate-950">{evidence?.reference_count ?? "Not reported"}</div><div className="text-[9px] text-slate-500">{evidence?.references_returned ?? 0} displayed · {evidence?.references_truncated ? "sample truncated" : "sample complete"}</div></div>
             <div className="rounded-xl border border-slate-200 p-3"><div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Eligible references</div><div className="mt-1 text-sm font-semibold text-slate-950">{evidence?.eligible_reference_count ?? "Not reported"}</div><div className="text-[9px] text-slate-500">{evidence?.excluded_reference_count ?? "Not reported"} excluded</div></div>
             <div className="rounded-xl border border-slate-200 p-3"><div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Required coverage</div><div className="mt-1 text-sm font-semibold text-slate-950">{evidence?.required_coverage_ratio == null ? "Not reported" : `${(evidence.required_coverage_ratio * 100).toFixed(1)}%`}</div><div className="text-[9px] text-slate-500">Registry snapshot {evidence?.registry_snapshot_id ?? "not supplied"}</div></div>
-            <div className="rounded-xl border border-slate-200 p-3"><div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Market context</div><div className="mt-1 text-sm font-semibold text-slate-950">{String(market.availability ?? "NOT_MATERIALIZED").replaceAll("_", " ")}</div><div className="text-[9px] text-slate-500">{String(market.owner ?? "MARKET_ENVIRONMENT")}</div></div>
+            <div className="rounded-xl border border-slate-200 p-3"><div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Market context</div><div className="mt-1 text-sm font-semibold text-slate-950">{String(marketResponse?.availability ?? (readState?.marketContextError ? "ACCESS_OR_SERVICE_UNAVAILABLE" : "NOT_MATERIALIZED")).replaceAll("_", " ")}</div><div className="text-[9px] text-slate-500">MARKET_ENVIRONMENT · separate authorization</div></div>
           </div>
           <div className="grid gap-3 lg:grid-cols-2">
             <div className="rounded-xl border border-slate-200 p-3">
@@ -548,7 +569,8 @@ function PTLEvidenceMarketDependenciesSection({
                 ].map(([label, value]) => <div key={String(label)} className="rounded-lg bg-slate-50 p-2"><div className="text-[9px] text-slate-500">{label}</div><div className="mt-1 break-words text-[10px] font-semibold text-slate-900">{detailText(value)}</div></div>)}
               </div>
               {Array.isArray(market.dimension_codes) && market.dimension_codes.length ? <div className="mt-2 flex flex-wrap gap-1">{market.dimension_codes.map((value) => <StatusPill key={String(value)}>{String(value)}</StatusPill>)}</div> : null}
-              {market.notice ? <p className="mt-2 text-[9px] leading-4 text-slate-500">{String(market.notice)}</p> : null}
+              {readState?.marketContextError ? <p className="mt-2 text-[9px] leading-4 text-amber-900">{readState.marketContextError.message}</p> : null}
+              {marketResponse?.notice ? <p className="mt-2 text-[9px] leading-4 text-slate-500">{marketResponse.notice}</p> : null}
             </div>
           </div>
           <div className="rounded-xl border border-slate-200 p-3">
@@ -772,6 +794,8 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
     nativeAnalyticsError: null,
     evidenceDependencies: null,
     evidenceDependenciesError: null,
+    marketContext: null,
+    marketContextError: null,
   });
 
   useEffect(() => {
@@ -874,9 +898,14 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
     const timelineRequest = getPTLInstitutionalClaimVersionEventsTimeline(
       workspaceId, subjectId, selectedClaimId, selectedClaimVersion, 25,
     );
+    // Market Environment retains its own page, operation and market-data
+    // authorization. Its failure must not block Registry or Claim Operations.
+    const marketRequest = getPTLInstitutionalClaimVersionMarketContext(
+      workspaceId, subjectId, selectedClaimId, selectedClaimVersion,
+    );
 
-    void Promise.allSettled([analyticsRequest, evidenceRequest, timelineRequest]).then(
-      ([analyticsResult, evidenceResult, timelineResult]) => {
+    void Promise.allSettled([analyticsRequest, evidenceRequest, timelineRequest, marketRequest]).then(
+      ([analyticsResult, evidenceResult, timelineResult, marketResult]) => {
         if (!active) return;
         const isTrustIntelligence = pillar?.pillar_number === 12;
         setReadState({
@@ -904,7 +933,15 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
           evidenceDependenciesError: evidenceResult.status === "rejected"
             ? evidenceResult.reason instanceof Error
               ? evidenceResult.reason
-              : new Error("Evidence, Market Environment and dependency projections are unavailable.")
+              : new Error("Evidence Registry and Claim Operations dependency projections are unavailable.")
+            : null,
+          marketContext: marketResult.status === "fulfilled"
+            ? marketResult.value as PTLInstitutionalClaimVersionMarketContext
+            : null,
+          marketContextError: marketResult.status === "rejected"
+            ? marketResult.reason instanceof Error
+              ? marketResult.reason
+              : new Error("The separately authorized Market Environment context is unavailable.")
             : null,
           timeline: timelineResult.status === "fulfilled" ? timelineResult.value : null,
           timelineError: timelineResult.status === "rejected"
@@ -939,6 +976,8 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
           nativeAnalyticsError: null,
           evidenceDependencies: null,
           evidenceDependenciesError: null,
+          marketContext: null,
+          marketContextError: null,
         }
     : null;
 
