@@ -69,6 +69,7 @@ jobs:
             app/services/pdf/investigation_pdf_service.py \
             app/services/pdf/executive_pdf_service.py \
             app/services/report_registry \
+            app/api/routes/report_registry.py \
             app/services/reports \
             app/services/reporting_v2/renderers/reportlab_allocator_renderer.py \
             tests/test_institutional_report_framework_batch.py

@@ -7,13 +7,53 @@ registered SHA-256 digest for the exact stored PDF bytes.
 from __future__ import annotations
 
 from html import escape
+from io import BytesIO
 
+import qrcode
+from qrcode.constants import ERROR_CORRECT_H
 from reportlab.lib import colors
-from reportlab.platypus import KeepTogether, PageBreak, Paragraph, Spacer, Table, TableStyle
+from reportlab.lib.utils import ImageReader
+from reportlab.platypus import Flowable, KeepTogether, PageBreak, Paragraph, Spacer, Table, TableStyle
 
-from .institutional_qr import build_qr
 from .institutional_sections import build_section_title
 from .institutional_theme import BODY_STYLE, CAPTION_STYLE, CONTENT_WIDTH, SPACE_MD, TTL_BORDER
+
+
+class _FixedVerificationQR(Flowable):
+    """Draw a QR into a fixed flowable box without ReportLab image auto-expansion."""
+
+    def __init__(self, value: str, size: float = 80) -> None:
+        super().__init__()
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("verification URL must be a non-empty string")
+        qr = qrcode.QRCode(
+            version=None,
+            error_correction=ERROR_CORRECT_H,
+            box_size=8,
+            border=4,
+        )
+        qr.add_data(value.strip())
+        qr.make(fit=True)
+        image = qr.make_image(fill_color="#14243a", back_color="#ffffff").convert("RGB")
+        buffer = BytesIO()
+        image.save(buffer, format="PNG", optimize=True)
+        buffer.seek(0)
+        self._buffer = buffer
+        self._image = ImageReader(buffer)
+        self.width = float(size)
+        self.height = float(size)
+
+    def draw(self) -> None:
+        self.canv.drawImage(
+            self._image,
+            0,
+            0,
+            width=self.width,
+            height=self.height,
+            preserveAspectRatio=True,
+            anchor="c",
+            mask="auto",
+        )
 
 
 def build_verification_page(
@@ -31,13 +71,12 @@ def build_verification_page(
     if not isinstance(report_title, str) or not report_title.strip():
         raise ValueError("A report title is required.")
 
-    # Keep the QR inside the first table column after its horizontal padding.
-    qr = build_qr(verification_url.strip(), size=88)
+    qr = _FixedVerificationQR(verification_url.strip(), size=80)
     copy = [
         Paragraph("INDEPENDENT REPORT VERIFICATION", CAPTION_STYLE),
         Spacer(1, 5),
         Paragraph(
-            "Scan this code to open the authoritative TTL Report Registry record "
+            "Scan this code to open the canonical TTL Report Registry record "
             "for this exact report artifact. The registry record identifies the "
             "stored PDF and displays its SHA-256 digest for local comparison.",
             BODY_STYLE,
@@ -54,7 +93,7 @@ def build_verification_page(
     ]
     panel = Table(
         [[qr, KeepTogether(copy)]],
-        colWidths=[126, CONTENT_WIDTH - 126],
+        colWidths=[112, CONTENT_WIDTH - 112],
         hAlign="LEFT",
     )
     panel.setStyle(TableStyle([
@@ -63,10 +102,10 @@ def build_verification_page(
         ("LINEBEFORE", (1, 0), (1, -1), 0.8, TTL_BORDER),
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
         ("ALIGN", (0, 0), (0, 0), "CENTER"),
-        ("LEFTPADDING", (0, 0), (-1, -1), 12),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 12),
-        ("TOPPADDING", (0, 0), (-1, -1), 12),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 12),
+        ("LEFTPADDING", (0, 0), (-1, -1), 10),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 10),
+        ("TOPPADDING", (0, 0), (-1, -1), 10),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 10),
     ]))
 
     return [

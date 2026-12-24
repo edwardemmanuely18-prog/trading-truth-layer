@@ -47,13 +47,16 @@ router = APIRouter(
 
 
 def _is_public_report(report) -> bool:
-    """New report records are private unless their producer explicitly opts in."""
+    """Only an explicit public designation grants unauthenticated access."""
     metadata = report.metadata_json or {}
     if "public_access" in metadata:
         return metadata.get("public_access") is True
-    # Keep the historical behavior for records created before visibility was
-    # recorded in registry metadata. Every new reservation now writes a flag.
-    return True
+    # Legacy public claim reports recorded claim visibility in metadata before
+    # the explicit public_access reservation flag existed.
+    return (
+        str(metadata.get("visibility") or "").strip().upper() == "PUBLIC"
+        and str(report.report_type or "").upper() == "CLAIM"
+    )
 
 
 
