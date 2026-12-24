@@ -51,6 +51,17 @@ def build_report_verification_url(
     )
 
 
+def build_private_report_verification_url(
+    *,
+    report_id: str,
+) -> str:
+    """Build the authenticated workspace-scoped verification URL."""
+    return (
+        f"{VERIFY_BASE_URL}"
+        f"/report/{report_id}/private"
+    )
+
+
 def build_report_download_url(
     *,
     report_id: str,

@@ -721,7 +721,7 @@ Institutional Report Registry
 
 <div class="badge">
 
-AUTHENTIC DOCUMENT
+REPORT REGISTRY RECORD
 
 </div>
 
@@ -733,7 +733,7 @@ AUTHENTIC DOCUMENT
 
 <h3>
 
-Document Authenticity
+Registry and Integrity Record
 
 </h3>
 
@@ -748,13 +748,13 @@ Institutional Report Registry
 
 <li>
 
-SHA-256 Fingerprint Verified
+Registered SHA-256 fingerprint recorded
 
 </li>
 
 <li>
 
-Immutable Institutional Artifact
+Registered PDF artifact associated with this report record
 
 </li>
 
@@ -1144,9 +1144,9 @@ Layer Report Registry.
 
 <br><br>
 
-Any modification to this PDF changes its
-SHA-256 fingerprint and invalidates registry
-verification.
+Any byte-level change produces a different
+SHA-256 digest. Compare the saved PDF against the
+registered fingerprint to confirm the exact bytes.
 
 <br><br>
 

@@ -11,6 +11,7 @@ from reportlab.platypus import Paragraph
 
 from app.services.pdf.common import institutional_payload_report as payload_report
 from app.services.pdf.common.institutional_tables import build_table
+from app.services.report_registry.verification_page import build_verification_page
 from app.services.report_registry.models import ReportType
 from app.services.report_registry.registry import _PREFIX
 
@@ -113,3 +114,64 @@ def test_report_center_payload_pdf_is_registered_and_contains_final_verification
     assert "AUD-20261224-AB12CD34" in text
     assert "https://reports.example.test/report/AUD-20261224-AB12CD34" in text
     assert "Independent report verification" in text
+
+
+
+def test_private_registry_page_exposes_only_identity_and_fingerprint() -> None:
+    restricted_report = SimpleNamespace(
+        metadata_json={
+            "public_access": False,
+            "classification": "CONFIDENTIAL",
+            "internal_finding": "PRIVATE_FINDING_DO_NOT_EXPOSE",
+            "investigation_summary": "PRIVATE_SUMMARY_DO_NOT_EXPOSE",
+        },
+        report_id="AUD-20261224-PRIVATE01",
+        report_title="Institutional Audit Report",
+        report_type="AUDIT",
+        status="GENERATED",
+        workspace_id=41,
+        generated_at=None,
+        sha256="a" * 64,
+        file_size=2048,
+    )
+
+    html = build_verification_page(restricted_report, include_download=False)
+
+    assert "AUD-20261224-PRIVATE01" in html
+    assert "a" * 64 in html
+    assert "PRIVATE_FINDING_DO_NOT_EXPOSE" not in html
+    assert "PRIVATE_SUMMARY_DO_NOT_EXPOSE" not in html
+    assert "CONFIDENTIAL" not in html
+    assert "/download" not in html
+    assert "Download Registered PDF" not in html
+
+
+def test_new_registry_reservations_are_private_unless_explicitly_public(monkeypatch) -> None:
+    import app.services.report_registry.report_registry_service as service_module
+    from app.services.report_registry.models import ReportType
+    from app.services.report_registry.report_registry_service import ReportRegistryService
+
+    monkeypatch.setattr(service_module, "generate_report_id", lambda _kind: "AUD-20261224-PRIVATE01")
+    monkeypatch.setattr(
+        service_module,
+        "build_private_report_verification_url",
+        lambda *, report_id: f"https://ttl.example.test/report/{report_id}/private",
+    )
+    monkeypatch.setattr(
+        service_module,
+        "build_report_verification_url",
+        lambda *, report_id: f"https://ttl.example.test/report/{report_id}",
+    )
+
+    service = ReportRegistryService(object())
+    private_report = service.reserve_report(report_type=ReportType.AUDIT, workspace_id=41)
+    public_report = service.reserve_report(
+        report_type=ReportType.CLAIM,
+        workspace_id=41,
+        public_access=True,
+    )
+
+    assert private_report.metadata["public_access"] is False
+    assert private_report.verification_url.endswith("/private")
+    assert public_report.metadata["public_access"] is True
+    assert not public_report.verification_url.endswith("/private")

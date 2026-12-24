@@ -17,6 +17,14 @@ from app.services.report_registry.verification_page import (
     build_verification_page,
 )
 
+from app.api.deps import get_current_user
+from app.models.user import User
+from app.services.authorization.context.workspace_context_builder import WorkspaceContextBuilder
+from app.services.authorization.engine.authorization_service import AuthorizationService
+from app.services.authorization.engine.authorization_exceptions import AuthorizationError
+from app.services.authorization.registry.capability_catalog import REPORT_READ
+from app.services.entitlements import enforce_workspace_page_access
+
 from io import BytesIO
 
 from sqlalchemy.orm import Session
@@ -35,6 +43,19 @@ from app.services.report_registry.storage import (
 router = APIRouter(
     tags=["Report Registry"],
 )
+
+
+
+def _is_public_report(report) -> bool:
+    """New report records are private unless their producer explicitly opts in."""
+    metadata = report.metadata_json or {}
+    if "public_access" in metadata:
+        return metadata.get("public_access") is True
+    # Keep the historical behavior for records created before visibility was
+    # recorded in registry metadata. Every new reservation now writes a flag.
+    return True
+
+
 
 
 # ==========================================================
@@ -57,7 +78,7 @@ def verify_report(
         report_id,
     )
 
-    if report is None:
+    if report is None or not _is_public_report(report):
 
         raise HTTPException(
 
@@ -73,6 +94,41 @@ def verify_report(
 
     return HTMLResponse(
         content=html,
+    )
+
+
+@router.get(
+    "/report/{report_id}/private",
+)
+def verify_private_report(
+    report_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Verify a restricted report after workspace authorization."""
+    repository = ReportRegistryRepository(db)
+    report = repository.get_by_report_id(report_id)
+    if report is None or _is_public_report(report):
+        raise HTTPException(status_code=404, detail="Report not found.")
+
+    context = WorkspaceContextBuilder.build(
+        db=db,
+        workspace_id=report.workspace_id,
+        current_user=current_user,
+    )
+    try:
+        AuthorizationService.require_capability(context.access, REPORT_READ)
+    except AuthorizationError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+    enforce_workspace_page_access(
+        workspace_id=report.workspace_id,
+        db=db,
+        page="report_center",
+        action="verify a private registered report",
+    )
+    return HTMLResponse(
+        content=build_verification_page(report, include_download=False),
     )
 
 
@@ -96,7 +152,7 @@ def download_report(
         report_id,
     )
 
-    if report is None:
+    if report is None or not _is_public_report(report):
 
         raise HTTPException(
 
@@ -166,7 +222,7 @@ def report_api(
         report_id,
     )
 
-    if report is None:
+    if report is None or not _is_public_report(report):
 
         raise HTTPException(
 

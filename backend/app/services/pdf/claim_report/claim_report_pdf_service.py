@@ -283,11 +283,16 @@ def generate_claim_report_pdf(
         db,
     )
 
+    claim_visibility = getattr(schema.visibility, "value", schema.visibility)
+    public_access = str(claim_visibility or "").strip().upper() == "PUBLIC"
+
     reserved_report = registry.reserve_report(
 
         report_type=ReportType.CLAIM,
 
         workspace_id=schema.workspace_id,
+
+        public_access=public_access,
 
     )
 
