@@ -846,25 +846,37 @@ def get_customer_feedback_attachment(
     user_id: int,
     feedback_id: UUID,
     attachment_id: UUID,
+    include_shared: bool = False,
 ) -> dict[str, Any]:
     now = _utcnow()
     item = db.query(FeedbackItemV1).filter(
         FeedbackItemV1.feedback_id == feedback_id,
         FeedbackItemV1.workspace_id == workspace_id,
-        FeedbackItemV1.submitter_user_id == user_id,
+        FeedbackItemV1.feedback_type_code != "security_privacy",
+        or_(
+            FeedbackItemV1.submitter_user_id == user_id,
+            and_(
+                include_shared is True,
+                FeedbackItemV1.visibility == "WORKSPACE_SHARED",
+            ),
+        ),
     ).first()
-    if item is None or item.feedback_type_code == "security_privacy":
+    if item is None:
         raise FeedbackAttachmentNotFound("FEEDBACK_ATTACHMENT_NOT_FOUND")
-    attachment = db.query(FeedbackAttachmentV1).filter(
+    attachment_query = db.query(FeedbackAttachmentV1).filter(
         FeedbackAttachmentV1.attachment_id == attachment_id,
         FeedbackAttachmentV1.feedback_id == feedback_id,
         FeedbackAttachmentV1.workspace_id == workspace_id,
-        FeedbackAttachmentV1.uploaded_by_user_id == user_id,
         FeedbackAttachmentV1.scan_status == "CLEAN",
         FeedbackAttachmentV1.visibility_class == "CUSTOMER_VISIBLE",
         FeedbackAttachmentV1.retention_state == "ACTIVE",
         FeedbackAttachmentV1.retention_expires_at > now,
-    ).first()
+    )
+    if item.submitter_user_id == user_id:
+        attachment_query = attachment_query.filter(
+            FeedbackAttachmentV1.uploaded_by_user_id == user_id
+        )
+    attachment = attachment_query.first()
     if attachment is None:
         raise FeedbackAttachmentNotFound("FEEDBACK_ATTACHMENT_NOT_FOUND")
     return {
@@ -875,7 +887,106 @@ def get_customer_feedback_attachment(
         "media_type": attachment.media_type,
         "byte_length": attachment.byte_length,
         "sha256_hex": attachment.sha256_hex,
+        "uploaded_by_user_id": attachment.uploaded_by_user_id,
     }
+
+
+def record_customer_feedback_attachment_download(
+    db: Session, *, workspace_id: int, user_id: int, attachment_id: UUID
+) -> None:
+    log_audit_event(
+        db,
+        event_type="FEEDBACK_ATTACHMENT_DOWNLOADED",
+        entity_type="feedback_attachment",
+        entity_id=str(attachment_id),
+        actor_id=str(user_id),
+        workspace_id=str(workspace_id),
+        metadata={"access_class": "CUSTOMER_AUTHORIZED"},
+        commit=False,
+    )
+    db.commit()
+
+
+def purge_expired_feedback_attachments(
+    db: Session,
+    *,
+    storage: Any,
+    limit: int = 50,
+) -> dict[str, int]:
+    if not 1 <= int(limit) <= 200:
+        raise ValueError("FEEDBACK_ATTACHMENT_PURGE_LIMIT_OUT_OF_RANGE")
+    now = _utcnow()
+    rows = (
+        db.query(FeedbackAttachmentV1)
+        .filter(
+            FeedbackAttachmentV1.retention_state == "ACTIVE",
+            FeedbackAttachmentV1.retention_expires_at <= now,
+            FeedbackAttachmentV1.scan_status == "CLEAN",
+        )
+        .order_by(FeedbackAttachmentV1.retention_expires_at.asc())
+        .limit(limit)
+        .with_for_update(skip_locked=True)
+        .all()
+    )
+    purged = 0
+    failed = 0
+    for row in rows:
+        if row.retention_state == "LEGAL_HOLD":
+            continue
+        row.retention_state = "PURGE_PENDING"
+        try:
+            storage.delete_all_versions(row.opaque_storage_key)
+            row.scan_status = "PURGED"
+            row.retention_state = "PURGED"
+            row.storage_version_id = None
+            purged += 1
+            log_audit_event(
+                db,
+                event_type="FEEDBACK_ATTACHMENT_PURGED",
+                entity_type="feedback_attachment",
+                entity_id=str(row.attachment_id),
+                actor_id="SYSTEM",
+                workspace_id=str(row.workspace_id),
+                metadata={"retention_policy_code": row.retention_policy_code},
+                commit=False,
+            )
+        except Exception:
+            row.retention_state = "PURGE_PENDING"
+            failed += 1
+    db.commit()
+    return {"purged": purged, "failed": failed}
+
+
+def delete_expired_feedback_attachment_intents(
+    db: Session, *, storage: Any, limit: int = 100
+) -> dict[str, int]:
+    if not 1 <= int(limit) <= 500:
+        raise ValueError("FEEDBACK_ATTACHMENT_CLEANUP_LIMIT_OUT_OF_RANGE")
+    now = _utcnow()
+    rows = (
+        db.query(FeedbackAttachmentV1)
+        .filter(
+            FeedbackAttachmentV1.scan_status.in_(("PENDING", "QUARANTINED", "ERROR", "REJECTED")),
+            FeedbackAttachmentV1.upload_expires_at <= now,
+        )
+        .order_by(FeedbackAttachmentV1.upload_expires_at.asc())
+        .limit(limit)
+        .with_for_update(skip_locked=True)
+        .all()
+    )
+    cleaned = 0
+    failed = 0
+    for row in rows:
+        try:
+            storage.delete_all_versions(row.opaque_storage_key)
+            row.scan_status = "EXPIRED"
+            row.storage_version_id = None
+            row.retention_state = "UNSET"
+            cleaned += 1
+        except Exception:
+            failed += 1
+    db.commit()
+    return {"cleaned": cleaned, "failed": failed}
 
 
 def require_active_platform_feedback_grant(db: Session, *, user_id: int, capability_code: str) -> None:
