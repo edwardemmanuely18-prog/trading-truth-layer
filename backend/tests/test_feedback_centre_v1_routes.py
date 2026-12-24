@@ -77,11 +77,10 @@ def feedback_route_client(monkeypatch):
     class FeedbackAttachmentNotFound(FeedbackNotFound):
         pass
 
-    class FeedbackAttachmentError(RuntimeError):
-        pass
-
-    class FeedbackAttachmentUnavailable(FeedbackAttachmentError):
-        pass
+    from app.services.feedback_centre_v1.attachments import (
+        FeedbackAttachmentError,
+        FeedbackAttachmentUnavailable,
+    )
 
     def build_attachment_runtime(_settings):
         if not state.attachment_runtime_enabled:
@@ -430,9 +429,11 @@ def test_submission_endpoint_rejects_path_or_query_data_as_context(feedback_rout
     assert feedback_route_client.state.created == []
 
 
-def test_feedback_router_does_not_expose_attachment_upload_before_storage_acceptance(feedback_route_client):
+def test_feedback_router_exposes_attachment_routes_but_uploads_remain_disabled(feedback_route_client):
     paths = {route.path for route in feedback_route_client.router.routes}
-    assert not any("attachment" in path.lower() or "upload" in path.lower() for path in paths)
+    assert any(path.endswith("/attachments/intents") for path in paths)
+    assert any("/attachments/{attachment_id}/content" in path for path in paths)
+    assert feedback_route_client.state.attachment_runtime_enabled is False
 
 
 def test_customer_feedback_list_route_returns_authenticated_empty_page(feedback_route_client):
