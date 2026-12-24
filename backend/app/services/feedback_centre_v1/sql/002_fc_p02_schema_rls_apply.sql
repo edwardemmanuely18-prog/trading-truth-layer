@@ -184,14 +184,44 @@ CREATE TABLE IF NOT EXISTS public.ttl_feedback_attachments_v1 (
   scan_status varchar(16) NOT NULL DEFAULT 'PENDING',
   visibility_class varchar(24) NOT NULL DEFAULT 'CUSTOMER_VISIBLE',
   created_at timestamptz NOT NULL DEFAULT now(),
+  upload_expires_at timestamptz NOT NULL,
+  uploaded_at timestamptz NULL,
+  storage_version_id varchar(512) NULL,
   scanned_at timestamptz NULL,
+  retention_policy_code varchar(64) NULL,
+  retention_expires_at timestamptz NULL,
+  retention_state varchar(24) NOT NULL DEFAULT 'UNSET',
   CONSTRAINT fk_ttl_feedback_attachment_item_v1 FOREIGN KEY(feedback_id,workspace_id)
     REFERENCES public.ttl_feedback_items_v1(feedback_id,workspace_id),
   CONSTRAINT ck_ttl_feedback_attachment_bytes_v1 CHECK(byte_length BETWEEN 1 AND 10485760),
   CONSTRAINT ck_ttl_feedback_attachment_hash_v1 CHECK(sha256_hex ~ '^[0-9a-f]{64}$'),
-  CONSTRAINT ck_ttl_feedback_attachment_scan_v1 CHECK(scan_status IN ('PENDING','CLEAN','REJECTED','ERROR')),
-  CONSTRAINT ck_ttl_feedback_attachment_visibility_v1 CHECK(visibility_class IN ('CUSTOMER_VISIBLE','INTERNAL_ONLY','SECURITY_RESTRICTED'))
+  CONSTRAINT ck_ttl_feedback_attachment_scan_v1 CHECK(scan_status IN ('PENDING','QUARANTINED','CLEAN','REJECTED','ERROR','EXPIRED','PURGED')),
+  CONSTRAINT ck_ttl_feedback_attachment_visibility_v1 CHECK(visibility_class IN ('CUSTOMER_VISIBLE','INTERNAL_ONLY','SECURITY_RESTRICTED')),
+  CONSTRAINT ck_ttl_feedback_attachment_media_type_v1 CHECK(media_type IN ('image/png','image/jpeg','image/webp','application/pdf','text/plain','text/csv')),
+  CONSTRAINT ck_ttl_feedback_attachment_retention_v1 CHECK(retention_state IN ('UNSET','ACTIVE','PURGE_PENDING','PURGED','LEGAL_HOLD')),
+  CONSTRAINT ck_ttl_feedback_attachment_clean_retention_v1 CHECK(
+    scan_status <> 'CLEAN'
+    OR (retention_policy_code IS NOT NULL AND retention_state IN ('ACTIVE','PURGE_PENDING','PURGED','LEGAL_HOLD'))
+  ),
+  CONSTRAINT ck_ttl_feedback_attachment_uploaded_version_v1 CHECK(
+    (scan_status IN ('QUARANTINED','CLEAN') AND uploaded_at IS NOT NULL AND storage_version_id IS NOT NULL)
+    OR scan_status NOT IN ('QUARANTINED','CLEAN')
+  ),
+  CONSTRAINT ck_ttl_feedback_attachment_storage_class_v1 CHECK(
+    (scan_status='QUARANTINED' AND opaque_storage_key LIKE 'feedback/quarantine/%')
+    OR (scan_status IN ('CLEAN','PURGED') AND opaque_storage_key LIKE 'feedback/clean/%')
+    OR scan_status NOT IN ('QUARANTINED','CLEAN','PURGED')
+  ),
+  CONSTRAINT ck_ttl_feedback_attachment_opaque_key_v1 CHECK(
+    opaque_storage_key = 'feedback/quarantine/' || workspace_id::text || '/' || feedback_id::text || '/' || attachment_id::text
+    OR opaque_storage_key = 'feedback/clean/' || workspace_id::text || '/' || feedback_id::text || '/' || attachment_id::text
+  ),
+  CONSTRAINT ck_ttl_feedback_attachment_upload_expiry_v1 CHECK(upload_expires_at > created_at)
 );
+CREATE INDEX IF NOT EXISTS ix_ttl_feedback_attachment_item_created_v1
+  ON public.ttl_feedback_attachments_v1(workspace_id,feedback_id,created_at);
+CREATE INDEX IF NOT EXISTS ix_ttl_feedback_attachment_retention_v1
+  ON public.ttl_feedback_attachments_v1(retention_state,retention_expires_at);
 
 CREATE TABLE IF NOT EXISTS public.ttl_feedback_platform_access_grants_v1 (
   grant_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -391,6 +421,77 @@ BEFORE UPDATE ON public.ttl_feedback_items_v1
 FOR EACH ROW EXECUTE FUNCTION public.ttl_feedback_protect_item_identity_v1();
 
 -- All customer and platform feedback tables use forced RLS.
+CREATE OR REPLACE FUNCTION public.ttl_feedback_attachment_guard_v1()
+RETURNS trigger LANGUAGE plpgsql AS $
+DECLARE
+  v_scan boolean := COALESCE(NULLIF(current_setting('ttl.feedback_attachment_scan_access',true),''),'false')='true';
+  v_manage boolean := COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true'
+    AND COALESCE(NULLIF(current_setting('ttl.feedback_record_manage',true),''),'false')='true';
+BEGIN
+  IF NEW.attachment_id <> OLD.attachment_id
+     OR NEW.feedback_id <> OLD.feedback_id
+     OR NEW.workspace_id <> OLD.workspace_id
+     OR NEW.uploaded_by_user_id <> OLD.uploaded_by_user_id
+     OR NEW.original_filename <> OLD.original_filename
+     OR NEW.media_type <> OLD.media_type
+     OR NEW.byte_length <> OLD.byte_length
+     OR NEW.sha256_hex <> OLD.sha256_hex
+     OR NEW.visibility_class <> OLD.visibility_class
+     OR NEW.created_at <> OLD.created_at
+     OR NEW.upload_expires_at <> OLD.upload_expires_at THEN
+    RAISE EXCEPTION 'FEEDBACK_ATTACHMENT_DECLARED_METADATA_IMMUTABLE';
+  END IF;
+
+  IF v_scan THEN
+    IF (OLD.scan_status='PENDING' AND NEW.scan_status NOT IN ('QUARANTINED','REJECTED','ERROR','EXPIRED'))
+       OR (OLD.scan_status='QUARANTINED' AND NEW.scan_status NOT IN ('CLEAN','REJECTED','ERROR'))
+       OR OLD.scan_status NOT IN ('PENDING','QUARANTINED') THEN
+      RAISE EXCEPTION 'FEEDBACK_ATTACHMENT_SCAN_TRANSITION_INVALID';
+    END IF;
+    IF NEW.scan_status='QUARANTINED'
+       AND (NEW.opaque_storage_key NOT LIKE 'feedback/quarantine/%'
+         OR NEW.storage_version_id IS NULL OR NEW.uploaded_at IS NULL) THEN
+      RAISE EXCEPTION 'FEEDBACK_ATTACHMENT_QUARANTINE_METADATA_REQUIRED';
+    END IF;
+    IF NEW.scan_status='CLEAN'
+       AND (NEW.retention_policy_code IS NULL OR NEW.retention_state <> 'ACTIVE'
+         OR NEW.scanned_at IS NULL OR NEW.uploaded_at IS NULL
+         OR NEW.storage_version_id IS NULL OR NEW.retention_expires_at IS NOT NULL
+         OR NEW.opaque_storage_key NOT LIKE 'feedback/clean/%') THEN
+      RAISE EXCEPTION 'FEEDBACK_ATTACHMENT_CLEAN_REQUIRES_SCAN_AND_RETENTION_POLICY';
+    END IF;
+    RETURN NEW;
+  END IF;
+
+  IF v_manage THEN
+    IF NEW.scan_status <> OLD.scan_status
+       OR NEW.opaque_storage_key <> OLD.opaque_storage_key
+       OR NEW.storage_version_id IS DISTINCT FROM OLD.storage_version_id
+       OR NEW.uploaded_at IS DISTINCT FROM OLD.uploaded_at
+       OR NEW.scanned_at IS DISTINCT FROM OLD.scanned_at
+       OR NEW.retention_policy_code IS DISTINCT FROM OLD.retention_policy_code THEN
+      RAISE EXCEPTION 'FEEDBACK_ATTACHMENT_GOVERNED_UPDATE_CANNOT_CHANGE_SCAN_METADATA';
+    END IF;
+    IF OLD.scan_status <> 'CLEAN'
+       OR OLD.retention_state <> 'ACTIVE'
+       OR OLD.retention_expires_at IS NOT NULL
+       OR NEW.retention_state NOT IN ('ACTIVE','LEGAL_HOLD')
+       OR NEW.retention_expires_at IS NULL
+       OR NEW.retention_expires_at <= now() THEN
+      RAISE EXCEPTION 'FEEDBACK_ATTACHMENT_RETENTION_START_TRANSITION_INVALID';
+    END IF;
+    RETURN NEW;
+  END IF;
+
+  RAISE EXCEPTION 'FEEDBACK_ATTACHMENT_UPDATE_SCOPE_REQUIRED';
+END;
+$;
+
+DROP TRIGGER IF EXISTS trg_ttl_feedback_attachment_guard_v1 ON public.ttl_feedback_attachments_v1;
+CREATE TRIGGER trg_ttl_feedback_attachment_guard_v1
+BEFORE UPDATE ON public.ttl_feedback_attachments_v1
+FOR EACH ROW EXECUTE FUNCTION public.ttl_feedback_attachment_guard_v1();
+
 ALTER TABLE public.ttl_feedback_categories_v1 ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.ttl_feedback_categories_v1 FORCE ROW LEVEL SECURITY;
 ALTER TABLE public.ttl_feedback_items_v1 ENABLE ROW LEVEL SECURITY;
@@ -638,6 +739,27 @@ BEGIN
     FOR ALL TO ttl_app_runtime USING (COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true')
     WITH CHECK (COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true');
 
+  DROP POLICY IF EXISTS ttl_feedback_attachments_customer_read_v1 ON public.ttl_feedback_attachments_v1;
+  CREATE POLICY ttl_feedback_attachments_customer_read_v1 ON public.ttl_feedback_attachments_v1
+    FOR SELECT TO ttl_app_runtime USING (
+      scan_status='CLEAN'
+      AND visibility_class='CUSTOMER_VISIBLE'
+      AND retention_state='ACTIVE'
+      AND (retention_expires_at IS NULL OR retention_expires_at > now())
+      AND EXISTS (SELECT 1 FROM public.ttl_feedback_items_v1 i
+        WHERE i.feedback_id=ttl_feedback_attachments_v1.feedback_id
+          AND i.workspace_id=ttl_feedback_attachments_v1.workspace_id
+          AND i.feedback_type_code <> 'security_privacy'
+          AND (
+            i.submitter_user_id=NULLIF(current_setting('ttl.user_id',true),'')::integer
+            OR (
+              i.visibility='WORKSPACE_SHARED'
+              AND COALESCE(NULLIF(current_setting('ttl.feedback_shared_read',true),''),'false')='true'
+            )
+          )
+      )
+    );
+
   DROP POLICY IF EXISTS ttl_feedback_attachments_platform_read_v1 ON public.ttl_feedback_attachments_v1;
   CREATE POLICY ttl_feedback_attachments_platform_read_v1 ON public.ttl_feedback_attachments_v1
     FOR SELECT TO ttl_app_runtime USING (
@@ -653,6 +775,56 @@ BEGIN
             i.feedback_type_code <> 'security_privacy'
             OR COALESCE(NULLIF(current_setting('ttl.feedback_security_access',true),''),'false')='true'
           )
+      )
+    );
+
+  DROP POLICY IF EXISTS ttl_feedback_attachments_customer_insert_v1 ON public.ttl_feedback_attachments_v1;
+  CREATE POLICY ttl_feedback_attachments_customer_insert_v1 ON public.ttl_feedback_attachments_v1
+    FOR INSERT TO ttl_app_runtime WITH CHECK (
+      scan_status='PENDING'
+      AND visibility_class='CUSTOMER_VISIBLE'
+      AND uploaded_by_user_id=NULLIF(current_setting('ttl.user_id',true),'')::integer
+      AND workspace_id=NULLIF(current_setting('ttl.workspace_id',true),'')::integer
+      AND retention_state='UNSET'
+      AND uploaded_at IS NULL
+      AND storage_version_id IS NULL
+      AND retention_policy_code IS NULL
+      AND retention_expires_at IS NULL
+      AND opaque_storage_key='feedback/quarantine/' || workspace_id::text || '/' || feedback_id::text || '/' || attachment_id::text
+      AND upload_expires_at > now()
+      AND EXISTS (
+        SELECT 1 FROM public.ttl_feedback_items_v1 i
+        WHERE i.feedback_id=ttl_feedback_attachments_v1.feedback_id
+          AND i.workspace_id=ttl_feedback_attachments_v1.workspace_id
+          AND i.submitter_user_id=uploaded_by_user_id
+          AND i.feedback_type_code <> 'security_privacy'
+          AND i.workflow_status NOT IN ('CLOSED','DUPLICATE')
+      )
+    );
+
+  DROP POLICY IF EXISTS ttl_feedback_attachments_controlled_update_v1 ON public.ttl_feedback_attachments_v1;
+  CREATE POLICY ttl_feedback_attachments_controlled_update_v1 ON public.ttl_feedback_attachments_v1
+    FOR UPDATE TO ttl_app_runtime
+    USING (
+      (
+        COALESCE(NULLIF(current_setting('ttl.feedback_attachment_scan_access',true),''),'false')='true'
+        AND uploaded_by_user_id=NULLIF(current_setting('ttl.user_id',true),'')::integer
+        AND workspace_id=NULLIF(current_setting('ttl.workspace_id',true),'')::integer
+      )
+      OR (
+        COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true'
+        AND COALESCE(NULLIF(current_setting('ttl.feedback_record_manage',true),''),'false')='true'
+      )
+    )
+    WITH CHECK (
+      (
+        COALESCE(NULLIF(current_setting('ttl.feedback_attachment_scan_access',true),''),'false')='true'
+        AND uploaded_by_user_id=NULLIF(current_setting('ttl.user_id',true),'')::integer
+        AND workspace_id=NULLIF(current_setting('ttl.workspace_id',true),'')::integer
+      )
+      OR (
+        COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true'
+        AND COALESCE(NULLIF(current_setting('ttl.feedback_record_manage',true),''),'false')='true'
       )
     );
 
@@ -722,9 +894,9 @@ GRANT SELECT,INSERT ON public.ttl_feedback_messages_v1 TO ttl_app_runtime;
 GRANT SELECT,INSERT ON public.ttl_feedback_events_v1 TO ttl_app_runtime;
 GRANT SELECT ON public.ttl_feedback_platform_access_grants_v1 TO ttl_app_runtime;
 
--- Assignment, decision, product-link, attachment, security-payload and AI
--- tables remain inaccessible to the application role until their dedicated
--- FC-P04 / FC-P05 services and permission contracts are accepted.
+-- Assignment, decision, product-link, security-payload and AI writers remain
+-- unavailable until their dedicated FC-P04 / FC-P05 acceptance.
+GRANT SELECT,INSERT,UPDATE ON public.ttl_feedback_attachments_v1 TO ttl_app_runtime;
 GRANT USAGE,SELECT ON SEQUENCE public.ttl_feedback_reference_seq_v1 TO ttl_app_runtime;
 
 COMMIT;
