@@ -702,6 +702,7 @@ def _profile_current_snapshot_row(
         "domain_outputs",
         "domain_output_states",
         "domain_output_metadata",
+        "metrics",
         "domain_output_count",
         "domain_computed_count",
         "domain_unavailable_count",
@@ -742,6 +743,7 @@ def _profile_current_snapshot_row(
         "sharpe",
         "sortino",
         "performance_band",
+        "workspace_scope",
         "generated_at",
         "derived_outputs",
         "derived_output_states",
@@ -815,7 +817,14 @@ def _profile_current_snapshot_row(
         UCSClaimSnapshotCurrent.provenance_status,
         UCSClaimSnapshotCurrent.generated_at,
     ]
-    columns.extend(analytics[key].label(f"analytics__{key}") for key in analytics_fields)
+    columns.extend(
+        (
+            func.jsonb_path_query_array(analytics[key], "$[0 to 14]").label(f"analytics__{key}")
+            if key == "metrics"
+            else analytics[key].label(f"analytics__{key}")
+        )
+        for key in analytics_fields
+    )
     columns.extend(performance[key].label(f"performance__{key}") for key in performance_fields)
     columns.extend(observed_scope[key].label(f"observed__{key}") for key in observed_fields)
     columns.extend(evidence[key].label(f"evidence__{key}") for key in evidence_fields)
