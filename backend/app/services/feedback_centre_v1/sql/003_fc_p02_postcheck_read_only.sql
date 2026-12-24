@@ -95,8 +95,7 @@ BEGIN
      OR has_table_privilege('ttl_app_runtime','public.ttl_feedback_decisions_v1','INSERT')
      OR has_table_privilege('ttl_app_runtime','public.ttl_feedback_links_v1','SELECT')
      OR has_table_privilege('ttl_app_runtime','public.ttl_feedback_links_v1','INSERT')
-     OR has_table_privilege('ttl_app_runtime','public.ttl_feedback_attachments_v1','SELECT')
-     OR has_table_privilege('ttl_app_runtime','public.ttl_feedback_attachments_v1','INSERT')
+     OR has_table_privilege('ttl_app_runtime','public.ttl_feedback_attachments_v1','DELETE')
      OR has_table_privilege('ttl_app_runtime','public.ttl_feedback_security_payloads_v1','SELECT')
      OR has_table_privilege('ttl_app_runtime','public.ttl_feedback_security_payloads_v1','INSERT')
      OR has_table_privilege('ttl_app_runtime','public.ttl_feedback_ai_assessments_v1','SELECT')
@@ -140,6 +139,35 @@ BEGIN
     RAISE EXCEPTION 'FC_P02_POSTCHECK_FAIL: ordinary platform read boundary does not exclude restricted security data';
   END IF;
 
-  RAISE NOTICE 'FC_P02_POSTCHECK=PASS; tables=11; forced_rls=11; policies>=17; categories>=30; runtime_privileges=allowlisted; PUBLIC=denied; security_boundary=checked; initial_staff_grants=0; AI/upload disabled';
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies
+    WHERE schemaname='public' AND tablename='ttl_feedback_attachments_v1'
+      AND policyname='ttl_feedback_attachments_customer_read_v1'
+      AND qual ILIKE '%ttl.user_id%'
+      AND qual ILIKE '%ttl.feedback_shared_read%'
+  ) OR NOT EXISTS (
+    SELECT 1 FROM pg_policies
+    WHERE schemaname='public' AND tablename='ttl_feedback_attachments_v1'
+      AND policyname='ttl_feedback_attachments_customer_insert_v1'
+      AND with_check ILIKE '%ttl.user_id%'
+      AND with_check ILIKE '%ttl.workspace_id%'
+  ) OR NOT EXISTS (
+    SELECT 1 FROM pg_policies
+    WHERE schemaname='public' AND tablename='ttl_feedback_attachments_v1'
+      AND policyname='ttl_feedback_attachments_controlled_update_v1'
+      AND qual ILIKE '%ttl.feedback_attachment_scan_access%'
+      AND with_check ILIKE '%ttl.feedback_attachment_scan_access%'
+  ) THEN
+    RAISE EXCEPTION 'FC_P02_POSTCHECK_FAIL: attachment customer or scanner RLS contract is incomplete';
+  END IF;
+
+  IF NOT has_table_privilege('ttl_app_runtime','public.ttl_feedback_attachments_v1','SELECT')
+     OR NOT has_table_privilege('ttl_app_runtime','public.ttl_feedback_attachments_v1','INSERT')
+     OR NOT has_table_privilege('ttl_app_runtime','public.ttl_feedback_attachments_v1','UPDATE')
+     OR has_table_privilege('ttl_app_runtime','public.ttl_feedback_attachments_v1','DELETE') THEN
+    RAISE EXCEPTION 'FC_P02_POSTCHECK_FAIL: attachment runtime privileges are not least-privilege SELECT/INSERT/UPDATE';
+  END IF;
+
+  RAISE NOTICE 'FC_P02_POSTCHECK=PASS; tables=11; forced_rls=11; policies>=20; categories>=30; runtime_privileges=allowlisted; PUBLIC=denied; security_boundary=checked; attachments=limited; AI/upload_disabled_by_flag';
 END;
 $fc_p02_postcheck$;
