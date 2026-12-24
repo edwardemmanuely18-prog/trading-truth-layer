@@ -207,7 +207,10 @@ class FeedbackAttachmentV1(Base):
         ForeignKeyConstraint(["feedback_id", "workspace_id"], ["ttl_feedback_items_v1.feedback_id", "ttl_feedback_items_v1.workspace_id"], name="fk_ttl_feedback_attachment_item_v1"),
         CheckConstraint("byte_length BETWEEN 1 AND 10485760", name="ck_ttl_feedback_attachment_bytes_v1"),
         CheckConstraint("sha256_hex ~ '^[0-9a-f]{64}$'", name="ck_ttl_feedback_attachment_hash_v1"),
-        CheckConstraint("scan_status IN ('PENDING','CLEAN','REJECTED','ERROR')", name="ck_ttl_feedback_attachment_scan_v1"),
+        CheckConstraint("scan_status IN ('PENDING','QUARANTINED','CLEAN','REJECTED','ERROR','EXPIRED','PURGED')", name="ck_ttl_feedback_attachment_scan_v1"),
+        CheckConstraint("retention_state IN ('UNSET','ACTIVE','PURGE_PENDING','PURGED','LEGAL_HOLD')", name="ck_ttl_feedback_attachment_retention_v1"),
+        CheckConstraint("(scan_status='CLEAN' AND retention_policy_code IS NOT NULL AND retention_expires_at IS NOT NULL) OR scan_status<>'CLEAN'", name="ck_ttl_feedback_attachment_clean_retention_v1"),
+        CheckConstraint("upload_expires_at > created_at", name="ck_ttl_feedback_attachment_upload_expiry_v1"),
         CheckConstraint("visibility_class IN ('CUSTOMER_VISIBLE','INTERNAL_ONLY','SECURITY_RESTRICTED')", name="ck_ttl_feedback_attachment_visibility_v1"),
     )
     attachment_id = Column(UUID(as_uuid=True), primary_key=True, default=uuid4, server_default=text("gen_random_uuid()"))
@@ -222,7 +225,13 @@ class FeedbackAttachmentV1(Base):
     scan_status = Column(String(16), nullable=False, server_default=text("'PENDING'"))
     visibility_class = Column(String(24), nullable=False, server_default=text("'CUSTOMER_VISIBLE'"))
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    upload_expires_at = Column(DateTime(timezone=True), nullable=False)
+    uploaded_at = Column(DateTime(timezone=True), nullable=True)
+    storage_version_id = Column(String(512), nullable=True)
     scanned_at = Column(DateTime(timezone=True), nullable=True)
+    retention_policy_code = Column(String(64), nullable=True)
+    retention_expires_at = Column(DateTime(timezone=True), nullable=True)
+    retention_state = Column(String(24), nullable=False, server_default=text("'UNSET'"))
 
 
 class FeedbackPlatformAccessGrantV1(Base):
