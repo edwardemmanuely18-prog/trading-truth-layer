@@ -322,10 +322,8 @@ function CallbackContent() {
                   value={account.account_ref}
                   disabled={!account.eligible || selecting}
                   checked={selected === account.account_ref}
-                  onChange={() => {
-                    setSelected(account.account_ref);
-                    setAccountSelectionSaved(false);
-                  }}
+                  onChange={() => setSelected(account.account_ref)}
+                  disabled={!account.eligible || selecting || accountSelectionSaved}
                   className="mt-1"
                 />
                 <span className="min-w-0 flex-1">
@@ -395,7 +393,9 @@ function CallbackContent() {
           >
             {selecting
               ? enrollmentClaims ? "Creating Provider Connection…" : "Binding account…"
-              : enrollmentClaims ? "Select account and create connection" : "Use selected account"}
+              : enrollmentClaims
+                ? accountSelectionSaved ? "Retry connection creation" : "Select account and create connection"
+                : "Use selected account"}
           </button>
         ) : null}
 
