@@ -1253,6 +1253,106 @@ def test_ctrader_enrollment_adapter_completes_oauth_discovery_selection_and_fina
 
 
 
+def test_native_connector_desktop_creation_skips_legacy_bridge_and_oauth(enrollment_context, monkeypatch):
+    _enrollment_service, db = enrollment_context
+    captured = {}
+    registry = ConnectionRegistry()
+    persistence = MemoryConnectionPersistence()
+    desktop_service = ProviderConnectionsService(registry=registry, persistence=persistence)
+
+    monkeypatch.setattr(
+        "app.services.entitlements_v2.provider_connection_capacity.provider_connection_metering_enabled",
+        lambda: False,
+    )
+    monkeypatch.setattr(
+        desktop_service,
+        "_find_existing_connection_for_create",
+        lambda **_kwargs: None,
+    )
+
+    def fail_legacy_bridge_lookup(_provider):
+        raise AssertionError("Native connector finalization must not resolve a legacy bridge.")
+
+    monkeypatch.setattr(
+        provider_connections_service_module,
+        "get_bridge_definition",
+        fail_legacy_bridge_lookup,
+    )
+
+    def fake_build_desktop_provider(**kwargs):
+        captured["runtime_credentials"] = dict(kwargs["credentials"])
+        captured["require_runtime"] = kwargs["require_runtime"]
+        return SimpleNamespace(connected=False)
+
+    monkeypatch.setattr(desktop_service, "_build_desktop_provider", fake_build_desktop_provider)
+    monkeypatch.setattr(
+        desktop_service,
+        "_stage_provider_connection_create",
+        lambda runtime_connection, **_kwargs: (False, None),
+    )
+
+    registered = {}
+
+    def fake_register(runtime, **_kwargs):
+        registered["connection"] = runtime.connection
+        return runtime.connection
+
+    monkeypatch.setattr(desktop_service, "_register_connection", fake_register)
+
+    result = desktop_service.create_desktop_connection(
+        workspace_id=41,
+        provider="Test Native",
+        connection_name="Native connector controlled connection",
+        environment="demo",
+        synchronization_profile="complete_verification",
+        evidence_categories=["trades", "orders", "positions", "account"],
+        credentials={},
+        credential_reference=None,
+        db=db,
+        actor_user_id=72,
+        defer_runtime_activation=True,
+        native_connector_enrollment_id="native-enrollment-controlled",
+        native_connector_id="9fdf5524-2ac2-4ae7-a46a-13746b5aa8c3",
+        native_account_identity_ciphertext="authenticated-encrypted-native-account",
+        native_account_ref="b" * 64,
+        native_account_projection={
+            "account_ref": "b" * 64,
+            "account_name": "Demo Account",
+            "account_type": "netting",
+            "currency": "USD",
+            "status": "active",
+            "environment": "demo",
+        },
+    )
+
+    connection = registered["connection"]
+    configuration = connection.configuration
+    native_metadata = configuration["native_connector_enrollment"]
+    assert result.id == connection.id
+    assert connection.status.value == "disconnected"
+    assert connection.connected is False
+    assert connection.verified is False
+    assert configuration["bridge"] == {
+        "mode": "native_connector",
+        "name": None,
+        "version": None,
+        "pairing_supported": False,
+        "pairing_state": "not_applicable",
+    }
+    assert result.bridge_required is False
+    assert result.bridge_download_url is None
+    assert result.bridge_pairing_token is None
+    assert captured["require_runtime"] is False
+    assert captured["runtime_credentials"] == {}
+    assert native_metadata["enrollment_id"] == "native-enrollment-controlled"
+    assert native_metadata["connector_id"] == "9fdf5524-2ac2-4ae7-a46a-13746b5aa8c3"
+    assert native_metadata["account_identity_ciphertext"] == "authenticated-encrypted-native-account"
+    assert native_metadata["account_ref"] == "b" * 64
+    assert "access_token" not in str(configuration)
+    assert "refresh_token" not in str(configuration)
+    assert "password" not in str(configuration)
+
+
 def test_ctrader_desktop_finalization_uses_server_only_tokens_and_persists_ciphertext(
     monkeypatch,
 ):
