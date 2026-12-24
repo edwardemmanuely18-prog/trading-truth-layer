@@ -139,6 +139,32 @@ def test_enrollment_creation_is_idempotent_and_workspace_scoped(enrollment_conte
     assert other_workspace.value.code == "enrollment_not_found"
 
 
+def test_enrollment_accepts_desktop_provider_evidence_categories(enrollment_context):
+    service, db = enrollment_context
+    categories = [
+        "trades", "orders", "deals", "positions", "account", "balance",
+        "equity", "margin", "buying_power", "broker", "server", "terminal",
+        "user", "symbols", "prices", "activity", "history",
+    ]
+
+    created = _create(
+        service,
+        db,
+        idempotency_key="enrollment-desktop-categories-01",
+        evidence_categories=categories,
+    )
+    assert created["evidence_categories"] == sorted(categories)
+
+    with pytest.raises(ProviderEnrollmentError) as unsupported:
+        _create(
+            service,
+            db,
+            idempotency_key="enrollment-unsupported-category-01",
+            evidence_categories=["trades", "unrecognized_payload"],
+        )
+    assert unsupported.value.code == "evidence_categories_invalid"
+
+
 def test_enrollment_rejects_unapproved_real_provider_adapters(enrollment_context):
     service, db = enrollment_context
 
