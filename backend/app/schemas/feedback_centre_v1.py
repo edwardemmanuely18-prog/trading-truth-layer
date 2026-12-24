@@ -12,7 +12,6 @@ from app.services.feedback_centre_v1.forms import (
     validate_context_route_key,
     validate_form_answers,
     validate_release_identifier,
-    validate_form_version,
     validate_bug_report_fields,
 )
 
