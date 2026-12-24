@@ -59,7 +59,6 @@ def test_fc_p02_runtime_privileges_start_from_deny_all_and_allowlist_customer_in
         "ttl_feedback_assignments_v1",
         "ttl_feedback_decisions_v1",
         "ttl_feedback_links_v1",
-        "ttl_feedback_attachments_v1",
         "ttl_feedback_security_payloads_v1",
         "ttl_feedback_ai_assessments_v1",
     ):
@@ -238,13 +237,18 @@ def test_fc_p02_form_version_answers_and_safe_context_are_persisted_and_idempote
     assert 'validate_form_version(form_version)' in route
 
 
-def test_fc_p02_attachment_upload_is_explicitly_deferred_and_no_upload_route_is_registered():
+def test_fc_p02_attachment_limits_are_approved_but_upload_activation_remains_gated():
     forms = (BACKEND_ROOT / "app" / "services" / "feedback_centre_v1" / "forms.py").read_text(encoding="utf-8")
     route = ROUTE_PATH.read_text(encoding="utf-8")
+    config = (BACKEND_ROOT / "app" / "core" / "config.py").read_text(encoding="utf-8")
     assert '"enabled": False' in forms
-    assert 'DEFERRED_PENDING_PRIVATE_STORAGE_AND_SCANNING_ACCEPTANCE' in forms
-    assert '/attachments/intents' not in route
-    assert 'UploadIntent' not in route
+    assert '"max_file_bytes": 10 * 1024 * 1024' in forms
+    assert '"max_files_per_feedback_item": 5' in forms
+    assert '"max_total_bytes_per_feedback_item": 25 * 1024 * 1024' in forms
+    assert '"retention_clock_starts": "GOVERNED_FEEDBACK_CLOSURE"' in forms
+    assert 'TTL_FEEDBACK_ATTACHMENT_UPLOAD_ENABLED: bool = False' in config
+    assert '/attachments/intents' in route
+    assert '/attachments/{attachment_id}/content' in route
 
 
 def test_fc_p02_submission_route_requires_explicit_form_version_and_idempotency_headers():
