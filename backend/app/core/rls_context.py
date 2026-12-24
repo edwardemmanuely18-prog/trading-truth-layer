@@ -67,6 +67,8 @@ _CONTEXT_KEYS = (
     "api_client_credential_hash",
     "api_client_id",
     "provider_connector_id",
+    "provider_connector_pairing_challenge_hash",
+    "provider_connector_credential_token_hash",
     "ti_workspace_projection_worker_id",
     "ti_workspace_projection_lease_token",
     "platform_user_directory",
@@ -99,6 +101,8 @@ _SET_CONTEXT_SQL = text(
         set_config('ttl.api_client_credential_hash', :api_client_credential_hash, true),
         set_config('ttl.api_client_id', :api_client_id, true),
         set_config('ttl.provider_connector_id', :provider_connector_id, true),
+        set_config('ttl.provider_connector_pairing_challenge_hash', :provider_connector_pairing_challenge_hash, true),
+        set_config('ttl.provider_connector_credential_token_hash', :provider_connector_credential_token_hash, true),
         set_config('ttl.ti_workspace_projection_worker_id', :ti_workspace_projection_worker_id, true),
         set_config('ttl.ti_workspace_projection_lease_token', :ti_workspace_projection_lease_token, true),
         set_config('ttl.platform_user_directory', :platform_user_directory, true),
@@ -496,6 +500,8 @@ def set_rls_context(
     api_client_credential_hash: Any = _UNSET,
     api_client_id: Any = _UNSET,
     provider_connector_id: Any = _UNSET,
+    provider_connector_pairing_challenge_hash: Any = _UNSET,
+    provider_connector_credential_token_hash: Any = _UNSET,
     ti_workspace_projection_worker_id: Any = _UNSET,
     ti_workspace_projection_lease_token: Any = _UNSET,
     platform_user_directory: Any = _UNSET,
@@ -533,6 +539,8 @@ def set_rls_context(
         # Set only after the connector-token verification SQL function returns
         # the connector's authoritative workspace and identity.
         "provider_connector_id": lambda v: _uuid_id(v, "provider_connector_id"),
+        "provider_connector_pairing_challenge_hash": lambda v: _sha256_hex(v, "provider_connector_pairing_challenge_hash"),
+        "provider_connector_credential_token_hash": lambda v: _sha256_hex(v, "provider_connector_credential_token_hash"),
         "ti_workspace_projection_worker_id": lambda v: _scope_id(v, "ti_workspace_projection_worker_id"),
         "ti_workspace_projection_lease_token": lambda v: _uuid_id(v, "ti_workspace_projection_lease_token"),
         "platform_user_directory": lambda v: "true" if bool(v) else "",
@@ -562,6 +570,8 @@ def set_rls_context(
         "api_client_credential_hash": api_client_credential_hash,
         "api_client_id": api_client_id,
         "provider_connector_id": provider_connector_id,
+        "provider_connector_pairing_challenge_hash": provider_connector_pairing_challenge_hash,
+        "provider_connector_credential_token_hash": provider_connector_credential_token_hash,
         "ti_workspace_projection_worker_id": ti_workspace_projection_worker_id,
         "ti_workspace_projection_lease_token": ti_workspace_projection_lease_token,
         "platform_user_directory": platform_user_directory,
@@ -608,6 +618,52 @@ def set_rls_context(
     return dict(current)
 
 
+def set_provider_connector_pairing_challenge_context(
+    session: Session,
+    challenge_hash: Any,
+) -> dict[str, str]:
+    """Bootstrap a single pending connector lookup using an untrusted one-time challenge.
+
+    The database RLS policy matches the digest against one pending, unexpired
+    connector row. This does not verify a device signature or grant general
+    workspace access; it only allows reading the matching public-key record.
+    """
+    if any(context_values(session).values()):
+        raise RuntimeError("PROVIDER_CONNECTOR_PAIRING_BOOTSTRAP_REQUIRES_EXCLUSIVE_CONTEXT")
+    return set_rls_context(
+        session,
+        user_id=None,
+        workspace_id=None,
+        api_client_id=None,
+        provider_connector_id=None,
+        provider_connector_pairing_challenge_hash=challenge_hash,
+        provider_connector_credential_token_hash=None,
+    )
+
+
+def set_provider_connector_credential_bootstrap_context(
+    session: Session,
+    credential_token_hash: Any,
+) -> dict[str, str]:
+    """Bootstrap a single connector lookup using a supplied bearer-token digest.
+
+    The database RLS policy matches only an operational, unexpired connector row.
+    The caller must promote the returned exact row identity to connector scope
+    before reading or updating any further row.
+    """
+    if any(context_values(session).values()):
+        raise RuntimeError("PROVIDER_CONNECTOR_CREDENTIAL_BOOTSTRAP_REQUIRES_EXCLUSIVE_CONTEXT")
+    return set_rls_context(
+        session,
+        user_id=None,
+        workspace_id=None,
+        api_client_id=None,
+        provider_connector_id=None,
+        provider_connector_pairing_challenge_hash=None,
+        provider_connector_credential_token_hash=credential_token_hash,
+    )
+
+
 def set_verified_provider_connector_rls_context(
     session: Session,
     *,
@@ -623,7 +679,12 @@ def set_verified_provider_connector_rls_context(
     expected_workspace_id = _positive_id(workspace_id, "workspace_id")
     expected_connector_id = _uuid_id(connector_id, "provider_connector_id")
     existing = context_values(session)
-    allowed_existing = {"workspace_id", "provider_connector_id"}
+    allowed_existing = {
+        "workspace_id",
+        "provider_connector_id",
+        "provider_connector_pairing_challenge_hash",
+        "provider_connector_credential_token_hash",
+    }
     if any(value for key, value in existing.items() if key not in allowed_existing):
         raise RuntimeError("PROVIDER_CONNECTOR_RLS_SCOPE_REQUIRES_EXCLUSIVE_CONNECTOR_CONTEXT")
     if existing.get("workspace_id") and existing["workspace_id"] != expected_workspace_id:
@@ -638,6 +699,8 @@ def set_verified_provider_connector_rls_context(
         api_client_credential_hash=None,
         api_client_id=None,
         provider_connector_id=expected_connector_id,
+        provider_connector_pairing_challenge_hash=None,
+        provider_connector_credential_token_hash=None,
     )
 
 
