@@ -934,19 +934,33 @@ class NativeConnectorEnrollmentAdapter:
                 http_status=403,
             )
 
-        if not provider_connections_service._repair_provider_source_context_if_missing(connection, db=db):
-            raise ProviderEnrollmentError(
-                "provider_source_context_unavailable",
-                "TTL could not establish the governed Provider Source Context for this connection.",
-                http_status=503,
-            )
+        # Do not repair/create the PSC from this ingestion request. Its
+        # creation belongs to canonical connection finalization. Require the
+        # already-persisted active binding and read it through the caller's
+        # verified workspace/RLS session.
         provider_source_context_id = str(
             (connection.configuration or {}).get("provider_source_context_id") or ""
         )
         if not provider_source_context_id:
             raise ProviderEnrollmentError(
                 "provider_source_context_unavailable",
-                "The canonical Provider Connection has no Provider Source Context binding.",
+                "The canonical Provider Connection has no Provider Source Context binding. Reconcile the connection before ingesting evidence.",
+                http_status=503,
+            )
+        from app.services.provider_source_context.service import (
+            provider_source_context_service,
+        )
+        from app.services.provider_source_context.models.enums import PSCState
+
+        psc = provider_source_context_service.repository.get_by_provider_connection_id(
+            int(workspace_id),
+            provider_connection_id,
+            db_session=db,
+        )
+        if psc is None or str(psc.psc_id) != provider_source_context_id:
+            raise ProviderEnrollmentError(
+                "provider_source_context_unavailable",
+                "The canonical Provider Source Context binding is not active in this workspace.",
                 http_status=503,
             )
 
@@ -1066,24 +1080,15 @@ class NativeConnectorEnrollmentAdapter:
                 # Evidence acceptance moves a native Provider Source Context
                 # out of DRAFT, but does not certify capabilities or activate
                 # the PSC. Those remain separate governed operations.
-                from app.services.provider_source_context.service import (
-                    provider_source_context_service,
-                )
-                from app.services.provider_source_context.models.enums import PSCState
-
-                psc = provider_source_context_service.repository.get_by_provider_connection_id(
-                    int(workspace_id),
-                    provider_connection_id,
-                    db_session=db,
-                )
-                if psc is not None and psc.state == PSCState.DRAFT:
+                if psc.state == PSCState.DRAFT:
                     psc = provider_source_context_service.discover_from_connection(
                         workspace_id=int(workspace_id),
                         psc_id=psc.psc_id,
                         actor_id=str(user_id),
                         reason="Native connector evidence completed through UEA and Evidence Registry.",
+                        db_session=db,
                     )
-                if psc is not None and psc.state in {PSCState.DISCOVERING, PSCState.REFRESHING}:
+                if psc.state in {PSCState.DISCOVERING, PSCState.REFRESHING}:
                     provider_source_context_service.establish(
                         workspace_id=int(workspace_id),
                         psc_id=psc.psc_id,
@@ -1098,6 +1103,7 @@ class NativeConnectorEnrollmentAdapter:
                             "registry_receipt_count": receipts_count,
                             "synchronization_method": synchronization_method,
                         },
+                        db_session=db,
                     )
 
         response["ingestion"] = ingestion
