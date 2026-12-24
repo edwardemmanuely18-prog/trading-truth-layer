@@ -1389,7 +1389,6 @@ def get_v2_claim_registry_context(
 
     registered_at_start, registered_at_end = _registered_at_scope_bounds(scope)
 
-    context_profile_started = perf_counter()
     record_iterator = _iter_claim_workspace_records(
         workspace_id,
         required_evidence_types=normalized_types,
@@ -1397,6 +1396,22 @@ def get_v2_claim_registry_context(
         registered_at_end=registered_at_end,
         preserve_order=preserve_order,
     )
+    stream_metrics = {"fetch_seconds": 0.0}
+
+    def _timed_record_stream() -> Iterator[Any]:
+        previous = perf_counter()
+        try:
+            for record in record_iterator:
+                current = perf_counter()
+                stream_metrics["fetch_seconds"] += current - previous
+                yield record
+                # The consumer serializes the yielded record between these
+                # points; exclude that work from persistence/hydration time.
+                previous = perf_counter()
+        finally:
+            close = getattr(record_iterator, "close", None)
+            if callable(close):
+                close()
 
     # The production persistence iterator pages and yields each domain record.
     # Projection serializes it immediately, so the service never holds the
@@ -1408,9 +1423,9 @@ def get_v2_claim_registry_context(
         raw_evidence_type_counts,
         semantic_evidence_type_counts,
         record_count,
-    ) = _project_claim_registry_records(record_iterator)
+    ) = _project_claim_registry_records(_timed_record_stream())
     serialization_elapsed = perf_counter() - serialization_started
-    registry_fetch_elapsed = serialization_elapsed
+    registry_fetch_elapsed = stream_metrics["fetch_seconds"]
     sort_elapsed = 0.0
 
     projection_started = perf_counter()
