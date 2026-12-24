@@ -40,6 +40,7 @@ from app.services.provider_connections.registry import ConnectionRegistry
 from app.services.provider_connections.persistence.memory import MemoryConnectionPersistence
 from app.services.provider_connections.ctrader_token_lifecycle import open_token_bundle
 import app.services.provider_connections.ctrader_enrollment as ctrader_enrollment_module
+import app.services.provider_connections.native_connector_enrollment as native_connector_enrollment_module
 
 
 ENROLLMENT_TABLES = [
@@ -803,6 +804,165 @@ def test_native_connector_discovery_materializes_encrypted_snapshot_and_human_fi
     assert binding.account_ref == projected["account_ref"]
     assert binding.account_identity_ciphertext
     assert provider_account_id not in str(binding.account_projection_json)
+
+
+def test_native_connector_finalizer_creates_canonical_disconnected_connection(enrollment_context, monkeypatch):
+    service, db = enrollment_context
+    private_key = Ed25519PrivateKey.generate()
+    public_key_pem = private_key.public_key().public_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PublicFormat.SubjectPublicKeyInfo,
+    ).decode("ascii")
+    created = _create(
+        service,
+        db,
+        provider_key="test_native",
+        idempotency_key="native-canonical-finalizer-0001",
+    )
+    attached = service.attach_connector(
+        db,
+        workspace_id=41,
+        enrollment_id=created["enrollment_id"],
+        user_id=72,
+        public_key=public_key_pem,
+        software_name="TTL Native Connector",
+        software_version="1.2.0",
+        device_label="Finalization workstation",
+    )
+    proof_message = base64.urlsafe_b64decode(
+        attached["proof_message"] + "=" * (-len(attached["proof_message"]) % 4)
+    )
+    signature = base64.urlsafe_b64encode(private_key.sign(proof_message)).decode("ascii").rstrip("=")
+    paired = service.pair_connector(
+        db,
+        workspace_id=41,
+        connector_id=attached["connector_id"],
+        challenge=attached["challenge"],
+        signature=signature,
+    )
+
+    command = service.enqueue_connector_command(
+        db,
+        workspace_id=41,
+        enrollment_id=created["enrollment_id"],
+        connector_id=attached["connector_id"],
+        user_id=72,
+        command_type="discover_accounts",
+        idempotency_key="native-finalizer-discovery-0001",
+        payload={"environment": "demo"},
+    )
+    service.claim_connector_commands(
+        db,
+        workspace_id=41,
+        connector_id=attached["connector_id"],
+        credential_token=paired["credential_token"],
+    )
+    completed = service.complete_connector_command(
+        db,
+        workspace_id=41,
+        connector_id=attached["connector_id"],
+        credential_token=paired["credential_token"],
+        command_id=command["command_id"],
+        response={
+            "accounts": [
+                {
+                    "account_id": "RAW-NATIVE-ID-00042",
+                    "account_name": "Paper Main",
+                    "account_type": "netting",
+                    "currency": "USD",
+                    "status": "active",
+                    "environment": "demo",
+                    "eligible": True,
+                }
+            ]
+        },
+    )
+    account_ref = completed["response"]["accounts"][0]["account_ref"]
+    service.select_account(
+        db,
+        workspace_id=41,
+        enrollment_id=created["enrollment_id"],
+        user_id=72,
+        snapshot_id=completed["response"]["snapshot_id"],
+        revision=completed["response"]["revision"],
+        account_ref=account_ref,
+    )
+
+    connections = []
+    captured = {}
+
+    class FakePersistence:
+        @staticmethod
+        def workspace_connections(workspace_id):
+            assert workspace_id == 41
+            return list(connections)
+
+    class FakeProviderConnectionsService:
+        persistence = FakePersistence()
+
+        @staticmethod
+        def create_desktop_connection(**kwargs):
+            captured.update(kwargs)
+            connection_id = f"41:{kwargs['provider']}:{kwargs['connection_name']}"
+            connection = SimpleNamespace(
+                id=connection_id,
+                provider=kwargs["provider"],
+                connection_name=kwargs["connection_name"],
+                environment=SimpleNamespace(value=kwargs["environment"]),
+                status=SimpleNamespace(value="disconnected"),
+                verified=False,
+                configuration={
+                    "native_connector_enrollment": {
+                        "enrollment_id": kwargs["native_connector_enrollment_id"],
+                        "connector_id": kwargs["native_connector_id"],
+                        "account_ref": kwargs["native_account_ref"],
+                        "account_identity_ciphertext": kwargs["native_account_identity_ciphertext"],
+                    }
+                },
+            )
+            connections.append(connection)
+            return SimpleNamespace(id=connection_id)
+
+    monkeypatch.setattr(native_connector_enrollment_module, "provider_enrollment_service", service)
+    monkeypatch.setattr(
+        native_connector_enrollment_module,
+        "provider_connections_service",
+        FakeProviderConnectionsService(),
+    )
+
+    finalized = native_connector_enrollment_module.native_connector_enrollment_adapter.finalize(
+        db,
+        workspace_id=41,
+        enrollment_id=created["enrollment_id"],
+        user_id=72,
+    )
+
+    assert finalized["status"] == "completed"
+    assert finalized["connection"]["status"] == "disconnected"
+    assert finalized["connection"]["verified"] is False
+    assert finalized["connection"]["connector_id"] == attached["connector_id"]
+    assert captured["provider"] == "Test Native"
+    assert captured["credentials"] == {}
+    assert captured["credential_reference"] is None
+    assert captured["defer_runtime_activation"] is True
+    assert captured["native_connector_enrollment_id"] == created["enrollment_id"]
+    assert captured["native_connector_id"] == attached["connector_id"]
+    assert captured["native_account_ref"] == account_ref
+    assert captured["native_account_identity_ciphertext"]
+    assert "ctrader_enrollment_token_bundle" not in captured
+    assert "access_token" not in str(connections[0].configuration)
+    assert "refresh_token" not in str(connections[0].configuration)
+    assert "RAW-NATIVE-ID-00042" not in str(connections[0].configuration)
+
+    binding = (
+        db.query(ProviderConnectionAccountBindingModel)
+        .filter_by(workspace_id=41, enrollment_id=created["enrollment_id"])
+        .one()
+    )
+    assert binding.provider_connection_id == finalized["provider_connection_id"]
+    assert binding.connector_id == attached["connector_id"]
+    assert binding.authorization_id is None
+    assert binding.account_ref == account_ref
 
 
 def test_native_connector_pairing_rejects_invalid_signature_and_replay(enrollment_context):
