@@ -30,6 +30,7 @@ from app.models.institutional_evidence_connectivity import (
 from app.models.public_trust_layer_v2 import PTLSubjectV2
 from app.models.ucs_claim_snapshot_revision import UCSClaimSnapshotCurrent
 from app.services.market_environment.models.claim_context import MarketEnvironmentClaimContextSnapshot
+from app.services.market_environment.api.dependencies import require_market_environment_page_access
 from app.services.entitlements_v2.contracts import EntitlementError
 from app.services.claim_operations_v2.models import ClaimType
 from app.services.temporal_trust_v2 import TemporalTrustError, TemporalTrustService
@@ -85,6 +86,12 @@ _PTL_CLAIMS_PAGE = require_v2_optional_mapped_entitlement(
     *PTL_ENTITLEMENT_RESOURCE_MAPPINGS[_PTL_CLAIMS_PAGE_KEY],
 )
 _EVIDENCE_READ = require_v2_domain_access("evidence_registry", "read_only")
+_PTL_MARKET_CONTEXT_ACCESS = require_market_environment_page_access(
+    "claim_context",
+    operation_entitlements=("feature.market_environment.claim_context.read",),
+    requires_market_data=True,
+    requires_advanced_mode=False,
+)
 _CLAIMS_READ = require_v2_capability_and_optional_entitlement(
     CLAIMS_READ,
     "feature.claim_operations.access",
@@ -934,39 +941,11 @@ def get_institutional_subject_claim_version_evidence_market_dependencies(
             "registered_at": _iso(item.registered_at),
         })
 
-    market = (
-        db.query(MarketEnvironmentClaimContextSnapshot)
-        .filter(
-            MarketEnvironmentClaimContextSnapshot.workspace_id == workspace_id,
-            MarketEnvironmentClaimContextSnapshot.claim_id == claim_id,
-            MarketEnvironmentClaimContextSnapshot.version_number == version_number,
-        )
-        .order_by(MarketEnvironmentClaimContextSnapshot.snapshot_version.desc())
-        .first()
-    )
-    if market is None:
-        market_context = {
-            "availability": "NOT_MATERIALIZED",
-            "owner": "MARKET_ENVIRONMENT",
-            "notice": "No Market Environment claim-context snapshot was returned for this exact claim version.",
-        }
-    else:
-        market_context = {
-            "availability": "AVAILABLE" if str(market.context_status or "").upper() in {"AVAILABLE", "PARTIAL", "CONTEXTUAL"} else str(market.context_status or "UNKNOWN").upper(),
-            "owner": "MARKET_ENVIRONMENT",
-            "snapshot_id": str(market.id),
-            "snapshot_version": int(market.snapshot_version),
-            "snapshot_hash": str(market.snapshot_hash),
-            "context_status": str(market.context_status),
-            "market_scope_code": str(market.market_scope_code),
-            "period_start": market.scope_period_start.isoformat() if market.scope_period_start else None,
-            "period_end": market.scope_period_end.isoformat() if market.scope_period_end else None,
-            "dimension_codes": _profile_safe_value(market.dimension_codes) or [],
-            "observation_reference_count": len(market.observation_references or []),
-            "environment_state_reference_count": len(market.environment_state_references or []),
-            "materialized_at": _iso(market.created_at),
-            "relevance_basis": _profile_safe_value(market.relevance_basis) or {},
-        }
+    market_context = {
+        "availability": "READ_FROM_SEPARATELY_AUTHORIZED_MARKET_ENVIRONMENT_ENDPOINT",
+        "owner": "MARKET_ENVIRONMENT",
+        "notice": "Market Environment is loaded separately under its own domain, page, operation and market-data access controls.",
+    }
 
     dependency_fields = (
         "supports", "consumed_by", "depends_on", "related_claims",
@@ -1215,6 +1194,77 @@ def get_institutional_subject_claim_version_evidence_assurance(
         "generated_at": datetime.now(timezone.utc).isoformat(),
     }
 
+
+
+
+@router.get("/claims/{claim_id}/versions/{version_number}/market-context")
+@with_workspace_rls_context
+def get_institutional_subject_claim_version_market_context(
+    workspace_id: int,
+    subject_id: UUID,
+    claim_id: int,
+    version_number: int,
+    db: Session = Depends(get_db),
+    ucs: Any = Depends(get_ucs_service),
+    _ptl_access: Any = Depends(_PTL_SUBJECT_READ),
+    _ptl_page_access: Any = Depends(_PTL_PROFILE_PAGE),
+    _claims_access: Any = Depends(_CLAIMS_READ),
+    _market_context_access: Any = Depends(_PTL_MARKET_CONTEXT_ACCESS),
+) -> dict[str, Any]:
+    """Read exact-version Market Environment context under its own canonical data-access boundary."""
+    if claim_id < 1 or version_number < 1:
+        raise HTTPException(status_code=422, detail={"code": "institutional_claim_version_identity_invalid"})
+    claim = _load_exact_subject_claim_version(
+        db=db, ucs=ucs, workspace_id=workspace_id, subject_id=subject_id,
+        claim_id=claim_id, version_number=version_number,
+    )
+    market = (
+        db.query(MarketEnvironmentClaimContextSnapshot)
+        .filter(
+            MarketEnvironmentClaimContextSnapshot.workspace_id == workspace_id,
+            MarketEnvironmentClaimContextSnapshot.claim_id == claim_id,
+            MarketEnvironmentClaimContextSnapshot.version_number == version_number,
+        )
+        .order_by(MarketEnvironmentClaimContextSnapshot.snapshot_version.desc())
+        .first()
+    )
+    identity = {
+        "workspace_id": int(workspace_id),
+        "subject_id": str(subject_id),
+        "claim_id": claim_id,
+        "version_number": version_number,
+        "claim_type": str(getattr(claim.specification.claim_type, "value", claim.specification.claim_type)),
+        "pillar_number": int(claim.specification.pillar_number),
+    }
+    if market is None:
+        return {
+            **identity,
+            "availability": "NOT_MATERIALIZED",
+            "owner": "MARKET_ENVIRONMENT",
+            "market_context": None,
+            "notice": "No Market Environment claim-context snapshot was returned for this exact claim version.",
+        }
+    return {
+        **identity,
+        "availability": "AVAILABLE" if str(market.context_status or "").upper() in {"AVAILABLE", "PARTIAL", "CONTEXTUAL"} else str(market.context_status or "UNKNOWN").upper(),
+        "owner": "MARKET_ENVIRONMENT",
+        "market_context": {
+            "snapshot_id": str(market.id),
+            "snapshot_version": int(market.snapshot_version),
+            "snapshot_hash": str(market.snapshot_hash),
+            "context_status": str(market.context_status),
+            "market_scope_code": str(market.market_scope_code),
+            "period_start": market.scope_period_start.isoformat() if market.scope_period_start else None,
+            "period_end": market.scope_period_end.isoformat() if market.scope_period_end else None,
+            "dimension_codes": _profile_safe_value(market.dimension_codes) or [],
+            "observation_reference_count": len(market.observation_references or []),
+            "environment_state_reference_count": len(market.environment_state_references or []),
+            "materialized_at": _iso(market.created_at),
+            "relevance_basis": _profile_safe_value(market.relevance_basis) or {},
+        },
+        "notice": "Market Environment context is source-owned and exact-version scoped. PTL does not derive market observations, eligibility or environment state.",
+        "read_mode": "EXACT_CLAIM_VERSION_MARKET_ENVIRONMENT_READ_ONLY",
+    }
 
 
 @router.get("/claims/{claim_id}/versions/{version_number}/investigations")
