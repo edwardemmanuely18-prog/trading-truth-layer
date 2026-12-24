@@ -1,3 +1,6 @@
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
@@ -9,6 +12,7 @@ from app.core.db import get_db
 from app.api.deps import (
     get_ucs_service,
 )
+import app.api.routes.claim_operations_v2 as claim_operations_route
 from app.api.routes.claim_operations_v2 import (
     _READ_CLAIM_OPERATIONS_ACCESS,
     _canonical_institutional_question,
@@ -459,3 +463,99 @@ def test_ucs_route_contract_is_sub_second():
     elapsed = time.perf_counter() - started
 
     assert elapsed < 1.0
+
+
+
+def test_heavy_operation_slot_rejects_competing_work_without_running_handler():
+    slot = claim_operations_route._UCS_HEAVY_OPERATION_SLOT
+    assert slot.acquire(blocking=False)
+    called = False
+
+    @claim_operations_route._bounded_ucs_heavy_operation()
+    def competing_operation():
+        nonlocal called
+        called = True
+        return SimpleNamespace(status="COMPLETED")
+
+    try:
+        try:
+            competing_operation()
+            raise AssertionError("A competing heavy operation should be rejected.")
+        except Exception as exc:
+            assert getattr(exc, "status_code", None) == 429
+            assert getattr(exc, "detail", {}).get("code") == "ucs_heavy_operation_capacity_busy"
+        assert called is False
+    finally:
+        slot.release()
+
+
+def test_heavy_operation_slot_releases_after_sync_success_and_exception():
+    slot = claim_operations_route._UCS_HEAVY_OPERATION_SLOT
+
+    @claim_operations_route._bounded_ucs_heavy_operation()
+    def successful_operation():
+        return SimpleNamespace(status="COMPLETED")
+
+    successful_operation()
+    assert slot.acquire(blocking=False)
+    slot.release()
+
+    @claim_operations_route._bounded_ucs_heavy_operation()
+    def failing_operation():
+        raise RuntimeError("synthetic operation failure")
+
+    try:
+        failing_operation()
+    except RuntimeError as exc:
+        assert str(exc) == "synthetic operation failure"
+    else:
+        raise AssertionError("The synthetic failure was not propagated.")
+
+    assert slot.acquire(blocking=False)
+    slot.release()
+
+
+def test_queued_heavy_operation_transfers_release_once_to_worker_lease():
+    slot = claim_operations_route._UCS_HEAVY_OPERATION_SLOT
+    leases = []
+
+    @claim_operations_route._bounded_ucs_heavy_operation(transfer_when_queued=True)
+    def queued_operation():
+        leases.append(claim_operations_route._UCS_HEAVY_OPERATION_CONTEXT.lease)
+        return SimpleNamespace(status="QUEUED")
+
+    queued_operation()
+    assert len(leases) == 1
+    assert not slot.acquire(blocking=False)
+
+    leases[0].release()
+    leases[0].release()
+    assert slot.acquire(blocking=False)
+    slot.release()
+
+
+def test_progress_pruning_keeps_active_and_bounds_terminal_history():
+    now = datetime(2026, 12, 24, 12, 0, tzinfo=timezone.utc)
+    cache = {
+        "active": {"status": "RUNNING", "updated_at": now.isoformat()},
+        "expired": {
+            "status": "COMPLETED",
+            "updated_at": (now - timedelta(hours=7)).isoformat(),
+        },
+    }
+    for index in range(300):
+        cache[f"terminal-{index:03d}"] = {
+            "status": "FAILED" if index % 2 else "COMPLETED",
+            "updated_at": (now - timedelta(minutes=300 - index)).isoformat(),
+        }
+
+    claim_operations_route._prune_terminal_progress(cache, now=now)
+
+    assert "active" in cache
+    assert "expired" not in cache
+    terminal = [
+        value for value in cache.values()
+        if str(value.get("status")).upper()
+        in claim_operations_route._PROGRESS_TERMINAL_STATUSES
+    ]
+    assert len(terminal) == claim_operations_route._PROGRESS_TERMINAL_MAX_ENTRIES
