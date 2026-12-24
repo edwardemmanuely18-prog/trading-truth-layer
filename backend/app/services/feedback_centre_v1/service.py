@@ -182,6 +182,7 @@ def create_feedback_item(
         return {
             "feedback_id": item.feedback_id,
             "public_reference": item.public_reference,
+            "form_version": item.form_version,
             "workflow_status": item.workflow_status,
             "created_at": item.created_at,
             "duplicate_request": False,
@@ -232,6 +233,7 @@ def create_feedback_item(
         return {
             "feedback_id": existing.feedback_id,
             "public_reference": existing.public_reference,
+            "form_version": existing.form_version,
             "workflow_status": existing.workflow_status,
             "created_at": existing.created_at,
             "duplicate_request": True,
