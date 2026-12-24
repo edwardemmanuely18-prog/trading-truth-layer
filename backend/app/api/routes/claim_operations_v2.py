@@ -909,6 +909,7 @@ def _materialization_progress_response(
             "phase": progress.get("phase"),
             "started_at": progress.get("started_at"),
             "updated_at": progress.get("updated_at"),
+            "memory": progress.get("memory"),
             **(dict(progress.get("metadata") or {}) if isinstance(progress.get("metadata"), Mapping) else {}),
         },
     )
