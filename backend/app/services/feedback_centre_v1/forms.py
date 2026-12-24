@@ -169,6 +169,26 @@ def validate_bug_report_fields(
         raise ValueError("FEEDBACK_BUG_REPORT_REQUIRED_FIELDS:" + ",".join(missing))
 
 
+def validate_active_feedback_selections(
+    active_categories: list[dict[str, Any]],
+    payload: dict[str, Any],
+) -> None:
+    active_by_kind = {
+        kind: {row["code"] for row in active_categories if row["category_kind"] == kind}
+        for kind in ("TYPE", "SENTIMENT", "PRODUCT_AREA", "FREQUENCY")
+    }
+
+    if payload.get("feedback_type_code") not in active_by_kind["TYPE"]:
+        raise ValueError("FEEDBACK_TYPE_CODE_INACTIVE_OR_INVALID")
+    if payload.get("product_area_code") not in active_by_kind["PRODUCT_AREA"]:
+        raise ValueError("FEEDBACK_PRODUCT_AREA_INACTIVE_OR_INVALID")
+    if payload.get("sentiment_code", "unspecified") not in active_by_kind["SENTIMENT"]:
+        raise ValueError("FEEDBACK_SENTIMENT_INACTIVE_OR_INVALID")
+    frequency = payload.get("frequency_code")
+    if frequency is not None and frequency not in active_by_kind["FREQUENCY"]:
+        raise ValueError("FEEDBACK_FREQUENCY_INACTIVE_OR_INVALID")
+
+
 def validate_form_answers(feedback_type_code: str, answers: object) -> dict[str, str]:
     if feedback_type_code not in _FORM_FIELDS:
         raise ValueError("FEEDBACK_FORM_TYPE_UNSUPPORTED")
