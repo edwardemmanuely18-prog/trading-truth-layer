@@ -429,8 +429,14 @@ class ProviderSourceContextService:
         )
         return context
 
-    def get(self, *, workspace_id: int, psc_id: str) -> ProviderSourceContext:
-        context = self.repository.get(workspace_id, psc_id)
+    def get(
+        self,
+        *,
+        workspace_id: int,
+        psc_id: str,
+        db_session: Session | None = None,
+    ) -> ProviderSourceContext:
+        context = self.repository.get(workspace_id, psc_id, db_session=db_session)
         if context is None:
             raise KeyError(f"Provider Source Context not found: {psc_id}")
         return context
@@ -490,8 +496,9 @@ class ProviderSourceContextService:
         schema_identity: str | None = None,
         external_source_reference: str | None = None,
         provenance: SourceProvenance | None = None,
+        db_session: Session | None = None,
     ) -> ProviderSourceContext:
-        context = self.get(workspace_id=workspace_id, psc_id=psc_id)
+        context = self.get(workspace_id=workspace_id, psc_id=psc_id, db_session=db_session)
         if context.state == PSCState.ARCHIVED:
             raise ValueError("Archived PSC cannot be rediscovered.")
         if context.state in {PSCState.DRAFT, PSCState.ESTABLISHED, PSCState.DEGRADED, PSCState.SUSPENDED}:
@@ -504,6 +511,7 @@ class ProviderSourceContextService:
                 actor_id=actor_id,
                 reason=reason or "Source discovery initiated.",
                 metadata={"operation": "discover"},
+                db_session=db_session,
             )
         if any(value is not None for value in (scope, representation, authority, provider_version, schema_identity, external_source_reference, provenance)):
             now = self._utcnow()
@@ -525,7 +533,7 @@ class ProviderSourceContextService:
             )
             before_hash = context_snapshot_hash(context)
             after_hash = context_snapshot_hash(updated)
-            self.repository.update(updated)
+            self.repository.update(updated, db_session=db_session)
             self.repository.record_version(
                 context=updated,
                 snapshot_hash=after_hash,
@@ -535,6 +543,7 @@ class ProviderSourceContextService:
                 actor_type=SourceLifecycleActorType.SYSTEM,
                 actor_id=actor_id,
                 effective_at=now,
+                db_session=db_session,
             )
             self.repository.record_event(
                 event_id=self._new_id("psc-event"),
@@ -550,6 +559,7 @@ class ProviderSourceContextService:
                 reason=reason,
                 metadata={"operation": "discovery_context_update"},
                 occurred_at=now,
+                db_session=db_session,
             )
             context = updated
         return context
@@ -632,8 +642,9 @@ class ProviderSourceContextService:
         reason: str | None = None,
         health_state: str = "HEALTHY",
         discovery_details: dict[str, Any] | None = None,
+        db_session: Session | None = None,
     ) -> ProviderSourceContext:
-        context = self.get(workspace_id=workspace_id, psc_id=psc_id)
+        context = self.get(workspace_id=workspace_id, psc_id=psc_id, db_session=db_session)
         if context.state == PSCState.DISCOVERING:
             context = self._transition(
                 context=context,
@@ -642,6 +653,7 @@ class ProviderSourceContextService:
                 actor_id=actor_id,
                 reason=reason or "Source establishment started.",
                 metadata={"operation": "establish"},
+                db_session=db_session,
             )
         target = PSCState.ESTABLISHED
         if context.state == PSCState.REFRESHING:
@@ -671,7 +683,7 @@ class ProviderSourceContextService:
         )
         before_hash = context_snapshot_hash(context)
         after_hash = context_snapshot_hash(updated)
-        self.repository.update(updated)
+        self.repository.update(updated, db_session=db_session)
         self.repository.record_version(
             context=updated,
             snapshot_hash=after_hash,
@@ -681,6 +693,7 @@ class ProviderSourceContextService:
             actor_type=SourceLifecycleActorType.SYSTEM,
             actor_id=actor_id,
             effective_at=now,
+            db_session=db_session,
         )
         self.repository.record_event(
             event_id=self._new_id("psc-event"),
@@ -696,6 +709,7 @@ class ProviderSourceContextService:
             reason=reason,
             metadata=discovery_details or {},
             occurred_at=now,
+            db_session=db_session,
         )
         return updated
 
@@ -749,6 +763,7 @@ class ProviderSourceContextService:
         actor_id: str | None,
         reason: str | None,
         metadata: dict[str, Any],
+        db_session: Session | None = None,
     ) -> ProviderSourceContext:
         require_transition(context.state, target)
         now = self._utcnow()
@@ -768,7 +783,7 @@ class ProviderSourceContextService:
         )
         before_hash = context_snapshot_hash(context)
         after_hash = context_snapshot_hash(updated)
-        self.repository.update(updated)
+        self.repository.update(updated, db_session=db_session)
         self.repository.record_version(
             context=updated,
             snapshot_hash=after_hash,
@@ -778,6 +793,7 @@ class ProviderSourceContextService:
             actor_type=actor_type,
             actor_id=actor_id,
             effective_at=now,
+            db_session=db_session,
         )
         self.repository.record_event(
             event_id=self._new_id("psc-event"),
@@ -793,6 +809,7 @@ class ProviderSourceContextService:
             reason=reason,
             metadata=metadata,
             occurred_at=now,
+            db_session=db_session,
         )
         return updated
 
