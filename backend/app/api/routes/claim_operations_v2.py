@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from contextlib import ExitStack
+from functools import wraps
 import logging
 from dataclasses import fields, is_dataclass, replace
 from enum import Enum
@@ -422,15 +423,65 @@ def _publish_claim_notification_best_effort(
             int(workspace_id), event_label, type(exc).__name__,
         )
 
-_MATERIALIZATION_EXECUTOR = ThreadPoolExecutor(
-    max_workers=2,
-    thread_name_prefix="ucs-materialization",
+# One in-process heavy-operation slot protects the existing 512 MiB runtime.
+# Both background domains share one worker; synchronous materialization is
+# protected by the same slot through the endpoint decorator below. This is
+# admission control, not an evidence quota: requests that cannot acquire the
+# slot are rejected before a durable request lease is claimed and can be
+# retried with the same Idempotency-Key.
+_UCS_HEAVY_OPERATION_SLOT = threading.BoundedSemaphore(1)
+_UCS_HEAVY_OPERATION_EXECUTOR = ThreadPoolExecutor(
+    max_workers=1,
+    thread_name_prefix="ucs-heavy-operation",
 )
+_MATERIALIZATION_EXECUTOR = _UCS_HEAVY_OPERATION_EXECUTOR
+_LIFECYCLE_EXECUTOR = _UCS_HEAVY_OPERATION_EXECUTOR
 _MATERIALIZATION_PROGRESS: dict[str, dict[str, Any]] = {}
 _MATERIALIZATION_PROGRESS_LOCK = threading.Lock()
-_LIFECYCLE_EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="ucs-lifecycle")
 _LIFECYCLE_PROGRESS: dict[str, dict[str, Any]] = {}
 _LIFECYCLE_PROGRESS_LOCK = threading.Lock()
+
+
+def _release_ucs_heavy_operation_slot() -> None:
+    """Release a slot transferred to a background worker, tolerating test calls."""
+    try:
+        _UCS_HEAVY_OPERATION_SLOT.release()
+    except ValueError:
+        _LOGGER.warning("UCS heavy-operation slot release was not owned by an active task.")
+
+
+def _bounded_ucs_heavy_operation(*, transfer_when_queued: bool = False):
+    """Admit one memory-intensive operation and transfer its slot to async work."""
+    def decorate(function):
+        @wraps(function)
+        def wrapped(*args, **kwargs):
+            if not _UCS_HEAVY_OPERATION_SLOT.acquire(blocking=False):
+                raise HTTPException(
+                    status_code=429,
+                    detail={
+                        "code": "ucs_heavy_operation_capacity_busy",
+                        "message": (
+                            "Another memory-intensive Claim Operations task is running. "
+                            "No new worker or durable lease was started. Retry this operation "
+                            "with the same Idempotency-Key after the active task completes."
+                        ),
+                        "retryable": True,
+                    },
+                )
+            slot_transferred = False
+            try:
+                result = function(*args, **kwargs)
+                status = str(getattr(result, "status", "") or "").strip().upper()
+                if transfer_when_queued and status == "QUEUED":
+                    # The worker's finally block releases the slot after its
+                    # complete materialization/lifecycle pipeline terminates.
+                    slot_transferred = True
+                return result
+            finally:
+                if not slot_transferred:
+                    _release_ucs_heavy_operation_slot()
+        return wrapped
+    return decorate
 
 
 def _metric_alternative_policy_ready_for_missing_requirements(
@@ -947,6 +998,7 @@ def _run_materialization_operation(
             if db is not None:
                 db.close()
         finally:
+            _release_ucs_heavy_operation_slot()
             try:
                 next(db_generator)
             except StopIteration:
@@ -1719,6 +1771,7 @@ def _run_lifecycle_operation(
         if db is not None:
             try: db.close()
             except Exception: pass
+        _release_ucs_heavy_operation_slot()
         try: next(db_generator)
         except Exception: pass
 
@@ -1759,6 +1812,7 @@ def get_ucs_claim_lifecycle_status(
     return _lifecycle_progress_response(progress)
 
 
+@_bounded_ucs_heavy_operation(transfer_when_queued=True)
 @router.post(
     "/workspaces/{workspace_id}/claims/{claim_id}/ucs/lifecycle/start/{action}",
     response_model=UCSClaimLifecycleProgressResponse,
@@ -2588,6 +2642,7 @@ def _build_defined_state_payload(
     }
 
 
+@_bounded_ucs_heavy_operation(transfer_when_queued=True)
 @router.post(
     "/workspaces/{workspace_id}/claims/{claim_id}/ucs/materialize",
     response_model=UCSClaimMaterializationResponse,
