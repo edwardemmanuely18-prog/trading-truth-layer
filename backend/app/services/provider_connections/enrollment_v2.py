@@ -7,13 +7,19 @@ explicit account selection have passed their provider-specific gates.
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import json
 import re
+import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Any, Mapping
 from uuid import uuid4
+
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
@@ -814,6 +820,134 @@ class ProviderEnrollmentService:
             },
         }
 
+    @staticmethod
+    def connector_pairing_proof_message(
+        *,
+        workspace_id: int,
+        enrollment_id: str,
+        connector_id: str,
+        public_key_fingerprint: str,
+        challenge: str,
+    ) -> bytes:
+        """Canonical Ed25519 proof payload for one enrollment-bound challenge."""
+        payload = {
+            "type": "ttl-provider-connector-pairing-v1",
+            "workspace_id": int(workspace_id),
+            "enrollment_id": str(enrollment_id),
+            "connector_id": str(connector_id),
+            "public_key_fingerprint": str(public_key_fingerprint),
+            "challenge": str(challenge),
+        }
+        return json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+    @staticmethod
+    def _connector_public_key(value: str) -> tuple[Ed25519PublicKey, str, str]:
+        pem = str(value or "").strip()
+        if not pem or len(pem) > 4096:
+            raise ProviderEnrollmentError(
+                "connector_public_key_invalid",
+                "Provide a valid Ed25519 public key in PEM format.",
+                http_status=422,
+            )
+        try:
+            loaded = serialization.load_pem_public_key(pem.encode("ascii"))
+        except Exception:
+            raise ProviderEnrollmentError(
+                "connector_public_key_invalid",
+                "The connector public key PEM could not be parsed.",
+                http_status=422,
+            ) from None
+        if not isinstance(loaded, Ed25519PublicKey):
+            raise ProviderEnrollmentError(
+                "connector_public_key_algorithm_invalid",
+                "Only Ed25519 connector public keys are supported.",
+                http_status=422,
+            )
+        raw = loaded.public_bytes(
+            encoding=serialization.Encoding.Raw,
+            format=serialization.PublicFormat.Raw,
+        )
+        fingerprint = hashlib.sha256(raw).hexdigest()
+        normalized_pem = loaded.public_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PublicFormat.SubjectPublicKeyInfo,
+        ).decode("ascii")
+        return loaded, normalized_pem, fingerprint
+
+    @staticmethod
+    def _connector_command_safe_json(
+        value: Mapping[str, Any] | None,
+        *,
+        maximum_bytes: int,
+    ) -> dict[str, Any]:
+        if value is None:
+            return {}
+        if not isinstance(value, Mapping):
+            raise ProviderEnrollmentError(
+                "connector_payload_invalid",
+                "Connector command payloads and responses must be JSON objects.",
+                http_status=422,
+            )
+        blocked = {
+            "password", "passwd", "secret", "client_secret", "access_token",
+            "refresh_token", "authorization", "private_key", "credential",
+            "pairing_token", "connector_token", "bearer_token",
+        }
+
+        def validate(item: Any, depth: int = 0) -> Any:
+            if depth > 8:
+                raise ProviderEnrollmentError(
+                    "connector_payload_too_deep",
+                    "Connector JSON nesting exceeds the allowed depth.",
+                    http_status=422,
+                )
+            if item is None or isinstance(item, (str, int, float, bool)):
+                if isinstance(item, str) and len(item) > 8192:
+                    raise ProviderEnrollmentError(
+                        "connector_payload_value_too_large",
+                        "Connector string values are limited to 8192 characters.",
+                        http_status=422,
+                    )
+                return item
+            if isinstance(item, list):
+                if len(item) > 500:
+                    raise ProviderEnrollmentError(
+                        "connector_payload_array_too_large",
+                        "Connector arrays are limited to 500 entries.",
+                        http_status=422,
+                    )
+                return [validate(child, depth + 1) for child in item]
+            if isinstance(item, Mapping):
+                result: dict[str, Any] = {}
+                for key, child in item.items():
+                    normalized = re.sub(r"[^a-z0-9]+", "_", str(key).lower()).strip("_")
+                    if normalized in blocked or any(
+                        marker in normalized
+                        for marker in ("password", "secret", "token", "private_key", "credential")
+                    ):
+                        raise ProviderEnrollmentError(
+                            "connector_payload_secret_field",
+                            "Connector payloads cannot contain secrets, credentials or bearer tokens.",
+                            http_status=422,
+                        )
+                    result[str(key)[:128]] = validate(child, depth + 1)
+                return result
+            raise ProviderEnrollmentError(
+                "connector_payload_type_invalid",
+                "Connector payload contains an unsupported value type.",
+                http_status=422,
+            )
+
+        cleaned = validate(value)
+        encoded = json.dumps(cleaned, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+        if len(encoded) > maximum_bytes:
+            raise ProviderEnrollmentError(
+                "connector_payload_too_large",
+                f"Connector payloads are limited to {maximum_bytes} bytes.",
+                http_status=413,
+            )
+        return cleaned
+
     def attach_connector(
         self,
         db: Session,
@@ -833,29 +967,479 @@ class ProviderEnrollmentService:
             raise ProviderEnrollmentError("connector_not_required", "This provider uses a direct authorization flow.")
         if descriptor["availability"] != "available":
             raise ProviderEnrollmentError("connector_not_available", str(descriptor["notes"]))
-        key = str(public_key or "").strip()
-        if not key or len(key) > 4096:
-            raise ProviderEnrollmentError("connector_public_key_invalid", "A valid connector public key is required.", http_status=422)
-        fingerprint = hashlib.sha256(key.encode("utf-8")).hexdigest()
-        connector = ProviderConnectorModel(
+
+        _key, normalized_pem, fingerprint = self._connector_public_key(public_key)
+        connector = (
+            db.query(ProviderConnectorModel)
+            .filter(
+                ProviderConnectorModel.workspace_id == int(workspace_id),
+                ProviderConnectorModel.public_key_fingerprint == fingerprint,
+            )
+            .with_for_update()
+            .first()
+        )
+        now = _utcnow()
+        challenge = secrets.token_urlsafe(32)
+        challenge_expires = now + timedelta(minutes=10)
+        if connector is not None:
+            if str(connector.enrollment_id) != str(row.id):
+                raise ProviderEnrollmentError(
+                    "connector_key_already_registered",
+                    "This public key is already registered to another enrollment in the workspace.",
+                )
+            if connector.status == "revoked":
+                raise ProviderEnrollmentError(
+                    "connector_revoked",
+                    "A revoked connector identity cannot be paired again. Create a new key pair.",
+                )
+            connector.pairing_challenge_hash = hashlib.sha256(challenge.encode("utf-8")).hexdigest()
+            connector.pairing_expires_at = challenge_expires
+            connector.credential_token_hash = None
+            connector.credential_issued_at = None
+            connector.credential_expires_at = None
+            connector.status = "pending"
+            connector.updated_at = now
+        else:
+            connector = ProviderConnectorModel(
+                id=str(uuid4()),
+                workspace_id=int(workspace_id),
+                enrollment_id=row.id,
+                provider_key=row.provider_key,
+                public_key=normalized_pem,
+                public_key_fingerprint=fingerprint,
+                software_name=_safe_label(software_name, 96) or "TTL Connector",
+                software_version=_safe_label(software_version, 64) or "unknown",
+                device_label=_safe_label(device_label, 128) or "Customer device",
+                status="pending",
+                pairing_challenge_hash=hashlib.sha256(challenge.encode("utf-8")).hexdigest(),
+                pairing_expires_at=challenge_expires,
+                created_at=now,
+                updated_at=now,
+            )
+            db.add(connector)
+        row.status = "connector_pairing_required"
+        row.updated_at = now
+        proof_message = self.connector_pairing_proof_message(
+            workspace_id=workspace_id,
+            enrollment_id=row.id,
+            connector_id=connector.id,
+            public_key_fingerprint=fingerprint,
+            challenge=challenge,
+        )
+        db.flush()
+        return {
+            "connector_id": connector.id,
+            "status": connector.status,
+            "fingerprint": fingerprint,
+            "challenge": challenge,
+            "proof_message": base64.urlsafe_b64encode(proof_message).decode("ascii").rstrip("="),
+            "challenge_expires_at": challenge_expires.isoformat(),
+        }
+
+    def pair_connector(
+        self,
+        db: Session,
+        *,
+        workspace_id: int,
+        connector_id: str,
+        challenge: str,
+        signature: str,
+    ) -> dict[str, Any]:
+        connector = (
+            db.query(ProviderConnectorModel)
+            .filter(
+                ProviderConnectorModel.workspace_id == int(workspace_id),
+                ProviderConnectorModel.id == str(connector_id),
+            )
+            .with_for_update()
+            .first()
+        )
+        if connector is None:
+            raise ProviderEnrollmentError("connector_not_found", "The connector was not found in this workspace.", http_status=404)
+        if connector.status != "pending" or not connector.pairing_challenge_hash:
+            raise ProviderEnrollmentError("connector_pairing_not_pending", "This connector has no active pairing challenge.")
+        now = _utcnow()
+        if connector.pairing_expires_at is None or _is_expired(connector.pairing_expires_at):
+            connector.status = "failed"
+            connector.pairing_challenge_hash = None
+            connector.pairing_expires_at = None
+            connector.updated_at = now
+            db.flush()
+            raise ProviderEnrollmentError("connector_pairing_expired", "The connector pairing challenge expired. Start pairing again.")
+        normalized_challenge = str(challenge or "").strip()
+        digest = hashlib.sha256(normalized_challenge.encode("utf-8")).hexdigest()
+        if not normalized_challenge or not hmac.compare_digest(
+            str(connector.pairing_challenge_hash), digest
+        ):
+            raise ProviderEnrollmentError("connector_pairing_challenge_invalid", "The connector pairing challenge is invalid.", http_status=403)
+        try:
+            signature_raw = base64.urlsafe_b64decode(
+                str(signature or "").strip() + "=" * (-len(str(signature or "").strip()) % 4)
+            )
+            public_key = serialization.load_pem_public_key(str(connector.public_key).encode("ascii"))
+            if not isinstance(public_key, Ed25519PublicKey):
+                raise ValueError("unsupported public key")
+            message = self.connector_pairing_proof_message(
+                workspace_id=workspace_id,
+                enrollment_id=connector.enrollment_id,
+                connector_id=connector.id,
+                public_key_fingerprint=connector.public_key_fingerprint,
+                challenge=normalized_challenge,
+            )
+            public_key.verify(signature_raw, message)
+        except (ValueError, TypeError, InvalidSignature, Exception):
+            raise ProviderEnrollmentError(
+                "connector_pairing_proof_invalid",
+                "The connector could not prove possession of the registered private key.",
+                http_status=403,
+            ) from None
+        # The bearer credential is revealed once to the customer connector.
+        # Only its SHA-256 digest is persisted by TTL.
+        token = secrets.token_urlsafe(48)
+        connector.credential_token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+        connector.credential_issued_at = now
+        connector.credential_expires_at = now + timedelta(days=30)
+        connector.pairing_challenge_hash = None
+        connector.pairing_expires_at = None
+        connector.paired_at = now
+        connector.last_seen_at = now
+        connector.status = "paired"
+        connector.updated_at = now
+        enrollment = self._get(
+            db, workspace_id=workspace_id, enrollment_id=connector.enrollment_id, lock=True
+        )
+        if enrollment.status == "connector_pairing_required":
+            enrollment.status = "account_discovery_required"
+            enrollment.updated_at = now
+        db.flush()
+        return {
+            "connector_id": connector.id,
+            "status": connector.status,
+            "credential_token": token,
+            "credential_expires_at": connector.credential_expires_at.isoformat(),
+        }
+
+    def _authenticate_connector(
+        self,
+        db: Session,
+        *,
+        workspace_id: int,
+        connector_id: str,
+        credential_token: str,
+        lock: bool,
+    ) -> ProviderConnectorModel:
+        query = db.query(ProviderConnectorModel).filter(
+            ProviderConnectorModel.workspace_id == int(workspace_id),
+            ProviderConnectorModel.id == str(connector_id),
+        )
+        if lock:
+            query = query.with_for_update()
+        connector = query.first()
+        if connector is None:
+            raise ProviderEnrollmentError("connector_not_found", "The connector was not found in this workspace.", http_status=404)
+        token = str(credential_token or "").strip()
+        supplied_hash = hashlib.sha256(token.encode("utf-8")).hexdigest() if token else ""
+        stored_hash = str(connector.credential_token_hash or "")
+        if (
+            connector.status == "revoked"
+            or not stored_hash
+            or not hmac.compare_digest(stored_hash, supplied_hash)
+        ):
+            raise ProviderEnrollmentError("connector_credential_invalid", "The connector credential is invalid or revoked.", http_status=401)
+        if connector.credential_expires_at is None or _is_expired(connector.credential_expires_at):
+            connector.status = "reauth_required"
+            connector.credential_token_hash = None
+            connector.updated_at = _utcnow()
+            db.flush()
+            raise ProviderEnrollmentError("connector_credential_expired", "The connector credential expired. Re-pair the connector.", http_status=401)
+        return connector
+
+    def heartbeat_connector(
+        self,
+        db: Session,
+        *,
+        workspace_id: int,
+        connector_id: str,
+        credential_token: str,
+    ) -> dict[str, Any]:
+        connector = self._authenticate_connector(
+            db, workspace_id=workspace_id, connector_id=connector_id,
+            credential_token=credential_token, lock=True,
+        )
+        if connector.status not in {"paired", "connected", "degraded", "disconnected"}:
+            raise ProviderEnrollmentError("connector_state_invalid", "This connector cannot send a heartbeat in its current state.")
+        now = _utcnow()
+        connector.last_seen_at = now
+        connector.status = "connected"
+        connector.updated_at = now
+        db.flush()
+        return {
+            "connector_id": connector.id,
+            "status": connector.status,
+            "server_time": now.isoformat(),
+            "credential_expires_at": connector.credential_expires_at.isoformat(),
+        }
+
+    def enqueue_connector_command(
+        self,
+        db: Session,
+        *,
+        workspace_id: int,
+        enrollment_id: str,
+        connector_id: str,
+        user_id: int,
+        command_type: str,
+        idempotency_key: str,
+        payload: Mapping[str, Any] | None = None,
+        account_ref: str | None = None,
+        ttl_seconds: int = 300,
+    ) -> dict[str, Any]:
+        enrollment = self._get(
+            db, workspace_id=workspace_id, enrollment_id=enrollment_id, lock=True
+        )
+        self._require_owner(enrollment, user_id=user_id)
+        connector = (
+            db.query(ProviderConnectorModel)
+            .filter(
+                ProviderConnectorModel.workspace_id == int(workspace_id),
+                ProviderConnectorModel.enrollment_id == enrollment.id,
+                ProviderConnectorModel.id == str(connector_id),
+            )
+            .with_for_update()
+            .first()
+        )
+        if connector is None:
+            raise ProviderEnrollmentError("connector_not_found", "The connector is not attached to this enrollment.", http_status=404)
+        if connector.status not in {"paired", "connected", "degraded"}:
+            raise ProviderEnrollmentError("connector_not_operational", "Pair the connector before queuing commands.")
+        allowed_commands = {
+            "discover_accounts", "verify_connection",
+            "synchronize_history", "synchronize_incremental", "heartbeat",
+        }
+        kind = str(command_type or "").strip().lower()
+        if kind not in allowed_commands:
+            raise ProviderEnrollmentError("connector_command_type_invalid", "This connector command is not on the allowlist.", http_status=422)
+        key = str(idempotency_key or "").strip()
+        if not _IDEMPOTENCY_RE.fullmatch(key):
+            raise ProviderEnrollmentError("connector_command_idempotency_invalid", "A stable 8–128 character Idempotency-Key is required.", http_status=422)
+        safe_payload = self._connector_command_safe_json(payload, maximum_bytes=16_384)
+        if account_ref is not None:
+            ref = str(account_ref).strip()
+            snapshot = (
+                db.query(ProviderAccountDiscoverySnapshotModel)
+                .filter(
+                    ProviderAccountDiscoverySnapshotModel.workspace_id == int(workspace_id),
+                    ProviderAccountDiscoverySnapshotModel.enrollment_id == enrollment.id,
+                    ProviderAccountDiscoverySnapshotModel.expires_at > _utcnow(),
+                )
+                .order_by(ProviderAccountDiscoverySnapshotModel.observed_at.desc())
+                .first()
+            )
+            authorized = snapshot and any(
+                hmac.compare_digest(str(item.get("account_ref") or ""), ref)
+                for item in (snapshot.accounts_json or [])
+            )
+            if not authorized:
+                raise ProviderEnrollmentError("connector_account_ref_invalid", "The account reference is not present in the current enrollment snapshot.", http_status=422)
+        bounded_ttl = max(30, min(int(ttl_seconds), 900))
+        existing = (
+            db.query(ProviderConnectorCommandModel)
+            .filter(
+                ProviderConnectorCommandModel.workspace_id == int(workspace_id),
+                ProviderConnectorCommandModel.connector_id == connector.id,
+                ProviderConnectorCommandModel.idempotency_key == key,
+            )
+            .with_for_update()
+            .first()
+        )
+        if existing is not None:
+            same = (
+                existing.command_type == kind
+                and existing.account_ref == (str(account_ref) if account_ref is not None else None)
+                and dict(existing.payload_json or {}) == safe_payload
+            )
+            if not same:
+                raise ProviderEnrollmentError("connector_command_idempotency_conflict", "This command key is already bound to a different command.")
+            return self._serialize_connector_command(existing)
+        now = _utcnow()
+        command = ProviderConnectorCommandModel(
             id=str(uuid4()),
             workspace_id=int(workspace_id),
-            enrollment_id=row.id,
-            provider_key=row.provider_key,
-            public_key=key,
-            public_key_fingerprint=fingerprint,
-            software_name=_safe_label(software_name, 96) or "TTL Connector",
-            software_version=_safe_label(software_version, 64) or "unknown",
-            device_label=_safe_label(device_label, 128) or "Customer device",
-            status="pending",
-            created_at=_utcnow(),
-            updated_at=_utcnow(),
+            connector_id=connector.id,
+            provider_key=connector.provider_key,
+            account_ref=str(account_ref) if account_ref is not None else None,
+            command_type=kind,
+            idempotency_key=key,
+            payload_json=safe_payload,
+            status="queued",
+            expires_at=now + timedelta(seconds=bounded_ttl),
+            created_at=now,
+            updated_at=now,
         )
-        db.add(connector)
-        row.status = "connector_pairing_required"
-        row.updated_at = _utcnow()
+        db.add(command)
         db.flush()
-        return {"connector_id": connector.id, "status": connector.status, "fingerprint": fingerprint}
+        return self._serialize_connector_command(command)
+
+    def claim_connector_commands(
+        self,
+        db: Session,
+        *,
+        workspace_id: int,
+        connector_id: str,
+        credential_token: str,
+        limit: int = 10,
+    ) -> dict[str, Any]:
+        connector = self._authenticate_connector(
+            db, workspace_id=workspace_id, connector_id=connector_id,
+            credential_token=credential_token, lock=True,
+        )
+        if connector.status not in {"paired", "connected", "degraded"}:
+            raise ProviderEnrollmentError("connector_not_operational", "The connector is not eligible to claim commands.")
+        now = _utcnow()
+        rows = (
+            db.query(ProviderConnectorCommandModel)
+            .filter(
+                ProviderConnectorCommandModel.workspace_id == int(workspace_id),
+                ProviderConnectorCommandModel.connector_id == connector.id,
+                ProviderConnectorCommandModel.status.in_(["queued", "claimed"]),
+            )
+            .order_by(ProviderConnectorCommandModel.created_at.asc())
+            .with_for_update(skip_locked=True)
+            .limit(max(1, min(int(limit), 50)))
+            .all()
+        )
+        claimed: list[dict[str, Any]] = []
+        for command in rows:
+            if command.expires_at is None or _is_expired(command.expires_at):
+                command.status = "expired"
+                command.updated_at = now
+                continue
+            if command.status == "claimed" and command.claimed_at is not None:
+                if not _is_expired(command.claimed_at + timedelta(seconds=60)):
+                    continue
+            command.status = "claimed"
+            command.claimed_at = now
+            command.updated_at = now
+            claimed.append(self._serialize_connector_command(command))
+        connector.last_seen_at = now
+        connector.status = "connected"
+        connector.updated_at = now
+        db.flush()
+        return {"connector_id": connector.id, "commands": claimed, "server_time": now.isoformat()}
+
+    def complete_connector_command(
+        self,
+        db: Session,
+        *,
+        workspace_id: int,
+        connector_id: str,
+        credential_token: str,
+        command_id: str,
+        response: Mapping[str, Any] | None,
+        failed: bool = False,
+    ) -> dict[str, Any]:
+        connector = self._authenticate_connector(
+            db, workspace_id=workspace_id, connector_id=connector_id,
+            credential_token=credential_token, lock=True,
+        )
+        command = (
+            db.query(ProviderConnectorCommandModel)
+            .filter(
+                ProviderConnectorCommandModel.workspace_id == int(workspace_id),
+                ProviderConnectorCommandModel.connector_id == connector.id,
+                ProviderConnectorCommandModel.id == str(command_id),
+            )
+            .with_for_update()
+            .first()
+        )
+        if command is None:
+            raise ProviderEnrollmentError("connector_command_not_found", "The command was not found for this connector.", http_status=404)
+        if command.status == "completed" or command.status == "failed":
+            return self._serialize_connector_command(command)
+        if command.status != "claimed":
+            raise ProviderEnrollmentError("connector_command_not_claimed", "Claim the command before completing it.")
+        if command.expires_at is None or _is_expired(command.expires_at):
+            command.status = "expired"
+            command.updated_at = _utcnow()
+            db.flush()
+            raise ProviderEnrollmentError("connector_command_expired", "The command expired before completion.")
+        safe_response = self._connector_command_safe_json(response, maximum_bytes=256_000)
+        now = _utcnow()
+        command.response_json = safe_response
+        command.status = "failed" if failed else "completed"
+        command.completed_at = now
+        command.updated_at = now
+        connector.last_seen_at = now
+        connector.updated_at = now
+        db.flush()
+        return self._serialize_connector_command(command)
+
+    def revoke_connector(
+        self,
+        db: Session,
+        *,
+        workspace_id: int,
+        enrollment_id: str,
+        connector_id: str,
+        user_id: int,
+        reason: str = "revoked_by_workspace_operator",
+    ) -> dict[str, Any]:
+        enrollment = self._get(
+            db, workspace_id=workspace_id, enrollment_id=enrollment_id, lock=True
+        )
+        self._require_owner(enrollment, user_id=user_id)
+        connector = (
+            db.query(ProviderConnectorModel)
+            .filter(
+                ProviderConnectorModel.workspace_id == int(workspace_id),
+                ProviderConnectorModel.enrollment_id == enrollment.id,
+                ProviderConnectorModel.id == str(connector_id),
+            )
+            .with_for_update()
+            .first()
+        )
+        if connector is None:
+            raise ProviderEnrollmentError("connector_not_found", "The connector is not attached to this enrollment.", http_status=404)
+        now = _utcnow()
+        connector.status = "revoked"
+        connector.revoked_at = now
+        connector.revocation_reason = _safe_label(reason, 96) or "revoked"
+        connector.credential_token_hash = None
+        connector.pairing_challenge_hash = None
+        connector.pairing_expires_at = None
+        connector.updated_at = now
+        commands = (
+            db.query(ProviderConnectorCommandModel)
+            .filter(
+                ProviderConnectorCommandModel.workspace_id == int(workspace_id),
+                ProviderConnectorCommandModel.connector_id == connector.id,
+                ProviderConnectorCommandModel.status.in_(["queued", "claimed"]),
+            )
+            .with_for_update()
+            .all()
+        )
+        for command in commands:
+            command.status = "cancelled"
+            command.updated_at = now
+        db.flush()
+        return {"connector_id": connector.id, "status": connector.status, "revoked_at": now.isoformat()}
+
+    @staticmethod
+    def _serialize_connector_command(row: ProviderConnectorCommandModel) -> dict[str, Any]:
+        return {
+            "command_id": row.id,
+            "connector_id": row.connector_id,
+            "provider_key": row.provider_key,
+            "account_ref": row.account_ref,
+            "command_type": row.command_type,
+            "payload": dict(row.payload_json or {}),
+            "response": dict(row.response_json or {}) if row.response_json is not None else None,
+            "status": row.status,
+            "expires_at": row.expires_at.isoformat() if row.expires_at else None,
+            "claimed_at": row.claimed_at.isoformat() if row.claimed_at else None,
+            "completed_at": row.completed_at.isoformat() if row.completed_at else None,
+        }
+
 
     def _get(self, db: Session, *, workspace_id: int, enrollment_id: str, lock: bool) -> ProviderEnrollmentModel:
         query = db.query(ProviderEnrollmentModel).filter(
