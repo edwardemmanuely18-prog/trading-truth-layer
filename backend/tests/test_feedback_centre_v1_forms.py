@@ -148,17 +148,17 @@ def test_form_version_is_explicit_and_unknown_versions_fail_closed():
         validate_form_version("2.0")
 
 
-def test_form_answers_are_bounded_by_field_count_and_total_characters():
+def test_form_answers_are_bounded_by_field_count_and_individual_field_length():
     with pytest.raises(ValueError, match="at most 12"):
         validate_form_answers(
             "positive_feedback",
             {f"field_{index}": "x" for index in range(13)},
         )
 
-    with pytest.raises(ValueError, match="FEEDBACK_FORM_ANSWERS_TOO_LARGE"):
+    with pytest.raises(ValueError, match="FEEDBACK_FORM_FIELD_TOO_LONG:what_worked_well"):
         validate_form_answers(
-            "other",
-            {"context_details": "x" * 8001},
+            "positive_feedback",
+            {"what_worked_well": "x" * 2001},
         )
 
 
