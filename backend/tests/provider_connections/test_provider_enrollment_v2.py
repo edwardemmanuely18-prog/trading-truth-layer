@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import base64
+import hashlib
 from datetime import timedelta
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
@@ -504,6 +506,218 @@ def test_native_connector_enrollment_revokes_connector_on_cancel(enrollment_cont
     assert cancelled["status"] == "cancelled"
     assert row.status == "revoked"
     assert row.revocation_reason == "enrollment_cancelled"
+
+
+
+def test_native_connector_pairing_heartbeat_commands_and_revocation(enrollment_context):
+    service, db = enrollment_context
+    private_key = Ed25519PrivateKey.generate()
+    public_key_pem = private_key.public_key().public_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PublicFormat.SubjectPublicKeyInfo,
+    ).decode("ascii")
+    created = _create(
+        service,
+        db,
+        provider_key="test_native",
+        idempotency_key="enrollment-native-pairing-0001",
+    )
+    attached = service.attach_connector(
+        db,
+        workspace_id=41,
+        enrollment_id=created["enrollment_id"],
+        user_id=72,
+        public_key=public_key_pem,
+        software_name="TTL Native Connector",
+        software_version="1.2.0",
+        device_label="Test workstation",
+    )
+    connector_row = (
+        db.query(ProviderConnectorModel)
+        .filter_by(workspace_id=41, id=attached["connector_id"])
+        .one()
+    )
+    assert connector_row.status == "pending"
+    assert connector_row.credential_token_hash is None
+    assert connector_row.pairing_challenge_hash
+    assert connector_row.pairing_expires_at is not None
+
+    proof_message = base64.urlsafe_b64decode(
+        attached["proof_message"] + "=" * (-len(attached["proof_message"]) % 4)
+    )
+    signature = base64.urlsafe_b64encode(private_key.sign(proof_message)).decode("ascii").rstrip("=")
+    paired = service.pair_connector(
+        db,
+        workspace_id=41,
+        connector_id=attached["connector_id"],
+        challenge=attached["challenge"],
+        signature=signature,
+    )
+    token = paired["credential_token"]
+    assert paired["status"] == "paired"
+    assert token
+    assert connector_row.credential_token_hash == hashlib.sha256(token.encode("utf-8")).hexdigest()
+    assert token not in str(connector_row.__dict__)
+    assert connector_row.pairing_challenge_hash is None
+    assert connector_row.pairing_expires_at is None
+
+    enrollment_after_pair = service.get_enrollment(
+        db,
+        workspace_id=41,
+        enrollment_id=created["enrollment_id"],
+    )
+    assert enrollment_after_pair["status"] == "account_discovery_required"
+
+    heartbeat = service.heartbeat_connector(
+        db, workspace_id=41, connector_id=attached["connector_id"], credential_token=token
+    )
+    assert heartbeat["status"] == "connected"
+    assert heartbeat["connector_id"] == attached["connector_id"]
+
+    command = service.enqueue_connector_command(
+        db,
+        workspace_id=41,
+        enrollment_id=created["enrollment_id"],
+        connector_id=attached["connector_id"],
+        user_id=72,
+        command_type="discover_accounts",
+        idempotency_key="connector-command-discovery-0001",
+        payload={"requested_environment": "demo", "maximum_accounts": 25},
+    )
+    replay = service.enqueue_connector_command(
+        db,
+        workspace_id=41,
+        enrollment_id=created["enrollment_id"],
+        connector_id=attached["connector_id"],
+        user_id=72,
+        command_type="discover_accounts",
+        idempotency_key="connector-command-discovery-0001",
+        payload={"requested_environment": "demo", "maximum_accounts": 25},
+    )
+    assert replay["command_id"] == command["command_id"]
+
+    with pytest.raises(ProviderEnrollmentError) as secret_payload:
+        service.enqueue_connector_command(
+            db,
+            workspace_id=41,
+            enrollment_id=created["enrollment_id"],
+            connector_id=attached["connector_id"],
+            user_id=72,
+            command_type="verify_connection",
+            idempotency_key="connector-command-secret-0001",
+            payload={"access_token": "must-not-enter-command-queue"},
+        )
+    assert secret_payload.value.code == "connector_payload_secret_field"
+
+    claimed = service.claim_connector_commands(
+        db, workspace_id=41, connector_id=attached["connector_id"], credential_token=token
+    )
+    assert len(claimed["commands"]) == 1
+    assert claimed["commands"][0]["command_id"] == command["command_id"]
+    assert claimed["commands"][0]["status"] == "claimed"
+
+    completed = service.complete_connector_command(
+        db,
+        workspace_id=41,
+        connector_id=attached["connector_id"],
+        credential_token=token,
+        command_id=command["command_id"],
+        response={"discovered_accounts": 1, "environment": "demo"},
+    )
+    assert completed["status"] == "completed"
+    assert completed["response"]["discovered_accounts"] == 1
+
+    pending = service.enqueue_connector_command(
+        db,
+        workspace_id=41,
+        enrollment_id=created["enrollment_id"],
+        connector_id=attached["connector_id"],
+        user_id=72,
+        command_type="verify_connection",
+        idempotency_key="connector-command-revoke-pending-0001",
+        payload={"environment": "demo"},
+    )
+    revoked = service.revoke_connector(
+        db,
+        workspace_id=41,
+        enrollment_id=created["enrollment_id"],
+        connector_id=attached["connector_id"],
+        user_id=72,
+        reason="operator_revocation_test",
+    )
+    assert revoked["status"] == "revoked"
+    assert connector_row.credential_token_hash is None
+    assert connector_row.revocation_reason == "operator_revocation_test"
+    pending_row = (
+        db.query(ProviderConnectorCommandModel)
+        .filter_by(workspace_id=41, id=pending["command_id"])
+        .one()
+    )
+    assert pending_row.status == "cancelled"
+
+    with pytest.raises(ProviderEnrollmentError) as revoked_auth:
+        service.heartbeat_connector(
+            db, workspace_id=41, connector_id=attached["connector_id"], credential_token=token
+        )
+    assert revoked_auth.value.code == "connector_credential_invalid"
+
+
+def test_native_connector_pairing_rejects_invalid_signature_and_replay(enrollment_context):
+    service, db = enrollment_context
+    private_key = Ed25519PrivateKey.generate()
+    other_key = Ed25519PrivateKey.generate()
+    public_key_pem = private_key.public_key().public_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PublicFormat.SubjectPublicKeyInfo,
+    ).decode("ascii")
+    created = _create(
+        service,
+        db,
+        provider_key="test_native",
+        idempotency_key="enrollment-native-pairing-replay-0001",
+    )
+    attached = service.attach_connector(
+        db,
+        workspace_id=41,
+        enrollment_id=created["enrollment_id"],
+        user_id=72,
+        public_key=public_key_pem,
+        software_name="TTL Native Connector",
+        software_version="1.2.0",
+        device_label="Test workstation",
+    )
+    signed_payload = base64.urlsafe_b64decode(
+        attached["proof_message"] + "=" * (-len(attached["proof_message"]) % 4)
+    )
+    invalid_signature = base64.urlsafe_b64encode(other_key.sign(signed_payload)).decode("ascii").rstrip("=")
+    with pytest.raises(ProviderEnrollmentError) as invalid:
+        service.pair_connector(
+            db,
+            workspace_id=41,
+            connector_id=attached["connector_id"],
+            challenge=attached["challenge"],
+            signature=invalid_signature,
+        )
+    assert invalid.value.code == "connector_pairing_proof_invalid"
+
+    valid_signature = base64.urlsafe_b64encode(private_key.sign(signed_payload)).decode("ascii").rstrip("=")
+    paired = service.pair_connector(
+        db,
+        workspace_id=41,
+        connector_id=attached["connector_id"],
+        challenge=attached["challenge"],
+        signature=valid_signature,
+    )
+    assert paired["status"] == "paired"
+    with pytest.raises(ProviderEnrollmentError) as replay:
+        service.pair_connector(
+            db,
+            workspace_id=41,
+            connector_id=attached["connector_id"],
+            challenge=attached["challenge"],
+            signature=valid_signature,
+        )
+    assert replay.value.code == "connector_pairing_not_pending"
 
 
 def test_expired_enrollment_revokes_authorization_and_clears_ciphertext(enrollment_context):
