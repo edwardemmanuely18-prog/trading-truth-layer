@@ -35,6 +35,7 @@ def feedback_route_client(monkeypatch):
         withdrawal_conflict=False,
         withdrawal_result=None,
         attachment_runtime_enabled=False,
+        attachment_downloads=[],
         attachment_intent=None,
         attachment_confirm=None,
         attachment_download=None,
@@ -88,8 +89,7 @@ def feedback_route_client(monkeypatch):
         return (object(), SimpleNamespace(health_check=lambda: None, scan=lambda _data: None), "TEST_RETENTION", 365)
 
     def build_attachment_storage(_settings):
-        if not state.attachment_runtime_enabled:
-            raise FeedbackAttachmentUnavailable("FEEDBACK_ATTACHMENT_STORAGE_CONFIGURATION_INCOMPLETE")
+        # Reading an already-clean file is independent of enabling new uploads.
         return SimpleNamespace(get=lambda _key, _version=None: b"clean-data")
 
     def create_customer_feedback_attachment_intent(_db, **kwargs):
@@ -131,12 +131,12 @@ def feedback_route_client(monkeypatch):
             "filename": "evidence.txt",
             "media_type": "text/plain",
             "byte_length": 10,
-            "sha256_hex": "c6f44b2a0a3c97b1d8d9d1b60c7e5630c279fbfa5b65ea670e6b3e8b5a0e9d2",
+            "sha256_hex": "e7596bdf2efe3622856be06d70e28d219453bebdc69b408e172d6d6f0c73b29e",
             "uploaded_by_user_id": 11,
         }
 
     def record_customer_feedback_attachment_download(*_args, **_kwargs):
-        return None
+        state.attachment_downloads.append(True)
 
     def get_active_feedback_form_catalogue(_db):
         return {
@@ -587,3 +587,42 @@ def test_customer_withdrawal_route_maps_closed_state_conflict_to_409(feedback_ro
 
     assert response.status_code == 409
     assert response.json()["detail"]["code"] == "FEEDBACK_WITHDRAWAL_NOT_AVAILABLE"
+
+
+
+def test_attachment_intent_is_closed_when_upload_runtime_is_disabled(feedback_route_client):
+    response = feedback_route_client.client.post(
+        "/api/workspaces/7/feedback/v1/items/00000000-0000-4000-8000-000000000001/attachments/intents",
+        json={
+            "filename": "evidence.txt",
+            "media_type": "text/plain",
+            "byte_length": 10,
+            "sha256_hex": "e7596bdf2efe3622856be06d70e28d219453bebdc69b408e172d6d6f0c73b29e",
+        },
+    )
+
+    assert response.status_code == 503
+    assert response.json()["detail"]["code"] == "FEEDBACK_ATTACHMENT_UPLOAD_DISABLED"
+
+
+def test_attachment_content_upload_is_closed_when_upload_runtime_is_disabled(feedback_route_client):
+    response = feedback_route_client.client.put(
+        "/api/workspaces/7/feedback/v1/items/00000000-0000-4000-8000-000000000001/attachments/00000000-0000-4000-8000-000000000004/content",
+        content=b"clean-data",
+        headers={"Content-Type": "application/octet-stream"},
+    )
+
+    assert response.status_code == 503
+    assert response.json()["detail"]["code"] == "FEEDBACK_ATTACHMENT_UPLOAD_DISABLED"
+
+
+def test_clean_attachment_download_remains_available_when_new_uploads_are_disabled(feedback_route_client):
+    response = feedback_route_client.client.get(
+        "/api/workspaces/7/feedback/v1/items/00000000-0000-4000-8000-000000000001/attachments/00000000-0000-4000-8000-000000000004/content"
+    )
+
+    assert response.status_code == 200
+    assert response.content == b"clean-data"
+    assert response.headers["cache-control"] == "private, no-store"
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert feedback_route_client.state.attachment_downloads == [True]
