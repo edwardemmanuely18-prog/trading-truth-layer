@@ -6,6 +6,8 @@ on:
       - feat/fc-p02-feedback-foundation-20261223
     paths:
       - "backend/app/core/rls_context.py"
+      - "backend/app/core/config.py"
+      - "backend/app/main.py"
       - "backend/app/api/routes/feedback_centre_v1.py"
       - "backend/app/schemas/feedback_centre_v1.py"
       - "backend/app/services/feedback_centre_v1/**"
@@ -19,6 +21,8 @@ on:
       - main
     paths:
       - "backend/app/core/rls_context.py"
+      - "backend/app/core/config.py"
+      - "backend/app/main.py"
       - "backend/app/api/routes/feedback_centre_v1.py"
       - "backend/app/schemas/feedback_centre_v1.py"
       - "backend/app/services/feedback_centre_v1/**"
