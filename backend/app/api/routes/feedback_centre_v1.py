@@ -47,7 +47,10 @@ from app.services.feedback_centre_v1.attachments import (
     FeedbackAttachmentError,
     FeedbackAttachmentUnavailable,
 )
-from app.services.feedback_centre_v1.attachment_storage import build_feedback_attachment_runtime
+from app.services.feedback_centre_v1.attachment_storage import (
+    build_feedback_attachment_runtime,
+    build_feedback_attachment_storage,
+)
 from app.services.feedback_centre_v1.service import (
     FeedbackAccessDenied,
     FeedbackConflict,
@@ -391,7 +394,7 @@ def download_feedback_attachment_content(
             attachment_id=attachment_id,
             include_shared=include_shared,
         )
-        storage, _scanner, _retention_policy, _retention_days = build_feedback_attachment_runtime(settings)
+        storage = build_feedback_attachment_storage(settings)
         content = storage.get(metadata["opaque_storage_key"], metadata.get("storage_version_id"))
         if len(content) != metadata["byte_length"] or hashlib.sha256(content).hexdigest() != metadata["sha256_hex"]:
             raise FeedbackAttachmentError("FEEDBACK_ATTACHMENT_STORED_CONTENT_INTEGRITY_FAILED")
