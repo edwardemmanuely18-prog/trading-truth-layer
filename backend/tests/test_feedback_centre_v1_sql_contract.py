@@ -288,3 +288,44 @@ def test_fc_p02_form_catalogue_route_is_workspace_authenticated_and_has_no_uploa
     ]
     assert "/attachments" not in route
     assert "upload_feedback_attachment" not in route
+
+
+def test_fc_p02_customer_withdrawal_is_append_only_idempotent_and_does_not_change_status():
+    service = SERVICE_PATH.read_text(encoding="utf-8")
+    route = ROUTE_PATH.read_text(encoding="utf-8")
+    schema = (BACKEND_ROOT / "app" / "schemas" / "feedback_centre_v1.py").read_text(encoding="utf-8")
+
+    withdrawal = service.split(
+        "def request_customer_feedback_withdrawal", 1
+    )[1].split("def require_active_platform_feedback_grant", 1)[0]
+    assert ".with_for_update()" in withdrawal
+    assert 'event_code == "WITHDRAWAL_REQUESTED"' in withdrawal
+    assert 'event_code="WITHDRAWAL_REQUESTED"' in withdrawal
+    assert "from_status=item.workflow_status" in withdrawal
+    assert "to_status=item.workflow_status" in withdrawal
+    assert "FEEDBACK_WITHDRAWAL_REQUESTED" in withdrawal
+    assert '"duplicate_request": True' in withdrawal
+    assert '"duplicate_request": False' in withdrawal
+    assert '"/workspaces/{workspace_id}/feedback/v1/items/{feedback_id}/withdraw"' in route
+    assert "class FeedbackWithdrawalResponse" in schema
+    assert "item.workflow_status =" not in withdrawal
+
+
+def test_fc_p02_customer_withdrawal_rls_policy_and_migration_are_submitter_scoped():
+    canonical = _sql("002_fc_p02_schema_rls_apply.sql")
+    preflight = _sql("007_fc_p02_withdrawal_rls_preflight_read_only.sql")
+    apply = _sql("008_fc_p02_withdrawal_rls_apply.sql")
+    postcheck = _sql("009_fc_p02_withdrawal_rls_postcheck_read_only.sql")
+
+    event_policy = canonical.split(
+        "CREATE POLICY ttl_feedback_events_insert_v1", 1
+    )[1].split("DROP POLICY IF EXISTS ttl_feedback_assignment_platform_v1", 1)[0]
+    assert "WITHDRAWAL_REQUESTED" in event_policy
+    assert "from_status=to_status" in event_policy
+    assert "i.workflow_status=from_status" in event_policy
+    assert "i.submitter_user_id=actor_user_id" in event_policy
+    assert "i.feedback_type_code <> 'security_privacy'" in event_policy
+    assert "FC_P02_WITHDRAWAL_PREFLIGHT=PASS" in preflight
+    assert "DROP POLICY IF EXISTS ttl_feedback_events_insert_v1" in apply
+    assert "WITHDRAWAL_REQUESTED" in apply
+    assert "FC_P02_WITHDRAWAL_POSTCHECK=PASS" in postcheck
