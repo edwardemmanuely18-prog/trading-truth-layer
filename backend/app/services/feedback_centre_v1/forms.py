@@ -259,8 +259,26 @@ def get_feedback_form_catalogue(active_type_codes: set[str] | None = None) -> di
         },
         "attachments": {
             "enabled": False,
-            "state": "DEFERRED_PENDING_PRIVATE_STORAGE_AND_SCANNING_ACCEPTANCE",
-            "instruction": "Do not upload files in this release. Uploads will be enabled only after private storage ACLs, malware scanning, per-download authorization and retention approval pass acceptance.",
+            "state": "POLICY_APPROVED_RUNTIME_STORAGE_AND_SCANNER_ACCEPTANCE_PENDING",
+            "max_file_bytes": 10 * 1024 * 1024,
+            "max_files_per_feedback_item": 5,
+            "max_total_bytes_per_feedback_item": 25 * 1024 * 1024,
+            "allowed_media_types": [
+                "image/png", "image/jpeg", "image/webp",
+                "application/pdf", "text/plain", "text/csv",
+            ],
+            "workflow": [
+                "AUTHORIZED_INTENT",
+                "PRIVATE_QUARANTINE",
+                "CONTENT_VALIDATION",
+                "CLAMAV_SCAN",
+                "CLEAN_PRIVATE_OBJECT",
+                "AUTHORIZED_DOWNLOAD",
+                "CLOSED_ITEM_RETENTION",
+                "AUDITED_PURGE",
+            ],
+            "retention_clock_starts": "GOVERNED_FEEDBACK_CLOSURE",
+            "instruction": "The approved limits are enforced, but uploads remain disabled until private bucket ACLs, encryption/versioning/deletion checks, ClamAV health, and an approved configurable retention policy are accepted.",
         },
         "form_version_validation": {
             "submitted_version_required": True,
