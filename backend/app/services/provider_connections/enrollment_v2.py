@@ -508,24 +508,61 @@ class ProviderEnrollmentService:
         if not projected:
             raise ProviderEnrollmentError("account_discovery_empty", "No usable provider account identities were returned.", http_status=422)
         now = _utcnow()
-        revision = hashlib.sha256(json.dumps(
-            [{"account_ref": x["account_ref"], "account_name": x["account_name"], "account_type": x["account_type"], "currency": x["currency"], "status": x["status"], "environment": x["environment"]} for x in projected],
-            sort_keys=True, separators=(",", ":"),
-        ).encode("utf-8")).hexdigest()
-        snapshot = ProviderAccountDiscoverySnapshotModel(
-            id=str(uuid4()),
-            workspace_id=int(workspace_id),
-            enrollment_id=row.id,
-            authorization_id=authorization.id,
-            provider_key=row.provider_key,
-            revision=revision,
-            snapshot_sha256=revision,
-            accounts_json=projected,
-            observed_at=now,
-            expires_at=now + timedelta(minutes=DISCOVERY_SNAPSHOT_TTL_MINUTES),
-            created_at=now,
+        canonical_accounts = [
+            {
+                "account_ref": item["account_ref"],
+                "account_name": item["account_name"],
+                "account_type": item["account_type"],
+                "currency": item["currency"],
+                "status": item["status"],
+                "environment": item["environment"],
+            }
+            for item in projected
+        ]
+        snapshot_sha256 = hashlib.sha256(
+            json.dumps(
+                canonical_accounts,
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
+
+        # Reuse an identical, still-valid snapshot. A refresh after expiry must
+        # receive a new revision even when the provider's account set is
+        # unchanged; otherwise the workspace/enrollment/revision unique key
+        # would reject the next discovery attempt.
+        existing_snapshot = (
+            db.query(ProviderAccountDiscoverySnapshotModel)
+            .filter(
+                ProviderAccountDiscoverySnapshotModel.workspace_id == int(workspace_id),
+                ProviderAccountDiscoverySnapshotModel.enrollment_id == row.id,
+                ProviderAccountDiscoverySnapshotModel.snapshot_sha256 == snapshot_sha256,
+                ProviderAccountDiscoverySnapshotModel.expires_at > now,
+            )
+            .order_by(ProviderAccountDiscoverySnapshotModel.observed_at.desc())
+            .first()
         )
-        db.add(snapshot)
+        if existing_snapshot is not None:
+            snapshot = existing_snapshot
+        else:
+            revision = hashlib.sha256(
+                f"{snapshot_sha256}:{uuid4().hex}".encode("utf-8")
+            ).hexdigest()
+            snapshot = ProviderAccountDiscoverySnapshotModel(
+                id=str(uuid4()),
+                workspace_id=int(workspace_id),
+                enrollment_id=row.id,
+                authorization_id=authorization.id,
+                provider_key=row.provider_key,
+                revision=revision,
+                snapshot_sha256=snapshot_sha256,
+                accounts_json=projected,
+                observed_at=now,
+                expires_at=now + timedelta(minutes=DISCOVERY_SNAPSHOT_TTL_MINUTES),
+                created_at=now,
+            )
+            db.add(snapshot)
+
         row.status = "account_selection_required"
         row.updated_at = now
         db.flush()
@@ -536,7 +573,7 @@ class ProviderEnrollmentService:
             "expires_at": snapshot.expires_at.isoformat(),
             "accounts": [
                 {key: value for key, value in item.items() if key not in {"account_identity_ciphertext"}}
-                for item in projected
+                for item in (snapshot.accounts_json or [])
             ],
         }
 
