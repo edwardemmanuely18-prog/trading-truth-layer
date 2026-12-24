@@ -451,6 +451,87 @@ def add_customer_feedback_message(
     }
 
 
+def request_customer_feedback_withdrawal(
+    db: Session,
+    *,
+    workspace_id: int,
+    user_id: int,
+    feedback_id: UUID,
+) -> dict[str, Any]:
+    item = (
+        db.query(FeedbackItemV1)
+        .filter(
+            FeedbackItemV1.feedback_id == feedback_id,
+            FeedbackItemV1.workspace_id == workspace_id,
+            FeedbackItemV1.submitter_user_id == user_id,
+        )
+        .with_for_update()
+        .first()
+    )
+    if item is None:
+        raise FeedbackNotFound("FEEDBACK_NOT_FOUND")
+    if item.workflow_status in {"CLOSED", "DUPLICATE"}:
+        raise FeedbackConflict("FEEDBACK_WITHDRAWAL_NOT_AVAILABLE")
+
+    existing = (
+        db.query(FeedbackEventV1)
+        .filter(
+            FeedbackEventV1.feedback_id == feedback_id,
+            FeedbackEventV1.workspace_id == workspace_id,
+            FeedbackEventV1.actor_user_id == user_id,
+            FeedbackEventV1.event_code == "WITHDRAWAL_REQUESTED",
+        )
+        .first()
+    )
+    if existing is not None:
+        return {
+            "feedback_id": feedback_id,
+            "event_id": existing.event_id,
+            "workflow_status": item.workflow_status,
+            "withdrawal_requested": True,
+            "duplicate_request": True,
+            "requested_at": existing.occurred_at,
+        }
+
+    now = _utcnow()
+    event = FeedbackEventV1(
+        feedback_id=feedback_id,
+        workspace_id=workspace_id,
+        event_code="WITHDRAWAL_REQUESTED",
+        actor_user_id=user_id,
+        actor_kind="CUSTOMER",
+        from_status=item.workflow_status,
+        to_status=item.workflow_status,
+        visibility_class="CUSTOMER_VISIBLE",
+        safe_metadata_json={"source": "CUSTOMER_REQUEST"},
+        occurred_at=now,
+    )
+    db.add(event)
+    db.flush()
+    log_audit_event(
+        db,
+        event_type="FEEDBACK_WITHDRAWAL_REQUESTED",
+        entity_type="feedback_item",
+        entity_id=str(feedback_id),
+        actor_id=str(user_id),
+        workspace_id=str(workspace_id),
+        old_state={"workflow_status": item.workflow_status},
+        new_state={"workflow_status": item.workflow_status, "withdrawal_requested": True},
+        metadata={"event_id": str(event.event_id)},
+        commit=False,
+    )
+    db.commit()
+    db.refresh(event)
+    return {
+        "feedback_id": feedback_id,
+        "event_id": event.event_id,
+        "workflow_status": item.workflow_status,
+        "withdrawal_requested": True,
+        "duplicate_request": False,
+        "requested_at": event.occurred_at,
+    }
+
+
 def require_active_platform_feedback_grant(db: Session, *, user_id: int, capability_code: str) -> None:
     from app.models.feedback_centre_v1 import FeedbackPlatformAccessGrantV1
 
