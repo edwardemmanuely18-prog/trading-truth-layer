@@ -69,7 +69,11 @@ class S3FeedbackAttachmentStorage:
 
             encryption = self._client.get_bucket_encryption(**self._bucket_args())
             rules = encryption.get("ServerSideEncryptionConfiguration", {}).get("Rules", [])
-            if not rules:
+            algorithms = {
+                rule.get("ApplyServerSideEncryptionByDefault", {}).get("SSEAlgorithm")
+                for rule in rules
+            }
+            if not algorithms or not algorithms.issubset({"AES256", "aws:kms"}):
                 raise FeedbackAttachmentStorageError("FEEDBACK_ATTACHMENT_BUCKET_ENCRYPTION_REQUIRED")
 
             try:
@@ -191,6 +195,31 @@ class S3FeedbackAttachmentStorage:
                 args["VersionIdMarker"] = response.get("NextVersionIdMarker")
         except Exception:
             raise FeedbackAttachmentStorageError("FEEDBACK_ATTACHMENT_STORAGE_DELETE_FAILED") from None
+
+
+def build_feedback_attachment_storage(settings):
+    """Build private attachment storage independently of the new-upload switch."""
+    from app.services.feedback_centre_v1.attachments import FeedbackAttachmentUnavailable
+
+    required = {
+        "bucket": settings.TTL_FEEDBACK_ATTACHMENT_STORAGE_BUCKET,
+        "region": settings.TTL_FEEDBACK_ATTACHMENT_STORAGE_REGION,
+        "expected_bucket_owner": settings.TTL_FEEDBACK_ATTACHMENT_EXPECTED_BUCKET_OWNER,
+    }
+    if any(value in (None, "") for value in required.values()):
+        raise FeedbackAttachmentUnavailable("FEEDBACK_ATTACHMENT_STORAGE_CONFIGURATION_INCOMPLETE")
+    try:
+        import boto3
+        client = boto3.client("s3", region_name=required["region"])
+    except Exception:
+        raise FeedbackAttachmentUnavailable("FEEDBACK_ATTACHMENT_STORAGE_PROVIDER_UNAVAILABLE") from None
+    return S3FeedbackAttachmentStorage(
+        client,
+        bucket_name=required["bucket"],
+        region_name=required["region"],
+        expected_bucket_owner=required["expected_bucket_owner"],
+        verify_configuration=True,
+    )
 
 
 def build_feedback_attachment_runtime(settings):
