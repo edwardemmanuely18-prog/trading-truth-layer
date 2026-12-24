@@ -132,8 +132,12 @@ PROVIDER_ENROLLMENT_CATALOG: dict[str, dict[str, Any]] = {
 }
 
 _ALLOWED_CATEGORIES = {
+    # Canonical Desktop form categories.
     "trades", "orders", "deals", "positions", "account", "balance", "equity",
-    "margin", "history", "symbols", "execution", "sessions",
+    "margin", "buying_power", "broker", "server", "terminal", "user",
+    "symbols", "prices", "activity", "history",
+    # Additional provider-normalized categories supported by the enrollment contract.
+    "execution", "sessions",
 }
 _ALLOWED_SYNCHRONIZATION_PROFILES = {
     "full_history", "incremental", "history_and_incremental", "read_only",
