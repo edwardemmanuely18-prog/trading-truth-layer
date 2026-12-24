@@ -27,6 +27,7 @@ from app.services.provider_connections.enrollment_v2 import (
     provider_enrollment_service,
 )
 from app.services.provider_connections.service import provider_connections_service
+from app.services.provider_connections.models import ConnectionHealth, ConnectionStatus
 from app.services.provider_connections.credential_references import open_provider_account_identity
 from app.services.evidence_acquisition.desktop_trading_engine.engine import desktop_trading_engine
 from app.services.universal_evidence_adapter.domain.transport.raw_evidence import (
@@ -982,25 +983,55 @@ class NativeConnectorEnrollmentAdapter:
             result = uea.synchronize_batch(evidences)
             metrics = getattr(result, "metrics", None)
             failed_count = int(getattr(metrics, "failed", 0) or 0)
+            processed_count = int(getattr(metrics, "processed", 0) or 0)
+            registered_count = int(getattr(metrics, "registered", 0) or 0)
+            duplicate_count = int(getattr(metrics, "duplicates", 0) or 0)
             result_status = getattr(result, "status", "UNKNOWN")
             result_status = str(getattr(result_status, "value", result_status))
             receipts = getattr(result, "durable_registry_receipts", {})
+            receipts_count = len(receipts) if isinstance(receipts, Mapping) else 0
+            complete = (
+                failed_count == 0
+                and processed_count == len(evidences)
+                and registered_count + duplicate_count == len(evidences)
+                and result_status == "SUCCESS"
+            )
             ingestion = {
-                "status": "completed" if failed_count == 0 else "partial",
+                "status": "completed" if complete else "partial",
                 "uea_status": result_status,
                 "raw_evidence_count": len(evidences),
-                "processed": int(getattr(metrics, "processed", 0) or 0),
-                "registered": int(getattr(metrics, "registered", 0) or 0),
-                "duplicates": int(getattr(metrics, "duplicates", 0) or 0),
+                "processed": processed_count,
+                "registered": registered_count,
+                "duplicates": duplicate_count,
                 "canonicalized": int(getattr(metrics, "canonicalized", 0) or 0),
                 "published": int(getattr(metrics, "published", 0) or 0),
                 "failed": failed_count,
-                "registry_receipt_count": len(receipts) if isinstance(receipts, Mapping) else 0,
+                "registry_receipt_count": receipts_count,
                 "provider_source_context_id": provider_source_context_id,
                 "processed_at": datetime.now(timezone.utc).isoformat(),
             }
-            if failed_count == 0 and result_status not in {"SUCCESS", "PARTIAL_SUCCESS"}:
-                ingestion["status"] = "partial"
+            if complete:
+                # The canonical connection only becomes healthy after every
+                # submitted record is accepted by the UEA and the durable
+                # Registry batch transaction returns successfully. Duplicates
+                # are accepted idempotent outcomes; they are not failures.
+                connection.status = ConnectionStatus.CONNECTED
+                connection.health = ConnectionHealth.HEALTHY
+                connection.connected = True
+                connection.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
+                statistics = connection.statistics
+                statistics.synchronization_count = int(statistics.synchronization_count or 0) + 1
+                statistics.successful_synchronizations = int(statistics.successful_synchronizations or 0) + 1
+                statistics.evidence_packages = int(statistics.evidence_packages or 0) + 1
+                statistics.last_synchronization = datetime.now(timezone.utc).replace(tzinfo=None)
+                updater = getattr(provider_connections_service.persistence, "update_in_session", None)
+                if not callable(updater):
+                    raise ProviderEnrollmentError(
+                        "canonical_connection_update_unavailable",
+                        "TTL cannot persist the successful native synchronization outcome.",
+                        http_status=503,
+                    )
+                updater(db, connection)
 
         response["ingestion"] = ingestion
         command.response_json = response
