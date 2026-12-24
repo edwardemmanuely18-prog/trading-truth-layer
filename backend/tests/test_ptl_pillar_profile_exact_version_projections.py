@@ -1,0 +1,240 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from types import SimpleNamespace
+from uuid import UUID
+
+
+SUBJECT_ID = UUID("00000000-0000-0000-0000-000000000123")
+
+
+def _claim(claim_type: str = "COMPLIANCE", pillar_number: int = 10):
+    return SimpleNamespace(
+        specification=SimpleNamespace(
+            identity=SimpleNamespace(claim_number=59),
+            claim_type=SimpleNamespace(value=claim_type),
+            pillar_number=pillar_number,
+            name="Institutional Regulatory Compliance and Control Assessment",
+        ),
+        lineage=SimpleNamespace(claim_hash="a" * 64),
+    )
+
+
+def _snapshot_row(*, source_hash: str | None = None, provenance: str = "CURRENT_HASH_MATCH"):
+    return (
+        "revision-59-v1",
+        "ucs-v2r:59:1:revision-59-v1",
+        source_hash or "a" * 64,
+        provenance,
+        datetime(2026, 12, 24, tzinfo=timezone.utc),
+        {
+            "available": True,
+            "domain_outputs": {"compliance_control_coverage": 0.72},
+            "domain_output_states": {"compliance_control_coverage": "COMPUTED"},
+            "domain_output_metadata": {"compliance_control_coverage": {"unit": "ratio"}},
+            "domain_output_count": 4,
+            "domain_computed_count": 3,
+            "domain_unavailable_count": 1,
+            "analytical_coverage_ratio": 0.75,
+            "metrics": [],
+            "warnings": ["One applicable control output was unavailable."],
+        },
+        {"available": False},
+        {"registry_evidence_ids": ["ev-1", "ev-2"]},
+        {"evidence_count": 2, "eligible_count": 1, "excluded_count": 1},
+        {
+            "materialization_status": "MATERIALIZED",
+            "depends_on": [{"claim_id": 12, "version_number": 1}],
+            "relationship_edges": [{"edge_type": "DEPENDS_ON", "target_claim_id": 12}],
+            "intelligence_version": "2.0",
+        },
+    )
+
+
+def test_native_analytics_projection_is_exact_version_hash_matched(monkeypatch):
+    from app.api.routes import institutional_profile_intelligence_v2 as route
+
+    claim = _claim()
+    row = _snapshot_row()
+    monkeypatch.setattr(route, "_load_exact_subject_claim_version", lambda **kwargs: claim)
+    monkeypatch.setattr(route, "_profile_current_snapshot_row", lambda *args, **kwargs: row)
+
+    result = route.get_institutional_subject_claim_version_analytics(
+        workspace_id=1,
+        subject_id=SUBJECT_ID,
+        claim_id=59,
+        version_number=1,
+        db=object(),
+        ucs=object(),
+    )
+
+    assert result["availability"] == "AVAILABLE"
+    assert result["claim"]["pillar_number"] == 10
+    assert result["authority"]["expected_owners"] == ["DAS"]
+    assert result["analytics"]["das"]["outputs"]["compliance_control_coverage"] == 0.72
+    assert result["analytics"]["das"]["coverage_ratio"] == 0.75
+    assert result["analytics"]["tps"]["availability"] == "NOT_APPLICABLE"
+    assert result["provenance"]["snapshot_revision_id"] == "revision-59-v1"
+
+
+def test_native_analytics_withholds_a_snapshot_whose_claim_hash_does_not_match(monkeypatch):
+    from app.api.routes import institutional_profile_intelligence_v2 as route
+
+    claim = _claim()
+    row = _snapshot_row(source_hash="b" * 64)
+    monkeypatch.setattr(route, "_load_exact_subject_claim_version", lambda **kwargs: claim)
+    monkeypatch.setattr(route, "_profile_current_snapshot_row", lambda *args, **kwargs: row)
+
+    result = route.get_institutional_subject_claim_version_analytics(
+        workspace_id=1,
+        subject_id=SUBJECT_ID,
+        claim_id=59,
+        version_number=1,
+        db=object(),
+        ucs=object(),
+    )
+
+    assert result["availability"] == "NO_CURRENT_HASH_MATCH"
+    assert result["analytics"] is None
+    assert "Stale analytical values are withheld." in result["notice"]
+
+
+def test_tps_is_only_declared_for_applicable_financial_trading_and_risk_claims(monkeypatch):
+    from app.api.routes import institutional_profile_intelligence_v2 as route
+
+    claim = _claim("TRADING", 4)
+    row = _snapshot_row()
+    row = (*row[:6], {"available": True, "net_profit": 125.0, "trade_count": 8}, *row[7:])
+    monkeypatch.setattr(route, "_load_exact_subject_claim_version", lambda **kwargs: claim)
+    monkeypatch.setattr(route, "_profile_current_snapshot_row", lambda *args, **kwargs: row)
+
+    result = route.get_institutional_subject_claim_version_analytics(
+        workspace_id=1,
+        subject_id=SUBJECT_ID,
+        claim_id=59,
+        version_number=1,
+        db=object(),
+        ucs=object(),
+    )
+
+    assert result["authority"]["expected_owners"] == ["TPS", "DAS"]
+    assert result["analytics"]["tps"]["availability"] == "AVAILABLE"
+    assert result["analytics"]["tps"]["performance"]["net_profit"] == 125.0
+
+
+def test_evidence_dependency_projection_withholds_stale_hash_mismatch(monkeypatch):
+    from app.api.routes import institutional_profile_intelligence_v2 as route
+
+    monkeypatch.setattr(route, "_load_exact_subject_claim_version", lambda **kwargs: _claim())
+    monkeypatch.setattr(
+        route,
+        "_profile_current_snapshot_row",
+        lambda *args, **kwargs: _snapshot_row(source_hash="b" * 64),
+    )
+
+    result = route.get_institutional_subject_claim_version_evidence_market_dependencies(
+        workspace_id=1,
+        subject_id=SUBJECT_ID,
+        claim_id=59,
+        version_number=1,
+        db=object(),
+        ucs=object(),
+    )
+
+    assert result["availability"] == "NO_CURRENT_HASH_MATCH"
+    assert result["evidence"]["availability"] == "NOT_AVAILABLE"
+    assert result["dependencies"]["availability"] == "NOT_AVAILABLE"
+
+
+def test_market_context_is_separately_gated_and_exact_version_scoped(monkeypatch):
+    from app.api.routes import institutional_profile_intelligence_v2 as route
+
+    class Query:
+        def filter(self, *args):
+            return self
+
+        def order_by(self, *args):
+            return self
+
+        def first(self):
+            return None
+
+    class DB:
+        def query(self, *args):
+            return Query()
+
+    monkeypatch.setattr(route, "_load_exact_subject_claim_version", lambda **kwargs: _claim())
+    result = route.get_institutional_subject_claim_version_market_context(
+        workspace_id=1,
+        subject_id=SUBJECT_ID,
+        claim_id=59,
+        version_number=1,
+        db=DB(),
+        ucs=object(),
+    )
+
+    assert result["availability"] == "NOT_MATERIALIZED"
+    assert result["owner"] == "MARKET_ENVIRONMENT"
+    assert result["claim_id"] == 59
+    assert result["version_number"] == 1
+
+
+def test_claim_bound_iis_projection_filters_exact_claim_subject_and_version(monkeypatch):
+    from app.api.routes import institutional_profile_intelligence_v2 as route
+
+    profile = SimpleNamespace(institutional_profile_id="iec-profile-100")
+    exact_candidate = {
+        "investigation_id": "iis-case-1",
+        "claim_id": 59,
+        "version_number": 1,
+        "subject_reference_json": {"type": "INSTITUTION", "id": "iec-profile-100"},
+        "title": "Compliance review",
+        "status": "OPEN",
+        "case_classification": "INTERNAL",
+        "case_type": "REGULATORY",
+        "detected_at": datetime(2026, 12, 24, tzinfo=timezone.utc),
+    }
+    wrong_version = {**exact_candidate, "investigation_id": "iis-case-2", "version_number": 2}
+    wrong_subject = {
+        **exact_candidate,
+        "investigation_id": "iis-case-3",
+        "subject_reference_json": {"type": "INSTITUTION", "id": "another-profile"},
+    }
+
+    class FakeIIS:
+        def __init__(self, db):
+            pass
+
+        def list_accessible(self, **kwargs):
+            assert kwargs["claim_id"] == 59
+            assert kwargs["subject_reference"] == {"type": "INSTITUTION", "id": "iec-profile-100"}
+            return [exact_candidate, wrong_version, wrong_subject]
+
+        def get_case_detail(self, **kwargs):
+            assert kwargs["investigation_id"] == "iis-case-1"
+            return {
+                "case": exact_candidate,
+                "findings": [{"finding_id": "finding-1", "title": "Missing control record", "severity": "MEDIUM", "actor_user_id": 44}],
+                "remediations": [{"remediation_id": "action-1", "title": "Obtain control record"}],
+            }
+
+    monkeypatch.setattr(route, "_active_institution_subject", lambda *args, **kwargs: (object(), profile))
+    monkeypatch.setattr(route, "_load_exact_subject_claim_version", lambda **kwargs: _claim())
+    monkeypatch.setattr(route, "InvestigationCenterService", FakeIIS)
+    monkeypatch.setattr(route, "require_case_access", lambda *args, **kwargs: True)
+
+    result = route.get_institutional_subject_claim_version_investigations(
+        workspace_id=1,
+        subject_id=SUBJECT_ID,
+        claim_id=59,
+        version_number=1,
+        access_purpose="Review exact claim version for PTL acceptance.",
+        authorization=SimpleNamespace(user_id="user-100"),
+        db=object(),
+        ucs=object(),
+    )
+
+    assert result["investigation_count"] == 1
+    assert result["investigations"][0]["case"]["investigation_id"] == "iis-case-1"
+    assert result["investigations"][0]["findings"][0]["finding_id"] == "finding-1"
+    assert "actor_user_id" not in result["investigations"][0]["findings"][0]
