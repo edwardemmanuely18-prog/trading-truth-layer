@@ -265,7 +265,10 @@ def test_ptl_pdf_render_path_embeds_exact_claim_qr_before_storage() -> None:
     backend_root = Path(__file__).resolve().parents[2]
     source = (backend_root / "app/services/public_trust_layer_v2/services/artifact_service.py").read_text(encoding="utf-8")
     create_builder = source.split("def create_artifact(", 1)[1].split("\n\n__all__", 1)[0]
-    assert "artifact_type in {\"VERIFICATION_CERTIFICATE\", \"INSTITUTIONAL_CLAIM_REPORT\"}" in create_builder
+    assert "proof_eligible_type = artifact_type in {" in create_builder
+    assert "\"ALLOCATOR_DUE_DILIGENCE_REPORT\"" in create_builder
+    assert 'verification_kind = "TVS_CLAIM"' in create_builder
+    assert 'verification_kind = "REPORT_ARTIFACT"' in create_builder
     assert "verification_uri: str | None = None" in create_builder
     assert "verification_ref: str | None = None" in create_builder
     assert "verification_ref = _mapping(lineage.get(\"internal_source_refs\")).get(\"verification_certificate_id\")" in create_builder
@@ -279,3 +282,185 @@ def test_ptl_pdf_render_path_embeds_exact_claim_qr_before_storage() -> None:
     assert "verification_ref=verification_ref" in create_builder
     assert "rendered.content" in create_builder
     assert 'render_input_sha256=str(lineage["snapshot_sha256"])' in create_builder
+
+
+
+def _allocator_source_fixture(claim_id: int, claim_version: int, snapshot_ref: str):
+    import hashlib
+
+    source_ref = (
+        f"Canonical claim CLM-{claim_id:03d} · claim ID {claim_id} "
+        f"· version {claim_version} · snapshot {snapshot_ref}"
+    )
+    source_sha256 = hashlib.sha256(
+        f"claim:{claim_id}:version:{claim_version}".encode("utf-8")
+    ).hexdigest()
+    return (
+        {
+            "source_ref": source_ref,
+            "source_domain": "CLAIM_OPERATIONS_UCS",
+            "object_type": "LOCKED_PUBLIC_CLAIM_VERSION",
+            "source_version": str(claim_version),
+            "source_snapshot_ref": snapshot_ref,
+            "content_sha256": source_sha256,
+        },
+        {
+            "source_domain": "CLAIM_OPERATIONS_UCS",
+            "source_type": "LOCKED_PUBLIC_CLAIM_VERSION",
+            "source_ref": "PTLREF-" + hashlib.sha256(source_ref.encode("utf-8")).hexdigest(),
+            "source_version": str(claim_version),
+            "source_sha256": source_sha256,
+        },
+    )
+
+
+def _allocator_internal_refs():
+    return {
+        "workspace_id": 17,
+        "subject_id": "c3db2d69-90cf-4eab-9677-65c4e7d4dd18",
+        "subject_version": 4,
+        "claims": [
+            {
+                "claim_id": 61,
+                "version_number": 1,
+                "ucs_snapshot_ref": "ucs-v2:61:1:canonical",
+            },
+            {
+                "claim_id": 60,
+                "version_number": 3,
+                "ucs_snapshot_ref": "ucs-v2:60:3:canonical",
+            },
+        ],
+    }
+
+
+def test_allocator_report_source_identity_accepts_exact_selected_claims_with_additional_tvs_source():
+    from app.services.artifact_integrity_v2.public_verification import (
+        _validate_allocator_source_identity,
+    )
+
+    row_a, signed_a = _allocator_source_fixture(61, 1, "ucs-v2:61:1:canonical")
+    row_b, signed_b = _allocator_source_fixture(60, 3, "ucs-v2:60:3:canonical")
+    tvs_row = {
+        "source_ref": "TVS certificate TVS2-61",
+        "source_domain": "TVS",
+        "object_type": "CANONICAL_VERIFICATION_RESULT",
+        "source_version": "TVS_V2",
+        "source_snapshot_ref": "ucs-v2:61:1:canonical",
+        "content_sha256": "b" * 64,
+    }
+    signed_tvs = {
+        "source_domain": "TVS",
+        "source_type": "CANONICAL_VERIFICATION_RESULT",
+        "source_ref": "PTLREF-" + __import__("hashlib").sha256(
+            tvs_row["source_ref"].encode("utf-8")
+        ).hexdigest(),
+        "source_version": "TVS_V2",
+        "source_sha256": "b" * 64,
+    }
+
+    _validate_allocator_source_identity(
+        _allocator_internal_refs(),
+        workspace_id=17,
+        source_rows=[row_a, tvs_row, row_b],
+        signed_source_lineage=[signed_a, signed_tvs, signed_b],
+    )
+
+
+@pytest.mark.parametrize(
+    "internal_refs,source_rows,signed_source_lineage,error",
+    [
+        (
+            {**_allocator_internal_refs(), "workspace_id": 18},
+            [],
+            [],
+            "authorized workspace",
+        ),
+        (
+            {
+                **_allocator_internal_refs(),
+                "claims": [
+                    {"claim_id": 61, "version_number": 1, "ucs_snapshot_ref": "ucs-v2:61:1:canonical"},
+                    {"claim_id": 61, "version_number": 1, "ucs_snapshot_ref": "ucs-v2:61:1:canonical"},
+                ],
+            },
+            [
+                _allocator_source_fixture(61, 1, "ucs-v2:61:1:canonical")[0],
+                _allocator_source_fixture(60, 3, "ucs-v2:60:3:canonical")[0],
+            ],
+            [
+                _allocator_source_fixture(61, 1, "ucs-v2:61:1:canonical")[1],
+                _allocator_source_fixture(60, 3, "ucs-v2:60:3:canonical")[1],
+            ],
+            "duplicate canonical claim version",
+        ),
+        (
+            {
+                **_allocator_internal_refs(),
+                "claims": [
+                    {"claim_id": 61, "version_number": 0, "ucs_snapshot_ref": "ucs-v2:61:0:canonical"},
+                ],
+            },
+            [_allocator_source_fixture(61, 0, "ucs-v2:61:0:canonical")[0]],
+            [_allocator_source_fixture(61, 0, "ucs-v2:61:0:canonical")[1]],
+            "exact canonical claim-version",
+        ),
+    ],
+)
+def test_allocator_report_source_identity_fails_closed_for_invalid_selected_refs(
+    internal_refs, source_rows, signed_source_lineage, error
+):
+    from app.services.artifact_integrity_v2.public_verification import (
+        PublicArtifactVerificationValidationError,
+        _validate_allocator_source_identity,
+    )
+
+    with pytest.raises(PublicArtifactVerificationValidationError, match=error):
+        _validate_allocator_source_identity(
+            internal_refs,
+            workspace_id=17,
+            source_rows=source_rows,
+            signed_source_lineage=signed_source_lineage,
+        )
+
+
+def test_allocator_report_source_identity_rejects_changed_or_missing_signed_claim_lineage():
+    from app.services.artifact_integrity_v2.public_verification import (
+        PublicArtifactVerificationValidationError,
+        _validate_allocator_source_identity,
+    )
+
+    row_a, signed_a = _allocator_source_fixture(61, 1, "ucs-v2:61:1:canonical")
+    row_b, signed_b = _allocator_source_fixture(60, 3, "ucs-v2:60:3:canonical")
+    changed_b = {
+        **signed_b,
+        "source_ref": "PTLREF-" + "f" * 64,
+    }
+
+    with pytest.raises(PublicArtifactVerificationValidationError, match="does not reconcile"):
+        _validate_allocator_source_identity(
+            _allocator_internal_refs(),
+            workspace_id=17,
+            source_rows=[row_a, row_b],
+            signed_source_lineage=[signed_a, changed_b],
+        )
+
+
+def test_allocator_report_source_identity_rejects_unselected_claim_source_rows():
+    from app.services.artifact_integrity_v2.public_verification import (
+        PublicArtifactVerificationValidationError,
+        _validate_allocator_source_identity,
+    )
+
+    row_a, signed_a = _allocator_source_fixture(61, 1, "ucs-v2:61:1:canonical")
+    row_b, signed_b = _allocator_source_fixture(60, 3, "ucs-v2:60:3:canonical")
+    extra_row, extra_signed = _allocator_source_fixture(99, 1, "ucs-v2:99:1:canonical")
+    with pytest.raises(PublicArtifactVerificationValidationError, match="selected-claim index does not match"):
+        _validate_allocator_source_identity(
+            _allocator_internal_refs(),
+            workspace_id=17,
+            source_rows=[row_a, row_b, extra_row],
+            signed_source_lineage=[signed_a, signed_b, extra_signed],
+        )
+
+
