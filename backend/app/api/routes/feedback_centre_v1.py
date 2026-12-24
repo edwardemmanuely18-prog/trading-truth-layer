@@ -40,6 +40,7 @@ from app.services.feedback_centre_v1.service import (
     create_feedback_item,
     get_customer_feedback_item,
     list_active_categories,
+    get_active_feedback_form_catalogue,
     list_customer_feedback,
     list_platform_feedback_queue,
     require_active_platform_feedback_grant,
@@ -66,6 +67,21 @@ def _require_shared_access(access: V2WorkspaceAuthorization) -> None:
 
 
 @router.get(
+    "/workspaces/{workspace_id}/feedback/v1/forms",
+)
+def feedback_forms(
+    workspace_id: int,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_v2_workspace_access),
+):
+    _require_matching_workspace(workspace_id, access)
+    try:
+        return get_active_feedback_form_catalogue(db)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail={"code": str(exc)}) from exc
+
+
+@router.get(
     "/workspaces/{workspace_id}/feedback/v1/categories",
     response_model=list[FeedbackCategoryResponse],
 )
@@ -87,6 +103,7 @@ def submit_feedback(
     workspace_id: int,
     payload: FeedbackCreateRequest,
     idempotency_key: str = Header(alias="Idempotency-Key", min_length=16, max_length=128),
+    form_version: str = Header(default="1.0", alias="Feedback-Form-Version", min_length=1, max_length=16),
     db: Session = Depends(get_db),
     access: V2WorkspaceAuthorization = Depends(require_v2_workspace_access),
 ):
@@ -101,12 +118,14 @@ def submit_feedback(
         _require_shared_access(access)
         set_rls_feedback_context(db, shared_read=True)
     try:
+        submission = payload.model_dump()
+        submission["form_version"] = form_version
         return create_feedback_item(
             db,
             workspace_id=access.workspace_id,
             submitter_user_id=access.user_id,
             idempotency_key=normalized_idempotency_key,
-            payload=payload.model_dump(),
+            payload=submission,
         )
     except FeedbackConflict as exc:
         raise HTTPException(status_code=409, detail={"code": str(exc)}) from exc
