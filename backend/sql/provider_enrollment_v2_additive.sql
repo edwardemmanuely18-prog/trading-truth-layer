@@ -410,13 +410,29 @@ ALTER TABLE public.provider_account_discovery_snapshots FORCE ROW LEVEL SECURITY
 DROP POLICY IF EXISTS provider_account_snapshots_workspace_select ON public.provider_account_discovery_snapshots;
 CREATE POLICY provider_account_snapshots_workspace_select
     ON public.provider_account_discovery_snapshots FOR SELECT TO ttl_app_runtime
-    USING (workspace_id = NULLIF(current_setting('ttl.workspace_id', true), '')::integer
-        AND NULLIF(current_setting('ttl.provider_connector_id', true), '') IS NULL);
+    USING (
+        workspace_id = NULLIF(current_setting('ttl.workspace_id', true), '')::integer
+        AND (
+            (
+                NULLIF(current_setting('ttl.user_id', true), '') IS NOT NULL
+                AND NULLIF(current_setting('ttl.provider_connector_id', true), '') IS NULL
+            )
+            OR connector_id = NULLIF(current_setting('ttl.provider_connector_id', true), '')
+        )
+    );
 DROP POLICY IF EXISTS provider_account_snapshots_workspace_insert ON public.provider_account_discovery_snapshots;
 CREATE POLICY provider_account_snapshots_workspace_insert
     ON public.provider_account_discovery_snapshots FOR INSERT TO ttl_app_runtime
-    WITH CHECK (workspace_id = NULLIF(current_setting('ttl.workspace_id', true), '')::integer
-        AND NULLIF(current_setting('ttl.provider_connector_id', true), '') IS NULL);
+    WITH CHECK (
+        workspace_id = NULLIF(current_setting('ttl.workspace_id', true), '')::integer
+        AND (
+            (
+                NULLIF(current_setting('ttl.user_id', true), '') IS NOT NULL
+                AND NULLIF(current_setting('ttl.provider_connector_id', true), '') IS NULL
+            )
+            OR connector_id = NULLIF(current_setting('ttl.provider_connector_id', true), '')
+        )
+    );
 REVOKE ALL ON TABLE public.provider_account_discovery_snapshots FROM PUBLIC;
 GRANT SELECT, INSERT ON TABLE public.provider_account_discovery_snapshots TO ttl_app_runtime;
 
