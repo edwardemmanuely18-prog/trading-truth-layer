@@ -43,6 +43,18 @@ class Settings(BaseSettings):
     # RLS contracts and FC-P02 release gate have been verified.
     TTL_FEEDBACK_CENTRE_V1_ENABLED: bool = False
 
+    # Customer attachment upload is independently closed until private bucket,
+    # malware scanner and an approved configurable retention policy pass preflight.
+    TTL_FEEDBACK_ATTACHMENT_UPLOAD_ENABLED: bool = False
+    TTL_FEEDBACK_ATTACHMENT_STORAGE_BUCKET: str | None = None
+    TTL_FEEDBACK_ATTACHMENT_STORAGE_REGION: str | None = None
+    TTL_FEEDBACK_ATTACHMENT_EXPECTED_BUCKET_OWNER: str | None = None
+    TTL_FEEDBACK_ATTACHMENT_RETENTION_POLICY_CODE: str | None = None
+    TTL_FEEDBACK_ATTACHMENT_RETENTION_DAYS: int | None = None
+    TTL_FEEDBACK_ATTACHMENT_CLAMAV_HOST: str | None = None
+    TTL_FEEDBACK_ATTACHMENT_CLAMAV_PORT: int = 3310
+    TTL_FEEDBACK_ATTACHMENT_CLAMAV_TIMEOUT_SECONDS: float = 15.0
+
     # Dedicated Notifications V2 dispatcher. Disabled until the worker role and secret are provisioned.
     TTL_NOTIFICATIONS_DISPATCHER_ENABLED: bool = False
     TTL_NOTIFICATIONS_DISPATCHER_POLL_SECONDS: float = 5.0
