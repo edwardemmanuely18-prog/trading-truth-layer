@@ -221,17 +221,20 @@ def _native_numeric_map(value: Any, *, field_name: str, allowed: set[str]) -> di
 def _native_redact_account_identity(value: Any) -> Any:
     """Remove account-identifying values from the retained raw provider payload."""
     blocked = {
-        "account_id", "accountid", "ctid_trader_account_id",
-        "ctidtraderaccountid", "login", "broker_account_id",
-        "brokeraccountid", "provider_account_id", "provideraccountid",
-        "account_number", "accountnumber",
+        "accountid", "ctidtraderaccountid", "login", "brokeraccountid",
+        "provideraccountid", "accountnumber",
     }
     if isinstance(value, Mapping):
-        return {
-            str(key): _native_redact_account_identity(item)
-            for key, item in value.items()
-            if str(key).strip().lower() not in blocked
-        }
+        sanitized: dict[str, Any] = {}
+        for key, item in value.items():
+            normalized_key = "".join(
+                character for character in str(key).strip().lower()
+                if character.isalnum()
+            )
+            if normalized_key in blocked:
+                continue
+            sanitized[str(key)] = _native_redact_account_identity(item)
+        return sanitized
     if isinstance(value, list):
         return [_native_redact_account_identity(item) for item in value]
     return value
