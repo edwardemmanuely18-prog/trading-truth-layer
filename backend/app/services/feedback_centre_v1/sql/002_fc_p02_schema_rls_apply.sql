@@ -505,12 +505,31 @@ BEGIN
   END IF;
 
   IF v_purge THEN
+    IF OLD.scan_status='CLEAN' AND NEW.scan_status='CLEAN'
+       AND OLD.retention_state IN ('ACTIVE','PURGE_PENDING')
+       AND NEW.retention_state='PURGE_PENDING'
+       AND OLD.retention_expires_at IS NOT NULL
+       AND OLD.retention_expires_at <= now()
+       AND NEW.retention_expires_at IS NOT DISTINCT FROM OLD.retention_expires_at
+       AND NEW.retention_policy_code IS NOT DISTINCT FROM OLD.retention_policy_code
+       AND NEW.retention_duration_days IS NOT DISTINCT FROM OLD.retention_duration_days
+       AND NEW.opaque_storage_key IS NOT DISTINCT FROM OLD.opaque_storage_key
+       AND NEW.storage_version_id IS NOT DISTINCT FROM OLD.storage_version_id
+       AND NEW.uploaded_at IS NOT DISTINCT FROM OLD.uploaded_at
+       AND NEW.scanned_at IS NOT DISTINCT FROM OLD.scanned_at THEN
+      RETURN NEW;
+    END IF;
+
     IF OLD.scan_status='CLEAN' AND NEW.scan_status='PURGED' THEN
       IF OLD.retention_state NOT IN ('ACTIVE','PURGE_PENDING')
          OR OLD.retention_expires_at IS NULL OR OLD.retention_expires_at > now()
          OR NEW.retention_state <> 'PURGED'
          OR NEW.retention_expires_at IS DISTINCT FROM OLD.retention_expires_at
+         OR NEW.retention_policy_code IS DISTINCT FROM OLD.retention_policy_code
+         OR NEW.retention_duration_days IS DISTINCT FROM OLD.retention_duration_days
          OR NEW.opaque_storage_key IS DISTINCT FROM OLD.opaque_storage_key
+         OR NEW.uploaded_at IS DISTINCT FROM OLD.uploaded_at
+         OR NEW.scanned_at IS DISTINCT FROM OLD.scanned_at
          OR NEW.storage_version_id IS NOT NULL THEN
         RAISE EXCEPTION 'FEEDBACK_ATTACHMENT_RETENTION_PURGE_TRANSITION_INVALID';
       END IF;
@@ -789,10 +808,18 @@ BEGIN
   DROP POLICY IF EXISTS ttl_feedback_attachments_customer_read_v1 ON public.ttl_feedback_attachments_v1;
   CREATE POLICY ttl_feedback_attachments_customer_read_v1 ON public.ttl_feedback_attachments_v1
     FOR SELECT TO ttl_app_runtime USING (
-      scan_status='CLEAN'
-      AND visibility_class='CUSTOMER_VISIBLE'
-      AND retention_state='ACTIVE'
-      AND (retention_expires_at IS NULL OR retention_expires_at > now())
+      (
+        (
+          scan_status='CLEAN'
+          AND visibility_class='CUSTOMER_VISIBLE'
+          AND retention_state='ACTIVE'
+          AND (retention_expires_at IS NULL OR retention_expires_at > now())
+        )
+        OR (
+          scan_status IN ('PENDING','QUARANTINED','REJECTED','ERROR','EXPIRED')
+          AND uploaded_by_user_id=NULLIF(current_setting('ttl.user_id',true),'')::integer
+        )
+      )
       AND EXISTS (SELECT 1 FROM public.ttl_feedback_items_v1 i
         WHERE i.feedback_id=ttl_feedback_attachments_v1.feedback_id
           AND i.workspace_id=ttl_feedback_attachments_v1.workspace_id
@@ -800,7 +827,8 @@ BEGIN
           AND (
             i.submitter_user_id=NULLIF(current_setting('ttl.user_id',true),'')::integer
             OR (
-              i.visibility='WORKSPACE_SHARED'
+              scan_status='CLEAN'
+              AND i.visibility='WORKSPACE_SHARED'
               AND COALESCE(NULLIF(current_setting('ttl.feedback_shared_read',true),''),'false')='true'
             )
           )
@@ -862,7 +890,11 @@ BEGIN
         COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true'
         AND COALESCE(NULLIF(current_setting('ttl.feedback_record_manage',true),''),'false')='true'
       )
-      OR COALESCE(NULLIF(current_setting('ttl.feedback_attachment_purge_access',true),''),'false')='true'
+      OR (
+        COALESCE(NULLIF(current_setting('ttl.feedback_attachment_purge_access',true),''),'false')='true'
+        AND COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true'
+        AND COALESCE(NULLIF(current_setting('ttl.feedback_record_manage',true),''),'false')='true'
+      )
     )
     WITH CHECK (
       (
@@ -874,7 +906,11 @@ BEGIN
         COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true'
         AND COALESCE(NULLIF(current_setting('ttl.feedback_record_manage',true),''),'false')='true'
       )
-      OR COALESCE(NULLIF(current_setting('ttl.feedback_attachment_purge_access',true),''),'false')='true'
+      OR (
+        COALESCE(NULLIF(current_setting('ttl.feedback_attachment_purge_access',true),''),'false')='true'
+        AND COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true'
+        AND COALESCE(NULLIF(current_setting('ttl.feedback_record_manage',true),''),'false')='true'
+      )
     );
 
   DROP POLICY IF EXISTS ttl_feedback_grants_self_read_v1 ON public.ttl_feedback_platform_access_grants_v1;
