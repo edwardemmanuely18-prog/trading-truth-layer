@@ -1583,19 +1583,22 @@ class ProviderEnrollmentService:
                 )
 
             blocked_account_keys = {
-                "account_id", "accountid", "ctid_trader_account_id",
-                "ctidtraderaccountid", "broker_account_id", "brokeraccountid",
-                "provider_account_id", "provideraccountid", "account_number",
-                "accountnumber", "login",
+                "accountid", "ctidtraderaccountid", "brokeraccountid",
+                "provideraccountid", "accountnumber", "login",
             }
 
             def redact_raw_payload(value: Any) -> Any:
                 if isinstance(value, Mapping):
-                    return {
-                        str(key): redact_raw_payload(item)
-                        for key, item in value.items()
-                        if str(key).strip().lower() not in blocked_account_keys
-                    }
+                    sanitized: dict[str, Any] = {}
+                    for key, item in value.items():
+                        normalized_key = "".join(
+                            character for character in str(key).strip().lower()
+                            if character.isalnum()
+                        )
+                        if normalized_key in blocked_account_keys:
+                            continue
+                        sanitized[str(key)] = redact_raw_payload(item)
+                    return sanitized
                 if isinstance(value, list):
                     return [redact_raw_payload(item) for item in value]
                 return value
