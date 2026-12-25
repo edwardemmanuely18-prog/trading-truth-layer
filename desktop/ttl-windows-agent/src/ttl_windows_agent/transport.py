@@ -81,6 +81,7 @@ class AgentTransportClient:
         random_source=random.random,
         provider_enrollment_poll_interval_seconds: float = 60.0,
         provider_connector_pairing_client: Any | None = None,
+        provider_connector_command_client: Any | None = None,
     ) -> None:
         self.identity = identity
         self.state_store = state_store
@@ -93,7 +94,7 @@ class AgentTransportClient:
             30.0, min(300.0, float(provider_enrollment_poll_interval_seconds))
         )
         self.provider_connector_pairing_client = provider_connector_pairing_client
-        self.provider_connector_command_client = None
+        self.provider_connector_command_client = provider_connector_command_client
         self._next_provider_enrollment_poll_at = 0.0
 
     async def run_forever(self, stop_event: threading.Event) -> None:
