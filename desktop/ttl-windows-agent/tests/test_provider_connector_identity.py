@@ -19,6 +19,7 @@ from ttl_windows_agent.provider_connector_identity import (
     ProviderConnectorIdentityError,
     ProviderConnectorIdentityStore,
     ProviderConnectorPairingClient,
+    ProviderConnectorCommandClient,
 )
 
 
@@ -230,4 +231,113 @@ def test_pair_client_rejects_saved_identity_from_another_workspace(tmp_path: Pat
             workspace_id=99,
             enrollment_id=enrollment_id,
             provider_key="mt5",
+        ))
+
+
+def test_connector_command_client_uses_connector_bearer_for_heartbeat_claim_and_complete(tmp_path: Path) -> None:
+    enrollment_id = str(uuid.uuid4())
+    identity = _connector_identity(enrollment_id)
+    command_id = str(uuid.uuid4())
+    responses = deque([
+        FakeResponse({
+            "connector_id": identity.connector_id,
+            "status": "connected",
+            "server_time": "2026-12-26T00:00:00Z",
+            "credential_expires_at": "2027-01-01T00:00:00Z",
+        }),
+        FakeResponse({
+            "connector_id": identity.connector_id,
+            "commands": [{
+                "command_id": command_id,
+                "command_type": "discover_accounts",
+                "payload": {"environment": "demo"},
+                "status": "claimed",
+            }],
+            "server_time": "2026-12-26T00:00:00Z",
+        }),
+        FakeResponse({
+            "command_id": command_id,
+            "status": "completed",
+        }),
+    ])
+    calls: list[dict[str, Any]] = []
+    store = ProviderConnectorIdentityStore(tmp_path, protector=FakeProtector())
+    store.save(identity)
+    client = ProviderConnectorCommandClient(
+        identity_store=store,
+        client_factory=lambda **kwargs: FakeClient(responses, calls),
+    )
+
+    heartbeat = asyncio.run(client.heartbeat(enrollment_id=enrollment_id))
+    claimed = asyncio.run(client.claim_commands(enrollment_id=enrollment_id, limit=5))
+    completed = asyncio.run(client.complete_command(
+        enrollment_id=enrollment_id,
+        command_id=command_id,
+        response={"accounts": [{"account_name": "Demo", "account_type": "Cash"}]},
+    ))
+
+    assert heartbeat["status"] == "connected"
+    assert len(claimed["commands"]) == 1
+    assert completed["status"] == "completed"
+    assert [call["url"] for call in calls] == [
+        f"https://api.tradingtruthlayer.example/api/provider-connectors/{identity.connector_id}/heartbeat",
+        f"https://api.tradingtruthlayer.example/api/provider-connectors/{identity.connector_id}/commands/claim",
+        f"https://api.tradingtruthlayer.example/api/provider-connectors/{identity.connector_id}/commands/{command_id}/complete",
+    ]
+    for call in calls:
+        assert call["headers"]["Authorization"] == f"Bearer {identity.credential_token}"
+    assert calls[1]["params"] == {"limit": 5}
+    assert calls[2]["json"]["failed"] is False
+    assert "access_token" not in str(calls)
+
+
+def test_connector_command_client_rejects_wrong_connector_and_malformed_commands(tmp_path: Path) -> None:
+    enrollment_id = str(uuid.uuid4())
+    identity = _connector_identity(enrollment_id)
+    wrong_connector = str(uuid.uuid4())
+    responses = deque([
+        FakeResponse({"connector_id": wrong_connector, "status": "connected"}),
+    ])
+    calls: list[dict[str, Any]] = []
+    store = ProviderConnectorIdentityStore(tmp_path, protector=FakeProtector())
+    store.save(identity)
+    client = ProviderConnectorCommandClient(
+        identity_store=store,
+        client_factory=lambda **kwargs: FakeClient(responses, calls),
+    )
+
+    with pytest.raises(ProviderConnectorIdentityError):
+        asyncio.run(client.heartbeat(enrollment_id=enrollment_id))
+
+    malformed = ProviderConnectorCommandClient(
+        identity_store=store,
+        client_factory=lambda **kwargs: FakeClient(deque([
+            FakeResponse({"connector_id": identity.connector_id, "commands": [{"payload": []}]})
+        ]), []),
+    )
+    with pytest.raises(ProviderConnectorIdentityError):
+        asyncio.run(malformed.claim_commands(enrollment_id=enrollment_id))
+
+
+def test_connector_command_client_rejects_oversized_completion_and_invalid_command_id(tmp_path: Path) -> None:
+    enrollment_id = str(uuid.uuid4())
+    identity = _connector_identity(enrollment_id)
+    store = ProviderConnectorIdentityStore(tmp_path, protector=FakeProtector())
+    store.save(identity)
+    client = ProviderConnectorCommandClient(
+        identity_store=store,
+        client_factory=lambda **kwargs: pytest.fail("network must not be called"),
+    )
+
+    with pytest.raises(ProviderConnectorIdentityError):
+        asyncio.run(client.complete_command(
+            enrollment_id=enrollment_id,
+            command_id="not-a-uuid",
+            response={},
+        ))
+    with pytest.raises(ProviderConnectorIdentityError):
+        asyncio.run(client.complete_command(
+            enrollment_id=enrollment_id,
+            command_id=str(uuid.uuid4()),
+            response={"blob": "x" * 260_000},
         ))
