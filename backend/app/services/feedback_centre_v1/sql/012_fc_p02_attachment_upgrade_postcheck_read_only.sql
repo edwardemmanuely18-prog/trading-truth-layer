@@ -75,6 +75,15 @@ BEGIN
     RAISE EXCEPTION 'FC_P02_ATTACHMENT_POSTCHECK_FAIL: attachment lifecycle guard missing';
   END IF;
 
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_trigger t
+    WHERE t.tgrelid='public.ttl_feedback_items_v1'::regclass
+      AND t.tgname='trg_ttl_feedback_start_attachment_retention_on_close_v1'
+      AND NOT t.tgisinternal
+  ) OR to_regprocedure('public.ttl_feedback_start_attachment_retention_on_close_v1()') IS NULL THEN
+    RAISE EXCEPTION 'FC_P02_ATTACHMENT_POSTCHECK_FAIL: closure retention trigger missing';
+  END IF;
+
   IF to_regclass('public.ix_ttl_feedback_attachment_item_created_v1') IS NULL
      OR to_regclass('public.ix_ttl_feedback_attachment_retention_v1') IS NULL THEN
     RAISE EXCEPTION 'FC_P02_ATTACHMENT_POSTCHECK_FAIL: lifecycle indexes missing';
