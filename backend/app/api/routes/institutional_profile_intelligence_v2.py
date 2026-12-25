@@ -907,7 +907,7 @@ def get_institutional_subject_claim_version_analytics(
     claim_type = str(getattr(specification.claim_type, "value", specification.claim_type) or "").upper()
     pillar_number = int(specification.pillar_number)
     expected_owners = (
-        ("TPS", "DAS") if claim_type == "TRADING" else ("DAS",)
+        ("TPS", "DAS") if claim_type in {"FINANCIAL", "TRADING", "RISK"} else ("DAS",)
     )
     row = _profile_current_snapshot_row(
         db, workspace_id=workspace_id, claim_id=claim_id, version_number=version_number
