@@ -883,6 +883,8 @@ def set_rls_feedback_context(
         raise RuntimeError("FEEDBACK_ATTACHMENT_SCAN_REQUIRES_VERIFIED_WORKSPACE")
     if attachment_purge_access and not (platform_access and record_manage):
         raise RuntimeError("FEEDBACK_ATTACHMENT_PURGE_REQUIRES_PLATFORM_MANAGE_CONTEXT")
+    if attachment_purge_access and attachment_scan_access:
+        raise RuntimeError("FEEDBACK_ATTACHMENT_PURGE_AND_SCAN_SCOPES_ARE_MUTUALLY_EXCLUSIVE")
     return set_rls_context(
         session,
         feedback_platform_access=platform_access,
