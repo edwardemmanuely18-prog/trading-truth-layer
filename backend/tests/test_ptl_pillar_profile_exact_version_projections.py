@@ -102,7 +102,12 @@ def test_native_analytics_withholds_a_snapshot_whose_claim_hash_does_not_match(m
 def test_tps_is_only_declared_for_applicable_financial_trading_and_risk_claims(monkeypatch):
     from app.api.routes import institutional_profile_intelligence_v2 as route
 
-    claim = _claim("TRADING", 4)
+    for claim_type, pillar_number in (("FINANCIAL", 3), ("TRADING", 4), ("RISK", 5)):
+        _assert_tps_ownership(route, claim_type, pillar_number)
+
+
+def _assert_tps_ownership(route, claim_type: str, pillar_number: int):
+    claim = _claim(claim_type, pillar_number)
     row = _snapshot_row()
     row = (*row[:6], {"available": True, "net_profit": 125.0, "trade_count": 8}, *row[7:])
     monkeypatch.setattr(route, "_load_exact_subject_claim_version", lambda **kwargs: claim)
@@ -154,6 +159,9 @@ def test_market_context_is_separately_gated_and_exact_version_scoped(monkeypatch
             return self
 
         def order_by(self, *args):
+            return self
+
+        def limit(self, *args):
             return self
 
         def first(self):
@@ -216,6 +224,7 @@ def test_claim_bound_iis_projection_filters_exact_claim_subject_and_version(monk
                 "case": exact_candidate,
                 "findings": [{"finding_id": "finding-1", "title": "Missing control record", "severity": "MEDIUM", "actor_user_id": 44}],
                 "remediations": [{"remediation_id": "action-1", "title": "Obtain control record"}],
+                "events": [{"event_id": "event-1", "event_type": "CASE_UPDATED", "actor_user_id": "user-unsafe"}],
             }
 
     monkeypatch.setattr(route, "_active_institution_subject", lambda *args, **kwargs: (object(), profile))
@@ -238,3 +247,5 @@ def test_claim_bound_iis_projection_filters_exact_claim_subject_and_version(monk
     assert result["investigations"][0]["case"]["investigation_id"] == "iis-case-1"
     assert result["investigations"][0]["findings"][0]["finding_id"] == "finding-1"
     assert "actor_user_id" not in result["investigations"][0]["findings"][0]
+    assert result["investigations"][0]["events"][0]["event_type"] == "CASE_UPDATED"
+    assert "actor_user_id" not in result["investigations"][0]["events"][0]
