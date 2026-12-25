@@ -391,6 +391,19 @@ class ProviderConnectorPairingClient:
         elif pending.workspace_id != int(workspace_id) or pending.provider_key != provider_key:
             raise ProviderConnectorIdentityError("The pending connector identity does not match this workspace/provider.")
 
+        if force_repair:
+            # Clear the stale bearer before network I/O. If the server accepts
+            # the new challenge registration but its response is lost, the
+            # next Agent cycle will request another challenge instead of
+            # incorrectly returning the now-invalid old credential.
+            pending = replace(
+                pending,
+                credential_token=None,
+                pairing_challenge=None,
+                pairing_proof_message=None,
+            )
+            self.identity_store.save(pending)
+
         base = normalize_api_base_url(device_identity.api_base_url)
         headers = {"Authorization": f"Bearer {device_identity.access_token}"}
         # Always request a fresh challenge when no connector bearer is stored.
