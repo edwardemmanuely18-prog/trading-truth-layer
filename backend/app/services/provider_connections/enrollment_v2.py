@@ -445,10 +445,10 @@ class ProviderEnrollmentService:
                 )
                 if (
                     connector is None
-                    or connector.status not in {"paired", "connected", "degraded", "disconnected"}
-                    or connector.credential_token_hash is None
-                    or connector.credential_expires_at is None
-                    or _is_expired(connector.credential_expires_at)
+                    or connector.status not in {
+                        "paired", "connected", "degraded", "disconnected",
+                        "pending", "reauth_required",
+                    }
                     or binding is None
                     or not row.selected_account_ref
                     or str(binding.connector_id or "") != str(connector.id)
@@ -1308,8 +1308,11 @@ class ProviderEnrollmentService:
                 updated_at=now,
             )
             db.add(connector)
-        row.status = "connector_pairing_required"
-        row.updated_at = now
+        # Re-pairing an expired credential on a finalized enrollment must
+        # not reopen the enrollment or discard its approved account binding.
+        if row.status != "completed":
+            row.status = "connector_pairing_required"
+            row.updated_at = now
         proof_message = self.connector_pairing_proof_message(
             workspace_id=workspace_id,
             enrollment_id=row.id,
