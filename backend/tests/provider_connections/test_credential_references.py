@@ -133,18 +133,25 @@ class CredentialReferenceTests(unittest.TestCase):
                 })
 
 
-    def test_secret_bearing_desktop_providers_require_server_side_references(self):
-        for provider in ("TradeStation", "Trading Technologies"):
-            with self.subTest(provider=provider):
-                with self.assertRaisesRegex(
-                    CredentialReferenceError,
-                    "must use a server-side credential_reference",
-                ):
-                    prepare_desktop_connection_credentials(
-                        provider=provider,
-                        credentials={"account_id": "synthetic-account"},
-                        credential_reference=None,
-                    )
+    def test_tradestation_uses_managed_oauth_while_tt_requires_server_side_reference(self):
+        runtime_credentials, persisted_configuration = prepare_desktop_connection_credentials(
+            provider="TradeStation",
+            credentials={},
+            credential_reference=None,
+        )
+        self.assertEqual(runtime_credentials, {})
+        self.assertNotIn("credential_reference", persisted_configuration)
+        self.assertNotIn("credentials", persisted_configuration)
+
+        with self.assertRaisesRegex(
+            CredentialReferenceError,
+            "must use a server-side credential_reference",
+        ):
+            prepare_desktop_connection_credentials(
+                provider="Trading Technologies",
+                credentials={"account_id": "synthetic-account"},
+                credential_reference=None,
+            )
 
     def test_desktop_provider_reference_resolves_secrets_without_persisting_them(self):
         cases = (

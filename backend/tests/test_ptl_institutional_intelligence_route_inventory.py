@@ -41,7 +41,7 @@ def test_six_institutional_intelligence_routes_are_registered_under_existing_ptl
     assert ti["policy_id"] == timeline["policy_id"] == "ptl.subjects.read"
     assert ti["required_domain"] == timeline["required_domain"] == "public_trust_layer"
     assert ti["minimum_level"] == timeline["minimum_level"] == "read_only"
-    assert inventory["router_registration_count"] == 64
+    assert inventory["router_registration_count"] == 65
     # The inventory is generated from the live route registry. Avoid pinning
     # historical totals (667/663) that become stale as unrelated domains add
     # routes; verify that the recorded totals agree with the actual rows.

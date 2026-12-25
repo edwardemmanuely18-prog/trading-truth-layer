@@ -55,7 +55,7 @@ def test_route_policy_registry_is_unique_and_bound_to_inventory():
     assert inventory_policy_ids == set(ROUTE_POLICY_REGISTRY)
     assert all_bound == inventory_policy_route_ids
     shared_provider_policy = get_route_policy("workspace.provider_connections.verify.manage")
-    assert len(shared_provider_policy.route_ids) == 5
+    assert len(shared_provider_policy.route_ids) == 18
     assert set(shared_provider_policy.route_ids) == {
         row["route_id"] for row in ROUTE_INVENTORY
         if row.get("policy_id") == "workspace.provider_connections.verify.manage"
@@ -84,7 +84,7 @@ def test_shared_route_policy_rejects_inconsistent_access_contracts(monkeypatch):
         registry_module._build_registry()
 
 def test_registry_inventory_covers_every_registered_endpoint_and_records_security_debt():
-    assert ROUTE_INVENTORY_SUMMARY["router_registration_count"] == 64
+    assert ROUTE_INVENTORY_SUMMARY["router_registration_count"] == 65
     assert ROUTE_INVENTORY_SUMMARY["route_registration_count"] == len(ROUTE_INVENTORY)
     assert ROUTE_INVENTORY_SUMMARY["unique_method_path_count"] == len({(row["method"], row["path"]) for row in ROUTE_INVENTORY})
     b3_routes = [
@@ -137,7 +137,7 @@ def test_registry_inventory_covers_every_registered_endpoint_and_records_securit
     assert any(row.get("endpoint") == "reconcile_authority_approver_authorization" for row in iis_rows)
     route_ids = [row["route_id"] for row in ROUTE_INVENTORY]
     assert len(route_ids) == len(set(route_ids))
-    assert sum(row["coverage_status"] == "v2_route_policy_registry" for row in ROUTE_INVENTORY) == 161
+    assert sum(row["coverage_status"] == "v2_route_policy_registry" for row in ROUTE_INVENTORY) == 174
     dashboard_v2_rows = [row for row in ROUTE_INVENTORY if row.get("route_id") == "GET|/api/workspaces/{workspace_id}/dashboard/v2/overview|app.api.routes.dashboard_v2.get_institutional_overview_v2"]
     assert len(dashboard_v2_rows) == 1
     assert dashboard_v2_rows[0]["policy_id"] == "workspace.dashboard.read"
@@ -173,7 +173,7 @@ def test_registry_inventory_covers_every_registered_endpoint_and_records_securit
         assert len(observed_bindings) == 1, (
             row["route_id"], policy_id, sorted(dependencies), sorted(accepted_bindings)
         )
-    assert sum(row["coverage_status"] == "existing_v2_dependency_review" for row in ROUTE_INVENTORY) == 120
+    assert sum(row["coverage_status"] == "existing_v2_dependency_review" for row in ROUTE_INVENTORY) == 121
     assert sum(row["coverage_status"] == "v2_dependency_alias_resolved_review_required" for row in ROUTE_INVENTORY) == 171
     assert sum(row.get("lifecycle_class") == "legacy_compatibility" for row in ROUTE_INVENTORY) == 7
     inventory_payload = json.loads(
@@ -207,7 +207,7 @@ def test_registry_inventory_covers_every_registered_endpoint_and_records_securit
             "public_bearer_contract_verified",
         }
         for row in ROUTE_INVENTORY
-    ) == 423  # Includes unresolved Agent bearer-token and device-code contract reviews; one unused dashboard alias was retired.
+    ) == 427  # Includes four connector-identity routes under explicit security review.
 
 
 def test_workspace_settings_routes_are_accounted_for_without_rewriting_their_current_rollout_status():
@@ -415,8 +415,8 @@ def test_live_fastapi_route_graph_matches_the_source_controlled_inventory():
     assert len(report.duplicate_method_paths) == 4  # physical legacy collisions remain visible
     assert len(report.legacy_duplicate_exemptions) == 4
     assert report.unresolved_duplicate_method_paths == ()
-    assert report.policy_enforced_route_count == 161
-    # Four cTrader OAuth operations share their existing policy; the two IIS
+    assert report.policy_enforced_route_count == 174
+    # Six cTrader OAuth operations share their existing policy; the two IIS
     # report operations remain independently measured as capability-alias routes.
     # These coverage counters do not imply authorization readiness.
     # The IIS case-events route is inventoried with its existing analysis-read dependency alias.
@@ -424,7 +424,7 @@ def test_live_fastapi_route_graph_matches_the_source_controlled_inventory():
     # overview entitlement gate. IIS Action Oversight retains _IIS_READ and the
     # purpose-bound case authorization service. Neither adds a new route-policy grant.
     # WLC lifecycle routes remain policy-registry coverage, not dependency-alias guards.
-    assert report.existing_v2_guard_route_count == 291
+    assert report.existing_v2_guard_route_count == 292
     assert report.v2_dependency_alias_route_count == 171
     assert report.dependency_alias_bindings_missing == ()
     assert report.account_session_guard_route_count == 8
@@ -434,7 +434,7 @@ def test_live_fastapi_route_graph_matches_the_source_controlled_inventory():
     assert report.resource_scope_review_required_count == 0
     assert report.policy_bindings_missing == ()
     assert report.legacy_compatibility_route_count == 7
-    assert report.security_review_required_count == 419
+    assert report.security_review_required_count == 425
     assert report.platform_owner_guard_route_count == 1
     assert report.platform_owner_guard_bindings_missing == ()
     assert report.public_verification_access_gate_route_count == 2
@@ -522,7 +522,7 @@ def test_members_v2_ptl_self_elevated_permission_routes_are_inventoried_under_ex
         assert row["coverage_status"] == "existing_v2_dependency_review"
         assert required_dependencies.issubset(set(row["dependencies"]))
         assert row["route_id"] in {"GET|/api/workspaces/{workspace_id}/members/me/elevated-permissions|app.api.routes.members_v2.get_self_ptl_approval_status_v2", "POST|/api/workspaces/{workspace_id}/members/me/elevated-permissions|app.api.routes.members_v2.request_self_ptl_approval_v2"}
-    assert payload["router_registration_count"] == 64
+    assert payload["router_registration_count"] == 65
     assert payload["route_registration_count"] == len(payload["routes"])
     assert payload["unique_method_path_count"] == len({(row["method"], row["path"]) for row in payload["routes"]})
     event = next(
@@ -682,7 +682,7 @@ def test_reconciled_route_registry_remains_covered_but_not_authorization_ready()
     assert report.stale_inventory_entries == ()
     assert report.dependency_alias_bindings_missing == ()
     assert report.policy_bindings_missing == ()
-    assert report.security_review_required_count == 419
+    assert report.security_review_required_count == 425
     assert report.authorization_ready is False
 
 
@@ -691,12 +691,12 @@ def test_provider_connections_operations_are_policy_bound_and_deletion_is_govern
         row for row in ROUTE_INVENTORY
         if row.get("module") == "app.api.routes.provider_connections"
     ]
-    assert len(provider_rows) == 20
+    assert len(provider_rows) == 33
     assert all(row["policy_id"] for row in provider_rows)
     assert all(row["coverage_status"] == "v2_route_policy_registry" for row in provider_rows)
     assert len({row["policy_id"] for row in provider_rows}) == 15
     oauth_rows = [row for row in provider_rows if "/ctrader/oauth/" in row["path"]]
-    assert len(oauth_rows) == 4
+    assert len(oauth_rows) == 6
     assert {row["policy_id"] for row in oauth_rows} == {"workspace.provider_connections.verify.manage"}
     assert all(row["required_domain"] == "evidence_acquisition" for row in oauth_rows)
     assert all(row["minimum_level"] == "operating" for row in oauth_rows)
@@ -704,7 +704,57 @@ def test_provider_connections_operations_are_policy_bound_and_deletion_is_govern
     assert delete["minimum_level"] == "operating"
     assert delete["policy_id"] == "workspace.provider_connections.delete.manage"
     assert delete["path"] == "/api/workspaces/{workspace_id}/provider-connections/{connection_id}"
+    enrollment_rows = [item for item in provider_rows if "/enrollments" in item["path"]]
+    assert len(enrollment_rows) == 13
+    assert all(item["policy_id"] == "workspace.provider_connections.verify.manage" for item in enrollment_rows)
+    assert all(item["coverage_status"] == "v2_route_policy_registry" for item in enrollment_rows)
+    assert all(item["required_domain"] == "evidence_acquisition" for item in enrollment_rows)
+    assert all(item["minimum_level"] == "operating" for item in enrollment_rows)
 
+    connector_agent_rows = [
+        item for item in ROUTE_INVENTORY
+        if item.get("module") == "app.api.routes.provider_connector_agent"
+    ]
+    assert len(connector_agent_rows) == 4
+    assert all(item["policy_id"] is None for item in connector_agent_rows)
+    assert all(item["coverage_status"] == "connector_identity_security_review_required" for item in connector_agent_rows)
+    assert {item["security_class"] for item in connector_agent_rows} == {
+        "connector_pairing_challenge",
+        "connector_token_bearer",
+    }
+
+
+
+def test_windows_agent_provider_enrollment_bridge_routes_remain_bearer_scoped_security_review_debt():
+    expected = {
+        "GET|/api/ttl-windows-agent/v1/agents/{agent_id}/provider-enrollments|app.api.routes.ttl_windows_agent_v1.list_agent_provider_enrollments",
+        "POST|/api/ttl-windows-agent/v1/agents/{agent_id}/provider-enrollments/{enrollment_id}/connector|app.api.routes.ttl_windows_agent_v1.register_agent_provider_enrollment_connector",
+    }
+    rows = {row["route_id"]: row for row in ROUTE_INVENTORY if row.get("route_id") in expected}
+    assert set(rows) == expected
+    for row in rows.values():
+        assert row["policy_id"] is None
+        assert row["security_class"] == "agent_bearer_token"
+        assert row["coverage_status"] == "external_contract_review_required"
+        assert row["authorization_scope"] == "agent_identity_bearer"
+        assert "get_db" in row["dependencies"]
+        assert "_require_agent_bearer" in row["source_guards"]
+        assert "ttl_windows_agent_authenticate_provider_enrollment_v1" in row["source_guards"]
+        assert "set_rls_workspace_context" in row["source_guards"]
+    register = next(row for row in rows.values() if row["method"] == "POST")
+    assert "attach_connector" in register["source_guards"]
+    discover = next(row for row in rows.values() if row["method"] == "GET")
+    assert "list_agent_connector_enrollments" in discover["source_guards"]
+
+    payload = json.loads(
+        (BACKEND_ROOT / "app/services/authorization_v2/route_policy_inventory.json").read_text(encoding="utf-8")
+    )
+    event = next(
+        item for item in reversed(payload["reconciliation_history"])
+        if item.get("change") == "windows_agent_provider_enrollment_bridge_route_inventory_reconciliation"
+    )
+    assert set(event["added_active_routes"]) == expected
+    assert event["policy_bindings"]["agent_identity_bearer"]["new_permission_grant"] is False
 
 
 def test_wlc01_workspace_lifecycle_read_routes_are_registered_and_scoped():
@@ -773,7 +823,7 @@ def test_operational_health_control_posture_route_reuses_dashboard_read_policy()
     payload = json.loads(payload_path.read_text(encoding="utf-8"))
     assert payload["route_registration_count"] == len(payload["routes"])
     assert payload["unique_method_path_count"] == len({(row["method"], row["path"]) for row in payload["routes"]})
-    assert payload["router_registration_count"] == 64
+    assert payload["router_registration_count"] == 65
     event = next(
         item for item in reversed(payload["reconciliation_history"])
         if item.get("change") == "dashboard_v2_operational_health_control_posture_route_reconciliation"
@@ -855,4 +905,4 @@ def test_main_py_uses_only_the_canonical_api_dashboard_summary_route():
     assert canonical[0]["path"] == "/api/dashboard-summary/{workspace_id}"
     assert len(retired) == 1
     assert retired[0]["retirement_status"] == "redundant_non_api_alias_removed_from_active_route_graph"
-    assert payload["router_registration_count"] == 64
+    assert payload["router_registration_count"] == 65

@@ -23,7 +23,7 @@ RawEvidence is NOT canonical evidence.
 CanonicalEvidence is produced later by the EvidenceCanonicalizer.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Any
@@ -351,9 +351,9 @@ class RawEvidence:
             "account_state": self.account_state,
             "evidence_hash": self.evidence_hash,
             "synchronization_id": self.synchronization_id,
-            "provider_identifiers": vars(self.provider_ids),
-            "instrument": vars(self.instrument),
-            "trading": vars(self.trading),
+            "provider_identifiers": asdict(self.provider_ids),
+            "instrument": asdict(self.instrument),
+            "trading": asdict(self.trading),
             "timing": {
                 "created_at": self.timing.created_at,
                 "opened_at": self.timing.opened_at,

@@ -34,6 +34,7 @@ from fastapi import APIRouter
 from fastapi import Body
 from fastapi import Depends
 from fastapi import HTTPException
+from fastapi import Header
 from fastapi import Request
 from fastapi.responses import JSONResponse, Response
 
@@ -48,6 +49,7 @@ from app.api.deps import (
     require_workspace_operator_or_owner as _check_workspace_operator,
 )
 from app.core.db import get_db
+from app.core.config import settings
 from app.models.user import User
 
 from app.services.provider_connections.service import (
@@ -61,6 +63,11 @@ from app.services.provider_connections.provider_dependencies import (
     ProviderDependencyUnavailable,
 )
 from app.services.provider_connections.credential_references import CredentialReferenceError
+from app.services.provider_connections.enrollment_v2 import (
+    ProviderEnrollmentError,
+    provider_catalog,
+    provider_enrollment_service,
+)
 from app.services.provider_connections.desktop_agent_binding import (
     DesktopAgentBindingValidationError,
     build_desktop_agent_binding,
@@ -68,6 +75,12 @@ from app.services.provider_connections.desktop_agent_binding import (
 from app.services.provider_connections.ctrader_oauth_authorization import (
     CTraderOAuthAuthorizationError,
     oauth_state_cookie_name,
+)
+from app.services.provider_connections.ctrader_enrollment import (
+    ctrader_enrollment_adapter,
+)
+from app.services.provider_connections.native_connector_enrollment import (
+    native_connector_enrollment_adapter,
 )
 from app.services.provider_connections.ctrader_token_lifecycle import (
     CTraderTokenLifecycleError,
@@ -96,6 +109,7 @@ from app.services.provider_connections.models import (
 # Router
 # ============================================================================
 
+
 class CTraderOAuthTokenBootstrapRequest(BaseModel):
     """One-time secure bootstrap for an existing cTrader connection."""
 
@@ -112,6 +126,55 @@ class CTraderOAuthCompletionRequest(BaseModel):
 
 class CTraderOAuthAccountSelectionRequest(BaseModel):
     ctid_trader_account_id: str = Field(min_length=1, max_length=40, pattern=r"^[0-9]+$")
+
+
+class CTraderEnrollmentOAuthCompletionRequest(BaseModel):
+    """Short-lived cTrader authorization code and enrollment-bound state."""
+
+    code: SecretStr = Field(min_length=1, max_length=4096)
+    state: SecretStr = Field(min_length=1, max_length=4096)
+
+
+class CTraderEnrollmentAccountSelectionRequest(BaseModel):
+    snapshot_id: str = Field(min_length=36, max_length=36)
+    revision: str = Field(min_length=64, max_length=64, pattern=r"^[0-9a-f]{64}$")
+    account_ref: str = Field(min_length=64, max_length=64, pattern=r"^[0-9a-f]{64}$")
+
+
+class ProviderEnrollmentCreateRequest(BaseModel):
+    """Credential-free request to begin a temporary workspace enrollment."""
+
+    provider_key: str = Field(min_length=2, max_length=64)
+    connection_name: str = Field(min_length=1, max_length=160)
+    environment: str = Field(min_length=3, max_length=16)
+    synchronization_profile: str = Field(min_length=3, max_length=64)
+    evidence_categories: list[str] = Field(min_length=1, max_length=20)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class ProviderConnectorAttachRequest(BaseModel):
+    """Public identity only; connector private keys are generated and retained on-device."""
+
+    public_key: str = Field(min_length=80, max_length=4096)
+    software_name: str = Field(min_length=1, max_length=96)
+    software_version: str = Field(min_length=1, max_length=64)
+    device_label: str = Field(min_length=1, max_length=128)
+
+
+class ProviderConnectorCommandRequest(BaseModel):
+    command_type: str = Field(min_length=3, max_length=48)
+    idempotency_key: str = Field(min_length=8, max_length=128)
+    payload: dict[str, Any] = Field(default_factory=dict)
+    account_ref: str | None = Field(default=None, min_length=64, max_length=96)
+    ttl_seconds: int = Field(default=300, ge=30, le=900)
+
+
+class NativeConnectorSyncIngestionRequest(BaseModel):
+    """Reference one completed native synchronization command for UEA ingestion."""
+
+    enrollment_id: str = Field(min_length=36, max_length=64)
+    connector_id: str = Field(min_length=36, max_length=64)
+    command_id: str = Field(min_length=36, max_length=64)
 
 
 class DesktopAgentBindingRequest(BaseModel):
@@ -526,6 +589,593 @@ def activity(
         "failed": sum(str(row.get("status") or "").lower() == "failed" for row in rows),
         "synchronizing": sum(str(row.get("status") or "").lower() == "synchronizing" for row in rows),
     }
+
+
+# ============================================================================
+# Provider Enrollment V2 — common temporary enrollment control plane
+# ============================================================================
+
+def _require_provider_enrollment_enabled() -> None:
+    if not bool(getattr(settings, "PROVIDER_ENROLLMENT_ENABLED", False)):
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "provider_enrollment_v2_not_enabled",
+                "message": "Provider Enrollment V2 is not enabled for this deployment.",
+            },
+        )
+
+
+def _provider_enrollment_error(exc: ProviderEnrollmentError) -> HTTPException:
+    return HTTPException(
+        status_code=int(exc.http_status),
+        detail={"code": exc.code, "message": exc.message},
+    )
+
+
+@router.get(
+    "/enrollments/catalog",
+    dependencies=[
+        Depends(_require_workspace_member),
+        Depends(_DESKTOP_ENGINE_MANAGE),
+    ],
+    summary="Get Provider Enrollment V2 provider capabilities",
+)
+@with_workspace_rls_context
+def get_provider_enrollment_catalog(
+    workspace_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.verify.manage")),
+):
+    _require_provider_enrollment_enabled()
+    try:
+        ensure_acquisition_engine_entitlement(
+            db,
+            workspace_id=int(workspace_id),
+            engine_key="desktop_trading",
+        )
+        return {"providers": provider_catalog()}
+    except EntitlementError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from None
+
+
+@router.post(
+    "/enrollments",
+    dependencies=[
+        Depends(_require_workspace_operator),
+        Depends(_DESKTOP_ENGINE_MANAGE),
+    ],
+    summary="Create a temporary Provider Enrollment V2 record",
+    status_code=201,
+)
+@with_workspace_rls_context
+def create_provider_enrollment(
+    workspace_id: int,
+    enrollment_request: ProviderEnrollmentCreateRequest,
+    idempotency_key: str = Header(..., alias="Idempotency-Key", min_length=8, max_length=128),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.verify.manage")),
+):
+    _require_provider_enrollment_enabled()
+    try:
+        ensure_acquisition_engine_entitlement(
+            db,
+            workspace_id=int(workspace_id),
+            engine_key="desktop_trading",
+            provider_code=enrollment_request.provider_key,
+        )
+        result = provider_enrollment_service.create_enrollment(
+            db,
+            workspace_id=int(workspace_id),
+            user_id=int(current_user.id),
+            provider_key=enrollment_request.provider_key,
+            connection_name=enrollment_request.connection_name,
+            environment=enrollment_request.environment,
+            synchronization_profile=enrollment_request.synchronization_profile,
+            evidence_categories=enrollment_request.evidence_categories,
+            idempotency_key=idempotency_key,
+            metadata=enrollment_request.metadata,
+        )
+        db.commit()
+        return result
+    except ProviderEnrollmentError as exc:
+        db.rollback()
+        raise _provider_enrollment_error(exc) from None
+    except EntitlementError as exc:
+        db.rollback()
+        raise HTTPException(status_code=403, detail=str(exc)) from None
+    except Exception:
+        db.rollback()
+        raise
+
+
+@router.get(
+    "/enrollments",
+    dependencies=[
+        Depends(_require_workspace_operator),
+        Depends(_DESKTOP_ENGINE_MANAGE),
+    ],
+    summary="List temporary Provider Enrollment V2 records",
+)
+@with_workspace_rls_context
+def list_provider_enrollments(
+    workspace_id: int,
+    limit: int = 50,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.verify.manage")),
+):
+    _require_provider_enrollment_enabled()
+    bounded_limit = max(1, min(int(limit), 100))
+    try:
+        results = provider_enrollment_service.list_enrollments(
+            db,
+            workspace_id=int(workspace_id),
+            limit=bounded_limit,
+        )
+        return {"enrollments": results}
+    except ProviderEnrollmentError as exc:
+        raise _provider_enrollment_error(exc) from None
+
+
+@router.get(
+    "/enrollments/{enrollment_id}",
+    dependencies=[
+        Depends(_require_workspace_operator),
+        Depends(_DESKTOP_ENGINE_MANAGE),
+    ],
+    summary="Get one temporary Provider Enrollment V2 record",
+)
+@with_workspace_rls_context
+def get_provider_enrollment(
+    workspace_id: int,
+    enrollment_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.verify.manage")),
+):
+    _require_provider_enrollment_enabled()
+    try:
+        return provider_enrollment_service.get_enrollment(
+            db,
+            workspace_id=int(workspace_id),
+            enrollment_id=str(enrollment_id),
+        )
+    except ProviderEnrollmentError as exc:
+        raise _provider_enrollment_error(exc) from None
+
+
+@router.post(
+    "/enrollments/{enrollment_id}/cancel",
+    dependencies=[
+        Depends(_require_workspace_operator),
+        Depends(_DESKTOP_ENGINE_MANAGE),
+    ],
+    summary="Cancel a temporary Provider Enrollment V2 record",
+)
+@with_workspace_rls_context
+def cancel_provider_enrollment(
+    workspace_id: int,
+    enrollment_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.verify.manage")),
+):
+    _require_provider_enrollment_enabled()
+    try:
+        result = provider_enrollment_service.cancel_enrollment(
+            db,
+            workspace_id=int(workspace_id),
+            user_id=int(current_user.id),
+            enrollment_id=str(enrollment_id),
+        )
+        db.commit()
+        return result
+    except ProviderEnrollmentError as exc:
+        db.rollback()
+        raise _provider_enrollment_error(exc) from None
+    except Exception:
+        db.rollback()
+        raise
+
+
+
+
+# ============================================================================
+
+
+
+@router.post(
+    "/enrollments/{enrollment_id}/connectors",
+    dependencies=[Depends(_require_workspace_operator), Depends(_DESKTOP_ENGINE_MANAGE)],
+    summary="Attach a native provider connector public identity to an enrollment",
+    status_code=201,
+)
+@with_workspace_rls_context
+def attach_provider_enrollment_connector(
+    workspace_id: int,
+    enrollment_id: str,
+    connector_request: ProviderConnectorAttachRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.verify.manage")),
+):
+    _require_provider_enrollment_enabled()
+    try:
+        result = provider_enrollment_service.attach_connector(
+            db,
+            workspace_id=int(workspace_id),
+            enrollment_id=str(enrollment_id),
+            user_id=int(current_user.id),
+            public_key=connector_request.public_key,
+            software_name=connector_request.software_name,
+            software_version=connector_request.software_version,
+            device_label=connector_request.device_label,
+        )
+        db.commit()
+        return result
+    except ProviderEnrollmentError as exc:
+        db.rollback()
+        raise _provider_enrollment_error(exc) from None
+    except Exception:
+        db.rollback()
+        raise
+
+
+@router.post(
+    "/enrollments/{enrollment_id}/connectors/{connector_id}/commands",
+    dependencies=[Depends(_require_workspace_operator), Depends(_DESKTOP_ENGINE_MANAGE)],
+    summary="Queue one allowlisted command for a paired native connector",
+    status_code=202,
+)
+@with_workspace_rls_context
+def enqueue_provider_enrollment_connector_command(
+    workspace_id: int,
+    enrollment_id: str,
+    connector_id: UUID,
+    command_request: ProviderConnectorCommandRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.verify.manage")),
+):
+    _require_provider_enrollment_enabled()
+    try:
+        result = provider_enrollment_service.enqueue_connector_command(
+            db,
+            workspace_id=int(workspace_id),
+            enrollment_id=str(enrollment_id),
+            connector_id=str(connector_id),
+            user_id=int(current_user.id),
+            command_type=command_request.command_type,
+            idempotency_key=command_request.idempotency_key,
+            payload=command_request.payload,
+            account_ref=command_request.account_ref,
+            ttl_seconds=command_request.ttl_seconds,
+        )
+        db.commit()
+        return result
+    except ProviderEnrollmentError as exc:
+        db.rollback()
+        raise _provider_enrollment_error(exc) from None
+    except Exception:
+        db.rollback()
+        raise
+
+
+@router.post(
+    "/enrollments/{enrollment_id}/connectors/{connector_id}/revoke",
+    dependencies=[Depends(_require_workspace_operator), Depends(_DESKTOP_ENGINE_MANAGE)],
+    summary="Revoke a native provider connector and cancel pending commands",
+)
+@with_workspace_rls_context
+def revoke_provider_enrollment_connector(
+    workspace_id: int,
+    enrollment_id: str,
+    connector_id: UUID,
+    reason: str = "revoked_by_workspace_operator",
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.verify.manage")),
+):
+    _require_provider_enrollment_enabled()
+    try:
+        result = provider_enrollment_service.revoke_connector(
+            db,
+            workspace_id=int(workspace_id),
+            enrollment_id=str(enrollment_id),
+            connector_id=str(connector_id),
+            user_id=int(current_user.id),
+            reason=reason,
+        )
+        db.commit()
+        return result
+    except ProviderEnrollmentError as exc:
+        db.rollback()
+        raise _provider_enrollment_error(exc) from None
+    except Exception:
+        db.rollback()
+        raise
+
+
+# cTrader Provider Enrollment V2 OAuth and account binding
+# ============================================================================
+
+def _require_ctrader_enrollment_context(
+    db: Session,
+    *,
+    workspace_id: int,
+    enrollment_id: str,
+) -> None:
+    enrollment = provider_enrollment_service.get_enrollment(
+        db,
+        workspace_id=int(workspace_id),
+        enrollment_id=str(enrollment_id),
+    )
+    if enrollment.get("provider_key") != "ctrader":
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "provider_mismatch", "message": "This enrollment is not a cTrader enrollment."},
+        )
+
+
+@router.post(
+    "/enrollments/{enrollment_id}/ctrader/oauth/start",
+    dependencies=[Depends(_require_workspace_operator), Depends(_DESKTOP_ENGINE_MANAGE)],
+    summary="Start cTrader OAuth for a temporary Provider Enrollment",
+)
+@with_workspace_rls_context
+def start_ctrader_enrollment_authorization(
+    workspace_id: int,
+    enrollment_id: str,
+    response: Response,
+    http_request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.verify.manage")),
+):
+    _require_provider_enrollment_enabled()
+    try:
+        ensure_acquisition_engine_entitlement(
+            db,
+            workspace_id=int(workspace_id),
+            engine_key="desktop_trading",
+            provider_code="ctrader",
+        )
+        _require_ctrader_enrollment_context(db, workspace_id=workspace_id, enrollment_id=enrollment_id)
+        result = ctrader_enrollment_adapter.start_authorization(
+            db,
+            workspace_id=int(workspace_id),
+            enrollment_id=str(enrollment_id),
+            user_id=int(current_user.id),
+            browser_origin=http_request.headers.get("origin"),
+        )
+        authorization_url = str(result.get("authorization_url") or "")
+        if not authorization_url.startswith("https://id.ctrader.com/"):
+            raise HTTPException(status_code=503, detail={"code": "ctrader_oauth_url_invalid", "message": "TTL could not create a valid cTrader authorization URL."})
+        from urllib.parse import parse_qs, urlparse
+        state_value = (parse_qs(urlparse(authorization_url).query).get("state") or [None])[0]
+        if not state_value:
+            raise HTTPException(status_code=503, detail={"code": "ctrader_oauth_state_missing", "message": "TTL could not create a secure cTrader authorization state."})
+        cookie_secure = bool(result.pop("_oauth_cookie_secure", True))
+        response.set_cookie(
+            key=oauth_state_cookie_name(f"enrollment:{enrollment_id}"),
+            value=state_value,
+            max_age=600,
+            secure=cookie_secure,
+            httponly=True,
+            samesite="lax",
+            path="/",
+        )
+        db.commit()
+        return result
+    except ProviderEnrollmentError as exc:
+        db.rollback()
+        raise _provider_enrollment_error(exc) from None
+    except CTraderOAuthAuthorizationError as exc:
+        db.rollback()
+        raise HTTPException(status_code=503 if exc.retryable else 409, detail={"code": exc.code, "message": exc.message}) from None
+    except EntitlementError as exc:
+        db.rollback()
+        raise HTTPException(status_code=403, detail=str(exc)) from None
+    except PermissionError as exc:
+        db.rollback()
+        raise HTTPException(status_code=403, detail={"code": "ctrader_oauth_actor_mismatch", "message": str(exc)}) from None
+
+
+@router.post(
+    "/enrollments/{enrollment_id}/ctrader/oauth/complete",
+    dependencies=[Depends(_require_workspace_operator), Depends(_DESKTOP_ENGINE_MANAGE)],
+    summary="Complete cTrader OAuth for a temporary Provider Enrollment",
+)
+@with_workspace_rls_context
+def complete_ctrader_enrollment_authorization(
+    workspace_id: int,
+    enrollment_id: str,
+    oauth_request: CTraderEnrollmentOAuthCompletionRequest,
+    http_request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.verify.manage")),
+):
+    _require_provider_enrollment_enabled()
+    try:
+        ensure_acquisition_engine_entitlement(
+            db,
+            workspace_id=int(workspace_id),
+            engine_key="desktop_trading",
+            provider_code="ctrader",
+        )
+        _require_ctrader_enrollment_context(db, workspace_id=workspace_id, enrollment_id=enrollment_id)
+        cookie_key = oauth_state_cookie_name(f"enrollment:{enrollment_id}")
+        cookie_state = http_request.cookies.get(cookie_key)
+        submitted_state = oauth_request.state.get_secret_value()
+        if not cookie_state or not hmac.compare_digest(submitted_state, cookie_state):
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "ctrader_oauth_state_mismatch", "message": "The cTrader callback does not match the initiating enrollment browser session. Restart authorization."},
+            )
+        result = ctrader_enrollment_adapter.complete_authorization(
+            db,
+            workspace_id=int(workspace_id),
+            enrollment_id=str(enrollment_id),
+            user_id=int(current_user.id),
+            code=oauth_request.code.get_secret_value(),
+            state=submitted_state,
+        )
+        cookie_secure = bool(result.pop("_oauth_cookie_secure", True))
+        response.delete_cookie(
+            key=cookie_key,
+            secure=cookie_secure,
+            httponly=True,
+            samesite="lax",
+            path="/",
+        )
+        db.commit()
+        return result
+    except ProviderEnrollmentError as exc:
+        db.rollback()
+        raise _provider_enrollment_error(exc) from None
+    except CTraderOAuthAuthorizationError as exc:
+        # The adapter marks a consumed callback failed/expired and clears its
+        # state digest before raising. Commit that one-time consumption within
+        # this workspace-scoped transaction so callback replay is impossible.
+        db.commit()
+        raise HTTPException(status_code=503 if exc.retryable else 409, detail={"code": exc.code, "message": exc.message}) from None
+    except EntitlementError as exc:
+        db.rollback()
+        raise HTTPException(status_code=403, detail=str(exc)) from None
+    except PermissionError as exc:
+        db.rollback()
+        raise HTTPException(status_code=403, detail={"code": "ctrader_oauth_actor_mismatch", "message": str(exc)}) from None
+
+
+@router.post(
+    "/enrollments/{enrollment_id}/ctrader/accounts/discover",
+    dependencies=[Depends(_require_workspace_operator), Depends(_DESKTOP_ENGINE_MANAGE)],
+    summary="Discover accounts granted to a cTrader enrollment",
+)
+@with_workspace_rls_context
+def discover_ctrader_enrollment_accounts(
+    workspace_id: int,
+    enrollment_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.verify.manage")),
+):
+    _require_provider_enrollment_enabled()
+    try:
+        ensure_acquisition_engine_entitlement(db, workspace_id=int(workspace_id), engine_key="desktop_trading", provider_code="ctrader")
+        _require_ctrader_enrollment_context(db, workspace_id=workspace_id, enrollment_id=enrollment_id)
+        result = ctrader_enrollment_adapter.discover_accounts(
+            db,
+            workspace_id=int(workspace_id),
+            enrollment_id=str(enrollment_id),
+            user_id=int(current_user.id),
+        )
+        db.commit()
+        return result
+    except ProviderEnrollmentError as exc:
+        db.rollback()
+        raise _provider_enrollment_error(exc) from None
+    except EntitlementError as exc:
+        db.rollback()
+        raise HTTPException(status_code=403, detail=str(exc)) from None
+    except CTraderOAuthAuthorizationError as exc:
+        db.rollback()
+        raise HTTPException(status_code=503 if exc.retryable else 409, detail={"code": exc.code, "message": exc.message}) from None
+
+
+@router.post(
+    "/enrollments/{enrollment_id}/ctrader/accounts/select",
+    dependencies=[Depends(_require_workspace_operator), Depends(_DESKTOP_ENGINE_MANAGE)],
+    summary="Select one account from a cTrader enrollment discovery snapshot",
+)
+@with_workspace_rls_context
+def select_ctrader_enrollment_account(
+    workspace_id: int,
+    enrollment_id: str,
+    selection: CTraderEnrollmentAccountSelectionRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.verify.manage")),
+):
+    _require_provider_enrollment_enabled()
+    try:
+        _require_ctrader_enrollment_context(db, workspace_id=workspace_id, enrollment_id=enrollment_id)
+        result = ctrader_enrollment_adapter.select_account(
+            db,
+            workspace_id=int(workspace_id),
+            enrollment_id=str(enrollment_id),
+            user_id=int(current_user.id),
+            snapshot_id=selection.snapshot_id,
+            revision=selection.revision,
+            account_ref=selection.account_ref,
+        )
+        db.commit()
+        return result
+    except ProviderEnrollmentError as exc:
+        db.rollback()
+        raise _provider_enrollment_error(exc) from None
+
+
+@router.post(
+    "/enrollments/{enrollment_id}/finalize",
+    dependencies=[Depends(_require_workspace_operator), Depends(_DESKTOP_ENGINE_MANAGE)],
+    summary="Finalize an authorized and selected cTrader enrollment into a Provider Connection",
+)
+@with_workspace_rls_context
+def finalize_ctrader_enrollment(
+    workspace_id: int,
+    enrollment_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.verify.manage")),
+):
+    _require_provider_enrollment_enabled()
+    try:
+        enrollment = provider_enrollment_service.get_enrollment(
+            db,
+            workspace_id=int(workspace_id),
+            enrollment_id=str(enrollment_id),
+        )
+        provider_key = str(enrollment.get("provider_key") or "").strip().lower()
+        ensure_acquisition_engine_entitlement(
+            db,
+            workspace_id=int(workspace_id),
+            engine_key="desktop_trading",
+            provider_code=provider_key,
+        )
+        if provider_key == "ctrader":
+            _require_ctrader_enrollment_context(
+                db,
+                workspace_id=workspace_id,
+                enrollment_id=enrollment_id,
+            )
+            result = ctrader_enrollment_adapter.finalize(
+                db,
+                workspace_id=int(workspace_id),
+                enrollment_id=str(enrollment_id),
+                user_id=int(current_user.id),
+            )
+        else:
+            result = native_connector_enrollment_adapter.finalize(
+                db,
+                workspace_id=int(workspace_id),
+                enrollment_id=str(enrollment_id),
+                user_id=int(current_user.id),
+            )
+        db.commit()
+        return result
+    except ProviderEnrollmentError as exc:
+        db.rollback()
+        raise _provider_enrollment_error(exc) from None
+    except EntitlementError as exc:
+        db.rollback()
+        raise HTTPException(status_code=403, detail=str(exc)) from None
+
 
 
 # ============================================================================
@@ -1368,6 +2018,7 @@ def _enqueue_mt5_agent_acquisition(
 def synchronize_connection(
     workspace_id: int,
     connection_id: str,
+    native_ingestion: NativeConnectorSyncIngestionRequest | None = Body(default=None),
     service: ProviderConnectionsService = Depends(
         get_provider_connections_service,
     ),
@@ -1379,17 +2030,119 @@ def synchronize_connection(
     Trigger institutional evidence acquisition for an
     authenticated provider connection.
     """
-    if entitlements_v2_enabled():
-        _ensure_connection_engine(db, workspace_id, service, connection_id)
+    # Resolve the persisted connection through the caller's verified workspace
+    # RLS session before selecting a runtime path. Native connectors must never
+    # fall through to a hosted desktop adapter.
+    request_session_getter = getattr(
+        service.persistence,
+        "get_for_workspace_readonly_in_session",
+        None,
+    )
+    persisted_connection = (
+        request_session_getter(
+            db,
+            workspace_id=int(workspace_id),
+            connection_id=str(connection_id),
+        )
+        if callable(request_session_getter)
+        else service.persistence.get(
+            str(connection_id),
+            workspace_id=int(workspace_id),
+        )
+    )
+    if persisted_connection is None:
+        raise HTTPException(status_code=404, detail={"code": "provider_connection_not_found"})
 
-    # Capture only non-secret connection metadata before acquisition. The
-    # authenticated workspace operator is derived from verified RLS context.
+    configuration = dict(getattr(persisted_connection, "configuration", {}) or {})
+    native_binding = configuration.get("native_connector_enrollment")
     connection_context = service.get_connection(
         workspace_id=int(workspace_id),
         connection_id=str(connection_id),
         db=db,
     )
     operation_id = str(uuid4())
+
+    if isinstance(native_binding, dict):
+        _require_provider_enrollment_enabled()
+        if native_ingestion is None:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "native_connector_sync_command_required",
+                    "message": "This connection is operated by its paired native connector. Submit a completed history or incremental command for governed ingestion.",
+                },
+            )
+        if (
+            str(native_binding.get("enrollment_id") or "") != native_ingestion.enrollment_id
+            or str(native_binding.get("connector_id") or "") != native_ingestion.connector_id
+            or str(native_binding.get("account_ref") or "") == ""
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail={"code": "native_connector_connection_binding_mismatch"},
+            )
+        # Native connector ingestion uses a device-owned acquisition runtime,
+        # but it still requires the workspace's Desktop Engine entitlement.
+        # Do not require a hosted adapter certification for this headless path.
+        _ensure_connection_engine_entitlement(
+            db,
+            workspace_id=int(workspace_id),
+            service=service,
+            connection_id=str(connection_id),
+        )
+        try:
+            ingestion = native_connector_enrollment_adapter.ingest_completed_sync_command(
+                db,
+                workspace_id=int(workspace_id),
+                enrollment_id=native_ingestion.enrollment_id,
+                connector_id=native_ingestion.connector_id,
+                command_id=native_ingestion.command_id,
+                provider_connection_id=str(connection_id),
+                user_id=int(current_user.id),
+            )
+            db.commit()
+        except ProviderEnrollmentError as exc:
+            db.rollback()
+            raise _provider_enrollment_error(exc) from None
+        except Exception:
+            db.rollback()
+            _LOGGER.exception(
+                "Native connector evidence ingestion failed: workspace_id=%s connection_id=%s command_id=%s",
+                int(workspace_id),
+                str(connection_id),
+                native_ingestion.command_id,
+            )
+            raise HTTPException(
+                status_code=503,
+                detail={"code": "native_connector_evidence_ingestion_unavailable"},
+            ) from None
+
+        outcome = {
+            "synchronization_id": str(native_ingestion.command_id),
+            "command_id": str(native_ingestion.command_id),
+            "connection_id": str(connection_id),
+            "provider": str(connection_context.get("provider") or "provider"),
+            **ingestion,
+        }
+        _record_provider_sync_notification(
+            db,
+            workspace_id=int(workspace_id),
+            connection_id=str(connection_id),
+            connection_context=connection_context,
+            result=outcome,
+            operation_id=operation_id,
+            failed=str(ingestion.get("status") or "") not in {"completed", "completed_empty"},
+        )
+        return outcome
+
+    if native_ingestion is not None:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "native_connector_connection_required"},
+        )
+
+    if entitlements_v2_enabled():
+        _ensure_connection_engine(db, workspace_id, service, connection_id)
 
     provider_key = str(connection_context.get("provider") or "").strip().casefold()
     if provider_key in {"metatrader 5", "metatrader5", "mt5"}:
@@ -1707,7 +2460,6 @@ def verify_provider_connection(
         raise
 
 
-# ==========================================================================
 # Multi-tenant cTrader OAuth authorization
 # ==========================================================================
 
@@ -1892,3 +2644,5 @@ def select_ctrader_oauth_account(
 __all__ = [
     "router",
 ]
+
+
