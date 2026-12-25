@@ -6,7 +6,8 @@ from typing import Any, Mapping
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
-from sqlalchemy import and_, func, or_
+from sqlalchemy import and_, cast, func, or_
+from sqlalchemy.dialects.postgresql import JSONPATH
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -703,7 +704,6 @@ def _profile_current_snapshot_row(
         "domain_output_states",
         "domain_output_metadata",
         "metric_contexts",
-        "source_metric_inventory",
         "population_context",
         "metrics",
         "equity_curve",
@@ -827,9 +827,9 @@ def _profile_current_snapshot_row(
     ]
     columns.extend(
         (
-            func.jsonb_path_query_array(analytics[key], "$[0 to 14]").label(f"analytics__{key}")
+            func.jsonb_path_query_array(analytics[key], cast("$[0 to 14]", JSONPATH)).label(f"analytics__{key}")
             if key == "metrics"
-            else func.jsonb_path_query_array(analytics[key], "$[0 to 39]").label(f"analytics__{key}")
+            else func.jsonb_path_query_array(analytics[key], cast("$[0 to 39]", JSONPATH)).label(f"analytics__{key}")
             if key in {"equity_curve", "timeline"}
             else analytics[key].label(f"analytics__{key}")
         )
@@ -1001,7 +1001,6 @@ def get_institutional_subject_claim_version_analytics(
         "output_states": _profile_safe_value(domain_states) or {},
         "output_metadata": _profile_safe_value(domain_metadata) or {},
         "metric_contexts": _profile_safe_value(analytics_raw.get("metric_contexts")) or {},
-        "source_metric_inventory": _profile_safe_value(analytics_raw.get("source_metric_inventory")) or {},
         "population_context": _profile_safe_value(analytics_raw.get("population_context")) or {},
     }
     tps_projection = {
