@@ -75,6 +75,23 @@ BEGIN
     RAISE EXCEPTION 'FC_P02_ATTACHMENT_POSTCHECK_FAIL: attachment lifecycle guard missing';
   END IF;
 
+  IF to_regclass('public.ix_ttl_feedback_attachment_item_created_v1') IS NULL
+     OR to_regclass('public.ix_ttl_feedback_attachment_retention_v1') IS NULL THEN
+    RAISE EXCEPTION 'FC_P02_ATTACHMENT_POSTCHECK_FAIL: lifecycle indexes missing';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conrelid='public.ttl_feedback_attachments_v1'::regclass
+      AND conname='ck_ttl_feedback_attachment_upload_expiry_v1'
+  ) OR NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conrelid='public.ttl_feedback_attachments_v1'::regclass
+      AND conname='ck_ttl_feedback_attachment_clean_retention_v1'
+  ) THEN
+    RAISE EXCEPTION 'FC_P02_ATTACHMENT_POSTCHECK_FAIL: lifecycle constraints missing';
+  END IF;
+
   IF NOT has_table_privilege('ttl_app_runtime','public.ttl_feedback_attachments_v1','SELECT')
      OR NOT has_table_privilege('ttl_app_runtime','public.ttl_feedback_attachments_v1','INSERT')
      OR NOT has_table_privilege('ttl_app_runtime','public.ttl_feedback_attachments_v1','UPDATE')
