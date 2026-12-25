@@ -79,6 +79,33 @@ WHERE workspace_id=:workspace_id AND review_id=:review_id
 ORDER BY event_sequence ASC
 """)
 
+_SELECT_REVIEW_IDS = text("""
+SELECT review_id
+FROM public.ttl_ptl_report_publication_reviews_v2
+WHERE workspace_id=:workspace_id
+ORDER BY created_at DESC, review_id DESC
+LIMIT :limit OFFSET :offset
+""")
+
+_COUNT_REVIEWS = text("""
+SELECT count(*) AS total
+FROM public.ttl_ptl_report_publication_reviews_v2
+WHERE workspace_id=:workspace_id
+""")
+
+_SELECT_REPORT_PUBLICATION_STATE = text("""
+SELECT
+    EXISTS (
+        SELECT 1 FROM public.ttl_public_report_registry_events_v2
+        WHERE workspace_id=:workspace_id AND report_id=:public_report_id AND event_type='PUBLISHED'
+    ) AS published,
+    EXISTS (
+        SELECT 1 FROM public.ttl_public_report_registry_events_v2
+        WHERE workspace_id=:workspace_id AND report_id=:public_report_id AND event_type='REVOKED'
+    ) AS revoked
+""")
+
+
 _SELECT_SERIES_MAX_VERSION = text("""
 SELECT GREATEST(
     COALESCE((SELECT MAX(report_version)
@@ -520,6 +547,34 @@ def _status_from_events(events: list[Mapping[str, Any]]) -> str:
     return "APPROVED_FOR_PUBLICATION"
 
 
+def list_report_publication_reviews_v2(
+    session: Session, *, workspace_id: int, actor_user_id: int,
+    limit: int = 50, offset: int = 0,
+) -> dict[str, Any]:
+    """List workspace-scoped reviews and verify every immutable event chain."""
+    _validate_workspace_actor(session, workspace_id=workspace_id, actor_user_id=actor_user_id)
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
+        raise PTLReportReviewValidationError("limit must be an integer between 1 and 100")
+    if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+        raise PTLReportReviewValidationError("offset must be a non-negative integer")
+    count_row = _first_row(
+        session.execute(_COUNT_REVIEWS, {"workspace_id": workspace_id}),
+        label="PTL report review count",
+    )
+    total = int(count_row["total"] if count_row else 0)
+    rows = _rows(session.execute(_SELECT_REVIEW_IDS, {
+        "workspace_id": workspace_id, "limit": limit, "offset": offset,
+    }))
+    items = [
+        get_report_publication_review_v2(
+            session, workspace_id=workspace_id,
+            review_id=row["review_id"], actor_user_id=actor_user_id,
+        )
+        for row in rows
+    ]
+    return {"items": items, "total": total, "limit": limit, "offset": offset, "has_more": offset + len(items) < total}
+
+
 def get_report_publication_review_v2(
     session: Session, *, workspace_id: int, review_id: UUID | str, actor_user_id: int,
 ) -> dict[str, Any]:
@@ -529,7 +584,20 @@ def get_report_publication_review_v2(
     except (TypeError, ValueError) as exc:
         raise PTLReportReviewValidationError("review_id is invalid") from exc
     review, events = _load_review(session, workspace_id=workspace_id, review_id=parsed)
+    publication_state = _first_row(
+        session.execute(_SELECT_REPORT_PUBLICATION_STATE, {
+            "workspace_id": workspace_id,
+            "public_report_id": str(review["public_report_id"]),
+        }),
+        label="public report publication state",
+    ) or {}
+    publication_status = (
+        "REVOKED" if publication_state.get("revoked")
+        else "PUBLISHED" if publication_state.get("published")
+        else "NOT_PUBLISHED"
+    )
     return {
+        "publication_status": publication_status,
         "review_id": str(review["review_id"]),
         "public_report_id": str(review["public_report_id"]),
         "report_type": review["report_type"],
@@ -684,6 +752,7 @@ __all__ = [
     "create_report_publication_review_v2",
     "record_report_publication_review_decision_v2",
     "get_report_publication_review_v2",
+    "list_report_publication_reviews_v2",
     "get_approved_report_authorization_decision_v2",
     "verify_report_publication_decision_v2",
     "publish_report_from_approved_review_v2",
