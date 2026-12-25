@@ -220,7 +220,7 @@ class FeedbackAttachmentV1(Base):
             name="ck_ttl_feedback_attachment_retention_v1",
         ),
         CheckConstraint(
-            "scan_status <> 'CLEAN' OR (retention_policy_code IS NOT NULL AND retention_state IN ('ACTIVE','PURGE_PENDING','PURGED','LEGAL_HOLD'))",
+            "scan_status <> 'CLEAN' OR (retention_policy_code IS NOT NULL AND retention_duration_days BETWEEN 1 AND 36500 AND retention_state IN ('ACTIVE','PURGE_PENDING','PURGED','LEGAL_HOLD'))",
             name="ck_ttl_feedback_attachment_clean_retention_v1",
         ),
         CheckConstraint(
@@ -264,6 +264,7 @@ class FeedbackAttachmentV1(Base):
     storage_version_id = Column(String(512), nullable=True)
     scanned_at = Column(DateTime(timezone=True), nullable=True)
     retention_policy_code = Column(String(64), nullable=True)
+    retention_duration_days = Column(Integer, nullable=True)
     retention_expires_at = Column(DateTime(timezone=True), nullable=True)
     retention_state = Column(String(24), nullable=False, server_default=text("'UNSET'"))
 
