@@ -218,15 +218,17 @@ export default function PTLReportPublicationWorkspace({ workspaceId }: Props) {
   const summaryModeValid = selectedArtifact?.classification === "INTERNAL" || disclosureMode === "REDACTED_SUMMARY";
   const canSubmit = Boolean(candidate && reportTitle.trim() && publicSummary.trim() && summaryModeValid);
 
-  const run = async (operation: () => Promise<unknown>, successMessage: string) => {
+  const run = async (operation: () => Promise<unknown>, successMessage: string): Promise<unknown | null> => {
     setBusy(true);
     setNotice(null);
     try {
-      await operation();
+      const result = await operation();
       setNotice({ tone: "success", message: successMessage });
       await refresh();
+      return result;
     } catch (error) {
       setNotice({ tone: "error", message: error instanceof Error ? error.message : "The report governance action failed." });
+      return null;
     } finally {
       setBusy(false);
     }
@@ -235,18 +237,18 @@ export default function PTLReportPublicationWorkspace({ workspaceId }: Props) {
   const createReview = async () => {
     if (!selectedArtifact || !readiness?.candidate_for_review) return;
     const sourceKind = selectedArtifact.artifact_type === "INVESTIGATION_REPORT_PROJECTION" ? "IIS_HANDOFF" : "PTL_ARTIFACT";
-    await run(async () => {
-      const result = await createPTLReportPublicationReview(workspaceId, {
-        source_kind: sourceKind,
-        ptl_artifact_id: selectedArtifact.artifact_id,
-        ptl_artifact_version: selectedArtifact.artifact_version,
-        ...(sourceKind === "IIS_HANDOFF" && readiness.handoff_id ? { handoff_id: readiness.handoff_id } : {}),
-        report_title: reportTitle.trim(),
-        public_summary: publicSummary.trim(),
-        disclosure_mode: disclosureMode,
-      });
+    const result = await run(() => createPTLReportPublicationReview(workspaceId, {
+      source_kind: sourceKind,
+      ptl_artifact_id: selectedArtifact.artifact_id,
+      ptl_artifact_version: selectedArtifact.artifact_version,
+      ...(sourceKind === "IIS_HANDOFF" && readiness.handoff_id ? { handoff_id: readiness.handoff_id } : {}),
+      report_title: reportTitle.trim(),
+      public_summary: publicSummary.trim(),
+      disclosure_mode: disclosureMode,
+    }), "Report submitted for independent disclosure review. It has not been published.");
+    if (result && typeof result === "object" && "review_id" in result && typeof result.review_id === "string") {
       setSelectedReviewId(result.review_id);
-    }, "Report submitted for independent disclosure review. It has not been published.");
+    }
   };
 
   const nextApprovalStage = selectedReview?.review_status === "PENDING_DISCLOSURE_REVIEW"
@@ -366,6 +368,7 @@ export default function PTLReportPublicationWorkspace({ workspaceId }: Props) {
                     <div className="font-semibold text-slate-800">Readiness checks</div>
                     <div className="mt-1">RPT2 locator: <strong>{readiness?.rpt2_locator_status.replaceAll("_", " ") ?? "Unknown"}</strong></div>
                     <div className="mt-1">AIV2 signature: <strong>{artifactDetail.integrity_verification?.verification_status ?? "Not verified"}</strong></div>
+                    <div className="mt-1">PDF file access: <strong>{readiness?.pdf_file_access_authorized ? "Authorized" : "Not authorized"}</strong></div>
                     {readiness?.blockers.length ? (
                       <ul className="mt-2 list-disc space-y-1 pl-4 text-slate-600">
                         {readiness.blockers.map((blocker) => <li key={blocker}>{blocker}</li>)}
