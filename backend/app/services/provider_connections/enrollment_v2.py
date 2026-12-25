@@ -389,6 +389,7 @@ class ProviderEnrollmentService:
         Provider capability gates are checked again here so unavailable
         providers can never be surfaced to a device.
         """
+        bounded = max(1, min(int(limit), 50))
         now = _utcnow()
         rows = (
             db.query(ProviderEnrollmentModel)
@@ -431,15 +432,29 @@ class ProviderEnrollmentService:
                 continue
 
             if str(row.status) == "completed":
-                # Finalized connections remain discoverable so an already
-                # paired native connector keeps its heartbeat lifecycle after
-                # the short-lived enrollment window has elapsed.
+                # A finalized connector remains discoverable only while it is
+                # bound to the exact account selected by the human operator
+                # and the canonical Provider Connection.
+                binding = (
+                    db.query(ProviderConnectionAccountBindingModel)
+                    .filter(
+                        ProviderConnectionAccountBindingModel.workspace_id == int(workspace_id),
+                        ProviderConnectionAccountBindingModel.enrollment_id == row.id,
+                    )
+                    .first()
+                )
                 if (
                     connector is None
                     or connector.status not in {"paired", "connected", "degraded", "disconnected"}
                     or connector.credential_token_hash is None
                     or connector.credential_expires_at is None
                     or _is_expired(connector.credential_expires_at)
+                    or binding is None
+                    or not row.selected_account_ref
+                    or str(binding.connector_id or "") != str(connector.id)
+                    or str(binding.account_ref or "") != str(row.selected_account_ref)
+                    or not str(binding.provider_connection_id or "").strip()
+                    or not binding.account_identity_ciphertext
                 ):
                     continue
             elif _is_expired(row.expires_at):
