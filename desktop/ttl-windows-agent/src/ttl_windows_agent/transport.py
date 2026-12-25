@@ -337,7 +337,7 @@ class AgentTransportClient:
             provider_key = enrollment.get("provider_key")
             if not isinstance(enrollment_id, str) or not isinstance(provider_key, str):
                 continue
-            if enrollment.get("status") in {"completed", "cancelled", "expired", "failed"}:
+            if enrollment.get("status") in {"cancelled", "expired", "failed"}:
                 continue
             try:
                 paired_identity = await self.provider_connector_pairing_client.pair_enrollment(
@@ -350,9 +350,40 @@ class AgentTransportClient:
                     device_label="Customer Windows computer",
                 )
                 if self.provider_connector_command_client is not None:
-                    heartbeat = await self.provider_connector_command_client.heartbeat(
-                        enrollment_id=enrollment_id,
-                    )
+                    try:
+                        heartbeat = await self.provider_connector_command_client.heartbeat(
+                            enrollment_id=enrollment_id,
+                        )
+                    except Exception as heartbeat_error:
+                        from .provider_connector_identity import ProviderConnectorIdentityError
+
+                        recoverable_codes = {
+                            "connector_credential_expired",
+                            "connector_credential_invalid",
+                        }
+                        if not (
+                            isinstance(heartbeat_error, ProviderConnectorIdentityError)
+                            and heartbeat_error.http_status == 401
+                            and heartbeat_error.error_code in recoverable_codes
+                        ):
+                            raise
+
+                        # Reuse the same Ed25519 identity. The server refuses
+                        # this repair if the connector was explicitly revoked.
+                        paired_identity = await self.provider_connector_pairing_client.pair_enrollment(
+                            device_identity=self.identity,
+                            workspace_id=int(body.get("workspace_id") or self._agent_workspace_id(enrollment)),
+                            enrollment_id=enrollment_id,
+                            provider_key=provider_key,
+                            force_repair=True,
+                            software_name="TTL Windows Agent",
+                            software_version=__version__,
+                            device_label="Customer Windows computer",
+                        )
+                        heartbeat = await self.provider_connector_command_client.heartbeat(
+                            enrollment_id=enrollment_id,
+                        )
+
                     if str(heartbeat.get("connector_id") or "") != str(paired_identity.connector_id):
                         raise AgentTransportError("Provider connector heartbeat identity did not match the paired enrollment.")
                 paired_count += 1
