@@ -702,7 +702,15 @@ def _profile_current_snapshot_row(
         "domain_outputs",
         "domain_output_states",
         "domain_output_metadata",
+        "metric_contexts",
+        "source_metric_inventory",
+        "population_context",
         "metrics",
+        "equity_curve",
+        "timeline",
+        "trade_distribution",
+        "pnl",
+        "exposure",
         "domain_output_count",
         "domain_computed_count",
         "domain_unavailable_count",
@@ -821,6 +829,8 @@ def _profile_current_snapshot_row(
         (
             func.jsonb_path_query_array(analytics[key], "$[0 to 14]").label(f"analytics__{key}")
             if key == "metrics"
+            else func.jsonb_path_query_array(analytics[key], "$[0 to 39]").label(f"analytics__{key}")
+            if key in {"equity_curve", "timeline"}
             else analytics[key].label(f"analytics__{key}")
         )
         for key in analytics_fields
@@ -897,7 +907,7 @@ def get_institutional_subject_claim_version_analytics(
     claim_type = str(getattr(specification.claim_type, "value", specification.claim_type) or "").upper()
     pillar_number = int(specification.pillar_number)
     expected_owners = (
-        ("TPS", "DAS") if claim_type in {"FINANCIAL", "TRADING", "RISK"} else ("DAS",)
+        ("TPS", "DAS") if claim_type == "TRADING" else ("DAS",)
     )
     row = _profile_current_snapshot_row(
         db, workspace_id=workspace_id, claim_id=claim_id, version_number=version_number
@@ -990,6 +1000,9 @@ def get_institutional_subject_claim_version_analytics(
         "outputs": _profile_safe_value(domain_outputs) or {},
         "output_states": _profile_safe_value(domain_states) or {},
         "output_metadata": _profile_safe_value(domain_metadata) or {},
+        "metric_contexts": _profile_safe_value(analytics_raw.get("metric_contexts")) or {},
+        "source_metric_inventory": _profile_safe_value(analytics_raw.get("source_metric_inventory")) or {},
+        "population_context": _profile_safe_value(analytics_raw.get("population_context")) or {},
     }
     tps_projection = {
         "availability": "AVAILABLE" if tps_available else ("NOT_APPLICABLE" if "TPS" not in expected_owners else "NOT_REPORTED"),
