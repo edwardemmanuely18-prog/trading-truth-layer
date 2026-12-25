@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import {
   ArrowLeft,
@@ -792,14 +792,25 @@ function PTLInvestigationsSection({
   const selectedKey = selectedClaim?.claim_id && selectedClaim.version_number
     ? `${workspaceId}:${subjectId}:${selectedClaim.claim_id}:${selectedClaim.version_number}`
     : "";
+  const selectedKeyRef = useRef(selectedKey);
+  const requestSequenceRef = useRef(0);
+  selectedKeyRef.current = selectedKey;
+
   useEffect(() => {
+    requestSequenceRef.current += 1;
     setData(null);
     setError(null);
     setLoading(false);
+    return () => {
+      requestSequenceRef.current += 1;
+    };
   }, [selectedKey]);
 
   const readCases = async () => {
     if (!selectedClaim?.claim_id || !selectedClaim.version_number || purpose.trim().length < 8 || loading) return;
+    const requestKey = selectedKey;
+    const requestSequence = requestSequenceRef.current + 1;
+    requestSequenceRef.current = requestSequence;
     setLoading(true);
     setError(null);
     try {
@@ -818,11 +829,15 @@ function PTLInvestigationsSection({
       ) {
         throw new Error("The returned IIS projection does not match this exact workspace, subject, claim and version.");
       }
+      if (requestSequenceRef.current !== requestSequence || selectedKeyRef.current !== requestKey) return;
       setData(loaded);
     } catch (failure) {
+      if (requestSequenceRef.current !== requestSequence || selectedKeyRef.current !== requestKey) return;
       setError(failure instanceof Error ? failure.message : "The authorized IIS projection is unavailable.");
     } finally {
-      setLoading(false);
+      if (requestSequenceRef.current === requestSequence && selectedKeyRef.current === requestKey) {
+        setLoading(false);
+      }
     }
   };
 
