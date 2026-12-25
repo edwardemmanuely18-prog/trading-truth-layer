@@ -2029,6 +2029,34 @@ export type PTLArtifactRecord = {
   created_at: string | null;
   download_available: boolean;
   version_relationship?: { kind: "INITIAL_VERSION" | "NEW_VERSION"; predecessor_version: number | null };
+  publication_readiness?: PTLArtifactPublicationReadiness;
+};
+
+export type PTLArtifactPublicationReadiness = {
+  source_adapter_supported: boolean;
+  rpt2_locator_status: "PENDING_PUBLICATION" | "MISSING" | "INVALID";
+  aiv2_link_present: boolean;
+  candidate_for_review: boolean;
+  handoff_id: string | null;
+  public_summary_only: true;
+  pdf_file_access_authorized: false;
+  blockers: string[];
+};
+
+export type PTLArtifactDetail = PTLArtifactRecord & {
+  integrity: {
+    artifact_id: string;
+    artifact_version: number;
+    manifest_sha256: string;
+    signing_key_id: string;
+  } | null;
+  publication_readiness: PTLArtifactPublicationReadiness;
+  integrity_verification?: {
+    verification_status: string;
+    signature_valid?: boolean;
+    signing_key_trusted_at_issuance?: boolean;
+    [key: string]: unknown;
+  };
 };
 
 export type PTLArtifactList = {
@@ -2072,6 +2100,20 @@ export function createPTLArtifact(workspaceId: number, payload: PTLArtifactCreat
   });
 }
 
+export function getPTLArtifact(
+  workspaceId: number,
+  artifactId: string,
+  artifactVersion: number,
+): Promise<PTLArtifactDetail> {
+  if (!artifactId.trim() || !Number.isSafeInteger(artifactVersion) || artifactVersion < 1) {
+    throw new Error("A valid exact PTL artifact version is required.");
+  }
+  return apiFetch<PTLArtifactDetail>(
+    `${workspaceRoot(workspaceId)}/artifacts/${encodeURIComponent(artifactId)}?artifact_version=${artifactVersion}`,
+    { method: "GET", cache: "no-store" },
+  );
+}
+
 export async function downloadPTLArtifact(
   workspaceId: number,
   artifactId: string,
@@ -2098,6 +2140,123 @@ export async function downloadPTLArtifact(
   const disposition = response.headers.get("Content-Disposition") ?? "";
   const match = disposition.match(/filename="?([^";]+)"?/i);
   return { blob: await response.blob(), fileName: match?.[1] ?? `ptl-artifact-v${artifactVersion}` };
+}
+
+
+export type PTLReportPublicationReviewEvent = {
+  event_id: string;
+  event_sequence: number;
+  event_type: string;
+  approval_stage: "DISCLOSURE_REVIEW" | "PUBLICATION_AUTHORIZATION" | null;
+  decision: "APPROVED" | "REJECTED" | null;
+  reason: string;
+  actor_user_id: number;
+  event_sha256: string;
+  created_at: string;
+};
+
+export type PTLReportPublicationReview = {
+  review_id: string;
+  public_report_id: string;
+  report_type: string;
+  report_title: string;
+  report_version: number;
+  report_series_id: string;
+  source_type: string;
+  source_reference: string;
+  source_version: string;
+  ptl_artifact_id: string;
+  ptl_artifact_version: number;
+  integrity_artifact_version: number;
+  integrity_manifest_sha256: string;
+  source_classification: string;
+  public_summary: string;
+  disclosure_mode: "SUMMARY_ONLY" | "REDACTED_SUMMARY";
+  projection_sha256: string;
+  submitted_by_user_id: number;
+  review_status: string;
+  publication_authorized: boolean;
+  publication_status: "NOT_PUBLISHED" | "PUBLISHED" | "REVOKED";
+  events: PTLReportPublicationReviewEvent[];
+};
+
+export type PTLReportPublicationReviewList = {
+  items: PTLReportPublicationReview[];
+  total: number;
+  limit: number;
+  offset: number;
+  has_more: boolean;
+};
+
+export type PTLReportPublicationReviewCreatePayload = {
+  source_kind: "PTL_ARTIFACT" | "IIS_HANDOFF";
+  ptl_artifact_id: string;
+  ptl_artifact_version: number;
+  handoff_id?: string;
+  report_title: string;
+  public_summary: string;
+  disclosure_mode: "SUMMARY_ONLY" | "REDACTED_SUMMARY";
+  report_version?: number;
+};
+
+export function listPTLReportPublicationReviews(
+  workspaceId: number,
+  options: { page?: number; pageSize?: number } = {},
+): Promise<PTLReportPublicationReviewList> {
+  const query = new URLSearchParams({
+    page: String(options.page ?? 1),
+    page_size: String(options.pageSize ?? 25),
+  });
+  return apiFetch<PTLReportPublicationReviewList>(
+    `${workspaceRoot(workspaceId)}/report-publication-reviews?${query.toString()}`,
+    { method: "GET", cache: "no-store" },
+  );
+}
+
+export function getPTLReportPublicationReview(
+  workspaceId: number,
+  reviewId: string,
+): Promise<PTLReportPublicationReview> {
+  return apiFetch<PTLReportPublicationReview>(
+    `${workspaceRoot(workspaceId)}/report-publication-reviews/${encodeURIComponent(reviewId)}`,
+    { method: "GET", cache: "no-store" },
+  );
+}
+
+export function createPTLReportPublicationReview(
+  workspaceId: number,
+  payload: PTLReportPublicationReviewCreatePayload,
+): Promise<{ review_id: string; public_report_id: string; report_type: string; report_title: string; report_version: number; report_series_id: string; projection_sha256: string; review_status: string; publication_authorized: false; public_url_created: false }> {
+  return apiFetch(
+    `${workspaceRoot(workspaceId)}/report-publication-reviews`,
+    { method: "POST", body: JSON.stringify(payload) },
+  );
+}
+
+export function decidePTLReportPublicationReview(
+  workspaceId: number,
+  reviewId: string,
+  payload: {
+    approval_stage: "DISCLOSURE_REVIEW" | "PUBLICATION_AUTHORIZATION";
+    decision: "APPROVED" | "REJECTED";
+    reason: string;
+  },
+): Promise<{ approval_stage: string; decision: string; actor_user_id: number; review_status: string; publication_authorized: false }> {
+  return apiFetch(
+    `${workspaceRoot(workspaceId)}/report-publication-reviews/${encodeURIComponent(reviewId)}/decisions`,
+    { method: "POST", body: JSON.stringify(payload) },
+  );
+}
+
+export function publishPTLReportPublicationReview(
+  workspaceId: number,
+  reviewId: string,
+  reason: string,
+): Promise<Record<string, unknown>> {
+  return apiFetch(
+    `${workspaceRoot(workspaceId)}/report-publication-reviews/${encodeURIComponent(reviewId)}/publish`,
+    { method: "POST", body: JSON.stringify({ reason }) },
+  );
 }
 
 // PTL-08 Publication, Sharing & Disclosure Governance.

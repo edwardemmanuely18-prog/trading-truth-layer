@@ -4,7 +4,7 @@ import os
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -26,6 +26,7 @@ from app.services.public_report_verification_v2.report_publication_approval impo
     PTLReportReviewValidationError,
     create_report_publication_review_v2,
     get_report_publication_review_v2,
+    list_report_publication_reviews_v2,
     publish_report_from_approved_review_v2,
     record_report_publication_review_decision_v2,
 )
@@ -140,6 +141,27 @@ def create_ptl_report_publication_review(
             disclosure_mode=payload.disclosure_mode,
             report_series_id=payload.report_series_id,
             report_version=payload.report_version,
+        )
+    except Exception as exc:
+        _raise_review_error(exc)
+
+
+@router.get("/report-publication-reviews")
+def list_ptl_report_publication_reviews(
+    workspace_id: int,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=25, ge=1, le=100),
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.governance.publications.read")),
+    commercial_entitlement_access: V2WorkspaceAuthorization = Depends(_GOVERNANCE_PAGE),
+):
+    try:
+        return list_report_publication_reviews_v2(
+            db,
+            workspace_id=workspace_id,
+            actor_user_id=access.user_id,
+            limit=page_size,
+            offset=(page - 1) * page_size,
         )
     except Exception as exc:
         _raise_review_error(exc)

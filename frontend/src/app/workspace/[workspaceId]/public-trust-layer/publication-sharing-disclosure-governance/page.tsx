@@ -21,10 +21,10 @@ export default async function PublicationSharingDisclosureGovernancePage({
           </div>
           <h1 className="mt-2 text-2xl font-semibold tracking-[-0.035em] text-slate-950">Publication, Sharing &amp; Disclosure Governance</h1>
           <p className="mt-2 max-w-4xl text-sm leading-6 text-slate-600">
-            Govern publication eligibility, independent approval, audience and purpose policy, recipient grants, lifecycle decisions and revalidation. Internal IIS approval and PTL artifact generation do not authorize external publication.
+            One place to govern institutional identity publication, report-summary approval and recipient authorization. Each workflow uses its own exact disclosure record and independent approvals.
           </p>
           <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-3 text-xs leading-5 text-amber-950">
-            External disclosure is currently limited to the materialized institutional or strategy identity projection. Unsupported profile sections and canonical claim, evidence, Trust Intelligence and IIS material fail closed until their source projections are available.
+            Profile publication, public report summaries and report-file access are separate permissions. Publishing a summary never grants access to the original PDF or an Evidence Bundle.
           </div>
         </header>
         <PublicationGovernanceWorkspace workspaceId={numericWorkspaceId} />
