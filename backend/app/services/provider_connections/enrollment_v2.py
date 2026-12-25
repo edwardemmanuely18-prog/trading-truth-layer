@@ -1087,6 +1087,56 @@ class ProviderEnrollmentService:
             )
         return cleaned
 
+    @staticmethod
+    def _redact_native_records_for_storage(records: list[Any]) -> list[dict[str, Any]]:
+        """Validate bounded native records and redact raw account identifiers before storage."""
+        if not isinstance(records, list) or len(records) > 500:
+            raise ProviderEnrollmentError(
+                "connector_sync_records_invalid",
+                "A successful synchronization command must return a records array containing at most 500 evidence records.",
+                http_status=422,
+            )
+        blocked_account_keys = {
+            "accountid", "ctidtraderaccountid", "brokeraccountid",
+            "provideraccountid", "accountnumber", "login",
+        }
+
+        def redact_raw_payload(value: Any) -> Any:
+            if isinstance(value, Mapping):
+                sanitized: dict[str, Any] = {}
+                for key, item in value.items():
+                    normalized_key = "".join(
+                        character for character in str(key).strip().lower()
+                        if character.isalnum()
+                    )
+                    if normalized_key in blocked_account_keys:
+                        continue
+                    sanitized[str(key)] = redact_raw_payload(item)
+                return sanitized
+            if isinstance(value, list):
+                return [redact_raw_payload(item) for item in value]
+            return value
+
+        sanitized_records: list[dict[str, Any]] = []
+        for record in records:
+            if not isinstance(record, Mapping):
+                raise ProviderEnrollmentError(
+                    "connector_sync_record_invalid",
+                    "Every synchronization record must be a JSON object.",
+                    http_status=422,
+                )
+            sanitized = dict(record)
+            if "raw_payload" in sanitized:
+                if not isinstance(sanitized["raw_payload"], Mapping):
+                    raise ProviderEnrollmentError(
+                        "connector_sync_raw_payload_invalid",
+                        "The raw_payload field must be a JSON object.",
+                        http_status=422,
+                    )
+                sanitized["raw_payload"] = redact_raw_payload(sanitized["raw_payload"])
+            sanitized_records.append(sanitized)
+        return sanitized_records
+
     def attach_connector(
         self,
         db: Session,
@@ -1582,46 +1632,7 @@ class ProviderEnrollmentService:
                     http_status=422,
                 )
 
-            blocked_account_keys = {
-                "accountid", "ctidtraderaccountid", "brokeraccountid",
-                "provideraccountid", "accountnumber", "login",
-            }
-
-            def redact_raw_payload(value: Any) -> Any:
-                if isinstance(value, Mapping):
-                    sanitized: dict[str, Any] = {}
-                    for key, item in value.items():
-                        normalized_key = "".join(
-                            character for character in str(key).strip().lower()
-                            if character.isalnum()
-                        )
-                        if normalized_key in blocked_account_keys:
-                            continue
-                        sanitized[str(key)] = redact_raw_payload(item)
-                    return sanitized
-                if isinstance(value, list):
-                    return [redact_raw_payload(item) for item in value]
-                return value
-
-            sanitized_records: list[dict[str, Any]] = []
-            for record in records:
-                if not isinstance(record, Mapping):
-                    raise ProviderEnrollmentError(
-                        "connector_sync_record_invalid",
-                        "Every synchronization record must be a JSON object.",
-                        http_status=422,
-                    )
-                sanitized = dict(record)
-                if "raw_payload" in sanitized:
-                    if not isinstance(sanitized["raw_payload"], Mapping):
-                        raise ProviderEnrollmentError(
-                            "connector_sync_raw_payload_invalid",
-                            "The raw_payload field must be a JSON object.",
-                            http_status=422,
-                        )
-                    sanitized["raw_payload"] = redact_raw_payload(sanitized["raw_payload"])
-                sanitized_records.append(sanitized)
-            safe_response["records"] = sanitized_records
+            safe_response["records"] = self._redact_native_records_for_storage(records)
 
         now = _utcnow()
         command.response_json = safe_response
