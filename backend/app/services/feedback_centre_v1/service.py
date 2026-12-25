@@ -1102,7 +1102,7 @@ def purge_expired_feedback_attachments(
         .filter(
             FeedbackAttachmentV1.retention_state.in_(("ACTIVE", "PURGE_PENDING")),
             FeedbackAttachmentV1.retention_expires_at <= now,
-            FeedbackAttachmentV1.scan_status.in_(("CLEAN", "PURGED")),
+            FeedbackAttachmentV1.scan_status == "CLEAN",
         )
         .order_by(FeedbackAttachmentV1.retention_expires_at.asc())
         .limit(limit)
@@ -1161,7 +1161,7 @@ def delete_expired_feedback_attachment_intents(
     rows = (
         db.query(FeedbackAttachmentV1)
         .filter(
-            FeedbackAttachmentV1.scan_status.in_(("PENDING", "QUARANTINED", "ERROR", "REJECTED", "EXPIRED")),
+            FeedbackAttachmentV1.scan_status.in_(("PENDING", "QUARANTINED", "ERROR", "REJECTED")),
             FeedbackAttachmentV1.upload_expires_at <= now,
         )
         .order_by(FeedbackAttachmentV1.upload_expires_at.asc())
