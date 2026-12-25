@@ -105,7 +105,7 @@ def test_institutional_intelligence_router_registers_ten_read_only_subject_route
     assert "_profile_current_snapshot_row(" in inspect.getsource(get_institutional_subject_claim_version_analytics)
     assert "_load_exact_subject_claim_version(" in inspect.getsource(get_institutional_subject_claim_version_evidence_market_dependencies)
     assert "_profile_current_snapshot_row(" in inspect.getsource(get_institutional_subject_claim_version_evidence_market_dependencies)
-    assert "require_market_environment_page_access" in inspect.getsource(get_institutional_subject_claim_version_market_context)
+    assert "_PTL_MARKET_CONTEXT_ACCESS" in inspect.getsource(get_institutional_subject_claim_version_market_context)
     assert "_load_exact_subject_claim_version(" in inspect.getsource(get_institutional_subject_claim_version_market_context)
     assert "require_case_access(" in inspect.getsource(get_institutional_subject_claim_version_investigations)
     assert "version_number" in inspect.getsource(get_institutional_subject_claim_version_investigations)
