@@ -225,7 +225,7 @@ BEGIN
     RETURN NEW;
   END IF;
 
-  IF v_manage THEN
+  IF v_manage AND NOT v_purge THEN
     IF NEW.scan_status <> OLD.scan_status
        OR NEW.opaque_storage_key <> OLD.opaque_storage_key
        OR NEW.storage_version_id IS DISTINCT FROM OLD.storage_version_id
