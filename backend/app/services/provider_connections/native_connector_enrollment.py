@@ -298,12 +298,11 @@ def _native_raw_evidence(
         field_name="provider_ids",
         allowed=_NATIVE_PROVIDER_ID_KEYS,
     )
-    if evidence_type_value == "ACCOUNT" and not provider_ids:
-        # Never copy the decrypted provider account identifier into the
-        # provider-ID payload. The approved opaque account reference is the
-        # stable correlation token; the protected account ID stays only in
-        # the typed account metadata owned by the UEA transport.
-        provider_ids["external_id"] = str(account_ref)
+    if evidence_type_value == "ACCOUNT":
+        # Account evidence uses the approved opaque binding reference as its
+        # only provider identifier. Never trust or echo a connector-supplied
+        # external_id here because it may be the raw broker account number.
+        provider_ids = {"external_id": str(account_ref)}
 
     required_identifier_fields = {
         "ORDER": ("order_id", "ticket_id", "external_id"),
@@ -908,13 +907,21 @@ class NativeConnectorEnrollmentAdapter:
             )
         provider_label = str(descriptor.get("label") or enrollment.provider_key)
         provider_connection_id = str(binding.provider_connection_id)
-        connection = next(
-            (
-                item
-                for item in provider_connections_service.persistence.workspace_connections(int(workspace_id))
-                if str(item.id) == provider_connection_id
-            ),
+        connection_getter = getattr(
+            provider_connections_service.persistence,
+            "get_for_workspace_readonly_in_session",
             None,
+        )
+        if not callable(connection_getter):
+            raise ProviderEnrollmentError(
+                "canonical_connection_lookup_unavailable",
+                "TTL cannot verify the canonical Provider Connection within the active workspace transaction.",
+                http_status=503,
+            )
+        connection = connection_getter(
+            db,
+            workspace_id=int(workspace_id),
+            connection_id=provider_connection_id,
         )
         if connection is None:
             raise ProviderEnrollmentError(
