@@ -334,3 +334,11 @@ def test_attachment_runtime_refuses_activation_without_approved_retention_config
     )
     with pytest.raises(Exception, match="FEEDBACK_ATTACHMENT_CONFIGURATION_INCOMPLETE"):
         build_feedback_attachment_runtime(settings)
+
+
+def test_private_s3_adapter_fails_closed_when_delete_objects_returns_partial_errors():
+    storage = _private_storage(_FakeS3(delete_error=True))
+    with pytest.raises(FeedbackAttachmentStorageError, match="STORAGE_DELETE_FAILED"):
+        storage.delete_all_versions(
+            "feedback/clean/7/00000000-0000-4000-8000-000000000001/00000000-0000-4000-8000-000000000004"
+        )
