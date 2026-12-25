@@ -10,7 +10,6 @@ import tempfile
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 from cryptography.hazmat.primitives import serialization
@@ -238,7 +237,7 @@ class ProviderConnectorPairingClient:
             }
         else:
             register_url = (
-                f"{base}/ttl-windows-agent/v1/agents/{device_identity.agent_id}"
+                f"{base}/api/ttl-windows-agent/v1/agents/{device_identity.agent_id}"
                 f"/provider-enrollments/{enrollment_id}/connector"
             )
             body = {
@@ -269,7 +268,7 @@ class ProviderConnectorPairingClient:
             self.identity_store.save(pending)
 
         signature = pending.sign_pairing_proof(str(registered["proof_message"]))
-        pair_url = f"{base}/provider-connectors/{pending.connector_id}/pair"
+        pair_url = f"{base}/api/provider-connectors/{pending.connector_id}/pair"
         async with self.client_factory(timeout=self.timeout_seconds) as client:
             response = await client.post(
                 pair_url,
