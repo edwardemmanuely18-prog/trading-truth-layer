@@ -20,7 +20,9 @@ from .device_identity import DeviceIdentity, normalize_api_base_url
 
 
 class ProviderConnectorIdentityError(RuntimeError):
-    pass
+    def __init__(self, message: str, *, http_status: int | None = None) -> None:
+        super().__init__(message)
+        self.http_status = http_status
 
 
 @dataclass(frozen=True, slots=True)
@@ -248,7 +250,8 @@ class ProviderConnectorCommandClient:
         if status_code < 200 or status_code >= 300:
             if status_code in {401, 403, 404, 410}:
                 raise ProviderConnectorIdentityError(
-                    "The provider connector credential or command is no longer authorized."
+                    "The provider connector credential or command is no longer authorized.",
+                    http_status=status_code,
                 )
             raise ProviderConnectorIdentityError(
                 f"Provider connector request was rejected (HTTP {status_code})."
@@ -350,12 +353,13 @@ class ProviderConnectorPairingClient:
         workspace_id: int,
         enrollment_id: str,
         provider_key: str,
+        force_repair: bool = false,
         software_name: str = "TTL Windows Agent",
         software_version: str = "unknown",
         device_label: str = "Customer Windows computer",
     ) -> ProviderConnectorIdentity:
         pending = self.identity_store.load(enrollment_id)
-        if pending and pending.credential_token and pending.connector_id:
+        if pending and pending.credential_token and pending.connector_id and not force_repair:
             if pending.workspace_id != int(workspace_id) or pending.provider_key != provider_key:
                 raise ProviderConnectorIdentityError("The saved connector identity does not match this workspace/provider.")
             return pending
