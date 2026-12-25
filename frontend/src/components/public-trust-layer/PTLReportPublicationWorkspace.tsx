@@ -68,10 +68,6 @@ function Panel({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-function readable(value: string) {
-  return value.replaceAll("_", " ");
-}
-
 function statusClass(status: string) {
   if (status === "PUBLISHED" || status === "APPROVED_FOR_PUBLICATION" || status === "READY") {
     return "border-emerald-200 bg-emerald-50 text-emerald-800";
@@ -85,6 +81,7 @@ function statusClass(status: string) {
 export default function PTLReportPublicationWorkspace({ workspaceId }: Props) {
   const [artifacts, setArtifacts] = useState<PTLArtifactRecord[]>([]);
   const [reviews, setReviews] = useState<PTLReportPublicationReview[]>([]);
+  const [bundleCount, setBundleCount] = useState(0);
   const [selectedArtifactKey, setSelectedArtifactKey] = useState("");
   const [artifactDetail, setArtifactDetail] = useState<PTLArtifactDetail | null>(null);
   const [selectedReviewId, setSelectedReviewId] = useState("");
@@ -115,6 +112,7 @@ export default function PTLReportPublicationWorkspace({ workspaceId }: Props) {
       const reportTypeSet = new Set<PTLArtifactType>(REPORT_TYPES.map((item) => item.value));
       const reportArtifacts = artifactPage.items.filter((item) => reportTypeSet.has(item.artifact_type));
       setArtifacts(reportArtifacts);
+      setBundleCount(artifactPage.items.filter((item) => item.artifact_type === "EVIDENCE_BUNDLE").length);
       setReviews(reviewPage.items);
       setSelectedArtifactKey((current) =>
         reportArtifacts.some((item) => item.artifact_id + ":" + item.artifact_version === current)
@@ -223,8 +221,8 @@ export default function PTLReportPublicationWorkspace({ workspaceId }: Props) {
     setNotice(null);
     try {
       const result = await operation();
-      setNotice({ tone: "success", message: successMessage });
       await refresh();
+      setNotice({ tone: "success", message: successMessage });
       return result;
     } catch (error) {
       setNotice({ tone: "error", message: error instanceof Error ? error.message : "The report governance action failed." });
@@ -325,7 +323,7 @@ export default function PTLReportPublicationWorkspace({ workspaceId }: Props) {
           <FileLock2 className="mt-0.5 h-5 w-5 shrink-0 text-slate-500" />
           <div>
             <div className="text-xs font-semibold text-slate-900">
-              {artifacts.filter((item) => item.artifact_type === "EVIDENCE_BUNDLE").length} package version(s) · Not a public report
+              {bundleCount} package version(s) · Not a public report
             </div>
             <p className="mt-1 text-[11px] leading-5 text-slate-600">
               Evidence Bundles require their own component manifest review, AIV2 registration and recipient file-access grant. They are not submitted to the public-summary workflow.
