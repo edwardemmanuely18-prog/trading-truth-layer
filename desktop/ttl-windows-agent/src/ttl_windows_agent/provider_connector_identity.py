@@ -186,6 +186,152 @@ class ProviderConnectorIdentityStore:
             raise
 
 
+class ProviderConnectorCommandClient:
+    """Authenticated heartbeat and bounded command client for one enrollment identity.
+
+    This client never falls back to the Agent bearer. It uses only the
+    enrollment-specific connector token stored under Windows DPAPI.
+    """
+
+    def __init__(
+        self,
+        *,
+        identity_store: ProviderConnectorIdentityStore,
+        timeout_seconds: float = 20.0,
+        client_factory: Any = httpx.AsyncClient,
+    ) -> None:
+        self.identity_store = identity_store
+        self.timeout_seconds = max(3.0, min(float(timeout_seconds), 45.0))
+        self.client_factory = client_factory
+
+    def _load_authenticated_identity(self, enrollment_id: str) -> ProviderConnectorIdentity:
+        identity = self.identity_store.load(enrollment_id)
+        if identity is None or not identity.connector_id or not identity.credential_token:
+            raise ProviderConnectorIdentityError(
+                "The provider connector has not completed pairing for this enrollment."
+            )
+        if not 40 <= len(identity.credential_token) <= 256:
+            raise ProviderConnectorIdentityError("The stored provider connector credential is invalid.")
+        return identity
+
+    async def _post_json(
+        self,
+        identity: ProviderConnectorIdentity,
+        path: str,
+        *,
+        payload: Mapping[str, Any] | None = None,
+        params: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        from collections.abc import Mapping
+
+        url = f"{identity.api_base_url}/api/provider-connectors/{identity.connector_id}/{path.lstrip('/')}"
+        headers = {
+            "Authorization": f"Bearer {identity.credential_token}",
+            "Accept": "application/json",
+        }
+        try:
+            async with self.client_factory(
+                verify=True,
+                timeout=httpx.Timeout(self.timeout_seconds, connect=8.0),
+                follow_redirects=False,
+            ) as client:
+                kwargs: dict[str, Any] = {"headers": headers}
+                if payload is not None:
+                    kwargs["json"] = dict(payload)
+                if params is not None:
+                    kwargs["params"] = dict(params)
+                response = await client.post(url, **kwargs)
+        except httpx.HTTPError as exc:
+            raise ProviderConnectorIdentityError(
+                f"Provider connector request failed ({type(exc).__name__})."
+            ) from exc
+
+        status_code = int(getattr(response, "status_code", 0) or 0)
+        if status_code < 200 or status_code >= 300:
+            if status_code in {401, 403, 404, 410}:
+                raise ProviderConnectorIdentityError(
+                    "The provider connector credential or command is no longer authorized."
+                )
+            raise ProviderConnectorIdentityError(
+                f"Provider connector request was rejected (HTTP {status_code})."
+            )
+        try:
+            result = response.json()
+        except (ValueError, TypeError) as exc:
+            raise ProviderConnectorIdentityError(
+                "TTL returned an invalid provider connector response."
+            ) from exc
+        if not isinstance(result, dict):
+            raise ProviderConnectorIdentityError("TTL returned an invalid provider connector response.")
+        return result
+
+    async def heartbeat(self, *, enrollment_id: str) -> dict[str, Any]:
+        identity = self._load_authenticated_identity(enrollment_id)
+        result = await self._post_json(identity, "heartbeat")
+        if str(result.get("connector_id") or "") != str(identity.connector_id):
+            raise ProviderConnectorIdentityError("The heartbeat response belongs to a different connector.")
+        if str(result.get("status") or "") not in {"connected", "paired", "degraded"}:
+            raise ProviderConnectorIdentityError("TTL returned an invalid connector heartbeat state.")
+        return result
+
+    async def claim_commands(
+        self,
+        *,
+        enrollment_id: str,
+        limit: int = 10,
+    ) -> dict[str, Any]:
+        identity = self._load_authenticated_identity(enrollment_id)
+        bounded = max(1, min(int(limit), 50))
+        result = await self._post_json(
+            identity,
+            "commands/claim",
+            payload={},
+            params={"limit": bounded},
+        )
+        if str(result.get("connector_id") or "") != str(identity.connector_id):
+            raise ProviderConnectorIdentityError("The claim response belongs to a different connector.")
+        commands = result.get("commands")
+        if not isinstance(commands, list) or len(commands) > bounded:
+            raise ProviderConnectorIdentityError("TTL returned an invalid connector command batch.")
+        for command in commands:
+            if not isinstance(command, dict) or not isinstance(command.get("command_id"), str):
+                raise ProviderConnectorIdentityError("TTL returned a malformed connector command.")
+            if not isinstance(command.get("payload"), dict):
+                raise ProviderConnectorIdentityError("TTL returned a malformed connector command payload.")
+        return result
+
+    async def complete_command(
+        self,
+        *,
+        enrollment_id: str,
+        command_id: str,
+        response: Mapping[str, Any] | None = None,
+        failed: bool = False,
+    ) -> dict[str, Any]:
+        import uuid
+        from collections.abc import Mapping as MappingABC
+
+        identity = self._load_authenticated_identity(enrollment_id)
+        try:
+            normalized_command_id = str(uuid.UUID(str(command_id)))
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise ProviderConnectorIdentityError("The provider connector command ID is invalid.") from exc
+        if response is not None and not isinstance(response, MappingABC):
+            raise ProviderConnectorIdentityError("The command response must be a JSON object.")
+        safe_response = dict(response or {})
+        encoded = json.dumps(safe_response, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        if len(encoded) > 256_000:
+            raise ProviderConnectorIdentityError("The provider connector command response exceeds the 256 KB limit.")
+        result = await self._post_json(
+            identity,
+            f"commands/{normalized_command_id}/complete",
+            payload={"response": safe_response, "failed": bool(failed)},
+        )
+        if str(result.get("command_id") or "") != normalized_command_id:
+            raise ProviderConnectorIdentityError("The completion response belongs to a different command.")
+        return result
+
+
 class ProviderConnectorPairingClient:
     """Use the established Agent credential to register, then pair a new connector key."""
 
