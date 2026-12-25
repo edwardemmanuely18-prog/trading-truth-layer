@@ -1760,3 +1760,63 @@ def register_agent_provider_enrollment_connector(
             status_code=503,
             detail={"code": "agent_provider_connector_registration_unavailable"},
         ) from None
+
+
+
+@router.get("/agents/{agent_id}/provider-enrollments")
+def list_agent_provider_enrollments(
+    agent_id: UUID,
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+):
+    """Return only connector-capable enrollments owned by the paired Agent creator."""
+    if not bool(getattr(settings, "PROVIDER_ENROLLMENT_ENABLED", False)):
+        raise HTTPException(status_code=503, detail={"code": "provider_enrollment_v2_not_enabled"})
+
+    token = _require_agent_bearer(request.headers.get("authorization"))
+    try:
+        agent = _execute_scalar(
+            db,
+            """
+            SELECT workspace_id, created_by_user_id
+              FROM public.ttl_windows_agent_authenticate_provider_enrollment_v1(
+                    CAST(:agent_id AS uuid),
+                    CAST(:token_hash AS char(64))
+              )
+            """,
+            {"agent_id": str(agent_id), "token_hash": _sha256(token)},
+        )
+        if agent is None:
+            raise HTTPException(
+                status_code=401,
+                detail={"code": "agent_credential_invalid_or_workspace_access_revoked"},
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+
+        workspace_id = int(agent.workspace_id)
+        owner_user_id = int(agent.created_by_user_id)
+        if workspace_id <= 0 or owner_user_id <= 0:
+            raise HTTPException(status_code=401, detail={"code": "agent_identity_invalid"})
+
+        set_rls_workspace_context(db, user_id=owner_user_id, workspace_id=workspace_id)
+        enrollments = provider_enrollment_service.list_agent_connector_enrollments(
+            db,
+            workspace_id=workspace_id,
+            user_id=owner_user_id,
+            limit=50,
+        )
+        _no_store(response)
+        return {"schema_version": 1, "enrollments": enrollments}
+    except HTTPException:
+        db.rollback()
+        raise
+    except SQLAlchemyError as exc:
+        db.rollback()
+        raise _function_not_installed(exc) from exc
+    except Exception:
+        db.rollback()
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "agent_provider_enrollment_discovery_unavailable"},
+        ) from None
