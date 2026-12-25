@@ -14608,11 +14608,11 @@
       "router_alias": "router",
       "source_file": "app/api/routes/institutional_profile_intelligence_v2.py",
       "dependencies": [
-        "require_route_policy_ptl_subjects_read",
-        "require_v2_optional_mapped_entitlement_feature_public_trust_page_fund_institution_strategy_profile_access",
-        "require_v2_capability_investigation_read_and_feature_iis_access",
-        "require_case_access",
         "get_ucs_service",
+        "require_route_policy_ptl_subjects_read",
+        "require_v2_capability_claims_read_and_optional_entitlement_feature_claim_operations_access",
+        "require_v2_capability_investigation_read_and_feature_iis_access",
+        "require_v2_optional_mapped_entitlement_feature_public_trust_page_fund_institution_strategy_profile_access",
         "with_workspace_rls_context"
       ],
       "policy_id": "ptl.subjects.read",
@@ -20109,7 +20109,7 @@
             "IIS_READ",
             "CASE_LEVEL_READ_AND_PURPOSE_RECHECK"
           ],
-          "enforcement": "exact subject/claim/version and case-level READ + purpose revalidation"
+          "enforcement": "Injected IIS read and Claim Operations read dependencies plus runtime exact subject/claim/version and require_case_access READ-purpose recheck for every candidate"
         }
       },
       "notes": [
