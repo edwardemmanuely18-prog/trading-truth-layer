@@ -854,6 +854,7 @@ def confirm_customer_feedback_attachment(
         attachment.scan_status = "CLEAN"
         attachment.scanned_at = _utcnow()
         attachment.retention_policy_code = retention_policy_code
+        attachment.retention_duration_days = retention_days
         # Retention begins when the parent feedback item is formally closed.
         # Until then a clean attachment has no purge deadline.
         attachment.retention_expires_at = None
@@ -1007,21 +1008,97 @@ def record_customer_feedback_attachment_download(
     db.commit()
 
 
+def start_feedback_attachment_retention_for_closed_item(
+    db: Session,
+    *,
+    workspace_id: int,
+    feedback_id: UUID,
+) -> dict[str, Any]:
+    """Start approved retention only after the governed parent reaches CLOSED/DUPLICATE.
+
+    The caller must have verified the active platform record-manage grant and
+    established the matching Feedback Centre RLS platform context first.
+    """
+    from app.core.rls_context import context_values
+
+    context = context_values(db)
+    if context.get("feedback_platform_access") != "true" or context.get("feedback_record_manage") != "true":
+        raise FeedbackAccessDenied("FEEDBACK_ATTACHMENT_RETENTION_START_REQUIRES_MANAGE_GRANT")
+
+    item = (
+        db.query(FeedbackItemV1)
+        .filter(
+            FeedbackItemV1.feedback_id == feedback_id,
+            FeedbackItemV1.workspace_id == workspace_id,
+        )
+        .with_for_update()
+        .first()
+    )
+    if item is None:
+        raise FeedbackNotFound("FEEDBACK_NOT_FOUND")
+    if item.workflow_status not in {"CLOSED", "DUPLICATE"} or item.closed_at is None:
+        raise FeedbackConflict("FEEDBACK_ATTACHMENT_RETENTION_REQUIRES_CLOSED_PARENT")
+
+    rows = (
+        db.query(FeedbackAttachmentV1)
+        .filter(
+            FeedbackAttachmentV1.feedback_id == feedback_id,
+            FeedbackAttachmentV1.workspace_id == workspace_id,
+            FeedbackAttachmentV1.scan_status == "CLEAN",
+            FeedbackAttachmentV1.retention_state == "ACTIVE",
+            FeedbackAttachmentV1.retention_expires_at.is_(None),
+            FeedbackAttachmentV1.retention_policy_code.is_not(None),
+            FeedbackAttachmentV1.retention_duration_days.between(1, 36500),
+        )
+        .with_for_update()
+        .all()
+    )
+    started = 0
+    for attachment in rows:
+        attachment.retention_expires_at = item.closed_at + timedelta(
+            days=attachment.retention_duration_days
+        )
+        log_audit_event(
+            db,
+            event_type="FEEDBACK_ATTACHMENT_RETENTION_STARTED",
+            entity_type="feedback_attachment",
+            entity_id=str(attachment.attachment_id),
+            actor_id=str(context.get("user_id")),
+            workspace_id=str(workspace_id),
+            metadata={
+                "feedback_id": str(feedback_id),
+                "retention_policy_code": attachment.retention_policy_code,
+                "retention_duration_days": attachment.retention_duration_days,
+                "retention_expires_at": attachment.retention_expires_at.isoformat(),
+            },
+            commit=False,
+        )
+        started += 1
+    db.commit()
+    return {"feedback_id": feedback_id, "started": started, "closed_at": item.closed_at}
+
+
 def purge_expired_feedback_attachments(
     db: Session,
     *,
     storage: Any,
     limit: int = 50,
 ) -> dict[str, int]:
+    from app.core.rls_context import context_values, set_rls_feedback_context
+
+    context = context_values(db)
+    if context.get("feedback_platform_access") != "true" or context.get("feedback_record_manage") != "true":
+        raise FeedbackAccessDenied("FEEDBACK_ATTACHMENT_PURGE_REQUIRES_MANAGE_GRANT")
+    set_rls_feedback_context(db, attachment_purge_access=True)
     if not 1 <= int(limit) <= 200:
         raise ValueError("FEEDBACK_ATTACHMENT_PURGE_LIMIT_OUT_OF_RANGE")
     now = _utcnow()
     rows = (
         db.query(FeedbackAttachmentV1)
         .filter(
-            FeedbackAttachmentV1.retention_state == "ACTIVE",
+            FeedbackAttachmentV1.retention_state.in_(("ACTIVE", "PURGE_PENDING")),
             FeedbackAttachmentV1.retention_expires_at <= now,
-            FeedbackAttachmentV1.scan_status == "CLEAN",
+            FeedbackAttachmentV1.scan_status.in_(("CLEAN", "PURGED")),
         )
         .order_by(FeedbackAttachmentV1.retention_expires_at.asc())
         .limit(limit)
@@ -1031,7 +1108,10 @@ def purge_expired_feedback_attachments(
     purged = 0
     failed = 0
     for row in rows:
-        if row.retention_state == "LEGAL_HOLD":
+        if row.scan_status == "PURGED":
+            # A prior storage delete completed, but the terminal database
+            # transition may have failed. Do not repeat a destructive delete.
+            row.retention_state = "PURGED"
             continue
         row.retention_state = "PURGE_PENDING"
         try:
@@ -1060,13 +1140,19 @@ def purge_expired_feedback_attachments(
 def delete_expired_feedback_attachment_intents(
     db: Session, *, storage: Any, limit: int = 100
 ) -> dict[str, int]:
+    from app.core.rls_context import context_values, set_rls_feedback_context
+
+    context = context_values(db)
+    if context.get("feedback_platform_access") != "true" or context.get("feedback_record_manage") != "true":
+        raise FeedbackAccessDenied("FEEDBACK_ATTACHMENT_CLEANUP_REQUIRES_MANAGE_GRANT")
+    set_rls_feedback_context(db, attachment_purge_access=True)
     if not 1 <= int(limit) <= 500:
         raise ValueError("FEEDBACK_ATTACHMENT_CLEANUP_LIMIT_OUT_OF_RANGE")
     now = _utcnow()
     rows = (
         db.query(FeedbackAttachmentV1)
         .filter(
-            FeedbackAttachmentV1.scan_status.in_(("PENDING", "QUARANTINED", "ERROR", "REJECTED")),
+            FeedbackAttachmentV1.scan_status.in_(("PENDING", "QUARANTINED", "ERROR", "REJECTED", "EXPIRED")),
             FeedbackAttachmentV1.upload_expires_at <= now,
         )
         .order_by(FeedbackAttachmentV1.upload_expires_at.asc())
@@ -1078,11 +1164,12 @@ def delete_expired_feedback_attachment_intents(
     failed = 0
     for row in rows:
         try:
-            storage.delete_all_versions(row.opaque_storage_key)
-            row.scan_status = "EXPIRED"
-            row.storage_version_id = None
-            row.retention_state = "UNSET"
-            cleaned += 1
+            if row.scan_status != "EXPIRED":
+                storage.delete_all_versions(row.opaque_storage_key)
+                row.scan_status = "EXPIRED"
+                row.storage_version_id = None
+                row.retention_state = "UNSET"
+                cleaned += 1
         except Exception:
             failed += 1
     db.commit()
