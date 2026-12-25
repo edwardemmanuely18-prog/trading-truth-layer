@@ -215,6 +215,7 @@ def test_claim_bound_iis_projection_filters_exact_claim_subject_and_version(monk
 
         def list_accessible(self, **kwargs):
             assert kwargs["claim_id"] == 59
+            assert kwargs["version_number"] == 1
             assert kwargs["subject_reference"] == {"type": "INSTITUTION", "id": "iec-profile-100"}
             return [exact_candidate, wrong_version, wrong_subject]
 
