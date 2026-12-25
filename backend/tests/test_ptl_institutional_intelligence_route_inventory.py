@@ -58,7 +58,7 @@ def test_ten_institutional_intelligence_routes_are_registered_under_existing_ptl
     assert "require_v2_domain_evidence_registry_read_only" in evidence_dependencies["dependencies"]
     assert "require_registry_core_access" in evidence_dependencies["dependencies"]
     assert "require_market_environment_claim_context_read_only" in market_context["dependencies"]
-    assert "require_case_access" in investigations["dependencies"]
+    assert "require_v2_capability_investigation_read_and_feature_iis_access" in investigations["dependencies"]
     assert "X-IIS-Access-Purpose" in investigations["required_headers"]
     assert investigations["case_access_policy_required"] is True
     assert investigations["iis_subject_reference"] == "INSTITUTION"
