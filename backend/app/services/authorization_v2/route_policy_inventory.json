@@ -14650,7 +14650,7 @@
         "require_route_policy_ptl_subjects_read",
         "require_v2_optional_mapped_entitlement_feature_public_trust_page_fund_institution_strategy_profile_access",
         "require_v2_capability_claims_read_and_optional_entitlement_feature_claim_operations_access",
-        "require_market_environment_page_access",
+        "require_market_environment_claim_context_read_only",
         "get_ucs_service",
         "with_workspace_rls_context"
       ],
@@ -20100,7 +20100,7 @@
             "CLAIMS_READ",
             "MARKET_ENVIRONMENT_CLAIM_CONTEXT_PAGE_AND_OPERATION_AND_MARKET_DATA"
           ],
-          "enforcement": "independent Market Environment domain access gate"
+          "enforcement": "require_market_environment_claim_context_read_only (factory dependency) plus nested Market Environment domain, page, operation and market-data checks"
         },
         "profile_investigations": {
           "policy_id": "ptl.subjects.read",
