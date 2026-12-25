@@ -354,3 +354,71 @@ def test_fc_p02_customer_withdrawal_rls_policy_and_migration_are_submitter_scope
     assert "DROP POLICY IF EXISTS ttl_feedback_events_insert_v1" in apply
     assert "WITHDRAWAL_REQUESTED" in apply
     assert "FC_P02_WITHDRAWAL_POSTCHECK=PASS" in postcheck
+
+
+def test_fc_p02_attachment_upgrade_preflight_is_read_only_and_fails_closed_on_legacy_rows():
+    preflight = _sql("010_fc_p02_attachment_upgrade_preflight_read_only.sql")
+    assert "SELECT count(*) INTO v_rows FROM public.ttl_feedback_attachments_v1" in preflight
+    assert "IF v_rows <> 0" in preflight
+    assert "manual reconciliation required, no rows were altered" in preflight
+    assert "relrowsecurity" in preflight and "relforcerowsecurity" in preflight
+    assert "ttl_feedback_attachments_platform_read_v1" in preflight
+    assert "partial lifecycle upgrade found" in preflight
+    assert "RAISE NOTICE 'FC_P02_ATTACHMENT_PREFLIGHT=PASS" in preflight
+    assert "ALTER TABLE" not in preflight
+    assert "CREATE POLICY" not in preflight
+
+
+def test_fc_p02_attachment_upgrade_apply_is_additive_and_least_privilege():
+    apply = _sql("011_fc_p02_attachment_lifecycle_apply.sql")
+    assert "BEGIN;" in apply and "COMMIT;" in apply
+    assert "LOCK TABLE public.ttl_feedback_attachments_v1 IN ACCESS EXCLUSIVE MODE" in apply
+    assert "IF v_rows <> 0" in apply
+    for column in (
+        "upload_expires_at", "uploaded_at", "storage_version_id",
+        "retention_policy_code", "retention_duration_days",
+        "retention_expires_at", "retention_state",
+    ):
+        assert f"ADD COLUMN {column}" in apply
+    assert "DROP POLICY IF EXISTS ttl_feedback_attachments_platform_read_v1" not in apply
+    assert "ttl_feedback_attachments_platform_read_v1" not in apply
+    assert "ttl_feedback_attachments_customer_read_v1" in apply
+    assert "ttl_feedback_attachments_customer_insert_v1" in apply
+    assert "ttl_feedback_attachments_controlled_update_v1" in apply
+    assert "FEEDBACK_ATTACHMENT_RETENTION_MUST_START_AT_PARENT_CLOSURE" in apply
+    assert "FEEDBACK_ATTACHMENT_RETENTION_PURGE_TRANSITION_INVALID" in apply
+    assert "FROM PUBLIC, ttl_app_runtime" in apply
+    assert "GRANT SELECT,INSERT,UPDATE ON TABLE public.ttl_feedback_attachments_v1 TO ttl_app_runtime" in apply
+    assert "GRANT SELECT,INSERT,UPDATE,DELETE" not in apply
+
+
+def test_fc_p02_attachment_upgrade_postcheck_verifies_rls_trigger_indexes_and_runtime_grants():
+    postcheck = _sql("012_fc_p02_attachment_upgrade_postcheck_read_only.sql")
+    assert "lifecycle_columns=7" in postcheck
+    assert "policies=4" in postcheck
+    assert "relrowsecurity" in postcheck and "relforcerowsecurity" in postcheck
+    assert "trg_ttl_feedback_attachment_guard_v1" in postcheck
+    assert "ix_ttl_feedback_attachment_item_created_v1" in postcheck
+    assert "ix_ttl_feedback_attachment_retention_v1" in postcheck
+    assert "has_table_privilege('ttl_app_runtime','public.ttl_feedback_attachments_v1','DELETE')" in postcheck
+    assert "runtime=select_insert_update; delete=denied" in postcheck
+
+
+def test_fc_p02_attachment_canonical_and_upgrade_guard_functions_are_aligned():
+    canonical = _sql("002_fc_p02_schema_rls_apply.sql")
+    apply = _sql("011_fc_p02_attachment_lifecycle_apply.sql")
+    def trigger_body(sql: str) -> str:
+        return sql.split(
+            "CREATE OR REPLACE FUNCTION public.ttl_feedback_attachment_guard_v1()", 1
+        )[1].split("DROP TRIGGER IF EXISTS trg_ttl_feedback_attachment_guard_v1", 1)[0]
+    for required in (
+        "feedback_attachment_scan_access",
+        "feedback_attachment_purge_access",
+        "FEEDBACK_ATTACHMENT_DECLARED_METADATA_IMMUTABLE",
+        "FEEDBACK_ATTACHMENT_RETENTION_MUST_START_AT_PARENT_CLOSURE",
+        "FEEDBACK_ATTACHMENT_RETENTION_PURGE_TRANSITION_INVALID",
+        "FEEDBACK_ATTACHMENT_INTENT_EXPIRY_TRANSITION_INVALID",
+        "IF v_manage AND NOT v_purge",
+    ):
+        assert required in trigger_body(canonical)
+        assert required in trigger_body(apply)
