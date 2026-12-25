@@ -189,6 +189,7 @@ CREATE TABLE IF NOT EXISTS public.ttl_feedback_attachments_v1 (
   storage_version_id varchar(512) NULL,
   scanned_at timestamptz NULL,
   retention_policy_code varchar(64) NULL,
+  retention_duration_days integer NULL,
   retention_expires_at timestamptz NULL,
   retention_state varchar(24) NOT NULL DEFAULT 'UNSET',
   CONSTRAINT fk_ttl_feedback_attachment_item_v1 FOREIGN KEY(feedback_id,workspace_id)
@@ -201,7 +202,7 @@ CREATE TABLE IF NOT EXISTS public.ttl_feedback_attachments_v1 (
   CONSTRAINT ck_ttl_feedback_attachment_retention_v1 CHECK(retention_state IN ('UNSET','ACTIVE','PURGE_PENDING','PURGED','LEGAL_HOLD')),
   CONSTRAINT ck_ttl_feedback_attachment_clean_retention_v1 CHECK(
     scan_status <> 'CLEAN'
-    OR (retention_policy_code IS NOT NULL AND retention_state IN ('ACTIVE','PURGE_PENDING','PURGED','LEGAL_HOLD'))
+    OR (retention_policy_code IS NOT NULL AND retention_duration_days BETWEEN 1 AND 36500 AND retention_state IN ('ACTIVE','PURGE_PENDING','PURGED','LEGAL_HOLD'))
   ),
   CONSTRAINT ck_ttl_feedback_attachment_uploaded_version_v1 CHECK(
     (scan_status IN ('QUARANTINED','CLEAN') AND uploaded_at IS NOT NULL AND storage_version_id IS NOT NULL)
@@ -422,11 +423,13 @@ FOR EACH ROW EXECUTE FUNCTION public.ttl_feedback_protect_item_identity_v1();
 
 -- All customer and platform feedback tables use forced RLS.
 CREATE OR REPLACE FUNCTION public.ttl_feedback_attachment_guard_v1()
-RETURNS trigger LANGUAGE plpgsql AS $
+RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
   v_scan boolean := COALESCE(NULLIF(current_setting('ttl.feedback_attachment_scan_access',true),''),'false')='true';
   v_manage boolean := COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true'
     AND COALESCE(NULLIF(current_setting('ttl.feedback_record_manage',true),''),'false')='true';
+  v_purge boolean := COALESCE(NULLIF(current_setting('ttl.feedback_attachment_purge_access',true),''),'false')='true';
+  v_closed_at timestamptz;
 BEGIN
   IF NEW.attachment_id <> OLD.attachment_id
      OR NEW.feedback_id <> OLD.feedback_id
@@ -454,11 +457,18 @@ BEGIN
       RAISE EXCEPTION 'FEEDBACK_ATTACHMENT_QUARANTINE_METADATA_REQUIRED';
     END IF;
     IF NEW.scan_status='CLEAN'
-       AND (NEW.retention_policy_code IS NULL OR NEW.retention_state <> 'ACTIVE'
+       AND (NEW.retention_policy_code IS NULL
+         OR NEW.retention_duration_days NOT BETWEEN 1 AND 36500
+         OR NEW.retention_state <> 'ACTIVE'
          OR NEW.scanned_at IS NULL OR NEW.uploaded_at IS NULL
          OR NEW.storage_version_id IS NULL OR NEW.retention_expires_at IS NOT NULL
          OR NEW.opaque_storage_key NOT LIKE 'feedback/clean/%') THEN
       RAISE EXCEPTION 'FEEDBACK_ATTACHMENT_CLEAN_REQUIRES_SCAN_AND_RETENTION_POLICY';
+    END IF;
+    IF OLD.scan_status='QUARANTINED' AND NEW.scan_status='CLEAN'
+       AND NEW.retention_duration_days IS DISTINCT FROM OLD.retention_duration_days
+       AND NEW.retention_duration_days NOT BETWEEN 1 AND 36500 THEN
+      RAISE EXCEPTION 'FEEDBACK_ATTACHMENT_RETENTION_DURATION_INVALID';
     END IF;
     RETURN NEW;
   END IF;
@@ -469,23 +479,60 @@ BEGIN
        OR NEW.storage_version_id IS DISTINCT FROM OLD.storage_version_id
        OR NEW.uploaded_at IS DISTINCT FROM OLD.uploaded_at
        OR NEW.scanned_at IS DISTINCT FROM OLD.scanned_at
-       OR NEW.retention_policy_code IS DISTINCT FROM OLD.retention_policy_code THEN
+       OR NEW.retention_policy_code IS DISTINCT FROM OLD.retention_policy_code
+       OR NEW.retention_duration_days IS DISTINCT FROM OLD.retention_duration_days THEN
       RAISE EXCEPTION 'FEEDBACK_ATTACHMENT_GOVERNED_UPDATE_CANNOT_CHANGE_SCAN_METADATA';
     END IF;
     IF OLD.scan_status <> 'CLEAN'
        OR OLD.retention_state <> 'ACTIVE'
        OR OLD.retention_expires_at IS NOT NULL
-       OR NEW.retention_state NOT IN ('ACTIVE','LEGAL_HOLD')
+       OR NEW.retention_state <> 'ACTIVE'
        OR NEW.retention_expires_at IS NULL
        OR NEW.retention_expires_at <= now() THEN
       RAISE EXCEPTION 'FEEDBACK_ATTACHMENT_RETENTION_START_TRANSITION_INVALID';
     END IF;
+    SELECT i.closed_at INTO v_closed_at
+    FROM public.ttl_feedback_items_v1 i
+    WHERE i.feedback_id=OLD.feedback_id
+      AND i.workspace_id=OLD.workspace_id
+      AND i.workflow_status IN ('CLOSED','DUPLICATE');
+    IF v_closed_at IS NULL
+       OR NEW.retention_expires_at IS DISTINCT FROM
+          (v_closed_at + make_interval(days => OLD.retention_duration_days)) THEN
+      RAISE EXCEPTION 'FEEDBACK_ATTACHMENT_RETENTION_MUST_START_AT_PARENT_CLOSURE';
+    END IF;
     RETURN NEW;
+  END IF;
+
+  IF v_purge THEN
+    IF OLD.scan_status='CLEAN' AND NEW.scan_status='PURGED' THEN
+      IF OLD.retention_state NOT IN ('ACTIVE','PURGE_PENDING')
+         OR OLD.retention_expires_at IS NULL OR OLD.retention_expires_at > now()
+         OR NEW.retention_state <> 'PURGED'
+         OR NEW.retention_expires_at IS DISTINCT FROM OLD.retention_expires_at
+         OR NEW.opaque_storage_key IS DISTINCT FROM OLD.opaque_storage_key
+         OR NEW.storage_version_id IS NOT NULL THEN
+        RAISE EXCEPTION 'FEEDBACK_ATTACHMENT_RETENTION_PURGE_TRANSITION_INVALID';
+      END IF;
+      RETURN NEW;
+    END IF;
+
+    IF OLD.scan_status IN ('PENDING','QUARANTINED','ERROR','REJECTED','EXPIRED')
+       AND NEW.scan_status='EXPIRED' THEN
+      IF OLD.upload_expires_at > now()
+         OR NEW.opaque_storage_key IS DISTINCT FROM OLD.opaque_storage_key
+         OR NEW.storage_version_id IS NOT NULL
+         OR NEW.retention_state <> 'UNSET' THEN
+        RAISE EXCEPTION 'FEEDBACK_ATTACHMENT_INTENT_EXPIRY_TRANSITION_INVALID';
+      END IF;
+      RETURN NEW;
+    END IF;
+    RAISE EXCEPTION 'FEEDBACK_ATTACHMENT_PURGE_TRANSITION_INVALID';
   END IF;
 
   RAISE EXCEPTION 'FEEDBACK_ATTACHMENT_UPDATE_SCOPE_REQUIRED';
 END;
-$;
+$$;
 
 DROP TRIGGER IF EXISTS trg_ttl_feedback_attachment_guard_v1 ON public.ttl_feedback_attachments_v1;
 CREATE TRIGGER trg_ttl_feedback_attachment_guard_v1
@@ -815,6 +862,7 @@ BEGIN
         COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true'
         AND COALESCE(NULLIF(current_setting('ttl.feedback_record_manage',true),''),'false')='true'
       )
+      OR COALESCE(NULLIF(current_setting('ttl.feedback_attachment_purge_access',true),''),'false')='true'
     )
     WITH CHECK (
       (
@@ -826,6 +874,7 @@ BEGIN
         COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true'
         AND COALESCE(NULLIF(current_setting('ttl.feedback_record_manage',true),''),'false')='true'
       )
+      OR COALESCE(NULLIF(current_setting('ttl.feedback_attachment_purge_access',true),''),'false')='true'
     );
 
   DROP POLICY IF EXISTS ttl_feedback_grants_self_read_v1 ON public.ttl_feedback_platform_access_grants_v1;
