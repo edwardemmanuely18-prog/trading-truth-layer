@@ -75,10 +75,14 @@ def normalize_attachment_filename(value: str) -> str:
     if not isinstance(value, str):
         raise FeedbackAttachmentValidationError("FEEDBACK_ATTACHMENT_FILENAME_INVALID")
     name = unicodedata.normalize("NFC", value).strip()
+    try:
+        encoded_length = len(name.encode("utf-8", errors="strict"))
+    except UnicodeEncodeError:
+        raise FeedbackAttachmentValidationError("FEEDBACK_ATTACHMENT_FILENAME_INVALID") from None
     if (
         not name
         or name in {".", ".."}
-        or len(name.encode("utf-8")) > 255
+        or encoded_length > 255
         or "/" in name
         or "\\" in name
         or any(ord(ch) < 32 or ord(ch) == 127 for ch in name)
