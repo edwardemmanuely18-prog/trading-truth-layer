@@ -103,6 +103,11 @@ BEGIN
     RAISE EXCEPTION 'FC_P02_ATTACHMENT_PREFLIGHT_FAIL: partial attachment guard already exists';
   END IF;
 
+  IF to_regclass('public.ix_ttl_feedback_attachment_item_created_v1') IS NOT NULL
+     OR to_regclass('public.ix_ttl_feedback_attachment_retention_v1') IS NOT NULL THEN
+    RAISE EXCEPTION 'FC_P02_ATTACHMENT_PREFLIGHT_FAIL: partial lifecycle indexes already exist';
+  END IF;
+
   RAISE NOTICE 'FC_P02_ATTACHMENT_PREFLIGHT=PASS; postgres=%; legacy_rows=%; rls=enabled_forced; legacy_platform_policy=present; runtime_role=present; lifecycle_upgrade=absent',
     v_pg,v_rows;
 END;
