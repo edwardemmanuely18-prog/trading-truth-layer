@@ -6,11 +6,8 @@ import {
   ArrowLeft,
   ArrowRight,
   ClipboardList,
-  FileCheck2,
   Layers3,
   LoaderCircle,
-  Network,
-  Search,
   ShieldCheck,
 } from "lucide-react";
 import WorkspaceRequestFailureNotice from "@/components/WorkspaceRequestFailureNotice";
