@@ -6,12 +6,9 @@ import type { ReactNode } from "react";
 import {
   AlertCircle,
   CheckCircle2,
-  Clock3,
   ExternalLink,
-  FileCheck2,
   FileLock2,
   RefreshCw,
-  ShieldCheck,
 } from "lucide-react";
 import {
   createPTLReportPublicationReview,
@@ -188,7 +185,7 @@ export default function PTLReportPublicationWorkspace({ workspaceId }: Props) {
     return () => {
       cancelled = true;
     };
-  }, [workspaceId, selectedReviewId]);
+  }, [workspaceId, selectedReviewId, reviews]);
 
   useEffect(() => {
     if (selectedArtifact) {
