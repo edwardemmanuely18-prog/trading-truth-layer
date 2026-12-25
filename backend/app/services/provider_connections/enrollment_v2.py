@@ -374,6 +374,57 @@ class ProviderEnrollmentService:
         )
         return [self._serialize_enrollment(row) for row in rows]
 
+    def list_agent_connector_enrollments(
+        self,
+        db: Session,
+        *,
+        workspace_id: int,
+        user_id: int,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        """List only live native enrollments created by this Agent's owner.
+
+        The Agent authentication bridge supplies the workspace and creator only
+        after verifying the active bearer and active workspace membership.
+        Provider capability gates are checked again here so unavailable
+        providers can never be surfaced to a device.
+        """
+        bounded = max(1, min(int(limit), 50))
+        rows = (
+            db.query(ProviderEnrollmentModel)
+            .filter(
+                ProviderEnrollmentModel.workspace_id == int(workspace_id),
+                ProviderEnrollmentModel.created_by_user_id == int(user_id),
+                ProviderEnrollmentModel.expires_at > _utcnow(),
+                ProviderEnrollmentModel.status.notin_([
+                    "completed", "cancelled", "expired", "failed",
+                ]),
+            )
+            .order_by(ProviderEnrollmentModel.created_at.asc())
+            .limit(bounded * 2)
+            .all()
+        )
+        result: list[dict[str, Any]] = []
+        for row in rows:
+            descriptor = PROVIDER_ENROLLMENT_CATALOG.get(str(row.provider_key))
+            if (
+                descriptor is None
+                or descriptor.get("connector_required") is not True
+                or descriptor.get("availability") != "available"
+            ):
+                continue
+            result.append({
+                "enrollment_id": str(row.id),
+                "provider_key": str(row.provider_key),
+                "status": str(row.status),
+                "connection_name": str(row.connection_name),
+                "environment": str((row.metadata_json or {}).get("environment") or "demo"),
+                "expires_at": row.expires_at.isoformat() if row.expires_at else None,
+            })
+            if len(result) >= bounded:
+                break
+        return result
+
     def cancel_enrollment(self, db: Session, *, workspace_id: int, user_id: int, enrollment_id: str) -> dict[str, Any]:
         row = self._get(db, workspace_id=workspace_id, enrollment_id=enrollment_id, lock=True)
         self._require_owner(row, user_id=user_id)
