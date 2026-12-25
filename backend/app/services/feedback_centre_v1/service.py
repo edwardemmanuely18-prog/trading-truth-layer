@@ -1175,6 +1175,11 @@ def delete_expired_feedback_attachment_intents(
         try:
             if row.scan_status != "EXPIRED":
                 storage.delete_all_versions(row.opaque_storage_key)
+                if row.opaque_storage_key.startswith("feedback/quarantine/"):
+                    clean_key = row.opaque_storage_key.replace(
+                        "feedback/quarantine/", "feedback/clean/", 1
+                    )
+                    storage.delete_all_versions(clean_key)
                 row.scan_status = "EXPIRED"
                 row.storage_version_id = None
                 row.retention_state = "UNSET"
