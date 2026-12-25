@@ -363,7 +363,7 @@ def test_fc_p02_attachment_upgrade_preflight_is_read_only_and_fails_closed_on_le
     assert "manual reconciliation required, no rows were altered" in preflight
     assert "relrowsecurity" in preflight and "relforcerowsecurity" in preflight
     assert "ttl_feedback_attachments_platform_read_v1" in preflight
-    assert "partial lifecycle upgrade found" in preflight
+    assert "partial prior attachment lifecycle upgrade found" in preflight
     assert "RAISE NOTICE 'FC_P02_ATTACHMENT_PREFLIGHT=PASS" in preflight
     assert "ALTER TABLE" not in preflight
     assert "CREATE POLICY" not in preflight
