@@ -560,17 +560,6 @@ BEGIN
   RAISE EXCEPTION 'FEEDBACK_ATTACHMENT_UPDATE_SCOPE_REQUIRED';
 END;
 $$;
-
-    IF OLD.scan_status='PENDING' AND NEW.scan_status='QUARANTINED'
-       AND NOT EXISTS (
-         SELECT 1 FROM public.ttl_feedback_items_v1 i
-         WHERE i.feedback_id=OLD.feedback_id
-           AND i.workspace_id=OLD.workspace_id
-           AND i.submitter_user_id=OLD.uploaded_by_user_id
-           AND i.workflow_status NOT IN ('CLOSED','DUPLICATE')
-       ) THEN
-      RAISE EXCEPTION 'FEEDBACK_ATTACHMENT_PARENT_CLOSED';
-    END IF;
 DROP TRIGGER IF EXISTS trg_ttl_feedback_attachment_guard_v1 ON public.ttl_feedback_attachments_v1;
 CREATE TRIGGER trg_ttl_feedback_attachment_guard_v1
 BEFORE UPDATE ON public.ttl_feedback_attachments_v1
