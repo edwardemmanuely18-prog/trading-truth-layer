@@ -229,43 +229,41 @@ class ProviderConnectorPairingClient:
 
         base = normalize_api_base_url(device_identity.api_base_url)
         headers = {"Authorization": f"Bearer {device_identity.access_token}"}
-        if pending.connector_id and pending.pairing_challenge and pending.pairing_proof_message:
-            registered = {
-                "connector_id": pending.connector_id,
-                "challenge": pending.pairing_challenge,
-                "proof_message": pending.pairing_proof_message,
-            }
-        else:
-            register_url = (
-                f"{base}/api/ttl-windows-agent/v1/agents/{device_identity.agent_id}"
-                f"/provider-enrollments/{enrollment_id}/connector"
-            )
-            body = {
-                "public_key": pending.public_key_pem,
-                "software_name": software_name,
-                "software_version": software_version,
-                "device_label": device_label,
-            }
-            async with self.client_factory(timeout=self.timeout_seconds) as client:
-                response = await client.post(register_url, headers=headers, json=body)
-            if response.status_code >= 400:
-                raise ProviderConnectorIdentityError("TTL could not register the provider connector for this enrollment.")
-            try:
-                registered = response.json()
-            except ValueError as exc:
-                raise ProviderConnectorIdentityError("TTL returned an invalid provider connector registration response.") from exc
-            connector_id = str(registered.get("connector_id") or "")
-            challenge = str(registered.get("challenge") or "")
-            proof_message = str(registered.get("proof_message") or "")
-            if not connector_id or not challenge or not proof_message:
-                raise ProviderConnectorIdentityError("TTL returned an incomplete provider connector pairing challenge.")
-            pending = replace(
-                pending,
-                connector_id=connector_id,
-                pairing_challenge=challenge,
-                pairing_proof_message=proof_message,
-            )
-            self.identity_store.save(pending)
+        # Always request a fresh challenge when no connector bearer is stored.
+        # This makes retries safe after the server completed pairing but the
+        # response containing the one-time bearer was lost in transit. The same
+        # public key resolves to the same enrollment connector; attach_connector
+        # rotates the challenge and invalidates any unreturned token.
+        register_url = (
+            f"{base}/api/ttl-windows-agent/v1/agents/{device_identity.agent_id}"
+            f"/provider-enrollments/{enrollment_id}/connector"
+        )
+        body = {
+            "public_key": pending.public_key_pem,
+            "software_name": software_name,
+            "software_version": software_version,
+            "device_label": device_label,
+        }
+        async with self.client_factory(timeout=self.timeout_seconds) as client:
+            response = await client.post(register_url, headers=headers, json=body)
+        if response.status_code >= 400:
+            raise ProviderConnectorIdentityError("TTL could not register the provider connector for this enrollment.")
+        try:
+            registered = response.json()
+        except ValueError as exc:
+            raise ProviderConnectorIdentityError("TTL returned an invalid provider connector registration response.") from exc
+        connector_id = str(registered.get("connector_id") or "")
+        challenge = str(registered.get("challenge") or "")
+        proof_message = str(registered.get("proof_message") or "")
+        if not connector_id or not challenge or not proof_message:
+            raise ProviderConnectorIdentityError("TTL returned an incomplete provider connector pairing challenge.")
+        pending = replace(
+            pending,
+            connector_id=connector_id,
+            pairing_challenge=challenge,
+            pairing_proof_message=proof_message,
+        )
+        self.identity_store.save(pending)
 
         signature = pending.sign_pairing_proof(str(registered["proof_message"]))
         pair_url = f"{base}/api/provider-connectors/{pending.connector_id}/pair"
