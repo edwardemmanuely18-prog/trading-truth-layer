@@ -135,7 +135,7 @@ function DetailItems({ title, items }: { title: string; items: Array<Record<stri
         {uniqueItems.map((item, index) => (
           <div key={String(item.item_id ?? item.finding_id ?? item.action_id ?? index)} className="border-l-2 border-slate-200 pl-2">
             <div className="text-[10px] font-semibold text-slate-900">
-              {detailText(item.title ?? item.label ?? item.action_category ?? item.finding_kind ?? item.status)}
+              {detailText(item.title ?? item.label ?? item.event_type ?? item.action_category ?? item.finding_kind ?? item.status)}
             </div>
             <p className="mt-0.5 text-[10px] leading-4 text-slate-600">
               {detailText(item.summary ?? item.description ?? item.rationale ?? item.consequence ?? item.limitation)}
