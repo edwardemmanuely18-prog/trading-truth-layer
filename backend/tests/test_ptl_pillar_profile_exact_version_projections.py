@@ -103,10 +103,10 @@ def test_tps_is_only_declared_for_applicable_financial_trading_and_risk_claims(m
     from app.api.routes import institutional_profile_intelligence_v2 as route
 
     for claim_type, pillar_number in (("FINANCIAL", 3), ("TRADING", 4), ("RISK", 5)):
-        _assert_tps_ownership(route, claim_type, pillar_number)
+        _assert_tps_ownership(route, claim_type, pillar_number, monkeypatch)
 
 
-def _assert_tps_ownership(route, claim_type: str, pillar_number: int):
+def _assert_tps_ownership(route, claim_type: str, pillar_number: int, monkeypatch):
     claim = _claim(claim_type, pillar_number)
     row = _snapshot_row()
     row = (*row[:6], {"available": True, "net_profit": 125.0, "trade_count": 8}, *row[7:])
