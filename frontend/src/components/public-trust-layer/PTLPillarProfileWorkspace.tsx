@@ -638,11 +638,71 @@ function PTLEvidenceMarketDependenciesSection({
             <StatusPill>Claim {projection.claim_id} · v{projection.version_number}</StatusPill>
             {projection.provenance ? <StatusPill>{String(projection.provenance.provenance_status ?? "Unknown provenance")}</StatusPill> : null}
           </div>
-          <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
-            <div className="rounded-xl border border-slate-200 p-3"><div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Registry references</div><div className="mt-1 text-sm font-semibold text-slate-950">{evidence?.reference_count ?? "Not reported"}</div><div className="text-[9px] text-slate-500">{evidence?.references_returned ?? 0} displayed · {evidence?.references_truncated ? "sample truncated" : "sample complete"}</div></div>
-            <div className="rounded-xl border border-slate-200 p-3"><div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Eligible references</div><div className="mt-1 text-sm font-semibold text-slate-950">{evidence?.eligible_reference_count ?? "Not reported"}</div><div className="text-[9px] text-slate-500">{evidence?.excluded_reference_count ?? "Not reported"} excluded</div></div>
-            <div className="rounded-xl border border-slate-200 p-3"><div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Required coverage</div><div className="mt-1 text-sm font-semibold text-slate-950">{evidence?.required_coverage_ratio == null ? "Not reported" : `${(evidence.required_coverage_ratio * 100).toFixed(1)}%`}</div><div className="text-[9px] text-slate-500">Registry snapshot {evidence?.registry_snapshot_id ?? "not supplied"}</div></div>
-            <div className="rounded-xl border border-slate-200 p-3"><div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Market context</div><div className="mt-1 text-sm font-semibold text-slate-950">{String(marketResponse?.availability ?? (readState?.marketContextError ? "ACCESS_OR_SERVICE_UNAVAILABLE" : "NOT_MATERIALIZED")).replaceAll("_", " ")}</div><div className="text-[9px] text-slate-500">MARKET_ENVIRONMENT · separate authorization</div></div>
+          <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-5">
+            <div className="rounded-xl border border-slate-200 p-3">
+              <div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Observed Registry objects</div>
+              <div className="mt-1 text-sm font-semibold text-slate-950">{evidence?.observed_registry_object_count ?? evidence?.reference_count ?? "Not reported"}</div>
+              <div className="text-[9px] text-slate-500">{evidence?.canonical_reference_id_count ?? evidenceReferences.length} eligible IDs · {evidence?.references_returned ?? 0} displayed</div>
+            </div>
+            <div className="rounded-xl border border-slate-200 p-3">
+              <div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Requirement mapping</div>
+              <div className="mt-1 text-sm font-semibold text-slate-950">{evidence?.mapped_required_requirement_count ?? "—"} / {evidence?.required_requirement_count ?? "—"}</div>
+              <div className="text-[9px] text-slate-500">{evidence?.requirement_mapping_coverage_ratio == null ? "Mapping coverage not reported" : `${(evidence.requirement_mapping_coverage_ratio * 100).toFixed(1)}% mapped`}</div>
+            </div>
+            <div className="rounded-xl border border-slate-200 p-3">
+              <div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Eligible requirement support</div>
+              <div className="mt-1 text-sm font-semibold text-slate-950">{evidence?.matched_required_requirement_count ?? "—"} matched</div>
+              <div className="text-[9px] text-slate-500">{evidence?.missing_required_requirement_count ?? "—"} missing · {evidence?.excluded_reference_count ?? "—"} excluded objects</div>
+            </div>
+            <div className="rounded-xl border border-slate-200 p-3">
+              <div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Registry quality / freshness</div>
+              <div className="mt-1 text-sm font-semibold text-slate-950">{evidence?.evidence_quality ?? "Not reported"}</div>
+              <div className="text-[9px] text-slate-500">{evidence?.freshness_status ?? "Freshness not reported"} · {evidence?.reconciliation_status ?? "Reconciliation not reported"}</div>
+            </div>
+            <div className="rounded-xl border border-slate-200 p-3">
+              <div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Market context</div>
+              <div className="mt-1 text-sm font-semibold text-slate-950">{String(marketResponse?.availability ?? (readState?.marketContextError ? "ACCESS_OR_SERVICE_UNAVAILABLE" : "NOT_MATERIALIZED")).replaceAll("_", " ")}</div>
+              <div className="text-[9px] text-slate-500">MARKET_ENVIRONMENT · separate authorization</div>
+            </div>
+          </div>
+          <div className="grid gap-3 lg:grid-cols-2">
+            <div className="rounded-xl border border-slate-200 p-3">
+              <h3 className="text-xs font-semibold text-slate-900">Canonical evidence-class coverage</h3>
+              <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                {[
+                  ["Observed objects", evidence?.object_coverage_ratio],
+                  ["Eligible objects", evidence?.eligible_object_coverage_ratio],
+                  ["Observed required classes", evidence?.evidence_class_coverage_ratio],
+                  ["Eligible required classes", evidence?.eligible_evidence_class_coverage_ratio],
+                ].map(([label, ratio]) => (
+                  <div key={String(label)} className="rounded-lg bg-slate-50 p-2">
+                    <div className="text-[9px] text-slate-500">{label}</div>
+                    <div className="mt-1 text-xs font-semibold text-slate-900">{ratio == null ? "Not reported" : `${(Number(ratio) * 100).toFixed(1)}%`}</div>
+                  </div>
+                ))}
+              </div>
+              <div className="mt-2 text-[9px] leading-4 text-slate-500">
+                Required classes: {evidence?.observed_required_evidence_class_count ?? "—"} observed / {evidence?.eligible_required_evidence_class_count ?? "—"} eligible / {evidence?.required_evidence_class_count ?? "—"} expected.
+                {evidence?.coverage_basis ? ` Basis: ${evidence.coverage_basis}.` : ""}
+              </div>
+            </div>
+            <div className="rounded-xl border border-slate-200 p-3">
+              <h3 className="text-xs font-semibold text-slate-900">Registry requirement exceptions</h3>
+              <div className="mt-2 text-[10px] text-slate-700">Unmapped / non-eligible: {evidence?.unmapped_count ?? "Not reported"} / {evidence?.non_eligible_or_unmapped_count ?? "Not reported"}</div>
+              {evidence?.missing_required?.length ? (
+                <div className="mt-2 rounded-lg bg-amber-50 p-2">
+                  <div className="text-[9px] font-semibold text-amber-950">Missing required classes / requirements</div>
+                  <div className="mt-1 text-[9px] leading-4 text-amber-900">{evidence.missing_required.join(" · ")}</div>
+                </div>
+              ) : null}
+              {evidence?.conflicts?.length ? (
+                <div className="mt-2 rounded-lg bg-amber-50 p-2">
+                  <div className="text-[9px] font-semibold text-amber-950">Registry conflicts</div>
+                  <div className="mt-1 text-[9px] leading-4 text-amber-900">{evidence.conflicts.join(" · ")}</div>
+                </div>
+              ) : null}
+              <div className="mt-2 text-[9px] text-slate-500">Independent sources: {evidence?.independent_source_count ?? "Not explicitly determined"} · Source state: {evidence?.source_count_state ?? "Not reported"}</div>
+            </div>
           </div>
           <div className="grid gap-3 lg:grid-cols-2">
             <div className="rounded-xl border border-slate-200 p-3">
