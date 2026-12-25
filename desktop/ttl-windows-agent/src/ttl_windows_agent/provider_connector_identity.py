@@ -222,8 +222,6 @@ class ProviderConnectorCommandClient:
         payload: Mapping[str, Any] | None = None,
         params: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
-        from collections.abc import Mapping
-
         url = f"{identity.api_base_url}/api/provider-connectors/{identity.connector_id}/{path.lstrip('/')}"
         headers = {
             "Authorization": f"Bearer {identity.credential_token}",
@@ -285,7 +283,6 @@ class ProviderConnectorCommandClient:
         result = await self._post_json(
             identity,
             "commands/claim",
-            payload={},
             params={"limit": bounded},
         )
         if str(result.get("connector_id") or "") != str(identity.connector_id):
