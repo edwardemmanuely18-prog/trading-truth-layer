@@ -1171,6 +1171,12 @@ def get_institutional_subject_claim_version_evidence_market_dependencies(
             "observed_registry_object_count": int(evidence_summary.get("evidence_count") or observed_scope.get("evidence_count") or len(registry_ids)),
             "canonical_reference_id_count": len(registry_ids),
             "source_count": evidence_summary.get("source_count", observed_scope.get("source_count")),
+            "mapped_object_count": evidence_summary.get("mapped_count"),
+            "eligible_object_count": evidence_summary.get("eligible_count"),
+            "excluded_object_count": evidence_summary.get("excluded_count"),
+            "mapped_excluded_object_count": evidence_summary.get("mapped_excluded_count"),
+            "unmapped_count": evidence_summary.get("unmapped_count"),
+            "non_eligible_or_unmapped_count": evidence_summary.get("non_eligible_or_unmapped_count"),
             "independent_source_count": evidence_summary.get("independent_source_count"),
             "evidence_type_counts": _profile_safe_value(evidence_summary.get("evidence_type_counts")) or {},
             "eligible_evidence_type_counts": _profile_safe_value(evidence_summary.get("eligible_evidence_type_counts")) or {},
@@ -1568,6 +1574,11 @@ def get_institutional_subject_claim_version_investigations(
         "remediation_id", "title", "summary", "description", "status",
         "priority", "due_at", "completed_at", "created_at", "updated_at",
     )
+    safe_event_fields = (
+        "event_id", "event_type", "event_sequence", "event_time",
+        "occurred_at", "created_at", "from_state", "to_state",
+        "summary", "description", "reason_code", "action",
+    )
     for candidate in accessible:
         if int(candidate.get("claim_id") or 0) != claim_id:
             continue
@@ -1627,6 +1638,7 @@ def get_institutional_subject_claim_version_investigations(
             "case": case_projection,
             "findings": project_rows(detail.get("findings"), safe_finding_fields, 20),
             "remediations": project_rows(detail.get("remediations"), safe_remediation_fields, 20),
+            "events": project_rows(detail.get("events"), safe_event_fields, 30),
             "read_mode": "EXACT_SUBJECT_CLAIM_VERSION_CASE_ACCESS_REVALIDATED",
         })
 
