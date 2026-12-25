@@ -317,12 +317,12 @@ function ClaimCard({
               <div className="rounded-lg border border-slate-200 p-3">
                 <div className="text-[10px] font-semibold text-slate-900">Canonical decision question and scope</div>
                 <div className="mt-2 space-y-2">
-                  {[
+                  {([
                     ["Canonical question", detailRecord(assessment.questions).canonical_question],
                     ["Submitted question", detailRecord(assessment.questions).submitted_question],
                     ["Effective decision question", detailRecord(assessment.questions).effective_decision_question],
                     ["Alignment limitation", detailRecord(assessment.questions).alignment_limitation],
-                  ].map(([label, value]) => (
+                  ] as Array<[string, unknown]>).map(([label, value]) => (
                     <div key={String(label)} className="rounded-lg bg-slate-50 p-2">
                       <div className="text-[9px] text-slate-500">{label}</div>
                       <div className="mt-1 text-[10px] leading-4 text-slate-800">{detailText(value)}</div>
@@ -738,7 +738,7 @@ function PTLEvidenceMarketDependenciesSection({
             <div className="rounded-xl border border-slate-200 p-3">
               <h3 className="text-xs font-semibold text-slate-900">Market Environment context</h3>
               <div className="mt-2 grid gap-2 sm:grid-cols-2">
-                {[
+                {([
                   ["Market scope", market.market_scope_code],
                   ["Context status", market.context_status],
                   ["Period start", market.period_start],
@@ -746,7 +746,7 @@ function PTLEvidenceMarketDependenciesSection({
                   ["Observation references", market.observation_reference_count],
                   ["Environment state references", market.environment_state_reference_count],
                   ["Materialized at", market.materialized_at],
-                ].map(([label, value]) => <div key={String(label)} className="rounded-lg bg-slate-50 p-2"><div className="text-[9px] text-slate-500">{label}</div><div className="mt-1 break-words text-[10px] font-semibold text-slate-900">{detailText(value)}</div></div>)}
+                ] as Array<[string, unknown]>).map(([label, value]) => <div key={String(label)} className="rounded-lg bg-slate-50 p-2"><div className="text-[9px] text-slate-500">{label}</div><div className="mt-1 break-words text-[10px] font-semibold text-slate-900">{detailText(value)}</div></div>)}
               </div>
               {Array.isArray(market.dimension_codes) && market.dimension_codes.length ? <div className="mt-2 flex flex-wrap gap-1">{market.dimension_codes.map((value) => <StatusPill key={String(value)}>{String(value)}</StatusPill>)}</div> : null}
               {readState?.marketContextError ? <p className="mt-2 text-[9px] leading-4 text-amber-900">{readState.marketContextError.message}</p> : null}
@@ -757,13 +757,13 @@ function PTLEvidenceMarketDependenciesSection({
             <h3 className="text-xs font-semibold text-slate-900">Canonical cross-pillar dependencies</h3>
             {dependencies?.availability === "AVAILABLE" ? (
               <div className="mt-2 grid gap-2 sm:grid-cols-2">
-                {[
+                {([
                   ["Depends on", dependencies.depends_on],
                   ["Supports", dependencies.supports],
                   ["Consumed by", dependencies.consumed_by],
                   ["Related claims", dependencies.related_claims],
                   ["Relationship edges", dependencies.relationship_edges],
-                ].map(([label, value]) => <div key={String(label)} className="rounded-lg bg-slate-50 p-2"><div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">{label}</div><div className="mt-1 text-[10px] text-slate-800">{Array.isArray(value) && value.length ? value.map(detailText).join(" · ") : "No relationships reported"}</div></div>)}
+                ] as Array<[string, unknown]>).map(([label, value]) => <div key={label} className="rounded-lg bg-slate-50 p-2"><div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">{label}</div><div className="mt-1 text-[10px] text-slate-800">{Array.isArray(value) && value.length ? value.map((item: unknown) => detailText(item)).join(" · ") : "No relationships reported"}</div></div>)}
               </div>
             ) : <p className="mt-2 text-xs text-slate-600">No canonical dependency relationships were reported for this exact snapshot.</p>}
               {dependencies?.relationship_summary ? <p className="mt-2 text-[10px] leading-5 text-slate-600">{dependencies.relationship_summary}</p> : null}
