@@ -786,12 +786,18 @@ function PTLInvestigationsSection({
   selectedClaim: PTLInstitutionalClaim | null;
 }) {
   const [purpose, setPurpose] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [data, setData] = useState<PTLInstitutionalClaimVersionInvestigations | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [dataState, setDataState] = useState<{
+    key: string;
+    value: PTLInstitutionalClaimVersionInvestigations;
+  } | null>(null);
+  const [errorState, setErrorState] = useState<{ key: string; message: string } | null>(null);
+  const [loadingKey, setLoadingKey] = useState("");
   const selectedKey = selectedClaim?.claim_id && selectedClaim.version_number
     ? `${workspaceId}:${subjectId}:${selectedClaim.claim_id}:${selectedClaim.version_number}`
     : "";
+  const data = dataState?.key === selectedKey ? dataState.value : null;
+  const error = errorState?.key === selectedKey ? errorState.message : null;
+  const loading = Boolean(selectedKey) && loadingKey === selectedKey;
   const selectedKeyRef = useRef(selectedKey);
   const requestSequenceRef = useRef(0);
 
@@ -803,23 +809,13 @@ function PTLInvestigationsSection({
     };
   }, [selectedKey]);
 
-  useEffect(() => {
-    requestSequenceRef.current += 1;
-    setData(null);
-    setError(null);
-    setLoading(false);
-    return () => {
-      requestSequenceRef.current += 1;
-    };
-  }, [selectedKey]);
-
   const readCases = async () => {
     if (!selectedClaim?.claim_id || !selectedClaim.version_number || purpose.trim().length < 8 || loading) return;
     const requestKey = selectedKey;
     const requestSequence = requestSequenceRef.current + 1;
     requestSequenceRef.current = requestSequence;
-    setLoading(true);
-    setError(null);
+    setLoadingKey(requestKey);
+    setErrorState(null);
     try {
       const loaded = await getPTLInstitutionalClaimVersionInvestigations(
         workspaceId,
@@ -837,13 +833,16 @@ function PTLInvestigationsSection({
         throw new Error("The returned IIS projection does not match this exact workspace, subject, claim and version.");
       }
       if (requestSequenceRef.current !== requestSequence || selectedKeyRef.current !== requestKey) return;
-      setData(loaded);
+      setDataState({ key: requestKey, value: loaded });
     } catch (failure) {
       if (requestSequenceRef.current !== requestSequence || selectedKeyRef.current !== requestKey) return;
-      setError(failure instanceof Error ? failure.message : "The authorized IIS projection is unavailable.");
+      setErrorState({
+        key: requestKey,
+        message: failure instanceof Error ? failure.message : "The authorized IIS projection is unavailable.",
+      });
     } finally {
       if (requestSequenceRef.current === requestSequence && selectedKeyRef.current === requestKey) {
-        setLoading(false);
+        setLoadingKey("");
       }
     }
   };
