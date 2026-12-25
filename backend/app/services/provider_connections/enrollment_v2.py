@@ -1573,6 +1573,53 @@ class ProviderEnrollmentService:
                 "expires_at": discovery["expires_at"],
                 "accounts": discovery["accounts"],
             }
+        if not failed and command.command_type in {"synchronize_history", "synchronize_incremental"}:
+            records = safe_response.get("records")
+            if not isinstance(records, list) or len(records) > 500:
+                raise ProviderEnrollmentError(
+                    "connector_sync_records_invalid",
+                    "A successful synchronization command must return a records array containing at most 500 evidence records.",
+                    http_status=422,
+                )
+
+            blocked_account_keys = {
+                "account_id", "accountid", "ctid_trader_account_id",
+                "ctidtraderaccountid", "broker_account_id", "brokeraccountid",
+                "provider_account_id", "provideraccountid", "account_number",
+                "accountnumber", "login",
+            }
+
+            def redact_raw_payload(value: Any) -> Any:
+                if isinstance(value, Mapping):
+                    return {
+                        str(key): redact_raw_payload(item)
+                        for key, item in value.items()
+                        if str(key).strip().lower() not in blocked_account_keys
+                    }
+                if isinstance(value, list):
+                    return [redact_raw_payload(item) for item in value]
+                return value
+
+            sanitized_records: list[dict[str, Any]] = []
+            for record in records:
+                if not isinstance(record, Mapping):
+                    raise ProviderEnrollmentError(
+                        "connector_sync_record_invalid",
+                        "Every synchronization record must be a JSON object.",
+                        http_status=422,
+                    )
+                sanitized = dict(record)
+                if "raw_payload" in sanitized:
+                    if not isinstance(sanitized["raw_payload"], Mapping):
+                        raise ProviderEnrollmentError(
+                            "connector_sync_raw_payload_invalid",
+                            "The raw_payload field must be a JSON object.",
+                            http_status=422,
+                        )
+                    sanitized["raw_payload"] = redact_raw_payload(sanitized["raw_payload"])
+                sanitized_records.append(sanitized)
+            safe_response["records"] = sanitized_records
+
         now = _utcnow()
         command.response_json = safe_response
         command.status = "failed" if failed else "completed"
