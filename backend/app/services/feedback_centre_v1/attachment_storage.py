@@ -150,10 +150,19 @@ class S3FeedbackAttachmentStorage:
             self.delete_all_versions(quarantine_key)
             return clean_version
         except FeedbackAttachmentStorageError:
+            try:
+                self.delete_all_versions(clean_key)
+            except FeedbackAttachmentStorageError:
+                # The database remains QUARANTINED and the clean key is never
+                # advertised; the expiry cleanup worker retries storage deletion.
+                pass
             raise
         except Exception:
             # Never advertise a clean key if promotion or quarantine removal failed.
-            self.delete_all_versions(clean_key)
+            try:
+                self.delete_all_versions(clean_key)
+            except FeedbackAttachmentStorageError:
+                pass
             raise FeedbackAttachmentStorageError("FEEDBACK_ATTACHMENT_CLEAN_PROMOTION_FAILED") from None
 
     def get(self, key: str, version_id: str | None = None) -> bytes:
