@@ -36,6 +36,11 @@ from app.api.authorization_v2_deps import (
 )
 from app.core.db import get_db
 from app.core.config import settings
+from app.core.rls_context import set_rls_workspace_context
+from app.services.provider_connections.enrollment_v2 import (
+    ProviderEnrollmentError,
+    provider_enrollment_service,
+)
 from app.services.authorization_v2.capabilities import IDENTITY_MANAGE, EVIDENCE_ACQUISITION_MANAGE
 from app.services.provider_connections.desktop_agent_binding import (
     DesktopAgentBindingValidationError,
@@ -225,6 +230,16 @@ class PairingRedeemPayload(BaseModel):
     agent_label: StrictStr = Field(min_length=1, max_length=80)
     agent_version: StrictStr = Field(min_length=1, max_length=32)
     platform: StrictStr = Field(pattern=r"^windows$")
+
+
+class AgentProviderConnectorCreatePayload(BaseModel):
+    """Agent-authenticated registration of one enrollment-specific public key."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    public_key: StrictStr = Field(min_length=80, max_length=4096)
+    software_name: StrictStr = Field(min_length=1, max_length=96)
+    software_version: StrictStr = Field(min_length=1, max_length=64)
+    device_label: StrictStr = Field(min_length=1, max_length=128)
 
 
 
@@ -1651,3 +1666,97 @@ async def agent_stream(
         except Exception:
             pass
         db.close()
+
+
+@router.post(
+    "/agents/{agent_id}/provider-enrollments/{enrollment_id}/connector",
+    status_code=201,
+)
+def register_agent_provider_enrollment_connector(
+    agent_id: UUID,
+    enrollment_id: UUID,
+    payload: AgentProviderConnectorCreatePayload,
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+):
+    """Register one enrollment-specific connector key from its already-paired Agent.
+
+    The Agent bearer is never reused as a provider connector token. It proves
+    the registered Agent identity; the workspace user and enrollment owner are
+    then verified before TTL stores the new public key and issues a one-time
+    Ed25519 pairing challenge.
+    """
+    if not bool(getattr(settings, "PROVIDER_ENROLLMENT_ENABLED", False)):
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "provider_enrollment_v2_not_enabled"},
+        )
+
+    token = _require_agent_bearer(request.headers.get("authorization"))
+    token_hash = _sha256(token)
+    try:
+        agent = _execute_scalar(
+            db,
+            """
+            SELECT workspace_id, created_by_user_id, agent_label, agent_version
+              FROM public.ttl_windows_agent_authenticate_provider_enrollment_v1(
+                    CAST(:agent_id AS uuid),
+                    CAST(:token_hash AS char(64))
+              )
+            """,
+            {"agent_id": str(agent_id), "token_hash": token_hash},
+        )
+        if agent is None:
+            db.rollback()
+            raise HTTPException(
+                status_code=401,
+                detail={"code": "agent_credential_invalid_or_workspace_access_revoked"},
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+
+        workspace_id = int(agent.workspace_id)
+        owner_user_id = int(agent.created_by_user_id)
+        if workspace_id <= 0 or owner_user_id <= 0:
+            db.rollback()
+            raise HTTPException(status_code=401, detail={"code": "agent_identity_invalid"})
+
+        # The SECDEF verifier above binds the bearer to the exact active Agent
+        # row and confirms its creator is still an active workspace member.
+        # Only then may this request establish a human workspace RLS context.
+        set_rls_workspace_context(
+            db,
+            user_id=owner_user_id,
+            workspace_id=workspace_id,
+        )
+        result = provider_enrollment_service.attach_connector(
+            db,
+            workspace_id=workspace_id,
+            enrollment_id=str(enrollment_id),
+            user_id=owner_user_id,
+            public_key=payload.public_key,
+            software_name=payload.software_name,
+            software_version=payload.software_version,
+            device_label=payload.device_label,
+        )
+        db.commit()
+        _no_store(response)
+        return result
+    except HTTPException:
+        db.rollback()
+        raise
+    except ProviderEnrollmentError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=int(exc.http_status),
+            detail={"code": exc.code, "message": exc.message},
+        ) from None
+    except SQLAlchemyError as exc:
+        db.rollback()
+        raise _function_not_installed(exc) from exc
+    except Exception:
+        db.rollback()
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "agent_provider_connector_registration_unavailable"},
+        ) from None
