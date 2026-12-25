@@ -428,7 +428,9 @@ DECLARE
   v_scan boolean := COALESCE(NULLIF(current_setting('ttl.feedback_attachment_scan_access',true),''),'false')='true';
   v_manage boolean := COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true'
     AND COALESCE(NULLIF(current_setting('ttl.feedback_record_manage',true),''),'false')='true';
-  v_purge boolean := COALESCE(NULLIF(current_setting('ttl.feedback_attachment_purge_access',true),''),'false')='true';
+  v_purge boolean := COALESCE(NULLIF(current_setting('ttl.feedback_attachment_purge_access',true),''),'false')='true'
+    AND COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true'
+    AND COALESCE(NULLIF(current_setting('ttl.feedback_record_manage',true),''),'false')='true';
   v_closed_at timestamptz;
 BEGIN
   IF NEW.attachment_id <> OLD.attachment_id
@@ -455,6 +457,12 @@ BEGIN
        AND (NEW.opaque_storage_key NOT LIKE 'feedback/quarantine/%'
          OR NEW.storage_version_id IS NULL OR NEW.uploaded_at IS NULL) THEN
       RAISE EXCEPTION 'FEEDBACK_ATTACHMENT_QUARANTINE_METADATA_REQUIRED';
+    END IF;
+    IF NEW.scan_status='EXPIRED'
+       AND (OLD.upload_expires_at > now()
+         OR NEW.storage_version_id IS NOT NULL
+         OR NEW.retention_state <> 'UNSET') THEN
+      RAISE EXCEPTION 'FEEDBACK_ATTACHMENT_INTENT_EXPIRY_TRANSITION_INVALID';
     END IF;
     IF NEW.scan_status='CLEAN'
        AND (NEW.retention_policy_code IS NULL
@@ -487,8 +495,7 @@ BEGIN
        OR OLD.retention_state <> 'ACTIVE'
        OR OLD.retention_expires_at IS NOT NULL
        OR NEW.retention_state <> 'ACTIVE'
-       OR NEW.retention_expires_at IS NULL
-       OR NEW.retention_expires_at <= now() THEN
+       OR NEW.retention_expires_at IS NULL THEN
       RAISE EXCEPTION 'FEEDBACK_ATTACHMENT_RETENTION_START_TRANSITION_INVALID';
     END IF;
     SELECT i.closed_at INTO v_closed_at
