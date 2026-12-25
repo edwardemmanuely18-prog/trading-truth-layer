@@ -57,7 +57,7 @@ def test_ten_institutional_intelligence_routes_are_registered_under_existing_ptl
 
     assert "require_v2_domain_evidence_registry_read_only" in evidence_dependencies["dependencies"]
     assert "require_registry_core_access" in evidence_dependencies["dependencies"]
-    assert "require_market_environment_page_access" in market_context["dependencies"]
+    assert "require_market_environment_claim_context_read_only" in market_context["dependencies"]
     assert "require_case_access" in investigations["dependencies"]
     assert "X-IIS-Access-Purpose" in investigations["required_headers"]
     assert investigations["case_access_policy_required"] is True
@@ -65,7 +65,7 @@ def test_ten_institutional_intelligence_routes_are_registered_under_existing_ptl
 
     # The separately authorized Market Environment reader is intentionally
     # not a dependency of the Evidence Registry / Claim Operations endpoint.
-    assert "require_market_environment_page_access" not in evidence_dependencies["dependencies"]
+    assert "require_market_environment_claim_context_read_only" not in evidence_dependencies["dependencies"]
 
 
 def test_institutional_profile_routes_have_separate_domain_level_guards():
