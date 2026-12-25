@@ -84,6 +84,7 @@ _CONTEXT_KEYS = (
     "feedback_access_manage",
     "feedback_shared_read",
     "feedback_attachment_scan_access",
+    "feedback_attachment_purge_access",
 )
 
 _SET_CONTEXT_SQL = text(
@@ -121,7 +122,8 @@ _SET_CONTEXT_SQL = text(
         set_config('ttl.feedback_security_access', :feedback_security_access, true),
         set_config('ttl.feedback_access_manage', :feedback_access_manage, true),
         set_config('ttl.feedback_shared_read', :feedback_shared_read, true),
-        set_config('ttl.feedback_attachment_scan_access', :feedback_attachment_scan_access, true)
+        set_config('ttl.feedback_attachment_scan_access', :feedback_attachment_scan_access, true),
+        set_config('ttl.feedback_attachment_purge_access', :feedback_attachment_purge_access, true)
     """
 )
 
@@ -525,6 +527,7 @@ def set_rls_context(
     feedback_access_manage: Any = _UNSET,
     feedback_shared_read: Any = _UNSET,
     feedback_attachment_scan_access: Any = _UNSET,
+    feedback_attachment_purge_access: Any = _UNSET,
 ) -> dict[str, str]:
     """Merge validated context values and apply them to the active transaction.
 
@@ -566,6 +569,7 @@ def set_rls_context(
         "feedback_access_manage": lambda v: "true" if bool(v) else "",
         "feedback_shared_read": lambda v: "true" if bool(v) else "",
         "feedback_attachment_scan_access": lambda v: "true" if bool(v) else "",
+        "feedback_attachment_purge_access": lambda v: "true" if bool(v) else "",
     }
     supplied = {
         "user_id": user_id,
@@ -601,6 +605,7 @@ def set_rls_context(
         "feedback_access_manage": feedback_access_manage,
         "feedback_shared_read": feedback_shared_read,
         "feedback_attachment_scan_access": feedback_attachment_scan_access,
+        "feedback_attachment_purge_access": feedback_attachment_purge_access,
     }
     for key, value in supplied.items():
         if value is _UNSET:
@@ -848,6 +853,7 @@ def set_rls_feedback_context(
     access_manage: bool = False,
     shared_read: bool = False,
     attachment_scan_access: bool = False,
+    attachment_purge_access: bool = False,
 ) -> dict[str, str]:
     """Set request-local Feedback Centre RLS context after server authorization.
 
@@ -875,6 +881,8 @@ def set_rls_feedback_context(
         raise RuntimeError("FEEDBACK_SHARED_READ_REQUIRES_VERIFIED_WORKSPACE")
     if attachment_scan_access and not values.get("workspace_id"):
         raise RuntimeError("FEEDBACK_ATTACHMENT_SCAN_REQUIRES_VERIFIED_WORKSPACE")
+    if attachment_purge_access and not (platform_access and record_manage):
+        raise RuntimeError("FEEDBACK_ATTACHMENT_PURGE_REQUIRES_PLATFORM_MANAGE_CONTEXT")
     return set_rls_context(
         session,
         feedback_platform_access=platform_access,
@@ -884,6 +892,7 @@ def set_rls_feedback_context(
         feedback_access_manage=access_manage,
         feedback_shared_read=shared_read,
         feedback_attachment_scan_access=attachment_scan_access,
+        feedback_attachment_purge_access=attachment_purge_access,
     )
 
 def set_rls_platform_user_directory_context(session: Session) -> dict[str, str]:
