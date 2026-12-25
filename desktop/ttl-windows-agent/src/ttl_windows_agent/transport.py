@@ -79,6 +79,8 @@ class AgentTransportClient:
         connector=websocket_connect,
         http_client_factory=httpx.AsyncClient,
         random_source=random.random,
+        provider_enrollment_poll_interval_seconds: float = 60.0,
+        provider_connector_pairing_client: Any | None = None,
     ) -> None:
         self.identity = identity
         self.state_store = state_store
@@ -87,6 +89,11 @@ class AgentTransportClient:
         self.connector = connector
         self.http_client_factory = http_client_factory
         self.random_source = random_source
+        self.provider_enrollment_poll_interval_seconds = max(
+            30.0, min(300.0, float(provider_enrollment_poll_interval_seconds))
+        )
+        self.provider_connector_pairing_client = provider_connector_pairing_client
+        self._next_provider_enrollment_poll_at = 0.0
 
     async def run_forever(self, stop_event: threading.Event) -> None:
         attempt = 0
@@ -231,6 +238,13 @@ class AgentTransportClient:
                             raise AgentTransportError("Inventory acknowledgement did not match the request.")
                         self.state_store.update(last_inventory_sha256=inventory_sha256)
 
+                # Discover only owner-scoped, connector-capable provider
+                # enrollments. Pairing uses a separate per-enrollment Ed25519
+                # key and DPAPI-protected bearer; the Agent identity and its
+                # existing MT5 command channel remain unchanged.
+                if not stop_event.is_set():
+                    await self._poll_provider_enrollments_once()
+
                 # Commands are fetched over authenticated HTTPS. The WebSocket
                 # remains the heartbeat/inventory channel; provider operations
                 # are bounded request/response work items, never unsolicited
@@ -245,6 +259,115 @@ class AgentTransportClient:
             cloud_connection_state="disconnected",
             cloud_disconnected_at=datetime.now(timezone.utc).isoformat(),
         )
+
+    async def _poll_provider_enrollments_once(self) -> bool:
+        """Discover and pair eligible owner-scoped connector enrollments."""
+        now = asyncio.get_running_loop().time()
+        if now < self._next_provider_enrollment_poll_at:
+            return False
+        self._next_provider_enrollment_poll_at = now + self.provider_enrollment_poll_interval_seconds
+
+        url = (
+            f"{self.identity.api_base_url}/api/ttl-windows-agent/v1/"
+            f"agents/{self.identity.agent_id}/provider-enrollments"
+        )
+        headers = {"Authorization": f"Bearer {self.identity.access_token}"}
+        try:
+            async with self.http_client_factory(
+                verify=True,
+                timeout=httpx.Timeout(15.0, connect=8.0),
+                follow_redirects=False,
+            ) as client:
+                response = await client.get(url, headers=headers)
+                # Enrollment remains disabled until the deployment gate is
+                # deliberately enabled. This is not an Agent authorization error.
+                if response.status_code in {404, 503}:
+                    return False
+                if response.status_code in {401, 403, 410}:
+                    raise AgentAuthorizationError(
+                        "Agent provider enrollment discovery is no longer authorized.",
+                        revoked=response.status_code == 410,
+                    )
+                response.raise_for_status()
+                body = response.json()
+        except AgentAuthorizationError:
+            raise
+        except (httpx.HTTPError, ValueError) as exc:
+            self.logger.warning(
+                "Agent provider enrollment discovery unavailable; error_type=%s",
+                type(exc).__name__,
+            )
+            return False
+
+        enrollments = body.get("enrollments") if isinstance(body, dict) else None
+        if (
+            not isinstance(body, dict)
+            or body.get("schema_version") != 1
+            or not isinstance(enrollments, list)
+        ):
+            self.logger.warning("Agent provider enrollment response rejected; reason=invalid_shape")
+            return False
+
+        if self.provider_connector_pairing_client is None:
+            from .provider_connector_identity import (
+                ProviderConnectorIdentityStore,
+                ProviderConnectorPairingClient,
+            )
+
+            store = ProviderConnectorIdentityStore(self.state_store.state_file.parent)
+            self.provider_connector_pairing_client = ProviderConnectorPairingClient(
+                identity_store=store,
+                timeout_seconds=15.0,
+                client_factory=self.http_client_factory,
+            )
+
+        paired_count = 0
+        for enrollment in enrollments[:50]:
+            if not isinstance(enrollment, dict):
+                continue
+            enrollment_id = enrollment.get("enrollment_id")
+            provider_key = enrollment.get("provider_key")
+            if not isinstance(enrollment_id, str) or not isinstance(provider_key, str):
+                continue
+            if enrollment.get("status") in {"completed", "cancelled", "expired", "failed"}:
+                continue
+            try:
+                await self.provider_connector_pairing_client.pair_enrollment(
+                    device_identity=self.identity,
+                    workspace_id=int(body.get("workspace_id") or self._agent_workspace_id(enrollment)),
+                    enrollment_id=enrollment_id,
+                    provider_key=provider_key,
+                    software_name="TTL Windows Agent",
+                    software_version=__version__,
+                    device_label="Customer Windows computer",
+                )
+                paired_count += 1
+                self.logger.info(
+                    "Provider connector paired; provider_key=%s",
+                    provider_key[:48],
+                )
+            except Exception as exc:
+                # Never log pairing challenges, bearer credentials, public
+                # identity material, customer labels, or raw exception text.
+                self.logger.warning(
+                    "Provider connector pairing unavailable; provider_key=%s error_type=%s",
+                    provider_key[:48],
+                    type(exc).__name__,
+                )
+        return paired_count > 0
+
+    @staticmethod
+    def _agent_workspace_id(enrollment: dict[str, Any]) -> int:
+        workspace_id = enrollment.get("workspace_id")
+        if isinstance(workspace_id, bool):
+            raise AgentTransportError("Provider enrollment workspace identity is invalid.")
+        try:
+            value = int(workspace_id)
+        except (TypeError, ValueError) as exc:
+            raise AgentTransportError("Provider enrollment workspace identity is invalid.") from exc
+        if value <= 0:
+            raise AgentTransportError("Provider enrollment workspace identity is invalid.")
+        return value
 
     async def _poll_agent_command_once(self) -> bool:
         """Claim and execute at most one bounded Agent command per heartbeat."""
