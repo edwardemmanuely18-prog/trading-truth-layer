@@ -8,6 +8,19 @@ from uuid import UUID
 SUBJECT_ID = UUID("00000000-0000-0000-0000-000000000123")
 
 
+def _db_session():
+    from app.core.rls_context import RLS_CONTEXT_INFO_KEY
+
+    return SimpleNamespace(
+        info={
+            RLS_CONTEXT_INFO_KEY: {
+                "user_id": "1",
+                "workspace_id": "1",
+            }
+        }
+    )
+
+
 def _claim(claim_type: str = "COMPLIANCE", pillar_number: int = 10):
     return SimpleNamespace(
         specification=SimpleNamespace(
@@ -64,7 +77,7 @@ def test_native_analytics_projection_is_exact_version_hash_matched(monkeypatch):
         subject_id=SUBJECT_ID,
         claim_id=59,
         version_number=1,
-        db=object(),
+        db=_db_session(),
         ucs=object(),
     )
 
@@ -90,7 +103,7 @@ def test_native_analytics_withholds_a_snapshot_whose_claim_hash_does_not_match(m
         subject_id=SUBJECT_ID,
         claim_id=59,
         version_number=1,
-        db=object(),
+        db=_db_session(),
         ucs=object(),
     )
 
@@ -118,7 +131,7 @@ def _assert_tps_ownership(route, claim_type: str, pillar_number: int, monkeypatc
         subject_id=SUBJECT_ID,
         claim_id=59,
         version_number=1,
-        db=object(),
+        db=_db_session(),
         ucs=object(),
     )
 
@@ -142,7 +155,7 @@ def test_evidence_dependency_projection_withholds_stale_hash_mismatch(monkeypatc
         subject_id=SUBJECT_ID,
         claim_id=59,
         version_number=1,
-        db=object(),
+        db=_db_session(),
         ucs=object(),
     )
 
@@ -168,6 +181,9 @@ def test_market_context_is_separately_gated_and_exact_version_scoped(monkeypatch
             return None
 
     class DB:
+        def __init__(self):
+            self.info = _db_session().info
+
         def query(self, *args):
             return Query()
 
@@ -240,7 +256,7 @@ def test_claim_bound_iis_projection_filters_exact_claim_subject_and_version(monk
         version_number=1,
         access_purpose="Review exact claim version for PTL acceptance.",
         authorization=SimpleNamespace(user_id="user-100"),
-        db=object(),
+        db=_db_session(),
         ucs=object(),
     )
 
