@@ -782,6 +782,8 @@ def confirm_customer_feedback_attachment(
     )
     if item is None or item.feedback_type_code == "security_privacy":
         raise FeedbackAttachmentNotFound("FEEDBACK_ATTACHMENT_PARENT_NOT_FOUND")
+    if item.workflow_status in {"CLOSED", "DUPLICATE"}:
+        raise FeedbackAttachmentConflict("FEEDBACK_ATTACHMENT_PARENT_CLOSED")
     attachment = (
         db.query(FeedbackAttachmentV1)
         .filter(
