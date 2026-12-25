@@ -852,6 +852,83 @@ def _report_document(*, artifact_id: UUID, artifact_version: int, artifact_type:
     )
 
 
+def _publication_readiness(row: PTLArtifactV2) -> dict[str, Any]:
+    """Describe source-specific report-publication readiness without granting access."""
+    artifact_type = str(row.artifact_type or "").strip().upper()
+    metadata = _mapping(row.artifact_metadata_json)
+    binding = metadata.get("public_report_verification_v2")
+    if not isinstance(binding, Mapping):
+        binding = {}
+
+    report_id = str(binding.get("report_id") or "").strip()
+    locator_valid = bool(
+        str(binding.get("status") or "").strip().upper() == "PENDING_PUBLICATION"
+        and str(binding.get("qr_role") or "").strip().upper() == "PUBLIC_REPORT_VERIFICATION_LOCATOR_V2"
+        and re.fullmatch(r"RPT2-[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}", report_id)
+        and str(binding.get("verification_path") or "") == f"/verify/report/{report_id}"
+    )
+    aiv2_hash = str(getattr(row, "integrity_manifest_sha256", "") or "").strip().lower()
+    aiv2_linked = bool(
+        getattr(row, "integrity_artifact_id", None)
+        and getattr(row, "integrity_artifact_version", None)
+        and int(getattr(row, "integrity_artifact_version", 0) or 0) == int(row.artifact_version)
+        and re.fullmatch(r"[0-9a-f]{64}", aiv2_hash)
+    )
+
+    blockers: list[str] = []
+    handoff_id: str | None = None
+    if artifact_type == "ALLOCATOR_DUE_DILIGENCE_REPORT":
+        adapter_supported = True
+        if not locator_valid:
+            blockers.append("Generate a new immutable version with a valid RPT2 publication locator.")
+        if not aiv2_linked:
+            blockers.append("The exact artifact version is not linked to an AIV2 registration.")
+        candidate = locator_valid and aiv2_linked
+    elif artifact_type == "INVESTIGATION_REPORT_PROJECTION":
+        adapter_supported = True
+        handoff_id = str(metadata.get("handoff_id") or "").strip() or None
+        if not locator_valid:
+            blockers.append("Generate a new immutable IIS projection with a valid RPT2 publication locator.")
+        if not aiv2_linked:
+            blockers.append("The exact IIS projection is not linked to an AIV2 registration.")
+        if not handoff_id or not handoff_id.startswith("IIS-RPT-DIST-"):
+            blockers.append("An accepted IIS-to-PTL report handoff is required.")
+        candidate = locator_valid and aiv2_linked and bool(handoff_id and handoff_id.startswith("IIS-RPT-DIST-"))
+    elif artifact_type in {"VERIFICATION_CERTIFICATE", "INSTITUTIONAL_CLAIM_REPORT"}:
+        adapter_supported = False
+        candidate = False
+        blockers.extend([
+            "A claim-specific report-publication source adapter is not yet implemented.",
+            "The exact claim version requires a report-level RPT2 identity before it can enter this review workflow.",
+        ])
+        if not aiv2_linked:
+            blockers.append("The exact artifact version is not linked to an AIV2 registration.")
+    elif artifact_type == "EVIDENCE_BUNDLE":
+        adapter_supported = False
+        candidate = False
+        blockers.extend([
+            "Evidence Bundles are private packages, not public report-summary records.",
+            "A package-specific manifest, AIV2 registration and recipient file-access grant are required.",
+        ])
+        if not aiv2_linked:
+            blockers.append("The exact package version is not linked to an AIV2 registration.")
+    else:
+        adapter_supported = False
+        candidate = False
+        blockers.append("This artifact type is not supported by PTL report publication.")
+
+    return {
+        "source_adapter_supported": adapter_supported,
+        "rpt2_locator_status": "PENDING_PUBLICATION" if locator_valid else ("INVALID" if binding else "MISSING"),
+        "aiv2_link_present": aiv2_linked,
+        "candidate_for_review": bool(candidate),
+        "handoff_id": handoff_id,
+        "public_summary_only": True,
+        "pdf_file_access_authorized": False,
+        "blockers": blockers,
+    }
+
+
 def _serialize(row: PTLArtifactV2, *, include_lineage: bool = True) -> dict[str, Any]:
     result = {
         "artifact_id": str(row.artifact_id),
@@ -883,6 +960,7 @@ def _serialize(row: PTLArtifactV2, *, include_lineage: bool = True) -> dict[str,
         }
     else:
         result["integrity"] = None
+    result["publication_readiness"] = _publication_readiness(row)
     if include_lineage:
         lineage = _mapping(row.source_lineage_json)
         result["source_summary"] = {
