@@ -1550,6 +1550,7 @@ def get_institutional_subject_claim_version_investigations(
             claim_id=claim_id,
             limit=_MAX_IIS_CASES,
             subject_reference={"type": "INSTITUTION", "id": profile_id},
+            version_number=version_number,
         )
     except EntitlementError as exc:
         raise HTTPException(status_code=exc.http_status, detail={"code": exc.code, "message": exc.message}) from exc
