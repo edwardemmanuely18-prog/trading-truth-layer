@@ -315,6 +315,26 @@ function ClaimCard({
               </div>
               {decision.summary ? <p className="rounded-lg border border-slate-200 p-3 text-[10px] leading-5 text-slate-700">{detailText(decision.summary)}</p> : null}
               <div className="rounded-lg border border-slate-200 p-3">
+                <div className="text-[10px] font-semibold text-slate-900">Canonical decision question and scope</div>
+                <div className="mt-2 space-y-2">
+                  {[
+                    ["Canonical question", detailRecord(assessment.questions).canonical_question],
+                    ["Submitted question", detailRecord(assessment.questions).submitted_question],
+                    ["Effective decision question", detailRecord(assessment.questions).effective_decision_question],
+                    ["Alignment limitation", detailRecord(assessment.questions).alignment_limitation],
+                  ].map(([label, value]) => (
+                    <div key={String(label)} className="rounded-lg bg-slate-50 p-2">
+                      <div className="text-[9px] text-slate-500">{label}</div>
+                      <div className="mt-1 text-[10px] leading-4 text-slate-800">{detailText(value)}</div>
+                    </div>
+                  ))}
+                  <div className="text-[9px] text-slate-500">
+                    Declared period: {detailText(detailRecord(assessment.declared_period).start)} – {detailText(detailRecord(assessment.declared_period).end)} ·
+                    Observed evidence period: {detailText(detailRecord(assessment.observed_evidence_period).start)} – {detailText(detailRecord(assessment.observed_evidence_period).end)}
+                  </div>
+                </div>
+              </div>
+              <div className="rounded-lg border border-slate-200 p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h4 className="text-[10px] font-semibold text-slate-900">Requirement-by-requirement assessment</h4>
                   <StatusPill>{requirementAssessments.length} returned</StatusPill>
@@ -386,10 +406,6 @@ function ClaimCard({
               <div className="grid gap-2 lg:grid-cols-2">
                 <DetailItems title="Relationship dependencies" items={relationshipItems} />
                 <DetailItems title="Evidence-backed relationship edges" items={evidenceBackedEdges} />
-              </div>
-              <div className="grid gap-2 lg:grid-cols-2">
-                <DetailItems title="Key findings" items={Array.isArray(detailRecord(decisionIntelligence.key_findings).items) ? detailRecord(decisionIntelligence.key_findings).items as Array<Record<string, unknown>> : []} />
-                <DetailItems title="Evidence limitations" items={Array.isArray(detailRecord(evidenceQuality.weaknesses_limitations).items) ? detailRecord(evidenceQuality.weaknesses_limitations).items as Array<Record<string, unknown>> : []} />
               </div>
               <div className="rounded-lg border border-slate-200 p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -847,6 +863,7 @@ function PTLInvestigationsSection({
                       <div className="mt-3 grid gap-3 lg:grid-cols-2">
                         <DetailItems title="Authorized findings" items={item.findings} />
                         <DetailItems title="Remediations" items={item.remediations} />
+                        <DetailItems title="Authorized case events" items={item.events} />
                       </div>
                     </article>
                   ))}
