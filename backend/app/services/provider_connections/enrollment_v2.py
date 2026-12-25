@@ -389,19 +389,18 @@ class ProviderEnrollmentService:
         Provider capability gates are checked again here so unavailable
         providers can never be surfaced to a device.
         """
-        bounded = max(1, min(int(limit), 50))
+        now = _utcnow()
         rows = (
             db.query(ProviderEnrollmentModel)
             .filter(
                 ProviderEnrollmentModel.workspace_id == int(workspace_id),
                 ProviderEnrollmentModel.created_by_user_id == int(user_id),
-                ProviderEnrollmentModel.expires_at > _utcnow(),
                 ProviderEnrollmentModel.status.notin_([
-                    "completed", "cancelled", "expired", "failed",
+                    "cancelled", "expired", "failed",
                 ]),
             )
-            .order_by(ProviderEnrollmentModel.created_at.asc())
-            .limit(bounded * 2)
+            .order_by(ProviderEnrollmentModel.created_at.desc())
+            .limit(bounded * 4)
             .all()
         )
         result: list[dict[str, Any]] = []
@@ -413,6 +412,41 @@ class ProviderEnrollmentService:
                 or descriptor.get("availability") != "available"
             ):
                 continue
+
+            connector = (
+                db.query(ProviderConnectorModel)
+                .filter(
+                    ProviderConnectorModel.workspace_id == int(workspace_id),
+                    ProviderConnectorModel.enrollment_id == row.id,
+                )
+                .order_by(ProviderConnectorModel.created_at.desc())
+                .first()
+            )
+            if connector is not None and (
+                connector.revoked_at is not None
+                or connector.status in {"revoked", "failed"}
+            ):
+                # An operator-revoked device must not be silently re-paired by
+                # the background Agent discovery loop.
+                continue
+
+            if str(row.status) == "completed":
+                # Finalized connections remain discoverable so an already
+                # paired native connector keeps its heartbeat lifecycle after
+                # the short-lived enrollment window has elapsed.
+                if (
+                    connector is None
+                    or connector.status not in {"paired", "connected", "degraded", "disconnected"}
+                    or connector.credential_token_hash is None
+                    or connector.credential_expires_at is None
+                    or _is_expired(connector.credential_expires_at)
+                ):
+                    continue
+            elif _is_expired(row.expires_at):
+                # Non-finalized enrollments are still bounded by their
+                # original 20-minute enrollment TTL.
+                continue
+
             result.append({
                 "enrollment_id": str(row.id),
                 "provider_key": str(row.provider_key),
@@ -420,6 +454,8 @@ class ProviderEnrollmentService:
                 "connection_name": str(row.connection_name),
                 "environment": str((row.metadata_json or {}).get("environment") or "demo"),
                 "expires_at": row.expires_at.isoformat() if row.expires_at else None,
+                "connector_id": str(connector.id) if connector is not None else None,
+                "connector_status": str(connector.status) if connector is not None else None,
             })
             if len(result) >= bounded:
                 break
