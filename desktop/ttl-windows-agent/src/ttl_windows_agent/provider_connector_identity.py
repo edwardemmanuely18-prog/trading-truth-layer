@@ -20,9 +20,16 @@ from .device_identity import DeviceIdentity, normalize_api_base_url
 
 
 class ProviderConnectorIdentityError(RuntimeError):
-    def __init__(self, message: str, *, http_status: int | None = None) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        http_status: int | None = None,
+        error_code: str | None = None,
+    ) -> None:
         super().__init__(message)
         self.http_status = http_status
+        self.error_code = error_code
 
 
 @dataclass(frozen=True, slots=True)
@@ -248,13 +255,23 @@ class ProviderConnectorCommandClient:
 
         status_code = int(getattr(response, "status_code", 0) or 0)
         if status_code < 200 or status_code >= 300:
-            if status_code in {401, 403, 404, 410}:
-                raise ProviderConnectorIdentityError(
-                    "The provider connector credential or command is no longer authorized.",
-                    http_status=status_code,
-                )
+            error_code = None
+            try:
+                error_body = response.json()
+                detail = error_body.get("detail") if isinstance(error_body, dict) else None
+                if isinstance(detail, dict):
+                    error_code = str(detail.get("code") or "") or None
+            except (ValueError, TypeError, AttributeError):
+                pass
+            message = (
+                "The provider connector credential or command is no longer authorized."
+                if status_code in {401, 403, 404, 410}
+                else f"Provider connector request was rejected (HTTP {status_code})."
+            )
             raise ProviderConnectorIdentityError(
-                f"Provider connector request was rejected (HTTP {status_code})."
+                message,
+                http_status=status_code,
+                error_code=error_code,
             )
         try:
             result = response.json()
@@ -353,7 +370,7 @@ class ProviderConnectorPairingClient:
         workspace_id: int,
         enrollment_id: str,
         provider_key: str,
-        force_repair: bool = false,
+        force_repair: bool = False,
         software_name: str = "TTL Windows Agent",
         software_version: str = "unknown",
         device_label: str = "Customer Windows computer",
