@@ -325,7 +325,7 @@ BEFORE UPDATE ON public.ttl_feedback_attachments_v1
 FOR EACH ROW EXECUTE FUNCTION public.ttl_feedback_attachment_guard_v1();
 
 CREATE OR REPLACE FUNCTION public.ttl_feedback_start_attachment_retention_on_close_v1()
-RETURNS trigger LANGUAGE plpgsql AS $
+RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF NEW.workflow_status IN ('CLOSED','DUPLICATE')
      AND (
@@ -348,7 +348,7 @@ BEGIN
   END IF;
   RETURN NEW;
 END;
-$;
+$$;
 
 DROP TRIGGER IF EXISTS trg_ttl_feedback_start_attachment_retention_on_close_v1
   ON public.ttl_feedback_items_v1;
