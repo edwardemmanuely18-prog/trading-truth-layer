@@ -197,10 +197,14 @@ class S3FeedbackAttachmentStorage:
                 ]
                 if objects:
                     for offset in range(0, len(objects), 1000):
-                        self._client.delete_objects(
+                        result = self._client.delete_objects(
                             **self._bucket_args(),
                             Delete={"Objects": objects[offset:offset + 1000], "Quiet": True},
                         )
+                        if result.get("Errors"):
+                            raise FeedbackAttachmentStorageError(
+                                "FEEDBACK_ATTACHMENT_STORAGE_DELETE_FAILED"
+                            )
                 if not response.get("IsTruncated"):
                     break
                 args["KeyMarker"] = response.get("NextKeyMarker")
