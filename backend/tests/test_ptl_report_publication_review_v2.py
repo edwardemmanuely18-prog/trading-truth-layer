@@ -286,3 +286,33 @@ def test_slice5_review_snapshot_persists_and_hash_binds_pre_rendered_rpt2_identi
     assert "ck_ttl_ptl_report_review_public_report_id_v2" in sql_text
     assert "trg_ttl_ptl_report_review_source_guard_v2" in preflight_text
     assert "DROP TABLE" not in sql_text and "TRUNCATE TABLE" not in sql_text and "DELETE FROM" not in sql_text
+
+
+def test_report_publication_review_listing_is_workspace_scoped_and_returns_actual_registry_state():
+    from pathlib import Path
+
+    service_path = Path(__file__).parents[1] / "app" / "services" / "public_report_verification_v2" / "report_publication_approval.py"
+    service = service_path.read_text(encoding="utf-8")
+    assert "def list_report_publication_reviews_v2(" in service
+    assert "_SELECT_REVIEW_IDS" in service
+    assert "_COUNT_REVIEWS" in service
+    assert "_SELECT_REPORT_PUBLICATION_STATE" in service
+    assert '"publication_status": publication_status' in service
+
+    route_path = Path(__file__).parents[1] / "app" / "api" / "routes" / "ptl_report_publication_v2.py"
+    route = route_path.read_text(encoding="utf-8")
+    assert '@router.get("/report-publication-reviews")' in route
+    assert 'require_route_policy("ptl.governance.publications.read")' in route
+    assert "list_report_publication_reviews_v2(" in route
+
+
+def test_ptl_artifact_publication_readiness_fails_closed_for_unsupported_types():
+    from pathlib import Path
+
+    service_path = Path(__file__).parents[1] / "app" / "services" / "public_trust_layer_v2" / "services" / "artifact_service.py"
+    service = service_path.read_text(encoding="utf-8")
+    assert "def _publication_readiness(" in service
+    assert '"candidate_for_review": bool(candidate)' in service
+    assert '"pdf_file_access_authorized": False' in service
+    assert "A claim-specific report-publication source adapter is not yet implemented." in service
+    assert "Evidence Bundles are private packages, not public report-summary records." in service

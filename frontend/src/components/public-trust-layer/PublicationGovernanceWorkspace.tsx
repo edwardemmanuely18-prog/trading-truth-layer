@@ -38,6 +38,7 @@ import {
 } from "@/lib/public-trust-layer-api";
 // TTL-PTL-RECIPIENT-REGISTRY-WORKSPACE-V5
 import RecipientRegistryManager from "./RecipientRegistryManager";
+import PTLReportPublicationWorkspace from "./PTLReportPublicationWorkspace";
 
 type Props = { workspaceId: number };
 
@@ -133,6 +134,7 @@ function ActionButton({
 }
 
 export default function PublicationGovernanceWorkspace({ workspaceId }: Props) {
+  const [activeArea, setActiveArea] = useState<"identity" | "reports">("identity");
   const [items, setItems] = useState<PTLGovernancePublication[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [detail, setDetail] = useState<PTLPublicationGovernanceDetail | null>(null);
@@ -316,6 +318,30 @@ export default function PublicationGovernanceWorkspace({ workspaceId }: Props) {
 
   return (
     <div className="space-y-5">
+      <div className="flex flex-wrap gap-2 rounded-xl border border-slate-200 bg-white p-2" role="tablist" aria-label="Publication governance areas">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeArea === "identity"}
+          onClick={() => setActiveArea("identity")}
+          className={`rounded-lg px-4 py-2 text-xs font-semibold ${activeArea === "identity" ? "bg-slate-950 text-white" : "text-slate-600 hover:bg-slate-100"}`}
+        >
+          Institutional profile &amp; recipients
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeArea === "reports"}
+          onClick={() => setActiveArea("reports")}
+          className={`rounded-lg px-4 py-2 text-xs font-semibold ${activeArea === "reports" ? "bg-slate-950 text-white" : "text-slate-600 hover:bg-slate-100"}`}
+        >
+          Report publication
+        </button>
+      </div>
+      {activeArea === "reports" ? (
+        <PTLReportPublicationWorkspace workspaceId={workspaceId} />
+      ) : (
+        <>
       {notice && (
         <div className={`flex items-start gap-2 rounded-xl border px-4 py-3 text-sm ${notice.tone === "success" ? "border-emerald-200 bg-emerald-50 text-emerald-900" : notice.tone === "error" ? "border-rose-200 bg-rose-50 text-rose-900" : "border-blue-200 bg-blue-50 text-blue-900"}`} role="status">
           {notice.tone === "success" ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" /> : <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />}
@@ -794,8 +820,10 @@ export default function PublicationGovernanceWorkspace({ workspaceId }: Props) {
 
       <div className="flex items-start gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-[11px] leading-5 text-slate-500">
         <LockKeyhole className="mt-0.5 h-4 w-4 shrink-0" />
-        <span>Recipient-facing output is restricted to the exact identity fields approved in an immutable disclosure snapshot. PTL-07 report artifacts remain internal previews; this governance page does not publish or grant access to their file bytes.</span>
+        <span>Identity grants authorize only the fields in their approved disclosure snapshot. Public report summaries are governed separately in the Report publication tab; original PDFs and Evidence Bundles remain private until a separate file-access grant is implemented.</span>
       </div>
+        </>
+      )}
     </div>
   );
 }

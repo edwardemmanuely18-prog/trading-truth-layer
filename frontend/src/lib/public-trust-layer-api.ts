@@ -2226,8 +2226,8 @@ export function getPTLReportPublicationReview(
 export function createPTLReportPublicationReview(
   workspaceId: number,
   payload: PTLReportPublicationReviewCreatePayload,
-): Promise<PTLReportPublicationReview> {
-  return apiFetch<PTLReportPublicationReview>(
+): Promise<{ review_id: string; public_report_id: string; report_type: string; report_title: string; report_version: number; report_series_id: string; projection_sha256: string; review_status: string; publication_authorized: false; public_url_created: false }> {
+  return apiFetch(
     `${workspaceRoot(workspaceId)}/report-publication-reviews`,
     { method: "POST", body: JSON.stringify(payload) },
   );
@@ -2241,8 +2241,8 @@ export function decidePTLReportPublicationReview(
     decision: "APPROVED" | "REJECTED";
     reason: string;
   },
-): Promise<PTLReportPublicationReview> {
-  return apiFetch<PTLReportPublicationReview>(
+): Promise<{ approval_stage: string; decision: string; actor_user_id: number; review_status: string; publication_authorized: false }> {
+  return apiFetch(
     `${workspaceRoot(workspaceId)}/report-publication-reviews/${encodeURIComponent(reviewId)}/decisions`,
     { method: "POST", body: JSON.stringify(payload) },
   );
@@ -2252,8 +2252,8 @@ export function publishPTLReportPublicationReview(
   workspaceId: number,
   reviewId: string,
   reason: string,
-): Promise<PTLReportPublicationReview> {
-  return apiFetch<PTLReportPublicationReview>(
+): Promise<Record<string, unknown>> {
+  return apiFetch(
     `${workspaceRoot(workspaceId)}/report-publication-reviews/${encodeURIComponent(reviewId)}/publish`,
     { method: "POST", body: JSON.stringify({ reason }) },
   );
