@@ -222,6 +222,11 @@ BEGIN
          OR NEW.opaque_storage_key NOT LIKE 'feedback/clean/%') THEN
       RAISE EXCEPTION 'FEEDBACK_ATTACHMENT_CLEAN_REQUIRES_SCAN_AND_RETENTION_POLICY';
     END IF;
+    IF OLD.scan_status='QUARANTINED' AND NEW.scan_status='CLEAN'
+       AND NEW.retention_duration_days IS DISTINCT FROM OLD.retention_duration_days
+       AND NEW.retention_duration_days NOT BETWEEN 1 AND 36500 THEN
+      RAISE EXCEPTION 'FEEDBACK_ATTACHMENT_RETENTION_DURATION_INVALID';
+    END IF;
     RETURN NEW;
   END IF;
 
