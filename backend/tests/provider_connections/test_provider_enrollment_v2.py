@@ -42,6 +42,7 @@ from app.services.provider_connections.persistence.memory import MemoryConnectio
 from app.services.provider_connections.ctrader_token_lifecycle import open_token_bundle
 import app.services.provider_connections.ctrader_enrollment as ctrader_enrollment_module
 import app.services.provider_connections.native_connector_enrollment as native_connector_enrollment_module
+from app.services.provider_connections.native_connector_enrollment import _native_raw_evidence
 
 
 ENROLLMENT_TABLES = [
@@ -1549,3 +1550,201 @@ def test_ctrader_desktop_finalization_uses_server_only_tokens_and_persists_ciphe
     assert "server-only-access-token" not in str(persisted)
     assert "server-only-refresh-token" not in str(persisted)
 
+
+
+def _native_evidence_context(**overrides):
+    values = {
+        "workspace_id": 41,
+        "provider_key": "test_native",
+        "provider_label": "Test Native",
+        "provider_connection_id": "connection-native-0001",
+        "account_ref": "a" * 64,
+        "account_projection": {
+            "account_name": "Demo portfolio",
+            "account_type": "Cash",
+            "currency": "USD",
+            "status": "active",
+        },
+        "environment": "demo",
+        "synchronization_id": "native:connector-1:command-1",
+        "synchronization_session": "connector-1",
+        "synchronization_batch": "command-1",
+        "sequence": 1,
+        "connector_id": "connector-1",
+        "connector_version": "1.2.0",
+        "connector_fingerprint": "b" * 64,
+        "enrollment_id": "enrollment-native-0001",
+        "provider_source_context_id": "psc-native-0001",
+        "command_id": "command-1",
+        "synchronization_method": "synchronize_history",
+    }
+    values.update(overrides)
+    return values
+
+
+def _native_trade_record(**overrides):
+    record = {
+        "evidence_type": "TRADE",
+        "status": "CLOSED",
+        "provider_ids": {"trade_id": "broker-trade-123"},
+        "instrument": {"symbol": "EURUSD", "asset_class": "FX"},
+        "trading": {
+            "side": "BUY",
+            "volume": 0.1,
+            "entry_price": 1.085,
+            "exit_price": 1.092,
+            "net_pnl": 70.0,
+            "currency": "USD",
+        },
+        "timing": {"opened_at": "2026-12-20T10:00:00Z", "closed_at": "2026-12-20T11:00:00Z"},
+        "raw_payload": {
+            "ticket": 123,
+            "accountId": "987654321",
+            "nested": {"broker_account_id": "987654321", "providerField": "preserved"},
+        },
+        "custom_fields": {"trade_status": "closed", "broker_trade_id": "broker-trade-123"},
+        "tags": ["native", "history"],
+    }
+    record.update(overrides)
+    return record
+
+
+def test_native_evidence_conversion_preserves_opaque_account_and_redacts_raw_identity():
+    record = _native_trade_record()
+    evidence = _native_raw_evidence(record, **_native_evidence_context())
+
+    assert evidence.evidence_type.value == "TRADE"
+    assert evidence.metadata.account.broker_account_id == "a" * 64
+    assert evidence.provider_ids.trade_id == "broker-trade-123"
+    assert evidence.instrument.symbol == "EURUSD"
+    assert evidence.trading.net_pnl == 70.0
+    assert evidence.timing.opened_at.isoformat() == "2026-12-20T10:00:00+00:00"
+    assert evidence.raw_payload == {
+        "ticket": 123,
+        "nested": {"providerField": "preserved"},
+    }
+    assert "987654321" not in str(evidence.to_dict())
+
+
+def test_native_evidence_hash_is_stable_across_history_and_incremental_replays():
+    record = _native_trade_record()
+    history = _native_raw_evidence(
+        record,
+        **_native_evidence_context(
+            synchronization_id="native:connector-1:history-1",
+            synchronization_batch="history-1",
+            command_id="history-1",
+            synchronization_method="synchronize_history",
+            sequence=1,
+        ),
+    )
+    incremental = _native_raw_evidence(
+        record,
+        **_native_evidence_context(
+            synchronization_id="native:connector-1:incremental-2",
+            synchronization_batch="incremental-2",
+            command_id="incremental-2",
+            synchronization_method="synchronize_incremental",
+            sequence=9,
+        ),
+    )
+
+    assert history.evidence_hash == incremental.evidence_hash
+    assert history.synchronization_id != incremental.synchronization_id
+
+
+@pytest.mark.parametrize(
+    ("record", "expected_code"),
+    [
+        (
+            {"evidence_type": "CUSTOM", "raw_payload": {}},
+            "native_evidence_type_not_supported",
+        ),
+        (
+            {
+                "evidence_type": "TRADE",
+                "provider_ids": {"trade_id": "trade-1"},
+                "timing": {"opened_at": "2026-12-20T10:00:00"},
+            },
+            "native_evidence_timestamp_timezone_required",
+        ),
+        (
+            {
+                "evidence_type": "TRADE",
+                "provider_ids": {"trade_id": "trade-1"},
+                "timing": {"opened_at": "2026-12-20T10:00:00Z"},
+                "trading": {"net_pnl": float("inf")},
+            },
+            "native_evidence_numeric_invalid",
+        ),
+    ],
+)
+def test_native_evidence_rejects_unsupported_or_malformed_records(record, expected_code):
+    with pytest.raises(ProviderEnrollmentError) as error:
+        _native_raw_evidence(record, **_native_evidence_context())
+    assert error.value.code == expected_code
+
+
+def test_native_command_response_redaction_removes_nested_account_ids_but_keeps_trade_ids():
+    sanitized = ProviderEnrollmentService._redact_native_records_for_storage([
+        {
+            "evidence_type": "TRADE",
+            "provider_ids": {"trade_id": "broker-trade-123"},
+            "raw_payload": {
+                "account_id": "987654321",
+                "accountId": "987654321",
+                "brokerAccountId": "987654321",
+                "nested": {
+                    "provider_account_id": "987654321",
+                    "providerField": "preserved",
+                },
+            },
+        }
+    ])
+
+    assert sanitized[0]["provider_ids"]["trade_id"] == "broker-trade-123"
+    assert sanitized[0]["raw_payload"] == {
+        "nested": {"providerField": "preserved"},
+    }
+    assert "987654321" not in str(sanitized)
+
+
+def test_native_connector_command_summary_exposes_ingestion_receipt_only():
+    row = ProviderConnectorCommandModel(
+        id="command-native-0001",
+        connector_id="connector-native-0001",
+        provider_key="test_native",
+        account_ref="a" * 64,
+        command_type="synchronize_history",
+        idempotency_key="native-summary-test-0001",
+        payload_json={},
+        response_json={
+            "records": [{"raw_payload": {"provider_account_id": "987654321"}}],
+            "ingestion": {
+                "status": "completed",
+                "uea_status": "SUCCESS",
+                "raw_evidence_count": 2,
+                "processed": 2,
+                "registered": 1,
+                "duplicates": 1,
+                "registry_receipt_count": 1,
+                "provider_source_context_id": "psc-native-0001",
+                "private_key": "must-not-be-exposed",
+            },
+            "access_token": "must-not-be-exposed",
+        },
+        status="completed",
+        expires_at=None,
+        claimed_at=None,
+        completed_at=None,
+    )
+
+    summary = ProviderEnrollmentService._serialize_connector_command_summary(row)
+    ingestion = summary["response_summary"]["ingestion"]
+    assert ingestion["status"] == "completed"
+    assert ingestion["raw_evidence_count"] == 2
+    assert ingestion["registry_receipt_count"] == 1
+    assert "private_key" not in ingestion
+    assert "records" not in summary["response_summary"]
+    assert "access_token" not in str(summary)
+    assert "987654321" not in str(summary)
