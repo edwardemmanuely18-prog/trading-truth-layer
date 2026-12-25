@@ -679,7 +679,6 @@ def create_customer_feedback_attachment_intent(
         .filter(
             FeedbackAttachmentV1.feedback_id == feedback_id,
             FeedbackAttachmentV1.workspace_id == workspace_id,
-            FeedbackAttachmentV1.uploaded_by_user_id == user_id,
             FeedbackAttachmentV1.scan_status.notin_(("REJECTED", "ERROR", "EXPIRED", "PURGED")),
             or_(
                 FeedbackAttachmentV1.scan_status != "PENDING",
