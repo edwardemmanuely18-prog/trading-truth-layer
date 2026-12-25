@@ -515,9 +515,24 @@ def test_agent_connector_discovery_keeps_finalized_live_connector_and_excludes_e
 
     # A finalized connection remains discoverable beyond the original short
     # enrollment TTL so its independently credentialed connector can heartbeat.
+    selected_account_ref = "a" * 64
     enrollment_row.status = "completed"
+    enrollment_row.selected_account_ref = selected_account_ref
     enrollment_row.expires_at = _utcnow() - timedelta(minutes=5)
     connector_row.credential_expires_at = _utcnow() + timedelta(hours=1)
+    db.add(ProviderConnectionAccountBindingModel(
+        id="binding-native-discovery-0001",
+        workspace_id=41,
+        provider_connection_id="41:TestNative:canonical-connection-0001",
+        enrollment_id=created["enrollment_id"],
+        connector_id=attached["connector_id"],
+        snapshot_id="snapshot-native-discovery-0001",
+        account_ref=selected_account_ref,
+        account_identity_ciphertext="encrypted-selected-account-identity",
+        account_projection_json={"account_name": "Demo Main", "currency": "USD"},
+        approved_by_user_id=72,
+        approved_at=_utcnow(),
+    ))
     db.flush()
 
     visible = service.list_agent_connector_enrollments(
