@@ -218,8 +218,9 @@ def test_clamav_scan_fails_closed_when_scanner_is_unavailable(monkeypatch):
 
 
 class _FakeS3:
-    def __init__(self, *, public=False):
+    def __init__(self, *, public=False, delete_error=False):
         self.public = public
+        self.delete_error = delete_error
         self.calls = []
         self.deleted = []
 
@@ -266,6 +267,8 @@ class _FakeS3:
 
     def delete_objects(self, **kwargs):
         self.deleted.extend(kwargs["Delete"]["Objects"])
+        if self.delete_error:
+            return {"Errors": [{"Key": kwargs["Delete"]["Objects"][0]["Key"], "Code": "AccessDenied"}]}
         return {}
 
     def get_object(self, **kwargs):
