@@ -5,9 +5,6 @@ import Link from "next/link";
 import {
   ArrowLeft,
   ArrowRight,
-  BookOpen,
-  CalendarClock,
-  ChartNoAxesCombined,
   ClipboardList,
   FileCheck2,
   Layers3,
@@ -78,15 +75,6 @@ function formatTimelineTimestamp(value: string | null): string {
   return Number.isNaN(parsed.getTime()) ? "Timestamp unavailable" : parsed.toLocaleString();
 }
 
-
-const SECTION_ICONS = {
-  overview: BookOpen,
-  analytics: ChartNoAxesCombined,
-  "events-timeline": CalendarClock,
-  "evidence-market-dependencies": Network,
-  investigations: Search,
-  "claim-governance": FileCheck2,
-} as const;
 
 function StatusPill({ children, tone = "slate" }: { children: ReactNode; tone?: "slate" | "green" | "amber" | "violet" }) {
   const styles = {
@@ -531,14 +519,14 @@ function PTLAnalyticsSection({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 id="analytics-heading" className="text-sm font-semibold text-slate-950">Native Pillar Analytics</h2>
-          <p className="mt-1 text-xs leading-5 text-slate-600">Exact-version analytics from the pillar's declared domain outputs. DAS owns domain analytics; TPS owns trading-performance measurements. P12 is not used as a substitute.</p>
+          <p className="mt-1 text-xs leading-5 text-slate-600">Exact-version analytics from the pillar&apos;s declared domain outputs. DAS owns domain analytics; TPS owns trading-performance measurements. P12 is not used as a substitute.</p>
         </div>
         <StatusPill>{selectedClaim ? `Claim ${selectedClaim.claim_number ?? selectedClaim.claim_id} · v${selectedClaim.version_number}` : "No mapped version"}</StatusPill>
       </div>
       {!selectedClaim ? (
         <div className="mt-4 rounded-xl border border-dashed border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">No exact subject-linked claim version is available for this pillar.</div>
       ) : readState?.loading ? (
-        <div role="status" className="mt-4 text-xs text-slate-500"><LoaderCircle className="mr-2 inline h-4 w-4 animate-spin" aria-hidden="true" /> Loading the selected claim's native analytics…</div>
+        <div role="status" className="mt-4 text-xs text-slate-500"><LoaderCircle className="mr-2 inline h-4 w-4 animate-spin" aria-hidden="true" /> Loading the selected claim&apos;s native analytics…</div>
       ) : readState?.nativeAnalyticsError ? (
         <div role="status" className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-950">{readState.nativeAnalyticsError.message}</div>
       ) : projection ? (
