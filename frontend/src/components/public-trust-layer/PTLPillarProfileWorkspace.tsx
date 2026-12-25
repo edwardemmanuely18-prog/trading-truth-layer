@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import {
   ArrowLeft,
@@ -794,7 +794,14 @@ function PTLInvestigationsSection({
     : "";
   const selectedKeyRef = useRef(selectedKey);
   const requestSequenceRef = useRef(0);
-  selectedKeyRef.current = selectedKey;
+
+  useLayoutEffect(() => {
+    selectedKeyRef.current = selectedKey;
+    requestSequenceRef.current += 1;
+    return () => {
+      requestSequenceRef.current += 1;
+    };
+  }, [selectedKey]);
 
   useEffect(() => {
     requestSequenceRef.current += 1;
