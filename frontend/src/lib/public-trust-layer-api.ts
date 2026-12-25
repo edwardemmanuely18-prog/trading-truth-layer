@@ -667,6 +667,12 @@ export type PTLInstitutionalClaimVersionEvidenceMarketDependencies = {
     eligible_reference_count: number | null;
     excluded_reference_count: number | null;
     source_count: number | null;
+    mapped_object_count: number | null;
+    eligible_object_count: number | null;
+    excluded_object_count: number | null;
+    mapped_excluded_object_count: number | null;
+    unmapped_count: number | null;
+    non_eligible_or_unmapped_count: number | null;
     independent_source_count: number | null;
     evidence_type_counts: Record<string, number>;
     eligible_evidence_type_counts: Record<string, number>;
@@ -751,6 +757,7 @@ export type PTLInstitutionalClaimVersionInvestigation = {
   case: Record<string, unknown>;
   findings: Array<Record<string, unknown>>;
   remediations: Array<Record<string, unknown>>;
+  events: Array<Record<string, unknown>>;
   read_mode: string;
 };
 
