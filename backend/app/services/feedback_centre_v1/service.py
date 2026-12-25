@@ -1088,7 +1088,12 @@ def purge_expired_feedback_attachments(
     context = context_values(db)
     if context.get("feedback_platform_access") != "true" or context.get("feedback_record_manage") != "true":
         raise FeedbackAccessDenied("FEEDBACK_ATTACHMENT_PURGE_REQUIRES_MANAGE_GRANT")
-    set_rls_feedback_context(db, attachment_purge_access=True)
+    set_rls_feedback_context(
+        db,
+        platform_access=True,
+        record_manage=True,
+        attachment_purge_access=True,
+    )
     if not 1 <= int(limit) <= 200:
         raise ValueError("FEEDBACK_ATTACHMENT_PURGE_LIMIT_OUT_OF_RANGE")
     now = _utcnow()
@@ -1144,7 +1149,12 @@ def delete_expired_feedback_attachment_intents(
     context = context_values(db)
     if context.get("feedback_platform_access") != "true" or context.get("feedback_record_manage") != "true":
         raise FeedbackAccessDenied("FEEDBACK_ATTACHMENT_CLEANUP_REQUIRES_MANAGE_GRANT")
-    set_rls_feedback_context(db, attachment_purge_access=True)
+    set_rls_feedback_context(
+        db,
+        platform_access=True,
+        record_manage=True,
+        attachment_purge_access=True,
+    )
     if not 1 <= int(limit) <= 500:
         raise ValueError("FEEDBACK_ATTACHMENT_CLEANUP_LIMIT_OUT_OF_RANGE")
     now = _utcnow()
