@@ -103,6 +103,15 @@ BEGIN
     RAISE EXCEPTION 'FC_P02_ATTACHMENT_PREFLIGHT_FAIL: partial attachment guard already exists';
   END IF;
 
+  IF EXISTS (
+    SELECT 1 FROM pg_trigger t
+    WHERE t.tgrelid='public.ttl_feedback_items_v1'::regclass
+      AND t.tgname='trg_ttl_feedback_start_attachment_retention_on_close_v1'
+      AND NOT t.tgisinternal
+  ) OR to_regprocedure('public.ttl_feedback_start_attachment_retention_on_close_v1()') IS NOT NULL THEN
+    RAISE EXCEPTION 'FC_P02_ATTACHMENT_PREFLIGHT_FAIL: closure retention trigger partially exists';
+  END IF;
+
   IF to_regclass('public.ix_ttl_feedback_attachment_item_created_v1') IS NOT NULL
      OR to_regclass('public.ix_ttl_feedback_attachment_retention_v1') IS NOT NULL THEN
     RAISE EXCEPTION 'FC_P02_ATTACHMENT_PREFLIGHT_FAIL: partial lifecycle indexes already exist';
