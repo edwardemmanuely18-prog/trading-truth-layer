@@ -474,6 +474,86 @@ def test_trade_scope_is_rejected_by_the_shared_enrollment_service(enrollment_con
     assert error.value.code == "authorization_scope_forbidden"
 
 
+def test_agent_connector_discovery_keeps_finalized_live_connector_and_excludes_expired_or_revoked(enrollment_context):
+    service, db = enrollment_context
+
+    private_key = Ed25519PrivateKey.generate()
+    public_key_pem = private_key.public_key().public_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PublicFormat.SubjectPublicKeyInfo,
+    ).decode("ascii")
+
+    created = _create(
+        service,
+        db,
+        provider_key="test_native",
+        idempotency_key="agent-discovery-finalized-connector-0001",
+    )
+    attached = service.attach_connector(
+        db,
+        workspace_id=41,
+        enrollment_id=created["enrollment_id"],
+        user_id=72,
+        public_key=public_key_pem,
+        software_name="TTL Windows Agent",
+        software_version="1.0.0",
+        device_label="Customer workstation",
+    )
+    proof_message = base64.urlsafe_b64decode(
+        attached["proof_message"] + "=" * (-len(attached["proof_message"]) % 4)
+    )
+    signature = base64.urlsafe_b64encode(private_key.sign(proof_message)).decode("ascii").rstrip("=")
+    paired = service.pair_connector(
+        db,
+        workspace_id=41,
+        connector_id=attached["connector_id"],
+        challenge=attached["challenge"],
+        signature=signature,
+    )
+    enrollment_row = db.query(ProviderEnrollmentModel).filter_by(id=created["enrollment_id"]).one()
+    connector_row = db.query(ProviderConnectorModel).filter_by(id=attached["connector_id"]).one()
+
+    # A finalized connection remains discoverable beyond the original short
+    # enrollment TTL so its independently credentialed connector can heartbeat.
+    enrollment_row.status = "completed"
+    enrollment_row.expires_at = _utcnow() - timedelta(minutes=5)
+    connector_row.credential_expires_at = _utcnow() + timedelta(hours=1)
+    db.flush()
+
+    visible = service.list_agent_connector_enrollments(
+        db, workspace_id=41, user_id=72, limit=50
+    )
+    assert [item["enrollment_id"] for item in visible] == [created["enrollment_id"]]
+    assert visible[0]["connector_id"] == attached["connector_id"]
+    assert visible[0]["status"] == "completed"
+    assert service.list_agent_connector_enrollments(
+        db, workspace_id=41, user_id=73, limit=50
+    ) == []
+
+    # Revocation immediately removes a completed enrollment from Agent polling.
+    connector_row.status = "revoked"
+    connector_row.revoked_at = _utcnow()
+    connector_row.credential_token_hash = None
+    db.flush()
+    assert service.list_agent_connector_enrollments(
+        db, workspace_id=41, user_id=72, limit=50
+    ) == []
+
+    # Non-finalized enrollments still obey their original 20-minute expiry.
+    expired = _create(
+        service,
+        db,
+        provider_key="test_native",
+        idempotency_key="agent-discovery-expired-pending-0001",
+    )
+    expired_row = db.query(ProviderEnrollmentModel).filter_by(id=expired["enrollment_id"]).one()
+    expired_row.expires_at = _utcnow() - timedelta(minutes=1)
+    db.flush()
+    assert service.list_agent_connector_enrollments(
+        db, workspace_id=41, user_id=72, limit=50
+    ) == []
+
+
 def test_native_connector_enrollment_revokes_connector_on_cancel(enrollment_context):
     service, db = enrollment_context
     private_key = Ed25519PrivateKey.generate()
