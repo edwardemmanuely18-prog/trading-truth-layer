@@ -131,6 +131,7 @@ class CaseRepository:
         claim_id: int | None,
         limit: int,
         subject_reference: dict[str, Any] | None = None,
+        version_number: int | None = None,
     ) -> list[dict[str, Any]]:
         clauses = [
             "c.workspace_id=:workspace_id",
@@ -162,6 +163,9 @@ class CaseRepository:
         if claim_id is not None:
             clauses.append("c.claim_id=:claim_id")
             params["claim_id"] = claim_id
+        if version_number is not None:
+            clauses.append("c.version_number=:version_number")
+            params["version_number"] = int(version_number)
         if subject_reference is not None:
             # Match the canonical subject identity, not the entire JSON document.
             # IIS subject references may legitimately contain resolution metadata,
