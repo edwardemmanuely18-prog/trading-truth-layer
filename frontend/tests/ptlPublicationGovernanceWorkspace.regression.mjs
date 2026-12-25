@@ -17,7 +17,7 @@ for (const type of [
 ]) {
   assert.ok(reports.includes(type), "missing PTL report type: " + type);
 }
-assert.match(reports, /EVIDENCE_BUNDLE/);
+assert.match(reports, /Evidence Bundles require their own component manifest review/);
 assert.match(reports, /candidate_for_review/);
 assert.match(reports, /DISCLOSURE_REVIEW/);
 assert.match(reports, /PUBLICATION_AUTHORIZATION/);

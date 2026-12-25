@@ -191,7 +191,7 @@ export default function PTLReportPublicationWorkspace({ workspaceId }: Props) {
       setDisclosureMode(selectedArtifact.classification === "INTERNAL" ? "SUMMARY_ONLY" : "REDACTED_SUMMARY");
       setPublicSummary("");
     }
-  }, [selectedArtifactKey]);
+  }, [selectedArtifact?.artifact_id, selectedArtifact?.artifact_version, selectedArtifact?.title, selectedArtifact?.classification]);
 
   const artifactCounts = useMemo(
     () => Object.fromEntries(
