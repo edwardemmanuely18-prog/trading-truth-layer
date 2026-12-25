@@ -31,7 +31,7 @@ class S3FeedbackAttachmentStorage:
         bucket = str(bucket_name or "").strip()
         if not _BUCKET_RE.fullmatch(bucket) or ".." in bucket:
             raise ValueError("Feedback attachment bucket name is invalid")
-        if not re.fullmatch(r"[a-z]{2}(?:-gov)?-[a-z]+-\d", str(region_name or "")):
+        if not re.fullmatch(r"[a-z]{2}(?:-gov)?-[a-z]+(?:-[a-z]+)?-\d", str(region_name or "")):
             raise ValueError("Feedback attachment region is invalid")
         if not re.fullmatch(r"\d{12}", str(expected_bucket_owner or "")):
             raise ValueError("Feedback attachment expected bucket owner is invalid")
@@ -117,7 +117,6 @@ class S3FeedbackAttachmentStorage:
                 ContentType="application/octet-stream",
                 ContentDisposition="attachment",
                 CacheControl="private, no-store",
-                ServerSideEncryption="AES256",
                 IfNoneMatch="*",
                 Metadata={"sha256": sha256_hex, "declared-media-type": media_type},
             )
@@ -144,7 +143,6 @@ class S3FeedbackAttachmentStorage:
                 Key=clean_key,
                 CopySource=copy_source,
                 MetadataDirective="COPY",
-                ServerSideEncryption="AES256",
             )
             clean_version = response.get("VersionId")
             if not clean_version:
