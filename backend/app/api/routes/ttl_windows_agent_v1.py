@@ -1807,7 +1807,7 @@ def list_agent_provider_enrollments(
             limit=50,
         )
         _no_store(response)
-        return {"schema_version": 1, "enrollments": enrollments}
+        return {"schema_version": 1, "workspace_id": workspace_id, "enrollments": enrollments}
     except HTTPException:
         db.rollback()
         raise
