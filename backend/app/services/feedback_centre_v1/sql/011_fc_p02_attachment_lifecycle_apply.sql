@@ -197,6 +197,7 @@ BEGIN
   END IF;
 
   IF v_scan THEN
+    IF OLD.scan_status='PENDING' AND NEW.scan_status='QUARANTINED' AND NOT EXISTS (SELECT 1 FROM public.ttl_feedback_items_v1 i WHERE i.feedback_id=OLD.feedback_id AND i.workspace_id=OLD.workspace_id AND i.submitter_user_id=OLD.uploaded_by_user_id AND i.workflow_status NOT IN ('CLOSED','DUPLICATE')) THEN RAISE EXCEPTION 'FEEDBACK_ATTACHMENT_PARENT_CLOSED'; END IF;
     IF (OLD.scan_status='PENDING' AND NEW.scan_status NOT IN ('QUARANTINED','REJECTED','ERROR','EXPIRED'))
        OR (OLD.scan_status='QUARANTINED' AND NEW.scan_status NOT IN ('CLEAN','REJECTED','ERROR'))
        OR OLD.scan_status NOT IN ('PENDING','QUARANTINED') THEN
@@ -307,11 +308,53 @@ BEGIN
 END;
 $$;
 
+    IF OLD.scan_status='PENDING' AND NEW.scan_status='QUARANTINED'
+       AND NOT EXISTS (
+         SELECT 1 FROM public.ttl_feedback_items_v1 i
+         WHERE i.feedback_id=OLD.feedback_id
+           AND i.workspace_id=OLD.workspace_id
+           AND i.submitter_user_id=OLD.uploaded_by_user_id
+           AND i.workflow_status NOT IN ('CLOSED','DUPLICATE')
+       ) THEN
+      RAISE EXCEPTION 'FEEDBACK_ATTACHMENT_PARENT_CLOSED';
+    END IF;
 DROP TRIGGER IF EXISTS trg_ttl_feedback_attachment_guard_v1
   ON public.ttl_feedback_attachments_v1;
 CREATE TRIGGER trg_ttl_feedback_attachment_guard_v1
 BEFORE UPDATE ON public.ttl_feedback_attachments_v1
 FOR EACH ROW EXECUTE FUNCTION public.ttl_feedback_attachment_guard_v1();
+
+CREATE OR REPLACE FUNCTION public.ttl_feedback_start_attachment_retention_on_close_v1()
+RETURNS trigger LANGUAGE plpgsql AS $
+BEGIN
+  IF NEW.workflow_status IN ('CLOSED','DUPLICATE')
+     AND (
+       OLD.workflow_status IS DISTINCT FROM NEW.workflow_status
+       OR OLD.closed_at IS DISTINCT FROM NEW.closed_at
+     ) THEN
+    IF NEW.closed_at IS NULL THEN
+      RAISE EXCEPTION 'FEEDBACK_ATTACHMENT_CLOSURE_TIMESTAMP_REQUIRED';
+    END IF;
+
+    UPDATE public.ttl_feedback_attachments_v1
+    SET retention_expires_at =
+      NEW.closed_at + make_interval(days => retention_duration_days)
+    WHERE feedback_id=NEW.feedback_id
+      AND workspace_id=NEW.workspace_id
+      AND scan_status='CLEAN'
+      AND retention_state='ACTIVE'
+      AND retention_expires_at IS NULL
+      AND retention_duration_days BETWEEN 1 AND 36500;
+  END IF;
+  RETURN NEW;
+END;
+$;
+
+DROP TRIGGER IF EXISTS trg_ttl_feedback_start_attachment_retention_on_close_v1
+  ON public.ttl_feedback_items_v1;
+CREATE TRIGGER trg_ttl_feedback_start_attachment_retention_on_close_v1
+AFTER UPDATE OF workflow_status,closed_at ON public.ttl_feedback_items_v1
+FOR EACH ROW EXECUTE FUNCTION public.ttl_feedback_start_attachment_retention_on_close_v1();
 
 REVOKE ALL PRIVILEGES ON TABLE public.ttl_feedback_attachments_v1 FROM PUBLIC, ttl_app_runtime;
 GRANT SELECT,INSERT,UPDATE ON TABLE public.ttl_feedback_attachments_v1 TO ttl_app_runtime;
