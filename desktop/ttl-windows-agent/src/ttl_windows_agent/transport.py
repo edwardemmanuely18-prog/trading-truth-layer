@@ -93,6 +93,7 @@ class AgentTransportClient:
             30.0, min(300.0, float(provider_enrollment_poll_interval_seconds))
         )
         self.provider_connector_pairing_client = provider_connector_pairing_client
+        self.provider_connector_command_client = None
         self._next_provider_enrollment_poll_at = 0.0
 
     async def run_forever(self, stop_event: threading.Event) -> None:
@@ -310,12 +311,18 @@ class AgentTransportClient:
 
         if self.provider_connector_pairing_client is None:
             from .provider_connector_identity import (
+                ProviderConnectorCommandClient,
                 ProviderConnectorIdentityStore,
                 ProviderConnectorPairingClient,
             )
 
             store = ProviderConnectorIdentityStore(self.state_store.state_file.parent)
             self.provider_connector_pairing_client = ProviderConnectorPairingClient(
+                identity_store=store,
+                timeout_seconds=15.0,
+                client_factory=self.http_client_factory,
+            )
+            self.provider_connector_command_client = ProviderConnectorCommandClient(
                 identity_store=store,
                 timeout_seconds=15.0,
                 client_factory=self.http_client_factory,
@@ -332,7 +339,7 @@ class AgentTransportClient:
             if enrollment.get("status") in {"completed", "cancelled", "expired", "failed"}:
                 continue
             try:
-                await self.provider_connector_pairing_client.pair_enrollment(
+                paired_identity = await self.provider_connector_pairing_client.pair_enrollment(
                     device_identity=self.identity,
                     workspace_id=int(body.get("workspace_id") or self._agent_workspace_id(enrollment)),
                     enrollment_id=enrollment_id,
@@ -341,9 +348,15 @@ class AgentTransportClient:
                     software_version=__version__,
                     device_label="Customer Windows computer",
                 )
+                if self.provider_connector_command_client is not None:
+                    heartbeat = await self.provider_connector_command_client.heartbeat(
+                        enrollment_id=enrollment_id,
+                    )
+                    if str(heartbeat.get("connector_id") or "") != str(paired_identity.connector_id):
+                        raise AgentTransportError("Provider connector heartbeat identity did not match the paired enrollment.")
                 paired_count += 1
                 self.logger.info(
-                    "Provider connector paired; provider_key=%s",
+                    "Provider connector paired and heartbeat verified; provider_key=%s",
                     provider_key[:48],
                 )
             except Exception as exc:
