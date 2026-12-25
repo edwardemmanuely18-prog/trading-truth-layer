@@ -1707,6 +1707,19 @@ class ProviderEnrollmentService:
             "observed_at", "expires_at",
         }
         summary = {key: response[key] for key in summary_keys if key in response}
+        ingestion = response.get("ingestion")
+        if isinstance(ingestion, Mapping):
+            ingestion_keys = {
+                "status", "uea_status", "raw_evidence_count", "processed",
+                "registered", "duplicates", "canonicalized", "published",
+                "failed", "registry_receipt_count", "processed_at",
+                "provider_source_context_id",
+            }
+            summary["ingestion"] = {
+                key: ingestion[key]
+                for key in ingestion_keys
+                if key in ingestion
+            }
         if row.command_type == "discover_accounts" and isinstance(response.get("accounts"), list):
             # Discovery accounts are already redacted projections containing
             # opaque refs. Do not expose encrypted account identity envelopes.
