@@ -973,6 +973,12 @@ class NativeConnectorEnrollmentAdapter:
                 "The canonical Provider Source Context binding is not active in this workspace.",
                 http_status=503,
             )
+        if psc.state in {PSCState.SUSPENDED, PSCState.REVOKED, PSCState.ARCHIVED}:
+            raise ProviderEnrollmentError(
+                "provider_source_context_not_ingestable",
+                "A suspended, revoked or archived Provider Source Context cannot receive new evidence.",
+                http_status=409,
+            )
 
         metadata = dict(enrollment.metadata_json or {})
         environment = str(metadata.get("environment") or "demo").strip().lower()
@@ -1040,11 +1046,18 @@ class NativeConnectorEnrollmentAdapter:
             result_status = str(getattr(result_status, "value", result_status))
             receipts = getattr(result, "durable_registry_receipts", {})
             receipts_count = len(receipts) if isinstance(receipts, Mapping) else 0
+            expected_receipt_hashes = {
+                str(evidence.evidence_hash).strip()
+                for evidence in evidences
+                if str(evidence.evidence_hash or "").strip()
+            }
             complete = (
                 failed_count == 0
                 and processed_count == len(evidences)
                 and registered_count + duplicate_count == len(evidences)
                 and result_status == "SUCCESS"
+                and len(expected_receipt_hashes) == len(evidences)
+                and receipts_count == len(expected_receipt_hashes)
             )
             ingestion = {
                 "status": "completed" if complete else "partial",
@@ -1060,10 +1073,6 @@ class NativeConnectorEnrollmentAdapter:
                 "provider_source_context_id": provider_source_context_id,
                 "processed_at": datetime.now(timezone.utc).isoformat(),
             }
-            if complete and receipts_count != registered_count:
-                ingestion["status"] = "partial"
-                complete = False
-
             if complete:
                 # The canonical connection only becomes healthy after every
                 # submitted record is accepted by the UEA and the durable
