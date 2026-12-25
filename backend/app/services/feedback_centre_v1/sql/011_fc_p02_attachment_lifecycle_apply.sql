@@ -68,9 +68,9 @@ ALTER TABLE public.ttl_feedback_attachments_v1
     upload_expires_at > created_at
   );
 
-CREATE INDEX ix_ttl_feedback_attachment_item_created_v1
+CREATE INDEX IF NOT EXISTS ix_ttl_feedback_attachment_item_created_v1
   ON public.ttl_feedback_attachments_v1(workspace_id,feedback_id,created_at);
-CREATE INDEX ix_ttl_feedback_attachment_retention_v1
+CREATE INDEX IF NOT EXISTS ix_ttl_feedback_attachment_retention_v1
   ON public.ttl_feedback_attachments_v1(retention_state,retention_expires_at);
 
 DROP POLICY IF EXISTS ttl_feedback_attachments_customer_read_v1
