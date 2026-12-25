@@ -8,6 +8,8 @@ on:
       - "backend/app/api/routes/institutional_profile_intelligence_v2.py"
       - "backend/app/api/routes/trust_intelligence_v2.py"
       - "backend/app/services/temporal_trust_v2/**"
+      - "backend/app/services/investigation_center_v2/service.py"
+      - "backend/app/services/investigation_center_v2/repositories/**"
       - "backend/app/services/public_trust_layer_v2/institutional_intelligence.py"
       - "backend/app/services/public_trust_layer_v2/services/public_claims_service.py"
       - "backend/app/services/authorization_v2/route_policy_inventory.json"
@@ -62,6 +64,7 @@ jobs:
             app/api/routes/institutional_profile_intelligence_v2.py \
             app/api/routes/trust_intelligence_v2.py \
             app/services/temporal_trust_v2 \
+            app/services/investigation_center_v2 \
             app/services/public_trust_layer_v2/institutional_intelligence.py \
             app/services/authorization_v2
 
