@@ -466,9 +466,9 @@ export default function NativeConnectorEnrollmentDesktopPanel({
             </div>
           )}
 
-          {canDiscover && !discoveryCommand ? (
+          {canDiscover && !isFinalized ? (
             <button type="button" onClick={() => void handleDiscoverAccounts()} disabled={busyAction !== "idle"} className="rounded-lg bg-blue-700 px-5 py-3 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50">
-              {busyAction === "discovering" ? "Discovering accounts…" : "Discover provider accounts"}
+              {busyAction === "discovering" ? "Discovering accounts…" : discoveryCommand ? "Refresh account discovery" : "Discover provider accounts"}
             </button>
           ) : null}
 
