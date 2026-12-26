@@ -19,7 +19,7 @@ BEGIN
   IF v_qual IS NULL
      OR v_qual NOT ILIKE '%feedback_platform_access%'
      OR v_qual NOT ILIKE '%feedback_investigate_access%'
-     OR v_qual NOT ILIKE '%feedback_security_access%' THEN
+     OR v_qual NOT ILIKE '%security_privacy%' THEN
     RAISE EXCEPTION 'FC_P05_AI_POSTCHECK_FAIL: investigator SELECT policy is not scoped';
   END IF;
 
@@ -29,7 +29,7 @@ BEGIN
     AND policyname='ttl_feedback_ai_investigator_insert_v1' AND cmd='INSERT';
   IF v_check IS NULL
      OR v_check NOT ILIKE '%feedback_investigate_access%'
-     OR v_check NOT ILIKE '%feedback_security_access%' THEN
+     OR v_check NOT ILIKE '%security_privacy%' THEN
     RAISE EXCEPTION 'FC_P05_AI_POSTCHECK_FAIL: investigator INSERT policy is not scoped';
   END IF;
 
