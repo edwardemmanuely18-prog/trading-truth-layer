@@ -316,3 +316,33 @@ def test_ptl_artifact_publication_readiness_fails_closed_for_unsupported_types()
     assert '"pdf_file_access_authorized": False' in service
     assert "A claim-specific report-publication source adapter is not yet implemented." in service
     assert "Evidence Bundles are private packages, not public report-summary records." in service
+
+
+
+def test_ptl_report_publication_listing_and_private_report_verification_are_in_source_route_inventory():
+    import json
+    from pathlib import Path
+
+    inventory_path = Path(__file__).parents[1] / "app" / "services" / "authorization_v2" / "route_policy_inventory.json"
+    inventory = json.loads(inventory_path.read_text(encoding="utf-8"))
+    by_id = {row["route_id"]: row for row in inventory["routes"]}
+
+    list_route = by_id[
+        "GET|/api/workspaces/{workspace_id}/public-trust-layer/report-publication-reviews|app.api.routes.ptl_report_publication_v2.list_ptl_report_publication_reviews"
+    ]
+    assert list_route["policy_id"] == "ptl.governance.publications.read"
+    assert list_route["security_class"] == "workspace_user"
+    assert list_route["coverage_status"] == "v2_route_policy_registry"
+    assert "require_route_policy_ptl_governance_publications_read" in list_route["dependencies"]
+    assert "_GOVERNANCE_PAGE" in list_route["dependencies"]
+    assert list_route["query_aliases"] == ["page", "page_size"]
+
+    private_route = by_id[
+        "GET|/report/{report_id}/private|app.api.routes.report_registry.verify_private_report"
+    ]
+    assert private_route["policy_id"] is None
+    assert private_route["security_class"] == "workspace_user"
+    assert private_route["coverage_status"] == "existing_v2_dependency_review"
+    assert "get_current_user" in private_route["dependencies"]
+    assert "get_db" in private_route["dependencies"]
+    assert private_route["required_domain"] == "public_trust_layer"
