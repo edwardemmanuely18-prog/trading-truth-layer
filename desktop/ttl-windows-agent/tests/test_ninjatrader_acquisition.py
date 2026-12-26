@@ -309,7 +309,7 @@ def test_ninjatrader_discovery_rejects_non_windows_runtime(tmp_path, monkeypatch
     assert error.value.code == "ninjatrader_platform_unsupported"
 
 
-def test_ninjatrader_command_allowlist_contains_discovery_only(tmp_path, monkeypatch):
+def test_ninjatrader_command_allowlist_requires_approved_identity_for_history(tmp_path, monkeypatch):
     state = AgentStateStore(tmp_path / "state.json")
     expected = {"success": True, "verified": True, "provider_key": "ninjatrader", "accounts": []}
     calls = []
@@ -326,9 +326,130 @@ def test_ninjatrader_command_allowlist_contains_discovery_only(tmp_path, monkeyp
     assert result == expected
     assert calls == [(state, "demo")]
 
+    monkeypatch.setattr(nt.platform, "system", lambda: "Windows")
     with pytest.raises(nt.NinjaTraderAcquisitionError) as error:
         nt.execute_ninjatrader_connector_command(
-            {"command_type": "synchronize_history", "payload": {"environment": "demo"}},
+            {
+                "command_type": "synchronize_history",
+                "payload": {
+                    "environment": "demo",
+                    "account_ref": "a" * 64,
+                    "installation_id": "b" * 64,
+                    "inventory_sha256": "c" * 64,
+                    "evidence_categories": ["orders", "executions"],
+                    "history_days": 14,
+                },
+            },
             state_store=state,
         )
-    assert error.value.code == "ninjatrader_command_unsupported"
+    assert error.value.code == "ninjatrader_inventory_binding_invalid"
+
+
+def test_ninjatrader_history_records_are_normalized_to_strict_native_order_and_execution_records():
+    start = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    end = datetime(2026, 12, 2, tzinfo=timezone.utc)
+    orders = [{
+        "order_id": "NT-ORDER-0001",
+        "instrument": "ES 03-27",
+        "type": "Limit",
+        "state": "Filled",
+        "side": "Buy",
+        "quantity": 2,
+        "filled": 2,
+        "limit_price": 6050.25,
+        "time": "2026-12-01T12:00:00Z",
+    }]
+    executions = [{
+        "execution_id": "NT-EXEC-0001",
+        "order_id": "NT-ORDER-0001",
+        "instrument": "ES 03-27",
+        "side": "Buy",
+        "quantity": 2,
+        "price": 6050.25,
+        "fee": 1.24,
+        "time": "2026-12-01T12:00:01Z",
+        "exchange": "CME",
+    }]
+
+    records = nt._native_records_for_window(
+        account={
+            "account_name": "Primary Demo",
+            "account_type": "Futures",
+            "currency": "USD",
+            "environment": "demo",
+        },
+        orders=orders,
+        executions=executions,
+        categories=["account", "orders", "executions"],
+        window_start=start,
+        window_end=end,
+    )
+
+    assert [item["evidence_type"] for item in records] == ["ACCOUNT", "ORDER", "EXECUTION"]
+    order = records[1]
+    assert order["provider_ids"] == {"order_id": "NT-ORDER-0001"}
+    assert order["instrument"]["symbol"] == "ES 03-27"
+    assert order["trading"]["volume"] == 2.0
+    assert order["timing"]["created_at"] == "2026-12-01T12:00:00Z"
+    execution = records[2]
+    assert execution["provider_ids"] == {
+        "execution_id": "NT-EXEC-0001",
+        "order_id": "NT-ORDER-0001",
+    }
+    assert execution["trading"]["average_fill_price"] == 6050.25
+    assert execution["trading"]["fees"] == 1.24
+    assert execution["timing"]["executed_at"] == "2026-12-01T12:00:01Z"
+
+
+@pytest.mark.parametrize(
+    ("orders", "executions", "expected_code"),
+    [
+        ([{"order_id": "O1"}], [], "ninjatrader_event_timestamp_missing"),
+        ([{"order_id": "O1", "time": "2026-12-01T12:00:00"}], [], "ninjatrader_event_timezone_missing"),
+        ([], [{"time": "2026-12-01T12:00:00Z"}], "ninjatrader_execution_identifier_missing"),
+    ],
+)
+def test_ninjatrader_native_record_conversion_rejects_missing_identifiers_and_timestamps(
+    orders,
+    executions,
+    expected_code,
+):
+    with pytest.raises(nt.NinjaTraderAcquisitionError) as error:
+        nt._native_records_for_window(
+            account={},
+            orders=orders,
+            executions=executions,
+            categories=["orders", "executions"],
+            window_start=datetime(2026, 12, 1, tzinfo=timezone.utc),
+            window_end=datetime(2026, 12, 2, tzinfo=timezone.utc),
+        )
+    assert error.value.code == expected_code
+
+
+def test_ninjatrader_native_record_conversion_excludes_records_before_incremental_checkpoint():
+    start = datetime(2026, 12, 2, tzinfo=timezone.utc)
+    end = datetime(2026, 12, 3, tzinfo=timezone.utc)
+    records = nt._native_records_for_window(
+        account={},
+        orders=[
+            {"order_id": "OLD", "time": "2026-12-01T23:59:59Z"},
+            {"order_id": "NEW", "time": "2026-12-02T00:00:01Z"},
+        ],
+        executions=[],
+        categories=["orders"],
+        window_start=start,
+        window_end=end,
+    )
+    assert [item["provider_ids"]["order_id"] for item in records] == ["NEW"]
+
+
+def test_ninjatrader_bridge_account_array_and_bounded_native_records():
+    assert nt._account_rows([{"account_id": "1"}]) == [{"account_id": "1"}]
+    assert nt._bridge_array(
+        {"orders": [{"order_id": "1"}]},
+        endpoint="orders",
+        keys=("orders",),
+    ) == [{"order_id": "1"}]
+    with pytest.raises(nt.NinjaTraderAcquisitionError) as error:
+        nt._bridge_array([{"order_id": "1"}, "invalid"], endpoint="orders")
+    assert error.value.code == "ninjatrader_bridge_record_invalid"
