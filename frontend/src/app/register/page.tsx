@@ -9,8 +9,8 @@ import {
   normalizeBillingPlanKey,
   normalizeBillingInterval,
   normalizeSafeInternalRedirect,
-  resolvePostAuthenticationDestination,
 } from "../../lib/active-workspace-context";
+import { resolvePostAuthenticationDestinationWithAccess } from "../../lib/active-workspace-api";
 import { publicLegalDocuments } from "../../lib/public-legal-documents/registry";
 import { useAuth } from "../../components/AuthProvider";
 
@@ -97,22 +97,27 @@ function RegisterPageInner() {
       if (selectedBillingIntent.plan) window.sessionStorage.setItem("ttl_billing_onboarding_plan", selectedBillingIntent.plan);
       if (selectedBillingIntent.interval) window.sessionStorage.setItem("ttl_billing_onboarding_interval", selectedBillingIntent.interval);
     }
-    const destination = resolvePostAuthenticationDestination(workspaces, {
-      pendingInvite: Boolean(pendingInvite),
-      billingOnboarding,
-      billingPlan: selectedBillingIntent.plan ?? window.sessionStorage.getItem("ttl_billing_onboarding_plan"),
-      billingInterval: selectedBillingIntent.interval ?? window.sessionStorage.getItem("ttl_billing_onboarding_interval"),
-      preferredWorkspaceId: getStoredActiveWorkspaceId(),
-    });
-    if (destination.workspaceId !== null) {
-      setStoredActiveWorkspaceId(destination.workspaceId);
-    }
-    if (destination.reason === "billing_onboarding") {
-      window.sessionStorage.removeItem("ttl_billing_onboarding_pending");
-      window.sessionStorage.removeItem("ttl_billing_onboarding_plan");
-      window.sessionStorage.removeItem("ttl_billing_onboarding_interval");
-    }
-    router.replace(destination.href);
+    let active = true;
+    void (async () => {
+      const destination = await resolvePostAuthenticationDestinationWithAccess(workspaces, {
+        pendingInvite: Boolean(pendingInvite),
+        billingOnboarding,
+        billingPlan: selectedBillingIntent.plan ?? window.sessionStorage.getItem("ttl_billing_onboarding_plan"),
+        billingInterval: selectedBillingIntent.interval ?? window.sessionStorage.getItem("ttl_billing_onboarding_interval"),
+        preferredWorkspaceId: getStoredActiveWorkspaceId(),
+      });
+      if (!active) return;
+      if (destination.workspaceId !== null) {
+        setStoredActiveWorkspaceId(destination.workspaceId);
+      }
+      if (destination.reason === "billing_onboarding") {
+        window.sessionStorage.removeItem("ttl_billing_onboarding_pending");
+        window.sessionStorage.removeItem("ttl_billing_onboarding_plan");
+        window.sessionStorage.removeItem("ttl_billing_onboarding_interval");
+      }
+      router.replace(destination.href);
+    })();
+    return () => { active = false; };
   }, [authLoading, isAuthenticated, user, workspaces, router, selectedBillingIntent]);
 
   async function onSubmit(event: FormEvent) {

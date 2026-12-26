@@ -501,7 +501,7 @@ function ValueCard({
 export default function HomePage() {
   const { user, workspaces, loading } = useAuth();
   const primaryWorkspaceHref = useMemo(() => {
-    if (workspaces.length === 1) return `/workspace/${workspaces[0].workspace_id}/dashboard`;
+    if (workspaces.length === 1) return `/workspace/${workspaces[0].workspace_id}`;
     if (workspaces.length > 1) return "/workspaces/select";
     return null;
   }, [workspaces]);
