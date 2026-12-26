@@ -68,10 +68,6 @@ from app.services.provider_connections.enrollment_v2 import (
     provider_catalog,
     provider_enrollment_service,
 )
-from app.services.provider_connections.desktop_agent_binding import (
-    DesktopAgentBindingValidationError,
-    build_desktop_agent_binding,
-)
 from app.services.provider_connections.ctrader_oauth_authorization import (
     CTraderOAuthAuthorizationError,
     oauth_state_cookie_name,
@@ -158,14 +154,6 @@ class ProviderEnrollmentCreateRequest(BaseModel):
     synchronization_profile: str = Field(min_length=3, max_length=64)
     evidence_categories: list[str] = Field(min_length=1, max_length=20)
     metadata: dict[str, Any] = Field(default_factory=dict)
-
-
-class NativeConnectorSyncIngestionRequest(BaseModel):
-    """Reference one completed native synchronization command for UEA ingestion."""
-
-    enrollment_id: str = Field(min_length=36, max_length=64)
-    connector_id: str = Field(min_length=36, max_length=64)
-    command_id: str = Field(min_length=36, max_length=64)
 
 
 
@@ -1576,161 +1564,6 @@ def delete_provider_connection(
 # Synchronization
 # ============================================================================
 
-def _enqueue_mt5_agent_acquisition(
-    *,
-    workspace_id: int,
-    connection_id: str,
-    connection: Any,
-    service: ProviderConnectionsService,
-    db: Session,
-    actor_user_id: int,
-) -> JSONResponse:
-    """Queue a native Agent acquisition instead of starting MT5 in the hosted API."""
-    from app.api.acquisition_entitlement import ensure_acquisition_adapter_access
-    from app.mt5_evidence_scope import MT5_EVIDENCE_CATEGORIES
-
-    # Keep the generic Provider Connections synchronization action subject to
-    # the same certification gate as the dedicated MT5 Agent acquire endpoint.
-    ensure_acquisition_adapter_access(
-        db,
-        workspace_id=int(workspace_id),
-        engine_key="desktop_trading",
-        provider_code="mt5",
-    )
-
-    from app.services.provider_source_context.service import provider_source_context_service
-    from app.services.provider_connections.models import ConnectionStatus
-
-    active_binding = provider_source_context_service.get_connection_binding(
-        workspace_id=int(workspace_id),
-        provider_connection_id=str(connection_id),
-        db_session=db,
-    )
-    authorization = active_binding.get("authorization") if isinstance(active_binding, dict) else None
-    saved_binding = authorization.get("desktop_agent_binding") if isinstance(authorization, dict) else None
-    if not isinstance(saved_binding, dict):
-        raise HTTPException(
-            status_code=409,
-            detail={"code": "mt5_agent_binding_missing", "message": "Bind an approved Windows Agent, MT5 installation and account before synchronizing."},
-        )
-    saved_agent = saved_binding.get("agent") or {}
-    saved_installation = saved_binding.get("installation") or {}
-    saved_account = saved_binding.get("account") or {}
-    saved_inventory = saved_binding.get("inventory") or {}
-    agent_id = str(saved_agent.get("agent_id") or "")
-    installation_id = str(saved_installation.get("installation_id") or "")
-    account_ref = str(saved_account.get("account_ref") or "")
-    saved_inventory_sha256 = str(saved_inventory.get("sha256") or "")
-    if not all((agent_id, installation_id, account_ref, saved_inventory_sha256)):
-        raise HTTPException(status_code=409, detail={"code": "mt5_agent_binding_incomplete"})
-
-    row = db.execute(
-        text(
-            """
-            SELECT a.agent_id,a.agent_label,a.agent_status,a.last_seen_at,
-                   i.inventory_sha256,i.collected_at,i.received_at,i.inventory_payload
-            FROM public.ttl_windows_agents_v2 a
-            JOIN public.ttl_windows_agent_inventory_v2 i
-              ON i.workspace_id=a.workspace_id AND i.agent_id=a.agent_id
-            WHERE a.workspace_id=:workspace_id AND a.agent_id=:agent_id
-            """
-        ),
-        {"workspace_id": int(workspace_id), "agent_id": agent_id},
-    ).mappings().first()
-    if row is None:
-        raise HTTPException(status_code=409, detail={"code": "mt5_agent_inventory_unavailable"})
-    # The Agent periodically publishes fresh inventory snapshots. The saved
-    # binding hash is provenance for the original selection, not a permanent
-    # pin; revalidate the same opaque installation/account against the latest
-    # snapshot and send that current hash to the command queue.
-    inventory_sha256 = str(row["inventory_sha256"] or "")
-    if not re.fullmatch(r"[0-9a-f]{64}", inventory_sha256):
-        raise HTTPException(status_code=409, detail={"code": "mt5_agent_inventory_hash_invalid"})
-    try:
-        current_binding = build_desktop_agent_binding(
-            connection_provider="MetaTrader 5",
-            connection_environment=str(getattr(connection.environment, "value", connection.environment)),
-            agent_row=row,
-            inventory_row=row,
-            installation_id=installation_id,
-            account_ref=account_ref,
-            expected_inventory_sha256=inventory_sha256,
-            bound_by_user_id=int(actor_user_id),
-        )
-    except DesktopAgentBindingValidationError as exc:
-        raise HTTPException(status_code=exc.status_code, detail={"code": exc.code, "message": str(exc)}) from exc
-    readiness = current_binding.get("provider_readiness") or {}
-    current_account = current_binding.get("account") or {}
-    if readiness.get("status") != "native_session_attached" or current_account.get("connection_state") != "connected":
-        raise HTTPException(
-            status_code=409,
-            detail={"code": "mt5_native_session_not_ready", "message": "The approved Agent has not confirmed a connected, consented MT5 terminal session. Open MT5, enable local read-only discovery and refresh Agent inventory."},
-        )
-    environment = str(getattr(connection.environment, "value", connection.environment)).lower()
-    if environment not in {"demo", "live"}:
-        raise HTTPException(status_code=422, detail={"code": "mt5_connection_environment_invalid"})
-    categories = list(dict.fromkeys(connection.configuration.get("evidence_categories") or []))
-    if not categories or set(categories) - MT5_EVIDENCE_CATEGORIES:
-        raise HTTPException(status_code=422, detail={"code": "mt5_evidence_scope_invalid"})
-    command_payload = {
-        "provider_key": "mt5",
-        "installation_id": installation_id,
-        "account_ref": account_ref,
-        "inventory_sha256": inventory_sha256,
-        "environment": environment,
-        "evidence_categories": categories,
-        "history_days": 30,
-    }
-    try:
-        queued = db.execute(
-            text(
-                """
-                SELECT command_id,command_status,expires_at
-                FROM public.ttl_windows_agent_enqueue_command_v1(
-                  :workspace_id,:agent_id,:provider_connection_id,:command_type,
-                  CAST(:command_payload AS jsonb),:expires_at
-                )
-                """
-            ),
-            {
-                "workspace_id": int(workspace_id),
-                "agent_id": agent_id,
-                "provider_connection_id": str(connection_id),
-                "command_type": "mt5.acquire",
-                "command_payload": json.dumps(command_payload, sort_keys=True, separators=(",", ":")),
-                "expires_at": datetime.now(timezone.utc) + timedelta(minutes=5),
-            },
-        ).mappings().first()
-        if queued is None:
-            db.rollback()
-            raise HTTPException(status_code=503, detail={"code": "mt5_agent_command_unavailable"})
-        connection.status = ConnectionStatus.SYNCHRONIZING
-        connection.connected = False
-        connection.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
-        service.persistence.update(connection)
-        db.commit()
-    except HTTPException:
-        db.rollback()
-        raise
-    except SQLAlchemyError as exc:
-        db.rollback()
-        raise HTTPException(status_code=503, detail={"code": "mt5_agent_command_storage_unavailable"}) from exc
-
-    return JSONResponse(
-        status_code=202,
-        content={
-            "synchronization_id": str(queued["command_id"]),
-            "command_id": str(queued["command_id"]),
-            "command_status": str(queued["command_status"]),
-            "provider": "MetaTrader 5",
-            "connection_id": str(connection_id),
-            "pending": True,
-            "message": "MT5 acquisition was queued for the approved Windows Agent. The connection will be marked healthy only after canonical evidence registration completes.",
-            "expires_at": queued["expires_at"].isoformat() if queued.get("expires_at") else None,
-        },
-    )
-
-
 @router.post(
     "/{connection_id}/synchronize",
     dependencies=[Depends(_require_workspace_operator), Depends(require_v2_capability_and_optional_entitlement(EVIDENCE_ACQUISITION_MANAGE, "feature.evidence.acquisition.provider_connections.manage"))],
@@ -1741,7 +1574,6 @@ def _enqueue_mt5_agent_acquisition(
 def synchronize_connection(
     workspace_id: int,
     connection_id: str,
-    native_ingestion: NativeConnectorSyncIngestionRequest | None = Body(default=None),
     service: ProviderConnectionsService = Depends(
         get_provider_connections_service,
     ),
@@ -1777,7 +1609,14 @@ def synchronize_connection(
         raise HTTPException(status_code=404, detail={"code": "provider_connection_not_found"})
 
     configuration = dict(getattr(persisted_connection, "configuration", {}) or {})
-    native_binding = configuration.get("native_connector_enrollment")
+    if isinstance(configuration.get("native_connector_enrollment"), dict):
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "native_connector_runtime_not_in_live_release",
+                "message": "Native connector synchronization is not included in the current production release. Existing connection records are preserved.",
+            },
+        )
     connection_context = service.get_connection(
         workspace_id=int(workspace_id),
         connection_id=str(connection_id),
@@ -1785,118 +1624,18 @@ def synchronize_connection(
     )
     operation_id = str(uuid4())
 
-    if isinstance(native_binding, dict):
-        _require_provider_enrollment_enabled()
-        if native_ingestion is None:
-            raise HTTPException(
-                status_code=422,
-                detail={
-                    "code": "native_connector_sync_command_required",
-                    "message": "This connection is operated by its paired native connector. Submit a completed history or incremental command for governed ingestion.",
-                },
-            )
-        if (
-            str(native_binding.get("enrollment_id") or "") != native_ingestion.enrollment_id
-            or str(native_binding.get("connector_id") or "") != native_ingestion.connector_id
-            or str(native_binding.get("account_ref") or "") == ""
-        ):
-            raise HTTPException(
-                status_code=403,
-                detail={"code": "native_connector_connection_binding_mismatch"},
-            )
-        # Native connector ingestion uses a device-owned acquisition runtime,
-        # but it still requires the workspace's Desktop Engine entitlement.
-        # Do not require a hosted adapter certification for this headless path.
-        _ensure_connection_engine_entitlement(
-            db,
-            workspace_id=int(workspace_id),
-            service=service,
-            connection_id=str(connection_id),
-        )
-        try:
-            ingestion = native_connector_enrollment_adapter.ingest_completed_sync_command(
-                db,
-                workspace_id=int(workspace_id),
-                enrollment_id=native_ingestion.enrollment_id,
-                connector_id=native_ingestion.connector_id,
-                command_id=native_ingestion.command_id,
-                provider_connection_id=str(connection_id),
-                user_id=int(current_user.id),
-            )
-            db.commit()
-        except ProviderEnrollmentError as exc:
-            db.rollback()
-            raise _provider_enrollment_error(exc) from None
-        except Exception:
-            db.rollback()
-            _LOGGER.exception(
-                "Native connector evidence ingestion failed: workspace_id=%s connection_id=%s command_id=%s",
-                int(workspace_id),
-                str(connection_id),
-                native_ingestion.command_id,
-            )
-            raise HTTPException(
-                status_code=503,
-                detail={"code": "native_connector_evidence_ingestion_unavailable"},
-            ) from None
-
-        outcome = {
-            "synchronization_id": str(native_ingestion.command_id),
-            "command_id": str(native_ingestion.command_id),
-            "connection_id": str(connection_id),
-            "provider": str(connection_context.get("provider") or "provider"),
-            **ingestion,
-        }
-        _record_provider_sync_notification(
-            db,
-            workspace_id=int(workspace_id),
-            connection_id=str(connection_id),
-            connection_context=connection_context,
-            result=outcome,
-            operation_id=operation_id,
-            failed=str(ingestion.get("status") or "") not in {"completed", "completed_empty"},
-        )
-        return outcome
-
-    if native_ingestion is not None:
-        raise HTTPException(
-            status_code=422,
-            detail={"code": "native_connector_connection_required"},
-        )
-
     if entitlements_v2_enabled():
         _ensure_connection_engine(db, workspace_id, service, connection_id)
 
     provider_key = str(connection_context.get("provider") or "").strip().casefold()
-    if provider_key in {"metatrader 5", "metatrader5", "mt5"}:
-        request_session_getter = getattr(
-            service.persistence,
-            "get_for_workspace_readonly_in_session",
-            None,
+    if provider_key in {"metatrader 5", "metatrader5", "mt5"} and not configuration.get("credential_reference"):
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "mt5_agent_runtime_not_in_live_release",
+                "message": "MT5 connections that require the Windows Agent are not supported by the current production release.",
+            },
         )
-        persisted_connection = (
-            request_session_getter(
-                db,
-                workspace_id=int(workspace_id),
-                connection_id=str(connection_id),
-            )
-            if callable(request_session_getter)
-            else service.persistence.get(
-                str(connection_id), workspace_id=int(workspace_id)
-            )
-        )
-        configuration = getattr(persisted_connection, "configuration", {}) or {}
-        # Legacy reference-backed records retain their pre-existing compatibility
-        # path. New Agent-native MT5 connections never enter the hosted adapter.
-        if persisted_connection is not None and not configuration.get("credential_reference"):
-            return _enqueue_mt5_agent_acquisition(
-                workspace_id=int(workspace_id),
-                connection_id=str(connection_id),
-                connection=persisted_connection,
-                service=service,
-                db=db,
-                actor_user_id=int(current_user.id),
-            )
 
     try:
         synchronization_result = service.synchronize_connection(
