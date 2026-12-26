@@ -12,6 +12,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from ttl_windows_agent.device_identity import DeviceIdentity
+from ttl_windows_agent.provider_connector_identity import ProviderConnectorIdentityError
 from ttl_windows_agent.state import AgentStateStore
 from ttl_windows_agent.transport import AgentTransportClient
 
@@ -61,8 +62,19 @@ class FakeCommandClient:
         self.heartbeats: list[str] = []
         self.claims = 0
 
+    def __init__(self, connector_id: str, heartbeat_results: list[Any] | None = None) -> None:
+        self.connector_id = connector_id
+        self.heartbeats: list[str] = []
+        self.claims = 0
+        self.heartbeat_results = list(heartbeat_results or [])
+
     async def heartbeat(self, *, enrollment_id: str) -> dict[str, Any]:
         self.heartbeats.append(enrollment_id)
+        if self.heartbeat_results:
+            result = self.heartbeat_results.pop(0)
+            if isinstance(result, BaseException):
+                raise result
+            return result
         return {"connector_id": self.connector_id, "status": "connected"}
 
     async def claim_commands(self, **kwargs: Any) -> dict[str, Any]:
@@ -125,4 +137,90 @@ def test_transport_discovers_pairs_and_heartbeats_without_claiming_provider_comm
     assert pairing_client.calls[0]["enrollment_id"] == enrollment_id
     assert pairing_client.calls[0]["provider_key"] == "mt5"
     assert command_client.heartbeats == [enrollment_id]
+    assert command_client.claims == 0
+
+
+
+def test_transport_repairs_only_expired_connector_credentials_and_retries_heartbeat(tmp_path: Path) -> None:
+    enrollment_id = str(uuid.uuid4())
+    connector_id = str(uuid.uuid4())
+    response_queue = deque([
+        FakeResponse({
+            "schema_version": 1,
+            "workspace_id": 41,
+            "enrollments": [{
+                "enrollment_id": enrollment_id,
+                "provider_key": "mt5",
+                "status": "completed",
+            }],
+        })
+    ])
+    pairing_client = FakePairingClient(connector_id)
+    command_client = FakeCommandClient(
+        connector_id,
+        heartbeat_results=[
+            ProviderConnectorIdentityError(
+                "expired",
+                http_status=401,
+                error_code="connector_credential_expired",
+            ),
+            {"connector_id": connector_id, "status": "connected"},
+        ],
+    )
+    identity = _device_identity()
+    transport = AgentTransportClient(
+        identity=identity,
+        state_store=AgentStateStore(tmp_path / "agent-state.json"),
+        logger=logging.getLogger("ttl_windows_agent.tests"),
+        http_client_factory=lambda **kwargs: FakeHttpClient(response_queue, []),
+        provider_connector_pairing_client=pairing_client,
+        provider_connector_command_client=command_client,
+    )
+
+    assert asyncio.run(transport._poll_provider_enrollments_once()) is True
+    assert command_client.heartbeats == [enrollment_id, enrollment_id]
+    assert len(pairing_client.calls) == 2
+    assert pairing_client.calls[0].get("force_repair") is None
+    assert pairing_client.calls[1]["force_repair"] is True
+    assert pairing_client.calls[1]["workspace_id"] == 41
+    assert pairing_client.calls[1]["enrollment_id"] == enrollment_id
+    assert command_client.claims == 0
+
+
+def test_transport_does_not_repair_for_non_expiry_connector_authorization_failure(tmp_path: Path) -> None:
+    enrollment_id = str(uuid.uuid4())
+    connector_id = str(uuid.uuid4())
+    response_queue = deque([
+        FakeResponse({
+            "schema_version": 1,
+            "workspace_id": 41,
+            "enrollments": [{
+                "enrollment_id": enrollment_id,
+                "provider_key": "mt5",
+                "status": "completed",
+            }],
+        })
+    ])
+    pairing_client = FakePairingClient(connector_id)
+    command_client = FakeCommandClient(
+        connector_id,
+        heartbeat_results=[
+            ProviderConnectorIdentityError(
+                "revoked",
+                http_status=401,
+                error_code="connector_credential_invalid",
+            ),
+        ],
+    )
+    transport = AgentTransportClient(
+        identity=_device_identity(),
+        state_store=AgentStateStore(tmp_path / "agent-state.json"),
+        logger=logging.getLogger("ttl_windows_agent.tests"),
+        http_client_factory=lambda **kwargs: FakeHttpClient(response_queue, []),
+        provider_connector_pairing_client=pairing_client,
+        provider_connector_command_client=command_client,
+    )
+
+    assert asyncio.run(transport._poll_provider_enrollments_once()) is False
+    assert len(pairing_client.calls) == 1
     assert command_client.claims == 0
