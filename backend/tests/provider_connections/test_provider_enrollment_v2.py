@@ -1658,6 +1658,18 @@ def test_native_connector_pairing_heartbeat_commands_and_revocation(enrollment_c
         )
     assert revoked_auth.value.code == "connector_credential_invalid"
 
+    # Defence in depth: even an inconsistent row retaining the old token/status
+    # must stay revoked when the authoritative revocation timestamp is present.
+    connector_row.status = "connected"
+    connector_row.credential_token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    assert connector_row.revoked_at is not None
+    db.flush()
+    with pytest.raises(ProviderEnrollmentError) as stale_revoked_auth:
+        service.heartbeat_connector(
+            db, workspace_id=41, connector_id=attached["connector_id"], credential_token=token
+        )
+    assert stale_revoked_auth.value.code == "connector_credential_invalid"
+
 
 def test_native_connector_discovery_materializes_encrypted_snapshot_and_human_finalization(enrollment_context):
     service, db = enrollment_context
