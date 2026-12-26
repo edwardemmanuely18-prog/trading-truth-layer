@@ -260,6 +260,7 @@ function PTLPillarMappedClaimIntelligenceSection({
   claims: PTLInstitutionalClaim[];
   mayHaveMore: boolean;
 }) {
+  const regionalTime = useClaimOperationsRegionalTime();
   const [loadState, setLoadState] = useState<{
     key: string;
     rows: PTLPillarMappedClaimSourceRow[];
@@ -298,7 +299,7 @@ function PTLPillarMappedClaimIntelligenceSection({
           : getPTLInstitutionalClaimVersionAnalytics(workspaceId, subjectId, claimId, version);
         const evidenceRequest = getPTLInstitutionalClaimVersionEvidenceMarketDependencies(workspaceId, subjectId, claimId, version);
         const marketRequest = getPTLInstitutionalClaimVersionMarketContext(workspaceId, subjectId, claimId, version);
-        const eventsRequest = getPTLInstitutionalClaimVersionEventsTimeline(workspaceId, subjectId, claimId, version, 25);
+        const eventsRequest = getPTLInstitutionalClaimVersionEventsTimeline(workspaceId, subjectId, claimId, version, 100);
         const eligibleHistory = String(claim.lifecycle ?? "").toUpperCase() === "LOCKED" &&
           String(claim.visibility ?? "").toUpperCase() === "PUBLIC";
         const historyRequest = eligibleHistory
@@ -441,7 +442,7 @@ function PTLPillarMappedClaimIntelligenceSection({
                   <div className="rounded-lg bg-slate-50 p-2.5">
                     <div className="text-[9px] font-semibold uppercase tracking-wide text-slate-500">Market Environment</div>
                     <div className="mt-1 text-xs font-semibold text-slate-900">{marketNote}</div>
-                    <div className="mt-1 text-[9px] text-slate-500">{summaryPeriod({ start: market.period_start, end: market.period_end })}</div>
+                    <div className="mt-1 text-[9px] text-slate-500">{summaryPeriod({ start: market.period_start, end: market.period_end }, regionalTime)}</div>
                   </div>
                   <div className="rounded-lg bg-slate-50 p-2.5">
                     <div className="text-[9px] font-semibold uppercase tracking-wide text-slate-500">Events & history</div>
@@ -1203,9 +1204,9 @@ function PTLPillarSourcePeriodExplorer({
       return {
         item_id: event.event_id,
         event_id: event.event_id,
-        title: event.event_type,
-        display_summary: event.event_type.replaceAll("_", " "),
-        text: [event.source_type, event.materiality, event.trigger_family].filter(Boolean).join(" "),
+        title: displayText(event.event_type),
+        display_summary: displayText(event.event_type),
+        text: [event.source_type, event.materiality, event.trigger_family].filter(Boolean).map(displayText).join(" "),
         status: event.materiality,
         event_kind: event.event_type,
         source_system_id: event.source_type,
@@ -1259,8 +1260,8 @@ function PTLPillarSourcePeriodExplorer({
       const sourceBasis = item.source_event_time ? "Source event time"
         : item.source_observed_at ? "Source observation time"
           : item.evidence_period_start || item.evidence_period_end ? "Evidence period" : "Source time not supplied";
-      const title = String(item.title ?? item.evidence_type ?? "Evidence record");
-      const rawSummary = item.display_summary ?? item.summary ?? item.text ?? item.status;
+      const title = displayText(item.title ?? item.evidence_type ?? "Evidence record");
+      const rawSummary = displayText(item.display_summary ?? item.summary ?? item.text ?? item.status, "");
       const summary = typeof rawSummary === "string" && rawSummary.trim()
         ? rawSummary.trim().slice(0, 240)
         : "Evidence record linked to this exact claim version.";
