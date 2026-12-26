@@ -318,6 +318,10 @@ class FeedbackAIAssessmentV1(Base):
         CheckConstraint("confidence IS NULL OR confidence BETWEEN 0 AND 1", name="ck_ttl_feedback_ai_confidence_v1"),
         CheckConstraint("review_state IN ('PENDING_HUMAN','CONFIRMED','REJECTED','SUPERSEDED')", name="ck_ttl_feedback_ai_review_state_v1"),
         CheckConstraint("jsonb_typeof(assessment_payload_json)='object' AND octet_length(assessment_payload_json::text) <= 16384", name="ck_ttl_feedback_ai_payload_v1"),
+        UniqueConstraint(
+            "workspace_id", "feedback_id", "model_identifier", "prompt_version",
+            name="uq_ttl_feedback_ai_item_model_prompt_v1",
+        ),
     )
     assessment_id = Column(UUID(as_uuid=True), primary_key=True, default=uuid4, server_default=text("gen_random_uuid()"))
     feedback_id = Column(UUID(as_uuid=True), nullable=False)
