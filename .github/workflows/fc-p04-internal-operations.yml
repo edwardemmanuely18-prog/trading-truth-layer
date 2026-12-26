@@ -1,10 +1,11 @@
-name: Feedback Centre P04/P05 CI
+name: Feedback Centre P04/P05/P06/P07 CI
 
 on:
   push:
     branches:
       - feat/fc-p04-operations-20261226
       - feat/fc-p05-feedback-intelligence-20261226
+      - feat/fc-p06-product-improvement-integration-20261226
   pull_request:
     branches:
       - main
@@ -34,6 +35,8 @@ jobs:
           pytest -q
           tests/test_feedback_centre_v1_operations.py
           tests/test_feedback_centre_v1_intelligence.py
+          tests/test_feedback_centre_v1_product_improvement.py
+          tests/test_feedback_centre_v1_acceptance.py
           tests/test_feedback_centre_v1_routes.py
           tests/test_feedback_centre_v1_sql_contract.py
           tests/test_a0_3_route_policy_registry.py
@@ -57,14 +60,18 @@ jobs:
           npx eslint
           src/components/feedback-centre/FeedbackOperationsWorkbench.tsx
           src/components/feedback-centre/FeedbackIntelligenceDashboard.tsx
+          src/components/feedback-centre/FeedbackCentreWorkspace.tsx
           src/lib/platform-feedback-operations-api.ts
           src/lib/platform-feedback-intelligence-api.ts
+          src/lib/feedback-centre-api.ts
           src/app/internal/feedback-operations/page.tsx
           src/app/internal/feedback-operations/intelligence/page.tsx
       - name: TypeScript validation
         run: npx tsc --noEmit --incremental false
       - name: Feedback Operations source regression
         run: node tests/feedbackOperationsWorkbench.source.regression.mjs
+      - name: Product Improvement and Satisfaction source regression
+        run: node tests/feedbackProductImprovement.source.regression.mjs
       - name: Feedback Intelligence source regression
         run: node tests/feedbackIntelligenceDashboard.source.regression.mjs
       - name: Global navbar placement and single-row regression

@@ -57,6 +57,11 @@ from app.schemas.feedback_centre_v1 import (
     FeedbackIntelligenceAssessmentListResponse,
     FeedbackIntelligenceAssessmentReviewRequest,
     FeedbackIntelligenceAssessmentReviewResponse,
+    FeedbackProductImprovementLinkCreate,
+    FeedbackProductImprovementLinkListResponse,
+    FeedbackProductImprovementLinkResponse,
+    FeedbackSatisfactionCreate,
+    FeedbackSatisfactionResponse,
 )
 from app.services.authorization_v2.capabilities import FEEDBACK_SHARED_READ
 from app.services.feedback_centre_v1.forms import validate_form_version
@@ -104,6 +109,14 @@ from app.services.feedback_centre_v1.service import (
     run_feedback_sentiment_assessments,
     list_pending_feedback_assessments,
     review_feedback_intelligence_assessment,
+)
+
+from app.services.feedback_centre_v1.product_improvement import (
+    create_feedback_improvement_link,
+    get_customer_feedback_satisfaction,
+    list_feedback_improvement_links,
+    retire_feedback_improvement_link,
+    submit_customer_feedback_satisfaction,
 )
 
 def _require_feedback_centre_enabled() -> None:
@@ -613,6 +626,22 @@ def read_platform_feedback_item(
         item = get_platform_feedback_item(db, feedback_id=feedback_id)
         if item is None:
             raise FeedbackNotFound("FEEDBACK_NOT_FOUND")
+        item["can_read_improvement_links"] = False
+        item["can_manage_improvement_links"] = False
+        try:
+            require_active_platform_feedback_grant(
+                db, user_id=current_user.id, capability_code="feedback.investigate"
+            )
+            item["can_read_improvement_links"] = True
+            try:
+                require_active_platform_feedback_grant(
+                    db, user_id=current_user.id, capability_code="feedback.manage"
+                )
+                item["can_manage_improvement_links"] = True
+            except FeedbackAccessDenied:
+                pass
+        except FeedbackAccessDenied:
+            pass
         return item
     except (FeedbackAccessDenied, FeedbackNotFound, FeedbackConflict, ValueError) as exc:
         raise _platform_feedback_http_error(exc) from exc
@@ -862,3 +891,139 @@ def review_feedback_intelligence_assessment_route(
         )
     except (FeedbackAccessDenied, FeedbackNotFound, FeedbackConflict, ValueError) as exc:
         raise _platform_feedback_http_error(exc) from exc
+
+# FC-P06 — Product Improvement Integration ------------------------------------
+
+@router.get(
+    "/workspaces/{workspace_id}/feedback/v1/items/{feedback_id}/satisfaction",
+    response_model=FeedbackSatisfactionResponse,
+)
+def read_customer_feedback_satisfaction_route(
+    workspace_id: int,
+    feedback_id: UUID,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_v2_workspace_access),
+):
+    _require_feedback_centre_enabled()
+    _require_matching_workspace(workspace_id, access)
+    try:
+        return get_customer_feedback_satisfaction(
+            db, workspace_id=access.workspace_id, user_id=access.user_id,
+            feedback_id=feedback_id,
+        )
+    except FeedbackNotFound as exc:
+        raise HTTPException(status_code=404, detail={"code": "FEEDBACK_NOT_FOUND"}) from exc
+
+
+@router.post(
+    "/workspaces/{workspace_id}/feedback/v1/items/{feedback_id}/satisfaction",
+    response_model=FeedbackSatisfactionResponse,
+    status_code=201,
+)
+def submit_customer_feedback_satisfaction_route(
+    workspace_id: int,
+    feedback_id: UUID,
+    payload: FeedbackSatisfactionCreate,
+    idempotency_key: str = Header(alias="Idempotency-Key", min_length=16, max_length=128),
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_v2_workspace_access),
+):
+    _require_feedback_centre_enabled()
+    _require_matching_workspace(workspace_id, access)
+    try:
+        return submit_customer_feedback_satisfaction(
+            db,
+            workspace_id=access.workspace_id,
+            user_id=access.user_id,
+            feedback_id=feedback_id,
+            idempotency_key=idempotency_key,
+            rating=payload.rating,
+            is_helpful=payload.is_helpful,
+            comment=payload.comment,
+        )
+    except FeedbackNotFound as exc:
+        raise HTTPException(status_code=404, detail={"code": "FEEDBACK_NOT_FOUND"}) from exc
+    except FeedbackConflict as exc:
+        raise HTTPException(status_code=409, detail={"code": str(exc)}) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail={"code": str(exc)}) from exc
+
+
+@router.get(
+    "/platform/feedback/v1/items/{feedback_id}/improvement-links",
+    response_model=FeedbackProductImprovementLinkListResponse,
+)
+def list_feedback_improvement_links_route(
+    feedback_id: UUID,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    _require_feedback_centre_enabled()
+    try:
+        _require_feedback_platform_context(
+            db, user_id=current_user.id, capability_code="feedback.investigate",
+            investigate_access=True,
+        )
+        return list_feedback_improvement_links(db, feedback_id=feedback_id)
+    except (FeedbackAccessDenied, FeedbackNotFound, FeedbackConflict, ValueError) as exc:
+        raise _platform_feedback_http_error(exc) from exc
+
+
+@router.post(
+    "/platform/feedback/v1/items/{feedback_id}/improvement-links",
+    response_model=FeedbackProductImprovementLinkResponse,
+    status_code=201,
+)
+def create_feedback_improvement_link_route(
+    feedback_id: UUID,
+    payload: FeedbackProductImprovementLinkCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    _require_feedback_centre_enabled()
+    try:
+        _require_feedback_platform_context(
+            db, user_id=current_user.id, capability_code="feedback.investigate",
+            record_manage=True, investigate_access=True, manage_access=True,
+        )
+        return create_feedback_improvement_link(
+            db,
+            feedback_id=feedback_id,
+            actor_user_id=current_user.id,
+            expected_row_version=payload.expected_row_version,
+            link_kind=payload.link_kind,
+            target_system=payload.target_system,
+            target_reference=payload.target_reference,
+            target_uri=payload.target_uri,
+        )
+    except (FeedbackAccessDenied, FeedbackNotFound, FeedbackConflict, ValueError) as exc:
+        raise _platform_feedback_http_error(exc) from exc
+
+
+@router.post(
+    "/platform/feedback/v1/items/{feedback_id}/improvement-links/{link_id}/retire",
+    response_model=FeedbackProductImprovementLinkResponse,
+)
+def retire_feedback_improvement_link_route(
+    feedback_id: UUID,
+    link_id: UUID,
+    expected_row_version: int = Query(..., ge=1),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    _require_feedback_centre_enabled()
+    try:
+        _require_feedback_platform_context(
+            db, user_id=current_user.id, capability_code="feedback.investigate",
+            record_manage=True, investigate_access=True, manage_access=True,
+        )
+        return retire_feedback_improvement_link(
+            db,
+            feedback_id=feedback_id,
+            link_id=link_id,
+            actor_user_id=current_user.id,
+            expected_row_version=expected_row_version,
+        )
+    except (FeedbackAccessDenied, FeedbackNotFound, FeedbackConflict, ValueError) as exc:
+        raise _platform_feedback_http_error(exc) from exc
+

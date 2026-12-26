@@ -22,6 +22,7 @@ from app.models.feedback_centre_v1 import (
     FeedbackDecisionV1,
     FeedbackEventV1,
     FeedbackItemV1,
+    FeedbackLinkV1,
     FeedbackMessageV1,
 )
 from app.services.audit_service import log_audit_event
@@ -1321,6 +1322,14 @@ def _audit_platform_feedback_action(
 
 def get_platform_feedback_item(db: Session, *, feedback_id: UUID) -> dict[str, Any] | None:
     """Internal projection. Deliberately excludes security ciphertext and AI payloads."""
+    from app.core.rls_context import context_values
+    feedback_scope = context_values(db)
+    can_read_improvement_links = feedback_scope.get("feedback_investigate_access") == "true"
+    can_manage_improvement_links = (
+        can_read_improvement_links
+        and feedback_scope.get("feedback_record_manage") == "true"
+    )
+
     item = db.query(FeedbackItemV1).filter(
         FeedbackItemV1.feedback_id == feedback_id
     ).first()
@@ -1347,6 +1356,10 @@ def get_platform_feedback_item(db: Session, *, feedback_id: UUID) -> dict[str, A
         FeedbackAttachmentV1.feedback_id == feedback_id,
         FeedbackAttachmentV1.workspace_id == item.workspace_id,
     ).order_by(FeedbackAttachmentV1.created_at.asc()).limit(100).all()
+    links = db.query(FeedbackLinkV1).filter(
+        FeedbackLinkV1.feedback_id == feedback_id,
+        FeedbackLinkV1.workspace_id == item.workspace_id,
+    ).order_by(FeedbackLinkV1.created_at.desc()).limit(100).all()
     active_assignment = next((a for a in assignments if a.effective_to is None), None)
     return {
         "feedback_id": item.feedback_id,
@@ -1433,6 +1446,18 @@ def get_platform_feedback_item(db: Session, *, feedback_id: UUID) -> dict[str, A
             "retention_state": a.retention_state,
             "retention_expires_at": a.retention_expires_at,
         } for a in attachments],
+        "can_read_improvement_links": can_read_improvement_links,
+        "can_manage_improvement_links": can_manage_improvement_links,
+        "improvement_links": [{
+            "link_id": link.link_id,
+            "link_kind": link.link_kind,
+            "target_system": link.target_system,
+            "target_reference": link.target_reference,
+            "target_uri": link.target_uri,
+            "link_status": link.link_status,
+            "created_at": link.created_at,
+            "retired_at": link.retired_at,
+        } for link in links],
     }
 
 

@@ -12,6 +12,9 @@ import {
   replyToFeedback,
   submitFeedback,
   withdrawFeedback,
+  getFeedbackSatisfaction,
+  submitFeedbackSatisfaction,
+  type FeedbackSatisfaction,
   type FeedbackCatalogue,
   type FeedbackField,
   type FeedbackItem,
@@ -114,6 +117,12 @@ export default function FeedbackCentreWorkspace({ mode }: Props) {
   const [notice, setNotice] = useState<string | null>(null);
   const [confirmWithdrawal, setConfirmWithdrawal] = useState(false);
   const [withdrawalRecorded, setWithdrawalRecorded] = useState(false);
+  const [satisfaction, setSatisfaction] = useState<FeedbackSatisfaction | null>(null);
+  const [satisfactionRating, setSatisfactionRating] = useState(5);
+  const [satisfactionHelpful, setSatisfactionHelpful] = useState("yes");
+  const [satisfactionComment, setSatisfactionComment] = useState("");
+  const [satisfactionSaving, setSatisfactionSaving] = useState(false);
+  const [satisfactionIdempotencyKey, setSatisfactionIdempotencyKey] = useState("");
 
   const typeCode = String(values.feedback_type_code || "");
   const chosenForm = useMemo(() => catalogue?.forms.find((form) => form.type_code === typeCode) || null, [catalogue, typeCode]);
@@ -139,8 +148,12 @@ export default function FeedbackCentreWorkspace({ mode }: Props) {
     setLoading(true);
     setError(null);
     try {
-      const loadedItem = await getFeedback(workspaceId, feedbackId);
+      const [loadedItem, loadedSatisfaction] = await Promise.all([
+        getFeedback(workspaceId, feedbackId),
+        getFeedbackSatisfaction(workspaceId, feedbackId).catch(() => null),
+      ]);
       setItem(loadedItem);
+      setSatisfaction(loadedSatisfaction);
       setWithdrawalRecorded((loadedItem.timeline_events || []).some((event) => event.event_code === "WITHDRAWAL_REQUESTED"));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "This feedback item could not be loaded.");
@@ -246,6 +259,38 @@ export default function FeedbackCentreWorkspace({ mode }: Props) {
       setError(cause instanceof Error ? cause.message : "Your reply could not be submitted.");
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleSatisfaction(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!validWorkspace || !feedbackId || satisfactionSaving || !satisfaction?.eligible || satisfaction.submitted) return;
+    setSatisfactionSaving(true);
+    setError(null);
+    setNotice(null);
+    const idempotencyKey = satisfactionIdempotencyKey || (typeof crypto !== "undefined" && crypto.randomUUID
+      ? crypto.randomUUID()
+      : "fc-sat-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 18));
+    setSatisfactionIdempotencyKey(idempotencyKey);
+    try {
+      await submitFeedbackSatisfaction(
+        workspaceId,
+        feedbackId,
+        {
+          rating: satisfactionRating,
+          is_helpful: satisfactionHelpful === "yes" ? true : satisfactionHelpful === "no" ? false : null,
+          comment: satisfactionComment.trim() || null,
+        },
+        idempotencyKey,
+      );
+      setSatisfactionComment("");
+      setSatisfactionIdempotencyKey("");
+      await loadDetail();
+      setNotice("Thank you. Your resolution feedback has been recorded.");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Your satisfaction response could not be saved.");
+    } finally {
+      setSatisfactionSaving(false);
     }
   }
 
@@ -453,6 +498,50 @@ export default function FeedbackCentreWorkspace({ mode }: Props) {
                 {item.customer_decision_code ? <div className="mt-4 rounded-xl border border-slate-200 p-4"><div className="text-xs font-semibold uppercase tracking-[0.12em] text-slate-500">Customer decision</div><p className="mt-1 text-sm font-semibold text-slate-900">{humanize(item.customer_decision_code)}</p>{item.customer_decision_rationale ? <p className="mt-2 text-sm leading-6 text-slate-600">{item.customer_decision_rationale}</p> : null}</div> : null}
                 {item.attachments?.length ? <div className="mt-5 border-t border-slate-100 pt-4"><h3 className="text-sm font-semibold text-slate-900">Available attachments</h3><ul className="mt-2 space-y-2">{item.attachments.map((attachment) => <li key={attachment.attachment_id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2 text-sm"><span className="text-slate-700">{attachment.filename}</span><a href={attachment.download_path} className="font-semibold underline underline-offset-4">Download</a></li>)}</ul></div> : null}
               </article>
+              {satisfaction?.eligible ? (
+                <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-7">
+                  <div className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">Post-resolution feedback</div>
+                  <h3 className="mt-2 text-lg font-semibold text-slate-950">How was the outcome?</h3>
+                  <p className="mt-1 text-sm leading-6 text-slate-600">Your response helps us evaluate whether the resolution improved the product. One response is accepted per feedback item.</p>
+                  {satisfaction.submitted ? (
+                    <div className="mt-4 rounded-xl bg-slate-50 p-4">
+                      <div className="text-sm font-semibold text-slate-900">Thank you for your feedback</div>
+                      <div className="mt-2 text-sm text-slate-700">Your rating: {satisfaction.rating}/5 · {satisfaction.is_helpful === null ? "Helpfulness not specified" : satisfaction.is_helpful ? "Helpful" : "Not helpful"}</div>
+                      <div className="mt-1 text-xs text-slate-500">Submitted {dateLabel(satisfaction.submitted_at)}</div>
+                    </div>
+                  ) : (
+                    <form onSubmit={handleSatisfaction} className="mt-4 space-y-4">
+                      <fieldset>
+                        <legend className="text-sm font-semibold text-slate-800">Rate the resolution</legend>
+                        <div className="mt-2 flex flex-wrap gap-2">
+                          {[1,2,3,4,5].map((rating) => (
+                            <button key={rating} type="button" aria-pressed={satisfactionRating === rating}
+                              onClick={() => setSatisfactionRating(rating)}
+                              className={"rounded-xl border px-4 py-2.5 text-sm font-semibold " + (satisfactionRating === rating ? "border-slate-950 bg-slate-950 text-white" : "border-slate-300 bg-white text-slate-700")}>
+                              {rating}
+                            </button>
+                          ))}
+                        </div>
+                        <div className="mt-1 text-xs text-slate-500">1 = very dissatisfied · 5 = very satisfied</div>
+                      </fieldset>
+                      <label className="block text-sm font-semibold text-slate-800">Did the resolution help?
+                        <select value={satisfactionHelpful} onChange={(event) => setSatisfactionHelpful(event.target.value)} className={inputClass}>
+                          <option value="yes">Yes</option><option value="no">No</option><option value="unsure">Not sure</option>
+                        </select>
+                      </label>
+                      <label className="block text-sm font-semibold text-slate-800">Additional comment (optional)
+                        <textarea value={satisfactionComment} onChange={(event) => setSatisfactionComment(event.target.value)} maxLength={2000} rows={3}
+                          placeholder="What worked well, or what could be improved?" className={inputClass + " resize-y"} />
+                      </label>
+                      <p className="text-xs text-slate-500">Please do not include passwords, API keys, payment credentials, or unrelated personal information.</p>
+                      <div className="flex justify-end"><button type="submit" disabled={satisfactionSaving}
+                        className="rounded-xl bg-slate-950 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50">
+                        {satisfactionSaving ? "Submitting…" : "Submit satisfaction feedback"}
+                      </button></div>
+                    </form>
+                  )}
+                </section>
+              ) : null}
               <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-7">
                 <div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="text-lg font-semibold text-slate-950">Conversation timeline</h3><p className="mt-1 text-xs text-slate-500">Only customer-visible messages are shown. Internal notes and assignments are not exposed.</p></div><span className="text-xs text-slate-500">{item.messages?.length || 0} messages</span></div>
                 <div className="mt-5 space-y-4">

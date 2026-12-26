@@ -80,6 +80,18 @@ export type FeedbackOperationsItem = FeedbackOperationsQueueItem & {
     body_text: string;
     created_at: string;
   }>;
+  can_read_improvement_links?: boolean;
+  can_manage_improvement_links?: boolean;
+  improvement_links?: Array<{
+    link_id: string;
+    link_kind: string;
+    target_system: string;
+    target_reference: string;
+    target_uri: string | null;
+    link_status: "ACTIVE" | "RETIRED";
+    created_at: string;
+    retired_at: string | null;
+  }>;
   events: Array<{
     event_id: string;
     event_code: string;
@@ -161,3 +173,39 @@ export const transitionFeedbackOperationsItem = (
 ) => apiFetch<FeedbackOperationsItem>(itemUrl(feedbackId) + "/transitions", {
   method: "POST", body: JSON.stringify(payload),
 });
+
+export const createFeedbackImprovementLink = (
+  feedbackId: string,
+  payload: {
+    expected_row_version: number;
+    link_kind: string;
+    target_system: string;
+    target_reference: string;
+    target_uri: string | null;
+  },
+) => apiFetch<FeedbackProductImprovementLink>(
+  itemUrl(feedbackId) + "/improvement-links",
+  { method: "POST", body: JSON.stringify(payload) },
+);
+
+export const retireFeedbackImprovementLink = (
+  feedbackId: string,
+  linkId: string,
+  expectedRowVersion: number,
+) => apiFetch<FeedbackProductImprovementLink>(
+  itemUrl(feedbackId) + "/improvement-links/" + encodeURIComponent(linkId)
+    + "/retire?expected_row_version=" + String(expectedRowVersion),
+  { method: "POST" },
+);
+
+export type FeedbackProductImprovementLink = {
+  link_id: string;
+  feedback_id: string;
+  link_kind: string;
+  target_system: string;
+  target_reference: string;
+  target_uri: string | null;
+  link_status: "ACTIVE" | "RETIRED";
+  created_at: string;
+  retired_at: string | null;
+};
