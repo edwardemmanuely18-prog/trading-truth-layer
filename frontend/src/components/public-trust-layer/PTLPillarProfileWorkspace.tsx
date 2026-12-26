@@ -158,6 +158,81 @@ function DetailItems({ title, items }: { title: string; items: Array<Record<stri
   );
 }
 
+function RelationshipItems({ title, items }: { title: string; items: unknown[] }) {
+  return (
+    <div className="rounded-lg border border-slate-200 p-3">
+      <div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">{title}</div>
+      {items.length ? <div className="mt-2 grid gap-2 sm:grid-cols-2">
+        {items.map((item, index) => {
+          const record = detailRecord(item);
+          const primary = record.output ?? record.label ?? record.title ?? record.type ?? record.role ?? item;
+          const secondary = record.source ?? record.relationship ?? record.state;
+          return <div key={title + "-" + index} className="rounded-lg bg-slate-50 p-2">
+            <div className="flex flex-wrap items-center gap-2 text-[10px] font-semibold text-slate-900">
+              <span>{detailText(primary)}</span>
+              {record.role ? <StatusPill>{String(record.role)}</StatusPill> : null}
+              {typeof record.required === "boolean" ? <StatusPill>{record.required ? "Required" : "Supporting"}</StatusPill> : null}
+            </div>
+            {secondary ? <p className="mt-1 text-[9px] text-slate-600">{detailText(secondary)}</p> : null}
+          </div>;
+        })}
+      </div> : <p className="mt-2 text-[10px] text-slate-500">No relationships reported.</p>}
+    </div>
+  );
+}
+
+function RelationshipEdgeGroups({ edges, total, truncated }: { edges: unknown[]; total: number; truncated: boolean }) {
+  const groups = new Map<string, Array<Record<string, unknown>>>();
+  for (const raw of edges) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+    const edge = raw as Record<string, unknown>;
+    const key = String(edge.relationship_group ?? edge.relationship ?? "OTHER");
+    groups.set(key, [...(groups.get(key) ?? []), edge]);
+  }
+  return <div className="rounded-lg border border-slate-200 p-3">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h4 className="text-[10px] font-semibold text-slate-900">Canonical relationship graph</h4>
+      <StatusPill>{total} source edges</StatusPill>
+    </div>
+    <p className="mt-1 text-[9px] leading-4 text-slate-500">Grouped by relationship class. Expand a class to inspect its individual source-to-target edges, state, evidence basis and recommended action.</p>
+    {truncated ? <p className="mt-2 text-[9px] text-amber-800">Some canonical edges are outside the projection bound.</p> : null}
+    <div className="mt-3 space-y-2">
+      {Array.from(groups.entries()).sort(([a], [b]) => a.localeCompare(b)).map(([group, items]) =>
+        <details key={group} className="rounded-lg border border-slate-200 bg-slate-50">
+          <summary className="cursor-pointer px-3 py-2 text-[10px] font-semibold text-slate-800">
+            {group.replaceAll("_", " ")} · {items.length} edges
+          </summary>
+          <div className="space-y-2 border-t border-slate-200 p-2">
+            {items.map((edge, index) =>
+              <article key={group + "-" + index} className="rounded-lg border border-slate-200 bg-white p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-[10px] font-semibold text-slate-900">{String(edge.source_label ?? "Source not labelled")} <span className="font-normal text-slate-400">→</span> {String(edge.target_label ?? "Target not labelled")}</div>
+                  <StatusPill>{String(edge.state ?? "State not supplied").replaceAll("_", " ")}</StatusPill>
+                </div>
+                <div className="mt-1 text-[9px] text-slate-500">{detailText(edge.relationship_label ?? edge.relationship)} · {detailText(edge.basis_kind ?? edge.basis)} · {detailText(edge.materiality)}</div>
+                {edge.what_it_establishes ? <p className="mt-2 text-[10px] leading-4 text-slate-700"><span className="font-semibold">Establishes:</span> {detailText(edge.what_it_establishes)}</p> : null}
+                {Array.isArray(edge.expected_evidence_basis) || Array.isArray(edge.observed_evidence_basis) || Array.isArray(edge.missing_evidence_classes) ?
+                  <div className="mt-2 grid gap-2 sm:grid-cols-3">
+                    {[
+                      ["Expected", edge.expected_evidence_basis],
+                      ["Observed", edge.observed_evidence_basis],
+                      ["Missing", edge.missing_evidence_classes],
+                    ].map(([label, value]) => <div key={String(label)} className="rounded-lg bg-slate-50 p-2">
+                      <div className="text-[9px] font-semibold text-slate-500">{label} evidence</div>
+                      <div className="mt-1 text-[9px] text-slate-700">{Array.isArray(value) && value.length ? value.map(v => String(v).replaceAll("_", " ")).join(" · ") : "None reported"}</div>
+                    </div>)}
+                  </div> : null}
+                {edge.recommended_action ? <p className="mt-2 text-[10px] leading-4 text-slate-700"><span className="font-semibold">Recommended action:</span> {detailText(edge.recommended_action)}</p> : null}
+                {edge.what_it_does_not_establish ? <p className="mt-2 text-[9px] leading-4 text-slate-500"><span className="font-semibold">Qualification:</span> {detailText(edge.what_it_does_not_establish)}</p> : null}
+              </article>
+            )}
+          </div>
+        </details>
+      )}
+    </div>
+  </div>;
+}
+
 function ClaimCard({
   claim,
   workspaceId,
@@ -1011,14 +1086,14 @@ function PTLEvidenceMarketDependenciesSection({
           <div className="rounded-xl border border-slate-200 p-3">
             <h3 className="text-xs font-semibold text-slate-900">Canonical cross-pillar dependencies</h3>
             {dependencies?.availability === "AVAILABLE" ? (
-              <div className="mt-2 grid gap-2 sm:grid-cols-2">
-                {([
-                  ["Depends on", dependencies.depends_on],
-                  ["Supports", dependencies.supports],
-                  ["Consumed by", dependencies.consumed_by],
-                  ["Related claims", dependencies.related_claims],
-                  ["Relationship edges", dependencies.relationship_edges],
-                ] as Array<[string, unknown]>).map(([label, value]) => <div key={label} className="rounded-lg bg-slate-50 p-2"><div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">{label}</div><div className="mt-1 text-[10px] text-slate-800">{Array.isArray(value) && value.length ? value.map((item: unknown) => detailText(item)).join(" · ") : "No relationships reported"}</div></div>)}
+              <div className="mt-3 space-y-3">
+                <div className="grid gap-3 lg:grid-cols-2">
+                  <RelationshipItems title="Depends on" items={dependencies.depends_on} />
+                  <RelationshipItems title="Supports" items={dependencies.supports} />
+                  <RelationshipItems title="Consumed by" items={dependencies.consumed_by} />
+                  <RelationshipItems title="Related claims" items={dependencies.related_claims} />
+                </div>
+                <RelationshipEdgeGroups edges={dependencies.relationship_edges} total={dependencies.relationship_edges_total} truncated={dependencies.relationship_edges_truncated} />
               </div>
             ) : <p className="mt-2 text-xs text-slate-600">No canonical dependency relationships were reported for this exact snapshot.</p>}
               {dependencies?.relationship_summary ? <p className="mt-2 text-[10px] leading-5 text-slate-600">{dependencies.relationship_summary}</p> : null}
@@ -1069,10 +1144,10 @@ function PTLHistoricalIntelligenceSection({
             <article className="rounded-xl border border-slate-200 p-3"><div className="flex justify-between gap-2"><h3 className="text-xs font-semibold">1 · Market-state history</h3><StatusPill>{tracks.market_state.status.replaceAll("_", " ")}</StatusPill></div><p className="mt-1 text-[9px] text-slate-500">Authority: {tracks.market_state.authority}</p>{tracks.market_state.points.slice(0,8).map((item,i)=><div key={String(item.snapshot_id??item.snapshot_version??i)} className="mt-2 rounded-lg bg-slate-50 p-2 text-[9px]">{detailText(item)}</div>)}{!tracks.market_state.points.length?<p className="mt-2 text-[10px] text-slate-600">No point-in-time market snapshots in this scope.</p>:null}<p className="mt-2 text-[9px] text-slate-500">{tracks.market_state.notice}</p></article>
             <article className="rounded-xl border border-slate-200 p-3"><div className="flex justify-between gap-2"><h3 className="text-xs font-semibold">2 · Strategy performance</h3><StatusPill>{tracks.strategy_performance.status.replaceAll("_", " ")}</StatusPill></div><p className="mt-1 text-[9px] text-slate-500">Authority: {tracks.strategy_performance.authority} · Method: {tracks.strategy_performance.canonical_performance_version??"Not reported"}</p>{tracks.strategy_performance.capital_base_observations?.points.slice(0,8).map((item,i)=><div key={item.timestamp+":"+i} className="mt-1 flex justify-between gap-2 rounded-lg bg-slate-50 p-2 text-[9px]"><span>{formatTimelineTimestamp(item.timestamp)}</span><span>{item.value.toLocaleString()} {tracks.strategy_performance.capital_base_observations?.display_unit??tracks.strategy_performance.capital_base_observations?.unit??""}</span></div>)}<p className="mt-2 text-[9px] text-slate-500">{tracks.strategy_performance.notice}</p><p className="mt-1 text-[9px] text-slate-500">Return series: {tracks.strategy_performance.return_series.length} · {tracks.strategy_performance.return_basis.replaceAll("_"," ")}</p></article>
             <article className="rounded-xl border border-slate-200 p-3"><div className="flex justify-between gap-2"><h3 className="text-xs font-semibold">3 · Drawdown and recovery</h3><StatusPill>{tracks.drawdown_recovery.status.replaceAll("_"," ")}</StatusPill></div><p className="mt-1 text-[9px] text-slate-500">Authority: {tracks.drawdown_recovery.authority}</p>{tracks.drawdown_recovery.series.map(series=><div key={series.metric_key} className="mt-2 rounded-lg bg-slate-50 p-2"><div className="text-[10px] font-semibold">{series.metric_key.replaceAll("_"," ")} · {series.point_count} points</div>{series.points.slice(0,8).map((item,i)=><div key={item.timestamp+":"+i} className="mt-1 flex justify-between gap-2 text-[9px]"><span>{formatTimelineTimestamp(item.timestamp)}</span><span>{item.value} {series.display_unit??series.unit??""}</span></div>)}</div>)}{!tracks.drawdown_recovery.series.length?<p className="mt-2 text-[10px] text-slate-600">No canonical drawdown/recovery series returned.</p>:null}<p className="mt-2 text-[9px] text-slate-500">{tracks.drawdown_recovery.notice}</p></article>
-            <article className="rounded-xl border border-slate-200 p-3"><div className="flex justify-between gap-2"><h3 className="text-xs font-semibold">4 · Material events</h3><StatusPill>{tracks.material_events.status.replaceAll("_"," ")}</StatusPill></div><div className="mt-2 grid grid-cols-2 gap-2"><div className="rounded-lg bg-slate-50 p-2"><div className="text-[9px] text-slate-500">Source observations</div><div className="text-sm font-semibold">{tracks.material_events.source_evidence_observation_count}</div></div><div className="rounded-lg bg-slate-50 p-2"><div className="text-[9px] text-slate-500">Analytical changes</div><div className="text-sm font-semibold">{tracks.material_events.analytical_output_change_count}</div></div></div><p className="mt-2 text-[9px] text-slate-500">{tracks.material_events.notice}</p></article>
+            <article className="rounded-xl border border-slate-200 p-3"><div className="flex justify-between gap-2"><h3 className="text-xs font-semibold">4 · Material events</h3><StatusPill>{tracks.material_events.status.replaceAll("_"," ")}</StatusPill></div><div className="mt-2 grid grid-cols-3 gap-2"><div className="rounded-lg bg-slate-50 p-2"><div className="text-[9px] text-slate-500">Source evidence records</div><div className="text-sm font-semibold">{tracks.material_events.source_evidence_observation_count}</div></div><div className="rounded-lg bg-slate-50 p-2"><div className="text-[9px] text-slate-500">Source metric reports</div><div className="text-sm font-semibold">{tracks.material_events.source_metric_report_count}</div></div><div className="rounded-lg bg-slate-50 p-2"><div className="text-[9px] text-slate-500">Analytical changes</div><div className="text-sm font-semibold">{tracks.material_events.analytical_output_change_count}</div></div></div><p className="mt-2 text-[9px] text-slate-500">{tracks.material_events.notice}</p></article>
             <article className="rounded-xl border border-slate-200 p-3 lg:col-span-2"><div className="flex justify-between gap-2"><h3 className="text-xs font-semibold">5 · Evidence coverage</h3><StatusPill>{tracks.evidence_coverage.status.replaceAll("_"," ")}</StatusPill></div><div className="mt-2 grid gap-2 sm:grid-cols-2 xl:grid-cols-4"><div className="rounded-lg bg-slate-50 p-2"><div className="text-[9px] text-slate-500">Required evidence</div><div className="text-sm font-semibold">{percent(tracks.evidence_coverage.required_evidence_coverage_ratio)}</div></div><div className="rounded-lg bg-slate-50 p-2"><div className="text-[9px] text-slate-500">Eligible class coverage</div><div className="text-sm font-semibold">{percent(tracks.evidence_coverage.eligible_evidence_class_coverage_ratio)}</div></div><div className="rounded-lg bg-slate-50 p-2"><div className="text-[9px] text-slate-500">Object coverage</div><div className="text-sm font-semibold">{percent(tracks.evidence_coverage.object_coverage_ratio)}</div></div><div className="rounded-lg bg-slate-50 p-2"><div className="text-[9px] text-slate-500">Registered / eligible</div><div className="text-sm font-semibold">{tracks.evidence_coverage.registered_evidence_count??"Not reported"} / {tracks.evidence_coverage.eligible_evidence_count??"Not reported"}</div></div></div><p className="mt-2 text-[9px] text-slate-500">Observed period: {tracks.evidence_coverage.observed_period_start??"Not supplied"} – {tracks.evidence_coverage.observed_period_end??"Not supplied"} · {tracks.evidence_coverage.assessment_state}</p><p className="mt-1 text-[9px] text-slate-500">{tracks.evidence_coverage.notice}</p></article>
           </div>
-          <div className="rounded-xl border border-slate-200 p-3"><div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-xs font-semibold">Historical Findings & Activity Register</h3><StatusPill>{historical.register.items.length} shown · {historical.register.pagination.total_filtered_records} matched</StatusPill></div>{historical.register.pagination.source_history_truncated?<p className="mt-1 text-[9px] text-amber-800">Source history is bounded or truncated; this is not the full archive.</p>:null}{historical.register.items.length?historical.register.items.map((item,i)=><div key={String(item.source_record_id??item.record_id??item.record_type+":"+i)} className="mt-2 rounded-lg bg-slate-50 p-2.5"><div className="flex flex-wrap items-center justify-between gap-2"><div className="text-[10px] font-semibold">{detailText(item.title??item.event_kind??item.metric_key??item.evidence_type)}</div><StatusPill>{item.record_type.replaceAll("_"," ")}</StatusPill></div><div className="mt-1 text-[9px] text-slate-500">{detailText(item.event_occurred_at??item.source_published_at??item.registered_at??item.acquired_at??item.timestamp)} · {detailText(item.source_domain??item.authority??item.provider??item.dataset)}</div>{item.description?<p className="mt-1 text-[9px] text-slate-600">{detailText(item.description)}</p>:null}</div>):<p className="mt-2 text-[10px] text-slate-600">No historical register records returned for this exact claim version.</p>}{historical.register.pagination.has_next?<p className="mt-2 text-[9px] text-slate-500">More register pages remain available in the Historical Profile Intelligence workspace.</p>:null}</div>
+          <div className="rounded-xl border border-slate-200 p-3"><div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-xs font-semibold">Historical Findings & Activity Register</h3><StatusPill>{historical.register.items.length} shown · {historical.register.pagination.total_filtered_records} matched</StatusPill></div>{historical.register.pagination.source_history_truncated?<p className="mt-1 text-[9px] text-amber-800">Source history is bounded or truncated; this is not the full archive.</p>:null}{historical.register.items.length?historical.register.items.map((item,i)=><div key={String(item.source_record_id??item.record_id??item.record_type+":"+i)} className="mt-2 rounded-lg bg-slate-50 p-2.5"><div className="flex flex-wrap items-center justify-between gap-2"><div className="text-[10px] font-semibold">{detailText(item.title??item.event_kind??item.metric_key??item.evidence_type)}</div><StatusPill>{item.record_type.replaceAll("_"," ")}</StatusPill></div><div className="mt-1 text-[9px] text-slate-500">{detailText(item.event_occurred_at??item.occurred_at??item.source_published_at??item.source_observed_at??item.registered_at??item.acquired_at??item.timestamp)} · {detailText(item.source_domain??item.source_authority??item.authority??item.provider??item.dataset)}</div>{item.record_type === "SOURCE_METRIC_REPORT" ? <div className="mt-2 grid gap-2 sm:grid-cols-3"><div className="rounded-lg border border-slate-200 bg-white p-2"><div className="text-[9px] text-slate-500">Source metric</div><div className="mt-1 text-[10px] font-semibold text-slate-900">{detailText(item.source_metric_key)}</div></div><div className="rounded-lg border border-slate-200 bg-white p-2"><div className="text-[9px] text-slate-500">Reported value</div><div className="mt-1 text-[10px] font-semibold text-slate-900">{detailText(item.source_metric_value)} {detailText(item.source_metric_unit)}</div></div><div className="rounded-lg border border-slate-200 bg-white p-2"><div className="text-[9px] text-slate-500">Dimension / category</div><div className="mt-1 text-[10px] font-semibold text-slate-900">{detailText(item.source_metric_dimension??item.source_category)}</div></div></div> : null}{item.source_category ? <p className="mt-1 text-[9px] text-slate-500">Source category: {detailText(item.source_category)} · Temporal basis: {detailText(item.timestamp_basis)} · Eligibility: {detailText(item.eligibility_state)}</p> : null}{item.description?<p className="mt-1 text-[9px] text-slate-600">{detailText(item.description)}</p>:null}</div>):<p className="mt-2 text-[10px] text-slate-600">No historical register records returned for this exact claim version.</p>}{historical.register.pagination.has_next?<p className="mt-2 text-[9px] text-slate-500">More register pages remain available in the Historical Profile Intelligence workspace.</p>:null}</div>
           <div className="rounded-lg border border-amber-200 bg-amber-50 p-3"><div className="text-[10px] font-semibold text-amber-950">Stress-period episode boundaries</div><p className="mt-1 text-[9px] leading-4 text-amber-900">{historical.episode_windows.reason}</p><p className="mt-1 text-[9px] leading-4 text-amber-900">Recorded pre/during/post boundaries are displayed below only when IIS supplies approved episode windows and the separate temporal-access check succeeds.</p></div>
           {historical.notices.map((notice,i)=><p key={i} className="text-[9px] leading-4 text-slate-500">{notice}</p>)}
         </div>
