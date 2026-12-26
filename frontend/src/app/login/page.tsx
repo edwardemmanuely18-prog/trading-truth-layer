@@ -10,9 +10,9 @@ import {
   normalizeBillingInterval,
   normalizeSafeInternalRedirect,
   PENDING_INVITE_SESSION_KEY,
-  resolvePostAuthenticationDestination,
   storePostAuthRedirect,
 } from "../../lib/active-workspace-context";
+import { resolvePostAuthenticationDestinationWithAccess } from "../../lib/active-workspace-api";
 import { useAuth } from "../../components/AuthProvider";
 
 const MFA_CHALLENGE_KEY = "ttl_mfa_challenge";
@@ -62,27 +62,30 @@ function LoginPageInner() {
 
   useEffect(() => {
     if (authLoading || !isAuthenticated || !user) return;
-    const pendingInvite = typeof window !== "undefined"
-      ? window.sessionStorage.getItem(PENDING_INVITE_SESSION_KEY)
-      : null;
-    const billingOnboardingPending = billingOnboarding || window.sessionStorage.getItem("ttl_billing_onboarding_pending") === "true";
-    const destination = resolvePostAuthenticationDestination(workspaces, {
-      pendingInvite: Boolean(pendingInvite),
-      billingOnboarding: billingOnboardingPending,
-      billingPlan: billingPlan ?? window.sessionStorage.getItem("ttl_billing_onboarding_plan"),
-      billingInterval: billingInterval ?? window.sessionStorage.getItem("ttl_billing_onboarding_interval"),
-      preferredWorkspaceId: getStoredActiveWorkspaceId(),
-      redirect: safeRedirect,
-    });
-    if (destination.workspaceId !== null) {
-      setStoredActiveWorkspaceId(destination.workspaceId);
-    }
-    if (destination.reason === "billing_onboarding") {
-      window.sessionStorage.removeItem("ttl_billing_onboarding_pending");
-      window.sessionStorage.removeItem("ttl_billing_onboarding_plan");
-      window.sessionStorage.removeItem("ttl_billing_onboarding_interval");
-    }
-    router.replace(destination.href);
+    let active = true;
+    void (async () => {
+      const pendingInvite = window.sessionStorage.getItem(PENDING_INVITE_SESSION_KEY);
+      const billingOnboardingPending = billingOnboarding || window.sessionStorage.getItem("ttl_billing_onboarding_pending") === "true";
+      const destination = await resolvePostAuthenticationDestinationWithAccess(workspaces, {
+        pendingInvite: Boolean(pendingInvite),
+        billingOnboarding: billingOnboardingPending,
+        billingPlan: billingPlan ?? window.sessionStorage.getItem("ttl_billing_onboarding_plan"),
+        billingInterval: billingInterval ?? window.sessionStorage.getItem("ttl_billing_onboarding_interval"),
+        preferredWorkspaceId: getStoredActiveWorkspaceId(),
+        redirect: safeRedirect,
+      });
+      if (!active) return;
+      if (destination.workspaceId !== null) {
+        setStoredActiveWorkspaceId(destination.workspaceId);
+      }
+      if (destination.reason === "billing_onboarding") {
+        window.sessionStorage.removeItem("ttl_billing_onboarding_pending");
+        window.sessionStorage.removeItem("ttl_billing_onboarding_plan");
+        window.sessionStorage.removeItem("ttl_billing_onboarding_interval");
+      }
+      router.replace(destination.href);
+    })();
+    return () => { active = false; };
   }, [authLoading, isAuthenticated, user, safeRedirect, workspaces, router, billingOnboarding, billingPlan, billingInterval]);
 
   async function onSubmit(event: FormEvent) {
@@ -105,7 +108,7 @@ function LoginPageInner() {
       }
       await refresh();
       const pendingInvite = window.sessionStorage.getItem(PENDING_INVITE_SESSION_KEY);
-      const destination = resolvePostAuthenticationDestination(result.workspaces || [], {
+      const destination = await resolvePostAuthenticationDestinationWithAccess(result.workspaces || [], {
         pendingInvite: Boolean(pendingInvite),
         billingOnboarding: billingOnboarding || window.sessionStorage.getItem("ttl_billing_onboarding_pending") === "true",
         billingPlan: billingPlan ?? window.sessionStorage.getItem("ttl_billing_onboarding_plan"),
