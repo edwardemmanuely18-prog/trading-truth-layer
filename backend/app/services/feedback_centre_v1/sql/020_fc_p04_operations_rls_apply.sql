@@ -51,7 +51,7 @@ CREATE POLICY ttl_feedback_events_select_v1
             COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true'
             AND (
               visibility_class='CUSTOMER_VISIBLE'
-              OR COALESCE(NULLIF(current_setting('ttl.feedback_record_manage',true),''),'false')='true'
+              OR COALESCE(NULLIF(current_setting('ttl.feedback_investigate_access',true),''),'false')='true'
             )
             AND (
               i.feedback_type_code <> 'security_privacy'
@@ -74,7 +74,7 @@ CREATE POLICY ttl_feedback_events_select_v1
     )
   );
 
--- Staff internal events require platform access + record_manage. Customer-visible
+-- Staff internal events require platform access + the dedicated investigate grant. Customer-visible
 -- status/decision summaries additionally require the separately verified
 -- feedback.respond capability mapped to feedback_respond_access by the route.
 -- Customer submission/withdrawal event branches are preserved unchanged.
