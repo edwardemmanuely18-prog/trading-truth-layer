@@ -1,0 +1,108 @@
+-- FC-P05 / 023 — INVESTIGATOR-SCOPED AI ASSESSMENT POLICIES
+-- Additive policy/privilege hardening only. No data or table-shape changes.
+BEGIN;
+
+LOCK TABLE public.ttl_feedback_ai_assessments_v1 IN SHARE ROW EXCLUSIVE MODE;
+
+DO $fc_p05_ai_apply_guard$
+DECLARE
+  v_rls boolean;
+  v_forced boolean;
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='ttl_app_runtime') THEN
+    RAISE EXCEPTION 'FC_P05_AI_APPLY_ABORTED: ttl_app_runtime role missing';
+  END IF;
+  SELECT relrowsecurity,relforcerowsecurity INTO v_rls,v_forced
+  FROM pg_class WHERE oid=to_regclass('public.ttl_feedback_ai_assessments_v1');
+  IF NOT COALESCE(v_rls,false) OR NOT COALESCE(v_forced,false) THEN
+    RAISE EXCEPTION 'FC_P05_AI_APPLY_ABORTED: assessment RLS must remain enabled and forced';
+  END IF;
+END;
+$fc_p05_ai_apply_guard$;
+
+-- Replace the broad legacy platform policy. Analytics-read grants alone cannot
+-- read individual assessment rows or any similar-feedback identifier arrays.
+DROP POLICY IF EXISTS ttl_feedback_ai_platform_v1
+  ON public.ttl_feedback_ai_assessments_v1;
+DROP POLICY IF EXISTS ttl_feedback_ai_investigator_select_v1
+  ON public.ttl_feedback_ai_assessments_v1;
+DROP POLICY IF EXISTS ttl_feedback_ai_investigator_insert_v1
+  ON public.ttl_feedback_ai_assessments_v1;
+DROP POLICY IF EXISTS ttl_feedback_ai_investigator_update_v1
+  ON public.ttl_feedback_ai_assessments_v1;
+
+CREATE POLICY ttl_feedback_ai_investigator_select_v1
+  ON public.ttl_feedback_ai_assessments_v1
+  FOR SELECT TO ttl_app_runtime
+  USING (
+    COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true'
+    AND COALESCE(NULLIF(current_setting('ttl.feedback_investigate_access',true),''),'false')='true'
+    AND EXISTS (
+      SELECT 1 FROM public.ttl_feedback_items_v1 i
+      WHERE i.feedback_id=ttl_feedback_ai_assessments_v1.feedback_id
+        AND i.workspace_id=ttl_feedback_ai_assessments_v1.workspace_id
+        AND (
+          i.feedback_type_code <> 'security_privacy'
+          OR COALESCE(NULLIF(current_setting('ttl.feedback_security_access',true),''),'false')='true'
+        )
+    )
+  );
+
+CREATE POLICY ttl_feedback_ai_investigator_insert_v1
+  ON public.ttl_feedback_ai_assessments_v1
+  FOR INSERT TO ttl_app_runtime
+  WITH CHECK (
+    COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true'
+    AND COALESCE(NULLIF(current_setting('ttl.feedback_investigate_access',true),''),'false')='true'
+    AND EXISTS (
+      SELECT 1 FROM public.ttl_feedback_items_v1 i
+      WHERE i.feedback_id=ttl_feedback_ai_assessments_v1.feedback_id
+        AND i.workspace_id=ttl_feedback_ai_assessments_v1.workspace_id
+        AND (
+          i.feedback_type_code <> 'security_privacy'
+          OR COALESCE(NULLIF(current_setting('ttl.feedback_security_access',true),''),'false')='true'
+        )
+    )
+  );
+
+CREATE POLICY ttl_feedback_ai_investigator_update_v1
+  ON public.ttl_feedback_ai_assessments_v1
+  FOR UPDATE TO ttl_app_runtime
+  USING (
+    COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true'
+    AND COALESCE(NULLIF(current_setting('ttl.feedback_investigate_access',true),''),'false')='true'
+    AND COALESCE(NULLIF(current_setting('ttl.feedback_record_manage',true),''),'false')='true'
+    AND EXISTS (
+      SELECT 1 FROM public.ttl_feedback_items_v1 i
+      WHERE i.feedback_id=ttl_feedback_ai_assessments_v1.feedback_id
+        AND i.workspace_id=ttl_feedback_ai_assessments_v1.workspace_id
+        AND (
+          i.feedback_type_code <> 'security_privacy'
+          OR COALESCE(NULLIF(current_setting('ttl.feedback_security_access',true),''),'false')='true'
+        )
+    )
+  )
+  WITH CHECK (
+    COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true'
+    AND COALESCE(NULLIF(current_setting('ttl.feedback_investigate_access',true),''),'false')='true'
+    AND COALESCE(NULLIF(current_setting('ttl.feedback_record_manage',true),''),'false')='true'
+    AND EXISTS (
+      SELECT 1 FROM public.ttl_feedback_items_v1 i
+      WHERE i.feedback_id=ttl_feedback_ai_assessments_v1.feedback_id
+        AND i.workspace_id=ttl_feedback_ai_assessments_v1.workspace_id
+        AND (
+          i.feedback_type_code <> 'security_privacy'
+          OR COALESCE(NULLIF(current_setting('ttl.feedback_security_access',true),''),'false')='true'
+        )
+    )
+  );
+
+-- Least privilege: no DELETE, ownership changes, or table DDL are granted.
+REVOKE ALL PRIVILEGES ON TABLE public.ttl_feedback_ai_assessments_v1
+  FROM PUBLIC,ttl_app_runtime;
+GRANT SELECT,INSERT,UPDATE ON TABLE public.ttl_feedback_ai_assessments_v1
+  TO ttl_app_runtime;
+REVOKE DELETE ON TABLE public.ttl_feedback_ai_assessments_v1
+  FROM PUBLIC,ttl_app_runtime;
+
+COMMIT;
