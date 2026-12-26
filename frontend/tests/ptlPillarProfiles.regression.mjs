@@ -132,7 +132,7 @@ check(apiSource.includes("Number.isSafeInteger(claimId)") && apiSource.includes(
 // Claim Internal View remains the destination for complete claim-level detail.
 check(workspace.includes("function PTLAnalyticsSection"), "pillar Analytics is a dedicated claim-analytics section");
 check(workspace.includes(">Claim Analytics</h2>"), "the user-facing heading is Claim Analytics, not DAS domain outputs");
-check(workspace.includes("TTL-computed metrics") && workspace.includes("Source-reported metrics"), "Claim Analytics keeps calculated and source-reported metrics separate");
+check(workspace.includes("TTL-computed outputs") && workspace.includes("Source-reported records"), "Claim Analytics keeps calculated and source-reported metrics separate");
 check(workspace.includes("analytics_intelligence") && workspace.includes("engine_outputs"), "computed metrics come from the canonical CIL engine-output collection");
 check(workspace.includes("source_submitted_observations"), "source metrics come from the canonical CIL source-submitted collection");
 check(workspace.includes("source_metric_inventory"), "analytics summary includes the canonical source metric inventory");
