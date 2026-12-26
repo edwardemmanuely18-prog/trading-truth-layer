@@ -4,7 +4,6 @@ import EntitlementActionGate from "@/components/entitlement/EntitlementActionGat
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import {
-  AlertCircle,
   CheckCircle2,
   ExternalLink,
   FileLock2,
@@ -114,13 +113,14 @@ export default function PTLReportPublicationWorkspace({ workspaceId }: Props) {
       setArtifacts(reportArtifacts);
       setBundleCount(artifactPage.items.filter((item) => item.artifact_type === "EVIDENCE_BUNDLE").length);
       setReviews(reviewPage.items);
-      setSelectedArtifactKey((current) =>
-        reportArtifacts.some((item) => item.artifact_id + ":" + item.artifact_version === current)
-          ? current
-          : reportArtifacts[0]
-            ? reportArtifacts[0].artifact_id + ":" + reportArtifacts[0].artifact_version
-            : "",
-      );
+      setSelectedArtifactKey((current) => {
+        if (reportArtifacts.some((item) => item.artifact_id + ":" + item.artifact_version === current)) {
+          return current;
+        }
+        const preferred = reportArtifacts.find((item) => item.publication_readiness?.candidate_for_review)
+          ?? reportArtifacts[0];
+        return preferred ? preferred.artifact_id + ":" + preferred.artifact_version : "";
+      });
       setSelectedReviewId((current) =>
         reviewPage.items.some((item) => item.review_id === current)
           ? current
@@ -281,10 +281,6 @@ export default function PTLReportPublicationWorkspace({ workspaceId }: Props) {
 
   return (
     <div className="space-y-5">
-      <div className="rounded-xl border border-amber-200 bg-amber-50/80 p-4 text-xs leading-5 text-amber-950">
-        <strong>Summary publication is not file sharing.</strong> This workflow publishes an independently approved public summary and verification record. It does not publish or grant access to the source PDF or an Evidence Bundle.
-      </div>
-
       {notice && (
         <div
           role={notice.tone === "error" ? "alert" : "status"}
@@ -299,19 +295,28 @@ export default function PTLReportPublicationWorkspace({ workspaceId }: Props) {
           {REPORT_TYPES.map((item) => {
             const count = artifactCounts[item.value] ?? 0;
             const supported = item.value === "ALLOCATOR_DUE_DILIGENCE_REPORT" || item.value === "INVESTIGATION_REPORT_PROJECTION";
-            const ready = artifacts.some((artifact) => artifact.artifact_type === item.value && artifact.publication_readiness?.candidate_for_review);
-            const status = !supported ? "SOURCE ADAPTER REQUIRED" : ready ? "CANDIDATE AVAILABLE" : "NEW VERSION REQUIRED";
+            const candidateCount = artifacts.filter((artifact) =>
+              artifact.artifact_type === item.value && artifact.publication_readiness?.candidate_for_review
+            ).length;
+            const status = !supported
+              ? "SOURCE ADAPTER REQUIRED"
+              : candidateCount > 0
+                ? candidateCount + (candidateCount === 1 ? " VERSION LINKED" : " VERSIONS LINKED")
+                : "NEW VERSION REQUIRED";
             return (
               <div key={item.value} className="rounded-xl border border-slate-200 p-3">
                 <div className="flex items-start justify-between gap-2">
                   <div className="text-xs font-semibold text-slate-900">{item.label}</div>
-                  <span className={"shrink-0 rounded-full border px-2 py-1 text-[9px] font-semibold " + statusClass(ready ? "READY" : "BLOCKED")}>
+                  <span className={"shrink-0 rounded-full border px-2 py-1 text-[9px] font-semibold " + statusClass(candidateCount > 0 ? "READY" : "BLOCKED")}>
                     {status}
                   </span>
                 </div>
                 <p className="mt-2 text-[11px] leading-5 text-slate-600">{item.description}</p>
                 <p className="mt-2 text-[10px] leading-4 text-slate-500">{item.limitation}</p>
-                <div className="mt-3 text-[10px] font-semibold text-slate-700">{count} artifact version(s)</div>
+                <div className="mt-3 text-[10px] font-semibold text-slate-700">
+                  {count} artifact version(s)
+                  {candidateCount > 0 ? <span className="ml-1 font-normal text-emerald-700">· {candidateCount} with RPT2 + AIV2 links</span> : null}
+                </div>
               </div>
             );
           })}
@@ -346,7 +351,7 @@ export default function PTLReportPublicationWorkspace({ workspaceId }: Props) {
                 {artifacts.length === 0 && <option value="">No report artifacts found</option>}
                 {artifacts.map((artifact) => (
                   <option key={artifact.artifact_id + ":" + artifact.artifact_version} value={artifact.artifact_id + ":" + artifact.artifact_version}>
-                    {artifact.artifact_type.replaceAll("_", " ")} · {artifact.title} · v{artifact.artifact_version}
+                    {artifact.artifact_type.replaceAll("_", " ")} · {artifact.title} · v{artifact.artifact_version}{artifact.publication_readiness?.candidate_for_review ? " · RPT2 + AIV2 linked (verify on select)" : " · Not review-ready"}
                   </option>
                 ))}
               </select>

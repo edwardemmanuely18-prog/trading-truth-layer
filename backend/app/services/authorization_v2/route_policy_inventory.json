@@ -1,9 +1,9 @@
 {
   "schema_version": 2,
-  "source": "Source-controlled inventory updated for Batch 2.4.4-A2-B Provider Connections Authorization V2 route-policy binding and governed deletion. All fifteen Provider Connections operations now bind one workspace-scoped policy; the existing workspace membership, operator, capability, page-entitlement and engine-entitlement guards remain additional controls. Provider quota enforcement remains gated pending draft catalogue definition, validated resource mapping and plan grants. Notifications V2 01D-01 adds six recipient-self and Settings-policy API operations; every route remains pending acceptance and deployment is deferred. Batch 2.4.4 B2B2 adds one workspace-scoped shared billing-account workspace creation operation requiring Administration Operating and a separately approved administer action. Workspace quota remains fail-closed until the approved catalogue grant and production activation gates are completed. Derived Artifact approval access now supports case-scoped elevated IIS approval requests and independent Reviewer access projection The 26 November 2026 live FastAPI graph reconciliation adds eighteen already-mounted Public Trust Layer route handlers to the inventory. Their observed workspace and domain dependencies are recorded, but all eighteen remain in existing dependency-review debt; no route-policy grants or authorization-ready status are inferred. The 26 November 2026 live FastAPI graph reconciliation also adds four already-mounted Public Trust Layer artifact handlers (list, create, detail and download). Their exact observed dependency sets, including elevated publish dependency, are recorded; all four remain in existing dependency-review debt with policy_id null and no new authorization grant. PTL-08 route-inventory reconciliation on 2026-11-27 preserves the four existing PTL-07 artifact registrations and adds seventeen PTL-08 governance and recipient-access registrations. PTL-01 IEC institutional identity-link route registration on 2026-11-27 adds one workspace-scoped linked-institution creation operation. Pre-DG03 totals: 60 router registrations, 600 route registrations and 596 unique method/path pairs. DG-03 adds four Settings V2 Data Governance routes; current totals: 60 router registrations, 604 route registrations and 600 unique method/path pairs. The four established legacy duplicate exemptions remain unchanged. Batch 2.4.3.7 adds staged PTL commercial guard metadata to 39 internal PTL routes; recipient bearer and standalone verification paths remain separate. DG-03 adds four Data Governance registry and retention draft Settings V2 operations guarded by dedicated Authorization V2 capabilities and the existing Settings page entitlement. Provider Connections now has nineteen route records across fifteen unique policy IDs; the four cTrader OAuth routes deliberately reuse the existing verify.manage policy. 30 November 2026 live-route reconciliation adds two already-mounted IIS report verification/recovery handlers and four already-mounted cTrader OAuth handlers. The four OAuth handlers retain the existing workspace.provider_connections.verify.manage policy dependency as a shared policy contract; the registry validates that all routes sharing a policy have identical domain, minimum-level and workspace-scope requirements. Current totals: 60 router registrations, 610 route registrations and 606 unique method/path pairs. The four legacy duplicate exemptions are unchanged. WLC-01 Batch 1 adds two workspace-scoped read-only lifecycle status/history routes guarded by the Administration read-only route policy; lifecycle mutation remains deferred to WLC Batch 2. Batch 3.1 Public Artifact Verification adds two workspace-scoped, elevated PTL proof-grant issue/revocation operations. The grant authorizes only a sanitized integrity-verification projection for an exact locked/public TVS certificate; it does not publish, share, or download the PTL preview document.\n B4.3 Operations Batch 2 adds four workspace-scoped assurance review, disposition proposal, independent disposition decision and case-closure routes. All reuse artifact_integrity.assurance.operate in the existing evidence_registry domain; actor identity is resolved from Authorization V2 and the assurance service enforces opener/reviewer/proposer/approver independence. No new permission catalogue entry or automatic object disposition is introduced. B4.3 Operations Batch 3 adds workspace-scoped event-chain verification and canonical assurance report snapshot list/create/read operations. Reports remain immutable JSON snapshots; PDF rendering and Artifact Integrity provider registration are deferred because the production provider/reader runtime is not configured. Existing evidence_registry read_only/operating policies are reused; no permission catalogue or B1-B4.2 foundation is changed. PTL Entity Discovery B2 adds five workspace-scoped, policy-bound Registry-only run and candidate API operations. These routes reuse the existing PTL profile page and IEC Evidence Acquisition read gates; they do not introduce provider acquisition, IEC grant mutation, canonical subject creation, or accepted relationship creation. PTL Subject Activation Fix 1.0.0 adds one workspace-scoped operating DRAFT-to-ACTIVE subject activation route, reusing the existing Profile Foundation page entitlement and adding no router registration. This reconciled state retains the ten B2.4.4-B2B2 API-client management routes; totals are 63 router registrations, 648 route registrations and 644 unique method/path pairs. Domain 03 Dashboard upgrade adds one workspace-scoped, read-only Claims & Verification Oversight projection route under the existing workspace.dashboard.read policy and Claims read capability/feature entitlement; current logical-claim identity and persisted current hash-matched TVS projections only. PTL-01-B1 adds three workspace-scoped read-only institutional intelligence projections for evidence, explicitly IEC-source-connection-scoped canonical claims and case-authorized IIS investigations. All three reuse ptl.subjects.read and retain their own domain authorization/entitlement guards; the IIS route also retains X-IIS-Access-Purpose and case-level READ checks. No schema migration or data mutation is introduced. The 8 December 2026 live FastAPI route-graph reconciliation adds seven already-mounted handlers omitted from the prior inventory snapshot: two DG-04 bounded source-acquisition read routes, four PTL report-publication review routes under the existing PTL governance router, and the public report-verification QR locator. The PTL child router is already included by ptl_governance_v2; router registration count remains 65. No route handlers, authorization dependencies, or production configuration were changed. The 9 December 2026 PTL B3.1 route-contract correction adds the already-mounted IIS case-events GET route to close the live route-inventory gap and reconciles the two finding/conclusion decision records to their actual _IIS_FINDING_APPROVAL_ACCESS dependency. Final decision endpoints retain the IIS read_only domain guard, existing IIS feature entitlements and service-owned exact case-scoped APPROVER control; no independent-review capability or workspace-wide IIS approve elevation is added. No route handlers, authorization code, router registrations, formal route-policy grants or database objects are changed. Updated totals: 65 router registrations, 680 route registrations and 676 unique method/path pairs; the four legacy duplicate exemptions remain unchanged. Domain 05 Market Environment Context Dashboard adds one workspace-scoped read-only source-attributed projection route under the existing workspace.dashboard.read policy, preserving the canonical Market Environment overview page and analytics-core entitlements. It separates platform-global catalogue/observation/release measures, GLOBAL dimension-state snapshots and workspace-scoped acquisition runs; no new route-policy grant or domain entitlement is introduced. PTL Ownership & Structure V1.0.0 adds five source-mapped ownership API routes using existing ptl.subjects.read and ptl.subjects.update policies; no new policy ID, capability, grant, or entitlement is added.",
+  "source": "Source-controlled inventory updated for Batch 2.4.4-A2-B Provider Connections Authorization V2 route-policy binding and governed deletion. All fifteen Provider Connections operations now bind one workspace-scoped policy; the existing workspace membership, operator, capability, page-entitlement and engine-entitlement guards remain additional controls. Provider quota enforcement remains gated pending draft catalogue definition, validated resource mapping and plan grants. Notifications V2 01D-01 adds six recipient-self and Settings-policy API operations; every route remains pending acceptance and deployment is deferred. Batch 2.4.4 B2B2 adds one workspace-scoped shared billing-account workspace creation operation requiring Administration Operating and a separately approved administer action. Workspace quota remains fail-closed until the approved catalogue grant and production activation gates are completed. Derived Artifact approval access now supports case-scoped elevated IIS approval requests and independent Reviewer access projection The 26 November 2026 live FastAPI graph reconciliation adds eighteen already-mounted Public Trust Layer route handlers to the inventory. Their observed workspace and domain dependencies are recorded, but all eighteen remain in existing dependency-review debt; no route-policy grants or authorization-ready status are inferred. The 26 November 2026 live FastAPI graph reconciliation also adds four already-mounted Public Trust Layer artifact handlers (list, create, detail and download). Their exact observed dependency sets, including elevated publish dependency, are recorded; all four remain in existing dependency-review debt with policy_id null and no new authorization grant. PTL-08 route-inventory reconciliation on 2026-11-27 preserves the four existing PTL-07 artifact registrations and adds seventeen PTL-08 governance and recipient-access registrations. PTL-01 IEC institutional identity-link route registration on 2026-11-27 adds one workspace-scoped linked-institution creation operation. Pre-DG03 totals: 60 router registrations, 600 route registrations and 596 unique method/path pairs. DG-03 adds four Settings V2 Data Governance routes; current totals: 60 router registrations, 604 route registrations and 600 unique method/path pairs. The four established legacy duplicate exemptions remain unchanged. Batch 2.4.3.7 adds staged PTL commercial guard metadata to 39 internal PTL routes; recipient bearer and standalone verification paths remain separate. DG-03 adds four Data Governance registry and retention draft Settings V2 operations guarded by dedicated Authorization V2 capabilities and the existing Settings page entitlement. Provider Connections now has nineteen route records across fifteen unique policy IDs; the four cTrader OAuth routes deliberately reuse the existing verify.manage policy. 30 November 2026 live-route reconciliation adds two already-mounted IIS report verification/recovery handlers and four already-mounted cTrader OAuth handlers. The four OAuth handlers retain the existing workspace.provider_connections.verify.manage policy dependency as a shared policy contract; the registry validates that all routes sharing a policy have identical domain, minimum-level and workspace-scope requirements. Current totals: 60 router registrations, 610 route registrations and 606 unique method/path pairs. The four legacy duplicate exemptions are unchanged. WLC-01 Batch 1 adds two workspace-scoped read-only lifecycle status/history routes guarded by the Administration read-only route policy; lifecycle mutation remains deferred to WLC Batch 2. Batch 3.1 Public Artifact Verification adds two workspace-scoped, elevated PTL proof-grant issue/revocation operations. The grant authorizes only a sanitized integrity-verification projection for an exact locked/public TVS certificate; it does not publish, share, or download the PTL preview document.\n B4.3 Operations Batch 2 adds four workspace-scoped assurance review, disposition proposal, independent disposition decision and case-closure routes. All reuse artifact_integrity.assurance.operate in the existing evidence_registry domain; actor identity is resolved from Authorization V2 and the assurance service enforces opener/reviewer/proposer/approver independence. No new permission catalogue entry or automatic object disposition is introduced. B4.3 Operations Batch 3 adds workspace-scoped event-chain verification and canonical assurance report snapshot list/create/read operations. Reports remain immutable JSON snapshots; PDF rendering and Artifact Integrity provider registration are deferred because the production provider/reader runtime is not configured. Existing evidence_registry read_only/operating policies are reused; no permission catalogue or B1-B4.2 foundation is changed. PTL Entity Discovery B2 adds five workspace-scoped, policy-bound Registry-only run and candidate API operations. These routes reuse the existing PTL profile page and IEC Evidence Acquisition read gates; they do not introduce provider acquisition, IEC grant mutation, canonical subject creation, or accepted relationship creation. PTL Subject Activation Fix 1.0.0 adds one workspace-scoped operating DRAFT-to-ACTIVE subject activation route, reusing the existing Profile Foundation page entitlement and adding no router registration. This reconciled state retains the ten B2.4.4-B2B2 API-client management routes; totals are 63 router registrations, 648 route registrations and 644 unique method/path pairs. Domain 03 Dashboard upgrade adds one workspace-scoped, read-only Claims & Verification Oversight projection route under the existing workspace.dashboard.read policy and Claims read capability/feature entitlement; current logical-claim identity and persisted current hash-matched TVS projections only. PTL-01-B1 adds three workspace-scoped read-only institutional intelligence projections for evidence, explicitly IEC-source-connection-scoped canonical claims and case-authorized IIS investigations. All three reuse ptl.subjects.read and retain their own domain authorization/entitlement guards; the IIS route also retains X-IIS-Access-Purpose and case-level READ checks. No schema migration or data mutation is introduced. The 8 December 2026 live FastAPI route-graph reconciliation adds seven already-mounted handlers omitted from the prior inventory snapshot: two DG-04 bounded source-acquisition read routes, four PTL report-publication review routes under the existing PTL governance router, and the public report-verification QR locator. The PTL child router is already included by ptl_governance_v2; router registration count remains 65. No route handlers, authorization dependencies, or production configuration were changed. The 9 December 2026 PTL B3.1 route-contract correction adds the already-mounted IIS case-events GET route to close the live route-inventory gap and reconciles the two finding/conclusion decision records to their actual _IIS_FINDING_APPROVAL_ACCESS dependency. Final decision endpoints retain the IIS read_only domain guard, existing IIS feature entitlements and service-owned exact case-scoped APPROVER control; no independent-review capability or workspace-wide IIS approve elevation is added. No route handlers, authorization code, router registrations, formal route-policy grants or database objects are changed. Updated totals: 65 router registrations, 680 route registrations and 676 unique method/path pairs; the four legacy duplicate exemptions remain unchanged. Domain 05 Market Environment Context Dashboard adds one workspace-scoped read-only source-attributed projection route under the existing workspace.dashboard.read policy, preserving the canonical Market Environment overview page and analytics-core entitlements. It separates platform-global catalogue/observation/release measures, GLOBAL dimension-state snapshots and workspace-scoped acquisition runs; no new route-policy grant or domain entitlement is introduced. PTL Ownership & Structure V1.0.0 adds five source-mapped ownership API routes using existing ptl.subjects.read and ptl.subjects.update policies; no new policy ID, capability, grant, or entitlement is added. The 26 December 2026 live FastAPI route-graph reconciliation closes two missing registrations: the PTL report-publication review listing read route (using the existing ptl.governance.publications.read policy and governance-page access guard) and the authenticated private registered-report verification route (retaining its handler-level REPORT_READ and report_center page-access checks). No new route-policy grant, capability, permission assignment or router registration is introduced.",
   "router_registration_count": 64,
-  "route_registration_count": 720,
-  "unique_method_path_count": 716,
+  "route_registration_count": 722,
+  "unique_method_path_count": 718,
   "routes": [
     {
       "method": "POST",
@@ -11947,6 +11947,58 @@
     },
     {
       "method": "GET",
+      "path": "/api/workspaces/{workspace_id}/public-trust-layer/report-publication-reviews",
+      "endpoint": "list_ptl_report_publication_reviews",
+      "dependencies": [
+        "get_db",
+        "get_v2_workspace_authorization",
+        "require_route_policy_ptl_governance_publications_read",
+        "_GOVERNANCE_PAGE"
+      ],
+      "policy_id": "ptl.governance.publications.read",
+      "minimum_level": "read_only",
+      "elevated_action": null,
+      "module": "app.api.routes.ptl_report_publication_v2",
+      "router_alias": "router",
+      "source_file": "app/api/routes/ptl_report_publication_v2.py",
+      "required_domain": "public_trust_layer",
+      "security_class": "workspace_user",
+      "coverage_status": "v2_route_policy_registry",
+      "scope_kind": "workspace",
+      "commercial_entitlement_key": "feature.public_trust.page.publication_sharing_disclosure_governance.access",
+      "commercial_resource_type": "subdomain",
+      "commercial_resource_key": "public_trust_layer:publication_sharing_disclosure_governance",
+      "commercial_gate_status": "page_read_service_guard",
+      "implementation_status": "source_mapped_live_catalogue_and_runtime_acceptance_pending",
+      "resolved_dependency_names": [
+        "_GOVERNANCE_PAGE"
+      ],
+      "commercial_gate_review_note": "The source confirms the publication-governance page entitlement dependency. Live catalogue definitions, resource mappings, plan values, grants and runtime acceptance remain unverified.",
+      "service_entitlement_keys": [
+        "feature.public_trust.page.publication_sharing_disclosure_governance.access"
+      ],
+      "commercial_mapping_is_source_contract_only": true,
+      "commercial_enforcement_layer": "route",
+      "resolved_commercial_route_dependencies": [
+        "_GOVERNANCE_PAGE"
+      ],
+      "commercial_expected_resource_mappings": [
+        {
+          "entitlement_key": "feature.public_trust.page.publication_sharing_disclosure_governance.access",
+          "resource_type": "subdomain",
+          "resource_key": "public_trust_layer:publication_sharing_disclosure_governance"
+        }
+      ],
+      "commercial_mapping_validation_status": "not_database_verified_catalogue_reserved",
+      "route_id": "GET|/api/workspaces/{workspace_id}/public-trust-layer/report-publication-reviews|app.api.routes.ptl_report_publication_v2.list_ptl_report_publication_reviews",
+      "query_aliases": [
+        "page",
+        "page_size"
+      ],
+      "header_aliases": []
+    },
+    {
+      "method": "GET",
       "path": "/api/public/leaderboard",
       "module": "app.api.routes.public",
       "endpoint": "get_leaderboard",
@@ -13572,6 +13624,26 @@
       "security_class": "no_declared_auth",
       "coverage_status": "no_explicit_route_auth_review_required",
       "route_id": "GET|/api/report/{report_id}|app.api.routes.report_registry.report_api"
+    },
+    {
+      "method": "GET",
+      "path": "/report/{report_id}/private",
+      "endpoint": "verify_private_report",
+      "module": "app.api.routes.report_registry",
+      "router_alias": "router",
+      "source_file": "app/api/routes/report_registry.py",
+      "dependencies": [
+        "get_db",
+        "get_current_user"
+      ],
+      "policy_id": null,
+      "required_domain": "public_trust_layer",
+      "minimum_level": "read_only",
+      "security_class": "workspace_user",
+      "coverage_status": "legacy_authz_review_required",
+      "scope_kind": "workspace",
+      "review_note": "Authenticated private-report verification. The handler resolves the report workspace, checks REPORT_READ through AuthorizationService, and enforces report_center page access. This is service-owned workspace authorization, not a public bearer route or registered PTL V2 route-policy binding.",
+      "route_id": "GET|/report/{report_id}/private|app.api.routes.report_registry.verify_private_report"
     },
     {
       "method": "GET",
@@ -19923,6 +19995,51 @@
         "The frontend same-origin apiFetch client prefixes non-authentication paths with /api; no active frontend caller uses the non-/api alias.",
         "No legacy provider, Agent, import, billing-webhook, public verification, or claim route was removed.",
         "No authorization policy, permission grant, database object, production data, environment setting, or deployment was changed."
+      ]
+    },
+    {
+      "date": "2026-12-26",
+      "change": "ptl_report_publication_listing_and_private_report_verification_route_reconciliation",
+      "source_artifact": "GitHub Actions live FastAPI route coverage output for PTL report-publication follow-up",
+      "prior_router_registration_count": 64,
+      "router_registration_count": 64,
+      "prior_route_registration_count": 720,
+      "route_registration_count": 722,
+      "prior_unique_method_path_count": 716,
+      "unique_method_path_count": 718,
+      "known_duplicate_method_path_groups": 4,
+      "added_active_routes": [
+        "GET|/api/workspaces/{workspace_id}/public-trust-layer/report-publication-reviews|app.api.routes.ptl_report_publication_v2.list_ptl_report_publication_reviews",
+        "GET|/report/{report_id}/private|app.api.routes.report_registry.verify_private_report"
+      ],
+      "policy_bindings": {
+        "ptl_report_publication_reviews_list": {
+          "policy_id": "ptl.governance.publications.read",
+          "required_domain": "public_trust_layer",
+          "minimum_level": "read_only",
+          "scope_kind": "workspace",
+          "additional_access": [
+            "feature.public_trust.page.publication_sharing_disclosure_governance.access"
+          ],
+          "formal_route_policy_added": false
+        },
+        "private_registered_report_verification": {
+          "policy_id": null,
+          "security_class": "workspace_user",
+          "coverage_status": "legacy_authz_review_required",
+          "authorization_controls": [
+            "authenticated_user",
+            "REPORT_READ",
+            "report_center page access"
+          ],
+          "formal_route_policy_added": false
+        }
+      },
+      "notes": [
+        "The PTL report-publication listing route shares the existing GET report-review read policy with the exact-review detail route; it adds no new authorization policy or grant.",
+        "The private report-verification route is authenticated, resolves the report workspace, checks REPORT_READ through AuthorizationService and enforces report_center page access; it is not treated as a public bearer route.",
+        "The two records close the missing_from_inventory route-coverage result without changing route handlers, policy definitions, permissions, entitlements, database objects or production data.",
+        "Router registration count is unchanged."
       ]
     }
   ]
