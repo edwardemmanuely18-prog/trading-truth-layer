@@ -2,8 +2,8 @@
   "schema_version": 2,
   "source": "Source-controlled inventory updated for Batch 2.4.4-A2-B Provider Connections Authorization V2 route-policy binding and governed deletion. All fifteen Provider Connections operations now bind one workspace-scoped policy; the existing workspace membership, operator, capability, page-entitlement and engine-entitlement guards remain additional controls. Provider quota enforcement remains gated pending draft catalogue definition, validated resource mapping and plan grants. Notifications V2 01D-01 adds six recipient-self and Settings-policy API operations; every route remains pending acceptance and deployment is deferred. Batch 2.4.4 B2B2 adds one workspace-scoped shared billing-account workspace creation operation requiring Administration Operating and a separately approved administer action. Workspace quota remains fail-closed until the approved catalogue grant and production activation gates are completed. Derived Artifact approval access now supports case-scoped elevated IIS approval requests and independent Reviewer access projection The 26 November 2026 live FastAPI graph reconciliation adds eighteen already-mounted Public Trust Layer route handlers to the inventory. Their observed workspace and domain dependencies are recorded, but all eighteen remain in existing dependency-review debt; no route-policy grants or authorization-ready status are inferred. The 26 November 2026 live FastAPI graph reconciliation also adds four already-mounted Public Trust Layer artifact handlers (list, create, detail and download). Their exact observed dependency sets are recorded; artifact list and detail reads are read-only, while download retains its elevated Publish gate; all four remain in existing dependency-review debt with policy_id null and no new authorization grant. PTL-08 route-inventory reconciliation on 2026-11-27 preserves the four existing PTL-07 artifact registrations and adds seventeen PTL-08 governance and recipient-access registrations. PTL-01 IEC institutional identity-link route registration on 2026-11-27 adds one workspace-scoped linked-institution creation operation. Pre-DG03 totals: 60 router registrations, 600 route registrations and 596 unique method/path pairs. DG-03 adds four Settings V2 Data Governance routes; current totals: 60 router registrations, 604 route registrations and 600 unique method/path pairs. The four established legacy duplicate exemptions remain unchanged. Batch 2.4.3.7 adds staged PTL commercial guard metadata to 39 internal PTL routes; recipient bearer and standalone verification paths remain separate. DG-03 adds four Data Governance registry and retention draft Settings V2 operations guarded by dedicated Authorization V2 capabilities and the existing Settings page entitlement. Provider Connections now has nineteen route records across fifteen unique policy IDs; the four cTrader OAuth routes deliberately reuse the existing verify.manage policy. 30 November 2026 live-route reconciliation adds two already-mounted IIS report verification/recovery handlers and four already-mounted cTrader OAuth handlers. The four OAuth handlers retain the existing workspace.provider_connections.verify.manage policy dependency as a shared policy contract; the registry validates that all routes sharing a policy have identical domain, minimum-level and workspace-scope requirements. Current totals: 60 router registrations, 610 route registrations and 606 unique method/path pairs. The four legacy duplicate exemptions are unchanged. WLC-01 Batch 1 adds two workspace-scoped read-only lifecycle status/history routes guarded by the Administration read-only route policy; lifecycle mutation remains deferred to WLC Batch 2. Batch 3.1 Public Artifact Verification adds two workspace-scoped, elevated PTL proof-grant issue/revocation operations. The grant authorizes only a sanitized integrity-verification projection for an exact locked/public TVS certificate; it does not publish, share, or download the PTL preview document.\n B4.3 Operations Batch 2 adds four workspace-scoped assurance review, disposition proposal, independent disposition decision and case-closure routes. All reuse artifact_integrity.assurance.operate in the existing evidence_registry domain; actor identity is resolved from Authorization V2 and the assurance service enforces opener/reviewer/proposer/approver independence. No new permission catalogue entry or automatic object disposition is introduced. B4.3 Operations Batch 3 adds workspace-scoped event-chain verification and canonical assurance report snapshot list/create/read operations. Reports remain immutable JSON snapshots; PDF rendering and Artifact Integrity provider registration are deferred because the production provider/reader runtime is not configured. Existing evidence_registry read_only/operating policies are reused; no permission catalogue or B1-B4.2 foundation is changed. PTL Entity Discovery B2 adds five workspace-scoped, policy-bound Registry-only run and candidate API operations. These routes reuse the existing PTL profile page and IEC Evidence Acquisition read gates; they do not introduce provider acquisition, IEC grant mutation, canonical subject creation, or accepted relationship creation. PTL Subject Activation Fix 1.0.0 adds one workspace-scoped operating DRAFT-to-ACTIVE subject activation route, reusing the existing Profile Foundation page entitlement and adding no router registration. This reconciled state retains the ten B2.4.4-B2B2 API-client management routes; totals are 63 router registrations, 648 route registrations and 644 unique method/path pairs. Domain 03 Dashboard upgrade adds one workspace-scoped, read-only Claims & Verification Oversight projection route under the existing workspace.dashboard.read policy and Claims read capability/feature entitlement; current logical-claim identity and persisted current hash-matched TVS projections only. PTL-01-B1 adds three workspace-scoped read-only institutional intelligence projections for evidence, explicitly IEC-source-connection-scoped canonical claims and case-authorized IIS investigations. All three reuse ptl.subjects.read and retain their own domain authorization/entitlement guards; the IIS route also retains X-IIS-Access-Purpose and case-level READ checks. No schema migration or data mutation is introduced. The 8 December 2026 live FastAPI route-graph reconciliation adds seven already-mounted handlers omitted from the prior inventory snapshot: two DG-04 bounded source-acquisition read routes, four PTL report-publication review routes under the existing PTL governance router, and the public report-verification QR locator. The PTL child router is already included by ptl_governance_v2; router registration count remains 65. No route handlers, authorization dependencies, or production configuration were changed. The 9 December 2026 PTL B3.1 route-contract correction adds the already-mounted IIS case-events GET route to close the live route-inventory gap and reconciles the two finding/conclusion decision records to their actual _IIS_FINDING_APPROVAL_ACCESS dependency. Final decision endpoints retain the IIS read_only domain guard, existing IIS feature entitlements and service-owned exact case-scoped APPROVER control; no independent-review capability or workspace-wide IIS approve elevation is added. No route handlers, authorization code, router registrations, formal route-policy grants or database objects are changed. Updated totals: 65 router registrations, 680 route registrations and 676 unique method/path pairs; the four legacy duplicate exemptions remain unchanged. Domain 05 Market Environment Context Dashboard adds one workspace-scoped read-only source-attributed projection route under the existing workspace.dashboard.read policy, preserving the canonical Market Environment overview page and analytics-core entitlements. It separates platform-global catalogue/observation/release measures, GLOBAL dimension-state snapshots and workspace-scoped acquisition runs; no new route-policy grant or domain entitlement is introduced. PTL Ownership & Structure V1.0.0 adds five source-mapped ownership API routes using existing ptl.subjects.read and ptl.subjects.update policies; no new policy ID, capability, grant, or entitlement is added. 26 December 2026 route-graph reconciliation adds the already-mounted PTL report-publication review listing GET operation. It reuses ptl.governance.publications.read and the existing publication-governance page entitlement; no new policy or permission grant is introduced. On 26 December 2026, the PTL-specific member self-elevated-approval request routes were removed and replaced with one generic administrator-managed member elevated-permission request route. Requests are validated against the shared domain/action catalogue, an active member assignment, an exact existing Read-only or Operating domain grant and its scope, and temporal bounds. A request creates only a pending grant, leaves the base assignment unchanged, and requires independent approval. IIS is excluded from this generic path; investigation-specific reviewer, authority, and case-level permissions remain unchanged. PTL report-publication submission remains Operating-level; independent Approve and Publish continue to require their own gates.",
   "router_registration_count": 64,
-  "route_registration_count": 726,
-  "unique_method_path_count": 722,
+  "route_registration_count": 725,
+  "unique_method_path_count": 721,
   "routes": [
     {
       "method": "GET",
@@ -18488,9 +18488,55 @@
       "retired_at": "2026-12-24",
       "retirement_reason": "The platform's same-origin API client prefixes non-authenticated requests with /api. The non-/api alias had no active frontend caller; the canonical /api/dashboard-summary/{workspace_id} registration remains active.",
       "retirement_status": "redundant_non_api_alias_removed_from_active_route_graph"
+    },
+    {
+      "module": "app.api.routes.members_v2",
+      "path": "/api/workspaces/{workspace_id}/members/me/elevated-permissions",
+      "router_alias": "router",
+      "source_file": "app/api/routes/members_v2.py",
+      "dependencies": [
+        "get_current_user",
+        "get_db",
+        "get_v2_workspace_authorization",
+        "require_v2_domain_public_trust_layer_operating"
+      ],
+      "policy_id": null,
+      "required_domain": "public_trust_layer",
+      "minimum_level": "operating",
+      "security_class": "workspace_user",
+      "coverage_status": "existing_v2_dependency_review",
+      "method": "GET",
+      "endpoint": "get_self_ptl_approval_status_v2",
+      "route_id": "GET|/api/workspaces/{workspace_id}/members/me/elevated-permissions|app.api.routes.members_v2.get_self_ptl_approval_status_v2",
+      "retired_at": "2026-12-26",
+      "retirement_reason": "Removed with the PTL-specific member self-request UI. Generic elevated-permission requests are now administered by a member administrator inside Edit identity / access.",
+      "retirement_status": "replaced_by_generic_admin_managed_member_elevated_permission"
+    },
+    {
+      "module": "app.api.routes.members_v2",
+      "path": "/api/workspaces/{workspace_id}/members/me/elevated-permissions",
+      "router_alias": "router",
+      "source_file": "app/api/routes/members_v2.py",
+      "dependencies": [
+        "get_current_user",
+        "get_db",
+        "get_v2_workspace_authorization",
+        "require_v2_domain_public_trust_layer_operating"
+      ],
+      "policy_id": null,
+      "required_domain": "public_trust_layer",
+      "minimum_level": "operating",
+      "security_class": "workspace_user",
+      "coverage_status": "existing_v2_dependency_review",
+      "method": "POST",
+      "endpoint": "request_self_ptl_approval_v2",
+      "route_id": "POST|/api/workspaces/{workspace_id}/members/me/elevated-permissions|app.api.routes.members_v2.request_self_ptl_approval_v2",
+      "retired_at": "2026-12-26",
+      "retirement_reason": "Removed with the PTL-specific member self-request UI. Generic elevated-permission requests are now administered by a member administrator inside Edit identity / access.",
+      "retirement_status": "replaced_by_generic_admin_managed_member_elevated_permission"
     }
   ],
-  "retired_route_count": 19,
+  "retired_route_count": 21,
   "reconciliation_history": [
     {
       "date": "2026-11-20",
