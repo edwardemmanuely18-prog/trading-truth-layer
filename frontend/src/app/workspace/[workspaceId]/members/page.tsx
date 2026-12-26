@@ -572,7 +572,7 @@ function WorkspaceMembersPageContent() {
                 >
                   <option value="">Select an access profile</option>
                   {accessProfiles.filter((profile) => profile.status === "active").map((profile) => {
-                    const published = profile.versions.find((version) => version.status === "published");
+                    const published = [...profile.versions].filter((version) => version.status === "published").sort((a, b) => b.version_number - a.version_number)[0];
                     return published ? <option key={profile.id} value={published.id}>{profile.name} · {profile.profile_type === "system" ? "TTL maintained" : "Custom"}</option> : null;
                   })}
                 </select>
@@ -777,7 +777,7 @@ function WorkspaceMembersPageContent() {
             <div className="mb-4">
               <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">Access history & governance</div>
               <h2 className="mt-1 text-xl font-semibold">Assignment history · {selectedMember.name || selectedMember.email}</h2>
-              <p className="mt-1 text-sm text-slate-600">Versioned access assignments are retained separately from the current membership state.</p>
+              <p className="mt-1 text-sm text-slate-600">Historical access assignments are retained separately from the current membership state.</p>
             </div>
             {historyLoading ? <div className="text-sm text-slate-500">Loading access history…</div> : null}
             {historyError ? <WorkspaceRequestFailureNotice error={historyError} areaLabel="member access history" fallbackMessage="TTL could not retrieve member access history. Refresh this section or contact your workspace administrator." /> : null}
