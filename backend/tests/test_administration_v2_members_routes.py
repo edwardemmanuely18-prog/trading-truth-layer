@@ -66,7 +66,7 @@ def test_generic_member_elevated_permission_route_is_scope_bound_and_excludes_ii
     assert "require_valid_elevated_permission(payload.domain, payload.action)" in source
     assert 'if domain == "iis":' in source
     assert "WorkspaceAccessScopeAssignment.id == payload.scope_assignment_id" in source
-    assert 'WorkspaceDomainAccessGrant.access_level.in_(["read_only", "operating"])' in source
+    assert 'WorkspaceDomainAccessGrant.access_level == "operating"' in source
     assert 'WorkspaceElevatedPermissionGrant.status.in_(["pending_approval", "active", "suspended"])' in source
     assert 'status="pending_approval"' in source
     assert 'metadata={"source": "members_v2_edit_identity_access", "assignment_preserved": True}' in source
