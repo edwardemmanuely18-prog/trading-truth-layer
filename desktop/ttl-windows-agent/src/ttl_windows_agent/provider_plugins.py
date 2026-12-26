@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import importlib
 import json
+import os
 import socket
 import urllib.error
 import urllib.parse
@@ -457,12 +458,14 @@ def _probe_multicharts() -> ProviderProbeResult:
 
 def _probe_ninjatrader() -> ProviderProbeResult:
     base = "http://127.0.0.1:17843"
-    health = _http_json(f"{base}/health")
+    token = str(os.environ.get("NINJATRADER_BRIDGE_API_KEY") or "").strip()
+    headers = {"Authorization": f"Bearer {token}"} if token else None
+    health = _http_json(f"{base}/health", headers=headers)
     if health.status_code in {401, 403}:
         return ProviderProbeResult("local_bridge_auth_required", "ninjatrader_addon_authentication_required")
     if not isinstance(health.payload, dict) or health.payload.get("ok") is not True:
         return _http_auth_or_unavailable(health)
-    accounts_response = _http_json(f"{base}/accounts")
+    accounts_response = _http_json(f"{base}/accounts", headers=headers)
     if accounts_response.status_code in {401, 403}:
         return ProviderProbeResult("local_bridge_auth_required", "ninjatrader_account_endpoint_authentication_required")
     if not isinstance(accounts_response.payload, list):

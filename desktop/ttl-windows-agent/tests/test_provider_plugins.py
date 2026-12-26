@@ -241,6 +241,32 @@ def test_multicharts_requires_correlated_handshake_and_heartbeat(monkeypatch):
     assert result.accounts[0].account_label == "Account ••••3456"
 
 
+def test_ninjatrader_probe_uses_configured_bridge_authentication(monkeypatch):
+    calls: list[tuple[str, dict | None]] = []
+    token = "local-bridge-secret-test-only"
+    monkeypatch.setenv("NINJATRADER_BRIDGE_API_KEY", token)
+
+    def fake_http(url: str, **kwargs):
+        calls.append((url, kwargs.get("headers")))
+        if url.endswith("/health"):
+            return plugins._HttpResult(200, {"ok": True, "runtime_ready": True})
+        return plugins._HttpResult(200, [{
+            "account_id": "987654321",
+            "account_name": "Primary",
+            "connection_status": "connected",
+            "environment": "demo",
+        }])
+
+    monkeypatch.setattr(plugins, "_http_json", fake_http)
+    result = plugins._probe_ninjatrader()
+
+    assert result.status == "local_bridge_healthy"
+    assert calls == [
+        ("http://127.0.0.1:17843/health", {"Authorization": f"Bearer {token}"}),
+        ("http://127.0.0.1:17843/accounts", {"Authorization": f"Bearer {token}"}),
+    ]
+
+
 def test_ninjatrader_requires_addon_health_before_accounts(monkeypatch):
     calls: list[str] = []
 
