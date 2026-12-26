@@ -1921,9 +1921,11 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
         const canonicalDefinition = canonicalSnapshotMatches
           ? claimEvidenceResult.value.definition as unknown as Record<string, unknown>
           : null;
+        const canonicalCeiQuestions = detailRecord(detailRecord(canonicalCei).questions);
         const questionCandidate = canonicalDefinition?.institutional_question ??
           canonicalClaimIntelligence?.institutional_question ??
-          detailRecord(canonicalCei).effective_question;
+          canonicalCeiQuestions.effective_decision_question ??
+          canonicalCeiQuestions.canonical_question;
         const claimQuestion = typeof questionCandidate === "string" && questionCandidate.trim()
           ? questionCandidate.trim()
           : null;
