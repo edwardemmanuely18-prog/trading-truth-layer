@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import Navbar from "../../../../../../components/Navbar";
 import CTraderEnrollmentDesktopPanel from "../../../../../../components/provider-connections/CTraderEnrollmentDesktopPanel";
+import NativeConnectorEnrollmentDesktopPanel from "@/components/provider-connections/NativeConnectorEnrollmentDesktopPanel";
 import DesktopAgentEnrollmentPanel from "@/components/provider-connections/DesktopAgentEnrollmentPanel";
 import DesktopAgentProviderSelectionPanel, { type DesktopAgentProviderSelection } from "@/components/provider-connections/DesktopAgentProviderSelectionPanel";
 import ProviderSetupHeader from "../../../../../../components/provider-connections/ProviderSetupHeader";
@@ -905,6 +906,10 @@ export default function DesktopProviderConnectionPage() {
 
 
     async function handleTestConnection() {
+        if (isMT5Provider) {
+            showActionFeedback("error", "Use the enrollment-first native connector panel to verify account selection and complete the initial evidence-ingestion acceptance.");
+            return;
+        }
         try {
             if (!validateSelectedProvider()) return;
 
@@ -1027,6 +1032,10 @@ export default function DesktopProviderConnectionPage() {
     }
 
     async function handleCreateConnection() {
+        if (isMT5Provider) {
+            showActionFeedback("error", "Use the enrollment-first native connector panel to pair the Windows Agent, select an account and finalize this MT5 connection.");
+            return;
+        }
         if (isTradeStation) {
             showActionFeedback(
                 "error",
@@ -1283,6 +1292,8 @@ export default function DesktopProviderConnectionPage() {
                     description={
                         isCTrader
                             ? "Discover the installed cTrader application on an approved Windows computer, then use TTL’s existing Spotware OAuth and account authorization workflow."
+                            : isMT5Provider
+                                ? "Create a temporary enrollment, pair the Windows Agent, choose the exact account, finalize the connection, and ingest historical evidence through the UEA and Evidence Registry."
                             : isMT5
                                 ? "Select and verify an explicitly consented, connected MT5 terminal session through the approved Windows Agent, then create the connection and acquire its first evidence package."
                             : isMT4
@@ -1301,6 +1312,14 @@ export default function DesktopProviderConnectionPage() {
                                 { title: "Authorize identity", instruction: "Complete the read-only OAuth authorization with Spotware." },
                                 { title: "Select account", instruction: "Choose the exact permitted account from the OAuth callback, then verify the connection." },
                             ]
+                            : isMT5Provider
+                                ? [
+                                    { title: "Connection details", instruction: "Name the connection, choose Demo or Live, and select evidence categories." },
+                                    { title: "Agent pairing", instruction: "Keep the approved Windows Agent online with local read-only discovery consent enabled." },
+                                    { title: "Account discovery", instruction: "Request a fresh account snapshot and explicitly select the intended account." },
+                                    { title: "Finalize connection", instruction: "Create the canonical Provider Connection only after account selection." },
+                                    { title: "History and incremental sync", instruction: "Acquire locally and ingest through UEA and the Evidence Registry before advancing the checkpoint." },
+                                ]
                             : isMT4
                                 ? [
                                     { title: "Connection details", instruction: "Name the connection and select the environment." },
@@ -1364,7 +1383,7 @@ export default function DesktopProviderConnectionPage() {
                     </div>
                 </section>
 
-                {!isCTrader && !isTradeStation ? (
+                {!isCTrader && !isTradeStation && !isMT5Provider ? (
                     <>
                         <DesktopAgentEnrollmentPanel workspaceId={workspaceId} />
                         <DesktopAgentProviderSelectionPanel
@@ -1465,6 +1484,21 @@ export default function DesktopProviderConnectionPage() {
                                 synchronizationProfile={configuration.synchronizationProfile}
                                 evidenceCategories={configuration.evidenceCategories}
                             />
+                        ) : isMT5Provider ? (
+                            <div className="space-y-4">
+                                <DesktopAgentEnrollmentPanel workspaceId={workspaceId} />
+                                <NativeConnectorEnrollmentDesktopPanel
+                                    workspaceId={workspaceId}
+                                    providerKey="metatrader_5"
+                                    providerLabel="MetaTrader 5"
+                                    connectionName={configuration.connectionName}
+                                    environment={configuration.environment}
+                                    synchronizationProfile={configuration.synchronizationProfile}
+                                    evidenceCategories={configuration.evidenceCategories.filter(
+                                        (category) => category !== "user" && category !== "activity",
+                                    )}
+                                />
+                            </div>
                         ) : isTradeStation ? (
                             <section className="rounded-xl border border-amber-200 bg-amber-50 p-5" role="status">
                                 <h3 className="text-sm font-semibold text-amber-950">TradeStation enrollment is not available yet</h3>
@@ -1814,7 +1848,7 @@ export default function DesktopProviderConnectionPage() {
 
                     <div className="mt-10 flex flex-wrap gap-4">
 
-                        {!isCTrader && !isTradeStation ? (
+                        {!isCTrader && !isTradeStation && !isMT5Provider ? (
                             <button
                                 type="button"
                                 onClick={handleTestConnection}
@@ -1825,7 +1859,7 @@ export default function DesktopProviderConnectionPage() {
                             </button>
                         ) : null}
 
-                        {!isCTrader ? (
+                        {!isCTrader && !isMT5Provider ? (
                                                     <button
                             
                                                         onClick={handleCreateConnection}

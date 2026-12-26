@@ -361,6 +361,19 @@ class ProviderEnrollmentService:
                 ],
             })
         result["connectors"] = connector_projection
+        binding = (
+            db.query(ProviderConnectionAccountBindingModel)
+            .filter(
+                ProviderConnectionAccountBindingModel.workspace_id == int(workspace_id),
+                ProviderConnectionAccountBindingModel.enrollment_id == row.id,
+            )
+            .first()
+        )
+        if binding is not None:
+            # The canonical connection ID is an operator-facing reference,
+            # not a credential. It lets the workspace UI resume a finalized
+            # enrollment after a page refresh without exposing account identity.
+            result["provider_connection_id"] = str(binding.provider_connection_id)
         return result
 
     def list_enrollments(self, db: Session, *, workspace_id: int, limit: int = 50) -> list[dict[str, Any]]:
@@ -2075,7 +2088,7 @@ class ProviderEnrollmentService:
                 "status", "uea_status", "raw_evidence_count", "processed",
                 "registered", "duplicates", "canonicalized", "published",
                 "failed", "registry_receipt_count", "processed_at",
-                "provider_source_context_id",
+                "provider_source_context_id", "sync_window",
             }
             summary["ingestion"] = {
                 key: ingestion[key]
