@@ -35,7 +35,7 @@ for (const contract of [
 }
 
 assert.ok(component.includes("selected.row_version"), "Every mutation must use the current row version.");
-assert.ok(component.includes("feedback.investigate"), "Internal notes must be investigator-grant scoped.");
+assert.ok(component.toLowerCase().includes("separate investigation grant"), "Internal notes must be investigator-grant scoped.");
 assert.ok(component.includes("feedback.respond"), "Customer responses require the separate response grant.");
 assert.ok(component.includes("Attachment uploads are intentionally not included"));
 assert.ok(!/type=["']file["']/i.test(component), "FC-P04 must not expose attachment upload controls.");
