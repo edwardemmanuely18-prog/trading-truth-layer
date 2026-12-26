@@ -48,6 +48,7 @@ from app.services.notifications_v2.administration_membership_publisher import (
     publish_workspace_invitation_accepted_after_commit,
 )
 from app.services.authorization_v2.capabilities import MEMBERSHIP_MANAGE, MEMBERSHIP_READ
+from app.services.administration_v2.access_catalog import DOMAIN_KEYS
 
 router = APIRouter(prefix="/invites", tags=["invites"])
 workspace_invites_router = APIRouter(tags=["administration-v2-members"])
@@ -187,6 +188,28 @@ def _normalize_invite_request(payload: WorkspaceMemberInviteV2) -> None:
         raise HTTPException(
             status_code=422,
             detail="Legacy workspace roles are not assignable in Members V2. Configure domain access and separately governed elevated permissions.",
+        )
+    if payload.profile_overrides:
+        raise HTTPException(
+            status_code=422,
+            detail="Member-specific access overrides are disabled. Select a complete access profile or provide one explicit access level for each of the nine domains.",
+        )
+    if payload.profile_version_id is not None:
+        if payload.domain_access:
+            raise HTTPException(
+                status_code=422,
+                detail="Select a published access profile or a complete manual nine-domain matrix, not both.",
+            )
+        return
+    supplied_domains = [
+        item.domain.value if hasattr(item.domain, "value") else str(item.domain)
+        for item in payload.domain_access
+    ]
+    if len(supplied_domains) != len(DOMAIN_KEYS) or set(supplied_domains) != set(DOMAIN_KEYS):
+        missing = sorted(set(DOMAIN_KEYS) - set(supplied_domains))
+        raise HTTPException(
+            status_code=422,
+            detail=f"An invitation without an access profile must specify exactly one permission for all nine domains; missing: {', '.join(missing) or 'none'}.",
         )
 
 
