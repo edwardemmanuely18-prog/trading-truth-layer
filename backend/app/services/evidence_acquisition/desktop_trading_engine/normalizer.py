@@ -334,14 +334,16 @@ class DesktopEvidenceNormalizer:
                 "broker_id",
             ),
 
-            "broker_name": self._get(
-                source,
-                "server",
+            "broker_name": (
+                self._get(source, "broker_name")
+                or self._get(source, "name")
+                or self._get(source, "server")
             ),
 
-            "broker_company": self._get(
-                source,
-                "company",
+            "broker_company": (
+                self._get(source, "broker_company")
+                or self._get(source, "company")
+                or self._get(source, "broker_title_short")
             ),
 
             "broker_type": self._get(
@@ -380,14 +382,9 @@ class DesktopEvidenceNormalizer:
             ),
 
             "server_name": (
-                self._get(
-                    source,
-                    "server_name",
-                )
-                or self._get(
-                    source,
-                    "server",
-                )
+                self._get(source, "server_name")
+                or self._get(source, "server")
+                or self._get(source, "name")
             ),
 
             "server_region": self._get(
@@ -514,6 +511,11 @@ class DesktopEvidenceNormalizer:
                 self._get(account, "account_name")
                 or
                 self._get(account, "name")
+            ),
+
+            "account_state": self._get(
+                account,
+                "account_state",
             ),
 
             "account_type": self._get(

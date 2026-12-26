@@ -16,6 +16,10 @@ on:
       - "frontend/src/lib/providerConnectionRoute.ts"
       - "backend/app/services/provider_connections/**"
       - "backend/tests/provider_connections/test_ctrader_token_lifecycle.py"
+      - "backend/app/services/evidence_acquisition/desktop_trading_engine/**"
+      - "backend/app/api/acquisition_entitlement.py"
+      - "backend/tests/desktop_trading_engine/test_ctrader_adapter.py"
+      - "backend/tests/billing_v2_batch_2_4_3_2/test_acquisition_entitlement_guard.py"
       - "frontend/tests/providerConnectionRoute.regression.ts"
       - "frontend/package.json"
       - ".github/workflows/provider-connections-regression.yml"
@@ -82,6 +86,7 @@ jobs:
             tests/provider_connections/test_mt5_hosted_runtime_compatibility.py \
             tests/provider_connections/test_ctrader_hosted_runtime_compatibility.py \
             tests/provider_connections/test_ctrader_token_lifecycle.py \
+            tests/desktop_trading_engine/test_ctrader_adapter.py \
             tests/provider_connections/test_credential_references.py \
             tests/provider_connections/test_provider_credential_rotation_persistence.py \
             tests/provider_connections/test_tradestation_desktop_client.py \

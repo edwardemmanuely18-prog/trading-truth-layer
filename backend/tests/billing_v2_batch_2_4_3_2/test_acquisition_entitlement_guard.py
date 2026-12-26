@@ -47,6 +47,41 @@ def test_adapter_mapping_key_is_engine_scoped():
     assert guard.adapter_resource_key("gateway", "mt5_adapter") == "gateway:mt5_adapter"
 
 
+def test_ctrader_requires_exact_source_attested_desktop_adapter_mapping(monkeypatch):
+    monkeypatch.setattr(guard.settings, "TTL_ENTITLEMENTS_V2_ENABLED", True, raising=False)
+    _install_allow_entitlement(monkeypatch)
+    db = MagicMock()
+    db.execute.side_effect = [
+        _Result(first={
+            "engine_key": "desktop_trading",
+            "validation_status": "validated",
+        }),
+        _Result(all_rows=[{
+            "adapter_key": "ctrader_adapter",
+            "provider_code": "cTrader",
+        }]),
+    ]
+
+    result = guard.ensure_acquisition_adapter_access(
+        db,
+        workspace_id=9,
+        engine_key="desktop_trading_engine",
+        provider_code="cTrader",
+        adapter_key="ctrader_adapter",
+    )
+
+    assert result == {
+        "engine_key": "desktop_trading",
+        "adapter_key": "ctrader_adapter",
+        "provider_code": "ctrader",
+    }
+    assert db.execute.call_args_list[1].args[1] == {
+        "entitlement_key": "feature.evidence.acquisition.engine.desktop_trading",
+        "engine_key": "desktop_trading",
+        "adapter_resource_key": "desktop_trading:ctrader_adapter",
+    }
+
+
 def test_disabled_rollout_preserves_legacy_path(monkeypatch):
     monkeypatch.setattr(guard.settings, "TTL_ENTITLEMENTS_V2_ENABLED", False, raising=False)
     db = MagicMock()
