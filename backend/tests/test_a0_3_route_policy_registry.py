@@ -434,7 +434,7 @@ def test_live_fastapi_route_graph_matches_the_source_controlled_inventory():
     assert report.resource_scope_review_required_count == 0
     assert report.policy_bindings_missing == ()
     assert report.legacy_compatibility_route_count == 7
-    assert report.security_review_required_count == 414
+    assert report.security_review_required_count == 420
     assert report.platform_owner_guard_route_count == 1
     assert report.platform_owner_guard_bindings_missing == ()
     assert report.public_verification_access_gate_route_count == 2
@@ -688,7 +688,7 @@ def test_reconciled_route_registry_remains_covered_but_not_authorization_ready()
     assert report.stale_inventory_entries == ()
     assert report.dependency_alias_bindings_missing == ()
     assert report.policy_bindings_missing == ()
-    assert report.security_review_required_count == 414
+    assert report.security_review_required_count == 420
     assert report.authorization_ready is False
 
 
@@ -837,8 +837,8 @@ def test_live_route_graph_excludes_windows_agent_and_native_connector_control_pl
     assert "require_v2_domain_claim_operations_read_only" in ti_market["dependencies"]
     assert "require_market_environment_claim_context_read_only" in ti_market["dependencies"]
     assert payload["router_registration_count"] == 64
-    assert payload["route_registration_count"] == len(rows) == 740
-    assert payload["unique_method_path_count"] == len({(row["method"], row["path"]) for row in rows}) == 736
+    assert payload["route_registration_count"] == len(rows) == 746
+    assert payload["unique_method_path_count"] == len({(row["method"], row["path"]) for row in rows}) == 742
     assert payload["retired_route_count"] == 21
 
 def test_main_py_uses_only_the_canonical_api_dashboard_summary_route():
@@ -908,7 +908,7 @@ def test_feedback_centre_routes_are_feature_gated_and_inventoried():
         row for row in inventory["routes"]
         if row.get("module") == "app.api.routes.feedback_centre_v1"
     ]
-    assert len(feedback) == 20
+    assert len(feedback) == 26
 
     customer = [row for row in feedback if row["security_class"] == "workspace_user"]
     platform = [row for row in feedback if row["authorization_scope"] == "platform_feedback_manage_grant"]
@@ -917,6 +917,19 @@ def test_feedback_centre_routes_are_feature_gated_and_inventoried():
     assert all(row["coverage_status"] == "existing_v2_dependency_review" for row in customer)
     assert all(row["resolved_dependency_names"] == ["require_v2_workspace_access"] for row in customer)
     assert all(row["coverage_status"] == "auth_route_contract_review_required" for row in platform)
+    p05 = [row for row in feedback if "/intelligence/" in row["path"]]
+    assert len(p05) == 6
+    by_path = {row["path"]: row for row in p05}
+    assert by_path["/api/platform/feedback/v1/intelligence/overview"]["authorization_scope"] == "platform_feedback_analytics_grant"
+    assert by_path["/api/platform/feedback/v1/intelligence/product-areas"]["authorization_scope"] == "platform_feedback_analytics_grant"
+    for path in (
+        "/api/platform/feedback/v1/intelligence/recurring",
+        "/api/platform/feedback/v1/intelligence/assessments/run",
+        "/api/platform/feedback/v1/intelligence/assessments/pending",
+    ):
+        assert by_path[path]["authorization_scope"] == "platform_feedback_investigate_grant"
+    assert by_path["/api/platform/feedback/v1/intelligence/assessments/{assessment_id}/review"]["authorization_scope"] == "platform_feedback_investigate_grant+platform_feedback_manage_grant"
+    assert all(row["coverage_status"] == "auth_route_contract_review_required" for row in p05)
     expected_operations = {
         ("GET", "/api/platform/feedback/v1/overview"),
         ("GET", "/api/platform/feedback/v1/items/{feedback_id}"),
@@ -929,5 +942,5 @@ def test_feedback_centre_routes_are_feature_gated_and_inventoried():
     }
     actual_operations = {(row["method"], row["path"]) for row in platform}
     assert expected_operations.issubset(actual_operations)
-    assert inventory["route_registration_count"] == 740
-    assert inventory["unique_method_path_count"] == 736
+    assert inventory["route_registration_count"] == 746
+    assert inventory["unique_method_path_count"] == 742

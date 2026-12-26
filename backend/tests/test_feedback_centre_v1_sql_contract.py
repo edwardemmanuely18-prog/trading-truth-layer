@@ -427,3 +427,71 @@ def test_fc_p02_attachment_canonical_and_upgrade_guard_functions_are_aligned():
     ):
         assert required in trigger_body(canonical)
         assert required in trigger_body(apply)
+
+
+def test_fc_p05_intelligence_preflight_is_read_only_and_validates_existing_assessment_rows():
+    preflight = _sql("022_fc_p05_intelligence_preflight_read_only.sql")
+    assert "DO $fc_p05_ai_preflight$" in preflight
+    assert "relrowsecurity" in preflight and "relforcerowsecurity" in preflight
+    assert "ttl_feedback_ai_platform_v1" in preflight
+    assert "GROUP BY workspace_id,feedback_id,model_identifier,prompt_version" in preflight
+    assert "CREATE POLICY" not in preflight.upper()
+    assert "ALTER TABLE" not in preflight.upper()
+    assert "GRANT " not in preflight.upper()
+
+
+def test_fc_p05_intelligence_apply_replaces_broad_policy_and_limits_reviewer_updates():
+    apply = _sql("023_fc_p05_intelligence_apply.sql")
+    assert "BEGIN;" in apply and "COMMIT;" in apply
+    assert "DROP POLICY IF EXISTS ttl_feedback_ai_platform_v1" in apply
+    assert "feedback_platform_access" in apply
+    assert "feedback_investigate_access" in apply
+    assert "feedback_record_manage" in apply
+    assert "feedback_type_code <> 'security_privacy'" in apply
+    assert "feedback_security_access" not in apply
+    assert "CREATE UNIQUE INDEX IF NOT EXISTS uq_ttl_feedback_ai_item_model_prompt_v1" in apply
+    assert "created_by_user_id" in apply
+    assert "GRANT SELECT,INSERT ON TABLE public.ttl_feedback_ai_assessments_v1" in apply
+    assert "GRANT UPDATE (review_state,reviewed_by_user_id,reviewed_at)" in apply
+    assert "GRANT UPDATE ON TABLE public.ttl_feedback_ai_assessments_v1" not in apply
+    assert "FOR ALL TO ttl_app_runtime" not in apply
+    assert "REVOKE DELETE" in apply
+
+
+def test_fc_p05_intelligence_postcheck_is_read_only_and_verifies_column_level_privileges():
+    postcheck = _sql("024_fc_p05_intelligence_postcheck_read_only.sql")
+    assert "CREATE POLICY" not in postcheck.upper()
+    assert "GRANT " not in postcheck.upper()
+    assert "relrowsecurity" in postcheck and "relforcerowsecurity" in postcheck
+    assert "uq_ttl_feedback_ai_item_model_prompt_v1" in postcheck
+    assert "has_column_privilege" in postcheck
+    assert "assessment_payload_json','UPDATE'" in postcheck
+    assert "security_privacy" in postcheck
+    assert "similar_feedback_ids','UPDATE'" in postcheck
+    assert "has_table_privilege('ttl_app_runtime','public.ttl_feedback_ai_assessments_v1','DELETE')" in postcheck
+
+
+def test_fc_p05_orm_ai_assessment_matches_creator_and_idempotency_migration():
+    model = (BACKEND_ROOT / "app/models/feedback_centre_v1.py").read_text(encoding="utf-8")
+    assessment = model.split("class FeedbackAIAssessmentV1(Base):", 1)[1]
+    assert "created_by_user_id = Column(Integer, ForeignKey(\"users.id\"), nullable=True)" in assessment
+    assert "uq_ttl_feedback_ai_item_model_prompt_v1" in assessment
+
+
+def test_fc_p05_sentiment_and_recurring_services_are_bounded_and_fail_closed():
+    service = SERVICE_PATH.read_text(encoding="utf-8")
+    assert "_FEEDBACK_INTELLIGENCE_MIN_BUCKET_SIZE = 3" in service
+    assert "_FEEDBACK_INTELLIGENCE_MAX_CANDIDATES = 500" in service
+    assert 'FeedbackItemV1.feedback_type_code != "security_privacy"' in service
+    assert ".with_for_update().limit(500).all()" in service
+    assert "created_by_user_id=actor_user_id" in service
+    assert "reported_sentiment_overwritten" in service
+    assert "returns_item_text_or_ids" in service
+    assert "member_ids = sorted" not in service
+
+
+def test_fc_p05_cluster_references_are_not_derived_from_text_hashes_or_item_ids():
+    service = SERVICE_PATH.read_text(encoding="utf-8")
+    assert "FC-THEME-" in service
+    assert "hashlib" not in service
+    assert "member_ids = sorted" not in service
