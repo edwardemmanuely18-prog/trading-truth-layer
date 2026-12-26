@@ -218,7 +218,7 @@ function RelationshipEdgeGroups({ edges, total, truncated }: { edges: unknown[];
                       ["Observed", edge.observed_evidence_basis],
                       ["Missing", edge.missing_evidence_classes],
                     ].map(([label, value]) => <div key={String(label)} className="rounded-lg bg-slate-50 p-2">
-                      <div className="text-[9px] font-semibold text-slate-500">{label} evidence</div>
+                      <div className="text-[9px] font-semibold text-slate-500">{String(label)} evidence</div>
                       <div className="mt-1 text-[9px] text-slate-700">{Array.isArray(value) && value.length ? value.map(v => String(v).replaceAll("_", " ")).join(" · ") : "None reported"}</div>
                     </div>)}
                   </div> : null}
