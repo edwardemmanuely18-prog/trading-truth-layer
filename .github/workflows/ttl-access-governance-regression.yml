@@ -15,7 +15,7 @@ on:
       - "frontend/src/app/workspace/[workspaceId]/members/page.tsx"
       - "frontend/src/app/workspace/[workspaceId]/roles/page.tsx"
       - "frontend/src/lib/workspace-access-messaging.ts"
-      - "frontend/tests/workspaceAccessMessaging.regression.mjs"
+      - "frontend/tests/membersInvitationPrerequisite.regression.mjs"
       - "frontend/src/lib/api.ts"
       - "frontend/package.json"
       - "frontend/package-lock.json"
@@ -84,8 +84,8 @@ jobs:
         run: npx tsc --noEmit --pretty false
       - name: Test archived access profiles are hidden from the active catalogue
         run: node tests/rolesArchivedProfiles.regression.mjs
-      - name: Test workspace-access messaging and invitation prerequisites
-        run: node tests/workspaceAccessMessaging.regression.mjs
+      - name: Test member invitation prerequisites and error messaging
+        run: node tests/membersInvitationPrerequisite.regression.mjs
       - name: Lint updated access governance screens and API
         run: |
           npx eslint \
