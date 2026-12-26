@@ -24,7 +24,6 @@ import {
   type AdministrationV2ScopeKind,
   type WorkspaceInviteV2,
   type WorkspaceMemberV2,
-  type SelfWorkspacePtlApprovalStatusV2,
 } from "../../../../lib/api";
 import { TTL_DOMAINS } from "../../../../components/administration-access-v2/shared/domainCatalog";
 import { DOMAIN_ACCESS_LEVELS, DOMAIN_ACCESS_LEVEL_LABELS } from "../../../../components/administration-access-v2/shared/accessLevels";
@@ -39,6 +38,10 @@ const SCOPE_KINDS: AdministrationV2ScopeKind[] = [
 ];
 
 const ELEVATED_DOMAINS = Object.keys(ELEVATED_PERMISSION_DOMAIN_ACTIONS) as AdministrationV2DomainKey[];
+type MemberElevatedDomain = Exclude<AdministrationV2DomainKey, "iis">;
+const MEMBER_ELEVATED_DOMAINS = ELEVATED_DOMAINS.filter(
+  (domain): domain is MemberElevatedDomain => domain !== "iis",
+);
 
 function statusClass(status: string) {
   switch (status) {
@@ -119,11 +122,6 @@ function WorkspaceMembersPageContent() {
   const [memberHistory, setMemberHistory] = useState<any | null>(null);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState<unknown>(null);
-  const [selfPtlApprovalStatus, setSelfPtlApprovalStatus] = useState<SelfWorkspacePtlApprovalStatusV2 | null>(null);
-  const [selfPtlApprovalLoading, setSelfPtlApprovalLoading] = useState(false);
-  const [selfPtlApprovalError, setSelfPtlApprovalError] = useState<unknown>(null);
-  const [selfPtlApprovalReason, setSelfPtlApprovalReason] = useState("");
-  const [selfPtlApprovalSubmitting, setSelfPtlApprovalSubmitting] = useState(false);
 
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
@@ -145,6 +143,12 @@ function WorkspaceMembersPageContent() {
   const [editDepartment, setEditDepartment] = useState("");
   const [editDescription, setEditDescription] = useState("");
   const [editReason, setEditReason] = useState("Administrative access review and reassignment.");
+  const [editElevatedDomain, setEditElevatedDomain] = useState<MemberElevatedDomain>("claim_operations");
+  const [editElevatedAction, setEditElevatedAction] = useState<AdministrationV2ElevatedAction>("approve");
+  const [editElevatedScopeId, setEditElevatedScopeId] = useState("");
+  const [editElevatedReason, setEditElevatedReason] = useState("");
+  const [editElevatedSubmitting, setEditElevatedSubmitting] = useState(false);
+  const [editElevatedError, setEditElevatedError] = useState<unknown>(null);
 
 
 
@@ -153,12 +157,58 @@ function WorkspaceMembersPageContent() {
     () => members.find((item) => item.user_id === selectedUserId) ?? null,
     [members, selectedUserId],
   );
-  const currentMember = useMemo(
-    () => members.find((item) => item.user_id === user?.id) ?? null,
-    [members, user?.id],
-  );
 
   const inviteElevatedActions = ELEVATED_PERMISSION_DOMAIN_ACTIONS[elevatedDomain] as readonly AdministrationV2ElevatedAction[];
+  const editElevatedDomainOptions = useMemo(
+    () => MEMBER_ELEVATED_DOMAINS.filter((domain) =>
+      (selectedMember?.access?.domain_grants || []).some((grant) =>
+        grant.domain === domain &&
+        grant.status === "active" &&
+        grant.access_level === "operating" &&
+        Number(grant.scope?.id) > 0
+      )
+    ),
+    [selectedMember],
+  );
+  const editElevatedActions = ELEVATED_PERMISSION_DOMAIN_ACTIONS[editElevatedDomain] as readonly AdministrationV2ElevatedAction[];
+  const editElevatedScopes = useMemo(() => {
+    const byId = new Map<number, any>();
+    for (const grant of selectedMember?.access?.domain_grants || []) {
+      if (
+        grant.domain !== editElevatedDomain ||
+        grant.status !== "active" ||
+        grant.access_level !== "operating" ||
+        !Number.isSafeInteger(Number(grant.scope?.id)) ||
+        Number(grant.scope?.id) <= 0
+      ) continue;
+      byId.set(Number(grant.scope.id), grant.scope);
+    }
+    return [...byId.values()];
+  }, [selectedMember, editElevatedDomain]);
+
+  const editElevatedDuplicate = useMemo(
+    () => (selectedMember?.access?.elevated_permissions || []).some((grant: any) =>
+      grant.domain === editElevatedDomain &&
+      grant.action === editElevatedAction &&
+      Number(grant.scope?.id) === Number(editElevatedScopeId) &&
+      ["pending_approval", "active", "suspended"].includes(grant.status)
+    ),
+    [selectedMember, editElevatedDomain, editElevatedAction, editElevatedScopeId],
+  );
+
+  useEffect(() => {
+    if (!editElevatedDomainOptions.includes(editElevatedDomain)) {
+      const nextDomain = editElevatedDomainOptions[0] || "claim_operations";
+      setEditElevatedDomain(nextDomain);
+      setEditElevatedAction(ELEVATED_PERMISSION_DOMAIN_ACTIONS[nextDomain][0]);
+    }
+  }, [editElevatedDomainOptions, editElevatedDomain]);
+
+  useEffect(() => {
+    if (!editElevatedScopes.some((scope) => String(scope.id) === editElevatedScopeId)) {
+      setEditElevatedScopeId(String(editElevatedScopes[0]?.id ?? ""));
+    }
+  }, [editElevatedScopes, editElevatedScopeId]);
 
   const selectedInviteProfileVersion = useMemo(() => {
     const versionId = Number(inviteProfileVersionId);
@@ -211,6 +261,9 @@ function WorkspaceMembersPageContent() {
     setEditDesignation(selectedMember.organizational_designation || "");
     setEditDepartment(selectedMember.department || "");
     setEditDescription(selectedMember.membership_description || "");
+    setEditElevatedReason("");
+    setEditElevatedError(null);
+    setEditElevatedScopeId("");
     let cancelled = false;
     setHistoryLoading(true);
     setHistoryError(null);
@@ -221,71 +274,51 @@ function WorkspaceMembersPageContent() {
     return () => { cancelled = true; };
   }, [selectedMember, workspaceId]);
 
-  useEffect(() => {
-    const isAuthenticatedMember = Boolean(
-      currentMember && user && currentMember.user_id === user.id &&
-      currentMember.membership_status === "active"
-    );
-    if (!workspaceId || !isAuthenticatedMember) {
-      setSelfPtlApprovalStatus(null);
-      setSelfPtlApprovalError(null);
-      setSelfPtlApprovalReason("");
-      return;
-    }
-
-    let cancelled = false;
-    setSelfPtlApprovalLoading(true);
-    setSelfPtlApprovalError(null);
-    setSelfPtlApprovalStatus(null);
-    api.getSelfWorkspacePtlApprovalStatusV2(workspaceId)
-      .then((status) => {
-        if (!cancelled) setSelfPtlApprovalStatus(status);
-      })
-      .catch((err) => {
-        if (!cancelled) setSelfPtlApprovalError(err);
-      })
-      .finally(() => {
-        if (!cancelled) setSelfPtlApprovalLoading(false);
-      });
-    return () => { cancelled = true; };
-  }, [workspaceId, currentMember?.user_id, currentMember?.membership_status, user?.id]);
-
-  async function handleSelfPtlApprovalRequest() {
-    if (
-      !workspaceId ||
-      !user ||
-      currentMember?.user_id !== user.id ||
-      currentMember?.membership_status !== "active" ||
-      !selfPtlApprovalStatus?.can_request
-    ) return;
-
-    const reason = selfPtlApprovalReason.trim();
+  async function handleRequestMemberElevatedPermission() {
+    if (!workspaceId || !selectedMember || !canManage) return;
+    const reason = editElevatedReason.trim();
+    const scopeAssignmentId = Number(editElevatedScopeId);
     if (reason.length < 10) {
-      setSelfPtlApprovalError(new Error("Provide a justification of at least 10 characters."));
+      setEditElevatedError(new Error("Provide a justification of at least 10 characters."));
+      return;
+    }
+    if (!editElevatedDomainOptions.includes(editElevatedDomain) ||
+        !editElevatedActions.includes(editElevatedAction) ||
+        !Number.isSafeInteger(scopeAssignmentId) ||
+        !editElevatedScopes.some((scope) => Number(scope.id) === scopeAssignmentId)) {
+      setEditElevatedError(new Error("Select an active base-access domain and its exact resource scope."));
       return;
     }
 
-    setSelfPtlApprovalSubmitting(true);
-    setSelfPtlApprovalError(null);
+    setEditElevatedSubmitting(true);
+    setEditElevatedError(null);
     setError(null);
     setNotice(null);
     try {
-      const result = await api.requestSelfWorkspacePtlApprovalV2(workspaceId, { reason });
+      const result = await api.requestWorkspaceMemberElevatedPermissionV2(
+        workspaceId,
+        selectedMember.user_id,
+        {
+          domain: editElevatedDomain,
+          action: editElevatedAction,
+          scope_assignment_id: scopeAssignmentId,
+          reason,
+        },
+      );
       if (
         result.status !== "pending_approval" ||
         result.assignment_preserved !== true ||
         result.existing_grants_mutated !== false
       ) {
-        throw new Error("The approval-request response did not satisfy the pending-only and assignment-preservation contract.");
+        throw new Error("The elevated-permission response did not confirm a pending-only request with the existing assignment preserved.");
       }
-      setSelfPtlApprovalReason("");
-      setNotice("Your PTL Approve request is pending independent review. No elevated authority has been granted, and your existing access assignment was preserved.");
-      const refreshed = await api.getSelfWorkspacePtlApprovalStatusV2(workspaceId);
-      setSelfPtlApprovalStatus(refreshed);
+      setEditElevatedReason("");
+      setNotice(`${TTL_DOMAINS.find((item) => item.key === result.domain)?.label || result.domain} · ${ELEVATED_PERMISSION_LABELS[result.action]} is pending independent approval for ${selectedMember.name || selectedMember.email}. Existing access remains unchanged.`);
+      await loadPage();
     } catch (err) {
-      setSelfPtlApprovalError(err);
+      setEditElevatedError(err);
     } finally {
-      setSelfPtlApprovalSubmitting(false);
+      setEditElevatedSubmitting(false);
     }
   }
 
@@ -623,7 +656,7 @@ function WorkspaceMembersPageContent() {
                 <div className="rounded-2xl border border-slate-200 p-4">
                   <h3 className="font-semibold">Elevated permission request <span className="text-xs font-normal text-slate-500">(optional)</span></h3>
                   <p className="mt-1 text-xs text-slate-500">Every request is created as Pending Approval. This invitation cannot approve its own request.</p>
-                  <div className="mt-3 grid gap-3 sm:grid-cols-2"><label className="text-sm"><span className="mb-1 block">Domain</span><select value={elevatedDomain} onChange={(event) => { const nextDomain = event.target.value as AdministrationV2DomainKey; setElevatedDomain(nextDomain); setElevatedAction(ELEVATED_PERMISSION_DOMAIN_ACTIONS[nextDomain][0]); }} className="w-full rounded-lg border border-slate-300 px-3 py-2">{ELEVATED_DOMAINS.map((key) => <option key={key} value={key}>{TTL_DOMAINS.find((item) => item.key === key)?.label || key}</option>)}</select></label><label className="text-sm"><span className="mb-1 block">Action</span><select value={elevatedAction} onChange={(event) => setElevatedAction(event.target.value as AdministrationV2ElevatedAction)} className="w-full rounded-lg border border-slate-300 px-3 py-2">{inviteElevatedActions.map((action) => <option key={action} value={action}>{ELEVATED_PERMISSION_LABELS[action]}</option>)}</select></label></div>
+                  <div className="mt-3 grid gap-3 sm:grid-cols-2"><label className="text-sm"><span className="mb-1 block">Domain</span><select value={elevatedDomain} onChange={(event) => { const nextDomain = event.target.value as MemberElevatedDomain; setElevatedDomain(nextDomain); setElevatedAction(ELEVATED_PERMISSION_DOMAIN_ACTIONS[nextDomain][0]); }} className="w-full rounded-lg border border-slate-300 px-3 py-2">{ELEVATED_DOMAINS.map((key) => <option key={key} value={key}>{TTL_DOMAINS.find((item) => item.key === key)?.label || key}</option>)}</select></label><label className="text-sm"><span className="mb-1 block">Action</span><select value={elevatedAction} onChange={(event) => setElevatedAction(event.target.value as AdministrationV2ElevatedAction)} className="w-full rounded-lg border border-slate-300 px-3 py-2">{inviteElevatedActions.map((action) => <option key={action} value={action}>{ELEVATED_PERMISSION_LABELS[action]}</option>)}</select></label></div>
                   <label className="mt-3 block text-sm"><span className="mb-1 block">Justification</span><textarea value={elevatedReason} onChange={(event) => setElevatedReason(event.target.value)} maxLength={2000} rows={2} className="w-full rounded-lg border border-slate-300 px-3 py-2" placeholder="At least 10 characters when requesting an elevated action" /></label>
                 </div>
               </div>
@@ -637,68 +670,6 @@ function WorkspaceMembersPageContent() {
           {loading ? <div className="py-8 text-center text-sm text-slate-500">Loading membership registry…</div> : members.length === 0 ? <div className="rounded-xl bg-slate-50 p-6 text-sm text-slate-500">No workspace members found.</div> : (
             <div className="overflow-x-auto"><table className="min-w-full text-sm"><thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500"><tr><th className="px-3 py-3">Member</th><th className="px-3 py-3">Designation / Department</th><th className="px-3 py-3">Membership</th><th className="px-3 py-3">Access profile</th><th className="px-3 py-3">Activated</th><th className="px-3 py-3">Governance</th></tr></thead><tbody>{members.map((member) => <tr key={member.membership_id} className="border-t border-slate-100 align-top"><td className="px-3 py-4"><div className="font-semibold">{member.name || "Unnamed user"}</div><div className="mt-1 text-xs text-slate-500">{member.email}</div><div className="mt-1 text-[11px] text-slate-400">User #{member.user_id} · Membership #{member.membership_id}</div></td><td className="px-3 py-4"><div>{member.organizational_designation || "—"}</div><div className="mt-1 text-xs text-slate-500">{member.department || "—"}</div></td><td className="px-3 py-4"><StatusPill value={member.membership_status} />{member.status_reason ? <div className="mt-2 max-w-[220px] text-xs text-slate-500">{member.status_reason}</div> : null}</td><td className="px-3 py-4"><div className="space-y-1">{TTL_DOMAINS.map((domain) => <div key={domain.key} className="flex min-w-[180px] items-center justify-between gap-3 text-xs"><span className="text-slate-600">{domain.label}</span><span className="font-medium">{DOMAIN_ACCESS_LEVEL_LABELS[member.access?.domain_access?.[domain.key] || "no_access"]}</span></div>)}</div><div className="mt-2 text-[11px] text-slate-400">Assignment v{member.access?.assignment_version ?? "—"}</div></td><td className="px-3 py-4 text-xs text-slate-600">{formatDate(member.activated_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)}</td><td className="px-3 py-4"><div className="flex min-w-[180px] flex-col items-start gap-2">{canManage && member.membership_status !== "revoked" ? <button type="button" disabled={saving} onClick={() => setSelectedUserId(member.user_id)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium hover:bg-slate-50">Edit identity / access</button> : null}{canManage && member.membership_status === "active" ? <button type="button" disabled={saving} onClick={() => void handleLifecycle(member, "suspended")} className="rounded-lg border border-amber-300 px-3 py-1.5 text-xs font-medium text-amber-800 hover:bg-amber-50">Suspend</button> : null}{canManage && member.membership_status === "suspended" ? <button type="button" disabled={saving} onClick={() => void handleLifecycle(member, "active")} className="rounded-lg border border-emerald-300 px-3 py-1.5 text-xs font-medium text-emerald-800 hover:bg-emerald-50">Reactivate</button> : null}{canManage && member.membership_status !== "revoked" && member.user_id !== user.id ? <button type="button" disabled={saving} onClick={() => void handleRevokeMember(member)} className="rounded-lg border border-rose-200 px-3 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-50">Revoke membership</button> : null}</div></td></tr>)}</tbody></table></div>
           )}
-        {currentMember && currentMember.membership_status === "active" ? (
-          <section className="rounded-3xl border border-indigo-200 bg-white p-6 shadow-sm">
-            <div className="text-xs font-semibold uppercase tracking-wider text-indigo-700">Your reviewer permissions</div>
-            <h2 className="mt-1 text-xl font-semibold text-slate-900">PTL elevated permission request</h2>
-            <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-600">
-              Request workspace-scoped PTL Approve authority for your own authenticated account. This requires active PTL Operating access. The request remains pending until an independent approver decides it; submitting it does not grant authority, publish a report, or authorize private file access.
-            </p>
-            {selfPtlApprovalLoading ? <p className="mt-3 text-sm text-slate-500">Checking your current PTL approval request…</p> : null}
-            {selfPtlApprovalError ? (
-              <div className="mt-3">
-                <WorkspaceRequestFailureNotice
-                  error={selfPtlApprovalError}
-                  areaLabel="your PTL approval eligibility"
-                  fallbackMessage="Your PTL Approve eligibility could not be verified. Confirm that your account has active workspace-scoped PTL Operating access, then refresh."
-                />
-              </div>
-            ) : null}
-            {selfPtlApprovalStatus ? (
-              <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
-                <div className="flex flex-wrap items-center gap-2 text-sm">
-                  <span className="font-medium text-slate-700">Current request status</span>
-                  <StatusPill value={selfPtlApprovalStatus.status ?? "not requested"} />
-                  {selfPtlApprovalStatus.grant_id ? <span className="text-xs text-slate-500">Request #{selfPtlApprovalStatus.grant_id}</span> : null}
-                </div>
-                {selfPtlApprovalStatus.status === "pending_approval" ? (
-                  <p className="mt-2 text-sm leading-5 text-amber-800">Your request is awaiting an independent decision in Roles & Permissions. Do not create a duplicate request.</p>
-                ) : selfPtlApprovalStatus.status === "active" ? (
-                  <p className="mt-2 text-sm leading-5 text-emerald-800">An active PTL Approve grant is already recorded for this assignment.</p>
-                ) : null}
-                {selfPtlApprovalStatus.can_request ? (
-                  <>
-                    <label className="mt-3 block text-sm font-medium text-slate-700">
-                      Justification for PTL Approve
-                      <textarea
-                        value={selfPtlApprovalReason}
-                        onChange={(event) => setSelfPtlApprovalReason(event.target.value)}
-                        minLength={10}
-                        maxLength={2000}
-                        rows={3}
-                        placeholder="Describe the disclosure-review responsibilities that require PTL Approve authority and why those decisions are needed."
-                        className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-                      />
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() => void handleSelfPtlApprovalRequest()}
-                      disabled={selfPtlApprovalSubmitting || selfPtlApprovalReason.trim().length < 10}
-                      className="mt-3 rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40"
-                    >
-                      {selfPtlApprovalSubmitting ? "Submitting request…" : "Request PTL Approve"}
-                    </button>
-                  </>
-                ) : null}
-              </div>
-            ) : null}
-            <p className="mt-3 text-xs leading-5 text-slate-500">
-              Your request cannot approve itself. An independent authorized reviewer must decide it. No Publish or file-access grant is created by this request.
-              <a href={`/workspace/${workspaceId}/roles`} className="ml-1 font-semibold text-slate-700 underline">Open Roles & Permissions</a>.
-            </p>
-          </section>
-        ) : null}
-
         </section>
 
         {selectedMember && canManage ? (
@@ -708,6 +679,132 @@ function WorkspaceMembersPageContent() {
               <div className="grid gap-3 md:grid-cols-3"><label className="text-sm"><span className="mb-1 block font-medium">Designation</span><input value={editDesignation} onChange={(event) => setEditDesignation(event.target.value)} maxLength={160} className="w-full rounded-lg border border-slate-300 px-3 py-2" /></label><label className="text-sm"><span className="mb-1 block font-medium">Department</span><input value={editDepartment} onChange={(event) => setEditDepartment(event.target.value)} maxLength={120} className="w-full rounded-lg border border-slate-300 px-3 py-2" /></label><label className="text-sm"><span className="mb-1 block font-medium">Membership description</span><input value={editDescription} onChange={(event) => setEditDescription(event.target.value)} maxLength={2000} className="w-full rounded-lg border border-slate-300 px-3 py-2" /></label></div>
               <div className="overflow-x-auto rounded-xl border border-slate-200"><table className="min-w-full text-sm"><thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500"><tr><th className="px-4 py-3">Domain</th><th className="px-4 py-3">Base access</th></tr></thead><tbody>{TTL_DOMAINS.map((domain) => <tr key={domain.key} className="border-t border-slate-100"><td className="px-4 py-3 font-medium">{domain.label}</td><td className="px-4 py-2"><select disabled={Boolean(selectedMember.access?.baseline_code)} value={editAccess[domain.key]} onChange={(event) => setEditAccess((current) => ({ ...current, [domain.key]: event.target.value as AdministrationV2AccessLevel }))} className="w-full max-w-xs rounded-lg border border-slate-300 px-3 py-2 disabled:bg-slate-100 disabled:text-slate-500">{DOMAIN_ACCESS_LEVELS.map((level) => <option key={level} value={level}>{DOMAIN_ACCESS_LEVEL_LABELS[level]}</option>)}</select></td></tr>)}</tbody></table></div>
               <div className="rounded-xl border border-slate-200 p-4"><div className="font-medium">Current resource scopes retained</div><div className="mt-2 flex flex-wrap gap-2">{selectedMember.access?.scopes?.length ? selectedMember.access.scopes.map((scope: any, index: number) => <span key={`${scope.id || index}`} className="rounded-full bg-slate-100 px-3 py-1 text-xs text-slate-700">{scopeDescription(scope)}</span>) : <span className="text-xs text-slate-500">Workspace scope will be used.</span>}</div><p className="mt-2 text-xs text-slate-500">This editor preserves existing scopes. It does not broaden narrower resource assignments.</p></div>
+
+              <section className="rounded-xl border border-indigo-200 bg-indigo-50/30 p-4">
+                <div className="font-medium">Elevated permission request <span className="text-xs font-normal text-slate-500">(optional)</span></div>
+                <p className="mt-1 text-xs leading-5 text-slate-600">
+                  Select one domain, one elevated action and an existing resource scope for this member. A request remains pending until independently approved; it does not change Operating access or replace the current assignment. IIS reviewer, approver and case permissions remain governed by the IIS workflow and are managed there.
+                </p>
+                {editElevatedDomainOptions.length === 0 ? (
+                  <p className="mt-3 rounded-lg bg-white/80 p-3 text-xs text-slate-600">
+                    No active Operating base-access scope is available for a generic elevated request. Assign the appropriate domain access first. IIS is intentionally excluded from this generic selector.
+                  </p>
+                ) : (
+                  <>
+                    <div className="mt-3 grid gap-3 md:grid-cols-3">
+                      <label className="block text-sm">
+                        <span className="mb-1 block font-medium">Domain</span>
+                        <select
+                          value={editElevatedDomain}
+                          onChange={(event) => {
+                            const nextDomain = event.target.value as AdministrationV2DomainKey;
+                            setEditElevatedDomain(nextDomain);
+                            setEditElevatedAction(ELEVATED_PERMISSION_DOMAIN_ACTIONS[nextDomain][0]);
+                            setEditElevatedScopeId("");
+                            setEditElevatedError(null);
+                          }}
+                          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
+                        >
+                          {editElevatedDomainOptions.map((domain) => (
+                            <option key={domain} value={domain}>
+                              {TTL_DOMAINS.find((item) => item.key === domain)?.label || domain}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="block text-sm">
+                        <span className="mb-1 block font-medium">Elevated action</span>
+                        <select
+                          value={editElevatedAction}
+                          onChange={(event) => setEditElevatedAction(event.target.value as AdministrationV2ElevatedAction)}
+                          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
+                        >
+                          {editElevatedActions.map((action) => (
+                            <option key={action} value={action}>{ELEVATED_PERMISSION_LABELS[action]}</option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="block text-sm">
+                        <span className="mb-1 block font-medium">Existing resource scope</span>
+                        <select
+                          value={editElevatedScopeId}
+                          onChange={(event) => setEditElevatedScopeId(event.target.value)}
+                          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
+                        >
+                          {editElevatedScopes.map((scope) => (
+                            <option key={scope.id} value={String(scope.id)}>{scopeDescription(scope)}</option>
+                          ))}
+                        </select>
+                      </label>
+                    </div>
+                    <label className="mt-3 block text-sm">
+                      <span className="mb-1 block font-medium">Justification *</span>
+                      <textarea
+                        value={editElevatedReason}
+                        onChange={(event) => setEditElevatedReason(event.target.value)}
+                        minLength={10}
+                        maxLength={2000}
+                        rows={2}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
+                        placeholder="Explain why this member needs the selected elevated action in this domain and scope."
+                      />
+                    </label>
+                    {editElevatedDuplicate ? (
+                      <p className="mt-3 rounded-lg bg-amber-50 p-3 text-xs text-amber-800">
+                        A pending or live elevated grant already exists for this exact domain, action and resource scope. Resolve it in Roles & Permissions before requesting another.
+                      </p>
+                    ) : null}
+                    {TTL_DOMAINS.some((domain) =>
+                      (selectedMember.access?.domain_access?.[domain.key] || "no_access") !== editAccess[domain.key]
+                    ) ? (
+                      <p className="mt-3 rounded-lg bg-amber-50 p-3 text-xs text-amber-800">
+                        Save the base-access changes first, then reopen this member to request an elevated action against the resulting active scope.
+                      </p>
+                    ) : null}
+                    {editElevatedError ? (
+                      <div className="mt-3">
+                        <WorkspaceRequestFailureNotice
+                          error={editElevatedError}
+                          areaLabel="elevated permission request"
+                          fallbackMessage="The elevated permission request could not be created. Confirm that the selected member has active base access in this domain and scope, then refresh."
+                        />
+                      </div>
+                    ) : null}
+                    <button
+                      type="button"
+                      onClick={() => void handleRequestMemberElevatedPermission()}
+                      disabled={
+                        editElevatedSubmitting ||
+                        editElevatedReason.trim().length < 10 ||
+                        !editElevatedScopeId ||
+                        editElevatedDuplicate ||
+                        TTL_DOMAINS.some((domain) =>
+                          (selectedMember.access?.domain_access?.[domain.key] || "no_access") !== editAccess[domain.key]
+                        )
+                      }
+                      className="mt-3 rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      {editElevatedSubmitting ? "Submitting request…" : "Request elevated permission"}
+                    </button>
+                  </>
+                )}
+                {(selectedMember.access?.elevated_permissions || []).filter((grant: any) =>
+                  grant.domain === editElevatedDomain && ["pending_approval", "active", "suspended"].includes(grant.status)
+                ).length ? (
+                  <div className="mt-3 space-y-1 rounded-lg bg-white/80 p-3 text-xs">
+                    <div className="font-medium">Existing requests and grants in this domain</div>
+                    {(selectedMember.access?.elevated_permissions || []).filter((grant: any) =>
+                      grant.domain === editElevatedDomain && ["pending_approval", "active", "suspended"].includes(grant.status)
+                    ).map((grant: any) => (
+                      <div key={grant.id} className="flex flex-wrap items-center gap-2">
+                        <span>{ELEVATED_PERMISSION_LABELS[grant.action as AdministrationV2ElevatedAction]}</span>
+                        <StatusPill value={grant.status} />
+                        <span className="text-slate-500">{scopeDescription(grant.scope)}</span>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+              </section>
               <div className="rounded-xl border border-slate-200 p-4"><label className="block text-sm"><span className="mb-1 block font-medium">Assignment change reason *</span><textarea required minLength={10} value={editReason} onChange={(event) => setEditReason(event.target.value)} rows={2} className="w-full rounded-lg border border-slate-300 px-3 py-2" /></label><p className="mt-2 text-xs text-slate-500">Elevated permissions are requested separately by the authenticated member and reviewed through Roles & Permissions. This assignment editor cannot create elevated grants.</p></div>
               <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4"><p className="max-w-3xl text-xs text-slate-500">Base-access replacement is blocked while pending, active or suspended elevated grants are attached to this assignment.</p><button type="submit" disabled={saving || selectedMember.membership_status !== "active"} className="rounded-xl bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-50">{saving ? "Saving…" : selectedMember.access?.baseline_code ? "Save identity metadata" : "Save member identity & access"}</button></div>
             </form>
