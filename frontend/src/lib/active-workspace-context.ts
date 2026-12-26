@@ -62,7 +62,10 @@ const WORKSPACE_LANDING_CANDIDATES: readonly WorkspaceLandingCandidate[] = [
   {
     path: "claim-operations",
     domain: "claim_operations",
-    pageKeys: ["feature.claim_operations.page.overview.access"],
+    pageKeys: [
+      "feature.claim_operations.access",
+      "feature.claim_operations.page.overview.access",
+    ],
     requiredCapabilities: ["claims.read"],
   },
   {
