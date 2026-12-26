@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -71,6 +72,22 @@ def test_selection_payload_is_strict_and_bounded():
     ):
         with pytest.raises(mt5_acquisition.MT5AcquisitionError):
             mt5_acquisition._selection_payload({"payload": invalid})
+
+    incremental = mt5_acquisition._selection_payload({
+        "command_type": "mt5.acquire",
+        "payload": {**payload, "history_since": "2026-12-25T10:00:00Z"},
+    })
+    assert incremental["history_since"] == "2026-12-25T10:00:00Z"
+    for invalid_checkpoint in (
+        "2026-12-25T10:00:00",
+        "not-a-timestamp",
+        "2027-01-01T00:00:00Z",
+    ):
+        with pytest.raises(mt5_acquisition.MT5AcquisitionError, match="incremental checkpoint"):
+            mt5_acquisition._selection_payload({
+                "command_type": "mt5.acquire",
+                "payload": {**payload, "history_since": invalid_checkpoint},
+            })
 
 
 def test_json_projection_removes_secrets_paths_and_raw_account_identity():
@@ -339,6 +356,36 @@ def test_mt5_price_scope_resolves_relevant_symbols_without_emitting_symbols(monk
     assert result["prices"] == [{"name": "EURUSD", "bid": 1.1}]
     assert result["symbols"] == []
 
+
+
+def test_mt5_adapter_incremental_uses_server_checkpoint_and_exports_exact_sync_window(monkeypatch):
+    from ttl_windows_agent.mt5_runtime.adapters import mt5_adapter
+
+    checkpoint = datetime(2001, 2, 3, 4, 5, tzinfo=timezone.utc)
+    adapter = mt5_adapter.MT5Adapter(
+        path=r"C:\\Broker\\terminal64.exe",
+        history_since=checkpoint,
+        evidence_categories={"deals"},
+    )
+    observed = {}
+    monkeypatch.setattr(adapter, "_require_runtime", lambda: None)
+    monkeypatch.setattr(
+        adapter,
+        "_build_deals",
+        lambda start, end: observed.update({"start": start, "end": end}) or [],
+    )
+    monkeypatch.setattr(
+        mt5_adapter.desktop_evidence_normalizer,
+        "normalize",
+        lambda payload: dict(payload),
+    )
+
+    result = adapter.acquire()
+
+    assert observed["start"] == checkpoint
+    assert observed["end"] > checkpoint
+    assert result["_ttl_sync_window"]["start_at"] == "2001-02-03T04:05:00Z"
+    assert result["_ttl_sync_window"]["end_at"].endswith("Z")
 
 
 def test_mt5_connector_translator_builds_strict_native_records_and_keeps_account_opaque():

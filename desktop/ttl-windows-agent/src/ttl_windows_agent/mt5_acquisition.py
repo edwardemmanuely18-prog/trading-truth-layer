@@ -113,6 +113,27 @@ def _selection_payload(command: Mapping[str, Any]) -> dict[str, Any]:
     history_days = payload.get("history_days", 30)
     if isinstance(history_days, bool) or not isinstance(history_days, int) or not 1 <= history_days <= 90:
         raise MT5AcquisitionError("mt5_history_window_invalid", "The MT5 history window must be between 1 and 90 days.")
+    history_since = None
+    raw_history_since = payload.get("history_since")
+    if raw_history_since is not None:
+        if not isinstance(raw_history_since, str) or not raw_history_since.strip():
+            raise MT5AcquisitionError(
+                "mt5_incremental_checkpoint_invalid",
+                "The MT5 incremental checkpoint must be an ISO-8601 timestamp with an explicit UTC offset.",
+            )
+        try:
+            parsed_history_since = datetime.fromisoformat(raw_history_since.strip().replace("Z", "+00:00"))
+            if parsed_history_since.tzinfo is None or parsed_history_since.utcoffset() is None:
+                raise ValueError("timezone required")
+            parsed_history_since = parsed_history_since.astimezone(timezone.utc)
+            if parsed_history_since >= datetime.now(timezone.utc):
+                raise ValueError("checkpoint is not in the past")
+            history_since = parsed_history_since.isoformat().replace("+00:00", "Z")
+        except ValueError:
+            raise MT5AcquisitionError(
+                "mt5_incremental_checkpoint_invalid",
+                "The MT5 incremental checkpoint must be a valid past ISO-8601 timestamp with an explicit UTC offset.",
+            ) from None
     return {
         "installation_id": installation_id,
         "account_ref": account_ref,
@@ -120,6 +141,7 @@ def _selection_payload(command: Mapping[str, Any]) -> dict[str, Any]:
         "environment": environment,
         "evidence_categories": list(dict.fromkeys(categories)),
         "history_days": history_days,
+        "history_since": history_since,
     }
 
 
@@ -353,10 +375,15 @@ def execute_mt5_agent_command(command: Mapping[str, Any], state_store: AgentStat
         raise MT5AcquisitionError("agent_command_unsupported", "The Agent command is not supported by this version.")
     selection = _selection_payload(command)
     executable, expected_account_id, account_metadata = _discover_selected_terminal(selection=selection, state_store=state_store)
+    history_since = (
+        datetime.fromisoformat(str(selection["history_since"]).replace("Z", "+00:00"))
+        if selection.get("history_since") else None
+    )
     adapter = MT5Adapter(
         path=executable,
         history_days=int(selection["history_days"]),
         evidence_categories=set(selection["evidence_categories"]),
+        history_since=history_since,
     )
     initialized = False
     try:
@@ -400,6 +427,16 @@ def execute_mt5_agent_command(command: Mapping[str, Any], state_store: AgentStat
         evidence_payload = _json_safe(adapter.acquire(), account_ref=selection["account_ref"])
         if not isinstance(evidence_payload, dict):
             raise MT5AcquisitionError("mt5_evidence_payload_invalid", "The MT5 adapter returned an invalid evidence package.")
+        sync_window = evidence_payload.pop("_ttl_sync_window", None)
+        if (
+            not isinstance(sync_window, dict)
+            or not isinstance(sync_window.get("start_at"), str)
+            or not isinstance(sync_window.get("end_at"), str)
+        ):
+            raise MT5AcquisitionError(
+                "mt5_sync_window_missing",
+                "The MT5 adapter did not return a valid synchronization time window.",
+            )
         # This is trusted connection context from the authorized selection,
         # not inferred provider account data. The canonical translator uses it
         # only when native MT5 trade-mode metadata is unavailable.
@@ -432,6 +469,7 @@ def execute_mt5_agent_command(command: Mapping[str, Any], state_store: AgentStat
             "evidence_sha256": hashlib.sha256(encoded).hexdigest(),
             "evidence_bytes": len(encoded),
             "evidence_payload": evidence_payload,
+            "sync_window": sync_window,
         }
     finally:
         if initialized:
@@ -861,6 +899,7 @@ def execute_mt5_connector_command(
         "provider_key": "mt5",
         "account_ref": payload.get("account_ref"),
         "records": records,
+        "sync_window": result.get("sync_window"),
         "records_sha256": hashlib.sha256(
             json.dumps(records, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
         ).hexdigest(),

@@ -73,12 +73,26 @@ class MT5Adapter(BaseDesktopAdapter):
         path: Optional[str] = None,
         history_days: int = 30,
         evidence_categories: set[str] | None = None,
+        history_since: datetime | None = None,
     ) -> None:
         self.login_id = login
         self.password = password
         self.server = server
         self.path = path
         self.history_days = max(1, min(90, int(history_days)))
+        if history_since is not None:
+            if (
+                not isinstance(history_since, datetime)
+                or history_since.tzinfo is None
+                or history_since.utcoffset() is None
+            ):
+                raise ValueError("The MT5 incremental checkpoint must be timezone-aware.")
+            normalized_history_since = history_since.astimezone(UTC)
+            if normalized_history_since >= datetime.now(UTC):
+                raise ValueError("The MT5 incremental checkpoint must be in the past.")
+            self.history_since = normalized_history_since
+        else:
+            self.history_since = None
         selected_categories = (
             set(MT5_EVIDENCE_CATEGORIES)
             if evidence_categories is None
@@ -1255,7 +1269,9 @@ class MT5Adapter(BaseDesktopAdapter):
 
         end_time = datetime.now(UTC)
 
-        start_time = end_time - timedelta(days=self.history_days)
+        start_time = self.history_since or (end_time - timedelta(days=self.history_days))
+        if start_time >= end_time:
+            raise ValueError("The MT5 synchronization start must precede its end.")
 
         categories = self.evidence_categories
         terminal = self._build_terminal() if "terminal" in categories else None
@@ -1405,4 +1421,10 @@ class MT5Adapter(BaseDesktopAdapter):
                                     ("margin", "margin"), ("buying_power", "buying_power")):
                 if category not in categories:
                     financial.pop(field, None)
+        # Transport metadata is stripped by the Agent before evidence records
+        # are constructed, so this exact window never enters UEA raw evidence.
+        normalized["_ttl_sync_window"] = {
+            "start_at": start_time.astimezone(UTC).isoformat().replace("+00:00", "Z"),
+            "end_at": end_time.astimezone(UTC).isoformat().replace("+00:00", "Z"),
+        }
         return normalized
