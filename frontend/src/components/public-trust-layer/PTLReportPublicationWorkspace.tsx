@@ -307,7 +307,7 @@ export default function PTLReportPublicationWorkspace({ workspaceId }: Props) {
               <div key={item.value} className="rounded-xl border border-slate-200 p-3">
                 <div className="flex items-start justify-between gap-2">
                   <div className="text-xs font-semibold text-slate-900">{item.label}</div>
-                  <span className={"shrink-0 rounded-full border px-2 py-1 text-[9px] font-semibold " + statusClass(ready ? "READY" : "BLOCKED")}>
+                  <span className={"shrink-0 rounded-full border px-2 py-1 text-[9px] font-semibold " + statusClass(candidateCount > 0 ? "READY" : "BLOCKED")}>
                     {status}
                   </span>
                 </div>
