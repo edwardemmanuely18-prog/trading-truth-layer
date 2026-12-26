@@ -65,10 +65,7 @@ CREATE POLICY ttl_feedback_ai_investigator_select_v1
       SELECT 1 FROM public.ttl_feedback_items_v1 i
       WHERE i.feedback_id=ttl_feedback_ai_assessments_v1.feedback_id
         AND i.workspace_id=ttl_feedback_ai_assessments_v1.workspace_id
-        AND (
-          i.feedback_type_code <> 'security_privacy'
-          OR COALESCE(NULLIF(current_setting('ttl.feedback_security_access',true),''),'false')='true'
-        )
+        AND i.feedback_type_code <> 'security_privacy'
     )
   );
 
@@ -82,10 +79,7 @@ CREATE POLICY ttl_feedback_ai_investigator_insert_v1
       SELECT 1 FROM public.ttl_feedback_items_v1 i
       WHERE i.feedback_id=ttl_feedback_ai_assessments_v1.feedback_id
         AND i.workspace_id=ttl_feedback_ai_assessments_v1.workspace_id
-        AND (
-          i.feedback_type_code <> 'security_privacy'
-          OR COALESCE(NULLIF(current_setting('ttl.feedback_security_access',true),''),'false')='true'
-        )
+        AND i.feedback_type_code <> 'security_privacy'
     )
   );
 
@@ -100,10 +94,7 @@ CREATE POLICY ttl_feedback_ai_investigator_update_v1
       SELECT 1 FROM public.ttl_feedback_items_v1 i
       WHERE i.feedback_id=ttl_feedback_ai_assessments_v1.feedback_id
         AND i.workspace_id=ttl_feedback_ai_assessments_v1.workspace_id
-        AND (
-          i.feedback_type_code <> 'security_privacy'
-          OR COALESCE(NULLIF(current_setting('ttl.feedback_security_access',true),''),'false')='true'
-        )
+        AND i.feedback_type_code <> 'security_privacy'
     )
   )
   WITH CHECK (
@@ -114,10 +105,7 @@ CREATE POLICY ttl_feedback_ai_investigator_update_v1
       SELECT 1 FROM public.ttl_feedback_items_v1 i
       WHERE i.feedback_id=ttl_feedback_ai_assessments_v1.feedback_id
         AND i.workspace_id=ttl_feedback_ai_assessments_v1.workspace_id
-        AND (
-          i.feedback_type_code <> 'security_privacy'
-          OR COALESCE(NULLIF(current_setting('ttl.feedback_security_access',true),''),'false')='true'
-        )
+        AND i.feedback_type_code <> 'security_privacy'
     )
   );
 
