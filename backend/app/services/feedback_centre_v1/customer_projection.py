@@ -11,7 +11,7 @@ from typing import Any
 def _customer_timeline_event(event: Any) -> dict[str, Any] | None:
     if event.visibility_class != "CUSTOMER_VISIBLE":
         return None
-    if event.event_code not in {"SUBMITTED", "WITHDRAWAL_REQUESTED"}:
+    if event.event_code not in {"SUBMITTED", "WITHDRAWAL_REQUESTED", "STATUS_UPDATED", "RESOLVED", "CLOSED", "DECISION_PUBLISHED"}:
         return None
     return {
         "event_id": event.event_id,
