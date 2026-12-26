@@ -191,3 +191,15 @@ check(workspace.includes("type PTLPillarIISClaimRead"), "IIS mapped-claim reads 
 check(workspace.includes("claims={availableClaimsForPillar}"), "IIS investigation and event-phase reader receives all mapped claim versions");
 check(workspace.includes("Load authorized investigations and event windows"), "One applied access purpose gates the mapped IIS temporal request set");
 console.log(`PTL-P03 twelve-pillar profile regression: PASS (${assertions} assertions)`);
+
+
+check(workspace.includes("function RelationshipEdgeGroups"), "Pillar profile groups canonical relationship edges by class");
+check(workspace.includes("relationship_edges_total"), "Pillar profile discloses total canonical relationship edge count");
+check(workspace.includes("what_it_establishes"), "Pillar profile presents relationship evidence and meaning");
+check(workspace.includes("missing_evidence_classes"), "Pillar profile presents missing evidence classes for decisions");
+check(workspace.includes("Recommended action"), "Pillar profile presents canonical relationship remediation guidance");
+check(workspace.includes("SOURCE_METRIC_REPORT"), "Pillar profile renders source metric reports as a separate record type");
+check(workspace.includes("source_metric_value"), "Pillar profile presents source-reported metric values without recomputation");
+check(workspace.includes("Source metric reports"), "Five-track view separately counts source metric reports");
+check(apiSource.includes('"SOURCE_METRIC_REPORT"'), "Historical API type includes source metric reports");
+check(apiSource.includes("relationship_edges_truncated"), "Dependency API type exposes relationship projection truncation");
