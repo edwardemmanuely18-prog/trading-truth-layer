@@ -1068,24 +1068,11 @@ function PTLInvestigationsSection({
                     <div className="rounded-lg bg-slate-50 p-2"><div className="text-[9px] text-slate-500">Event / temporal records</div><div className="text-sm font-semibold">{events + records}</div></div>
                   </div>
                 ) : <p className="mt-2 text-[10px] text-slate-600">No authorized IIS cases or temporal records were returned for this exact claim version.</p>}
-                {cases.slice(0, 3).map((item) => (
-                  <div key={item.case.investigation_id} className="mt-2 rounded-lg bg-slate-50 px-3 py-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-[10px] font-semibold text-slate-800">{item.case.title}</span>
-                      <StatusPill>{displayLabel(item.case.status)}</StatusPill>
-                    </div>
-                    <div className="mt-1 text-[9px] text-slate-500">{displayLabel(item.case.materiality)} · {displayLabel(item.case.case_classification)}</div>
-                  </div>
-                ))}
-                {temporalCases.slice(0, 3).map((item) => (
-                  <div key={item.case.investigation_id} className="mt-2 rounded-lg border border-slate-200 px-3 py-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-[10px] font-semibold text-slate-800">{item.case.title}</span>
-                      <StatusPill tone={item.temporal_availability === "AVAILABLE" ? "green" : "amber"}>{displayLabel(item.temporal_availability)}</StatusPill>
-                    </div>
-                    <div className="mt-1 text-[9px] text-slate-500">{item.episode_windows.length} recorded pre/during/post windows · {item.temporal_records.length} source temporal records</div>
-                  </div>
-                ))}
+                {(cases.length || temporalCases.length) ? (
+                  <p className="mt-2 text-[9px] leading-4 text-slate-500">
+                    Case titles, findings, evidence records and pre/during/post chronology remain in the canonical investigation and claim views. This pillar profile shows only authorized availability and aggregate counts.
+                  </p>
+                ) : null}
                 <div className="mt-3 flex justify-end">{href ? <Link href={href} className="inline-flex rounded-lg bg-slate-950 px-3 py-2 text-[10px] font-semibold text-white">Open claim internal view</Link> : null}</div>
               </article>
             );
