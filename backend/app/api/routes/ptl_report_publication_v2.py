@@ -13,6 +13,7 @@ from app.api.authorization_v2_deps import V2WorkspaceAuthorization, require_v2_o
 from app.api.route_policy_dependencies import require_route_policy
 from app.api.artifact_integrity_dependencies import get_artifact_integrity_db
 from app.core.db import get_db
+from app.models.workspace_member_access_assignment import WorkspaceMemberAccessAssignment
 from app.services.entitlements_v2.resource_mappings import PTL_ENTITLEMENT_RESOURCE_MAPPINGS
 from app.services.public_trust_layer_v2.commercial_entitlements import (
     PTL_REPORTS_PUBLISH_KEY,
@@ -24,6 +25,7 @@ from app.services.public_report_verification_v2.report_publication_approval impo
     PTLReportReviewError,
     PTLReportReviewNotFound,
     PTLReportReviewValidationError,
+    _require_workspace_owner_assignment,
     create_report_publication_review_v2,
     get_report_publication_review_v2,
     list_report_publication_reviews_v2,
@@ -217,6 +219,26 @@ def publish_ptl_report_publication_review(
     commercial_entitlement_access: V2WorkspaceAuthorization = Depends(_GOVERNANCE_PAGE),
 ):
     try:
+        # Final publication is reserved for the explicitly designated Workspace Owner.
+        # Workspace Owner domain access does not implicitly grant elevated publish actions;
+        # the route policy above and the report-specific entitlement below remain mandatory.
+        owner_assignment = (
+            db.query(WorkspaceMemberAccessAssignment)
+            .filter(
+                WorkspaceMemberAccessAssignment.id == access.effective_access.assignment_id,
+                WorkspaceMemberAccessAssignment.workspace_id == workspace_id,
+                WorkspaceMemberAccessAssignment.membership_id == access.membership.id,
+                WorkspaceMemberAccessAssignment.status == "active",
+            )
+            .one_or_none()
+        )
+        _require_workspace_owner_assignment(
+            owner_assignment,
+            workspace_id=workspace_id,
+            membership_id=access.membership.id,
+            assignment_id=access.effective_access.assignment_id,
+        )
+
         # A report-specific commercial entitlement; never reuse profile publication entitlement.
         require_ptl_feature_entitlement(
             db, workspace_id=workspace_id,
