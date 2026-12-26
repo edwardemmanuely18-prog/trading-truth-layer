@@ -772,34 +772,6 @@ def replace_workspace_member_access_v2(
     return serialize_member(db, membership, user)
 
 
-@router.get("/workspaces/{workspace_id}/members/{user_id}/elevated-permissions")
-def get_workspace_member_elevated_permissions_v2(
-    workspace_id: int,
-    user_id: int,
-    db: Session = Depends(get_db),
-    access: V2WorkspaceAuthorization = Depends(
-        require_v2_capability_and_optional_mapped_entitlement(
-            MEMBERSHIP_READ,
-            "feature.administration.page.members.access",
-            "subdomain",
-            "administration:members",
-        )
-    ),
-):
-    """Read the selected member's generic, scope-bound elevated grant history."""
-    _match_workspace(workspace_id, access)
-    membership, _user = _get_member_or_404(db, workspace_id, user_id)
-    assignment = get_active_assignment(db, membership.id)
-    snapshot = serialize_assignment(db, assignment)
-    return {
-        "workspace_id": workspace_id,
-        "user_id": user_id,
-        "assignment_id": snapshot.get("assignment_id"),
-        "assignment_version": snapshot.get("assignment_version"),
-        "elevated_permissions": snapshot.get("elevated_permissions", []),
-    }
-
-
 @router.post("/workspaces/{workspace_id}/members/{user_id}/elevated-permissions", status_code=201)
 def request_workspace_member_elevated_permission_v2(
     workspace_id: int,
