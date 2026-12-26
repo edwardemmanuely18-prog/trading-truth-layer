@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import math
 import os
 import platform
 import urllib.error
@@ -445,6 +446,377 @@ def discover_ninjatrader_accounts(
     }
 
 
+def _parse_event_timestamp(value: Any, *, field_name: str) -> datetime:
+    if not isinstance(value, str) or not value.strip():
+        raise NinjaTraderAcquisitionError(
+            "ninjatrader_event_timestamp_missing",
+            f"NinjaTrader {field_name} is missing an explicit event timestamp.",
+        )
+    try:
+        parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError:
+        raise NinjaTraderAcquisitionError(
+            "ninjatrader_event_timestamp_invalid",
+            f"NinjaTrader {field_name} contains an invalid ISO-8601 timestamp.",
+        ) from None
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise NinjaTraderAcquisitionError(
+            "ninjatrader_event_timezone_missing",
+            f"NinjaTrader {field_name} must include an explicit UTC offset.",
+        )
+    return parsed.astimezone(timezone.utc)
+
+
+def _event_timestamp(row: Mapping[str, Any], names: tuple[str, ...], *, field_name: str) -> datetime:
+    for name in names:
+        value = row.get(name)
+        if value not in (None, ""):
+            return _parse_event_timestamp(value, field_name=field_name)
+    raise NinjaTraderAcquisitionError(
+        "ninjatrader_event_timestamp_missing",
+        f"NinjaTrader {field_name} is missing a provider event timestamp.",
+    )
+
+
+def _safe_event_text(row: Mapping[str, Any], *names: str, limit: int = 256) -> str | None:
+    for name in names:
+        value = row.get(name)
+        if value is None:
+            continue
+        normalized = " ".join(str(value).split())
+        if normalized and len(normalized) <= limit and not any(ord(ch) < 32 for ch in normalized):
+            return normalized
+    return None
+
+
+def _safe_event_number(row: Mapping[str, Any], *names: str) -> float | None:
+    for name in names:
+        value = row.get(name)
+        if value is None or isinstance(value, bool):
+            continue
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(number):
+            return number
+    return None
+
+
+def _bridge_array(payload: Any, *, endpoint: str, keys: tuple[str, ...] = ()) -> list[dict[str, Any]]:
+    rows: Any = payload
+    if isinstance(payload, dict):
+        rows = None
+        for key in (*keys, "data", "records"):
+            candidate = payload.get(key)
+            if isinstance(candidate, list):
+                rows = candidate
+                break
+    if not isinstance(rows, list) or len(rows) > 2_000:
+        raise NinjaTraderAcquisitionError(
+            "ninjatrader_bridge_records_invalid",
+            f"The local NinjaTrader {endpoint} endpoint returned an invalid or oversized record list.",
+        )
+    if any(not isinstance(item, dict) for item in rows):
+        raise NinjaTraderAcquisitionError(
+            "ninjatrader_bridge_record_invalid",
+            f"The local NinjaTrader {endpoint} endpoint returned a non-object record.",
+        )
+    return rows
+
+
+def _selection_for_sync(
+    payload: Mapping[str, Any],
+    *,
+    state_store: AgentStateStore,
+) -> tuple[dict[str, Any], str, str, str, datetime, datetime, list[str]]:
+    environment = str(payload.get("environment") or "").strip().lower()
+    if environment not in {"demo", "live"}:
+        raise NinjaTraderAcquisitionError(
+            "ninjatrader_environment_invalid",
+            "The NinjaTrader enrollment environment must be Demo or Live.",
+        )
+
+    account_ref = str(payload.get("account_ref") or "").strip().lower()
+    installation_ref = str(payload.get("installation_id") or "").strip().lower()
+    inventory_sha256 = str(payload.get("inventory_sha256") or "").strip().lower()
+    for name, value in (
+        ("account", account_ref),
+        ("installation", installation_ref),
+        ("inventory", inventory_sha256),
+    ):
+        if len(value) != 64 or any(ch not in "0123456789abcdef" for ch in value):
+            raise NinjaTraderAcquisitionError(
+                "ninjatrader_inventory_binding_invalid",
+                f"The approved NinjaTrader {name} reference is invalid.",
+            )
+
+    raw_categories = payload.get("evidence_categories")
+    if raw_categories is None:
+        raw_categories = ["orders", "executions"]
+    allowed_categories = {"orders", "executions", "account"}
+    if (
+        not isinstance(raw_categories, list)
+        or not raw_categories
+        or any(not isinstance(item, str) or item not in allowed_categories for item in raw_categories)
+    ):
+        raise NinjaTraderAcquisitionError(
+            "ninjatrader_evidence_scope_invalid",
+            "NinjaTrader currently supports only account, orders and executions evidence categories.",
+        )
+    categories = list(dict.fromkeys(raw_categories))
+
+    history_days = payload.get("history_days", 30)
+    if isinstance(history_days, bool) or not isinstance(history_days, int) or not 1 <= history_days <= 90:
+        raise NinjaTraderAcquisitionError(
+            "ninjatrader_history_window_invalid",
+            "The NinjaTrader historical window must be between 1 and 90 days.",
+        )
+
+    window_end = datetime.now(timezone.utc).replace(microsecond=0)
+    raw_checkpoint = payload.get("history_since")
+    if raw_checkpoint is None:
+        window_start = window_end - timedelta(days=history_days)
+    else:
+        window_start = _parse_event_timestamp(
+            raw_checkpoint,
+            field_name="server-authorized incremental checkpoint",
+        )
+        if window_start >= window_end:
+            raise NinjaTraderAcquisitionError(
+                "ninjatrader_incremental_checkpoint_invalid",
+                "The NinjaTrader incremental checkpoint must precede the current synchronization time.",
+            )
+
+    host_inventory = collect_host_inventory()
+    provider_report = discover_local_providers(host_inventory)
+    accounts, current_inventory_sha, installation_identities = _account_projection(
+        provider_report,
+        state_store=state_store,
+        environment=environment,
+    )
+    if not hmac.compare_digest(current_inventory_sha, inventory_sha256):
+        raise NinjaTraderAcquisitionError(
+            "ninjatrader_inventory_changed",
+            "The approved NinjaTrader inventory changed. Refresh and acknowledge the Desktop inventory before synchronizing.",
+        )
+
+    selected = next(
+        (
+            item for item in accounts
+            if hmac.compare_digest(str(item.get("account_ref") or ""), account_ref)
+            and hmac.compare_digest(str(item.get("installation_ref") or ""), installation_ref)
+        ),
+        None,
+    )
+    if selected is None or str(selected.get("environment") or "unknown").lower() not in {environment, "unknown"}:
+        raise NinjaTraderAcquisitionError(
+            "ninjatrader_selected_account_unavailable",
+            "The human-approved NinjaTrader account is no longer present in the acknowledged local inventory.",
+        )
+
+    live_rows = _bridge_array(_bridge_get_json("/accounts"), endpoint="accounts", keys=("accounts",))
+    live_matches = [
+        row for row in live_rows
+        if _raw_account_id(row) == str(selected["account_id"])
+        and _bridge_installation_ref(row, installation_identities, {installation_ref}) == installation_ref
+    ]
+    if not live_matches and len(installation_identities) == 1:
+        live_matches = [
+            row for row in live_rows
+            if _raw_account_id(row) == str(selected["account_id"])
+        ]
+    if len(live_matches) != 1:
+        raise NinjaTraderAcquisitionError(
+            "ninjatrader_selected_bridge_account_ambiguous",
+            "The approved NinjaTrader account could not be uniquely matched to one active local bridge account.",
+        )
+
+    live = live_matches[0]
+    raw_bridge_environment = _get(live, "environment", "account_environment", "mode")
+    bridge_environment = str(raw_bridge_environment or selected.get("environment") or "unknown").strip().lower()
+    if bridge_environment != environment:
+        raise NinjaTraderAcquisitionError(
+            "ninjatrader_selected_environment_mismatch",
+            "The active NinjaTrader bridge account does not match the Demo or Live environment selected in the enrollment.",
+        )
+    connection_state = str(_get(live, "connection_state", "connection_status", "status", default="unknown") or "unknown").strip().lower()
+    if connection_state not in {"connected", "active", "ready", "logged_in"}:
+        raise NinjaTraderAcquisitionError(
+            "ninjatrader_selected_account_disconnected",
+            "The approved NinjaTrader account is not currently connected in the local terminal.",
+        )
+
+    return (
+        selected,
+        str(selected["account_id"]),
+        str(_get(live, "account_name", "name", default=selected.get("account_name") or "NinjaTrader account")),
+        environment,
+        window_start,
+        window_end,
+        categories,
+    )
+
+
+def _native_records_for_window(
+    *,
+    account: Mapping[str, Any],
+    orders: list[dict[str, Any]],
+    executions: list[dict[str, Any]],
+    categories: list[str],
+    window_start: datetime,
+    window_end: datetime,
+    maximum_records: int = 500,
+) -> list[dict[str, Any]]:
+    observed_at = window_end.isoformat().replace("+00:00", "Z")
+    records: list[dict[str, Any]] = []
+
+    def append(record: dict[str, Any]) -> None:
+        records.append(record)
+        if len(records) > maximum_records:
+            raise NinjaTraderAcquisitionError(
+                "ninjatrader_native_record_limit",
+                f"NinjaTrader returned more than {maximum_records} normalized evidence records. Narrow the history window.",
+            )
+
+    if "account" in categories:
+        append({
+            "evidence_type": "ACCOUNT",
+            "status": "NEW",
+            "provider_ids": {},
+            "instrument": {},
+            "trading": {
+                key: value for key, value in {
+                    "currency": _bounded_display(account.get("currency"), limit=8) or None,
+                }.items() if value is not None
+            },
+            "timing": {"observed_at": observed_at},
+            "raw_payload": {
+                "account_name": _bounded_display(account.get("account_name"), limit=96, fallback="NinjaTrader account"),
+                "account_type": _bounded_display(account.get("account_type"), limit=64, fallback="NinjaTrader"),
+                "environment": str(account.get("environment") or "unknown"),
+            },
+            "custom_fields": {},
+            "tags": ["native", "ninjatrader", "account"],
+        })
+
+    if "orders" in categories:
+        for order in orders:
+            order_id = _safe_event_text(order, "order_id", "orderId", "id")
+            if not order_id:
+                raise NinjaTraderAcquisitionError(
+                    "ninjatrader_order_identifier_missing",
+                    "NinjaTrader returned an order without a provider-native order identifier.",
+                )
+            event_time = _event_timestamp(
+                order,
+                ("created_at", "order_time", "time", "timestamp", "submitted_at"),
+                field_name="order",
+            )
+            if event_time < window_start:
+                continue
+            if event_time > window_end + timedelta(minutes=5):
+                raise NinjaTraderAcquisitionError(
+                    "ninjatrader_order_timestamp_future",
+                    "NinjaTrader returned an order timestamp outside the requested synchronization window.",
+                )
+            instrument = _safe_event_text(order, "instrument", "symbol", limit=96)
+            side = _safe_event_text(order, "side", "action", "order_action", limit=32)
+            order_status = _safe_event_text(order, "state", "status", "order_status", limit=48)
+            raw = {
+                key: order[key]
+                for key in (
+                    "order_id", "orderId", "instrument", "symbol", "type", "state",
+                    "status", "quantity", "filled", "limit_price", "stop_price",
+                    "average_fill_price", "time", "time_in_force", "side",
+                )
+                if key in order and isinstance(order[key], (str, int, float, bool))
+            }
+            append({
+                "evidence_type": "ORDER",
+                "status": "NEW",
+                "provider_ids": {"order_id": order_id},
+                "instrument": {"symbol": instrument} if instrument else {},
+                "trading": {
+                    key: value for key, value in {
+                        "side": side,
+                        "status": order_status,
+                        "volume": _safe_event_number(order, "quantity", "volume"),
+                        "limit_price": _safe_event_number(order, "limit_price", "limitPrice", "price"),
+                        "stop_price": _safe_event_number(order, "stop_price", "stopPrice"),
+                        "average_fill_price": _safe_event_number(order, "average_fill_price"),
+                    }.items() if value is not None
+                },
+                "timing": {"created_at": event_time.isoformat().replace("+00:00", "Z"), "observed_at": observed_at},
+                "raw_payload": raw,
+                "custom_fields": {"order_type": _safe_event_text(order, "type", "order_type", limit=48)},
+                "tags": ["native", "ninjatrader", "orders"],
+            })
+
+    if "executions" in categories:
+        for execution in executions:
+            execution_id = _safe_event_text(execution, "execution_id", "executionId", "id")
+            if not execution_id:
+                raise NinjaTraderAcquisitionError(
+                    "ninjatrader_execution_identifier_missing",
+                    "NinjaTrader returned an execution without a provider-native execution identifier.",
+                )
+            event_time = _event_timestamp(
+                execution,
+                ("executed_at", "execution_time", "time", "timestamp", "created_at"),
+                field_name="execution",
+            )
+            if event_time < window_start:
+                continue
+            if event_time > window_end + timedelta(minutes=5):
+                raise NinjaTraderAcquisitionError(
+                    "ninjatrader_execution_timestamp_future",
+                    "NinjaTrader returned an execution timestamp outside the requested synchronization window.",
+                )
+            order_id = _safe_event_text(execution, "order_id", "orderId")
+            provider_ids = {"execution_id": execution_id}
+            if order_id:
+                provider_ids["order_id"] = order_id
+            instrument = _safe_event_text(execution, "instrument", "symbol", limit=96)
+            side = _safe_event_text(execution, "side", "action", "market_position", limit=32)
+            raw = {
+                key: execution[key]
+                for key in (
+                    "execution_id", "executionId", "order_id", "orderId",
+                    "instrument", "symbol", "price", "execution_price",
+                    "quantity", "filled", "time", "side", "exchange", "fee",
+                )
+                if key in execution and isinstance(execution[key], (str, int, float, bool))
+            }
+            append({
+                "evidence_type": "EXECUTION",
+                "status": "NEW",
+                "provider_ids": provider_ids,
+                "instrument": {"symbol": instrument} if instrument else {},
+                "trading": {
+                    key: value for key, value in {
+                        "side": side,
+                        "volume": _safe_event_number(execution, "quantity", "filled", "volume"),
+                        "average_fill_price": _safe_event_number(execution, "price", "execution_price", "average_fill_price"),
+                        "fees": _safe_event_number(execution, "fee", "fees"),
+                        "commission": _safe_event_number(execution, "commission"),
+                    }.items() if value is not None
+                },
+                "timing": {"executed_at": event_time.isoformat().replace("+00:00", "Z"), "observed_at": observed_at},
+                "raw_payload": raw,
+                "custom_fields": {"exchange": _safe_event_text(execution, "exchange", "venue", limit=64)},
+                "tags": ["native", "ninjatrader", "executions"],
+            })
+
+    encoded = json.dumps(records, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    if len(encoded) > 235_000:
+        raise NinjaTraderAcquisitionError(
+            "ninjatrader_native_payload_too_large",
+            "The normalized NinjaTrader evidence package exceeds the secure connector response limit.",
+        )
+    return records
+
+
 def execute_ninjatrader_connector_command(
     command: dict[str, Any],
     *,
@@ -461,7 +833,54 @@ def execute_ninjatrader_connector_command(
             state_store=state_store,
             environment=str(payload.get("environment") or ""),
         )
-    raise NinjaTraderAcquisitionError(
-        "ninjatrader_command_unsupported",
-        "Only read-only NinjaTrader account discovery is enabled in this implementation slice. Historical and incremental acquisition remain gated.",
+    if command_type not in {"synchronize_history", "synchronize_incremental"}:
+        raise NinjaTraderAcquisitionError(
+            "ninjatrader_command_unsupported",
+            "Only discovery, historical and incremental read-only acquisition commands are supported.",
+        )
+
+    if platform.system().lower() != "windows":
+        raise NinjaTraderAcquisitionError(
+            "ninjatrader_platform_unsupported",
+            "Native NinjaTrader acquisition is supported only by the approved Windows Agent.",
+        )
+    selected, raw_account_id, account_name, environment, window_start, window_end, categories = _selection_for_sync(
+        payload,
+        state_store=state_store,
     )
+    # The local bridge only receives a raw account identifier in loopback query
+    # parameters. It is never returned in the command response or persisted by
+    # the Agent's cloud transport state.
+    account_query = {"accountId": raw_account_id}
+    if account_name:
+        account_query["accountName"] = account_name
+    orders = (
+        _bridge_array(_bridge_get_json("/orders", query=account_query), endpoint="orders", keys=("orders",))
+        if "orders" in categories else []
+    )
+    executions = (
+        _bridge_array(_bridge_get_json("/executions", query=account_query), endpoint="executions", keys=("executions",))
+        if "executions" in categories else []
+    )
+    records = _native_records_for_window(
+        account=selected,
+        orders=orders,
+        executions=executions,
+        categories=categories,
+        window_start=window_start,
+        window_end=window_end,
+    )
+    return {
+        "success": True,
+        "verified": True,
+        "provider_key": "ninjatrader",
+        "account_ref": selected["account_ref"],
+        "installation_ref": selected["installation_ref"],
+        "inventory_sha256": payload["inventory_sha256"],
+        "records": records,
+        "sync_window": {
+            "start_at": window_start.isoformat().replace("+00:00", "Z"),
+            "end_at": window_end.isoformat().replace("+00:00", "Z"),
+        },
+        "records_sha256": _canonical_sha256(records),
+    }
