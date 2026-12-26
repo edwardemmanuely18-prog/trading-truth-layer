@@ -575,14 +575,10 @@ function PTLAnalyticsSection({
   // Only provenance-classified canonical CEI rows are presented as metrics.
   // Structured DAS/TPS output objects, graphs, arrays and fallback payloads
   // are intentionally not promoted into user-facing metric cards.
-  const displayedEngineRows = engineRows
-    .filter((item) => {
-      const provenance = String(item.provenance_type ?? "").toUpperCase();
-      const owner = String(item.owner_system ?? item.source ?? "").toUpperCase();
-      return provenance === "ENGINE_OUTPUT" ||
-        ["DAS", "TPS", "TRUST_INTELLIGENCE_CLAIM_ENGINE"].includes(owner);
-    })
-    .slice(0, 4);
+  // The CIL analytics section treats engine_outputs as an already
+  // provenance-classified canonical collection. Preserve its reported states,
+  // including INSUFFICIENT / UNAVAILABLE / NOT_APPLICABLE, in the summary.
+  const displayedEngineRows = engineRows.slice(0, 4);
   const approvedInventoryRows = inventoryItems.filter((item) =>
     item.claim_disposition === "ELIGIBLE_SUPPORTING" &&
     item.scope_eligible === true &&
@@ -592,11 +588,7 @@ function PTLAnalyticsSection({
     ["string", "number", "boolean"].includes(typeof item.source_reported_value),
   );
   const displayedSourceRows = (sourceRows.length
-    ? sourceRows.filter((item) => {
-        const provenance = String(item.provenance_type ?? "").toUpperCase();
-        return provenance === "SOURCE_SUBMITTED" ||
-          String(item.source ?? item.owner_system ?? "").toUpperCase() === "IEC_SOURCE_REPORTED";
-      })
+    ? sourceRows
     : approvedInventoryRows.map((item) => ({
         title: item.label ?? item.native_key ?? "Source metric",
         value: item.source_reported_value,
@@ -868,7 +860,7 @@ function PTLHistoricalIntelligenceSection({
             <StatusPill>{displayLabel(historical.time_axis.chronology_precision)}</StatusPill>
           </div>
           <div className="mt-3 rounded-lg bg-slate-50 p-3 text-[10px] leading-5 text-slate-700">
-            **Claim period:** {historical.time_axis.claim_period_start ?? "Start not supplied"} – {historical.time_axis.claim_period_end ?? "End not supplied"}.
+            <span className="font-semibold">Claim period:</span> {historical.time_axis.claim_period_start ?? "Start not supplied"} – {historical.time_axis.claim_period_end ?? "End not supplied"}.
             <p className="mt-1 text-[9px] leading-4 text-slate-500">{historical.time_axis.mixed_timestamp_qualification_notice}</p>
           </div>
           <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-5">
