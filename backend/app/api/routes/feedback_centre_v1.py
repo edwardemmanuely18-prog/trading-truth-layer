@@ -602,7 +602,7 @@ def read_platform_feedback_item(
 ):
     try:
         _require_feedback_operations_access(db, user_id=current_user.id)
-        _set_feedback_operations_rls(db, user_id=current_user.id)
+        _set_feedback_operations_rls(db, user_id=current_user.id, record_manage=True)
         return get_platform_feedback_item(db, feedback_id=feedback_id)
     except FeedbackAccessDenied as exc:
         raise HTTPException(status_code=403, detail={"code": "FEEDBACK_PLATFORM_GRANT_REQUIRED"}) from exc
@@ -743,6 +743,10 @@ def decide_platform_feedback(
 ):
     try:
         require_active_platform_feedback_grant(db, user_id=current_user.id, capability_code="feedback.decide")
+        if payload.customer_visibility != "HIDDEN":
+            require_active_platform_feedback_grant(db, user_id=current_user.id, capability_code="feedback.respond")
+        if payload.customer_visibility == "FULL_APPROVED":
+            require_active_platform_feedback_grant(db, user_id=current_user.id, capability_code="feedback.manage")
         _set_feedback_operations_rls(db, user_id=current_user.id, record_manage=True, security_write=True)
         return create_platform_feedback_decision(
             db,
