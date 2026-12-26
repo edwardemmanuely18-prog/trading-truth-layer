@@ -748,7 +748,15 @@ function PTLAnalyticsSection({
             {item.methodology ? " · Method · " + displayLabel(item.methodology) : ""}
           </div>
         ) : null}
-        {sourceReported ? <p className="mt-2 text-[9px] leading-4 text-amber-900">Preserved as a source-reported observation. Its appearance here does not establish independent verification or eligibility.</p> : null}
+        {sourceReported ? (
+          <div className="mt-2 space-y-1 text-[9px] leading-4 text-amber-900">
+            <p>Source-reported observation. Its presentation here does not convert it into a TTL calculation.</p>
+            <p>Verification: {item.independently_verified === true ? "Source metadata marks it independently verified; PTL does not re-verify that assertion." : item.independently_verified === false ? "Explicitly not independently verified." : "Not established by the supplied metadata."}</p>
+            <p>Claim scope: {item.scope_eligible === true ? "Within declared claim scope." : item.scope_eligible === false ? "Not established as within declared claim scope." : "Scope eligibility not supplied."}
+              {item.claim_disposition ? " · " + displayLabel(item.claim_disposition) : ""}
+            </p>
+          </div>
+        ) : null}
       </article>
     );
   };
@@ -1288,12 +1296,20 @@ function PTLPillarSourcePeriodExplorer({
 
   const rows = useMemo<PTLPillarSourcePeriodRow[]>(() => {
     const evidenceRows = evidenceItems.map((item, index): PTLPillarSourcePeriodRow => {
-      const sourceTime = String(item.source_event_time ?? item.source_observed_at ?? item.evidence_period_start ?? "");
-      const sourceBasis = item.source_event_time ? "Source event time"
-        : item.source_observed_at ? "Source observation time"
-          : item.evidence_period_start || item.evidence_period_end ? "Evidence period" : "Source time not supplied";
+      const sourceTime = String(
+        item.source_event_time_utc ?? item.source_event_time ??
+        item.source_observed_at_utc ?? item.source_observed_at ??
+        item.evidence_period_start_utc ?? item.evidence_period_start ?? "",
+      );
+      const sourceBasis = item.source_event_time_utc || item.source_event_time ? "Source event time"
+        : item.source_observed_at_utc || item.source_observed_at ? "Source observation time"
+          : item.evidence_period_start_utc || item.evidence_period_start || item.evidence_period_end_utc || item.evidence_period_end
+            ? "Evidence period" : "Source time not supplied";
       const title = String(item.title ?? item.evidence_type ?? "Evidence record");
-      const summary = String(item.display_summary ?? item.text ?? item.status ?? "Evidence record linked to this exact claim version.");
+      const rawSummary = item.display_summary ?? item.summary ?? item.text ?? item.status;
+      const summary = typeof rawSummary === "string" && rawSummary.trim()
+        ? rawSummary.trim().slice(0, 240)
+        : "Evidence record linked to this exact claim version.";
       return {
         key: "CEI:" + String(item.item_id ?? item.event_id ?? index),
         track: "CEI_EVIDENCE",
@@ -1495,17 +1511,18 @@ function PTLEventsTimelineSection({
   const href = exactClaimInternalHref(workspaceId, selectedClaim);
   const cei = detailRecord(readState?.claimEvidenceIntelligence);
   const sections = detailRecord(cei.sections);
-  const decisionIntelligence = detailRecord(sections.decision_intelligence);
-  const evidenceQuality = detailRecord(sections.evidence_quality);
+  // Canonical UCS Plane-B CEI stores the question, assessment summaries and
+  // each CEI section directly under its documented field. Do not expect the
+  // separate PTL "groups" projection wrapper here.
   const decisionSummary = detailRecord(cei.decision_summary);
   const questions = detailRecord(cei.questions);
   const requirementSummary = detailRecord(cei.requirement_summary);
   const evidenceTimeline = detailRecord(sections.evidence_timeline);
   const evidenceItems = summaryItems(evidenceTimeline.items) as TimelineEventRecord[];
-  const keyFindings = summaryItems(detailRecord(decisionIntelligence.key_findings).items);
-  const supportingFindings = summaryItems(detailRecord(decisionIntelligence.strengths).items);
-  const observedControls = summaryItems(detailRecord(evidenceQuality.observed_controls).items);
-  const observedRisks = summaryItems(detailRecord(evidenceQuality.observed_risks).items);
+  const keyFindings = summaryItems(detailRecord(sections.key_findings).items);
+  const supportingFindings = summaryItems(detailRecord(sections.strengths).items);
+  const observedControls = summaryItems(detailRecord(sections.observed_controls).items);
+  const observedRisks = summaryItems(detailRecord(sections.observed_risks).items);
   const visiblePoints = [...keyFindings, ...supportingFindings, ...observedRisks, ...observedControls].slice(0, 4);
   const assessedCount = summaryCount(requirementSummary.evaluated_requirement_count);
   const totalCount = summaryCount(requirementSummary.profile_requirement_count);
