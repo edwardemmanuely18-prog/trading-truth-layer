@@ -91,7 +91,7 @@ export default function FeedbackOperationsWorkbench() {
     () => selected ? TRANSITIONS[selected.workflow_status] || [] : [],
     [selected],
   );
-  const isClosed = Boolean(selected && ["CLOSED", "DUPLICATE"].includes(selected.workflow_status));
+  const isClosed = Boolean(selected && ["RESOLVED", "DUPLICATE", "CLOSED"].includes(selected.workflow_status));
 
   const loadOverview = useCallback(async () => {
     const next = await getFeedbackOperationsOverview();
@@ -262,7 +262,7 @@ export default function FeedbackOperationsWorkbench() {
 
         <section className="mt-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           {[
-            ["Open feedback", overview?.total ?? "—"],
+            ["All feedback", overview?.total ?? "—"],
             ["Unassigned", overview?.unassigned ?? "—"],
             ["Priority open", overview?.priority_open ?? "—"],
             ["Queue", queueTitle],
