@@ -18224,9 +18224,9 @@
       "security_class": "authenticated_user",
       "coverage_status": "auth_route_contract_review_required",
       "route_id": "POST|/api/platform/feedback/v1/intelligence/assessments/{assessment_id}/review|app.api.routes.feedback_centre_v1.review_feedback_intelligence_assessment_route",
-      "authorization_scope": "platform_feedback_investigate_manage_grant",
+      "authorization_scope": "platform_feedback_investigate_grant+platform_feedback_manage_grant",
       "implementation_status": "implemented_pending_stage_acceptance",
-      "inventory_purpose": "feedback.investigate plus record-manage context; explicit CONFIRMED/REJECTED human review",
+      "inventory_purpose": "feedback.investigate and feedback.manage; review only review_state/reviewer columns; customer-reported sentiment is never overwritten",
       "resolved_dependency_names": [],
       "dependency_scope": "platform"
     }
