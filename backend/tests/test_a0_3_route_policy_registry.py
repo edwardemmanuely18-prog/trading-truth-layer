@@ -207,7 +207,7 @@ def test_registry_inventory_covers_every_registered_endpoint_and_records_securit
             "public_bearer_contract_verified",
         }
         for row in ROUTE_INVENTORY
-    ) == 423  # Includes unresolved Agent bearer-token and device-code contract reviews; one unused dashboard alias was retired.
+    ) == 425  # Includes unresolved Agent bearer-token, device-code and platform Feedback Centre contract reviews; one unused dashboard alias was retired.
 
 
 def test_workspace_settings_routes_are_accounted_for_without_rewriting_their_current_rollout_status():
@@ -913,5 +913,5 @@ def test_feedback_centre_routes_are_feature_gated_and_inventoried():
     assert all(row["coverage_status"] == "existing_v2_dependency_review" for row in customer)
     assert all(row["resolved_dependency_names"] == ["require_v2_workspace_access"] for row in customer)
     assert all(row["coverage_status"] == "auth_route_contract_review_required" for row in platform)
-    assert inventory["route_registration_count"] == 738
+    assert inventory["route_registration_count"] == 739
     assert inventory["unique_method_path_count"] == 734
