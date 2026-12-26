@@ -701,7 +701,29 @@ class NativeConnectorEnrollmentAdapter:
             "currency": selected.get("currency"),
             "status": selected.get("status"),
             "environment": selected.get("environment") or environment,
+            **{
+                key: selected[key]
+                for key in (
+                    "agent_account_ref",
+                    "agent_installation_ref",
+                    "agent_inventory_sha256",
+                )
+                if key in selected
+            },
         }
+        if enrollment.provider_key in {"mt5", "metatrader_5"} and {
+            "agent_account_ref", "agent_installation_ref", "agent_inventory_sha256"
+        } != {
+            key for key in projection
+            if key in {
+                "agent_account_ref", "agent_installation_ref", "agent_inventory_sha256"
+            }
+        }:
+            raise ProviderEnrollmentError(
+                "agent_mt5_inventory_binding_missing",
+                "The selected MT5 account has no complete approved Agent inventory binding. Refresh discovery and select the account again.",
+                http_status=409,
+            )
         # Never materialize raw account IDs or credentials in this payload.
         connection_id = f"{int(workspace_id)}:{provider_label}:{enrollment.connection_name}"
         existing = next(
