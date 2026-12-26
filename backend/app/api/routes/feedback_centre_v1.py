@@ -112,7 +112,7 @@ def _require_matching_workspace(workspace_id: int, access: V2WorkspaceAuthorizat
         raise HTTPException(status_code=403, detail={"code": "FEEDBACK_WORKSPACE_CONTEXT_MISMATCH"})
 
 
-def _require_feedback_platform_context(db: Session, *, user_id: int, capability_code: str, record_manage: bool = False, respond_access: bool = False) -> None:
+def _require_feedback_platform_context(db: Session, *, user_id: int, capability_code: str, record_manage: bool = False, investigate_access: bool = False, respond_access: bool = False) -> None:
     require_active_platform_feedback_grant(db, user_id=user_id, capability_code=capability_code)
     security_access = False
     security_capability = "feedback.security.manage" if record_manage else "feedback.security.read"
@@ -121,30 +121,34 @@ def _require_feedback_platform_context(db: Session, *, user_id: int, capability_
         security_access = True
     except FeedbackAccessDenied:
         pass
-    set_rls_feedback_context(db, platform_access=True, record_manage=record_manage, respond_access=respond_access, security_access=security_access)
+    set_rls_feedback_context(db, platform_access=True, record_manage=record_manage, investigate_access=investigate_access, respond_access=respond_access, security_access=security_access)
 
 
 def _require_feedback_platform_detail_context(db: Session, *, user_id: int) -> None:
     capabilities = ("feedback.triage", "feedback.assign", "feedback.investigate", "feedback.decide", "feedback.respond", "feedback.security.read")
-    matched = None
+    readable = False
+    investigate_access = False
+    security_access = False
     for capability in capabilities:
         try:
             require_active_platform_feedback_grant(db, user_id=user_id, capability_code=capability)
-            matched = capability
-            break
+            readable = True
+            if capability == "feedback.investigate":
+                investigate_access = True
+            if capability == "feedback.security.read":
+                security_access = True
         except FeedbackAccessDenied:
             continue
-    if matched is None:
+    try:
+        require_active_platform_feedback_grant(db, user_id=user_id, capability_code="feedback.security.manage")
+        security_access = True
+    except FeedbackAccessDenied:
+        pass
+    if not readable:
         raise FeedbackAccessDenied("FEEDBACK_PLATFORM_CAPABILITY_REQUIRED")
-    security_access = matched == "feedback.security.read"
-    if not security_access:
-        try:
-            require_active_platform_feedback_grant(db, user_id=user_id, capability_code="feedback.security.read")
-            security_access = True
-        except FeedbackAccessDenied:
-            pass
-    set_rls_feedback_context(db, platform_access=True, security_access=security_access)
-
+    set_rls_feedback_context(
+        db, platform_access=True, investigate_access=investigate_access, security_access=security_access
+    )
 
 def _platform_feedback_http_error(exc: Exception) -> HTTPException:
     if isinstance(exc, FeedbackNotFound):
@@ -634,7 +638,7 @@ def create_platform_feedback_internal_note_route(
     db: Session = Depends(get_db), current_user: User = Depends(get_current_user)
 ):
     try:
-        _require_feedback_platform_context(db, user_id=current_user.id, capability_code="feedback.investigate", record_manage=True)
+        _require_feedback_platform_context(db, user_id=current_user.id, capability_code="feedback.investigate", record_manage=True, investigate_access=True)
         return add_platform_feedback_internal_note(
             db, feedback_id=feedback_id, actor_user_id=current_user.id,
             expected_row_version=payload.expected_row_version, note=payload.note
