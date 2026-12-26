@@ -195,9 +195,15 @@ function WorkspaceRolesV2PageContent() {
   const [assignVersionId, setAssignVersionId] = useState("");
   const [assignReason, setAssignReason] = useState("");
 
+  // Archived profiles remain in the API result for historical assignment
+  // context, but only active profiles belong in the current role catalogue.
+  const activeProfiles = useMemo(
+    () => profiles.filter((item) => item.status === "active"),
+    [profiles]
+  );
   const selectedProfile = useMemo(
-    () => profiles.find((item) => item.id === selectedProfileId) ?? null,
-    [profiles, selectedProfileId]
+    () => activeProfiles.find((item) => item.id === selectedProfileId) ?? null,
+    [activeProfiles, selectedProfileId]
   );
   const activeMembers = useMemo(
     () => members.filter((member) => member.membership_status === "active"),
@@ -254,9 +260,10 @@ function WorkspaceRolesV2PageContent() {
           );
         }
       }
+      const activeProfileResult = profileResult.filter((item) => item.status === "active");
       setSelectedProfileId((current) => {
-        if (current && profileResult.some((item) => item.id === current)) return current;
-        return profileResult[0]?.id ?? null;
+        if (current && activeProfileResult.some((item) => item.id === current)) return current;
+        return activeProfileResult[0]?.id ?? null;
       });
     } catch (caught) {
       const access = resolveWorkspaceAccessError(caught);
@@ -539,7 +546,7 @@ function WorkspaceRolesV2PageContent() {
           </section>
           <div className="mt-5 grid gap-3 sm:grid-cols-3">
             <Metric label="Permission domains" value={architecture?.domains.length ?? 9} />
-            <Metric label="Access profiles" value={profiles.length} />
+            <Metric label="Access profiles" value={activeProfiles.length} />
             <Metric label="Member assignments" value={assignments.length} />
           </div>
         </header>
@@ -574,15 +581,15 @@ function WorkspaceRolesV2PageContent() {
                       <h2 className="text-xl font-semibold text-slate-950">Access profiles</h2>
                       <p className="mt-1 text-sm text-slate-500">TTL-maintained system templates and workspace-specific custom profiles.</p>
                     </div>
-                    <div className="text-xs text-slate-500">{profiles.filter((profile) => profile.status === "active").length} active · {profiles.length} total profiles</div>
+                    <div className="text-xs text-slate-500">{activeProfiles.length} active profiles</div>
                   </div>
-                  {profiles.length === 0 ? (
+                  {activeProfiles.length === 0 ? (
                     <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-                      No profiles are registered yet. Run the system-profile seed preflight and postcheck to register the standard templates.
+                      No active access profiles are available for new assignments. Archived profiles are retained in historical assignment records and are not shown in the active role catalogue.
                     </div>
                   ) : (
                     <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-                      {profiles.map((profile) => (
+                      {activeProfiles.map((profile) => (
                         <button
                           key={profile.id}
                           type="button"
