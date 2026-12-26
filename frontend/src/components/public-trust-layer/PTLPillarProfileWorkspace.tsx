@@ -336,7 +336,7 @@ function PTLPillarMappedClaimIntelligenceSection({
   }, { analytics: 0, registry: 0, market: 0, events: 0, history: 0 }), [rows]);
 
   return (
-    <section className="mt-4 rounded-xl border border-slate-200 bg-white p-3" aria-labelledby="pillar-mapped-claim-intelligence-heading">
+    <section data-testid="ptl-cross-claim-intelligence-summary" className="mt-4 rounded-xl border border-slate-200 bg-white p-3" aria-labelledby="pillar-mapped-claim-intelligence-heading">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h3 id="pillar-mapped-claim-intelligence-heading" className="text-sm font-semibold text-slate-950">Claims mapped to this pillar</h3>
