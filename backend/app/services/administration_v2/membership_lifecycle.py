@@ -396,16 +396,17 @@ def ensure_initial_membership_assignment(
 def active_assignment_override_domains(
     db: Session, assignment: WorkspaceMemberAccessAssignment,
 ) -> list[str]:
-    """List domains with live or suspended legacy override grants.
+    """List domains with live or suspended legacy non-profile grants.
 
     Call before replacing an assignment: retirement revokes all base grants,
-    so an override must be explicitly reconciled before the old assignment is
-    superseded. The grant rows themselves remain retained for audit history.
+    so override/manual grants must be explicitly reconciled before the old
+    assignment is superseded. The grant rows themselves remain retained for
+    audit history.
     """
     rows = db.query(WorkspaceDomainAccessGrant.domain_key).filter(
         WorkspaceDomainAccessGrant.assignment_id == assignment.id,
         WorkspaceDomainAccessGrant.status.in_(["active", "suspended"]),
-        WorkspaceDomainAccessGrant.grant_source == "override",
+        WorkspaceDomainAccessGrant.grant_source.in_(["override", "manual"]),
     ).distinct().order_by(WorkspaceDomainAccessGrant.domain_key.asc()).all()
     return [str(row[0]) for row in rows]
 
