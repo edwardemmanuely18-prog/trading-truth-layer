@@ -373,7 +373,7 @@ function PTLPillarMappedClaimIntelligenceSection({
               ? "Trust Intelligence synthesis"
               : [
                   summaryCount(das.computed_count) === null ? null : summaryCount(das.computed_count) + " DAS outputs computed",
-                  Array.isArray(tps.metrics) ? tps.metrics.length + " TPS metrics",
+                  Array.isArray(tps.metrics) ? tps.metrics.length + " TPS metrics" : null,
                 ].filter(Boolean).join(" · ") || "No computed metric summary returned";
             const registryNote = summaryCount(evidence.observed_registry_object_count ?? evidence.reference_count);
             const registryCount = registryNote === null ? "Not reported" : registryNote.toLocaleString();
