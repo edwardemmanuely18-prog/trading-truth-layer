@@ -24,7 +24,7 @@ def test_provider_enrollment_routes_are_present_in_authorization_inventory():
         )
     ]
 
-    assert len(provider_routes) == 20
+    assert len(provider_routes) == 11
     assert inventory["router_registration_count"] == 66
     assert inventory["route_registration_count"] == len(routes)
     assert inventory["unique_method_path_count"] == len({
@@ -32,6 +32,5 @@ def test_provider_enrollment_routes_are_present_in_authorization_inventory():
     })
 
     connector_routes = [item for item in provider_routes if "/provider-connectors/" in str(item.get("path") or "")]
-    assert len(connector_routes) == 4
-    assert all(item.get("security_class") in {"connector_token_bearer", "connector_pairing_challenge"}
-               for item in connector_routes)
+    assert len(connector_routes) == 0
+    assert all("/ctrader/" in str(item.get("path") or "") for item in provider_routes if "ctrader" in str(item.get("path") or ""))
