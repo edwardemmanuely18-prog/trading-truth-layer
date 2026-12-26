@@ -89,7 +89,8 @@ class S3FeedbackAttachmentStorage:
             if self.backblaze_b2:
                 # B2 S3 compatibility uses bucket-level private/public ACLs;
                 # its buckets are versioned by default and use SSE-B2 AES256.
-                self._client.head_bucket(**self._bucket_args())
+                # Avoid HeadBucket: B2 bucket-restricted keys need not expose
+                # the account-wide listAllBucketNames capability.
                 acl = self._client.get_bucket_acl(**self._bucket_args())
                 grants = acl.get("Grants", [])
                 self._reject_public_acl(grants)
@@ -438,6 +439,7 @@ def preflight_feedback_attachment_runtime(settings) -> dict[str, str]:
                 getattr(settings, "TTL_FEEDBACK_ATTACHMENT_CLAMAV_TIMEOUT_SECONDS", 15.0),
             )
             scanner.health_check()
+            scanner.scan(b"TTL Feedback Centre scanner acceptance probe v1\\n")
             result["scanner"] = "PASS"
         except (FeedbackAttachmentScanError, ValueError):
             result["scanner"] = "FAIL"
