@@ -453,3 +453,127 @@ def test_ninjatrader_bridge_account_array_and_bounded_native_records():
     with pytest.raises(nt.NinjaTraderAcquisitionError) as error:
         nt._bridge_array([{"order_id": "1"}, "invalid"], endpoint="orders")
     assert error.value.code == "ninjatrader_bridge_record_invalid"
+
+
+def _prepare_ninjatrader_history_sync(tmp_path, monkeypatch):
+    state = AgentStateStore(tmp_path / "ninjatrader-history-state.json")
+    state.update(inventory_id_salt=bytes(range(32)).hex())
+    report = _report()
+    projection, digest = _acknowledge_inventory(state, report)
+    provider = next(item for item in projection["providers"] if item["provider_key"] == "ninjatrader")
+    selected = provider["accounts"][0]
+
+    monkeypatch.setattr(nt.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(
+        nt,
+        "collect_host_inventory",
+        lambda: SimpleNamespace(platform_supported=True, platform_name="Windows"),
+    )
+    monkeypatch.setattr(nt, "discover_local_providers", lambda _host: report)
+    return state, selected, digest
+
+
+def test_ninjatrader_incremental_command_revalidates_account_and_scopes_bridge_queries(
+    tmp_path,
+    monkeypatch,
+):
+    state, selected, inventory_sha256 = _prepare_ninjatrader_history_sync(tmp_path, monkeypatch)
+    checkpoint = "2026-12-25T00:00:00Z"
+    bridge_calls = []
+    bridge_payloads = {
+        "/accounts": [
+            {
+                "account_id": "NT-ACCT-0001",
+                "account_name": "Primary Demo",
+                "connection_status": "connected",
+                "environment": "demo",
+            }
+        ],
+        "/orders": [
+            {"order_id": "OLD-ORDER", "time": "2026-12-24T23:59:59Z"},
+            {
+                "order_id": "NEW-ORDER",
+                "instrument": "ES 03-27",
+                "side": "Buy",
+                "quantity": 1,
+                "time": "2026-12-25T03:00:00Z",
+            },
+        ],
+        "/executions": [
+            {
+                "execution_id": "NEW-EXECUTION",
+                "order_id": "NEW-ORDER",
+                "instrument": "ES 03-27",
+                "side": "Buy",
+                "quantity": 1,
+                "price": 6050.25,
+                "time": "2026-12-25T03:00:01Z",
+            }
+        ],
+    }
+
+    def bridge_get(path, *, query=None):
+        bridge_calls.append((path, dict(query or {})))
+        return bridge_payloads[path]
+
+    monkeypatch.setattr(nt, "_bridge_get_json", bridge_get)
+    result = nt.execute_ninjatrader_connector_command(
+        {
+            "command_type": "synchronize_incremental",
+            "payload": {
+                "environment": "demo",
+                "account_ref": selected["account_ref"],
+                "installation_id": selected["installation_ref"],
+                "inventory_sha256": inventory_sha256,
+                "evidence_categories": ["orders", "executions"],
+                "history_since": checkpoint,
+            },
+        },
+        state_store=state,
+    )
+
+    assert result["success"] is True
+    assert result["verified"] is True
+    assert result["provider_key"] == "ninjatrader"
+    assert result["account_ref"] == selected["account_ref"]
+    assert result["installation_ref"] == selected["installation_ref"]
+    assert result["inventory_sha256"] == inventory_sha256
+    assert result["sync_window"]["start_at"] == checkpoint
+    assert [item["evidence_type"] for item in result["records"]] == ["ORDER", "EXECUTION"]
+    assert result["records"][0]["provider_ids"]["order_id"] == "NEW-ORDER"
+    assert result["records"][1]["provider_ids"]["execution_id"] == "NEW-EXECUTION"
+    assert [call[0] for call in bridge_calls] == ["/accounts", "/orders", "/executions"]
+    assert all(call[1].get("accountId") == "NT-ACCT-0001" for call in bridge_calls)
+    assert "NT-ACCT-0001" not in json.dumps(result, sort_keys=True)
+
+
+def test_ninjatrader_history_command_rejects_account_reference_outside_acknowledged_inventory(
+    tmp_path,
+    monkeypatch,
+):
+    state, selected, inventory_sha256 = _prepare_ninjatrader_history_sync(tmp_path, monkeypatch)
+    bridge_calls = []
+    monkeypatch.setattr(
+        nt,
+        "_bridge_get_json",
+        lambda path, **kwargs: bridge_calls.append(path) or [],
+    )
+
+    with pytest.raises(nt.NinjaTraderAcquisitionError) as error:
+        nt.execute_ninjatrader_connector_command(
+            {
+                "command_type": "synchronize_history",
+                "payload": {
+                    "environment": "demo",
+                    "account_ref": "a" * 64,
+                    "installation_id": selected["installation_ref"],
+                    "inventory_sha256": inventory_sha256,
+                    "evidence_categories": ["orders"],
+                    "history_days": 14,
+                },
+            },
+            state_store=state,
+        )
+
+    assert error.value.code == "ninjatrader_selected_account_unavailable"
+    assert bridge_calls == []
