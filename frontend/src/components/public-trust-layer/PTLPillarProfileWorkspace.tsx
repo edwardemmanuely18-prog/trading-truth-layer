@@ -1231,7 +1231,7 @@ function PTLInvestigationsSection({
               {row.investigationsError ? <p className="mt-2 text-[9px] leading-4 text-amber-900">Case read: {row.investigationsError}</p> : null}
               {row.temporalError ? <p className="mt-1 text-[9px] leading-4 text-amber-900">Temporal read: {row.temporalError}</p> : null}
               {row.investigations?.investigations.map((item) => (
-                <div key={item.case.investigation_id} className="mt-3 rounded-lg bg-slate-50 p-3">
+                <div key={String(item.case.investigation_id)} className="mt-3 rounded-lg bg-slate-50 p-3">
                   <div className="flex flex-wrap items-center gap-2"><h4 className="text-[10px] font-semibold">{detailText(item.case.title)}</h4><StatusPill>{detailText(item.case.status)}</StatusPill><StatusPill>{detailText(item.case.case_classification)}</StatusPill></div>
                   <div className="mt-2 grid gap-2 sm:grid-cols-2">
                     <DetailItems title="Authorized findings" items={item.findings} />
