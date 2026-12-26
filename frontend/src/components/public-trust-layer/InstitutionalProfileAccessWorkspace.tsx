@@ -374,7 +374,7 @@ export default function InstitutionalProfileAccessWorkspace({ workspaceId }: { w
                         <div className="min-w-0">
                           <div className="text-[10px] font-bold uppercase tracking-[0.13em] text-slate-500">{typeLabel(subject.subject_type)} · {formatPtlDisplayLabel(subject.profile_status)}</div>
                           <div className="mt-1 break-words text-sm font-semibold text-slate-950 [overflow-wrap:anywhere]">{subject.display_name}</div>
-                          <div className="mt-1 text-[10px] text-slate-500">Version {subject.version}{subject.iec_institutional_profile_id ? " · IEC identity linked" : ""}</div>
+                          {subject.iec_institutional_profile_id ? <div className="mt-1 text-[10px] text-slate-500">IEC identity linked</div> : null}
                         </div>
                       </div>
                       <span className={`shrink-0 rounded-full border px-2 py-1 text-[9px] font-bold uppercase tracking-wide ${statusClass(subject.profile_status)}`}>{subject.profile_status}</span>
@@ -393,7 +393,7 @@ export default function InstitutionalProfileAccessWorkspace({ workspaceId }: { w
                     <div className="min-w-0">
                       <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.15em] text-blue-200">{subjectIcon(selectedSubject.subject_type)} {typeLabel(selectedSubject.subject_type)} profile subject</div>
                       <h3 className="mt-2 break-words text-lg font-semibold [overflow-wrap:anywhere]">{selectedSubject.display_name}</h3>
-                      <p className="mt-1 text-[11px] text-blue-100">{selectedSubject.legal_name || "Legal name not declared"} · Profile version {selectedSubject.version}</p>
+                      <p className="mt-1 text-[11px] text-blue-100">{selectedSubject.legal_name || "Legal name not declared"}</p>
                     </div>
                     <span className={`rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide ${selectedSubject.profile_status === "ACTIVE" ? "border-emerald-300/30 bg-emerald-400/10 text-emerald-100" : "border-white/20 bg-white/10 text-white"}`}>{formatPtlDisplayLabel(selectedSubject.profile_status)}</span>
                   </div>
