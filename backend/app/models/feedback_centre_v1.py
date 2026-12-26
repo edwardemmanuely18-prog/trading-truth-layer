@@ -318,6 +318,10 @@ class FeedbackAIAssessmentV1(Base):
         CheckConstraint("confidence IS NULL OR confidence BETWEEN 0 AND 1", name="ck_ttl_feedback_ai_confidence_v1"),
         CheckConstraint("review_state IN ('PENDING_HUMAN','CONFIRMED','REJECTED','SUPERSEDED')", name="ck_ttl_feedback_ai_review_state_v1"),
         CheckConstraint("jsonb_typeof(assessment_payload_json)='object' AND octet_length(assessment_payload_json::text) <= 16384", name="ck_ttl_feedback_ai_payload_v1"),
+        UniqueConstraint(
+            "workspace_id", "feedback_id", "model_identifier", "prompt_version",
+            name="uq_ttl_feedback_ai_item_model_prompt_v1",
+        ),
     )
     assessment_id = Column(UUID(as_uuid=True), primary_key=True, default=uuid4, server_default=text("gen_random_uuid()"))
     feedback_id = Column(UUID(as_uuid=True), nullable=False)
@@ -332,6 +336,7 @@ class FeedbackAIAssessmentV1(Base):
     similar_feedback_ids = Column(ARRAY(UUID(as_uuid=True)), nullable=False, server_default=text("'{}'::uuid[]"))
     assessment_payload_json = Column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
     review_state = Column(String(24), nullable=False, server_default=text("'PENDING_HUMAN'"))
+    created_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     reviewed_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     reviewed_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())

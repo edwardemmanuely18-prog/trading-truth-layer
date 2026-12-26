@@ -254,7 +254,10 @@ export default function FeedbackOperationsWorkbench() {
             <h1 className="mt-2 text-2xl font-semibold tracking-tight sm:text-3xl">Feedback Operations</h1>
             <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-600">Internal queue, triage, assignment, investigation, decisions and customer communication. Every operation is re-authorized by platform grants and database row-level security.</p>
           </div>
-          <button type="button" className={SECONDARY} onClick={() => void refresh()} disabled={loading || saving !== null}>{loading ? "Refreshing…" : "Refresh queue"}</button>
+          <div className="flex flex-wrap items-center gap-2">
+            <a href="/internal/feedback-operations/intelligence" className={SECONDARY}>Feedback Intelligence</a>
+            <button type="button" className={SECONDARY} onClick={() => void refresh()} disabled={loading || saving !== null}>{loading ? "Refreshing…" : "Refresh queue"}</button>
+          </div>
         </header>
 
         {error ? <div role="alert" className="mt-5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800"><strong>Request failed.</strong> {error}<p className="mt-1 text-xs">This workbench requires an active platform feedback grant. Mutations use the current row version.</p></div> : null}
