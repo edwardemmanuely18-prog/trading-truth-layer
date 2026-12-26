@@ -62,52 +62,51 @@ const WORKSPACE_LANDING_CANDIDATES: readonly WorkspaceLandingCandidate[] = [
     path: "claim-operations",
     domain: "claim_operations",
     pageKeys: ["feature.claim_operations.page.overview.access"],
-    requiredCapabilities: ["claims.read"],
   },
   {
     path: "evidence-acquisition",
     domain: "evidence_acquisition",
     pageKeys: [],
-    requiredCapabilities: ["evidence.acquisition.read"],
   },
   {
     path: "evidence-explorer",
     domain: "evidence_registry",
-    pageKeys: ["feature.evidence.registry.page.evidence_explorer.access"],
+    pageKeys: [],
   },
   {
     path: "institutional-investigation-v2",
     domain: "iis",
-    pageKeys: ["feature.iis.access", "feature.iis.page.case_portfolio.access"],
-    requiredCapabilities: ["investigation.read"],
+    pageKeys: ["feature.iis.access"],
   },
   {
     path: "market-environment",
     domain: "market_environment",
-    pageKeys: ["feature.market_environment.page.overview.access"],
+    pageKeys: [],
   },
   {
     path: "trust-intelligence",
     domain: "trust_intelligence",
     pageKeys: ["feature.trust_intelligence.page.overview.access"],
-    requiredCapabilities: ["intelligence.read"],
   },
   {
-    path: "administration",
+    path: "members",
     domain: "administration",
-    pageKeys: ["feature.administration.iean.access"],
+    pageKeys: ["feature.administration.page.members.access"],
   },
   {
     path: "roles",
     domain: "administration",
     pageKeys: ["feature.administration.page.roles_permissions.access"],
-    requiredCapabilities: ["role.read"],
   },
   {
     path: "billing",
     domain: "administration",
     pageKeys: ["feature.administration.page.billings.access"],
-    requiredCapabilities: ["billing.read"],
+  },
+  {
+    path: "administration",
+    domain: "administration",
+    pageKeys: ["feature.administration.iean.access"],
   },
 ];
 
