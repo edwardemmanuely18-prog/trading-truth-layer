@@ -50,6 +50,12 @@ type NativeConnector = {
   commands: CommandSummary[];
 };
 
+type ProviderCatalogItem = {
+  provider_key: string;
+  availability: string;
+  notes?: string;
+};
+
 type EnrollmentSnapshot = {
   enrollment_id: string;
   provider_key: string;
@@ -107,7 +113,46 @@ export default function NativeConnectorEnrollmentDesktopPanel({
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [lastIngestion, setLastIngestion] = useState<Record<string, unknown> | null>(null);
+  const [catalogChecked, setCatalogChecked] = useState(false);
+  const [providerAvailability, setProviderAvailability] = useState("unknown");
+  const [providerAvailabilityNotes, setProviderAvailabilityNotes] = useState("Checking the provider enrollment capability…");
+  const [catalogError, setCatalogError] = useState("");
 
+  useEffect(() => {
+    let active = true;
+    async function checkProviderCatalog() {
+      try {
+        const result = await apiFetch<{ providers: ProviderCatalogItem[] }>(
+          workspacePath + "/enrollments/catalog",
+          { cache: "no-store" },
+        );
+        const descriptor = (result.providers ?? []).find((item) => item.provider_key === providerKey);
+        if (!descriptor) {
+          if (!active) return;
+          setProviderAvailability("not_registered");
+          setProviderAvailabilityNotes("This provider is not registered in the enrollment catalog.");
+          setCatalogError("");
+          setCatalogChecked(true);
+          return;
+        }
+        if (!active) return;
+        setProviderAvailability(descriptor.availability);
+        setProviderAvailabilityNotes(descriptor.notes || "Provider-specific acceptance is still required.");
+        setCatalogError("");
+        setCatalogChecked(true);
+      } catch (err) {
+        if (!active) return;
+        setProviderAvailability("unavailable");
+        setProviderAvailabilityNotes("The backend enrollment capability is disabled or unavailable for this deployment.");
+        setCatalogError(errorMessage(err, "Unable to check provider enrollment readiness."));
+        setCatalogChecked(true);
+      }
+    }
+    void checkProviderCatalog();
+    return () => { active = false; };
+  }, [providerKey, workspacePath]);
+
+  const enrollmentCanStart = catalogChecked && providerAvailability === "available";
   const refreshEnrollment = useCallback(async () => {
     if (!enrollmentId) throw new Error("Create an enrollment before refreshing its status.");
     const latest = await apiFetch<EnrollmentSnapshot>(
@@ -191,8 +236,9 @@ export default function NativeConnectorEnrollmentDesktopPanel({
   const canDiscover = Boolean(connector && ["paired", "connected", "degraded"].includes(connector.status));
   const isFinalized = enrollment?.status === "completed" && Boolean(connectionId || enrollment.provider_connection_id);
 
-  async function waitForCommand(commandId: string): Promise<CommandSummary> {
-    for (let attempt = 0; attempt < 150; attempt += 1) {
+  async function waitForCommand(commandId: string, timeoutMs = 300_000): Promise<CommandSummary> {
+    const attempts = Math.max(1, Math.ceil(timeoutMs / 2_000));
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
       const latest = await refreshEnrollment();
       const found = latest.connectors
         .flatMap((item) => item.commands ?? [])
@@ -211,6 +257,10 @@ export default function NativeConnectorEnrollmentDesktopPanel({
     if (busyAction !== "idle") return;
     setError("");
     setNotice("");
+    if (!enrollmentCanStart) {
+      setError(providerAvailabilityNotes);
+      return;
+    }
     if (!Number.isSafeInteger(workspaceId) || workspaceId <= 0 || !connectionName.trim()) {
       setError("Enter a connection name and select a valid workspace before starting enrollment.");
       return;
@@ -405,7 +455,7 @@ export default function NativeConnectorEnrollmentDesktopPanel({
           }),
         },
       );
-      const completed = await waitForCommand(queued.command_id);
+      const completed = await waitForCommand(queued.command_id, 900_000);
       if (completed.status !== "completed") {
         throw new Error(completed.response_summary?.message || completed.response_summary?.error_code || ("Native synchronization ended with status " + completed.status + "."));
       }
@@ -440,9 +490,19 @@ export default function NativeConnectorEnrollmentDesktopPanel({
       {error ? <div role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm leading-6 text-red-800">{error}</div> : null}
 
       {!enrollmentId || ["expired", "cancelled", "failed"].includes(enrollment?.status ?? "") ? (
-        <button type="button" onClick={() => void handleCreateEnrollment()} disabled={busyAction !== "idle"} className="rounded-lg bg-slate-900 px-5 py-3 text-sm font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50">
-          {busyAction === "creating" ? "Creating enrollment…" : "Start native provider enrollment"}
-        </button>
+        <div className="space-y-3">
+          {!enrollmentCanStart ? (
+            <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm leading-6 text-amber-950" role="status">
+              <p className="font-semibold">Native enrollment is not enabled for this provider yet</p>
+              <p className="mt-1">{providerAvailabilityNotes}</p>
+              {!catalogChecked ? <p className="mt-1 text-xs">Checking the backend provider catalog…</p> : null}
+              {catalogError ? <p className="mt-1 text-xs">Catalog check: {catalogError}</p> : null}
+            </div>
+          ) : null}
+          <button type="button" onClick={() => void handleCreateEnrollment()} disabled={busyAction !== "idle" || !enrollmentCanStart} className="rounded-lg bg-slate-900 px-5 py-3 text-sm font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50">
+            {busyAction === "creating" ? "Creating enrollment…" : "Start native provider enrollment"}
+          </button>
+        </div>
       ) : (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 p-3">
