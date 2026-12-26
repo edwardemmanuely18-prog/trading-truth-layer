@@ -120,33 +120,24 @@ def test_mt5_precreate_verify_does_not_require_adapter_certification(monkeypatch
     assert gate_calls == []
     assert db.commits == 1
 
-def test_generic_provider_synchronize_mt5_path_obeys_adapter_certification_gate(monkeypatch):
-    gate_calls = []
+def test_live_provider_connections_does_not_dispatch_agent_mt5_acquisition():
+    from pathlib import Path
 
-    def _deny(db, *, workspace_id, engine_key, provider_code):
-        gate_calls.append((db, workspace_id, engine_key, provider_code))
-        raise HTTPException(status_code=503, detail={"code": "acquisition_adapter_not_certified"})
+    mounted_paths = {
+        route.path
+        for route in provider_routes.router.routes
+        if hasattr(route, "path")
+    }
+    assert not any("ttl-windows-agent" in path for path in mounted_paths)
+    assert not any("/provider-connectors/" in path for path in mounted_paths)
+    assert not any(path.endswith("/desktop-agent-binding") for path in mounted_paths)
+    assert not hasattr(provider_routes, "_enqueue_mt5_agent_acquisition")
 
-    class _NoQueryDb(_FakeDb):
-        def execute(self, *_args, **_kwargs):
-            raise AssertionError("MT5 synchronize reached the database before certification.")
-
-    monkeypatch.setattr(acquisition_entitlement, "ensure_acquisition_adapter_access", _deny)
-    db = _NoQueryDb()
-
-    with pytest.raises(HTTPException) as exc_info:
-        provider_routes._enqueue_mt5_agent_acquisition(
-            workspace_id=41,
-            connection_id="mt5-connection-1",
-            connection=SimpleNamespace(),
-            service=SimpleNamespace(),
-            db=db,
-            actor_user_id=7,
-        )
-
-    assert exc_info.value.status_code == 503
-    assert gate_calls == [(db, 41, "desktop_trading", "mt5")]
-    assert db.commits == 0
+    main_source = (
+        Path(__file__).resolve().parents[2] / "app" / "main.py"
+    ).read_text(encoding="utf-8")
+    assert "ttl_windows_agent_v1_router" not in main_source
+    assert "provider_connector_agent.router" not in main_source
 
 
 def test_backend_mt5_category_contract_contains_exactly_fifteen_supported_categories():
@@ -206,20 +197,8 @@ def test_mt5_command_selection_uses_select_only_agent_table_privileges(monkeypat
     assert "FOR UPDATE" not in db.statement.upper()
 
 
-def test_desktop_agent_binding_inventory_read_does_not_require_update_privilege():
-    """Binding must keep the same least-privilege SELECT-only database contract."""
-    import inspect
+def test_live_provider_connections_does_not_expose_desktop_agent_binding():
+    assert not hasattr(provider_routes, "bind_desktop_agent_connection")
 
-    source = inspect.getsource(provider_routes.bind_desktop_agent_connection)
-
-    assert "FOR SHARE" not in source.upper()
-    assert "FOR UPDATE" not in source.upper()
-
-def test_mt5_agent_acquisition_inventory_read_does_not_require_update_privilege():
-    """Generic MT5 synchronization must keep SELECT-only inventory reads."""
-    import inspect
-
-    source = inspect.getsource(provider_routes._enqueue_mt5_agent_acquisition)
-
-    assert "FOR SHARE" not in source.upper()
-    assert "FOR UPDATE" not in source.upper()
+def test_live_provider_connections_does_not_expose_mt5_agent_acquisition_helper():
+    assert not hasattr(provider_routes, "_enqueue_mt5_agent_acquisition")
