@@ -1,4 +1,11 @@
 import { apiFetch } from "./api";
+import { getWorkspaceNavigationEntitlementsV2 } from "./billing-v2-api";
+import {
+  normalizeSafeInternalRedirect,
+  resolvePostAuthenticationDestination,
+  resolveWorkspaceLandingPath,
+  type ActiveWorkspaceSummary,
+} from "./active-workspace-context";
 
 export type MyWorkspaceAuthorizationV2 = {
   workspace_id: number;
@@ -31,4 +38,79 @@ export async function getMyWorkspaceAuthorizationV2(workspaceId: number): Promis
     throw new Error("The server did not return an active Authorization V2 context for the selected workspace.");
   }
   return context;
+}
+
+
+/**
+ * Resolve the first workspace module that this member can actually open.
+ * Both snapshots are fetched from actor-scoped, no-store server endpoints.
+ * A failed check leads to the neutral access page, never to an assumed module.
+ */
+export async function getWorkspaceLandingPath(
+  workspaceId: number,
+  requestedPath?: string | null,
+): Promise<string> {
+  if (!Number.isSafeInteger(workspaceId) || workspaceId < 1) {
+    throw new Error("A valid workspace ID is required to resolve its landing page.");
+  }
+
+  try {
+    const [authorization, navigation] = await Promise.all([
+      getMyWorkspaceAuthorizationV2(workspaceId),
+      getWorkspaceNavigationEntitlementsV2(workspaceId),
+    ]);
+    if (navigation.workspace_id !== workspaceId) {
+      throw new Error("The navigation decision belongs to a different workspace.");
+    }
+    return resolveWorkspaceLandingPath(
+      workspaceId,
+      navigation,
+      authorization,
+      requestedPath,
+    );
+  } catch {
+    return `/workspace/${workspaceId}/access?verification=unavailable`;
+  }
+}
+
+/**
+ * Apply the regular post-auth flow, then replace any default Dashboard target
+ * with the actor- and entitlement-checked workspace landing page.
+ */
+export async function resolvePostAuthenticationDestinationWithAccess(
+  workspaces: readonly ActiveWorkspaceSummary[] | null | undefined,
+  options?: Parameters<typeof resolvePostAuthenticationDestination>[1],
+) {
+  const destination = resolvePostAuthenticationDestination(workspaces, options);
+  if (destination.reason === "pending_invitation" || destination.reason === "billing_onboarding") {
+    return destination;
+  }
+
+  const eligible = (Array.isArray(workspaces) ? workspaces : []).filter(
+    (item) => Number.isSafeInteger(item.workspace_id) && item.workspace_id > 0,
+  );
+
+  let workspaceId = destination.workspaceId;
+  let requestedPath: string | null = null;
+
+  if (destination.reason === "explicit_redirect") {
+    requestedPath = normalizeSafeInternalRedirect(destination.href);
+    const match = requestedPath?.match(/^\\/workspace\\/(\\d+)(?:\\/|$)/);
+    const redirectedWorkspaceId = match ? Number(match[1]) : null;
+    if (
+      redirectedWorkspaceId &&
+      eligible.some((item) => item.workspace_id === redirectedWorkspaceId)
+    ) {
+      workspaceId = redirectedWorkspaceId;
+    } else {
+      return destination;
+    }
+  }
+
+  if (workspaceId === null || !eligible.some((item) => item.workspace_id === workspaceId)) {
+    return destination;
+  }
+
+  const href = await getWorkspaceLandingPath(workspaceId, requestedPath);
+  return { ...destination, href, workspaceId };
 }
