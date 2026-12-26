@@ -20,18 +20,13 @@ import {
   type AdministrationV2EffectiveAuthorization,
   type AdministrationV2FounderBootstrapStatus,
   type AdministrationV2MembershipStatus,
-  type AdministrationV2ProfileVersion,
   type AdministrationV2ScopeKind,
   type WorkspaceInviteV2,
   type WorkspaceMemberV2,
 } from "../../../../lib/api";
 import { TTL_DOMAINS } from "../../../../components/administration-access-v2/shared/domainCatalog";
-import { DOMAIN_ACCESS_LEVELS, DOMAIN_ACCESS_LEVEL_LABELS } from "../../../../components/administration-access-v2/shared/accessLevels";
+import { DOMAIN_ACCESS_LEVEL_LABELS } from "../../../../components/administration-access-v2/shared/accessLevels";
 import { ELEVATED_PERMISSION_LABELS, ELEVATED_PERMISSION_DOMAIN_ACTIONS } from "../../../../components/administration-access-v2/shared/elevatedPermissions";
-
-const DEFAULT_DOMAIN_ACCESS = Object.fromEntries(
-  TTL_DOMAINS.map((item) => [item.key, "no_access"]),
-) as Record<AdministrationV2DomainKey, AdministrationV2AccessLevel>;
 
 const SCOPE_KINDS: AdministrationV2ScopeKind[] = [
   "workspace", "institution", "fund", "strategy", "account", "claim", "investigation", "record",
@@ -130,7 +125,6 @@ function WorkspaceMembersPageContent() {
   const [description, setDescription] = useState("");
   const [expiresInDays, setExpiresInDays] = useState(7);
   const [inviteProfileVersionId, setInviteProfileVersionId] = useState("");
-  const [inviteAccess, setInviteAccess] = useState(DEFAULT_DOMAIN_ACCESS);
   const [inviteScopeKind, setInviteScopeKind] = useState<AdministrationV2ScopeKind>("workspace");
   const [inviteResourceKind, setInviteResourceKind] = useState("");
   const [inviteResourceId, setInviteResourceId] = useState("");
@@ -138,11 +132,9 @@ function WorkspaceMembersPageContent() {
   const [elevatedAction, setElevatedAction] = useState<AdministrationV2ElevatedAction>("approve");
   const [elevatedReason, setElevatedReason] = useState("");
 
-  const [editAccess, setEditAccess] = useState(DEFAULT_DOMAIN_ACCESS);
   const [editDesignation, setEditDesignation] = useState("");
   const [editDepartment, setEditDepartment] = useState("");
   const [editDescription, setEditDescription] = useState("");
-  const [editReason, setEditReason] = useState("Administrative access review and reassignment.");
   const [editElevatedDomain, setEditElevatedDomain] = useState<MemberElevatedDomain>("claim_operations");
   const [editElevatedAction, setEditElevatedAction] = useState<AdministrationV2ElevatedAction>("approve");
   const [editElevatedScopeId, setEditElevatedScopeId] = useState("");
@@ -257,7 +249,6 @@ function WorkspaceMembersPageContent() {
       setHistoryError(null);
       return;
     }
-    setEditAccess({ ...DEFAULT_DOMAIN_ACCESS, ...(selectedMember.access?.domain_access || {}) });
     setEditDesignation(selectedMember.organizational_designation || "");
     setEditDepartment(selectedMember.department || "");
     setEditDescription(selectedMember.membership_description || "");
@@ -332,7 +323,7 @@ function WorkspaceMembersPageContent() {
       if (!result.assignment_preserved || !result.independent_approval_policy_unchanged) {
         throw new Error("Founder bootstrap response failed its preservation/SoD contract.");
       }
-      setNotice(`Founder authority bootstrapped with ${result.permission_count} workspace-scoped action grants. Assignment ${result.assignment_id} v${result.assignment_version} was preserved.`);
+      setNotice(`Founder authority bootstrapped with ${result.permission_count} workspace-scoped action grants. The existing assignment was preserved.`);
       await loadPage();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Founder authority bootstrap failed.");
@@ -344,6 +335,10 @@ function WorkspaceMembersPageContent() {
   async function handleInvite(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!workspaceId) return;
+    if (!selectedInviteProfileVersion) {
+      setError("Select an active access profile before creating the invitation.");
+      return;
+    }
     setSaving(true);
     setError(null);
     setNotice(null);
@@ -364,11 +359,6 @@ function WorkspaceMembersPageContent() {
             reason: elevatedReason.trim(),
           }]
         : [];
-      const profileOverrides = selectedInviteProfileVersion
-        ? TTL_DOMAINS
-            .filter((domain) => inviteAccess[domain.key] !== selectedInviteProfileVersion.version.domain_access[domain.key])
-            .map((domain) => ({ domain: domain.key, access_level: inviteAccess[domain.key] }))
-        : [];
       const result = await api.createWorkspaceInviteV2(workspaceId, {
         email: email.trim(),
         role: "member",
@@ -378,10 +368,8 @@ function WorkspaceMembersPageContent() {
         membership_description: description.trim() || null,
         expires_in_days: expiresInDays,
         profile_version_id: selectedInviteProfileVersion?.version.id ?? null,
-        profile_overrides: profileOverrides,
-        domain_access: selectedInviteProfileVersion
-          ? []
-          : TTL_DOMAINS.map((item) => ({ domain: item.key, access_level: inviteAccess[item.key] })),
+        profile_overrides: [],
+        domain_access: [],
         scopes,
         elevated_permissions,
       });
@@ -395,7 +383,6 @@ function WorkspaceMembersPageContent() {
       setDescription("");
       setElevatedReason("");
       setInviteProfileVersionId("");
-      setInviteAccess(DEFAULT_DOMAIN_ACCESS);
       await loadPage();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to create the invitation.");
@@ -471,52 +458,14 @@ function WorkspaceMembersPageContent() {
     setError(null);
     setNotice(null);
     try {
-      const accessChanged = TTL_DOMAINS.some(
-        (domain) => (selectedMember.access?.domain_access?.[domain.key] || "no_access") !== editAccess[domain.key],
-      );
-      const liveElevatedGrants = ((selectedMember.access as any)?.elevated_permissions || []).filter(
-        (grant: any) => ["pending_approval", "active", "suspended"].includes(grant.status),
-      );
       await api.updateWorkspaceMemberIdentityV2(workspaceId, selectedMember.user_id, {
         organizational_designation: editDesignation.trim() || null,
         department: editDepartment.trim() || null,
         membership_description: editDescription.trim() || null,
       });
-      if (selectedMember.access?.baseline_code) {
-        setNotice(
-      
-    `Member identity updated. Canonical system baseline '${selectedMember.access.baseline_code}' was preserved and not replaced.`,
-        );
-        await loadPage();
-        return;
-      }
-
-      if (!accessChanged) {
-      
-  setNotice("Member identity updated. The existing access assignment and elevated grant history were left unchanged.");
-        await loadPage();
-        return;
-      }
-      if (liveElevatedGrants.length > 0) {
-        setNotice("Member identity updated. Base-access changes were not applied because this assignment has pending, active or suspended elevated grants. Resolve those grants through the Roles review workflow first; no assignment or grant history was replaced.");
-        await loadPage();
-        return;
-      }
-      const scopes = (selectedMember.access?.scopes || []).map((scope: any) => ({
-        scope_kind: scope.scope_kind,
-        resource_kind: scope.resource_kind,
-        resource_id: scope.resource_id,
-        domain: scope.domain,
-        effective_at: scope.effective_at,
-        expires_at: scope.expires_at,
-      }));
-      await api.replaceWorkspaceMemberAccessV2(workspaceId, selectedMember.user_id, {
-        domain_access: TTL_DOMAINS.map((item) => ({ domain: item.key, access_level: editAccess[item.key] })),
-        scopes: scopes.length ? scopes : [{ scope_kind: "workspace" }],
-        elevated_permissions: [],
-        reason: editReason.trim(),
-      });
-      setNotice("Member identity and base-access assignment updated. No elevated permissions were requested or copied to the new assignment.");
+      setNotice(
+        "Member identity updated. The existing access profile, assignment and all permission grants were left unchanged. To change base access, use Roles & Permissions.",
+      );
       await loadPage();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Member update failed.");
@@ -613,36 +562,48 @@ function WorkspaceMembersPageContent() {
               <label className="block text-sm"><span className="mb-1 block font-medium">Membership description</span><textarea value={description} onChange={(event) => setDescription(event.target.value)} maxLength={2000} rows={2} className="w-full rounded-lg border border-slate-300 px-3 py-2" placeholder="Purpose and responsibilities within this workspace" /></label>
 
               <div className="rounded-2xl border border-slate-200 p-4">
-                <label className="block text-sm font-medium" htmlFor="invite-profile-version">Reusable access profile (optional)</label>
+                <label className="block text-sm font-medium" htmlFor="invite-profile-version">Access profile *</label>
                 <select
                   id="invite-profile-version"
+                  required
                   value={inviteProfileVersionId}
-                  onChange={(event) => {
-                    const nextId = event.target.value;
-                    setInviteProfileVersionId(nextId);
-                    const numericId = Number(nextId);
-                    const found = accessProfiles.flatMap((profile) => profile.versions.map((version) => ({ profile, version })))
-                      .find((item) => item.version.id === numericId && item.profile.status === "active" && item.version.status === "published");
-                    setInviteAccess(found ? { ...DEFAULT_DOMAIN_ACCESS, ...found.version.domain_access } : DEFAULT_DOMAIN_ACCESS);
-                  }}
+                  onChange={(event) => setInviteProfileVersionId(event.target.value)}
                   className="mt-2 w-full rounded-lg border border-slate-300 px-3 py-2"
                 >
-                  <option value="">No reusable profile — configure manually</option>
-                  {accessProfiles.filter((profile) => profile.status === "active").flatMap((profile) => profile.versions
-                    .filter((version) => version.status === "published")
-                    .map((version) => <option key={`${profile.id}-${version.id}`} value={version.id}>{profile.name} · v{version.version_number} ({profile.profile_type})</option>))}
+                  <option value="">Select an access profile</option>
+                  {accessProfiles.filter((profile) => profile.status === "active").map((profile) => {
+                    const published = [...profile.versions].filter((version) => version.status === "published").sort((a, b) => b.version_number - a.version_number)[0];
+                    return published ? <option key={profile.id} value={published.id}>{profile.name} · {profile.profile_type === "system" ? "TTL maintained" : "Custom"}</option> : null;
+                  })}
                 </select>
                 {selectedInviteProfileVersion ? (
-                  <p className="mt-2 text-xs text-slate-600">Selected immutable snapshot: <strong>{selectedInviteProfileVersion.profile.name} · v{selectedInviteProfileVersion.version.version_number}</strong>. Changes in the matrix below are stored as member-specific overrides and will not modify the reusable profile.</p>
+                  <div className="mt-3">
+                    <p className="text-sm font-medium text-slate-800">{selectedInviteProfileVersion.profile.name}</p>
+                    <p className="mt-1 text-xs text-slate-500">The invitation will use this profile&apos;s complete nine-domain permission matrix. Individual domain overrides are not available.</p>
+                  </div>
                 ) : (
-                  <p className="mt-2 text-xs text-slate-500">Only active profiles with a published version can be selected. If profiles are unavailable to this account, configure the nine-domain matrix manually.</p>
+                  <p className="mt-2 text-xs text-slate-500">Choose one active profile. Its published permission matrix will be applied when the invitation is accepted.</p>
                 )}
               </div>
 
               <div>
-                <div className="mb-3 flex flex-wrap items-end justify-between gap-2"><div><h3 className="font-semibold">{selectedInviteProfileVersion ? "Profile baseline and member-specific overrides" : "Nine-domain base access"}</h3><p className="text-xs text-slate-500">All domains default to No Access without a profile. Operating access does not confer Approve, Publish, Lock, Export or Administer.</p></div><label className="text-sm">Invitation expires in <select value={expiresInDays} onChange={(event) => setExpiresInDays(Number(event.target.value))} className="ml-2 rounded-lg border border-slate-300 px-2 py-1"><option value={7}>7 days</option><option value={14}>14 days</option><option value={30}>30 days</option></select></label></div>
+                <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
+                  <div>
+                    <h3 className="font-semibold">Access included with the selected profile</h3>
+                    <p className="text-xs text-slate-500">All nine domains are inherited from the profile. Elevated actions remain separately governed.</p>
+                  </div>
+                  <label className="text-sm">Invitation expires in <select value={expiresInDays} onChange={(event) => setExpiresInDays(Number(event.target.value))} className="ml-2 rounded-lg border border-slate-300 px-2 py-1"><option value={7}>7 days</option><option value={14}>14 days</option><option value={30}>30 days</option></select></label>
+                </div>
                 <div className="overflow-x-auto rounded-xl border border-slate-200">
-                  <table className="min-w-full text-sm"><thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500"><tr><th className="px-4 py-3">Domain</th><th className="px-4 py-3">Base access</th></tr></thead><tbody>{TTL_DOMAINS.map((domain) => <tr key={domain.key} className="border-t border-slate-100"><td className="px-4 py-3 font-medium">{domain.label}</td><td className="px-4 py-2"><select value={inviteAccess[domain.key]} onChange={(event) => setInviteAccess((current) => ({ ...current, [domain.key]: event.target.value as AdministrationV2AccessLevel }))} className="w-full max-w-xs rounded-lg border border-slate-300 px-3 py-2">{DOMAIN_ACCESS_LEVELS.map((level) => <option key={level} value={level}>{DOMAIN_ACCESS_LEVEL_LABELS[level]}</option>)}</select></td></tr>)}</tbody></table>
+                  <table className="min-w-full text-sm">
+                    <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500"><tr><th className="px-4 py-3">Domain</th><th className="px-4 py-3">Base access</th></tr></thead>
+                    <tbody>{TTL_DOMAINS.map((domain) => (
+                      <tr key={domain.key} className="border-t border-slate-100">
+                        <td className="px-4 py-3 font-medium">{domain.label}</td>
+                        <td className="px-4 py-3">{DOMAIN_ACCESS_LEVEL_LABELS[selectedInviteProfileVersion?.version.domain_access[domain.key] || "no_access"]}</td>
+                      </tr>
+                    ))}</tbody>
+                  </table>
                 </div>
               </div>
 
@@ -660,7 +621,7 @@ function WorkspaceMembersPageContent() {
                   <label className="mt-3 block text-sm"><span className="mb-1 block">Justification</span><textarea value={elevatedReason} onChange={(event) => setElevatedReason(event.target.value)} maxLength={2000} rows={2} className="w-full rounded-lg border border-slate-300 px-3 py-2" placeholder="At least 10 characters when requesting an elevated action" /></label>
                 </div>
               </div>
-              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4"><p className="max-w-2xl text-xs text-slate-500">The system will retain a hashed token only. The plaintext invite link is returned once after creation for controlled sharing.</p><button type="submit" disabled={saving || !email.trim()} className="rounded-xl bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50">{saving ? "Creating…" : "Create invitation proposal"}</button></div>
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4"><p className="max-w-2xl text-xs text-slate-500">The system will retain a hashed token only. The plaintext invite link is returned once after creation for controlled sharing.</p><button type="submit" disabled={saving || !email.trim() || !selectedInviteProfileVersion} className="rounded-xl bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50">{saving ? "Creating…" : "Create invitation proposal"}</button></div>
             </form>
           </section>
         ) : null}
@@ -668,16 +629,27 @@ function WorkspaceMembersPageContent() {
         <section className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3"><div><div className="text-xs font-semibold uppercase tracking-wider text-slate-500">Workspace identity registry</div><h2 className="mt-1 text-xl font-semibold">Members</h2><p className="mt-1 text-sm text-slate-600">Membership status is enforced by the shared workspace authorization boundary.</p></div><span className="text-xs text-slate-500">{members.length} records</span></div>
           {loading ? <div className="py-8 text-center text-sm text-slate-500">Loading membership registry…</div> : members.length === 0 ? <div className="rounded-xl bg-slate-50 p-6 text-sm text-slate-500">No workspace members found.</div> : (
-            <div className="overflow-x-auto"><table className="min-w-full text-sm"><thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500"><tr><th className="px-3 py-3">Member</th><th className="px-3 py-3">Designation / Department</th><th className="px-3 py-3">Membership</th><th className="px-3 py-3">Access profile</th><th className="px-3 py-3">Activated</th><th className="px-3 py-3">Governance</th></tr></thead><tbody>{members.map((member) => <tr key={member.membership_id} className="border-t border-slate-100 align-top"><td className="px-3 py-4"><div className="font-semibold">{member.name || "Unnamed user"}</div><div className="mt-1 text-xs text-slate-500">{member.email}</div><div className="mt-1 text-[11px] text-slate-400">User #{member.user_id} · Membership #{member.membership_id}</div></td><td className="px-3 py-4"><div>{member.organizational_designation || "—"}</div><div className="mt-1 text-xs text-slate-500">{member.department || "—"}</div></td><td className="px-3 py-4"><StatusPill value={member.membership_status} />{member.status_reason ? <div className="mt-2 max-w-[220px] text-xs text-slate-500">{member.status_reason}</div> : null}</td><td className="px-3 py-4"><div className="space-y-1">{TTL_DOMAINS.map((domain) => <div key={domain.key} className="flex min-w-[180px] items-center justify-between gap-3 text-xs"><span className="text-slate-600">{domain.label}</span><span className="font-medium">{DOMAIN_ACCESS_LEVEL_LABELS[member.access?.domain_access?.[domain.key] || "no_access"]}</span></div>)}</div><div className="mt-2 text-[11px] text-slate-400">Assignment v{member.access?.assignment_version ?? "—"}</div></td><td className="px-3 py-4 text-xs text-slate-600">{formatDate(member.activated_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)}</td><td className="px-3 py-4"><div className="flex min-w-[180px] flex-col items-start gap-2">{canManage && member.membership_status !== "revoked" ? <button type="button" disabled={saving} onClick={() => setSelectedUserId(member.user_id)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium hover:bg-slate-50">Edit identity / access</button> : null}{canManage && member.membership_status === "active" ? <button type="button" disabled={saving} onClick={() => void handleLifecycle(member, "suspended")} className="rounded-lg border border-amber-300 px-3 py-1.5 text-xs font-medium text-amber-800 hover:bg-amber-50">Suspend</button> : null}{canManage && member.membership_status === "suspended" ? <button type="button" disabled={saving} onClick={() => void handleLifecycle(member, "active")} className="rounded-lg border border-emerald-300 px-3 py-1.5 text-xs font-medium text-emerald-800 hover:bg-emerald-50">Reactivate</button> : null}{canManage && member.membership_status !== "revoked" && member.user_id !== user.id ? <button type="button" disabled={saving} onClick={() => void handleRevokeMember(member)} className="rounded-lg border border-rose-200 px-3 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-50">Revoke membership</button> : null}</div></td></tr>)}</tbody></table></div>
+            <div className="overflow-x-auto"><table className="min-w-full text-sm"><thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500"><tr><th className="px-3 py-3">Member</th><th className="px-3 py-3">Designation / Department</th><th className="px-3 py-3">Membership</th><th className="px-3 py-3">Access profile</th><th className="px-3 py-3">Activated</th><th className="px-3 py-3">Governance</th></tr></thead><tbody>{members.map((member) => <tr key={member.membership_id} className="border-t border-slate-100 align-top"><td className="px-3 py-4"><div className="font-semibold">{member.name || "Unnamed user"}</div><div className="mt-1 text-xs text-slate-500">{member.email}</div><div className="mt-1 text-[11px] text-slate-400">User #{member.user_id} · Membership #{member.membership_id}</div></td><td className="px-3 py-4"><div>{member.organizational_designation || "—"}</div><div className="mt-1 text-xs text-slate-500">{member.department || "—"}</div></td><td className="px-3 py-4"><StatusPill value={member.membership_status} />{member.status_reason ? <div className="mt-2 max-w-[220px] text-xs text-slate-500">{member.status_reason}</div> : null}</td><td className="px-3 py-4"><div className="space-y-1">{TTL_DOMAINS.map((domain) => <div key={domain.key} className="flex min-w-[180px] items-center justify-between gap-3 text-xs"><span className="text-slate-600">{domain.label}</span><span className="font-medium">{DOMAIN_ACCESS_LEVEL_LABELS[member.access?.domain_access?.[domain.key] || "no_access"]}</span></div>)}</div></td><td className="px-3 py-4 text-xs text-slate-600">{formatDate(member.activated_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)}</td><td className="px-3 py-4"><div className="flex min-w-[180px] flex-col items-start gap-2">{canManage && member.membership_status !== "revoked" ? <button type="button" disabled={saving} onClick={() => setSelectedUserId(member.user_id)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium hover:bg-slate-50">Edit identity / access</button> : null}{canManage && member.membership_status === "active" ? <button type="button" disabled={saving} onClick={() => void handleLifecycle(member, "suspended")} className="rounded-lg border border-amber-300 px-3 py-1.5 text-xs font-medium text-amber-800 hover:bg-amber-50">Suspend</button> : null}{canManage && member.membership_status === "suspended" ? <button type="button" disabled={saving} onClick={() => void handleLifecycle(member, "active")} className="rounded-lg border border-emerald-300 px-3 py-1.5 text-xs font-medium text-emerald-800 hover:bg-emerald-50">Reactivate</button> : null}{canManage && member.membership_status !== "revoked" && member.user_id !== user.id ? <button type="button" disabled={saving} onClick={() => void handleRevokeMember(member)} className="rounded-lg border border-rose-200 px-3 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-50">Revoke membership</button> : null}</div></td></tr>)}</tbody></table></div>
           )}
         </section>
 
         {selectedMember && canManage ? (
           <section className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
-            <div className="mb-5 flex items-center justify-between gap-3"><div><div className="text-xs font-semibold uppercase tracking-wider text-slate-500">Member access governance</div><h2 className="mt-1 text-xl font-semibold">Edit {selectedMember.name || selectedMember.email}</h2><p className="mt-1 text-sm text-slate-600">{selectedMember.access?.baseline_code ? `The canonical system access baseline (${selectedMember.access.baseline_code}) is immutable here; only identity metadata can be edited.` : "A new immutable assignment version will replace the current active assignment."}</p></div><button type="button" onClick={() => setSelectedUserId(null)} className="rounded-lg border border-slate-300 px-3 py-2 text-sm">Close</button></div>
+            <div className="mb-5 flex items-center justify-between gap-3"><div><div className="text-xs font-semibold uppercase tracking-wider text-slate-500">Member access governance</div><h2 className="mt-1 text-xl font-semibold">Edit {selectedMember.name || selectedMember.email}</h2><p className="mt-1 text-sm text-slate-600">Identity metadata can be edited here. The assigned access profile and all permission grants remain unchanged.</p></div><button type="button" onClick={() => setSelectedUserId(null)} className="rounded-lg border border-slate-300 px-3 py-2 text-sm">Close</button></div>
             <form onSubmit={handleSaveMember} className="space-y-5">
               <div className="grid gap-3 md:grid-cols-3"><label className="text-sm"><span className="mb-1 block font-medium">Designation</span><input value={editDesignation} onChange={(event) => setEditDesignation(event.target.value)} maxLength={160} className="w-full rounded-lg border border-slate-300 px-3 py-2" /></label><label className="text-sm"><span className="mb-1 block font-medium">Department</span><input value={editDepartment} onChange={(event) => setEditDepartment(event.target.value)} maxLength={120} className="w-full rounded-lg border border-slate-300 px-3 py-2" /></label><label className="text-sm"><span className="mb-1 block font-medium">Membership description</span><input value={editDescription} onChange={(event) => setEditDescription(event.target.value)} maxLength={2000} className="w-full rounded-lg border border-slate-300 px-3 py-2" /></label></div>
-              <div className="overflow-x-auto rounded-xl border border-slate-200"><table className="min-w-full text-sm"><thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500"><tr><th className="px-4 py-3">Domain</th><th className="px-4 py-3">Base access</th></tr></thead><tbody>{TTL_DOMAINS.map((domain) => <tr key={domain.key} className="border-t border-slate-100"><td className="px-4 py-3 font-medium">{domain.label}</td><td className="px-4 py-2"><select disabled={Boolean(selectedMember.access?.baseline_code)} value={editAccess[domain.key]} onChange={(event) => setEditAccess((current) => ({ ...current, [domain.key]: event.target.value as AdministrationV2AccessLevel }))} className="w-full max-w-xs rounded-lg border border-slate-300 px-3 py-2 disabled:bg-slate-100 disabled:text-slate-500">{DOMAIN_ACCESS_LEVELS.map((level) => <option key={level} value={level}>{DOMAIN_ACCESS_LEVEL_LABELS[level]}</option>)}</select></td></tr>)}</tbody></table></div>
+              <div className="rounded-xl border border-slate-200 p-4">
+                <div className="font-medium">Assigned access profile</div>
+                <p className="mt-1 text-xs text-slate-500">{selectedMember.access?.profile?.profile_name || "No reusable profile is linked to this assignment."} · Changes to base access are managed in Roles & Permissions.</p>
+                <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                  {TTL_DOMAINS.map((domain) => (
+                    <div key={domain.key} className="flex items-center justify-between gap-3 rounded-lg bg-slate-50 px-3 py-2 text-xs">
+                      <span className="text-slate-600">{domain.label}</span>
+                      <span className="font-semibold">{DOMAIN_ACCESS_LEVEL_LABELS[selectedMember.access?.domain_access?.[domain.key] || "no_access"]}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
               <div className="rounded-xl border border-slate-200 p-4"><div className="font-medium">Current resource scopes retained</div><div className="mt-2 flex flex-wrap gap-2">{selectedMember.access?.scopes?.length ? selectedMember.access.scopes.map((scope: any, index: number) => <span key={`${scope.id || index}`} className="rounded-full bg-slate-100 px-3 py-1 text-xs text-slate-700">{scopeDescription(scope)}</span>) : <span className="text-xs text-slate-500">Workspace scope will be used.</span>}</div><p className="mt-2 text-xs text-slate-500">This editor preserves existing scopes. It does not broaden narrower resource assignments.</p></div>
 
               <section className="rounded-xl border border-indigo-200 bg-indigo-50/30 p-4">
@@ -754,13 +726,6 @@ function WorkspaceMembersPageContent() {
                         A pending or live elevated grant already exists for this exact domain, action and resource scope. Resolve it in Roles & Permissions before requesting another.
                       </p>
                     ) : null}
-                    {TTL_DOMAINS.some((domain) =>
-                      (selectedMember.access?.domain_access?.[domain.key] || "no_access") !== editAccess[domain.key]
-                    ) ? (
-                      <p className="mt-3 rounded-lg bg-amber-50 p-3 text-xs text-amber-800">
-                        Save the base-access changes first, then reopen this member to request an elevated action against the resulting active scope.
-                      </p>
-                    ) : null}
                     {editElevatedError ? (
                       <div className="mt-3">
                         <WorkspaceRequestFailureNotice
@@ -777,10 +742,7 @@ function WorkspaceMembersPageContent() {
                         editElevatedSubmitting ||
                         editElevatedReason.trim().length < 10 ||
                         !editElevatedScopeId ||
-                        editElevatedDuplicate ||
-                        TTL_DOMAINS.some((domain) =>
-                          (selectedMember.access?.domain_access?.[domain.key] || "no_access") !== editAccess[domain.key]
-                        )
+                        editElevatedDuplicate
                       }
                       className="mt-3 rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40"
                     >
@@ -805,8 +767,7 @@ function WorkspaceMembersPageContent() {
                   </div>
                 ) : null}
               </section>
-              <div className="rounded-xl border border-slate-200 p-4"><label className="block text-sm"><span className="mb-1 block font-medium">Assignment change reason *</span><textarea required minLength={10} value={editReason} onChange={(event) => setEditReason(event.target.value)} rows={2} className="w-full rounded-lg border border-slate-300 px-3 py-2" /></label><p className="mt-2 text-xs text-slate-500">Elevated permissions are requested separately by the authenticated member and reviewed through Roles & Permissions. This assignment editor cannot create elevated grants.</p></div>
-              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4"><p className="max-w-3xl text-xs text-slate-500">Base-access replacement is blocked while pending, active or suspended elevated grants are attached to this assignment.</p><button type="submit" disabled={saving || selectedMember.membership_status !== "active"} className="rounded-xl bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-50">{saving ? "Saving…" : selectedMember.access?.baseline_code ? "Save identity metadata" : "Save member identity & access"}</button></div>
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4"><p className="max-w-3xl text-xs text-slate-500">This form updates identity details only. It never replaces base access or removes elevated grants.</p><button type="submit" disabled={saving || selectedMember.membership_status === "revoked"} className="rounded-xl bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-50">{saving ? "Saving…" : "Save identity changes"}</button></div>
             </form>
           </section>
         ) : null}
@@ -816,7 +777,7 @@ function WorkspaceMembersPageContent() {
             <div className="mb-4">
               <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">Access history & governance</div>
               <h2 className="mt-1 text-xl font-semibold">Assignment history · {selectedMember.name || selectedMember.email}</h2>
-              <p className="mt-1 text-sm text-slate-600">Versioned access assignments are retained separately from the current membership state.</p>
+              <p className="mt-1 text-sm text-slate-600">Historical access assignments are retained separately from the current membership state.</p>
             </div>
             {historyLoading ? <div className="text-sm text-slate-500">Loading access history…</div> : null}
             {historyError ? <WorkspaceRequestFailureNotice error={historyError} areaLabel="member access history" fallbackMessage="TTL could not retrieve member access history. Refresh this section or contact your workspace administrator." /> : null}
@@ -829,9 +790,9 @@ function WorkspaceMembersPageContent() {
                 </div>
                 {memberHistory.lifecycle_markers?.latest_reason ? <p className="mt-3 text-sm text-slate-600"><span className="font-medium">Latest lifecycle reason:</span> {memberHistory.lifecycle_markers.latest_reason}</p> : null}
                 <div className="mt-4 space-y-3">
-                  {(memberHistory.access_assignment_versions || []).length === 0 ? <div className="rounded-xl bg-slate-50 p-4 text-sm text-slate-500">No versioned access assignments are recorded for this membership.</div> : memberHistory.access_assignment_versions.map((assignment: any) => (
+                  {(memberHistory.access_assignment_versions || []).length === 0 ? <div className="rounded-xl bg-slate-50 p-4 text-sm text-slate-500">No access assignment history is recorded for this membership.</div> : memberHistory.access_assignment_versions.map((assignment: any) => (
                     <article key={assignment.assignment_id} className="rounded-xl border border-slate-200 p-4">
-                      <div className="flex flex-wrap items-center justify-between gap-2"><div className="font-semibold">Assignment v{assignment.assignment_version}</div><StatusPill value={assignment.assignment_status || "unknown"} /></div>
+                      <div className="flex flex-wrap items-center justify-between gap-2"><div className="font-semibold">Access assignment</div><StatusPill value={assignment.assignment_status || "unknown"} /></div>
                       <div className="mt-1 text-xs text-slate-500">Created {formatDate(assignment.created_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)} · Actor #{assignment.created_by_user_id ?? "—"} · {assignment.assignment_source || "manual"}</div>
                       {assignment.reason ? <p className="mt-2 text-sm text-slate-600">{assignment.reason}</p> : null}
                       <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{Object.entries(assignment.configured_domain_access || assignment.domain_access || {}).map(([domain, level]) => (
@@ -861,7 +822,7 @@ function WorkspaceMembersPageContent() {
         {canManage ? (
           <section className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
             <div className="mb-4"><div className="text-xs font-semibold uppercase tracking-wider text-slate-500">Membership lifecycle</div><h2 className="mt-1 text-xl font-semibold">Invitation register</h2><p className="mt-1 text-sm text-slate-600">Invitation statuses distinguish proposed, delivered, accepted, expired and revoked states. No raw invitation token is displayed after creation.</p></div>
-            {invites.length === 0 ? <div className="rounded-xl bg-slate-50 p-5 text-sm text-slate-500">No invitation records.</div> : <div className="overflow-x-auto"><table className="min-w-full text-sm"><thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500"><tr><th className="px-3 py-3">Invitee</th><th className="px-3 py-3">Status</th><th className="px-3 py-3">Configuration</th><th className="px-3 py-3">Created / expires</th><th className="px-3 py-3">Elevated requests</th><th className="px-3 py-3">Action</th></tr></thead><tbody>{invites.map((invite) => <tr key={invite.id} className="border-t border-slate-100 align-top"><td className="px-3 py-4"><div className="font-medium">{invite.full_name || invite.email}</div><div className="text-xs text-slate-500">{invite.email}</div><div className="mt-1 text-[11px] text-slate-400">Invitation #{invite.id}</div></td><td className="px-3 py-4"><StatusPill value={invite.invitation_status || invite.status} /></td><td className="px-3 py-4"><div className="text-xs text-slate-600">Version {invite.configuration_version}</div>{invite.proposed_access?.profile ? <div className="mt-1 text-xs font-medium text-slate-700">{invite.proposed_access.profile.profile_name} · profile v{invite.proposed_access.profile.version_number}</div> : <div className="mt-1 text-xs text-slate-500">Manual access configuration</div>}<div className="mt-1 text-xs text-slate-500">{Object.values(invite.proposed_access?.domain_access || {}).filter((value) => value !== "no_access").length} domain(s) with base access</div></td><td className="px-3 py-4 text-xs text-slate-600"><div>{formatDate(invite.created_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)}</div><div className="mt-1 text-slate-400">Expires {formatDate(invite.expires_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)}</div></td><td className="px-3 py-4 text-xs">{invite.proposed_access?.elevated_permissions?.length ? invite.proposed_access.elevated_permissions.map((item) => <div key={item.id} className="mb-1"><span className="font-medium">{item.action}</span> · <StatusPill value={item.status} /></div>) : <span className="text-slate-400">None</span>}</td><td className="px-3 py-4">{invite.status === "pending" ? <button type="button" disabled={saving} onClick={() => void handleRevokeInvite(invite)} className="rounded-lg border border-rose-200 px-3 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-50">Revoke invitation</button> : <span className="text-xs text-slate-400">—</span>}</td></tr>)}</tbody></table></div>}
+            {invites.length === 0 ? <div className="rounded-xl bg-slate-50 p-5 text-sm text-slate-500">No invitation records.</div> : <div className="overflow-x-auto"><table className="min-w-full text-sm"><thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500"><tr><th className="px-3 py-3">Invitee</th><th className="px-3 py-3">Status</th><th className="px-3 py-3">Configuration</th><th className="px-3 py-3">Created / expires</th><th className="px-3 py-3">Elevated requests</th><th className="px-3 py-3">Action</th></tr></thead><tbody>{invites.map((invite) => <tr key={invite.id} className="border-t border-slate-100 align-top"><td className="px-3 py-4"><div className="font-medium">{invite.full_name || invite.email}</div><div className="text-xs text-slate-500">{invite.email}</div><div className="mt-1 text-[11px] text-slate-400">Invitation #{invite.id}</div></td><td className="px-3 py-4"><StatusPill value={invite.invitation_status || invite.status} /></td><td className="px-3 py-4"><div className="text-xs text-slate-600">{invite.proposed_access?.profile ? invite.proposed_access.profile.profile_name : "Profile metadata unavailable"}</div><div className="mt-1 text-xs text-slate-500">{Object.values(invite.proposed_access?.domain_access || {}).filter((value) => value !== "no_access").length} domain(s) with base access</div></td><td className="px-3 py-4 text-xs text-slate-600"><div>{formatDate(invite.created_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)}</div><div className="mt-1 text-slate-400">Expires {formatDate(invite.expires_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)}</div></td><td className="px-3 py-4 text-xs">{invite.proposed_access?.elevated_permissions?.length ? invite.proposed_access.elevated_permissions.map((item) => <div key={item.id} className="mb-1"><span className="font-medium">{item.action}</span> · <StatusPill value={item.status} /></div>) : <span className="text-slate-400">None</span>}</td><td className="px-3 py-4">{invite.status === "pending" ? <button type="button" disabled={saving} onClick={() => void handleRevokeInvite(invite)} className="rounded-lg border border-rose-200 px-3 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-50">Revoke invitation</button> : <span className="text-xs text-slate-400">—</span>}</td></tr>)}</tbody></table></div>}
           </section>
         ) : null}
 

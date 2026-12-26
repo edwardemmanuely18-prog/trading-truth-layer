@@ -18,6 +18,9 @@ def test_roles_v2_router_exposes_architecture_profile_and_assignment_contracts()
         (("POST",), "/workspaces/{workspace_id}/roles/profiles/{profile_id}/versions/{version_id}/retire"),
         (("POST",), "/workspaces/{workspace_id}/roles/profiles/{profile_id}/archive"),
         (("GET",), "/workspaces/{workspace_id}/roles/member-assignments"),
+
+        (("POST",), "/workspaces/{workspace_id}/roles/elevated-permissions/{grant_id}/approve"),
+        (("POST",), "/workspaces/{workspace_id}/roles/elevated-permissions/{grant_id}/reject"),
         (("POST",), "/workspaces/{workspace_id}/roles/members/{user_id}/profile-assignments"),
     }
     assert expected.issubset(route_map)
