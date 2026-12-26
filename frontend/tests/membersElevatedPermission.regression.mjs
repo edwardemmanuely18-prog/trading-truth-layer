@@ -38,4 +38,4 @@ assert.equal(submit.elevated_action ?? null, null);
 assert.equal(approve.elevated_action, "approve");
 assert.equal(publish.elevated_action, "publish");
 
-process.stdout.write("Generic member elevated permission and PTL independent review boundary regression: passed\\n");
+process.stdout.write("Generic member elevated permission and PTL independent review boundary regression: passed\n");
