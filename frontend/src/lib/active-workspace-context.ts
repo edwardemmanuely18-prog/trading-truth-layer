@@ -123,12 +123,14 @@ function canOpenWorkspaceLandingCandidate(
     return false;
   }
 
-  // With Entitlements V2 enabled, the server's navigation projection has
+  // With Entitlements enabled, the server's navigation projection has
   // already combined actor authorization, exact resource mappings and the
-  // current commercial page grants. When disabled, existing page gates
-  // intentionally defer to the legacy domain authorization path.
-  return navigation.enabled !== true ||
-    candidate.pageKeys.every((key) => navigation.pages?.[key] === true);
+  // current commercial page grants. When explicitly disabled, existing page
+  // gates defer to the established domain authorization path. Unknown rollout
+  // states fail closed rather than being mistaken for a disabled rollout.
+  if (navigation.enabled === false) return true;
+  if (navigation.enabled !== true) return false;
+  return candidate.pageKeys.every((key) => navigation.pages?.[key] === true);
 }
 
 /**
