@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import { useParams } from "next/navigation";
 import Navbar from "../../../../components/Navbar";
+import WorkspaceRequestFailureNotice from "../../../../components/WorkspaceRequestFailureNotice";
 import EntitlementPageGate from "../../../../components/entitlement/EntitlementPageGate";
 import { useWorkspacePageAccessV2 } from "../../../../hooks/useWorkspaceEntitlementsV2";
 import { isPageAccessGranted } from "../../../../lib/billing-v2-contracts";
@@ -23,6 +24,7 @@ import {
   type AdministrationV2ScopeKind,
   type WorkspaceInviteV2,
   type WorkspaceMemberV2,
+  type SelfWorkspacePtlApprovalStatusV2,
 } from "../../../../lib/api";
 import { TTL_DOMAINS } from "../../../../components/administration-access-v2/shared/domainCatalog";
 import { DOMAIN_ACCESS_LEVELS, DOMAIN_ACCESS_LEVEL_LABELS } from "../../../../components/administration-access-v2/shared/accessLevels";
@@ -110,13 +112,18 @@ function WorkspaceMembersPageContent() {
   const [accessProfiles, setAccessProfiles] = useState<AdministrationV2AccessProfile[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<unknown>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [issuedInviteLink, setIssuedInviteLink] = useState<string | null>(null);
   const [selectedUserId, setSelectedUserId] = useState<number | null>(null);
   const [memberHistory, setMemberHistory] = useState<any | null>(null);
   const [historyLoading, setHistoryLoading] = useState(false);
-  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [historyError, setHistoryError] = useState<unknown>(null);
+  const [selfPtlApprovalStatus, setSelfPtlApprovalStatus] = useState<SelfWorkspacePtlApprovalStatusV2 | null>(null);
+  const [selfPtlApprovalLoading, setSelfPtlApprovalLoading] = useState(false);
+  const [selfPtlApprovalError, setSelfPtlApprovalError] = useState<unknown>(null);
+  const [selfPtlApprovalReason, setSelfPtlApprovalReason] = useState("");
+  const [selfPtlApprovalSubmitting, setSelfPtlApprovalSubmitting] = useState(false);
 
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
@@ -145,6 +152,10 @@ function WorkspaceMembersPageContent() {
   const selectedMember = useMemo(
     () => members.find((item) => item.user_id === selectedUserId) ?? null,
     [members, selectedUserId],
+  );
+  const currentMember = useMemo(
+    () => members.find((item) => item.user_id === user?.id) ?? null,
+    [members, user?.id],
   );
 
   const inviteElevatedActions = ELEVATED_PERMISSION_DOMAIN_ACTIONS[elevatedDomain] as readonly AdministrationV2ElevatedAction[];
@@ -209,6 +220,74 @@ function WorkspaceMembersPageContent() {
       .finally(() => { if (!cancelled) setHistoryLoading(false); });
     return () => { cancelled = true; };
   }, [selectedMember, workspaceId]);
+
+  useEffect(() => {
+    const isAuthenticatedMember = Boolean(
+      currentMember && user && currentMember.user_id === user.id &&
+      currentMember.membership_status === "active"
+    );
+    if (!workspaceId || !isAuthenticatedMember) {
+      setSelfPtlApprovalStatus(null);
+      setSelfPtlApprovalError(null);
+      setSelfPtlApprovalReason("");
+      return;
+    }
+
+    let cancelled = false;
+    setSelfPtlApprovalLoading(true);
+    setSelfPtlApprovalError(null);
+    setSelfPtlApprovalStatus(null);
+    api.getSelfWorkspacePtlApprovalStatusV2(workspaceId)
+      .then((status) => {
+        if (!cancelled) setSelfPtlApprovalStatus(status);
+      })
+      .catch((err) => {
+        if (!cancelled) setSelfPtlApprovalError(err);
+      })
+      .finally(() => {
+        if (!cancelled) setSelfPtlApprovalLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [workspaceId, currentMember?.user_id, currentMember?.membership_status, user?.id]);
+
+  async function handleSelfPtlApprovalRequest() {
+    if (
+      !workspaceId ||
+      !user ||
+      currentMember?.user_id !== user.id ||
+      currentMember?.membership_status !== "active" ||
+      !selfPtlApprovalStatus?.can_request
+    ) return;
+
+    const reason = selfPtlApprovalReason.trim();
+    if (reason.length < 10) {
+      setSelfPtlApprovalError(new Error("Provide a justification of at least 10 characters."));
+      return;
+    }
+
+    setSelfPtlApprovalSubmitting(true);
+    setSelfPtlApprovalError(null);
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await api.requestSelfWorkspacePtlApprovalV2(workspaceId, { reason });
+      if (
+        result.status !== "pending_approval" ||
+        result.assignment_preserved !== true ||
+        result.existing_grants_mutated !== false
+      ) {
+        throw new Error("The approval-request response did not satisfy the pending-only and assignment-preservation contract.");
+      }
+      setSelfPtlApprovalReason("");
+      setNotice("Your PTL Approve request is pending independent review. No elevated authority has been granted, and your existing access assignment was preserved.");
+      const refreshed = await api.getSelfWorkspacePtlApprovalStatusV2(workspaceId);
+      setSelfPtlApprovalStatus(refreshed);
+    } catch (err) {
+      setSelfPtlApprovalError(err);
+    } finally {
+      setSelfPtlApprovalSubmitting(false);
+    }
+  }
 
   async function handleFounderBootstrap() {
     if (!workspaceId || !founderBootstrapStatus?.eligible) return;
@@ -444,7 +523,7 @@ function WorkspaceMembersPageContent() {
           </div>
         </header>
 
-        {error ? <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{error}</div> : null}
+        {error ? <WorkspaceRequestFailureNotice error={error} areaLabel="Members" fallbackMessage="TTL could not complete the workspace member request. Refresh this page or contact your workspace administrator." /> : null}
         {notice ? <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{notice}</div> : null}
         {founderBootstrapStatus?.eligible ? (
           <section className="rounded-2xl border border-amber-200 bg-white p-5">
@@ -558,6 +637,68 @@ function WorkspaceMembersPageContent() {
           {loading ? <div className="py-8 text-center text-sm text-slate-500">Loading membership registry…</div> : members.length === 0 ? <div className="rounded-xl bg-slate-50 p-6 text-sm text-slate-500">No workspace members found.</div> : (
             <div className="overflow-x-auto"><table className="min-w-full text-sm"><thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500"><tr><th className="px-3 py-3">Member</th><th className="px-3 py-3">Designation / Department</th><th className="px-3 py-3">Membership</th><th className="px-3 py-3">Access profile</th><th className="px-3 py-3">Activated</th><th className="px-3 py-3">Governance</th></tr></thead><tbody>{members.map((member) => <tr key={member.membership_id} className="border-t border-slate-100 align-top"><td className="px-3 py-4"><div className="font-semibold">{member.name || "Unnamed user"}</div><div className="mt-1 text-xs text-slate-500">{member.email}</div><div className="mt-1 text-[11px] text-slate-400">User #{member.user_id} · Membership #{member.membership_id}</div></td><td className="px-3 py-4"><div>{member.organizational_designation || "—"}</div><div className="mt-1 text-xs text-slate-500">{member.department || "—"}</div></td><td className="px-3 py-4"><StatusPill value={member.membership_status} />{member.status_reason ? <div className="mt-2 max-w-[220px] text-xs text-slate-500">{member.status_reason}</div> : null}</td><td className="px-3 py-4"><div className="space-y-1">{TTL_DOMAINS.map((domain) => <div key={domain.key} className="flex min-w-[180px] items-center justify-between gap-3 text-xs"><span className="text-slate-600">{domain.label}</span><span className="font-medium">{DOMAIN_ACCESS_LEVEL_LABELS[member.access?.domain_access?.[domain.key] || "no_access"]}</span></div>)}</div><div className="mt-2 text-[11px] text-slate-400">Assignment v{member.access?.assignment_version ?? "—"}</div></td><td className="px-3 py-4 text-xs text-slate-600">{formatDate(member.activated_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)}</td><td className="px-3 py-4"><div className="flex min-w-[180px] flex-col items-start gap-2">{canManage && member.membership_status !== "revoked" ? <button type="button" disabled={saving} onClick={() => setSelectedUserId(member.user_id)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium hover:bg-slate-50">Edit identity / access</button> : null}{canManage && member.membership_status === "active" ? <button type="button" disabled={saving} onClick={() => void handleLifecycle(member, "suspended")} className="rounded-lg border border-amber-300 px-3 py-1.5 text-xs font-medium text-amber-800 hover:bg-amber-50">Suspend</button> : null}{canManage && member.membership_status === "suspended" ? <button type="button" disabled={saving} onClick={() => void handleLifecycle(member, "active")} className="rounded-lg border border-emerald-300 px-3 py-1.5 text-xs font-medium text-emerald-800 hover:bg-emerald-50">Reactivate</button> : null}{canManage && member.membership_status !== "revoked" && member.user_id !== user.id ? <button type="button" disabled={saving} onClick={() => void handleRevokeMember(member)} className="rounded-lg border border-rose-200 px-3 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-50">Revoke membership</button> : null}</div></td></tr>)}</tbody></table></div>
           )}
+        {currentMember && currentMember.membership_status === "active" ? (
+          <section className="rounded-3xl border border-indigo-200 bg-white p-6 shadow-sm">
+            <div className="text-xs font-semibold uppercase tracking-wider text-indigo-700">Your reviewer permissions</div>
+            <h2 className="mt-1 text-xl font-semibold text-slate-900">PTL elevated permission request</h2>
+            <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-600">
+              Request workspace-scoped PTL Approve authority for your own authenticated account. This requires active PTL Operating access. The request remains pending until an independent approver decides it; submitting it does not grant authority, publish a report, or authorize private file access.
+            </p>
+            {selfPtlApprovalLoading ? <p className="mt-3 text-sm text-slate-500">Checking your current PTL approval request…</p> : null}
+            {selfPtlApprovalError ? (
+              <div className="mt-3">
+                <WorkspaceRequestFailureNotice
+                  error={selfPtlApprovalError}
+                  areaLabel="your PTL approval eligibility"
+                  fallbackMessage="Your PTL Approve eligibility could not be verified. Confirm that your account has active workspace-scoped PTL Operating access, then refresh."
+                />
+              </div>
+            ) : null}
+            {selfPtlApprovalStatus ? (
+              <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
+                <div className="flex flex-wrap items-center gap-2 text-sm">
+                  <span className="font-medium text-slate-700">Current request status</span>
+                  <StatusPill value={selfPtlApprovalStatus.status ?? "not requested"} />
+                  {selfPtlApprovalStatus.grant_id ? <span className="text-xs text-slate-500">Request #{selfPtlApprovalStatus.grant_id}</span> : null}
+                </div>
+                {selfPtlApprovalStatus.status === "pending_approval" ? (
+                  <p className="mt-2 text-sm leading-5 text-amber-800">Your request is awaiting an independent decision in Roles & Permissions. Do not create a duplicate request.</p>
+                ) : selfPtlApprovalStatus.status === "active" ? (
+                  <p className="mt-2 text-sm leading-5 text-emerald-800">An active PTL Approve grant is already recorded for this assignment.</p>
+                ) : null}
+                {selfPtlApprovalStatus.can_request ? (
+                  <>
+                    <label className="mt-3 block text-sm font-medium text-slate-700">
+                      Justification for PTL Approve
+                      <textarea
+                        value={selfPtlApprovalReason}
+                        onChange={(event) => setSelfPtlApprovalReason(event.target.value)}
+                        minLength={10}
+                        maxLength={2000}
+                        rows={3}
+                        placeholder="Describe the disclosure-review responsibilities that require PTL Approve authority and why those decisions are needed."
+                        className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => void handleSelfPtlApprovalRequest()}
+                      disabled={selfPtlApprovalSubmitting || selfPtlApprovalReason.trim().length < 10}
+                      className="mt-3 rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      {selfPtlApprovalSubmitting ? "Submitting request…" : "Request PTL Approve"}
+                    </button>
+                  </>
+                ) : null}
+              </div>
+            ) : null}
+            <p className="mt-3 text-xs leading-5 text-slate-500">
+              Your request cannot approve itself. An independent authorized reviewer must decide it. No Publish or file-access grant is created by this request.
+              <a href={`/workspace/${workspaceId}/roles`} className="ml-1 font-semibold text-slate-700 underline">Open Roles & Permissions</a>.
+            </p>
+          </section>
+        ) : null}
+
         </section>
 
         {selectedMember && canManage ? (
@@ -581,7 +722,7 @@ function WorkspaceMembersPageContent() {
               <p className="mt-1 text-sm text-slate-600">Versioned access assignments are retained separately from the current membership state.</p>
             </div>
             {historyLoading ? <div className="text-sm text-slate-500">Loading access history…</div> : null}
-            {historyError ? <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">{historyError}</div> : null}
+            {historyError ? <WorkspaceRequestFailureNotice error={historyError} areaLabel="member access history" fallbackMessage="TTL could not retrieve member access history. Refresh this section or contact your workspace administrator." /> : null}
             {memberHistory ? (
               <>
                 <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">

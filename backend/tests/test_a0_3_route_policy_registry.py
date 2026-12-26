@@ -856,3 +856,41 @@ def test_main_py_uses_only_the_canonical_api_dashboard_summary_route():
     assert len(retired) == 1
     assert retired[0]["retirement_status"] == "redundant_non_api_alias_removed_from_active_route_graph"
     assert payload["router_registration_count"] == 64
+
+
+
+def test_ptl_artifact_read_routes_do_not_require_workspace_publish_elevation():
+    rows = {
+        row["endpoint"]: row
+        for row in ROUTE_INVENTORY
+        if row.get("module") == "app.api.routes.public_trust_layer_v2"
+    }
+
+    for endpoint, policy_id in (
+        ("get_ptl_artifacts", "ptl.artifacts.list"),
+        ("get_ptl_artifact", "ptl.artifacts.read"),
+    ):
+        row = rows[endpoint]
+        assert row["method"] == "GET"
+        assert row["policy_id"] == policy_id
+        assert row["required_domain"] == "public_trust_layer"
+        assert row["minimum_level"] == "read_only"
+        assert row.get("elevated_action") is None
+        assert get_route_policy(policy_id).elevated_action is None
+
+    # File distribution remains separately gated; public publication is gated
+    # only by its dedicated publication operation.
+    download = rows["download_ptl_artifact"]
+    assert download["policy_id"] == "ptl.artifacts.download"
+    assert download["elevated_action"] == "publish"
+    assert get_route_policy("ptl.artifacts.download").elevated_action.value == "publish"
+
+    publication = next(
+        row for row in ROUTE_INVENTORY
+        if row.get("module") == "app.api.routes.ptl_report_publication_v2"
+        and row.get("endpoint") == "publish_ptl_report_publication_review"
+    )
+    assert publication["method"] == "POST"
+    assert publication["policy_id"] == "ptl.governance.publications.publish"
+    assert publication["elevated_action"] == "publish"
+    assert get_route_policy("ptl.governance.publications.publish").elevated_action.value == "publish"
