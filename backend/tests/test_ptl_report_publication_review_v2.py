@@ -330,7 +330,8 @@ def test_ptl_report_publication_listing_and_private_report_verification_are_in_s
     assert list_route["security_class"] == "workspace_user"
     assert list_route["coverage_status"] == "v2_route_policy_registry"
     assert "require_route_policy_ptl_governance_publications_read" in list_route["dependencies"]
-    assert "require_v2_optional_mapped_entitlement_feature_public_trust_layer_page_access" in list_route["dependencies"]
+    assert "_GOVERNANCE_PAGE" in list_route["dependencies"]
+    assert list_route["query_aliases"] == ["page", "page_size"]
 
     private_route = by_id[
         "GET|/report/{report_id}/private|app.api.routes.report_registry.verify_private_report"

@@ -11950,12 +11950,10 @@
       "path": "/api/workspaces/{workspace_id}/public-trust-layer/report-publication-reviews",
       "endpoint": "list_ptl_report_publication_reviews",
       "dependencies": [
-        "get_current_user",
         "get_db",
         "get_v2_workspace_authorization",
-        "list_ptl_report_publication_reviews",
         "require_route_policy_ptl_governance_publications_read",
-        "require_v2_optional_mapped_entitlement_feature_public_trust_layer_page_access"
+        "_GOVERNANCE_PAGE"
       ],
       "policy_id": "ptl.governance.publications.read",
       "minimum_level": "read_only",
@@ -11992,7 +11990,12 @@
         }
       ],
       "commercial_mapping_validation_status": "not_database_verified_catalogue_reserved",
-      "route_id": "GET|/api/workspaces/{workspace_id}/public-trust-layer/report-publication-reviews|app.api.routes.ptl_report_publication_v2.list_ptl_report_publication_reviews"
+      "route_id": "GET|/api/workspaces/{workspace_id}/public-trust-layer/report-publication-reviews|app.api.routes.ptl_report_publication_v2.list_ptl_report_publication_reviews",
+      "query_aliases": [
+        "page",
+        "page_size"
+      ],
+      "header_aliases": []
     },
     {
       "method": "GET",
@@ -13630,9 +13633,8 @@
       "router_alias": "router",
       "source_file": "app/api/routes/report_registry.py",
       "dependencies": [
-        "get_current_user",
         "get_db",
-        "verify_private_report"
+        "get_current_user"
       ],
       "policy_id": null,
       "required_domain": "public_trust_layer",
