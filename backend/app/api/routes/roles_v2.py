@@ -101,7 +101,7 @@ def _workspace_administrator_has_decision_authority(
     or confer any other elevated action.
     """
     now = datetime.now(timezone.utc)
-    row = (
+    rows = (
         db.query(WorkspaceMembership, WorkspaceMemberAccessAssignment)
         .join(WorkspaceMemberAccessAssignment, WorkspaceMemberAccessAssignment.membership_id == WorkspaceMembership.id)
         .filter(
@@ -113,11 +113,12 @@ def _workspace_administrator_has_decision_authority(
             WorkspaceMemberAccessAssignment.profile_version_id.isnot(None),
         )
         .order_by(WorkspaceMemberAccessAssignment.assignment_version.desc(), WorkspaceMemberAccessAssignment.id.desc())
-        .first()
+        .all()
     )
-    if row is None:
+    # Multiple active assignments are an invalid/ambiguous state; fail closed.
+    if len(rows) != 1:
         return False
-    membership, assignment = row
+    membership, assignment = rows[0]
 
     assignment_start = _normalize_datetime(assignment.starts_at)
     assignment_expiry = _normalize_datetime(assignment.expires_at)
@@ -682,7 +683,6 @@ def approve_workspace_elevated_permission(
         "subdomain",
         "administration:roles_permissions",
     )),
-    _commercial_operation: V2WorkspaceAuthorization = Depends(_ROLES_CONFIGURE_ENTITLEMENT),
 ):
     _match_workspace(workspace_id, access)
     _require_extra_capability(access, MEMBERSHIP_MANAGE)
@@ -745,7 +745,6 @@ def reject_workspace_elevated_permission(
         "subdomain",
         "administration:roles_permissions",
     )),
-    _commercial_operation: V2WorkspaceAuthorization = Depends(_ROLES_CONFIGURE_ENTITLEMENT),
 ):
     _match_workspace(workspace_id, access)
     _require_extra_capability(access, MEMBERSHIP_MANAGE)
