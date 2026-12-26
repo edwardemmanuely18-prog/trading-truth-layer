@@ -256,6 +256,225 @@ def test_enrollment_accepts_desktop_provider_evidence_categories(enrollment_cont
     assert unsupported.value.code == "evidence_categories_invalid"
 
 
+def test_native_mt5_ingestion_advances_checkpoint_only_after_complete_registry_receipts(
+    enrollment_context,
+    monkeypatch,
+):
+    from app.services.provider_source_context.models.enums import PSCState
+    from app.services.provider_source_context.service import provider_source_context_service
+
+    service, db = enrollment_context
+    enrollment_id, connector_id, _token, account_ref = _prepare_mt5_native_connector_for_sync(
+        service, db, monkeypatch
+    )
+    provider_connection_id = "41:MetaTrader 5:MT5 incremental test"
+    command = service.enqueue_connector_command(
+        db,
+        workspace_id=41,
+        enrollment_id=enrollment_id,
+        connector_id=connector_id,
+        user_id=72,
+        command_type="synchronize_history",
+        idempotency_key="mt5-ingestion-acceptance-history-0001",
+        payload={"evidence_categories": ["trades", "deals"], "history_days": 14},
+        account_ref=account_ref,
+    )
+    command_row = (
+        db.query(ProviderConnectorCommandModel)
+        .filter_by(id=command["command_id"], workspace_id=41)
+        .one()
+    )
+    window_end = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(minutes=1)
+    window_start = window_end - timedelta(days=14)
+    sync_window = {
+        "start_at": window_start.isoformat().replace("+00:00", "Z"),
+        "end_at": window_end.isoformat().replace("+00:00", "Z"),
+    }
+    command_row.status = "completed"
+    command_row.response_json = {
+        "success": True,
+        "records": [_native_trade_record()],
+        "sync_window": sync_window,
+    }
+
+    binding = (
+        db.query(ProviderConnectionAccountBindingModel)
+        .filter_by(workspace_id=41, enrollment_id=enrollment_id)
+        .one()
+    )
+    binding.account_projection_json = {
+        **dict(binding.account_projection_json or {}),
+        "account_name": "MT5 Demo Account",
+        "account_type": "netting",
+        "currency": "USD",
+        "status": "active",
+        "environment": "demo",
+    }
+
+    psc_id = "psc-mt5-ingestion-acceptance"
+    connection = SimpleNamespace(
+        provider="MetaTrader 5",
+        configuration={
+            "provider_source_context_id": psc_id,
+            "native_connector_enrollment": {
+                "enrollment_id": enrollment_id,
+                "connector_id": connector_id,
+                "account_ref": account_ref,
+            },
+        },
+        status=None,
+        health=None,
+        connected=False,
+        updated_at=None,
+        statistics=SimpleNamespace(
+            synchronization_count=0,
+            successful_synchronizations=0,
+            evidence_packages=0,
+            last_synchronization=None,
+        ),
+    )
+    persistence = native_connector_enrollment_module.provider_connections_service.persistence
+    monkeypatch.setattr(
+        persistence,
+        "get_for_workspace_readonly_in_session",
+        lambda _db, *, workspace_id, connection_id: (
+            connection
+            if workspace_id == 41 and connection_id == provider_connection_id
+            else None
+        ),
+        raising=False,
+    )
+    monkeypatch.setattr(
+        persistence,
+        "update_in_session",
+        lambda _db, updated_connection: None,
+        raising=False,
+    )
+    psc = SimpleNamespace(psc_id=psc_id, state=PSCState.ACTIVE)
+    monkeypatch.setattr(
+        provider_source_context_service.repository,
+        "get_by_provider_connection_id",
+        lambda workspace_id, connection_id, *, db_session=None: (
+            psc if workspace_id == 41 and connection_id == provider_connection_id else None
+        ),
+    )
+
+    synchronizer_calls = []
+
+    def partial_synchronizer(evidences):
+        synchronizer_calls.append("partial")
+        return SimpleNamespace(
+            status="PARTIAL",
+            metrics=SimpleNamespace(
+                failed=1,
+                processed=len(evidences),
+                registered=0,
+                duplicates=0,
+                canonicalized=0,
+                published=0,
+            ),
+            durable_registry_receipts={},
+        )
+
+    adapter = native_connector_enrollment_module.native_connector_enrollment_adapter
+    partial = adapter.ingest_completed_sync_command(
+        db,
+        workspace_id=41,
+        enrollment_id=enrollment_id,
+        connector_id=connector_id,
+        command_id=command["command_id"],
+        provider_connection_id=provider_connection_id,
+        user_id=72,
+        synchronizer=SimpleNamespace(synchronize_batch=partial_synchronizer),
+    )
+    assert partial["status"] == "partial"
+    assert partial["registry_receipt_count"] == 0
+    assert "sync_window" in partial
+    assert connection.connected is False
+    assert command_row.response_json["ingestion"]["status"] == "partial"
+
+    with pytest.raises(ProviderEnrollmentError) as partial_checkpoint:
+        service.enqueue_connector_command(
+            db,
+            workspace_id=41,
+            enrollment_id=enrollment_id,
+            connector_id=connector_id,
+            user_id=72,
+            command_type="synchronize_incremental",
+            idempotency_key="mt5-ingestion-acceptance-incremental-blocked",
+            payload={"evidence_categories": ["trades", "deals"], "history_days": 14},
+            account_ref=account_ref,
+        )
+    assert partial_checkpoint.value.code == "connector_sync_ingestion_pending"
+
+    def successful_synchronizer(evidences):
+        synchronizer_calls.append("success")
+        return SimpleNamespace(
+            status="SUCCESS",
+            metrics=SimpleNamespace(
+                failed=0,
+                processed=len(evidences),
+                registered=len(evidences),
+                duplicates=0,
+                canonicalized=len(evidences),
+                published=len(evidences),
+            ),
+            durable_registry_receipts={
+                str(evidence.evidence_hash): {"status": "registered"}
+                for evidence in evidences
+            },
+        )
+
+    accepted = adapter.ingest_completed_sync_command(
+        db,
+        workspace_id=41,
+        enrollment_id=enrollment_id,
+        connector_id=connector_id,
+        command_id=command["command_id"],
+        provider_connection_id=provider_connection_id,
+        user_id=72,
+        synchronizer=SimpleNamespace(synchronize_batch=successful_synchronizer),
+    )
+    assert accepted["status"] == "completed"
+    assert accepted["registry_receipt_count"] == 1
+    assert accepted["sync_window"] == sync_window
+    assert connection.connected is True
+    assert synchronizer_calls == ["partial", "success"]
+
+    replay = adapter.ingest_completed_sync_command(
+        db,
+        workspace_id=41,
+        enrollment_id=enrollment_id,
+        connector_id=connector_id,
+        command_id=command["command_id"],
+        provider_connection_id=provider_connection_id,
+        user_id=72,
+        synchronizer=SimpleNamespace(
+            synchronize_batch=lambda _evidences: pytest.fail("accepted ingestion must be idempotent")
+        ),
+    )
+    assert replay == accepted
+    assert synchronizer_calls == ["partial", "success"]
+
+    incremental = service.enqueue_connector_command(
+        db,
+        workspace_id=41,
+        enrollment_id=enrollment_id,
+        connector_id=connector_id,
+        user_id=72,
+        command_type="synchronize_incremental",
+        idempotency_key="mt5-ingestion-acceptance-incremental-after-success",
+        payload={"evidence_categories": ["trades", "deals"], "history_days": 14},
+        account_ref=account_ref,
+    )
+    incremental_row = (
+        db.query(ProviderConnectorCommandModel)
+        .filter_by(id=incremental["command_id"], workspace_id=41)
+        .one()
+    )
+    assert incremental_row.payload_json["history_since"] == sync_window["end_at"]
+
+
 def test_mt5_incremental_command_requires_and_uses_registry_accepted_checkpoint(enrollment_context, monkeypatch):
     service, db = enrollment_context
     enrollment_id, connector_id, _token, account_ref = _prepare_mt5_native_connector_for_sync(
