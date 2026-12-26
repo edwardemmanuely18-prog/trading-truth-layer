@@ -11876,9 +11876,16 @@ export const api = {
   ) => {
     return apiFetch<{
       grant_id: number;
-      status: string;
+      workspace_id: number;
+      member_user_id: number;
+      requested_by_user_id: number;
       assignment_id: number;
       assignment_version: number;
+      domain: AdministrationV2DomainKey;
+      action: AdministrationV2ElevatedAction;
+      scope_assignment_id: number;
+      status: string;
+      expires_at: string | null;
       assignment_preserved: boolean;
       existing_grants_mutated: boolean;
     }>(
