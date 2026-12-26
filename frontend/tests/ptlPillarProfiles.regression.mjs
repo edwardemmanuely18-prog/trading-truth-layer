@@ -162,4 +162,23 @@ check(workspace.includes("Authorized case events"), "IIS panel shows bounded, au
 check(workspace.includes("subject_linkage.validated"), "frontend verifies exact subject linkage");
 check(workspace.includes("detail.tvs_verification.verification_path"), "frontend links to canonical verification when available");
 
+
+// Corrective one-batch historical, temporal and structured-data acceptance.
+check(apiSource.includes("PTLHistoricalProfileIntelligence"), "Pillar profiles consume the canonical PTL-05 historical projection");
+check(apiSource.includes("getPTLClaimHistoricalProfileIntelligence("), "Historical Profile Intelligence reuses the existing canonical read service");
+check(apiSource.includes("getPTLInstitutionalClaimVersionInvestigationTimeline("), "Pillar profile exposes the dedicated IIS temporal read client");
+check(apiSource.includes("PTLInstitutionalTemporalEpisodeWindow"), "Pre/during/post windows have an explicit typed contract");
+check(apiSource.includes("X-IIS-Access-Purpose"), "Temporal profile requests preserve the IIS access-purpose header");
+check(workspace.includes("function PTLHistoricalIntelligenceSection"), "Historical Profile renders a dedicated five-track view");
+for (const track of ["Market-state history", "Strategy performance", "Drawdown and recovery", "Material events", "Evidence coverage"]) {
+  check(workspace.includes(track), \`Historical Profile renders the \${track} track\`);
+}
+check(workspace.includes("Historical Findings & Activity Register"), "Historical Profile renders the bounded source-typed activity register");
+check(workspace.includes("PRE_EVENT") && workspace.includes("DURING_EVENT") && workspace.includes("POST_EVENT"), "IIS episode windows distinguish pre-event, during-event and post-event phases");
+check(workspace.includes("getPTLInstitutionalClaimVersionInvestigationTimeline("), "IIS episode windows are loaded on demand through the dedicated temporal read");
+check(workspace.includes("READ_TEMPORAL"), "The user-facing investigation view distinguishes strict temporal authorization");
+check(workspace.includes("Not established in the authorized IIS episode record"), "Missing event windows are not inferred");
+check(!workspace.includes('return "Structured detail available"'), "Nested domain data is no longer discarded behind the generic structured-detail placeholder");
+check(workspace.includes("Structured value (expand in canonical source)"), "Deep nested objects are bounded and point back to the canonical source");
+
 console.log(`PTL-P03 twelve-pillar profile regression: PASS (${assertions} assertions)`);

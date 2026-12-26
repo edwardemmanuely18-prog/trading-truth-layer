@@ -776,6 +776,73 @@ export type PTLInstitutionalClaimVersionInvestigations = {
   notice: string;
 };
 
+export type PTLInstitutionalTemporalEpisodeWindow = {
+  window_type: "PRE_EVENT" | "DURING_EVENT" | "POST_EVENT";
+  starts_at: string;
+  ends_at: string;
+  timezone: string;
+  calendar_code: string;
+  boundary_semantics?: string | null;
+  methodology_name: string;
+  methodology_version: string;
+  allow_overlap?: boolean;
+  overlap_reason?: string | null;
+};
+
+export type PTLInstitutionalTemporalRecord = {
+  record_type: string;
+  title: string;
+  description?: string | null;
+  source_domain: string;
+  source_timezone: string;
+  event_time_precision: string;
+  epistemic_support: string;
+  evidence_condition: string;
+  processing_lifecycle: string;
+  event_occurred_at?: string | null;
+  effective_from?: string | null;
+  effective_to?: string | null;
+  observation_period_start?: string | null;
+  observation_period_end?: string | null;
+  source_published_at?: string | null;
+  source_as_of_at?: string | null;
+  source_vintage_date?: string | null;
+  acquired_at?: string | null;
+  registered_at?: string | null;
+  processed_at?: string | null;
+  analyzed_at?: string | null;
+  safe_context?: Record<string, string | number | boolean>;
+};
+
+export type PTLInstitutionalClaimVersionInvestigationTimeline = {
+  workspace_id: number;
+  subject_id: string;
+  claim_id: number;
+  version_number: number;
+  pillar_number: number;
+  availability: string;
+  investigation_count: number;
+  investigations: Array<{
+    case: {
+      investigation_id: string;
+      title: string;
+      case_type?: string;
+      status?: string;
+      case_classification?: string;
+      materiality?: string;
+      detected_at?: string | null;
+    };
+    temporal_availability: string;
+    episode_windows: PTLInstitutionalTemporalEpisodeWindow[];
+    temporal_records: PTLInstitutionalTemporalRecord[];
+    notice: string;
+  }>;
+  candidate_limit: number;
+  may_have_more: boolean;
+  generated_at: string;
+  notice: string;
+};
+
 export type PTLInstitutionalClaimVersionTimelineEvent = {
   event_id: string;
   event_type: string;
@@ -1001,6 +1068,34 @@ export function getPTLInstitutionalClaimVersionEventsTimeline(
       `claims/${encodeURIComponent(String(claimId))}/versions/${encodeURIComponent(String(versionNumber))}/events-timeline`,
     )}?${query.toString()}`,
     { method: "GET", cache: "no-store" },
+  );
+}
+
+export function getPTLInstitutionalClaimVersionInvestigationTimeline(
+  workspaceId: number,
+  subjectId: string,
+  claimId: number,
+  versionNumber: number,
+  accessPurpose: string,
+): Promise<PTLInstitutionalClaimVersionInvestigationTimeline> {
+  if (!Number.isSafeInteger(claimId) || claimId < 1 || !Number.isSafeInteger(versionNumber) || versionNumber < 1) {
+    throw new Error("A positive canonical claim ID and version number are required.");
+  }
+  const normalizedPurpose = normalizeIISAccessPurposeHeaderValue(accessPurpose);
+  if (normalizedPurpose.length < 8 || normalizedPurpose.length > 2_000 || !isIISAccessPurposeHeaderByteSafe(normalizedPurpose)) {
+    throw new Error("A valid applied IIS temporal access purpose between 8 and 2,000 header-safe characters is required.");
+  }
+  return apiFetch<PTLInstitutionalClaimVersionInvestigationTimeline>(
+    institutionalIntelligencePath(
+      workspaceId,
+      subjectId,
+      `claims/${encodeURIComponent(String(claimId))}/versions/${encodeURIComponent(String(versionNumber))}/investigation-timeline`,
+    ),
+    {
+      method: "GET",
+      cache: "no-store",
+      headers: { "X-IIS-Access-Purpose": normalizedPurpose },
+    },
   );
 }
 
@@ -2041,6 +2136,10 @@ export type PTLHistoricalProfileIntelligence = {
     analytics_version: string | null;
     analytics_generated_at: string | null;
     reconstructed_from_exact_claim_version: boolean;
+    provenance_status?: string | null;
+    snapshot_revision_id?: string | null;
+    source_claim_hash?: string | null;
+    is_current?: boolean;
   };
   time_axis: {
     basis: string;
