@@ -1253,6 +1253,11 @@ class ProviderEnrollmentService:
     ) -> dict[str, Any]:
         row = self._get(db, workspace_id=workspace_id, enrollment_id=enrollment_id, lock=True)
         self._require_owner(row, user_id=user_id)
+        if row.status in {"cancelled", "expired", "failed"}:
+            raise ProviderEnrollmentError(
+                "enrollment_terminal",
+                "A cancelled, expired or failed enrollment cannot register or renew a connector.",
+            )
         descriptor = PROVIDER_ENROLLMENT_CATALOG[row.provider_key]
         if not descriptor["connector_required"]:
             raise ProviderEnrollmentError("connector_not_required", "This provider uses a direct authorization flow.")
@@ -1344,17 +1349,45 @@ class ProviderEnrollmentService:
         # omit user_id only after the database pairing verifier has returned
         # the exact connector/workspace identity and the connector RLS scope
         # has been established for this request.
-        connector = (
+        # Discover the enrollment identity without locking the connector,
+        # then lock in the same enrollment -> connector order used by human
+        # enrollment operations. Expiry processing can revoke the connector
+        # before a pairing proof is accepted.
+        connector_identity = (
             db.query(ProviderConnectorModel)
             .filter(
                 ProviderConnectorModel.workspace_id == int(workspace_id),
                 ProviderConnectorModel.id == str(connector_id),
             )
+            .first()
+        )
+        if connector_identity is None:
+            raise ProviderEnrollmentError("connector_not_found", "The connector was not found in this workspace.", http_status=404)
+        enrollment = self._get(
+            db,
+            workspace_id=workspace_id,
+            enrollment_id=connector_identity.enrollment_id,
+            lock=True,
+        )
+        if user_id is not None:
+            self._require_owner(enrollment, user_id=user_id)
+        if enrollment.status in {"cancelled", "expired", "failed"}:
+            raise ProviderEnrollmentError(
+                "connector_enrollment_closed",
+                "A connector cannot be paired for a cancelled, expired or failed enrollment.",
+            )
+        connector = (
+            db.query(ProviderConnectorModel)
+            .filter(
+                ProviderConnectorModel.workspace_id == int(workspace_id),
+                ProviderConnectorModel.id == str(connector_id),
+                ProviderConnectorModel.enrollment_id == enrollment.id,
+            )
             .with_for_update()
             .first()
         )
         if connector is None:
-            raise ProviderEnrollmentError("connector_not_found", "The connector was not found in this workspace.", http_status=404)
+            raise ProviderEnrollmentError("connector_not_found", "The connector no longer belongs to this enrollment.", http_status=404)
         if connector.status != "pending" or not connector.pairing_challenge_hash:
             raise ProviderEnrollmentError("connector_pairing_not_pending", "This connector has no active pairing challenge.")
         now = _utcnow()
@@ -1404,11 +1437,6 @@ class ProviderEnrollmentService:
         connector.last_seen_at = now
         connector.status = "paired"
         connector.updated_at = now
-        enrollment = self._get(
-            db, workspace_id=workspace_id, enrollment_id=connector.enrollment_id, lock=True
-        )
-        if user_id is not None:
-            self._require_owner(enrollment, user_id=user_id)
         if enrollment.status == "connector_pairing_required":
             enrollment.status = "account_discovery_required"
             enrollment.updated_at = now
