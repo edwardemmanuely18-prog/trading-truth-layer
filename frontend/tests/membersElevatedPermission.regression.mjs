@@ -16,17 +16,18 @@ assert.match(page, /requestWorkspaceMemberElevatedPermissionV2/);
 assert.match(page, /assignment_preserved !== true/);
 assert.match(page, /existing_grants_mutated !== false/);
 assert.match(page, /IIS is intentionally excluded from this generic selector/);
-assert.match(page, /MEMBER_ELEVATED_DOMAINS = ELEVATED_DOMAINS\.filter\(\(domain\) => domain !== "iis"\)/);
-assert.doesNotMatch(api, /SelfWorkspacePtlApprovalStatusV2|getSelfWorkspacePtlApprovalStatusV2|requestSelfWorkspacePtlApprovalV2/);
+assert.match(page, /MEMBER_ELEVATED_DOMAINS = ELEVATED_DOMAINS.filter\\(\\(domain\\) => domain !== "iis"\\)/);
+assert.doesNotMatch(api, /SelfWorkspacePtlApprovalStatusV2|getSelfWorkspacePtlApprovalStatusV2|requestSelfWorkspacePtlApprovalV2|getWorkspaceMemberElevatedPermissionsV2/);
 assert.match(api, /requestWorkspaceMemberElevatedPermissionV2/);
-assert.match(catalog, /public_trust_layer: \["approve", "publish", "export", "administer"\]/);
-assert.match(catalog, /iis: \["approve", "export", "administer"\]/);
+assert.match(catalog, /public_trust_layer: \\["approve", "publish", "export", "administer"\\]/);
+assert.match(catalog, /iis: \\["approve", "export", "administer"\\]/);
 
 const memberRoutes = inventory.routes.filter((row) => row.module === "app.api.routes.members_v2" && row.path.includes("elevated-permissions"));
-assert.equal(memberRoutes.length, 2);
-assert.ok(memberRoutes.every((row) => row.path === "/api/workspaces/{workspace_id}/members/{user_id}/elevated-permissions"));
-assert.ok(memberRoutes.every((row) => row.required_domain === "administration"));
-assert.ok(memberRoutes.every((row) => !row.path.includes("/members/me/")));
+assert.equal(memberRoutes.length, 1);
+assert.equal(memberRoutes[0].method, "POST");
+assert.equal(memberRoutes[0].path, "/api/workspaces/{workspace_id}/members/{user_id}/elevated-permissions");
+assert.equal(memberRoutes[0].required_domain, "administration");
+assert.ok(!memberRoutes[0].path.includes("/members/me/"));
 
 const ptlRoutes = inventory.routes.filter((row) => row.module === "app.api.routes.public_trust_layer_v2");
 const submit = ptlRoutes.find((row) => row.endpoint === "post_ptl_publication_submit_review");
