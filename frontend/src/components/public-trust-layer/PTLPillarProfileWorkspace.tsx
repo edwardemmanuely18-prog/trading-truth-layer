@@ -95,11 +95,28 @@ function detailRecord(value: unknown): Record<string, unknown> {
     : {};
 }
 
+function displayText(value: unknown, fallback = "Not supplied"): string {
+  if (value === null || value === undefined || value === "") return fallback;
+  if (typeof value !== "string" && typeof value !== "number" && typeof value !== "boolean") return fallback;
+  return String(value).replaceAll("_", " ").replace(/\s+/g, " ").trim() || fallback;
+}
+
 function summaryValue(value: unknown, fallback = "Not reported"): string {
   if (value === null || value === undefined || value === "") return fallback;
-  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return String(value);
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return displayText(value, fallback);
   if (Array.isArray(value)) return value.length ? `${value.length} records` : fallback;
   return fallback;
+}
+
+function uniqueMessages(values: Array<string | null | undefined>): string[] {
+  const seen = new Set<string>();
+  return values.flatMap((value) => {
+    if (!value || !value.trim()) return [];
+    const key = value.trim().replace(/\s+/g, " ").toLocaleLowerCase();
+    if (seen.has(key)) return [];
+    seen.add(key);
+    return [displayText(value)];
+  });
 }
 
 function summaryItems(value: unknown): Array<Record<string, unknown>> {
@@ -118,13 +135,33 @@ function displayLabel(value: unknown, fallback = "Not labelled"): string {
   return raw.replace(/[_-]+/g, " ").replace(/\s+/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
-function summaryPeriod(value: unknown): string {
-  if (typeof value === "string" && value.trim()) return value.trim();
+function summaryPeriod(
+  value: unknown,
+  regionalTime?: ReturnType<typeof useClaimOperationsRegionalTime>,
+): string {
+  const formatBoundary = (raw: unknown): string => {
+    if (typeof raw !== "string" || !raw.trim()) return "";
+    const clean = raw.trim();
+    if (regionalTime && /^\d{4}-\d{2}-\d{2}(?:$|T)/.test(clean)) {
+      return formatClaimOperationsDateTime(clean, regionalTime);
+    }
+    return displayText(clean, "");
+  };
+  if (typeof value === "string" && value.trim()) {
+    const clean = value.trim();
+    const parts = clean.split(/\s+[–—]\s+/);
+    if (parts.length === 2) {
+      const start = formatBoundary(parts[0]);
+      const end = formatBoundary(parts[1]);
+      return start && end ? start + " – " + end : start || end || "Period not supplied";
+    }
+    return formatBoundary(clean);
+  }
   const period = detailRecord(value);
-  const start = summaryValue(period.start ?? period.period_start, "");
-  const end = summaryValue(period.end ?? period.period_end, "");
+  const start = formatBoundary(period.start ?? period.period_start);
+  const end = formatBoundary(period.end ?? period.period_end);
   if (!start && !end) return "Period not supplied";
-  return start && end ? (start === end ? start : `${start} – ${end}`) : start || end;
+  return start && end ? (start === end ? start : start + " – " + end) : start || end;
 }
 
 function exactClaimInternalHref(workspaceId: number, claim: PTLInstitutionalClaim | null): string | null {
@@ -486,6 +523,12 @@ function PTLAnalyticsSection({
   selectedClaim: PTLInstitutionalClaim | null;
   readState: PTLPillarProfileReadState | null;
 }) {
+  const regionalTime = useClaimOperationsRegionalTime();
+  const [metricPage, setMetricPage] = useState(0);
+  const metricPageSize = 4;
+  useEffect(() => {
+    setMetricPage(0);
+  }, [selectedClaim?.claim_id, selectedClaim?.version_number, pillarNumber]);
   const href = exactClaimInternalHref(workspaceId, selectedClaim);
   if (!selectedClaim) {
     return (
@@ -578,7 +621,7 @@ function PTLAnalyticsSection({
   // The CIL analytics section treats engine_outputs as an already
   // provenance-classified canonical collection. Preserve its reported states,
   // including INSUFFICIENT / UNAVAILABLE / NOT_APPLICABLE, in the summary.
-  const displayedEngineRows = engineRows.slice(0, 4);
+  const displayedEngineRows = engineRows;
   const approvedInventoryRows = inventoryItems.filter((item) =>
     item.claim_disposition === "ELIGIBLE_SUPPORTING" &&
     item.scope_eligible === true &&
@@ -605,7 +648,7 @@ function PTLAnalyticsSection({
         mapping_status: item.mapping_status,
         mapping_reason: item.mapping_reason,
         provenance_type: "SOURCE_SUBMITTED",
-      }))).slice(0, 4);
+      })));
   const scalar = (item: Record<string, unknown>, keys: string[]) => {
     for (const key of keys) {
       const value = item[key];
@@ -633,13 +676,13 @@ function PTLAnalyticsSection({
         <div className="mt-1 text-[10px] text-slate-500">{owner}</div>
         {(item.measurement_period || item.period || item.methodology) ? (
           <div className="mt-2 text-[10px] text-slate-600">
-            {item.measurement_period || item.period ? "Period · " + summaryPeriod(item.measurement_period ?? item.period) : ""}
+            {item.measurement_period || item.period ? "Period · " + summaryPeriod(item.measurement_period ?? item.period, regionalTime) : ""}
             {item.methodology ? " · Method · " + displayLabel(item.methodology) : ""}
           </div>
         ) : null}
         {presentationValue.detail ? <p className="mt-2 text-[9px] leading-4 text-slate-500">{presentationValue.detail}</p> : null}
-        {item.interpretation ? <p className="mt-2 text-[10px] leading-4 text-slate-600">{String(item.interpretation).slice(0, 180)}</p> : null}
-        {item.calculation_basis ? <p className="mt-1 text-[9px] leading-4 text-slate-500">Basis · {String(item.calculation_basis).slice(0, 140)}</p> : null}
+        {item.interpretation ? <p className="mt-2 text-[10px] leading-4 text-slate-600">{displayText(item.interpretation).slice(0, 180)}</p> : null}
+        {item.calculation_basis ? <p className="mt-1 text-[9px] leading-4 text-slate-500">Basis · {displayText(item.calculation_basis).slice(0, 140)}</p> : null}
         {sourceReported ? (
           <div className="mt-2 space-y-1 text-[9px] leading-4 text-amber-900">
             <p>Source-reported observation. Its presentation here does not convert it into a TTL calculation.</p>
@@ -657,6 +700,13 @@ function PTLAnalyticsSection({
   const sourceMetricCount = summaryCount(counts.source_metric_records ?? inventorySummary.source_metric_records) ?? inventoryItems.length;
   const eligibleSourceCount = summaryCount(counts.source_metric_eligible_supporting ?? inventorySummary.eligible_supporting);
   const excludedSourceCount = summaryCount(counts.source_metric_mapped_but_excluded ?? inventorySummary.mapped_but_excluded);
+  const metricRows = [
+    ...displayedEngineRows.map((item, index) => ({ item, index, sourceReported: false })),
+    ...displayedSourceRows.map((item, index) => ({ item, index, sourceReported: true })),
+  ];
+  const metricPageCount = Math.max(1, Math.ceil(metricRows.length / metricPageSize));
+  const safeMetricPage = Math.min(metricPage, metricPageCount - 1);
+  const visibleMetricRows = metricRows.slice(safeMetricPage * metricPageSize, (safeMetricPage + 1) * metricPageSize);
   return (
     <section id="analytics" aria-labelledby="analytics-heading" className="scroll-mt-28 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -676,28 +726,32 @@ function PTLAnalyticsSection({
             <div className="rounded-xl border border-slate-200 p-3"><div className="text-[9px] font-semibold uppercase text-slate-500">Source-reported records</div><div className="mt-1 text-lg font-semibold text-slate-950">{sourceMetricCount}</div><div className="text-[9px] text-slate-500">{eligibleSourceCount === null ? "Eligibility not reported" : eligibleSourceCount + " eligible supporting"}</div></div>
             <div className="rounded-xl border border-slate-200 p-3"><div className="text-[9px] font-semibold uppercase text-slate-500">Source review</div><div className="mt-1 text-lg font-semibold text-slate-950">{excludedSourceCount ?? "Not reported"}</div><div className="text-[9px] text-slate-500">Mapped but excluded / review required</div></div>
           </div>
-          <div className="mt-4 grid gap-3 lg:grid-cols-2">
-            <section className="rounded-xl border border-indigo-100 bg-indigo-50/30 p-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-xs font-semibold text-slate-900">TTL-computed metrics</h3>
-                <StatusPill tone="green">DAS / TPS</StatusPill>
-              </div>
-              <p className="mt-1 text-[10px] leading-4 text-slate-600">Already-materialized outputs only. PTL does not calculate or reinterpret their numeric values.</p>
-              <div className="mt-3 space-y-2">{displayedEngineRows.slice(0, 4).map((item, index) => metricCard(item, index, false))}</div>
-              {!displayedEngineRows.length ? <p className="mt-3 text-xs text-slate-600">No classified computed outputs were returned for this snapshot.</p> : null}
-            </section>
-            <section className="rounded-xl border border-amber-100 bg-amber-50/30 p-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-xs font-semibold text-slate-900">Source-reported metrics</h3>
-                <StatusPill tone="amber">External source</StatusPill>
-              </div>
-              <p className="mt-1 text-[10px] leading-4 text-slate-600">Source observations are disclosed separately, with their own source, measurement period and supplied status.</p>
-              <div className="mt-3 space-y-2">{displayedSourceRows.slice(0, 4).map((item, index) => metricCard(item, index, true))}</div>
-              {!displayedSourceRows.length ? <p className="mt-3 text-xs text-slate-600">No source-reported values were disclosed in the current claim snapshot. Inventory counts do not imply values were supplied.</p> : null}
-            </section>
+          <div className="mt-4">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-xs font-semibold text-slate-900">Claim metric register</h3>
+              <span className="text-[9px] text-slate-500">TTL-computed outputs first · source-reported values remain distinct</span>
+            </div>
+            <div className="grid gap-2 sm:grid-cols-2" data-testid="ptl-analytics-metric-grid">
+              {visibleMetricRows.map((row) => metricCard(row.item, row.index, row.sourceReported))}
+            </div>
+            {!metricRows.length ? <p className="mt-3 rounded-lg border border-dashed border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">No classified metric values were returned for this claim. Inventory counts do not imply that individual values were supplied.</p> : null}
           </div>
-          {(analytics?.warnings?.length ?? 0) || (analytics?.limitations?.length ?? 0) ? (
-            <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-[10px] leading-5 text-amber-950">{[...(analytics?.warnings ?? []), ...(analytics?.limitations ?? [])].filter(Boolean).slice(0, 3).join(" ")}</p>
+          {metricRows.length ? (
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3" data-testid="ptl-analytics-pagination">
+              <span className="text-[10px] text-slate-500">Showing {safeMetricPage * metricPageSize + 1}–{Math.min(metricRows.length, (safeMetricPage + 1) * metricPageSize)} of {metricRows.length} metrics · computed outputs first</span>
+              <div className="flex gap-2">
+                <button type="button" onClick={() => setMetricPage((value) => Math.max(0, value - 1))} disabled={safeMetricPage === 0} className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-[10px] font-semibold text-slate-700 disabled:opacity-40">Previous</button>
+                <button type="button" onClick={() => setMetricPage((value) => Math.min(metricPageCount - 1, value + 1))} disabled={safeMetricPage >= metricPageCount - 1} className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-[10px] font-semibold text-slate-700 disabled:opacity-40">Next</button>
+              </div>
+            </div>
+          ) : null}
+          {uniqueMessages([...(analytics?.warnings ?? []), ...(analytics?.limitations ?? [])]).length ? (
+            <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-[10px] leading-5 text-amber-950" data-testid="ptl-analytics-limitations">
+              <div className="font-semibold">Source and analytics limitations</div>
+              <ul className="mt-1 list-disc space-y-1 pl-4">
+                {uniqueMessages([...(analytics?.warnings ?? []), ...(analytics?.limitations ?? [])]).slice(0, 3).map((message) => <li key={message}>{message}</li>)}
+              </ul>
+            </div>
           ) : null}
         </>
       )}
