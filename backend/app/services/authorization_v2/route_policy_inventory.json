@@ -20271,6 +20271,46 @@
         "The route retains the existing ptl.governance.publications.read route-policy dependency and the existing publication-governance page entitlement dependency.",
         "No new policy ID, capability, permission grant, route handler, router registration, database object, schema migration, or production data change is introduced."
       ]
+    },
+    {
+      "date": "2026-12-26",
+      "change": "members_v2_generic_elevated_permission_route_reconciliation",
+      "source_artifact": "PR #104 generic scope-bound member elevated permission workflow",
+      "prior_router_registration_count": 64,
+      "router_registration_count": 64,
+      "prior_route_registration_count": 726,
+      "route_registration_count": 725,
+      "prior_unique_method_path_count": 722,
+      "unique_method_path_count": 721,
+      "known_duplicate_method_path_groups": 4,
+      "added_active_routes": [
+        "POST|/api/workspaces/{workspace_id}/members/{user_id}/elevated-permissions|app.api.routes.members_v2.request_workspace_member_elevated_permission_v2"
+      ],
+      "retired_active_routes": [
+        "GET|/api/workspaces/{workspace_id}/members/me/elevated-permissions|app.api.routes.members_v2.get_self_ptl_approval_status_v2",
+        "POST|/api/workspaces/{workspace_id}/members/me/elevated-permissions|app.api.routes.members_v2.request_self_ptl_approval_v2"
+      ],
+      "policy_bindings": {
+        "generic_member_elevated_permission": {
+          "required_domain": "administration",
+          "minimum_level": "operating",
+          "additional_access": [
+            "MEMBERSHIP_MANAGE",
+            "ADMINISTRATION_ADMINISTER",
+            "feature.administration.members.manage"
+          ],
+          "selected_member_requirement": "existing active Operating grant in the exact requested domain and scope",
+          "independent_approval_required": true,
+          "formal_route_policy_added": false
+        }
+      },
+      "notes": [
+        "Removes the PTL-specific member self-request GET and POST routes and replaces them with one administrator-managed generic domain/action/scope request route inside Edit identity / access.",
+        "The generic route requires an existing active member assignment, an exact active Operating domain grant and its scope, valid catalogue domain/action pair, bounded expiry, and no existing pending/live grant for the same action and scope.",
+        "The request creates only a pending elevated grant, does not alter the base member assignment or existing grants, and remains subject to independent approval.",
+        "IIS is explicitly excluded from the generic endpoint and selector; its case-specific reviewer and approver model remains unchanged.",
+        "PTL report-publication submission remains Operating-level; Approve and Publish remain separate elevated actions."
+      ]
     }
   ]
 }
