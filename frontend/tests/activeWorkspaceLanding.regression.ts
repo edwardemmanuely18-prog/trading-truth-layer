@@ -159,6 +159,67 @@ check(
   "Claim Operations uses the exact overview page decision",
 );
 
+const evidenceAcquisitionOnly = navigation({ evidence_acquisition: "read_only" });
+check(
+  resolveWorkspaceLandingPath(1, evidenceAcquisitionOnly, baseAuthorization),
+  "/workspace/1/evidence-acquisition",
+  "Evidence Acquisition uses its existing domain and API authorization",
+);
+
+const evidenceExplorerOnly = navigation({ evidence_registry: "operating" });
+check(
+  resolveWorkspaceLandingPath(1, evidenceExplorerOnly, baseAuthorization),
+  "/workspace/1/evidence-explorer",
+  "Evidence Explorer uses its existing domain and API authorization",
+);
+
+const iisOnly = navigation(
+  { iis: "operating" },
+  { "feature.iis.access": true },
+);
+check(
+  resolveWorkspaceLandingPath(1, iisOnly, baseAuthorization),
+  "/workspace/1/institutional-investigation-v2",
+  "IIS landing requires the verified parent commercial gate",
+);
+
+const marketEnvironmentOnly = navigation({ market_environment: "read_only" });
+check(
+  resolveWorkspaceLandingPath(1, marketEnvironmentOnly, baseAuthorization),
+  "/workspace/1/market-environment",
+  "Market Environment uses its existing domain and API authorization",
+);
+
+const membersOnly = navigation(
+  { administration: "read_only" },
+  { "feature.administration.page.members.access": true },
+);
+check(
+  resolveWorkspaceLandingPath(1, membersOnly, baseAuthorization),
+  "/workspace/1/members",
+  "Members uses its exact commercial page gate",
+);
+
+const rolesOnly = navigation(
+  { administration: "read_only" },
+  { "feature.administration.page.roles_permissions.access": true },
+);
+check(
+  resolveWorkspaceLandingPath(1, rolesOnly, baseAuthorization),
+  "/workspace/1/roles",
+  "Roles uses its exact commercial page gate",
+);
+
+const billingOnly = navigation(
+  { administration: "read_only" },
+  { "feature.administration.page.billings.access": true },
+);
+check(
+  resolveWorkspaceLandingPath(1, billingOnly, baseAuthorization),
+  "/workspace/1/billing",
+  "Billing uses its exact commercial page gate",
+);
+
 const administrationOnly = navigation(
   { administration: "read_only" },
   { "feature.administration.iean.access": true },
@@ -200,4 +261,4 @@ check(
   "External redirect targets are ignored",
 );
 
-console.log("TTL permission-aware workspace landing regression: PASS (13 scenarios)");
+console.log("TTL permission-aware workspace landing regression: PASS (20 scenarios)");
