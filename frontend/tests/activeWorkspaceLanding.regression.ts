@@ -8,7 +8,16 @@ import {
 const baseAuthorization: WorkspaceLandingAuthorizationSnapshot = {
   workspace_id: 1,
   membership_status: "active",
-  capabilities: ["verification.read", "claims.read"],
+  capabilities: [
+    "verification.read",
+    "claims.read",
+    "evidence.acquisition.read",
+    "investigation.read",
+    "intelligence.read",
+    "membership.read",
+    "role.read",
+    "billing.read",
+  ],
 };
 
 function navigation(
@@ -137,16 +146,41 @@ check(
 
 const pageWithoutDomainAccess = navigation(
   { trust_intelligence: "no_access" },
-  { "feature.trust_intelligence.page.overview.access": true },
+  {
+    "feature.trust_intelligence.page.overview.access": true,
+    "feature.trust_intelligence.core": true,
+  },
 );
 check(
   resolveWorkspaceLandingPath(
     1,
     pageWithoutDomainAccess,
-    { ...baseAuthorization, capabilities: [] },
+    { ...baseAuthorization, capabilities: ["intelligence.read"] },
   ),
   "/workspace/1/access",
   "A page decision does not replace effective domain access",
+);
+
+const trustIntelligenceOnly = navigation(
+  { trust_intelligence: "read_only" },
+  {
+    "feature.trust_intelligence.page.overview.access": true,
+    "feature.trust_intelligence.core": true,
+  },
+);
+check(
+  resolveWorkspaceLandingPath(1, trustIntelligenceOnly, baseAuthorization),
+  "/workspace/1/trust-intelligence",
+  "Trust Intelligence requires overview and core grants plus intelligence.read",
+);
+check(
+  resolveWorkspaceLandingPath(
+    1,
+    trustIntelligenceOnly,
+    { ...baseAuthorization, capabilities: [] },
+  ),
+  "/workspace/1/access",
+  "Trust Intelligence cannot open without intelligence.read",
 );
 
 const claimOperationsOnly = navigation(
@@ -159,35 +193,98 @@ check(
   "Claim Operations uses the exact overview page decision",
 );
 
-const evidenceAcquisitionOnly = navigation({ evidence_acquisition: "read_only" });
+const evidenceAcquisitionOnly = navigation(
+  { evidence_acquisition: "read_only" },
+  { "feature.evidence.acquisition.access": true },
+);
 check(
   resolveWorkspaceLandingPath(1, evidenceAcquisitionOnly, baseAuthorization),
   "/workspace/1/evidence-acquisition",
-  "Evidence Acquisition uses its existing domain and API authorization",
+  "Evidence Acquisition requires its exact commercial gate and read capability",
+);
+check(
+  resolveWorkspaceLandingPath(
+    1,
+    evidenceAcquisitionOnly,
+    { ...baseAuthorization, capabilities: [] },
+  ),
+  "/workspace/1/access",
+  "Evidence Acquisition cannot open without its API read capability",
 );
 
-const evidenceExplorerOnly = navigation({ evidence_registry: "operating" });
+const evidenceExplorerOnly = navigation(
+  { evidence_registry: "operating" },
+  { "feature.evidence.registry.core": true },
+);
 check(
   resolveWorkspaceLandingPath(1, evidenceExplorerOnly, baseAuthorization),
   "/workspace/1/evidence-explorer",
-  "Evidence Explorer uses its existing domain and API authorization",
+  "Evidence Explorer requires the Registry core grant used by its API",
+);
+check(
+  resolveWorkspaceLandingPath(
+    1,
+    navigation(
+      { evidence_registry: "operating" },
+      { "feature.evidence.registry.core": false },
+    ),
+    baseAuthorization,
+  ),
+  "/workspace/1/access",
+  "Evidence Explorer is unavailable without its Registry core grant",
 );
 
 const iisOnly = navigation(
   { iis: "operating" },
-  { "feature.iis.access": true },
+  {
+    "feature.iis.access": true,
+    "feature.iis.page.case_portfolio.access": true,
+  },
 );
 check(
   resolveWorkspaceLandingPath(1, iisOnly, baseAuthorization),
   "/workspace/1/institutional-investigation-v2",
-  "IIS landing requires the verified parent commercial gate",
+  "IIS landing requires parent and case-portfolio commercial gates plus investigation.read",
+);
+check(
+  resolveWorkspaceLandingPath(
+    1,
+    navigation({ iis: "operating" }, { "feature.iis.access": true }),
+    baseAuthorization,
+  ),
+  "/workspace/1/access",
+  "IIS cannot open its case portfolio without the case-portfolio page grant",
+);
+check(
+  resolveWorkspaceLandingPath(
+    1,
+    iisOnly,
+    { ...baseAuthorization, capabilities: [] },
+  ),
+  "/workspace/1/access",
+  "IIS cannot open without the workspace investigation read capability",
 );
 
-const marketEnvironmentOnly = navigation({ market_environment: "read_only" });
+const marketEnvironmentOnly = navigation(
+  { market_environment: "read_only" },
+  { "feature.market_environment.page.overview.access": true },
+);
 check(
   resolveWorkspaceLandingPath(1, marketEnvironmentOnly, baseAuthorization),
   "/workspace/1/market-environment",
-  "Market Environment uses its existing domain and API authorization",
+  "Market Environment requires its exact overview page entitlement",
+);
+check(
+  resolveWorkspaceLandingPath(
+    1,
+    navigation(
+      { market_environment: "read_only" },
+      { "feature.market_environment.page.overview.access": false },
+    ),
+    baseAuthorization,
+  ),
+  "/workspace/1/access",
+  "Market Environment cannot open when its overview entitlement is denied",
 );
 
 const membersOnly = navigation(
@@ -197,7 +294,16 @@ const membersOnly = navigation(
 check(
   resolveWorkspaceLandingPath(1, membersOnly, baseAuthorization),
   "/workspace/1/members",
-  "Members uses its exact commercial page gate",
+  "Members requires its page entitlement and membership.read",
+);
+check(
+  resolveWorkspaceLandingPath(
+    1,
+    membersOnly,
+    { ...baseAuthorization, capabilities: [] },
+  ),
+  "/workspace/1/access",
+  "Members cannot open without membership.read",
 );
 
 const rolesOnly = navigation(
@@ -207,7 +313,16 @@ const rolesOnly = navigation(
 check(
   resolveWorkspaceLandingPath(1, rolesOnly, baseAuthorization),
   "/workspace/1/roles",
-  "Roles uses its exact commercial page gate",
+  "Roles requires its page entitlement and role.read",
+);
+check(
+  resolveWorkspaceLandingPath(
+    1,
+    rolesOnly,
+    { ...baseAuthorization, capabilities: [] },
+  ),
+  "/workspace/1/access",
+  "Roles cannot open without role.read",
 );
 
 const billingOnly = navigation(
@@ -217,7 +332,16 @@ const billingOnly = navigation(
 check(
   resolveWorkspaceLandingPath(1, billingOnly, baseAuthorization),
   "/workspace/1/billing",
-  "Billing uses its exact commercial page gate",
+  "Billing requires its page decision and billing.read capability",
+);
+check(
+  resolveWorkspaceLandingPath(
+    1,
+    billingOnly,
+    { ...baseAuthorization, capabilities: [] },
+  ),
+  "/workspace/1/access",
+  "Billing cannot open without billing.read",
 );
 
 const administrationOnly = navigation(
@@ -261,4 +385,4 @@ check(
   "External redirect targets are ignored",
 );
 
-console.log("TTL permission-aware workspace landing regression: PASS (20 scenarios)");
+console.log("TTL permission-aware workspace landing regression: PASS (30 scenarios)");
