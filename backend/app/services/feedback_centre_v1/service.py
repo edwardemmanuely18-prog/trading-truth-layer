@@ -1801,6 +1801,7 @@ def list_platform_feedback_operations_queue(
 _FEEDBACK_INTELLIGENCE_MODEL = "ttl-lexicon-sentiment-v1"
 _FEEDBACK_INTELLIGENCE_PROMPT_VERSION = "lexicon-v1"
 _FEEDBACK_INTELLIGENCE_MAX_CANDIDATES = 500
+_FEEDBACK_INTELLIGENCE_MIN_BUCKET_SIZE = 3
 _FEEDBACK_INTELLIGENCE_POSITIVE = frozenset({
     "clear", "easy", "excellent", "fast", "helpful", "intuitive", "love", "reliable",
     "smooth", "stable", "useful", "great", "good", "accurate", "works", "worked",
@@ -1873,6 +1874,8 @@ def score_feedback_sentiment(value: str) -> dict[str, Any]:
         sentiment = "positive"
     elif net < 0:
         sentiment = "negative"
+    elif matched == 0:
+        sentiment = "unspecified"
     else:
         sentiment = "neutral"
     confidence = 0.35 if matched == 0 else min(0.95, 0.50 + (abs(net) / max(matched, 1)) * 0.45)
@@ -1905,24 +1908,32 @@ def get_feedback_intelligence_overview(db: Session, *, days: int = 90) -> dict[s
         FeedbackItemV1.feedback_type_code != "security_privacy",
     )
     total = int(base.count())
-    by_status = {
-        str(code): int(count) for code, count in base.with_entities(
-            FeedbackItemV1.workflow_status, func.count(FeedbackItemV1.feedback_id)
-        ).group_by(FeedbackItemV1.workflow_status).all()
-    }
-    by_type = {
-        str(code): int(count) for code, count in base.with_entities(
-            FeedbackItemV1.feedback_type_code, func.count(FeedbackItemV1.feedback_id)
-        ).group_by(FeedbackItemV1.feedback_type_code).all()
-    }
-    by_sentiment = {
-        str(code): int(count) for code, count in base.with_entities(
-            FeedbackItemV1.sentiment_code, func.count(FeedbackItemV1.feedback_id)
-        ).group_by(FeedbackItemV1.sentiment_code).all()
-    }
-    day_rows = base.with_entities(
+    raw_status = base.with_entities(
+        FeedbackItemV1.workflow_status, func.count(FeedbackItemV1.feedback_id)
+    ).group_by(FeedbackItemV1.workflow_status).all()
+    raw_type = base.with_entities(
+        FeedbackItemV1.feedback_type_code, func.count(FeedbackItemV1.feedback_id)
+    ).group_by(FeedbackItemV1.feedback_type_code).all()
+    raw_sentiment = base.with_entities(
+        FeedbackItemV1.sentiment_code, func.count(FeedbackItemV1.feedback_id)
+    ).group_by(FeedbackItemV1.sentiment_code).all()
+    raw_days = base.with_entities(
         func.date(FeedbackItemV1.created_at), func.count(FeedbackItemV1.feedback_id)
     ).group_by(func.date(FeedbackItemV1.created_at)).order_by(func.date(FeedbackItemV1.created_at)).all()
+    threshold = _FEEDBACK_INTELLIGENCE_MIN_BUCKET_SIZE
+    by_status = {str(code): int(count) for code, count in raw_status if int(count) >= threshold}
+    by_type = {str(code): int(count) for code, count in raw_type if int(count) >= threshold}
+    by_sentiment = {str(code): int(count) for code, count in raw_sentiment if int(count) >= threshold}
+    daily_trend = [
+        {"date": day.isoformat(), "count": int(count)}
+        for day, count in raw_days if int(count) >= threshold
+    ]
+    suppressed = (
+        sum(1 for _code, count in raw_status if int(count) < threshold)
+        + sum(1 for _code, count in raw_type if int(count) < threshold)
+        + sum(1 for _code, count in raw_sentiment if int(count) < threshold)
+        + sum(1 for _day, count in raw_days if int(count) < threshold)
+    )
     unresolved = sum(count for status, count in by_status.items() if status not in {"RESOLVED", "DUPLICATE", "CLOSED"})
     return {
         "period_days": int(days),
@@ -1931,7 +1942,9 @@ def get_feedback_intelligence_overview(db: Session, *, days: int = 90) -> dict[s
         "by_status": by_status,
         "by_type": by_type,
         "reported_sentiment": by_sentiment,
-        "daily_trend": [{"date": day.isoformat(), "count": int(count)} for day, count in day_rows],
+        "daily_trend": daily_trend,
+        "minimum_bucket_size": threshold,
+        "suppressed_bucket_count": suppressed,
         "excludes_security_privacy": True,
     }
 
@@ -1973,28 +1986,49 @@ def get_feedback_intelligence_product_areas(db: Session, *, days: int = 90) -> d
         sentiment_by_area.setdefault(str(area), {})[str(sentiment)] = int(count)
     unresolved_by_area = {str(area): int(count) for area, count in unresolved_rows}
     areas = []
+    threshold = _FEEDBACK_INTELLIGENCE_MIN_BUCKET_SIZE
+    suppressed_areas = 0
+    suppressed_sentiment_buckets = 0
     for area, count in area_counts:
+        if int(count) < threshold:
+            suppressed_areas += 1
+            continue
         code = str(area)
-        reported = sentiment_by_area.get(code, {})
+        raw_sentiment = sentiment_by_area.get(code, {})
+        reported = {
+            sentiment: bucket_count for sentiment, bucket_count in raw_sentiment.items()
+            if bucket_count >= threshold
+        }
+        suppressed_sentiment_buckets += sum(
+            1 for bucket_count in raw_sentiment.values() if bucket_count < threshold
+        )
+        unresolved_count = unresolved_by_area.get(code, 0)
         areas.append({
             "product_area_code": code,
             "product_area_label": labels.get(code, code.replace("_", " ").title()),
             "feedback_count": int(count),
-            "unresolved_count": unresolved_by_area.get(code, 0),
+            "unresolved_count": unresolved_count if unresolved_count >= threshold else None,
             "reported_sentiment": reported,
         })
     areas.sort(key=lambda row: (-row["feedback_count"], row["product_area_code"]))
-    return {"period_days": int(days), "areas": areas, "excludes_security_privacy": True}
+    return {
+        "period_days": int(days),
+        "minimum_bucket_size": threshold,
+        "suppressed_area_count": suppressed_areas,
+        "suppressed_sentiment_bucket_count": suppressed_sentiment_buckets,
+        "areas": areas,
+        "excludes_security_privacy": True,
+    }
 
 
 def get_feedback_recurring_clusters(
-    db: Session, *, days: int = 90, min_cluster_size: int = 2, limit: int = 20
+    db: Session, *, days: int = 90, min_cluster_size: int = 3, limit: int = 20
 ) -> dict[str, Any]:
     """Detect recurring text patterns on a bounded candidate set; return aggregates only."""
     import hashlib
 
     cutoff = _feedback_intelligence_cutoff(days)
-    if not 2 <= int(min_cluster_size) <= 10 or not 1 <= int(limit) <= 50:
+    if not 3 <= int(min_cluster_size) <= 10 or not 1 <= int(limit) <= 50:
         raise ValueError("FEEDBACK_INTELLIGENCE_CLUSTER_LIMIT_OUT_OF_RANGE")
     query = db.query(
         FeedbackItemV1.feedback_id,
@@ -2059,10 +2093,14 @@ def get_feedback_recurring_clusters(
             member_ids = sorted(str(records[idx]["id"]) for idx in members)
             digest = hashlib.sha256((area + "|" + type_code + "|" + "|".join(member_ids)).encode("utf-8")).hexdigest()[:12].upper()
             member_rows = [records[idx] for idx in members]
-            sentiment_counts: dict[str, int] = {}
+            raw_sentiment_counts: dict[str, int] = {}
             for member in member_rows:
                 sentiment = str(member["sentiment"])
-                sentiment_counts[sentiment] = sentiment_counts.get(sentiment, 0) + 1
+                raw_sentiment_counts[sentiment] = raw_sentiment_counts.get(sentiment, 0) + 1
+            sentiment_counts = {
+                sentiment: count for sentiment, count in raw_sentiment_counts.items()
+                if count >= _FEEDBACK_INTELLIGENCE_MIN_BUCKET_SIZE
+            }
             similarities = [score for (left, right), score in edge_scores.items() if left in members and right in members]
             clusters.append({
                 "cluster_reference": f"FC-{digest}",
@@ -2078,6 +2116,7 @@ def get_feedback_recurring_clusters(
     return {
         "period_days": int(days),
         "minimum_cluster_size": int(min_cluster_size),
+        "minimum_bucket_size": _FEEDBACK_INTELLIGENCE_MIN_BUCKET_SIZE,
         "candidate_limit": _FEEDBACK_INTELLIGENCE_MAX_CANDIDATES,
         "scanned_items": len(candidates),
         "truncated": truncated,
