@@ -12,7 +12,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import uuid4
 
-from .discovery import collect_host_inventory, discover_local_providers
+from .discovery import discover_local_providers
+from .inventory import collect_host_inventory
 from .inventory_projection import build_inventory_projection
 from .state import AgentStateStore
 
