@@ -381,6 +381,15 @@ def _private_b2_storage(client):
     )
 
 
+def test_backblaze_b2_adapter_never_uses_account_wide_head_bucket():
+    class NoHeadBucket(_FakeB2):
+        def head_bucket(self, **_kwargs):
+            raise AssertionError("bucket-restricted key must not need HeadBucket/listAllBucketNames")
+
+    storage = _private_b2_storage(NoHeadBucket())
+    assert storage.backblaze_b2 is True
+
+
 def test_backblaze_b2_adapter_accepts_private_owner_only_encrypted_versioned_bucket():
     client = _FakeB2()
     storage = _private_b2_storage(client)
