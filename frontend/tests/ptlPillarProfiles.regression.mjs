@@ -205,6 +205,8 @@ check(workspace.includes("className=\"min-w-0 rounded-lg border border-slate-200
 check(workspace.includes("formatPresentationText(item.interpretation).slice(0, 240)"), "compact analytics cards preserve readable extended interpretation detail");
 check(workspace.includes("function formatPresentationText") && workspace.includes("raw.replace(/_/g, \" \")"), "all underscores in source-provided presentation text are normalized");
 check(workspace.includes("replace(/\\bV\\d+\\b/gi, \"\")"), "standalone V-number presentation tokens are removed from display labels");
+check(workspace.includes("replace(/\\b[A-Z0-9]+(?:_[A-Z0-9]+)+\\b/g, (token) => displayLabel(token))"), "all-caps underscore phrases are converted to readable labels");
+check(workspace.includes("replace(/\\s*[,·]\\s*\\bV\\d+\\b/gi, \"\")"), "version suffix cleanup does not leave dangling punctuation");
 check(workspace.includes("text-[11px] leading-5 text-slate-600") && workspace.includes("text-[10px] leading-5 text-slate-600"), "CEI summary detail typography is slightly larger and more readable");
 check(workspace.includes("formatPresentationText(detail)") && workspace.includes("formatPresentationText(item.limitation)") && workspace.includes("formatPresentationText(item.recommended_next_step)"), "all CEI detail, limitation and next-step prose is humanized");
 check(workspace.includes(">Coverage areas</div>") && !workspace.includes("Canonical examples / coverage areas"), "pillar overview uses the Coverage areas heading only");
