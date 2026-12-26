@@ -41,6 +41,11 @@ from app.services.provider_connections.credential_references import (
 )
 
 
+# These provider records are append-only. The runtime role intentionally has
+# SELECT/INSERT but no UPDATE privilege on them; mutable enrollment and connector
+# parent rows are locked instead to serialize state transitions without widening
+# database privileges.
+
 ENROLLMENT_TTL_MINUTES = 20
 DISCOVERY_SNAPSHOT_TTL_MINUTES = 10
 _IDEMPOTENCY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$")
@@ -869,7 +874,7 @@ class ProviderEnrollmentService:
                 ProviderAccountDiscoverySnapshotModel.revision == str(revision),
                 ProviderAccountDiscoverySnapshotModel.expires_at > now,
             )
-            .with_for_update()
+            
             .first()
         )
         if snapshot is None:
@@ -998,7 +1003,7 @@ class ProviderEnrollmentService:
                 ProviderConnectionAccountBindingModel.workspace_id == int(workspace_id),
                 ProviderConnectionAccountBindingModel.enrollment_id == row.id,
             )
-            .with_for_update()
+            
             .first()
         )
         if row.status == "completed" and existing is not None:
@@ -1033,7 +1038,7 @@ class ProviderEnrollmentService:
                 ProviderAccountDiscoverySnapshotModel.revision == row.selected_snapshot_revision,
                 ProviderAccountDiscoverySnapshotModel.expires_at > _utcnow(),
             )
-            .with_for_update()
+            
             .first()
         )
         if snapshot is None:
@@ -1647,7 +1652,7 @@ class ProviderEnrollmentService:
                     ProviderConnectionAccountBindingModel.workspace_id == int(workspace_id),
                     ProviderConnectionAccountBindingModel.enrollment_id == enrollment.id,
                 )
-                .with_for_update()
+                
                 .first()
             )
             selected_ref = str(enrollment.selected_account_ref)

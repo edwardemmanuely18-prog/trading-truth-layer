@@ -21,6 +21,11 @@ from app.models.provider_enrollment import (
     ProviderConnectorCommandModel,
     ProviderConnectorModel,
 )
+# These provider records are append-only. The runtime role intentionally has
+# SELECT/INSERT but no UPDATE privilege on them; mutable enrollment and connector
+# parent rows are locked instead to serialize state transitions without widening
+# database privileges.
+
 from app.services.provider_connections.enrollment_v2 import (
     PROVIDER_ENROLLMENT_CATALOG,
     ProviderEnrollmentError,
@@ -587,7 +592,7 @@ class NativeConnectorEnrollmentAdapter:
                 ProviderConnectionAccountBindingModel.workspace_id == int(workspace_id),
                 ProviderConnectionAccountBindingModel.enrollment_id == enrollment.id,
             )
-            .with_for_update()
+            
             .first()
         )
         if enrollment.status == "completed":
@@ -634,7 +639,7 @@ class NativeConnectorEnrollmentAdapter:
                 ProviderAccountDiscoverySnapshotModel.connector_id.is_not(None),
                 ProviderAccountDiscoverySnapshotModel.expires_at > datetime.now(timezone.utc),
             )
-            .with_for_update()
+            
             .first()
         )
         if snapshot is None or not snapshot.connector_id:
@@ -942,7 +947,7 @@ class NativeConnectorEnrollmentAdapter:
                 ProviderConnectionAccountBindingModel.workspace_id == int(workspace_id),
                 ProviderConnectionAccountBindingModel.enrollment_id == enrollment.id,
             )
-            .with_for_update()
+            
             .first()
         )
         selected_account_ref = str(enrollment.selected_account_ref)

@@ -13,7 +13,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from pydantic import SecretStr
 from sqlalchemy import create_engine
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.orm import Query, Session, sessionmaker
 
 from app.core.config import settings
 from app.core.db import Base
@@ -1129,6 +1129,69 @@ def test_account_discovery_reuses_fresh_snapshot_and_revisions_expired_refresh(e
         .one()
     )
     assert refreshed_row.snapshot_sha256 == original_hash
+
+
+def test_selection_and_finalization_lock_mutable_rows_only(enrollment_context, monkeypatch):
+    service, db = enrollment_context
+    created = _create(
+        service,
+        db,
+        idempotency_key="enrollment-row-lock-boundary-0001",
+    )
+    enrollment_id = created["enrollment_id"]
+    _authorize(service, db, enrollment_id)
+    snapshot = service.persist_discovery_snapshot(
+        db,
+        workspace_id=41,
+        enrollment_id=enrollment_id,
+        user_id=72,
+        accounts=[
+            {
+                "account_id": "RUNTIME-PRIVILEGE-ACCOUNT",
+                "account_name": "Runtime privilege demo",
+                "environment": "demo",
+                "eligible": True,
+            }
+        ],
+    )
+    account_ref = snapshot["accounts"][0]["account_ref"]
+    locked_entities = []
+    original_with_for_update = Query.with_for_update
+
+    def track_row_lock(query, *args, **kwargs):
+        entity = query.column_descriptions[0].get("entity")
+        locked_entities.append(entity)
+        return original_with_for_update(query, *args, **kwargs)
+
+    monkeypatch.setattr(Query, "with_for_update", track_row_lock)
+
+    selected = service.select_account(
+        db,
+        workspace_id=41,
+        enrollment_id=enrollment_id,
+        user_id=72,
+        snapshot_id=snapshot["snapshot_id"],
+        revision=snapshot["revision"],
+        account_ref=account_ref,
+    )
+    assert selected["status"] == "account_selected"
+    assert ProviderEnrollmentModel in locked_entities
+    assert ProviderAuthorizationModel in locked_entities
+    assert ProviderAccountDiscoverySnapshotModel not in locked_entities
+
+    locked_entities.clear()
+    finalized = service.finalize_enrollment(
+        db,
+        workspace_id=41,
+        enrollment_id=enrollment_id,
+        user_id=72,
+        provider_connection_id="41:TestOAuth:Runtime privilege demo",
+    )
+    assert finalized["status"] == "completed"
+    assert ProviderEnrollmentModel in locked_entities
+    assert ProviderAuthorizationModel in locked_entities
+    assert ProviderAccountDiscoverySnapshotModel not in locked_entities
+    assert ProviderConnectionAccountBindingModel not in locked_entities
 
 
 def test_account_selection_replay_is_idempotent_but_cannot_change_approved_account(enrollment_context):
