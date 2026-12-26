@@ -143,9 +143,8 @@ def test_transport_discovers_pairs_and_heartbeats_without_claiming_provider_comm
     assert pairing_client.calls[0]["enrollment_id"] == enrollment_id
     assert pairing_client.calls[0]["provider_key"] == "metatrader_5"
     assert command_client.heartbeats == [enrollment_id]
-    # The canonical catalog provider key is mapped to the local MT5 executor.
-    # An empty queue is still claimed only for the supported provider.
-    assert command_client.claims == 1
+    # No adapter executor is registered in the shared foundation yet.
+    assert command_client.claims == 0
     assert command_client.completions == []
 
 
@@ -193,7 +192,8 @@ def test_transport_repairs_only_expired_connector_credentials_and_retries_heartb
     assert pairing_client.calls[1]["force_repair"] is True
     assert pairing_client.calls[1]["workspace_id"] == 41
     assert pairing_client.calls[1]["enrollment_id"] == enrollment_id
-    assert command_client.claims == 1
+    # Credential repair and heartbeat do not activate provider command execution.
+    assert command_client.claims == 0
     assert command_client.completions == []
 
 
@@ -257,3 +257,50 @@ def test_transport_never_claims_commands_for_providers_without_an_accepted_execu
         assert count == 0
         assert command_client.claims == 0
         assert command_client.completions == []
+
+
+
+def test_transport_runs_only_an_explicitly_registered_adapter_executor(tmp_path: Path) -> None:
+    enrollment_id = str(uuid.uuid4())
+    command_id = str(uuid.uuid4())
+    state_store = AgentStateStore(tmp_path / "agent-state.json")
+    command_client = FakeCommandClient(
+        str(uuid.uuid4()),
+        commands=[{
+            "command_id": command_id,
+            "command_type": "adapter.read_only_sync",
+            "payload": {"scope": "approved"},
+        }],
+    )
+    expected = {"success": True, "verified": True, "provider_key": "test_adapter", "records": []}
+    calls = []
+
+    def executor(command, current_state_store):
+        calls.append((command, current_state_store))
+        return expected
+
+    transport = AgentTransportClient(
+        identity=_device_identity(),
+        state_store=state_store,
+        logger=logging.getLogger("ttl_windows_agent.tests"),
+        provider_connector_command_client=command_client,
+        provider_connector_executors={"test_adapter": executor},
+    )
+    completed = asyncio.run(transport._process_provider_connector_commands(
+        enrollment_id=enrollment_id,
+        provider_key="test_adapter",
+    ))
+
+    assert completed == 1
+    assert command_client.claims == 1
+    assert calls == [({
+        "command_id": command_id,
+        "command_type": "adapter.read_only_sync",
+        "payload": {"scope": "approved"},
+    }, state_store)]
+    assert command_client.completions == [{
+        "enrollment_id": enrollment_id,
+        "command_id": command_id,
+        "response": expected,
+        "failed": False,
+    }]
