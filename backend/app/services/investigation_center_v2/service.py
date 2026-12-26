@@ -153,6 +153,7 @@ class InvestigationCenterService:
         claim_id: int | None = None,
         limit: int = 50,
         subject_reference: dict[str, Any] | None = None,
+        version_number: int | None = None,
     ) -> list[dict[str, Any]]:
         return self.cases.list_accessible(
             workspace_id=workspace_id,
@@ -161,6 +162,7 @@ class InvestigationCenterService:
             claim_id=claim_id,
             limit=limit,
             subject_reference=subject_reference,
+            version_number=version_number,
         )
 
     def set_status(

@@ -59,7 +59,7 @@ for (const [id, title] of sections) {
   check(catalog.includes(`id: "${id}"`) && catalog.includes(`title: "${title}"`), `shared section contract includes ${title}`);
 }
 for (const id of ["analytics", "events-timeline", "evidence-market-dependencies", "investigations"]) {
-  check(catalog.includes(`id: "${id}",`) && catalog.includes('integration: "P03_INTEGRATION"'), `${id} is explicitly marked for P03 integration`);
+  check(catalog.includes(`id: "${id}",`) && catalog.includes('integration: "AVAILABLE"'), `${id} is backed by an implemented canonical profile integration`);
 }
 
 // Directory is scoped to an existing ACTIVE PTL subject.
@@ -86,9 +86,12 @@ check(workspace.includes("claim_scan.may_have_more"), "bounded canonical claim r
 check(workspace.includes("version_number") && workspace.includes("claim.claim_id"), "claim links preserve canonical claim and version identity");
 check(workspace.includes("tvs_verification"), "Claim Governance displays the existing TVS availability projection");
 check(workspace.includes("claim_evidence_intelligence"), "Claim Governance displays the existing exact-version CEI availability projection");
-check(catalog.includes('integration: "P03_INTEGRATION"'), "canonical section contract marks P03-owned domains as pending integration");
-check(workspace.includes('section.integration === "AVAILABLE"'), "profile shell distinguishes available canonical projections from pending integrations");
-check(workspace.includes("P03 domain integration"), "profile shell labels unavailable P03 domain projections explicitly");
+check((catalog.match(/integration: "AVAILABLE",/g) ?? []).length === 6, "all six canonical profile sections are marked integrated");
+check(workspace.includes("<PTLAnalyticsSection"), "profile renders the native analytics section");
+check(workspace.includes("<PTLEventsTimelineSection"), "profile renders the Temporal Trust timeline section");
+check(workspace.includes("<PTLEvidenceMarketDependenciesSection"), "profile renders the Registry and Market Environment section");
+check(workspace.includes("<PTLInvestigationsSection"), "profile renders the purpose-authorized IIS section");
+check(!workspace.includes("function IntegrationSection("), "obsolete generic integration placeholder is removed");
 check(workspace.includes("not create evidence, compute pillar analytics, issue verification"), "PTL profile shell is explicitly read-only");
 check(!/\b(createPTLSubject|createPTLAccountSubject|activatePTLSubject|updatePTLSubject|createPTLRelationship|savePTLProfileConfiguration|createPTLPublicationDraft|savePTLOwnershipStructureDraft)\s*\(/.test(workspace), "pillar profile shell performs no PTL mutations");
 
@@ -115,6 +118,10 @@ const apiRoot = resolve(process.cwd(), "src");
 const apiSource = readFileSync(resolve(apiRoot, "lib/public-trust-layer-api.ts"), "utf8");
 check(apiSource.includes("PTLInstitutionalClaimVersionTIAnalyticsProjection"), "P03 exposes a typed exact-version TI analytics projection");
 check(apiSource.includes("PTLInstitutionalClaimVersionEventsTimeline"), "P03 exposes a typed exact-version Temporal Trust timeline");
+check(apiSource.includes("PTLInstitutionalClaimVersionAnalyticsProjection"), "P03 exposes native exact-version DAS/TPS analytics");
+check(apiSource.includes("PTLInstitutionalClaimVersionEvidenceMarketDependencies"), "P03 exposes exact-version Registry and dependency data");
+check(apiSource.includes("PTLInstitutionalClaimVersionMarketContext"), "P03 exposes the independent Market Environment response");
+check(apiSource.includes("PTLInstitutionalClaimVersionInvestigations"), "P03 exposes exact-version IIS case details");
 check(apiSource.includes("getPTLInstitutionalClaimVersionTrustIntelligenceAnalytics("), "P03 exposes the canonical TI analytics client");
 check(apiSource.includes("getPTLInstitutionalClaimVersionEventsTimeline("), "P03 exposes the bounded Temporal Trust timeline client");
 check(apiSource.includes("limit < 1 || limit > 100"), "timeline client enforces the 1–100 event limit");
@@ -122,8 +129,9 @@ check(apiSource.includes("Number.isSafeInteger(claimId)") && apiSource.includes(
 
 check(workspace.includes("PTLAnalyticsSection"), "P03 replaces the generic analytics placeholder with the analytics section");
 check(workspace.includes("PTLEventsTimelineSection"), "P03 replaces the generic event timeline placeholder");
-check(workspace.includes('pillarNumber !== 12'), "P01–P11 never substitute P12 Trust Intelligence for their own analytics authority");
-check(workspace.includes("pillar.pillar_number === 12"), "P12 alone requests the canonical Trust Intelligence profile projection");
+check(workspace.includes("if (pillarNumber === 12)"), "P12 uses the canonical Trust Intelligence analytics presentation");
+check(workspace.includes("pillar?.pillar_number === 12"), "only selected P12 claim versions request Trust Intelligence analytics");
+check(workspace.includes("getPTLInstitutionalClaimVersionAnalytics("), "P01–P11 request native exact-version DAS/TPS analytics");
 check(workspace.includes("getPTLInstitutionalClaimVersionTrustIntelligenceAnalytics("), "P12 analytics request is exact claim-version scoped");
 check(workspace.includes("getPTLInstitutionalClaimVersionEventsTimeline("), "event timeline request is exact claim-version scoped");
 check(workspace.includes("selectedClaimVersionKey"), "profile lets reviewers select the exact canonical claim version");
@@ -131,8 +139,10 @@ check(workspace.includes("setSelectedClaimVersionKey"), "selected claim-version 
 check(workspace.includes("readState.key === selectedReadKey"), "profile suppresses stale reads when claim version selection changes");
 check(workspace.includes("readState.timeline.may_be_truncated"), "timeline displays the canonical bounded-result warning");
 check(workspace.includes("No Temporal Trust event records were returned"), "timeline shows an honest empty state rather than inferred events");
-check(workspace.includes('section.id !== "overview" && section.id !== "claim-governance"') === false, "P03 section placeholders are not rendered over the integrated Analytics and Events Timeline");
-check(workspace.includes('["overview", "analytics", "events-timeline", "claim-governance"].includes(section.id)'), "other pending P03 sections remain distinct placeholders");
+check(workspace.includes("<PTLEvidenceMarketDependenciesSection"), "evidence, market and dependency content is fully wired");
+check(workspace.includes("<PTLInvestigationsSection"), "IIS investigations are wired into the shared profile");
+check(workspace.includes("getPTLInstitutionalClaimVersionMarketContext("), "Market Environment is read through its own endpoint and guard");
+check(workspace.includes("getPTLInstitutionalClaimVersionInvestigations("), "claim-specific IIS investigations are read on demand");
 check(workspace.includes("formatTimelineTimestamp"), "timeline timestamps are rendered defensively");
 
 
@@ -143,6 +153,12 @@ check(workspace.includes("View CEI, TVS & assurance"), "Claim Governance exposes
 check(workspace.includes("Claim Evidence Intelligence"), "claim detail UI presents canonical CEI");
 check(workspace.includes("TVS Verification"), "claim detail UI presents canonical TVS verification");
 check(workspace.includes("Continuous Assurance"), "claim detail UI presents continuous assurance");
+check(workspace.includes("Canonical question"), "CEI detail shows the canonical decision question");
+check(workspace.includes("Effective decision question"), "CEI detail shows the effective decision question");
+check(workspace.includes("requirementAssessments.map"), "CEI detail shows requirement-level assessments");
+check(workspace.includes("Registry quality / freshness"), "Registry panel shows evidence quality and freshness");
+check(workspace.includes("Requirement mapping"), "Registry panel shows canonical requirement mapping coverage");
+check(workspace.includes("Authorized case events"), "IIS panel shows bounded, authorized case events");
 check(workspace.includes("subject_linkage.validated"), "frontend verifies exact subject linkage");
 check(workspace.includes("detail.tvs_verification.verification_path"), "frontend links to canonical verification when available");
 

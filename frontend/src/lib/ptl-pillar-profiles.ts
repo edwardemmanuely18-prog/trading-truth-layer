@@ -197,7 +197,7 @@ export const PTL_PILLAR_PROFILE_SECTIONS: readonly PTLPillarProfileSection[] = [
     title: "Analytics",
     description: "Pillar-owned analytical observations, computed outputs, methodology, timeframe and limitations.",
     authority: "DAS; TPS for Trading and Risk; Trust Intelligence for P12 synthesis.",
-    integration: "P03_INTEGRATION",
+    integration: "AVAILABLE",
   },
   {
     id: "events-timeline",
@@ -205,7 +205,7 @@ export const PTL_PILLAR_PROFILE_SECTIONS: readonly PTLPillarProfileSection[] = [
     title: "Events Timeline",
     description: "Chronological, source-attributed events and material changes relevant to this exact pillar and subject.",
     authority: "Canonical event ledgers and temporal projections owned by the relevant TTL domains.",
-    integration: "P03_INTEGRATION",
+    integration: "AVAILABLE",
   },
   {
     id: "evidence-market-dependencies",
@@ -213,7 +213,7 @@ export const PTL_PILLAR_PROFILE_SECTIONS: readonly PTLPillarProfileSection[] = [
     title: "Evidence, Market & Dependencies",
     description: "Exact-version evidence references, applicable market context and governed cross-pillar dependencies.",
     authority: "Evidence Registry, Market Environment and Trust Intelligence dependency projections.",
-    integration: "P03_INTEGRATION",
+    integration: "AVAILABLE",
   },
   {
     id: "investigations",
@@ -221,7 +221,7 @@ export const PTL_PILLAR_PROFILE_SECTIONS: readonly PTLPillarProfileSection[] = [
     title: "Investigations",
     description: "Authorized IIS cases, findings and investigative relationships explicitly associated with this pillar.",
     authority: "Institutional Investigation System (IIS), subject to case-level access purpose and authorization.",
-    integration: "P03_INTEGRATION",
+    integration: "AVAILABLE",
   },
   {
     id: "claim-governance",

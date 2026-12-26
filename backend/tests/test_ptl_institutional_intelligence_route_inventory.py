@@ -8,17 +8,22 @@ def _backend_root() -> Path:
     return Path(__file__).resolve().parents[1]
 
 
-def test_six_institutional_intelligence_routes_are_registered_under_existing_ptl_read_policy():
+def test_ten_institutional_intelligence_routes_are_registered_under_existing_ptl_read_policy():
     inventory_path = _backend_root() / "app" / "services" / "authorization_v2" / "route_policy_inventory.json"
     inventory = json.loads(inventory_path.read_text(encoding="utf-8"))
-
+    root = "/api/workspaces/{workspace_id}/public-trust-layer/subjects/{subject_id}/institutional-intelligence"
+    module = "app.api.routes.institutional_profile_intelligence_v2"
     expected = {
-        "GET|/api/workspaces/{workspace_id}/public-trust-layer/subjects/{subject_id}/institutional-intelligence/evidence|app.api.routes.institutional_profile_intelligence_v2.get_institutional_subject_evidence",
-        "GET|/api/workspaces/{workspace_id}/public-trust-layer/subjects/{subject_id}/institutional-intelligence/claims|app.api.routes.institutional_profile_intelligence_v2.get_institutional_subject_claims",
-        "GET|/api/workspaces/{workspace_id}/public-trust-layer/subjects/{subject_id}/institutional-intelligence/investigations|app.api.routes.institutional_profile_intelligence_v2.get_institutional_subject_investigations",
-        "GET|/api/workspaces/{workspace_id}/public-trust-layer/subjects/{subject_id}/institutional-intelligence/claims/{claim_id}/versions/{version_number}/trust-intelligence-analytics|app.api.routes.institutional_profile_intelligence_v2.get_institutional_subject_claim_version_ti",
-        "GET|/api/workspaces/{workspace_id}/public-trust-layer/subjects/{subject_id}/institutional-intelligence/claims/{claim_id}/versions/{version_number}/events-timeline|app.api.routes.institutional_profile_intelligence_v2.get_institutional_subject_claim_version_events",
-        "GET|/api/workspaces/{workspace_id}/public-trust-layer/subjects/{subject_id}/institutional-intelligence/claims/{claim_id}/versions/{version_number}/evidence-assurance-detail|app.api.routes.institutional_profile_intelligence_v2.get_institutional_subject_claim_version_evidence_assurance",
+        f"GET|{root}/evidence|{module}.get_institutional_subject_evidence",
+        f"GET|{root}/claims|{module}.get_institutional_subject_claims",
+        f"GET|{root}/investigations|{module}.get_institutional_subject_investigations",
+        f"GET|{root}/claims/{{claim_id}}/versions/{{version_number}}/trust-intelligence-analytics|{module}.get_institutional_subject_claim_version_ti",
+        f"GET|{root}/claims/{{claim_id}}/versions/{{version_number}}/events-timeline|{module}.get_institutional_subject_claim_version_events",
+        f"GET|{root}/claims/{{claim_id}}/versions/{{version_number}}/evidence-assurance-detail|{module}.get_institutional_subject_claim_version_evidence_assurance",
+        f"GET|{root}/claims/{{claim_id}}/versions/{{version_number}}/analytics|{module}.get_institutional_subject_claim_version_analytics",
+        f"GET|{root}/claims/{{claim_id}}/versions/{{version_number}}/evidence-market-dependencies|{module}.get_institutional_subject_claim_version_evidence_market_dependencies",
+        f"GET|{root}/claims/{{claim_id}}/versions/{{version_number}}/market-context|{module}.get_institutional_subject_claim_version_market_context",
+        f"GET|{root}/claims/{{claim_id}}/versions/{{version_number}}/investigations|{module}.get_institutional_subject_claim_version_investigations",
     }
     rows = [row for row in inventory["routes"] if row.get("route_id") in expected]
 
@@ -27,35 +32,40 @@ def test_six_institutional_intelligence_routes_are_registered_under_existing_ptl
     assert all(row["required_domain"] == "public_trust_layer" for row in rows)
     assert all(row["minimum_level"] == "read_only" for row in rows)
     assert all(row["coverage_status"] == "v2_route_policy_registry" for row in rows)
-    ti = next(row for row in rows if row["endpoint"] == "get_institutional_subject_claim_version_ti")
-    timeline = next(row for row in rows if row["endpoint"] == "get_institutional_subject_claim_version_events")
-    assert "require_v2_intelligence_access" in ti["dependencies"]
-    assert "require_v2_optional_mapped_entitlement_feature_trust_intelligence_core" in ti["dependencies"]
-    assert "require_v2_capability_claims_read_and_optional_entitlement_feature_claim_operations_access" in ti["dependencies"]
-    assert "require_v2_capability_claims_read_and_optional_entitlement_feature_claim_operations_access" in timeline["dependencies"]
-    evidence_assurance = next(row for row in rows if row["endpoint"] == "get_institutional_subject_claim_version_evidence_assurance")
-    assert "require_v2_capability_claims_read_and_optional_entitlement_feature_claim_operations_access" in evidence_assurance["dependencies"]
-    assert "require_v2_optional_mapped_entitlement_feature_public_trust_page_public_claims_verification_records_access" in evidence_assurance["dependencies"]
-    assert evidence_assurance["policy_id"] == "ptl.subjects.read"
-    assert evidence_assurance["minimum_level"] == "read_only"
-    assert ti["policy_id"] == timeline["policy_id"] == "ptl.subjects.read"
-    assert ti["required_domain"] == timeline["required_domain"] == "public_trust_layer"
-    assert ti["minimum_level"] == timeline["minimum_level"] == "read_only"
     assert inventory["router_registration_count"] == 64
-    # The inventory is generated from the live route registry. Avoid pinning
-    # historical totals (667/663) that become stale as unrelated domains add
-    # routes; verify that the recorded totals agree with the actual rows.
     assert inventory["route_registration_count"] == len(inventory["routes"])
-    unique_method_paths = {
-        (row.get("method"), row.get("path"))
-        for row in inventory["routes"]
-    }
+    unique_method_paths = {(row.get("method"), row.get("path")) for row in inventory["routes"]}
     assert inventory["unique_method_path_count"] == len(unique_method_paths)
 
-    investigations = next(row for row in rows if row["endpoint"] == "get_institutional_subject_investigations")
+    ti = next(row for row in rows if row["endpoint"] == "get_institutional_subject_claim_version_ti")
+    timeline = next(row for row in rows if row["endpoint"] == "get_institutional_subject_claim_version_events")
+    analytics = next(row for row in rows if row["endpoint"] == "get_institutional_subject_claim_version_analytics")
+    evidence_dependencies = next(row for row in rows if row["endpoint"] == "get_institutional_subject_claim_version_evidence_market_dependencies")
+    market_context = next(row for row in rows if row["endpoint"] == "get_institutional_subject_claim_version_market_context")
+    investigations = next(row for row in rows if row["endpoint"] == "get_institutional_subject_claim_version_investigations")
+    evidence_assurance = next(row for row in rows if row["endpoint"] == "get_institutional_subject_claim_version_evidence_assurance")
+
+    claims_read = "require_v2_capability_claims_read_and_optional_entitlement_feature_claim_operations_access"
+    assert "require_v2_intelligence_access" in ti["dependencies"]
+    assert "require_v2_optional_mapped_entitlement_feature_trust_intelligence_core" in ti["dependencies"]
+    assert claims_read in timeline["dependencies"]
+    assert claims_read in analytics["dependencies"]
+    assert claims_read in evidence_dependencies["dependencies"]
+    assert claims_read in market_context["dependencies"]
+    assert claims_read in investigations["dependencies"]
+    assert claims_read in evidence_assurance["dependencies"]
+
+    assert "require_v2_domain_evidence_registry_read_only" in evidence_dependencies["dependencies"]
+    assert "require_registry_core_access" in evidence_dependencies["dependencies"]
+    assert "require_market_environment_claim_context_read_only" in market_context["dependencies"]
+    assert "require_v2_capability_investigation_read_and_feature_iis_access" in investigations["dependencies"]
     assert "X-IIS-Access-Purpose" in investigations["required_headers"]
     assert investigations["case_access_policy_required"] is True
     assert investigations["iis_subject_reference"] == "INSTITUTION"
+
+    # The separately authorized Market Environment reader is intentionally
+    # not a dependency of the Evidence Registry / Claim Operations endpoint.
+    assert "require_market_environment_claim_context_read_only" not in evidence_dependencies["dependencies"]
 
 
 def test_institutional_profile_routes_have_separate_domain_level_guards():
@@ -75,6 +85,12 @@ def test_institutional_profile_routes_have_separate_domain_level_guards():
     assert "require_v2_domain_access(\"evidence_registry\", \"read_only\")" in route_source
     assert "require_registry_core_access" in route_source
     assert "require_v2_capability_and_optional_entitlement" in route_source
+    assert "require_market_environment_page_access" in route_source
     assert "_IIS_READ" in route_source
     assert "require_case_access" in route_source
     assert "subject_reference={\"type\": \"INSTITUTION\", \"id\": profile_id}" in route_source
+    assert "CURRENT_HASH_MATCH" in route_source
+    assert "get_institutional_subject_claim_version_analytics" in route_source
+    assert "get_institutional_subject_claim_version_evidence_market_dependencies" in route_source
+    assert "get_institutional_subject_claim_version_market_context" in route_source
+    assert "get_institutional_subject_claim_version_investigations" in route_source

@@ -8,18 +8,23 @@ on:
       - "backend/app/api/routes/institutional_profile_intelligence_v2.py"
       - "backend/app/api/routes/trust_intelligence_v2.py"
       - "backend/app/services/temporal_trust_v2/**"
+      - "backend/app/services/investigation_center_v2/service.py"
+      - "backend/app/services/investigation_center_v2/repositories/**"
       - "backend/app/services/public_trust_layer_v2/institutional_intelligence.py"
       - "backend/app/services/public_trust_layer_v2/services/public_claims_service.py"
       - "backend/app/services/authorization_v2/route_policy_inventory.json"
       - "backend/tests/test_ptl_institutional_intelligence_route_import.py"
       - "backend/tests/test_ptl_institutional_intelligence_route_inventory.py"
       - "backend/tests/test_ptl_institutional_claim_tvs_detail.py"
+      - "backend/tests/test_ptl_pillar_profile_exact_version_projections.py"
       - "backend/tests/test_a0_3_route_policy_registry.py"
+      - "frontend/src/lib/ptl-pillar-profiles.ts"
       - "frontend/src/components/public-trust-layer/PTLPillarProfileWorkspace.tsx"
       - "frontend/src/lib/public-trust-layer-api.ts"
       - "frontend/tests/ptlPillarProfiles.regression.mjs"
       - ".github/workflows/ptl-p03-domain-integration-validation.yml"
 
+# PTL publication-governance CI is defined on main and validated separately; keep its workflow out of this feature branch.
 permissions:
   contents: read
 
@@ -60,6 +65,7 @@ jobs:
             app/api/routes/institutional_profile_intelligence_v2.py \
             app/api/routes/trust_intelligence_v2.py \
             app/services/temporal_trust_v2 \
+            app/services/investigation_center_v2 \
             app/services/public_trust_layer_v2/institutional_intelligence.py \
             app/services/authorization_v2
 
@@ -68,6 +74,7 @@ jobs:
           python -m pytest -q \
             tests/test_ptl_institutional_intelligence_route_import.py \
             tests/test_ptl_institutional_intelligence_route_inventory.py \
+            tests/test_ptl_pillar_profile_exact_version_projections.py \
             app/services/temporal_trust_v2/tests/test_ti07_revalidation_integrity.py \
             tests/test_a0_3_route_policy_registry.py
 
