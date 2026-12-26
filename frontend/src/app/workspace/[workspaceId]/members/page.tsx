@@ -207,7 +207,7 @@ function WorkspaceMembersPageContent() {
     () => accessProfiles.flatMap((profile) => {
       if (profile.status !== "active") return [];
       const version = [...profile.versions]
-        .filter((item) => item.status === "published")
+        .filter((version) => version.status === "published")
         .sort((left, right) => right.version_number - left.version_number)[0];
       return version ? [{ profile, version }] : [];
     }),
