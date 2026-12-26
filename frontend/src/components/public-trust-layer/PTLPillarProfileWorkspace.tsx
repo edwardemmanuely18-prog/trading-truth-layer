@@ -121,7 +121,14 @@ function summaryCount(value: unknown): number | null {
 
 function displayLabel(value: unknown, fallback = "Not labelled"): string {
   const raw = typeof value === "string" && value.trim() ? value.trim() : fallback;
-  return raw.replace(/[_-]+/g, " ").replace(/\s+/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
+  const title = raw.replace(/[_-]+/g, " ").replace(/\s+/g, " ").toLowerCase()
+    .replace(/\b\w/g, (letter) => letter.toUpperCase());
+  const acronyms: Record<string, string> = {
+    api: "API", cei: "CEI", das: "DAS", iec: "IEC", iis: "IIS",
+    kyc: "KYC", ptl: "PTL", tps: "TPS", ttl: "TTL", tvs: "TVS",
+    ucs: "UCS", utc: "UTC",
+  };
+  return title.replace(/\b(api|cei|das|iec|iis|kyc|ptl|tps|ttl|tvs|ucs|utc)\b/gi, (token) => acronyms[token.toLowerCase()]);
 }
 
 function summaryPeriod(value: unknown, regionalTime?: ClaimOperationsRegionalTime): string {
@@ -1233,7 +1240,7 @@ function PTLPillarSourcePeriodExplorer({
       const rawSummary = item.display_summary ?? item.summary ?? item.text ?? item.status;
       const summary = typeof rawSummary === "string" && rawSummary.trim()
         ? rawSummary.trim().slice(0, 240)
-        : "Evidence record linked to this exact claim version.";
+        : "Evidence record linked to this selected claim.";
       return {
         key: "CEI:" + String(item.item_id ?? item.event_id ?? index),
         track: "CEI_EVIDENCE",
@@ -1336,7 +1343,7 @@ function PTLPillarSourcePeriodExplorer({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h3 className="text-sm font-semibold text-slate-950">Unified evidence & events timeline</h3>
-          <p className="mt-1 max-w-4xl text-xs leading-5 text-slate-600">One source chronology combining CEI evidence observations, Temporal Trust events and Market Environment observations for this exact claim version.</p>
+          <p className="mt-1 max-w-4xl text-xs leading-5 text-slate-600">One source chronology combining CEI evidence observations, Temporal Trust events and Market Environment observations for the selected claim.</p>
         </div>
         <div className="flex flex-wrap gap-1.5">
           <StatusPill>{evidenceItems.length} evidence records</StatusPill>
