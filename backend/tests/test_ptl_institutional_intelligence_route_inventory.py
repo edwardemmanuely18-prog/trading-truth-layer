@@ -33,7 +33,7 @@ def test_eleven_institutional_intelligence_routes_are_registered_under_existing_
     assert all(row["required_domain"] == "public_trust_layer" for row in rows)
     assert all(row["minimum_level"] == "read_only" for row in rows)
     assert all(row["coverage_status"] == "v2_route_policy_registry" for row in rows)
-    assert inventory["router_registration_count"] == 64
+    assert inventory["router_registration_count"] == 65
     assert inventory["route_registration_count"] == len(inventory["routes"])
     unique_method_paths = {(row.get("method"), row.get("path")) for row in inventory["routes"]}
     assert inventory["unique_method_path_count"] == len(unique_method_paths)

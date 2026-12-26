@@ -451,6 +451,7 @@ export default function Navbar({ workspaceId }: Props) {
       currentPath,
       "/profile"
     );
+  const feedbackCentreActive = resolvedWorkspaceId != null && startsWithPath(currentPath, `${base}/feedback`);
   const administrationActive =
     startsWithPath(currentPath, `${base}/administration`) ||
     startsWithPath(currentPath, `${base}/members`) ||
@@ -474,9 +475,12 @@ export default function Navbar({ workspaceId }: Props) {
                           ? "investigation"
                           : publicActive
                               ? "public"
-                              : administrationActive
-                                  ? "admin"
-                                  : "dashboard";
+                              : feedbackCentreActive
+                                   ? "feedback"
+                                   : administrationActive
+                                       ? "admin"
+                                       : "dashboard";
+
   function pageEnabled(entitlementKey: string): boolean {
     if (entitlementsWorkspaceId !== resolvedWorkspaceId) return false;
     if (entitlementsState === "disabled") return true;
@@ -512,6 +516,7 @@ export default function Navbar({ workspaceId }: Props) {
     "Investigation Centre": { code: "II", descriptor: "Material Findings & Decision Impact" },
     "Public Trust Layer": { code: "PT", descriptor: "External Verification & Institutional Reliance" },
     Administration: { code: "AD", descriptor: "Workspace & Settings" },
+    "Feedback Centre": { code: "FC", descriptor: "Customer feedback and product communication" },
   };
   function domainCode(label: string) {
     return domainMeta[label]?.code ?? label.slice(0, 2).toUpperCase();
@@ -877,6 +882,13 @@ export default function Navbar({ workspaceId }: Props) {
       : pageEnabled("feature.administration.page.settings.access")
         ? settingsHref
         : administrationHref;
+  const feedbackLinks: NavItem[] = resolvedWorkspaceId
+    ? [
+        { href: `${base}/feedback`, label: "Overview", active: currentPath === `${base}/feedback` },
+        { href: `${base}/feedback/mine`, label: "My Feedback", active: startsWithPath(currentPath, `${base}/feedback/mine`) || (startsWithPath(currentPath, `${base}/feedback/`) && !startsWithPath(currentPath, `${base}/feedback/new`)) },
+        { href: `${base}/feedback/new`, label: "Submit feedback", active: startsWithPath(currentPath, `${base}/feedback/new`) },
+      ]
+    : [];
   const marketEnvironmentLinks: NavItem[] = resolvedWorkspaceId
     ? [
         { href: `${base}/market-environment`, label: "Overview", active: currentPath === `${base}/market-environment`, feature: "feature.market_environment.page.overview.access" },
@@ -894,7 +906,9 @@ export default function Navbar({ workspaceId }: Props) {
       ]
     : [];
   const contextualLinks: NavItem[] =
-    activeDomain === "market"
+    activeDomain === "feedback"
+        ? feedbackLinks
+        : activeDomain === "market"
         ? marketEnvironmentLinks
         : activeDomain === "dashboard"
         ? dashboardLinks
@@ -949,6 +963,7 @@ export default function Navbar({ workspaceId }: Props) {
       label === "Trust Intelligence" ? <>Trust<br />Intelligence</> :
       label === "Investigation Centre" ? <>Investigation<br />Center</> :
       label === "Public Trust Layer" ? <>Public Trust<br />Layer</> :
+      label === "Feedback Centre" ? <>Feedback<br />Centre</> :
       label === "Administration" ? (
         <span
           className="inline-block w-[114%] origin-left whitespace-nowrap"
@@ -1292,7 +1307,7 @@ export default function Navbar({ workspaceId }: Props) {
             </div>
             <nav
               aria-label="Primary institutional domains"
-              className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-9"
+              className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-5 2xl:grid-cols-10"
             >
               {[
                 [["feature.dashboard.access"], dashboardHref, "Dashboard", activeDomain === "dashboard"],
@@ -1353,6 +1368,7 @@ export default function Navbar({ workspaceId }: Props) {
                   "Public Trust Layer",
                   activeDomain === "public",
                 ],
+                [[], `${base}/feedback`, "Feedback Centre", activeDomain === "feedback", true],
                 [
                   [
                     "feature.administration.page.members.access",

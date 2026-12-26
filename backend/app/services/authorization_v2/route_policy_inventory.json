@@ -1,9 +1,9 @@
 {
   "schema_version": 2,
-  "source": "Source-controlled inventory updated for Batch 2.4.4-A2-B Provider Connections Authorization V2 route-policy binding and governed deletion. All fifteen Provider Connections operations now bind one workspace-scoped policy; the existing workspace membership, operator, capability, page-entitlement and engine-entitlement guards remain additional controls. Provider quota enforcement remains gated pending draft catalogue definition, validated resource mapping and plan grants. Notifications V2 01D-01 adds six recipient-self and Settings-policy API operations; every route remains pending acceptance and deployment is deferred. Batch 2.4.4 B2B2 adds one workspace-scoped shared billing-account workspace creation operation requiring Administration Operating and a separately approved administer action. Workspace quota remains fail-closed until the approved catalogue grant and production activation gates are completed. Derived Artifact approval access now supports case-scoped elevated IIS approval requests and independent Reviewer access projection The 26 November 2026 live FastAPI graph reconciliation adds eighteen already-mounted Public Trust Layer route handlers to the inventory. Their observed workspace and domain dependencies are recorded, but all eighteen remain in existing dependency-review debt; no route-policy grants or authorization-ready status are inferred. The 26 November 2026 live FastAPI graph reconciliation also adds four already-mounted Public Trust Layer artifact handlers (list, create, detail and download). Their exact observed dependency sets are recorded; artifact list and detail reads are read-only, while download retains its elevated Publish gate; all four remain in existing dependency-review debt with policy_id null and no new authorization grant. PTL-08 route-inventory reconciliation on 2026-11-27 preserves the four existing PTL-07 artifact registrations and adds seventeen PTL-08 governance and recipient-access registrations. PTL-01 IEC institutional identity-link route registration on 2026-11-27 adds one workspace-scoped linked-institution creation operation. Pre-DG03 totals: 60 router registrations, 600 route registrations and 596 unique method/path pairs. DG-03 adds four Settings V2 Data Governance routes; current totals: 60 router registrations, 604 route registrations and 600 unique method/path pairs. The four established legacy duplicate exemptions remain unchanged. Batch 2.4.3.7 adds staged PTL commercial guard metadata to 39 internal PTL routes; recipient bearer and standalone verification paths remain separate. DG-03 adds four Data Governance registry and retention draft Settings V2 operations guarded by dedicated Authorization V2 capabilities and the existing Settings page entitlement. Provider Connections now has nineteen route records across fifteen unique policy IDs; the four cTrader OAuth routes deliberately reuse the existing verify.manage policy. 30 November 2026 live-route reconciliation adds two already-mounted IIS report verification/recovery handlers and four already-mounted cTrader OAuth handlers. The four OAuth handlers retain the existing workspace.provider_connections.verify.manage policy dependency as a shared policy contract; the registry validates that all routes sharing a policy have identical domain, minimum-level and workspace-scope requirements. Current totals: 60 router registrations, 610 route registrations and 606 unique method/path pairs. The four legacy duplicate exemptions are unchanged. WLC-01 Batch 1 adds two workspace-scoped read-only lifecycle status/history routes guarded by the Administration read-only route policy; lifecycle mutation remains deferred to WLC Batch 2. Batch 3.1 Public Artifact Verification adds two workspace-scoped, elevated PTL proof-grant issue/revocation operations. The grant authorizes only a sanitized integrity-verification projection for an exact locked/public TVS certificate; it does not publish, share, or download the PTL preview document.\n B4.3 Operations Batch 2 adds four workspace-scoped assurance review, disposition proposal, independent disposition decision and case-closure routes. All reuse artifact_integrity.assurance.operate in the existing evidence_registry domain; actor identity is resolved from Authorization V2 and the assurance service enforces opener/reviewer/proposer/approver independence. No new permission catalogue entry or automatic object disposition is introduced. B4.3 Operations Batch 3 adds workspace-scoped event-chain verification and canonical assurance report snapshot list/create/read operations. Reports remain immutable JSON snapshots; PDF rendering and Artifact Integrity provider registration are deferred because the production provider/reader runtime is not configured. Existing evidence_registry read_only/operating policies are reused; no permission catalogue or B1-B4.2 foundation is changed. PTL Entity Discovery B2 adds five workspace-scoped, policy-bound Registry-only run and candidate API operations. These routes reuse the existing PTL profile page and IEC Evidence Acquisition read gates; they do not introduce provider acquisition, IEC grant mutation, canonical subject creation, or accepted relationship creation. PTL Subject Activation Fix 1.0.0 adds one workspace-scoped operating DRAFT-to-ACTIVE subject activation route, reusing the existing Profile Foundation page entitlement and adding no router registration. This reconciled state retains the ten B2.4.4-B2B2 API-client management routes; totals are 63 router registrations, 648 route registrations and 644 unique method/path pairs. Domain 03 Dashboard upgrade adds one workspace-scoped, read-only Claims & Verification Oversight projection route under the existing workspace.dashboard.read policy and Claims read capability/feature entitlement; current logical-claim identity and persisted current hash-matched TVS projections only. PTL-01-B1 adds three workspace-scoped read-only institutional intelligence projections for evidence, explicitly IEC-source-connection-scoped canonical claims and case-authorized IIS investigations. All three reuse ptl.subjects.read and retain their own domain authorization/entitlement guards; the IIS route also retains X-IIS-Access-Purpose and case-level READ checks. No schema migration or data mutation is introduced. The 8 December 2026 live FastAPI route-graph reconciliation adds seven already-mounted handlers omitted from the prior inventory snapshot: two DG-04 bounded source-acquisition read routes, four PTL report-publication review routes under the existing PTL governance router, and the public report-verification QR locator. The PTL child router is already included by ptl_governance_v2; router registration count remains 65. No route handlers, authorization dependencies, or production configuration were changed. The 9 December 2026 PTL B3.1 route-contract correction adds the already-mounted IIS case-events GET route to close the live route-inventory gap and reconciles the two finding/conclusion decision records to their actual _IIS_FINDING_APPROVAL_ACCESS dependency. Final decision endpoints retain the IIS read_only domain guard, existing IIS feature entitlements and service-owned exact case-scoped APPROVER control; no independent-review capability or workspace-wide IIS approve elevation is added. No route handlers, authorization code, router registrations, formal route-policy grants or database objects are changed. Updated totals: 65 router registrations, 680 route registrations and 676 unique method/path pairs; the four legacy duplicate exemptions remain unchanged. Domain 05 Market Environment Context Dashboard adds one workspace-scoped read-only source-attributed projection route under the existing workspace.dashboard.read policy, preserving the canonical Market Environment overview page and analytics-core entitlements. It separates platform-global catalogue/observation/release measures, GLOBAL dimension-state snapshots and workspace-scoped acquisition runs; no new route-policy grant or domain entitlement is introduced. PTL Ownership & Structure V1.0.0 adds five source-mapped ownership API routes using existing ptl.subjects.read and ptl.subjects.update policies; no new policy ID, capability, grant, or entitlement is added. 26 December 2026 route-graph reconciliation adds the already-mounted PTL report-publication review listing GET operation. It reuses ptl.governance.publications.read and the existing publication-governance page entitlement; no new policy or permission grant is introduced. On 26 December 2026, the PTL-specific member self-elevated-approval request routes were removed and replaced with one generic administrator-managed member elevated-permission request route. Requests require an active member assignment, an exact active Operating domain grant and its resource scope, a valid shared-catalogue domain/action pair, bounded expiry and no pending/live duplicate. The request creates only a pending elevated grant, preserves the member's base assignment, and requires independent approval. IIS is excluded from this generic path; investigation-specific reviewer, authority and case-level permissions remain unchanged. PTL report-publication submission remains Operating-level; independent Approve and Publish continue to require their own gates.",
-  "router_registration_count": 64,
-  "route_registration_count": 726,
-  "unique_method_path_count": 722,
+  "source": "Source-controlled inventory updated for Batch 2.4.4-A2-B Provider Connections Authorization V2 route-policy binding and governed deletion. All fifteen Provider Connections operations now bind one workspace-scoped policy; the existing workspace membership, operator, capability, page-entitlement and engine-entitlement guards remain additional controls. Provider quota enforcement remains gated pending draft catalogue definition, validated resource mapping and plan grants. Notifications V2 01D-01 adds six recipient-self and Settings-policy API operations; every route remains pending acceptance and deployment is deferred. Batch 2.4.4 B2B2 adds one workspace-scoped shared billing-account workspace creation operation requiring Administration Operating and a separately approved administer action. Workspace quota remains fail-closed until the approved catalogue grant and production activation gates are completed. Derived Artifact approval access now supports case-scoped elevated IIS approval requests and independent Reviewer access projection The 26 November 2026 live FastAPI graph reconciliation adds eighteen already-mounted Public Trust Layer route handlers to the inventory. Their observed workspace and domain dependencies are recorded, but all eighteen remain in existing dependency-review debt; no route-policy grants or authorization-ready status are inferred. The 26 November 2026 live FastAPI graph reconciliation also adds four already-mounted Public Trust Layer artifact handlers (list, create, detail and download). Their exact observed dependency sets are recorded; artifact list and detail reads are read-only, while download retains its elevated Publish gate; all four remain in existing dependency-review debt with policy_id null and no new authorization grant. PTL-08 route-inventory reconciliation on 2026-11-27 preserves the four existing PTL-07 artifact registrations and adds seventeen PTL-08 governance and recipient-access registrations. PTL-01 IEC institutional identity-link route registration on 2026-11-27 adds one workspace-scoped linked-institution creation operation. Pre-DG03 totals: 60 router registrations, 600 route registrations and 596 unique method/path pairs. DG-03 adds four Settings V2 Data Governance routes; current totals: 60 router registrations, 604 route registrations and 600 unique method/path pairs. The four established legacy duplicate exemptions remain unchanged. Batch 2.4.3.7 adds staged PTL commercial guard metadata to 39 internal PTL routes; recipient bearer and standalone verification paths remain separate. DG-03 adds four Data Governance registry and retention draft Settings V2 operations guarded by dedicated Authorization V2 capabilities and the existing Settings page entitlement. Provider Connections now has nineteen route records across fifteen unique policy IDs; the four cTrader OAuth routes deliberately reuse the existing verify.manage policy. 30 November 2026 live-route reconciliation adds two already-mounted IIS report verification/recovery handlers and four already-mounted cTrader OAuth handlers. The four OAuth handlers retain the existing workspace.provider_connections.verify.manage policy dependency as a shared policy contract; the registry validates that all routes sharing a policy have identical domain, minimum-level and workspace-scope requirements. Current totals: 60 router registrations, 610 route registrations and 606 unique method/path pairs. The four legacy duplicate exemptions are unchanged. WLC-01 Batch 1 adds two workspace-scoped read-only lifecycle status/history routes guarded by the Administration read-only route policy; lifecycle mutation remains deferred to WLC Batch 2. Batch 3.1 Public Artifact Verification adds two workspace-scoped, elevated PTL proof-grant issue/revocation operations. The grant authorizes only a sanitized integrity-verification projection for an exact locked/public TVS certificate; it does not publish, share, or download the PTL preview document.\n B4.3 Operations Batch 2 adds four workspace-scoped assurance review, disposition proposal, independent disposition decision and case-closure routes. All reuse artifact_integrity.assurance.operate in the existing evidence_registry domain; actor identity is resolved from Authorization V2 and the assurance service enforces opener/reviewer/proposer/approver independence. No new permission catalogue entry or automatic object disposition is introduced. B4.3 Operations Batch 3 adds workspace-scoped event-chain verification and canonical assurance report snapshot list/create/read operations. Reports remain immutable JSON snapshots; PDF rendering and Artifact Integrity provider registration are deferred because the production provider/reader runtime is not configured. Existing evidence_registry read_only/operating policies are reused; no permission catalogue or B1-B4.2 foundation is changed. PTL Entity Discovery B2 adds five workspace-scoped, policy-bound Registry-only run and candidate API operations. These routes reuse the existing PTL profile page and IEC Evidence Acquisition read gates; they do not introduce provider acquisition, IEC grant mutation, canonical subject creation, or accepted relationship creation. PTL Subject Activation Fix 1.0.0 adds one workspace-scoped operating DRAFT-to-ACTIVE subject activation route, reusing the existing Profile Foundation page entitlement and adding no router registration. This reconciled state retains the ten B2.4.4-B2B2 API-client management routes; totals are 63 router registrations, 648 route registrations and 644 unique method/path pairs. Domain 03 Dashboard upgrade adds one workspace-scoped, read-only Claims & Verification Oversight projection route under the existing workspace.dashboard.read policy and Claims read capability/feature entitlement; current logical-claim identity and persisted current hash-matched TVS projections only. PTL-01-B1 adds three workspace-scoped read-only institutional intelligence projections for evidence, explicitly IEC-source-connection-scoped canonical claims and case-authorized IIS investigations. All three reuse ptl.subjects.read and retain their own domain authorization/entitlement guards; the IIS route also retains X-IIS-Access-Purpose and case-level READ checks. No schema migration or data mutation is introduced. The 8 December 2026 live FastAPI route-graph reconciliation adds seven already-mounted handlers omitted from the prior inventory snapshot: two DG-04 bounded source-acquisition read routes, four PTL report-publication review routes under the existing PTL governance router, and the public report-verification QR locator. The PTL child router is already included by ptl_governance_v2; router registration count remains 65. No route handlers, authorization dependencies, or production configuration were changed. The 9 December 2026 PTL B3.1 route-contract correction adds the already-mounted IIS case-events GET route to close the live route-inventory gap and reconciles the two finding/conclusion decision records to their actual _IIS_FINDING_APPROVAL_ACCESS dependency. Final decision endpoints retain the IIS read_only domain guard, existing IIS feature entitlements and service-owned exact case-scoped APPROVER control; no independent-review capability or workspace-wide IIS approve elevation is added. No route handlers, authorization code, router registrations, formal route-policy grants or database objects are changed. Updated totals: 65 router registrations, 680 route registrations and 676 unique method/path pairs; the four legacy duplicate exemptions remain unchanged. Domain 05 Market Environment Context Dashboard adds one workspace-scoped read-only source-attributed projection route under the existing workspace.dashboard.read policy, preserving the canonical Market Environment overview page and analytics-core entitlements. It separates platform-global catalogue/observation/release measures, GLOBAL dimension-state snapshots and workspace-scoped acquisition runs; no new route-policy grant or domain entitlement is introduced. PTL Ownership & Structure V1.0.0 adds five source-mapped ownership API routes using existing ptl.subjects.read and ptl.subjects.update policies; no new policy ID, capability, grant, or entitlement is added. 26 December 2026 route-graph reconciliation adds the already-mounted PTL report-publication review listing GET operation. It reuses ptl.governance.publications.read and the existing publication-governance page entitlement; no new policy or permission grant is introduced. On 26 December 2026, the PTL-specific member self-elevated-approval request routes were removed and replaced with one generic administrator-managed member elevated-permission request route. Requests require an active member assignment, an exact active Operating domain grant and its resource scope, a valid shared-catalogue domain/action pair, bounded expiry and no pending/live duplicate. The request creates only a pending elevated grant, preserves the member's base assignment, and requires independent approval. IIS is excluded from this generic path; investigation-specific reviewer, authority and case-level permissions remain unchanged. PTL report-publication submission remains Operating-level; independent Approve and Publish continue to require their own gates. FC-P02/FC-P03 adds twelve feature-gated Feedback Centre routes while retaining current-main administrator-managed elevated permissions and retiring the older PTL self-request routes.",
+  "router_registration_count": 65,
+  "route_registration_count": 738,
+  "unique_method_path_count": 734,
   "routes": [
     {
       "method": "GET",
@@ -17579,6 +17579,320 @@
       "coverage_status": "platform_owner_guard_verified",
       "route_id": "GET|/verify/debug/all|app.api.routes.verify.debug_all_claim_hashes",
       "authorization_scope": "platform_owner"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workspaces/{workspace_id}/feedback/v1/forms",
+      "module": "app.api.routes.feedback_centre_v1",
+      "endpoint": "feedback_forms",
+      "router_alias": "router",
+      "source_file": "app/api/routes/feedback_centre_v1.py",
+      "policy_id": null,
+      "required_domain": null,
+      "minimum_level": null,
+      "dependencies": [
+        "_require_feedback_centre_enabled",
+        "get_db",
+        "require_v2_workspace_access"
+      ],
+      "security_class": "workspace_user",
+      "coverage_status": "existing_v2_dependency_review",
+      "route_id": "GET|/api/workspaces/{workspace_id}/feedback/v1/forms|app.api.routes.feedback_centre_v1.feedback_forms",
+      "authorization_scope": "active_workspace_member",
+      "resolved_dependency_names": [
+        "require_v2_workspace_access"
+      ],
+      "dependency_scope": "workspace",
+      "implementation_status": "implemented_pending_stage_acceptance",
+      "commercial_gate_status": "not_applicable_personal_member_feature",
+      "inventory_purpose": "customer_feedback_workspace_member_scope_submitter_identity_and_forced_rls"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workspaces/{workspace_id}/feedback/v1/categories",
+      "module": "app.api.routes.feedback_centre_v1",
+      "endpoint": "feedback_categories",
+      "router_alias": "router",
+      "source_file": "app/api/routes/feedback_centre_v1.py",
+      "policy_id": null,
+      "required_domain": null,
+      "minimum_level": null,
+      "dependencies": [
+        "_require_feedback_centre_enabled",
+        "get_db",
+        "require_v2_workspace_access"
+      ],
+      "security_class": "workspace_user",
+      "coverage_status": "existing_v2_dependency_review",
+      "route_id": "GET|/api/workspaces/{workspace_id}/feedback/v1/categories|app.api.routes.feedback_centre_v1.feedback_categories",
+      "authorization_scope": "active_workspace_member",
+      "resolved_dependency_names": [
+        "require_v2_workspace_access"
+      ],
+      "dependency_scope": "workspace",
+      "implementation_status": "implemented_pending_stage_acceptance",
+      "commercial_gate_status": "not_applicable_personal_member_feature",
+      "inventory_purpose": "customer_feedback_workspace_member_scope_submitter_identity_and_forced_rls"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workspaces/{workspace_id}/feedback/v1/items",
+      "module": "app.api.routes.feedback_centre_v1",
+      "endpoint": "submit_feedback",
+      "router_alias": "router",
+      "source_file": "app/api/routes/feedback_centre_v1.py",
+      "policy_id": null,
+      "required_domain": null,
+      "minimum_level": null,
+      "dependencies": [
+        "_require_feedback_centre_enabled",
+        "get_db",
+        "require_v2_workspace_access"
+      ],
+      "security_class": "workspace_user",
+      "coverage_status": "existing_v2_dependency_review",
+      "route_id": "POST|/api/workspaces/{workspace_id}/feedback/v1/items|app.api.routes.feedback_centre_v1.submit_feedback",
+      "authorization_scope": "active_workspace_member",
+      "resolved_dependency_names": [
+        "require_v2_workspace_access"
+      ],
+      "dependency_scope": "workspace",
+      "implementation_status": "implemented_pending_stage_acceptance",
+      "commercial_gate_status": "not_applicable_personal_member_feature",
+      "inventory_purpose": "customer_feedback_workspace_member_scope_submitter_identity_and_forced_rls"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workspaces/{workspace_id}/feedback/v1/items",
+      "module": "app.api.routes.feedback_centre_v1",
+      "endpoint": "read_my_feedback",
+      "router_alias": "router",
+      "source_file": "app/api/routes/feedback_centre_v1.py",
+      "policy_id": null,
+      "required_domain": null,
+      "minimum_level": null,
+      "dependencies": [
+        "_require_feedback_centre_enabled",
+        "get_db",
+        "require_v2_workspace_access"
+      ],
+      "security_class": "workspace_user",
+      "coverage_status": "existing_v2_dependency_review",
+      "route_id": "GET|/api/workspaces/{workspace_id}/feedback/v1/items|app.api.routes.feedback_centre_v1.read_my_feedback",
+      "authorization_scope": "active_workspace_member",
+      "resolved_dependency_names": [
+        "require_v2_workspace_access"
+      ],
+      "dependency_scope": "workspace",
+      "implementation_status": "implemented_pending_stage_acceptance",
+      "commercial_gate_status": "not_applicable_personal_member_feature",
+      "inventory_purpose": "customer_feedback_workspace_member_scope_submitter_identity_and_forced_rls"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workspaces/{workspace_id}/feedback/v1/items/{feedback_id}",
+      "module": "app.api.routes.feedback_centre_v1",
+      "endpoint": "read_feedback_item",
+      "router_alias": "router",
+      "source_file": "app/api/routes/feedback_centre_v1.py",
+      "policy_id": null,
+      "required_domain": null,
+      "minimum_level": null,
+      "dependencies": [
+        "_require_feedback_centre_enabled",
+        "get_db",
+        "require_v2_workspace_access"
+      ],
+      "security_class": "workspace_user",
+      "coverage_status": "existing_v2_dependency_review",
+      "route_id": "GET|/api/workspaces/{workspace_id}/feedback/v1/items/{feedback_id}|app.api.routes.feedback_centre_v1.read_feedback_item",
+      "authorization_scope": "active_workspace_member",
+      "resolved_dependency_names": [
+        "require_v2_workspace_access"
+      ],
+      "dependency_scope": "workspace",
+      "implementation_status": "implemented_pending_stage_acceptance",
+      "commercial_gate_status": "not_applicable_personal_member_feature",
+      "inventory_purpose": "customer_feedback_workspace_member_scope_submitter_identity_and_forced_rls"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workspaces/{workspace_id}/feedback/v1/items/{feedback_id}/messages",
+      "module": "app.api.routes.feedback_centre_v1",
+      "endpoint": "reply_to_feedback",
+      "router_alias": "router",
+      "source_file": "app/api/routes/feedback_centre_v1.py",
+      "policy_id": null,
+      "required_domain": null,
+      "minimum_level": null,
+      "dependencies": [
+        "_require_feedback_centre_enabled",
+        "get_db",
+        "require_v2_workspace_access"
+      ],
+      "security_class": "workspace_user",
+      "coverage_status": "existing_v2_dependency_review",
+      "route_id": "POST|/api/workspaces/{workspace_id}/feedback/v1/items/{feedback_id}/messages|app.api.routes.feedback_centre_v1.reply_to_feedback",
+      "authorization_scope": "active_workspace_member",
+      "resolved_dependency_names": [
+        "require_v2_workspace_access"
+      ],
+      "dependency_scope": "workspace",
+      "implementation_status": "implemented_pending_stage_acceptance",
+      "commercial_gate_status": "not_applicable_personal_member_feature",
+      "inventory_purpose": "customer_feedback_workspace_member_scope_submitter_identity_and_forced_rls"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workspaces/{workspace_id}/feedback/v1/items/{feedback_id}/withdraw",
+      "module": "app.api.routes.feedback_centre_v1",
+      "endpoint": "withdraw_feedback",
+      "router_alias": "router",
+      "source_file": "app/api/routes/feedback_centre_v1.py",
+      "policy_id": null,
+      "required_domain": null,
+      "minimum_level": null,
+      "dependencies": [
+        "_require_feedback_centre_enabled",
+        "get_db",
+        "require_v2_workspace_access"
+      ],
+      "security_class": "workspace_user",
+      "coverage_status": "existing_v2_dependency_review",
+      "route_id": "POST|/api/workspaces/{workspace_id}/feedback/v1/items/{feedback_id}/withdraw|app.api.routes.feedback_centre_v1.withdraw_feedback",
+      "authorization_scope": "active_workspace_member",
+      "resolved_dependency_names": [
+        "require_v2_workspace_access"
+      ],
+      "dependency_scope": "workspace",
+      "implementation_status": "implemented_pending_stage_acceptance",
+      "commercial_gate_status": "not_applicable_personal_member_feature",
+      "inventory_purpose": "customer_feedback_workspace_member_scope_submitter_identity_and_forced_rls"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workspaces/{workspace_id}/feedback/v1/items/{feedback_id}/attachments/intents",
+      "module": "app.api.routes.feedback_centre_v1",
+      "endpoint": "create_feedback_attachment_intent",
+      "router_alias": "router",
+      "source_file": "app/api/routes/feedback_centre_v1.py",
+      "policy_id": null,
+      "required_domain": null,
+      "minimum_level": null,
+      "dependencies": [
+        "_require_feedback_centre_enabled",
+        "get_db",
+        "require_v2_workspace_access"
+      ],
+      "security_class": "workspace_user",
+      "coverage_status": "existing_v2_dependency_review",
+      "route_id": "POST|/api/workspaces/{workspace_id}/feedback/v1/items/{feedback_id}/attachments/intents|app.api.routes.feedback_centre_v1.create_feedback_attachment_intent",
+      "authorization_scope": "active_workspace_member",
+      "resolved_dependency_names": [
+        "require_v2_workspace_access"
+      ],
+      "dependency_scope": "workspace",
+      "implementation_status": "implemented_pending_stage_acceptance",
+      "commercial_gate_status": "not_applicable_personal_member_feature",
+      "inventory_purpose": "customer_feedback_workspace_member_scope_submitter_identity_and_forced_rls"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/workspaces/{workspace_id}/feedback/v1/items/{feedback_id}/attachments/{attachment_id}/content",
+      "module": "app.api.routes.feedback_centre_v1",
+      "endpoint": "upload_feedback_attachment_content",
+      "router_alias": "router",
+      "source_file": "app/api/routes/feedback_centre_v1.py",
+      "policy_id": null,
+      "required_domain": null,
+      "minimum_level": null,
+      "dependencies": [
+        "_require_feedback_centre_enabled",
+        "get_db",
+        "require_v2_workspace_access"
+      ],
+      "security_class": "workspace_user",
+      "coverage_status": "existing_v2_dependency_review",
+      "route_id": "PUT|/api/workspaces/{workspace_id}/feedback/v1/items/{feedback_id}/attachments/{attachment_id}/content|app.api.routes.feedback_centre_v1.upload_feedback_attachment_content",
+      "authorization_scope": "active_workspace_member",
+      "resolved_dependency_names": [
+        "require_v2_workspace_access"
+      ],
+      "dependency_scope": "workspace",
+      "implementation_status": "implemented_pending_stage_acceptance",
+      "commercial_gate_status": "not_applicable_personal_member_feature",
+      "inventory_purpose": "customer_feedback_workspace_member_scope_submitter_identity_and_forced_rls"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workspaces/{workspace_id}/feedback/v1/items/{feedback_id}/attachments/{attachment_id}/content",
+      "module": "app.api.routes.feedback_centre_v1",
+      "endpoint": "download_feedback_attachment_content",
+      "router_alias": "router",
+      "source_file": "app/api/routes/feedback_centre_v1.py",
+      "policy_id": null,
+      "required_domain": null,
+      "minimum_level": null,
+      "dependencies": [
+        "_require_feedback_centre_enabled",
+        "get_db",
+        "require_v2_workspace_access"
+      ],
+      "security_class": "workspace_user",
+      "coverage_status": "existing_v2_dependency_review",
+      "route_id": "GET|/api/workspaces/{workspace_id}/feedback/v1/items/{feedback_id}/attachments/{attachment_id}/content|app.api.routes.feedback_centre_v1.download_feedback_attachment_content",
+      "authorization_scope": "active_workspace_member",
+      "resolved_dependency_names": [
+        "require_v2_workspace_access"
+      ],
+      "dependency_scope": "workspace",
+      "implementation_status": "implemented_pending_stage_acceptance",
+      "commercial_gate_status": "not_applicable_personal_member_feature",
+      "inventory_purpose": "customer_feedback_workspace_member_scope_submitter_identity_and_forced_rls"
+    },
+    {
+      "method": "GET",
+      "path": "/api/platform/feedback/v1/attachments/runtime-preflight",
+      "module": "app.api.routes.feedback_centre_v1",
+      "endpoint": "feedback_attachment_runtime_preflight",
+      "router_alias": "router",
+      "source_file": "app/api/routes/feedback_centre_v1.py",
+      "policy_id": null,
+      "required_domain": null,
+      "minimum_level": null,
+      "dependencies": [
+        "_require_feedback_centre_enabled",
+        "get_current_user",
+        "get_db"
+      ],
+      "security_class": "authenticated_user",
+      "coverage_status": "auth_route_contract_review_required",
+      "route_id": "GET|/api/platform/feedback/v1/attachments/runtime-preflight|app.api.routes.feedback_centre_v1.feedback_attachment_runtime_preflight",
+      "authorization_scope": "platform_feedback_manage_grant",
+      "implementation_status": "implemented_pending_stage_acceptance",
+      "inventory_purpose": "feedback_manage_platform_grant_required_before_platform_rls_context"
+    },
+    {
+      "method": "GET",
+      "path": "/api/platform/feedback/v1/queues/{queue_key}",
+      "module": "app.api.routes.feedback_centre_v1",
+      "endpoint": "read_platform_feedback_queue",
+      "router_alias": "router",
+      "source_file": "app/api/routes/feedback_centre_v1.py",
+      "policy_id": null,
+      "required_domain": null,
+      "minimum_level": null,
+      "dependencies": [
+        "_require_feedback_centre_enabled",
+        "get_current_user",
+        "get_db"
+      ],
+      "security_class": "authenticated_user",
+      "coverage_status": "auth_route_contract_review_required",
+      "route_id": "GET|/api/platform/feedback/v1/queues/{queue_key}|app.api.routes.feedback_centre_v1.read_platform_feedback_queue",
+      "authorization_scope": "platform_feedback_manage_grant",
+      "implementation_status": "implemented_pending_stage_acceptance",
+      "inventory_purpose": "feedback_manage_platform_grant_required_before_platform_rls_context"
     }
   ],
   "legacy_duplicate_exemptions": [
@@ -20373,6 +20687,55 @@
         "IIS is explicitly excluded from the generic endpoint and selector; its case-specific reviewer and approver model remains unchanged.",
         "PTL report-publication submission remains Operating-level; Approve and Publish remain separate elevated actions.",
         "Preserves the PTL institutional investigation-timeline route and other changes already on main."
+      ]
+    },
+    {
+      "date": "2026-12-26",
+      "change": "feedback_centre_v1_feature_gated_route_inventory_reconciliation",
+      "source_artifact": "FC-P02/FC-P03 FastAPI feedback route handlers and route-coverage acceptance",
+      "prior_router_registration_count": 64,
+      "router_registration_count": 65,
+      "prior_route_registration_count": 726,
+      "route_registration_count": 738,
+      "prior_unique_method_path_count": 722,
+      "unique_method_path_count": 734,
+      "known_duplicate_method_path_groups": 4,
+      "added_active_routes": [
+        "GET|/api/workspaces/{workspace_id}/feedback/v1/forms|app.api.routes.feedback_centre_v1.feedback_forms",
+        "GET|/api/workspaces/{workspace_id}/feedback/v1/categories|app.api.routes.feedback_centre_v1.feedback_categories",
+        "POST|/api/workspaces/{workspace_id}/feedback/v1/items|app.api.routes.feedback_centre_v1.submit_feedback",
+        "GET|/api/workspaces/{workspace_id}/feedback/v1/items|app.api.routes.feedback_centre_v1.read_my_feedback",
+        "GET|/api/workspaces/{workspace_id}/feedback/v1/items/{feedback_id}|app.api.routes.feedback_centre_v1.read_feedback_item",
+        "POST|/api/workspaces/{workspace_id}/feedback/v1/items/{feedback_id}/messages|app.api.routes.feedback_centre_v1.reply_to_feedback",
+        "POST|/api/workspaces/{workspace_id}/feedback/v1/items/{feedback_id}/withdraw|app.api.routes.feedback_centre_v1.withdraw_feedback",
+        "POST|/api/workspaces/{workspace_id}/feedback/v1/items/{feedback_id}/attachments/intents|app.api.routes.feedback_centre_v1.create_feedback_attachment_intent",
+        "PUT|/api/workspaces/{workspace_id}/feedback/v1/items/{feedback_id}/attachments/{attachment_id}/content|app.api.routes.feedback_centre_v1.upload_feedback_attachment_content",
+        "GET|/api/workspaces/{workspace_id}/feedback/v1/items/{feedback_id}/attachments/{attachment_id}/content|app.api.routes.feedback_centre_v1.download_feedback_attachment_content",
+        "GET|/api/platform/feedback/v1/attachments/runtime-preflight|app.api.routes.feedback_centre_v1.feedback_attachment_runtime_preflight",
+        "GET|/api/platform/feedback/v1/queues/{queue_key}|app.api.routes.feedback_centre_v1.read_platform_feedback_queue"
+      ],
+      "policy_bindings": {
+        "customer_feedback_centre": {
+          "workspace_access_dependency": "require_v2_workspace_access",
+          "feature_gate_dependency": "_require_feedback_centre_enabled",
+          "customer_row_scope": "workspace_id + submitter_user_id enforced by service/RLS",
+          "shared_feedback_capability": "feedback.shared.read",
+          "formal_route_policy_added": false
+        },
+        "platform_feedback_operations": {
+          "required_grant": "feedback.manage",
+          "feature_gate_dependency": "_require_feedback_centre_enabled",
+          "rls_context_set_only_after_grant": true,
+          "formal_route_policy_added": false
+        }
+      },
+      "notes": [
+        "All twelve operations are registered so the live FastAPI route graph can be reconciled in CI.",
+        "A router-level feature dependency returns 404 while TTL_FEEDBACK_CENTRE_V1_ENABLED is false; OpenAPI omits the routes while disabled.",
+        "Customer operations retain active workspace membership, submitter identity checks and feedback RLS. Workspace-shared submissions additionally require feedback.shared.read.",
+        "Platform preflight and queue routes verify the separate feedback.manage grant before setting platform feedback RLS context.",
+        "Attachment upload remains independently disabled until private storage, malware scanning and retention runtime acceptance pass.",
+        "The Feedback Centre API router is registered unconditionally for exact route-graph coverage; its router dependency returns 404 while the feature flag is false."
       ]
     }
   ]

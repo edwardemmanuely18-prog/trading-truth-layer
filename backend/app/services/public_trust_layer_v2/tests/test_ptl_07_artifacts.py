@@ -136,7 +136,7 @@ def test_artifact_register_revalidates_before_exposing_restricted_metadata() -> 
     assert "except PTLArtifactNotFound" in listing
 
 
-def test_artifact_routes_require_workspace_and_elevated_review_authority() -> None:
+def test_artifact_routes_require_workspace_policies_and_only_elevated_download_authority() -> None:
     backend_root = Path(__file__).resolve().parents[4]
     source = (backend_root / "app/api/routes/public_trust_layer_v2.py").read_text(encoding="utf-8")
     for route in (
@@ -153,30 +153,34 @@ def test_artifact_routes_require_workspace_and_elevated_review_authority() -> No
         "ptl.artifacts.list": (
             "read_only",
             "GET|/api/workspaces/{workspace_id}/public-trust-layer/artifacts|app.api.routes.public_trust_layer_v2.get_ptl_artifacts",
+            None,
         ),
         "ptl.artifacts.create": (
             "operating",
             "POST|/api/workspaces/{workspace_id}/public-trust-layer/artifacts|app.api.routes.public_trust_layer_v2.post_ptl_artifact",
+            "publish",
         ),
         "ptl.artifacts.read": (
             "read_only",
             "GET|/api/workspaces/{workspace_id}/public-trust-layer/artifacts/{artifact_id}|app.api.routes.public_trust_layer_v2.get_ptl_artifact",
+            None,
         ),
         "ptl.artifacts.download": (
             "read_only",
             "GET|/api/workspaces/{workspace_id}/public-trust-layer/artifacts/{artifact_id}/download|app.api.routes.public_trust_layer_v2.download_ptl_artifact",
+            "publish",
         ),
     }
 
-    for policy_id, (minimum_level, route_id) in expected_policies.items():
+    for policy_id, (minimum_level, route_id, expected_elevated_action) in expected_policies.items():
         assert f'Depends(require_route_policy("{policy_id}"))' in artifact_routes
 
         policy = get_route_policy(policy_id)
         assert policy.domain.value == "public_trust_layer"
         assert policy.minimum_level.value == minimum_level
         assert policy.scope_kind == "workspace"
-        assert policy.elevated_action is not None
-        assert policy.elevated_action.value == "publish"
+        actual_elevated_action = policy.elevated_action.value if policy.elevated_action is not None else None
+        assert actual_elevated_action == expected_elevated_action
         assert policy.route_ids == (route_id,)
     assert "X-PTL-External-Access\": \"disabled\"" in artifact_routes
 
