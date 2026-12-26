@@ -256,6 +256,15 @@ def feedback_route_client(monkeypatch):
             state.shared_list if kwargs.get("include_shared") else {"items": [], "limit": kwargs.get("limit", 25), "next_cursor": None}
         ),
         list_platform_feedback_queue=lambda *_args, **_kwargs: [],
+        get_platform_feedback_overview=lambda _db: {"total": 0, "by_status": {}, "unassigned": 0, "priority_open": 0},
+        get_platform_feedback_item=lambda _db, **_kwargs: {},
+        list_platform_feedback_operations_queue=lambda *_args, **_kwargs: [],
+        update_platform_feedback_triage=lambda _db, **_kwargs: {},
+        assign_platform_feedback_item=lambda _db, **_kwargs: {},
+        add_platform_feedback_internal_note=lambda _db, **_kwargs: {},
+        add_platform_feedback_customer_response=lambda _db, **_kwargs: {},
+        record_platform_feedback_decision=lambda _db, **_kwargs: {},
+        transition_platform_feedback_item=lambda _db, **_kwargs: {},
         require_active_platform_feedback_grant=require_active_platform_feedback_grant,
         request_customer_feedback_withdrawal=request_customer_feedback_withdrawal,
     )
