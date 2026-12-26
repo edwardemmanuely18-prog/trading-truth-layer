@@ -17,6 +17,7 @@ from .discovery import discover_local_providers
 from .inventory import collect_host_inventory
 from .inventory_projection import build_inventory_projection
 from .state import AgentStateStore
+from .ninjatrader_bridge import bridge_port_for_installation, load_bridge_token
 
 _NINJATRADER_BRIDGE_BASE = "http://127.0.0.1:17843"
 _MAX_BRIDGE_BYTES = 192 * 1024
@@ -35,17 +36,58 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def _bridge_headers() -> dict[str, str]:
-    token = str(os.environ.get("NINJATRADER_BRIDGE_API_KEY") or "").strip()
+    try:
+        token = load_bridge_token()
+    except Exception as exc:
+        raise NinjaTraderAcquisitionError(
+            "ninjatrader_bridge_identity_invalid",
+            "The local NinjaTrader bridge credential could not be loaded or validated.",
+        ) from exc
     return {"Authorization": f"Bearer {token}"} if token else {}
 
 
-def _bridge_get_json(path: str, *, query: dict[str, str] | None = None) -> dict[str, Any] | list[Any]:
+def _bridge_base_url_for_installation(installation_path: str) -> str:
+    try:
+        port = bridge_port_for_installation(installation_path)
+    except ValueError as exc:
+        raise NinjaTraderAcquisitionError(
+            "ninjatrader_installation_path_invalid",
+            "The NinjaTrader installation path is invalid.",
+        ) from exc
+    return f"http://127.0.0.1:{port}"
+
+
+def _bridge_get_json(
+    path: str,
+    *,
+    query: dict[str, str] | None = None,
+    base_url: str | None = None,
+) -> dict[str, Any] | list[Any]:
     if not path.startswith("/") or "://" in path or ".." in path:
-        raise NinjaTraderAcquisitionError("ninjatrader_bridge_path_invalid", "The local NinjaTrader bridge path is invalid.")
+        raise NinjaTraderAcquisitionError(
+            "ninjatrader_bridge_path_invalid",
+            "The local NinjaTrader bridge path is invalid.",
+        )
+    base = str(base_url or _NINJATRADER_BRIDGE_BASE).rstrip("/")
+    parsed = urllib.parse.urlsplit(base)
+    if (
+        parsed.scheme != "http"
+        or parsed.hostname != "127.0.0.1"
+        or parsed.username
+        or parsed.password
+        or parsed.path
+        or parsed.query
+        or parsed.fragment
+        or parsed.port is None
+        or not 1 <= parsed.port <= 65535
+    ):
+        raise NinjaTraderAcquisitionError(
+            "ninjatrader_bridge_endpoint_invalid",
+            "Only an explicit loopback HTTP bridge endpoint is permitted.",
+        )
     query_string = urllib.parse.urlencode(query or {})
-    url = _NINJATRADER_BRIDGE_BASE + path + (f"?{query_string}" if query_string else "")
     request = urllib.request.Request(
-        url,
+        base + path + (f"?{query_string}" if query_string else ""),
         headers={"Accept": "application/json", **_bridge_headers()},
         method="GET",
     )
@@ -64,7 +106,6 @@ def _bridge_get_json(path: str, *, query: dict[str, str] | None = None) -> dict[
                 )
             raw = response.read(_MAX_BRIDGE_BYTES + 1)
     except urllib.error.HTTPError as exc:
-        # Never include response bodies, headers, or the local API key in errors.
         raise NinjaTraderAcquisitionError(
             "ninjatrader_bridge_http_error",
             f"The local NinjaTrader bridge returned HTTP {int(exc.code)}.",
@@ -72,7 +113,7 @@ def _bridge_get_json(path: str, *, query: dict[str, str] | None = None) -> dict[
     except (urllib.error.URLError, TimeoutError, OSError):
         raise NinjaTraderAcquisitionError(
             "ninjatrader_bridge_unavailable",
-            "The local NinjaTrader read-only bridge is unavailable. Check that NinjaTrader and its approved bridge are running.",
+            "The local NinjaTrader read-only bridge is unavailable. Check that NinjaTrader and its approved AddOn are running.",
         ) from None
     if len(raw) > _MAX_BRIDGE_BYTES:
         raise NinjaTraderAcquisitionError(
@@ -371,26 +412,38 @@ def discover_ninjatrader_accounts(
         state_store=state_store,
         environment=normalized_environment,
     )
-    live_payload = _bridge_get_json("/accounts")
-    live_accounts = _account_rows(live_payload)
-    live_by_id: dict[str, list[dict[str, Any]]] = {}
-    for live_account in live_accounts:
-        live_id = _raw_account_id(live_account)
-        if live_id:
-            live_by_id.setdefault(live_id, []).append(live_account)
-    visible_installations = {installation_ref for _path, installation_ref in installation_identities}
+    live_by_installation: dict[str, list[dict[str, Any]]] = {}
+    for installation_path, installation_ref in installation_identities:
+        base_url = _bridge_base_url_for_installation(installation_path)
+        rows = _account_rows(_bridge_get_json("/accounts", base_url=base_url))
+        bound_rows: list[dict[str, Any]] = []
+        for row in rows:
+            reported_path = _get(
+                row,
+                "installation_path",
+                "installation_identity",
+                "install_location",
+                "executable_path",
+            )
+            if reported_path and _bridge_installation_ref(
+                row,
+                [(installation_path, installation_ref)],
+                {installation_ref},
+            ) != installation_ref:
+                continue
+            # The deterministic loopback endpoint belongs to this exact AddOn installation.
+            bound_rows.append({**row, "agent_installation_ref": installation_ref})
+        live_by_installation[installation_ref] = bound_rows
+
     discovered: list[dict[str, Any]] = []
     for account in accounts:
-        candidates = live_by_id.get(account["account_id"], [])
-        if len(visible_installations) == 1 and len(candidates) == 1:
-            live = candidates[0]
-        else:
-            matching = [
-                row for row in candidates
-                if _bridge_installation_ref(row, installation_identities, visible_installations)
-                == account["installation_ref"]
-            ]
-            live = matching[0] if len(matching) == 1 else None
+        candidates = live_by_installation.get(account["installation_ref"], [])
+        matching = [
+            row for row in candidates
+            if _raw_account_id(row) == account["account_id"]
+            and str(row.get("agent_installation_ref") or "") == account["installation_ref"]
+        ]
+        live = matching[0] if len(matching) == 1 else None
         if live is None:
             continue
         raw_bridge_environment = _get(live, "environment", "account_environment", "mode")
@@ -503,15 +556,34 @@ def _safe_event_number(row: Mapping[str, Any], *names: str) -> float | None:
     return None
 
 
-def _bridge_array(payload: Any, *, endpoint: str, keys: tuple[str, ...] = ()) -> list[dict[str, Any]]:
+def _bridge_array(
+    payload: Any,
+    *,
+    endpoint: str,
+    keys: tuple[str, ...] = (),
+    require_complete: bool = False,
+) -> list[dict[str, Any]]:
     rows: Any = payload
     if isinstance(payload, dict):
+        if require_complete and (
+            payload.get("complete") is not True
+            or payload.get("coverage") not in {"complete_history", "provider_history"}
+        ):
+            raise NinjaTraderAcquisitionError(
+                "ninjatrader_history_coverage_incomplete",
+                f"The NinjaTrader {endpoint} response does not prove complete coverage for the requested window.",
+            )
         rows = None
         for key in (*keys, "data", "records"):
             candidate = payload.get(key)
             if isinstance(candidate, list):
                 rows = candidate
                 break
+    elif require_complete:
+        raise NinjaTraderAcquisitionError(
+            "ninjatrader_history_coverage_unverified",
+            f"The NinjaTrader {endpoint} response has no explicit completeness envelope.",
+        )
     if not isinstance(rows, list) or len(rows) > 2_000:
         raise NinjaTraderAcquisitionError(
             "ninjatrader_bridge_records_invalid",
@@ -529,7 +601,7 @@ def _selection_for_sync(
     payload: Mapping[str, Any],
     *,
     state_store: AgentStateStore,
-) -> tuple[dict[str, Any], str, str, str, datetime, datetime, list[str]]:
+) -> tuple[dict[str, Any], str, str, str, datetime, datetime, list[str], str]:
     environment = str(payload.get("environment") or "").strip().lower()
     if environment not in {"demo", "live"}:
         raise NinjaTraderAcquisitionError(
@@ -615,17 +687,49 @@ def _selection_for_sync(
             "The human-approved NinjaTrader account is no longer present in the acknowledged local inventory.",
         )
 
-    live_rows = _bridge_array(_bridge_get_json("/accounts"), endpoint="accounts", keys=("accounts",))
-    live_matches = [
-        row for row in live_rows
-        if _raw_account_id(row) == str(selected["account_id"])
-        and _bridge_installation_ref(row, installation_identities, {installation_ref}) == installation_ref
+    installation_paths = [
+        path for path, ref in installation_identities
+        if hmac.compare_digest(str(ref), installation_ref)
     ]
-    if not live_matches and len(installation_identities) == 1:
-        live_matches = [
-            row for row in live_rows
-            if _raw_account_id(row) == str(selected["account_id"])
-        ]
+    if len(installation_paths) != 1:
+        raise NinjaTraderAcquisitionError(
+            "ninjatrader_installation_binding_unavailable",
+            "The approved NinjaTrader account is not associated with exactly one local installation path.",
+        )
+    installation_path = installation_paths[0]
+    selected_base_url = _bridge_base_url_for_installation(installation_path)
+    capabilities = _bridge_get_json("/capabilities", base_url=selected_base_url)
+    if (
+        not isinstance(capabilities, dict)
+        or capabilities.get("historical_complete") is not True
+        or capabilities.get("incremental_complete") is not True
+        or capabilities.get("checkpoint_eligible") is not True
+    ):
+        raise NinjaTraderAcquisitionError(
+            "ninjatrader_history_coverage_unavailable",
+            "The installed NinjaTrader AddOn reports current-session-only collections. Historical and incremental synchronization remain disabled until a separately accepted source proves complete coverage.",
+        )
+
+    live_rows = _bridge_array(
+        _bridge_get_json("/accounts", base_url=selected_base_url),
+        endpoint="accounts",
+    )
+    live_matches = []
+    for row in live_rows:
+        if _raw_account_id(row) != str(selected["account_id"]):
+            continue
+        reported_path = _get(
+            row,
+            "installation_path",
+            "installation_identity",
+            "install_location",
+            "executable_path",
+        )
+        if reported_path and _bridge_installation_ref(
+            row, [(installation_path, installation_ref)], {installation_ref}
+        ) != installation_ref:
+            continue
+        live_matches.append(row)
     if len(live_matches) != 1:
         raise NinjaTraderAcquisitionError(
             "ninjatrader_selected_bridge_account_ambiguous",
@@ -655,6 +759,7 @@ def _selection_for_sync(
         window_start,
         window_end,
         categories,
+        selected_base_url,
     )
 
 
@@ -844,10 +949,16 @@ def execute_ninjatrader_connector_command(
             "ninjatrader_platform_unsupported",
             "Native NinjaTrader acquisition is supported only by the approved Windows Agent.",
         )
-    selected, raw_account_id, account_name, environment, window_start, window_end, categories = _selection_for_sync(
-        payload,
-        state_store=state_store,
-    )
+    (
+        selected,
+        raw_account_id,
+        account_name,
+        environment,
+        window_start,
+        window_end,
+        categories,
+        selected_base_url,
+    ) = _selection_for_sync(payload, state_store=state_store)
     # The local bridge only receives a raw account identifier in loopback query
     # parameters. It is never returned in the command response or persisted by
     # the Agent's cloud transport state.
@@ -855,11 +966,11 @@ def execute_ninjatrader_connector_command(
     if account_name:
         account_query["accountName"] = account_name
     orders = (
-        _bridge_array(_bridge_get_json("/orders", query=account_query), endpoint="orders", keys=("orders",))
+        _bridge_array(_bridge_get_json("/orders", query=account_query, base_url=selected_base_url), endpoint="orders", keys=("orders",), require_complete=True)
         if "orders" in categories else []
     )
     executions = (
-        _bridge_array(_bridge_get_json("/executions", query=account_query), endpoint="executions", keys=("executions",))
+        _bridge_array(_bridge_get_json("/executions", query=account_query, base_url=selected_base_url), endpoint="executions", keys=("executions",), require_complete=True)
         if "executions" in categories else []
     )
     records = _native_records_for_window(
