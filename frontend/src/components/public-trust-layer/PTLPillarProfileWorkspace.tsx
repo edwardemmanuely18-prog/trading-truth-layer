@@ -105,8 +105,11 @@ function formatPresentationText(value: unknown, fallback = ""): string {
   if (value === null || value === undefined) return fallback;
   const raw = String(value).trim();
   if (!raw) return fallback;
-  const humanized = raw.replace(/_/g, " ");
+  const humanized = raw
+    .replace(/\b[A-Z0-9]+(?:_[A-Z0-9]+)+\b/g, (token) => displayLabel(token))
+    .replace(/_/g, " ");
   return humanized
+    .replace(/\s*[,·]\s*\bV\d+\b/gi, "")
     .replace(/\bV\d+\b/gi, "")
     .replace(/\bversion\s+\d+\b/gi, "")
     .replace(/\s{2,}/g, " ")
@@ -145,11 +148,12 @@ function displayLabel(value: unknown, fallback = "Not labelled"): string {
   const title = cleaned.toLowerCase()
     .replace(/\b\w/g, (letter) => letter.toUpperCase());
   const acronyms: Record<string, string> = {
-    api: "API", cei: "CEI", das: "DAS", iec: "IEC", iis: "IIS",
-    kyc: "KYC", ptl: "PTL", tps: "TPS", ttl: "TTL", tvs: "TVS",
+    aml: "AML", api: "API", cei: "CEI", das: "DAS", fed: "Fed", fred: "FRED",
+    iec: "IEC", iis: "IIS", iso: "ISO", kyc: "KYC", ptl: "PTL",
+    sec: "SEC", sla: "SLA", tps: "TPS", ttl: "TTL", tvs: "TVS",
     ucs: "UCS", utc: "UTC",
   };
-  return title.replace(/\b(api|cei|das|iec|iis|kyc|ptl|tps|ttl|tvs|ucs|utc)\b/gi, (token) => acronyms[token.toLowerCase()]);
+  return title.replace(/\b(aml|api|cei|das|fed|fred|iec|iis|iso|kyc|ptl|sec|sla|tps|ttl|tvs|ucs|utc)\b/gi, (token) => acronyms[token.toLowerCase()]);
 }
 
 function summaryPeriod(value: unknown, regionalTime?: ClaimOperationsRegionalTime): string {
