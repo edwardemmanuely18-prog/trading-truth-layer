@@ -200,6 +200,14 @@ check(/getPTLInstitutionalClaimVersionEventsTimeline\(\s*workspaceId,\s*subjectI
 check(workspace.includes("summaryPeriod(value: unknown, regionalTime?: ClaimOperationsRegionalTime)") && workspace.includes("formatClaimOperationsDateTime(text, regionalTime)"), "analytics source periods use workspace regional date formatting");
 check(workspace.includes("const metricPageSize = 4"), "Claim Analytics keeps compact four-metric pages");
 check(workspace.includes("metricPageCount - 1") && workspace.includes('data-testid="ptl-analytics-pagination"'), "Claim Analytics retains Previous and Next paging");
+check(workspace.includes('data-testid="ptl-analytics-metric-grid"') && workspace.includes("sm:grid-cols-2 lg:grid-cols-4"), "four compact analytics cards fit in a single desktop row");
+check(workspace.includes("className=\"min-w-0 rounded-lg border border-slate-200 bg-white p-2\""), "analytics cards use compact spacing without removing the detail fields");
+check(workspace.includes("formatPresentationText(item.interpretation).slice(0, 240)"), "compact analytics cards preserve readable extended interpretation detail");
+check(workspace.includes("function formatPresentationText") && workspace.includes("raw.replace(/_/g, \" \")"), "all underscores in source-provided presentation text are normalized");
+check(workspace.includes("replace(/\\bV\\d+\\b/gi, \"\")"), "standalone V-number presentation tokens are removed from display labels");
+check(workspace.includes("text-[11px] leading-5 text-slate-600") && workspace.includes("text-[10px] leading-5 text-slate-600"), "CEI summary detail typography is slightly larger and more readable");
+check(workspace.includes("formatPresentationText(detail)") && workspace.includes("formatPresentationText(item.limitation)") && workspace.includes("formatPresentationText(item.recommended_next_step)"), "all CEI detail, limitation and next-step prose is humanized");
+check(workspace.includes(">Coverage areas</div>") && !workspace.includes("Canonical examples / coverage areas"), "pillar overview uses the Coverage areas heading only");
 check(workspace.includes("Open full CEI evidence timeline & assessment"), "full CEI detail routes to the exact Claim Internal View");
 check(!workspace.includes("ClaimEvidenceIntelligencePanel"), "the complete CEI panel is not embedded inside the pillar workspace");
 check(!workspace.includes("QUESTION-TO-EVIDENCE ASSESSMENT"), "the full Claim Internal View CEI assessment is not duplicated inside PTL");
