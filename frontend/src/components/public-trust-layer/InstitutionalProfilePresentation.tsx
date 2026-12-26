@@ -765,7 +765,7 @@ export default function InstitutionalProfilePresentation({
       if (tiResult.status === "fulfilled") {
         const value = tiResult.value;
         if (value.workspace_id === workspaceId && value.claim_id === tiClaim?.claim_id && value.version_number === tiClaim?.version_number) setTrustIntelligence(value);
-        else setTrustIntelligenceError(new Error("Trust Intelligence response did not match the exact mapped claim version."));
+        else setTrustIntelligenceError(new Error("Trust Intelligence response did not match the selected mapped claim."));
       } else setTrustIntelligenceError(tiResult.reason);
     }).finally(() => {
       if (current) setTrustIntelligenceLoading(false);
@@ -793,7 +793,7 @@ export default function InstitutionalProfilePresentation({
               snapshot_hash: value.snapshot_hash,
               created_at: value.created_at,
             });
-          } else errors[target.pillarNumber] = new Error("Market Environment response did not match the exact mapped claim version.");
+          } else errors[target.pillarNumber] = new Error("Market Environment response did not match the selected mapped claim.");
         } else errors[target.pillarNumber] = result.reason;
       });
       setMarketContexts(contexts);
