@@ -207,7 +207,7 @@ def test_registry_inventory_covers_every_registered_endpoint_and_records_securit
             "public_bearer_contract_verified",
         }
         for row in ROUTE_INVENTORY
-    ) == 426  # Includes unresolved Agent bearer-token and the two FC-P03 platform feedback routes. and device-code contract reviews; current route debt is counted from the reconciled inventory.
+    ) == 434  # Includes unresolved Agent bearer-token, device-code, and platform feedback route contract reviews.
 
 
 def test_workspace_settings_routes_are_accounted_for_without_rewriting_their_current_rollout_status():
@@ -434,7 +434,7 @@ def test_live_fastapi_route_graph_matches_the_source_controlled_inventory():
     assert report.resource_scope_review_required_count == 0
     assert report.policy_bindings_missing == ()
     assert report.legacy_compatibility_route_count == 7
-    assert report.security_review_required_count == 422
+    assert report.security_review_required_count == 430
     assert report.platform_owner_guard_route_count == 1
     assert report.platform_owner_guard_bindings_missing == ()
     assert report.public_verification_access_gate_route_count == 2
@@ -688,7 +688,7 @@ def test_reconciled_route_registry_remains_covered_but_not_authorization_ready()
     assert report.stale_inventory_entries == ()
     assert report.dependency_alias_bindings_missing == ()
     assert report.policy_bindings_missing == ()
-    assert report.security_review_required_count == 422
+    assert report.security_review_required_count == 430
     assert report.authorization_ready is False
 
 
@@ -910,14 +910,26 @@ def test_feedback_centre_routes_are_feature_gated_and_inventoried():
         row for row in inventory["routes"]
         if row.get("module") == "app.api.routes.feedback_centre_v1"
     ]
-    assert len(feedback) == 12
+    assert len(feedback) == 20
 
     customer = [row for row in feedback if row["security_class"] == "workspace_user"]
     platform = [row for row in feedback if row["authorization_scope"] == "platform_feedback_manage_grant"]
     assert len(customer) == 10
-    assert len(platform) == 2
+    assert len(platform) == 10
     assert all(row["coverage_status"] == "existing_v2_dependency_review" for row in customer)
     assert all(row["resolved_dependency_names"] == ["require_v2_workspace_access"] for row in customer)
     assert all(row["coverage_status"] == "auth_route_contract_review_required" for row in platform)
-    assert inventory["route_registration_count"] == 738
-    assert inventory["unique_method_path_count"] == 734
+    assert inventory["route_registration_count"] == 746
+    assert inventory["unique_method_path_count"] == 742
+    expected_operations = {
+        ("GET", "/api/platform/feedback/v1/overview"),
+        ("GET", "/api/platform/feedback/v1/items/{feedback_id}"),
+        ("PATCH", "/api/platform/feedback/v1/items/{feedback_id}/triage"),
+        ("PUT", "/api/platform/feedback/v1/items/{feedback_id}/assignment"),
+        ("POST", "/api/platform/feedback/v1/items/{feedback_id}/internal-notes"),
+        ("POST", "/api/platform/feedback/v1/items/{feedback_id}/responses"),
+        ("POST", "/api/platform/feedback/v1/items/{feedback_id}/decisions"),
+        ("POST", "/api/platform/feedback/v1/items/{feedback_id}/transitions"),
+    }
+    actual_operations = {(row["method"], row["path"]) for row in platform}
+    assert expected_operations.issubset(actual_operations)

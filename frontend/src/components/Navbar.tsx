@@ -1316,7 +1316,7 @@ export default function Navbar({ workspaceId }: Props) {
             </div>
             <nav
               aria-label="Primary institutional domains"
-              className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-5 2xl:grid-cols-10"
+              className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-9 2xl:grid-cols-10"
             >
               {[
                 [["feature.dashboard.access"], dashboardHref, "Dashboard", activeDomain === "dashboard"],
