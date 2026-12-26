@@ -424,19 +424,6 @@ function PTLPillarMappedClaimIntelligenceSection({
   );
 }
 
-function scalarMetricValue(item: Record<string, unknown>): string | number | boolean | null {
-  const value = item.value ?? item.display_value ?? item.numeric_value ??
-    item.source_reported_value ?? item.result;
-  if (value === null || value === undefined) return null;
-  if (typeof value === "number") return Number.isFinite(value) ? value : null;
-  if (typeof value === "boolean") return value;
-  if (typeof value === "string") {
-    const clean = value.trim();
-    return clean && clean.length <= 120 ? clean : null;
-  }
-  return null;
-}
-
 function analyticsPresentationValue(item: Record<string, unknown>): {
   label: string;
   detail: string | null;
@@ -486,11 +473,6 @@ function analyticsPresentationValue(item: Record<string, unknown>): {
     return { label: "Structured output", detail: "Full output remains available in Claim Internal View.", scalar: null };
   }
   return { label: "Value not disclosed", detail: null, scalar: null };
-}
-
-function isPresentableAnalyticsOutput(item: Record<string, unknown>): boolean {
-  const value = analyticsPresentationValue(item);
-  return value.scalar !== null || value.label !== "Value not disclosed" && value.label !== "Value unavailable";
 }
 
 function PTLAnalyticsSection({
@@ -690,10 +672,10 @@ function PTLAnalyticsSection({
           <h2 id="analytics-heading" className="text-sm font-semibold text-slate-950">Claim Analytics</h2>
           <p className="mt-1 text-xs leading-5 text-slate-600">A claim-scoped summary of TTL-computed outputs and values supplied by external sources. Calculations remain owned by DAS/TPS; source-reported measurements remain distinct from computed results.</p>
         </div>
-        <StatusPill tone={analytics?.availability === "AVAILABLE" ? "green" : "slate"}>{summaryValue(analytics?.availability ?? projection?.availability, "Analytics not available")}</StatusPill>
+        <StatusPill tone={analytics?.availability === "AVAILABLE" ? "green" : analytics ? "slate" : "amber"}>{summaryValue(analytics?.availability ?? projection?.availability, readState?.claimEvidenceIntelligence ? "CEI analytics snapshot available" : "Analytics not available")}</StatusPill>
       </div>
-      {!analytics ? (
-        <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">{readState?.nativeAnalyticsError?.message ?? "No exact, current analytics snapshot was returned for this claim version."}</p>
+      {!analytics && !displayedEngineRows.length && !displayedSourceRows.length ? (
+        <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">{readState?.nativeAnalyticsError?.message ?? "No exact, current claim analytics or classified metric observations were returned for this version."}</p>
       ) : (
         <>
           <div className="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
