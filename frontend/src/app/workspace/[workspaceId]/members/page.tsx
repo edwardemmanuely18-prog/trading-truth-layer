@@ -579,7 +579,7 @@ function WorkspaceMembersPageContent() {
                 {selectedInviteProfileVersion ? (
                   <div className="mt-3">
                     <p className="text-sm font-medium text-slate-800">{selectedInviteProfileVersion.profile.name}</p>
-                    <p className="mt-1 text-xs text-slate-500">The invitation will use this profile's complete nine-domain permission matrix. Individual domain overrides are not available.</p>
+                    <p className="mt-1 text-xs text-slate-500">The invitation will use this profile&apos;s complete nine-domain permission matrix. Individual domain overrides are not available.</p>
                   </div>
                 ) : (
                   <p className="mt-2 text-xs text-slate-500">Choose one active profile. Its published permission matrix will be applied when the invitation is accepted.</p>
@@ -635,7 +635,7 @@ function WorkspaceMembersPageContent() {
 
         {selectedMember && canManage ? (
           <section className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
-            <div className="mb-5 flex items-center justify-between gap-3"><div><div className="text-xs font-semibold uppercase tracking-wider text-slate-500">Member access governance</div><h2 className="mt-1 text-xl font-semibold">Edit {selectedMember.name || selectedMember.email}</h2><p className="mt-1 text-sm text-slate-600">"Identity metadata can be edited here. The assigned access profile and all permission grants remain unchanged."</p></div><button type="button" onClick={() => setSelectedUserId(null)} className="rounded-lg border border-slate-300 px-3 py-2 text-sm">Close</button></div>
+            <div className="mb-5 flex items-center justify-between gap-3"><div><div className="text-xs font-semibold uppercase tracking-wider text-slate-500">Member access governance</div><h2 className="mt-1 text-xl font-semibold">Edit {selectedMember.name || selectedMember.email}</h2><p className="mt-1 text-sm text-slate-600">Identity metadata can be edited here. The assigned access profile and all permission grants remain unchanged.</p></div><button type="button" onClick={() => setSelectedUserId(null)} className="rounded-lg border border-slate-300 px-3 py-2 text-sm">Close</button></div>
             <form onSubmit={handleSaveMember} className="space-y-5">
               <div className="grid gap-3 md:grid-cols-3"><label className="text-sm"><span className="mb-1 block font-medium">Designation</span><input value={editDesignation} onChange={(event) => setEditDesignation(event.target.value)} maxLength={160} className="w-full rounded-lg border border-slate-300 px-3 py-2" /></label><label className="text-sm"><span className="mb-1 block font-medium">Department</span><input value={editDepartment} onChange={(event) => setEditDepartment(event.target.value)} maxLength={120} className="w-full rounded-lg border border-slate-300 px-3 py-2" /></label><label className="text-sm"><span className="mb-1 block font-medium">Membership description</span><input value={editDescription} onChange={(event) => setEditDescription(event.target.value)} maxLength={2000} className="w-full rounded-lg border border-slate-300 px-3 py-2" /></label></div>
               <div className="rounded-xl border border-slate-200 p-4">
