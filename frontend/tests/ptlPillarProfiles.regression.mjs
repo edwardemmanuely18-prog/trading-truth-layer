@@ -158,7 +158,7 @@ for (const [label, field] of [
   check(workspace.includes(`["${label}", profileReadState.governanceHistory.${field}]`), `selected-claim governance displays ${field}`);
 }
 check(catalog.match(/example_claim_question:\s*"/g)?.length === 12, "all twelve pillars have a tailored example institutional claim question");
-check(workspace.includes("{pillar.example_claim_question}"), "the selected pillar overview displays its tailored example question");
+check(workspace.includes("formatPresentationText(pillar.example_claim_question)"), "the selected pillar overview displays its tailored example question through the presentation formatter");
 check(!directory.includes("Profile version") && !presentation.includes("Profile version"), "pillar and institutional headers do not expose profile-version badges");
 check(!presentation.includes("Mapped Financial claim versions") && !presentation.includes("Mapped Trading claim versions") && !presentation.includes("Mapped Risk claim versions"), "institutional claim summaries use claim-entry language rather than version labels");
 check(workspace.includes('return raw.replace(/[_-]+/g, " ")') || workspace.includes('replace(/[_-]+/g, " ")'), "machine labels are normalized before they appear in the pillar UI");
@@ -200,6 +200,16 @@ check(/getPTLInstitutionalClaimVersionEventsTimeline\(\s*workspaceId,\s*subjectI
 check(workspace.includes("summaryPeriod(value: unknown, regionalTime?: ClaimOperationsRegionalTime)") && workspace.includes("formatClaimOperationsDateTime(text, regionalTime)"), "analytics source periods use workspace regional date formatting");
 check(workspace.includes("const metricPageSize = 4"), "Claim Analytics keeps compact four-metric pages");
 check(workspace.includes("metricPageCount - 1") && workspace.includes('data-testid="ptl-analytics-pagination"'), "Claim Analytics retains Previous and Next paging");
+check(workspace.includes('data-testid="ptl-analytics-metric-grid"') && workspace.includes("sm:grid-cols-2 lg:grid-cols-4"), "four compact analytics cards fit in a single desktop row");
+check(workspace.includes("className=\"min-w-0 rounded-lg border border-slate-200 bg-white p-2\""), "analytics cards use compact spacing without removing the detail fields");
+check(workspace.includes("formatPresentationText(item.interpretation).slice(0, 240)"), "compact analytics cards preserve readable extended interpretation detail");
+check(workspace.includes("function formatPresentationText") && workspace.includes(".replace(/_/g, \" \")"), "all underscores in source-provided presentation text are normalized");
+check(workspace.includes("replace(/\\bV\\d+\\b/gi, \"\")"), "standalone V-number presentation tokens are removed from display labels");
+check(workspace.includes("replace(/\\b[A-Z0-9]+(?:_[A-Z0-9]+)+\\b/g, (token) => displayLabel(token))"), "all-caps underscore phrases are converted to readable labels");
+check(workspace.includes("replace(/\\s*[,·]\\s*\\bV\\d+\\b/gi, \"\")"), "version suffix cleanup does not leave dangling punctuation");
+check(workspace.includes("text-[11px] leading-5 text-slate-600") && workspace.includes("text-[10px] leading-5 text-slate-600"), "CEI summary detail typography is slightly larger and more readable");
+check(workspace.includes("formatPresentationText(detail)") && workspace.includes("formatPresentationText(item.limitation)") && workspace.includes("formatPresentationText(item.recommended_next_step)"), "all CEI detail, limitation and next-step prose is humanized");
+check(workspace.includes(">Coverage areas</div>") && !workspace.includes("Canonical examples / coverage areas"), "pillar overview uses the Coverage areas heading only");
 check(workspace.includes("Open full CEI evidence timeline & assessment"), "full CEI detail routes to the exact Claim Internal View");
 check(!workspace.includes("ClaimEvidenceIntelligencePanel"), "the complete CEI panel is not embedded inside the pillar workspace");
 check(!workspace.includes("QUESTION-TO-EVIDENCE ASSESSMENT"), "the full Claim Internal View CEI assessment is not duplicated inside PTL");

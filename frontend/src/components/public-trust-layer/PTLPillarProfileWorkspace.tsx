@@ -101,9 +101,26 @@ function detailRecord(value: unknown): Record<string, unknown> {
     : {};
 }
 
+function formatPresentationText(value: unknown, fallback = ""): string {
+  if (value === null || value === undefined) return fallback;
+  const raw = String(value).trim();
+  if (!raw) return fallback;
+  const humanized = raw
+    .replace(/\b[A-Z0-9]+(?:_[A-Z0-9]+)+\b/g, (token) => displayLabel(token))
+    .replace(/_/g, " ");
+  return humanized
+    .replace(/\s*[,·]\s*\bV\d+\b/gi, "")
+    .replace(/\bV\d+\b/gi, "")
+    .replace(/\bversion\s+\d+\b/gi, "")
+    .replace(/\s{2,}/g, " ")
+    .replace(/\s+([,.;:!?])/g, "$1")
+    .trim();
+}
+
 function summaryValue(value: unknown, fallback = "Not reported"): string {
   if (value === null || value === undefined || value === "") return fallback;
-  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return String(value);
+  if (typeof value === "string") return formatPresentationText(value);
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
   if (Array.isArray(value)) return value.length ? `${value.length} records` : fallback;
   return fallback;
 }
@@ -127,14 +144,16 @@ function uniqueMessages(messages: Array<string | null | undefined>): string[] {
 
 function displayLabel(value: unknown, fallback = "Not labelled"): string {
   const raw = typeof value === "string" && value.trim() ? value.trim() : fallback;
-  const title = raw.replace(/[_-]+/g, " ").replace(/\s+/g, " ").toLowerCase()
+  const cleaned = raw.replace(/[_-]+/g, " ").replace(/\bV\d+\b/gi, "").replace(/\s+/g, " ").trim();
+  const title = cleaned.toLowerCase()
     .replace(/\b\w/g, (letter) => letter.toUpperCase());
   const acronyms: Record<string, string> = {
-    api: "API", cei: "CEI", das: "DAS", iec: "IEC", iis: "IIS",
-    kyc: "KYC", ptl: "PTL", tps: "TPS", ttl: "TTL", tvs: "TVS",
+    aml: "AML", api: "API", cei: "CEI", das: "DAS", fed: "Fed", fred: "FRED",
+    iec: "IEC", iis: "IIS", iso: "ISO", kyc: "KYC", ptl: "PTL",
+    sec: "SEC", sla: "SLA", tps: "TPS", ttl: "TTL", tvs: "TVS",
     ucs: "UCS", utc: "UTC",
   };
-  return title.replace(/\b(api|cei|das|iec|iis|kyc|ptl|tps|ttl|tvs|ucs|utc)\b/gi, (token) => acronyms[token.toLowerCase()]);
+  return title.replace(/\b(aml|api|cei|das|fed|fred|iec|iis|iso|kyc|ptl|sec|sla|tps|ttl|tvs|ucs|utc)\b/gi, (token) => acronyms[token.toLowerCase()]);
 }
 
 function summaryPeriod(value: unknown, regionalTime?: ClaimOperationsRegionalTime): string {
@@ -184,7 +203,7 @@ function ClaimCard({
         </div>
         <span className="text-[9px] text-slate-500">P{String(claim.pillar_number).padStart(2, "0")}</span>
       </div>
-      <h3 className="mt-2 text-sm font-semibold text-slate-950">{claim.name}</h3>
+      <h3 className="mt-2 text-sm font-semibold text-slate-950">{formatPresentationText(claim.name)}</h3>
       <div className="mt-3 grid gap-2 sm:grid-cols-3">
         <div className="rounded-lg bg-slate-50 p-2.5">
           <div className="text-[9px] font-semibold uppercase tracking-wide text-slate-500">TVS verification</div>
@@ -377,7 +396,7 @@ function PTLPillarMappedClaimIntelligenceSection({
         {loaded ? <StatusPill>{summary.market} market contexts available</StatusPill> : null}
         {loaded ? <StatusPill>{summary.events} Temporal Trust events</StatusPill> : null}
       </div>
-      {failure ? <p className="mt-2 text-xs leading-5 text-amber-900">{failure}</p> : null}
+      {failure ? <p className="mt-2 text-xs leading-5 text-amber-900">{formatPresentationText(failure)}</p> : null}
       {loading && !rows.length ? <p role="status" className="mt-3 text-xs text-slate-500">Reading bounded claim summaries…</p> : null}
       {rows.length ? (
         <div className="mt-3 grid gap-3 lg:grid-cols-2">
@@ -409,7 +428,7 @@ function PTLPillarMappedClaimIntelligenceSection({
               <article key={String(row.claim.claim_id) + ":" + String(row.claim.version_number)} className="rounded-xl border border-slate-200 p-3">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="text-sm font-semibold text-slate-950">{row.claim.name}</div>
+                    <div className="text-sm font-semibold text-slate-950">{formatPresentationText(row.claim.name)}</div>
                     <div className="mt-1 text-[10px] text-slate-500">Claim {row.claim.claim_number ?? row.claim.claim_id} · P{String(row.claim.pillar_number).padStart(2, "0")} · {displayLabel(row.claim.lifecycle)} / {displayLabel(row.claim.visibility)}</div>
                   </div>
                   <StatusPill tone={row.analytics ? "green" : "amber"}>{statusLabel}</StatusPill>
@@ -651,25 +670,25 @@ function PTLAnalyticsSection({
     const owner = displayLabel(item.owner_system ?? item.source ?? item.source_system ?? (sourceReported ? "External source" : "DAS / TPS"));
     const status = displayLabel(item.state ?? item.output_state ?? (sourceReported ? "SOURCE_REPORTED" : "COMPUTED"));
     return (
-      <article key={String(item.evidence_id ?? item.metric_id ?? item.metric ?? title) + ":" + index} className="rounded-lg border border-slate-200 bg-white p-3">
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div className="text-xs font-semibold text-slate-900">{title}</div>
+      <article key={String(item.evidence_id ?? item.metric_id ?? item.metric ?? title) + ":" + index} className="min-w-0 rounded-lg border border-slate-200 bg-white p-2">
+        <div className="flex flex-wrap items-start justify-between gap-1">
+          <div className="min-w-0 text-[11px] leading-4 font-semibold text-slate-900">{title}</div>
           <StatusPill tone={sourceReported ? "amber" : status.toUpperCase() === "COMPUTED" ? "green" : "slate"}>{sourceReported ? "Source reported" : status}</StatusPill>
         </div>
         <div className="mt-2 flex flex-wrap items-baseline gap-1">
-          <span className="text-lg font-semibold tabular-nums text-slate-950">{value}</span>
-          {unit !== null ? <span className="text-xs text-slate-500">{String(unit)}</span> : null}
+          <span className="text-base font-semibold tabular-nums text-slate-950">{value}</span>
+          {unit !== null ? <span className="text-xs text-slate-500">{formatPresentationText(unit)}</span> : null}
         </div>
-        <div className="mt-1 text-[10px] text-slate-500">{owner}</div>
+        <div className="mt-1 text-[9px] leading-4 text-slate-500">{owner}</div>
         {(item.measurement_period || item.period || item.methodology) ? (
-          <div className="mt-2 text-[10px] text-slate-600">
+          <div className="mt-1 text-[9px] leading-4 text-slate-600">
             {item.measurement_period || item.period ? "Period · " + summaryPeriod(item.measurement_period ?? item.period, regionalTime) : ""}
             {item.methodology ? " · Method · " + displayLabel(item.methodology) : ""}
           </div>
         ) : null}
-        {presentationValue.detail ? <p className="mt-2 text-[9px] leading-4 text-slate-500">{presentationValue.detail}</p> : null}
-        {item.interpretation ? <p className="mt-2 text-[10px] leading-4 text-slate-600">{String(item.interpretation).slice(0, 180)}</p> : null}
-        {item.calculation_basis ? <p className="mt-1 text-[9px] leading-4 text-slate-500">Basis · {String(item.calculation_basis).slice(0, 140)}</p> : null}
+        {presentationValue.detail ? <p className="mt-1 text-[10px] leading-4 text-slate-500">{formatPresentationText(presentationValue.detail)}</p> : null}
+        {item.interpretation ? <p className="mt-1 text-[10px] leading-5 text-slate-600">{formatPresentationText(item.interpretation).slice(0, 240)}</p> : null}
+        {item.calculation_basis ? <p className="mt-1 text-[9px] leading-4 text-slate-500">Basis · {formatPresentationText(item.calculation_basis).slice(0, 180)}</p> : null}
         {sourceReported ? (
           <div className="mt-2 space-y-1 text-[9px] leading-4 text-amber-900">
             <p>Source-reported observation. Its presentation here does not convert it into a TTL calculation.</p>
@@ -704,7 +723,7 @@ function PTLAnalyticsSection({
         <StatusPill tone={analytics?.availability === "AVAILABLE" ? "green" : analytics ? "slate" : "amber"}>{summaryValue(analytics?.availability ?? projection?.availability, readState?.claimEvidenceIntelligence ? "CEI analytics snapshot available" : "Analytics not available")}</StatusPill>
       </div>
       {!analytics && !displayedEngineRows.length && !displayedSourceRows.length ? (
-        <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">{readState?.nativeAnalyticsError?.message ?? "No exact, current claim analytics or classified metric observations were returned for this claim."}</p>
+        <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">{formatPresentationText(readState?.nativeAnalyticsError?.message ?? "No exact, current claim analytics or classified metric observations were returned for this claim.")}</p>
       ) : (
         <>
           <div className="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
@@ -718,7 +737,7 @@ function PTLAnalyticsSection({
               <h3 className="text-xs font-semibold text-slate-900">Claim metric register</h3>
               <span className="text-[9px] text-slate-500">TTL-computed outputs first · source-reported values remain distinct</span>
             </div>
-            <div className="grid gap-2 sm:grid-cols-2" data-testid="ptl-analytics-metric-grid">
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4" data-testid="ptl-analytics-metric-grid">
               {visibleMetricRows.map((row) => metricCard(row.item, row.index, row.sourceReported))}
             </div>
             {!metricRows.length ? <p className="mt-3 rounded-lg border border-dashed border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">No classified metric values were returned for this claim. Inventory counts do not imply that individual values were supplied.</p> : null}
@@ -736,7 +755,7 @@ function PTLAnalyticsSection({
             <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-[10px] leading-5 text-amber-950" data-testid="ptl-analytics-limitations">
               <div className="font-semibold">Source and analytics limitations</div>
               <ul className="mt-1 list-disc space-y-1 pl-4">
-                {uniqueMessages([...(analytics?.warnings ?? []), ...(analytics?.limitations ?? [])]).slice(0, 3).map((message) => <li key={message}>{message}</li>)}
+                {uniqueMessages([...(analytics?.warnings ?? []), ...(analytics?.limitations ?? [])]).slice(0, 3).map((message) => <li key={message}>{formatPresentationText(message)}</li>)}
               </ul>
             </div>
           ) : null}
@@ -824,14 +843,14 @@ function PTLEvidenceMarketDependenciesSection({
                 <div className="rounded-lg bg-white p-2"><div className="text-[9px] text-slate-500">Environment states</div><div className="mt-1 text-xs font-semibold text-slate-900">{summaryValue(market.environment_state_reference_count, "Not reported")}</div></div>
               </div>
               {readState?.marketContextError ? <p className="mt-2 text-[10px] leading-4 text-amber-900">{readState.marketContextError.message}</p> : null}
-              {marketResponse?.notice ? <p className="mt-2 text-[9px] leading-4 text-slate-500">{marketResponse.notice}</p> : null}
+              {marketResponse?.notice ? <p className="mt-2 text-[10px] leading-4 text-slate-500">{formatPresentationText(marketResponse.notice)}</p> : null}
             </article>
             <article className="rounded-xl border border-slate-200 bg-slate-50/60 p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-xs font-semibold text-slate-900">Cross-pillar relationships</h3>
-                <StatusPill>{dependencies?.availability ?? "NOT_REPORTED"}</StatusPill>
+                <StatusPill>{displayLabel(dependencies?.availability ?? "NOT_REPORTED")}</StatusPill>
               </div>
-              {dependencies?.relationship_summary ? <p className="mt-2 text-xs leading-5 text-slate-700">{dependencies.relationship_summary}</p> : null}
+              {dependencies?.relationship_summary ? <p className="mt-2 text-xs leading-5 text-slate-700">{formatPresentationText(dependencies.relationship_summary)}</p> : null}
               {dependencyTopics.length ? (
                 <ul className="mt-2 space-y-1">
                   {dependencyTopics.map((topic, index) => <li key={index} className="rounded-lg bg-white px-2.5 py-2 text-[10px] text-slate-700">{topic}</li>)}
@@ -840,7 +859,7 @@ function PTLEvidenceMarketDependenciesSection({
               {dependencies?.relationship_edges_truncated ? <p className="mt-2 text-[9px] text-amber-900">The canonical relationship projection is bounded.</p> : null}
             </article>
           </div>
-          {evidence?.notice ? <p className="mt-2 text-[9px] leading-4 text-slate-500">{evidence.notice}</p> : null}
+          {evidence?.notice ? <p className="mt-2 text-[10px] leading-4 text-slate-500">{formatPresentationText(evidence.notice)}</p> : null}
           <details className="mt-3 rounded-xl border border-slate-200 bg-slate-50/60">
             <summary className="cursor-pointer px-3 py-3 text-xs font-semibold text-slate-800">
               Historical context · five synchronized tracks
@@ -904,7 +923,7 @@ function PTLHistoricalIntelligenceSection({
           </div>
           <div className="mt-3 rounded-lg bg-slate-50 p-3 text-[10px] leading-5 text-slate-700">
             <span className="font-semibold">Claim period:</span> {summaryPeriod({ start: historical.time_axis.claim_period_start, end: historical.time_axis.claim_period_end }, regionalTime)}.
-            <p className="mt-1 text-[9px] leading-4 text-slate-500">{historical.time_axis.mixed_timestamp_qualification_notice}</p>
+            <p className="mt-1 text-[10px] leading-4 text-slate-500">{formatPresentationText(historical.time_axis.mixed_timestamp_qualification_notice)}</p>
           </div>
           <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-5">
             {metric("Market-state history", displayLabel(tracks.market_state.status), tracks.market_state.points.length + " point-in-time states returned")}
@@ -1062,7 +1081,7 @@ function PTLInvestigationsSection({
               </button>
             </div>
           </div>
-          {failure ? <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-[10px] leading-5 text-amber-950">{failure}</div> : null}
+          {failure ? <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-[10px] leading-5 text-amber-950">{formatPresentationText(failure)}</div> : null}
           {truncated ? <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-[10px] leading-5 text-amber-950">The mapped claim scan is bounded. This request reads at most 50 mapped records; additional candidates may remain in Claim Operations.</div> : null}
           {loading && !rows.length ? <div role="status" className="text-xs text-slate-500"><LoaderCircle className="mr-2 inline h-4 w-4 animate-spin" aria-hidden="true" /> Rechecking IIS READ and READ_TEMPORAL for mapped claims…</div> : null}
           {loaded ? (
@@ -1092,7 +1111,7 @@ function PTLInvestigationsSection({
               <article key={String(row.claim.claim_id) + ":" + String(row.claim.version_number)} className="rounded-xl border border-slate-200 p-3">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <h3 className="text-xs font-semibold text-slate-900">{row.claim.name}</h3>
+                    <h3 className="text-xs font-semibold text-slate-900">{formatPresentationText(row.claim.name)}</h3>
                     <p className="mt-0.5 text-[9px] text-slate-500">Claim {row.claim.claim_number ?? row.claim.claim_id}</p>
                   </div>
                   <div className="flex flex-wrap gap-1">
@@ -1100,8 +1119,8 @@ function PTLInvestigationsSection({
                     <StatusPill tone={row.temporal?.investigation_count ? "green" : "amber"}>{displayLabel(row.temporal?.availability ?? "READ_TEMPORAL_UNAVAILABLE")}</StatusPill>
                   </div>
                 </div>
-                {row.investigationsError ? <p className="mt-2 text-[9px] leading-4 text-amber-900">Case read: {row.investigationsError}</p> : null}
-                {row.temporalError ? <p className="mt-1 text-[9px] leading-4 text-amber-900">Temporal read: {row.temporalError}</p> : null}
+                {row.investigationsError ? <p className="mt-2 text-[9px] leading-4 text-amber-900">Case read: {formatPresentationText(row.investigationsError)}</p> : null}
+                {row.temporalError ? <p className="mt-1 text-[9px] leading-4 text-amber-900">Temporal read: {formatPresentationText(row.temporalError)}</p> : null}
                 {cases.length || temporalCases.length ? (
                   <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
                     <div className="rounded-lg bg-slate-50 p-2"><div className="text-[9px] text-slate-500">Cases</div><div className="text-sm font-semibold">{cases.length}</div></div>
@@ -1244,10 +1263,10 @@ function PTLPillarSourcePeriodExplorer({
       const sourceBasis = item.source_event_time ? "Source event time"
         : item.source_observed_at ? "Source observation time"
           : item.evidence_period_start || item.evidence_period_end ? "Evidence period" : "Source time not supplied";
-      const title = String(item.title ?? item.evidence_type ?? "Evidence record");
+      const title = formatPresentationText(item.title ?? item.evidence_type ?? "Evidence record", "Evidence record");
       const rawSummary = item.display_summary ?? item.summary ?? item.text ?? item.status;
       const summary = typeof rawSummary === "string" && rawSummary.trim()
-        ? rawSummary.trim().slice(0, 240)
+        ? formatPresentationText(rawSummary).slice(0, 240)
         : "Evidence record linked to this selected claim.";
       return {
         key: "CEI:" + String(item.item_id ?? item.event_id ?? index),
@@ -1301,11 +1320,11 @@ function PTLPillarSourcePeriodExplorer({
         key: "ME:" + String(observation.observation_id ?? observation.id ?? index),
         track: "MARKET_ENVIRONMENT",
         timelineItem,
-        title: String(observation.series_name ?? observation.series_code ?? "Market observation"),
-        summary: [
+        title: formatPresentationText(observation.series_name ?? observation.series_code ?? "Market observation", "Market observation"),
+        summary: formatPresentationText([
           observation.provider_name ?? observation.provider_code,
           observation.value == null ? null : String(observation.value) + (observation.unit ? " " + String(observation.unit) : ""),
-        ].filter(Boolean).join(" · ") || "Market observation available for this claim period.",
+        ].filter(Boolean).join(" · ") || "Market observation available for this claim period."),
         sourceTime,
         sourceBasis: observation.period_end && observation.period_end !== observation.period
           ? "Observation reference period"
@@ -1409,17 +1428,17 @@ function PTLPillarSourcePeriodExplorer({
               <span className="min-w-0 flex-1 text-xs font-semibold text-slate-900">{displayLabel(row.title)}</span>
               <StatusPill tone={row.relation === "UNCLASSIFIED" ? "amber" : row.relation === "DURING" ? "green" : "slate"}>{relationLabel(row.relation)}</StatusPill>
             </div>
-            <p className="mt-2 text-xs leading-5 text-slate-700">{row.summary}</p>
+            <p className="mt-2 text-xs leading-5 text-slate-700">{formatPresentationText(row.summary)}</p>
             <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-slate-500">
               <span>{row.sourceBasis}: {displayTime(row.sourceTime)}</span>
               {row.evidence?.source_system_id ? <span>Source: {displayLabel(row.evidence.source_system_id)}</span> : null}
-              {row.market?.provider_name ? <span>Provider: {String(row.market.provider_name)}</span> : null}
+              {row.market?.provider_name ? <span>Provider: {formatPresentationText(row.market.provider_name)}</span> : null}
               {row.event ? <span>{displayLabel(row.event.materiality)} · {row.event.timestamp_basis === "EFFECTIVE_AT" ? "Effective" : "Observed"}</span> : null}
             </div>
             {row.market ? (
               <div className="mt-2 text-[10px] text-slate-500">
                 {row.market.release_published_at ? "Published " + displayTime(String(row.market.release_published_at)) : "Publication time not supplied"}
-                {row.market.release_vintage_date ? " · Vintage " + String(row.market.release_vintage_date) : ""}
+                {row.market.release_vintage_date ? " · Vintage " + formatPresentationText(row.market.release_vintage_date) : ""}
               </div>
             ) : null}
           </article>
@@ -1440,7 +1459,7 @@ function PTLPillarSourcePeriodExplorer({
 function PTLPillarCEISummaryLists({ readState }: { readState: PTLPillarProfileReadState | null }) {
   const summary = readState?.claimEvidenceSummary ?? null;
   if (readState?.claimEvidenceSummaryError && !summary) {
-    return <div role="status" className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-950" data-testid="ptl-cei-summary-unavailable">{readState.claimEvidenceSummaryError.message}</div>;
+    return <div role="status" className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-950" data-testid="ptl-cei-summary-unavailable">{formatPresentationText(readState.claimEvidenceSummaryError.message)}</div>;
   }
   if (!summary) {
     return <div className="mt-4 rounded-lg border border-dashed border-slate-200 bg-slate-50 p-3 text-xs leading-5 text-slate-600" data-testid="ptl-cei-summary-unavailable">Canonical grouped CEI summaries have not been returned for this selected claim.</div>;
@@ -1475,38 +1494,38 @@ function PTLPillarCEISummaryLists({ readState }: { readState: PTLPillarProfileRe
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <h3 className="text-sm font-semibold text-slate-950">Claim Evidence Intelligence</h3>
-          <p className="mt-1 text-[10px] leading-4 text-slate-600">Summary lists from the authoritative CEI projection for this selected claim. Full assessment detail remains in Claim Internal View.</p>
+          <p className="mt-1 text-[11px] leading-5 text-slate-600">Summary lists from the authoritative CEI projection for this selected claim. Full assessment detail remains in Claim Internal View.</p>
         </div>
         <StatusPill tone={cei.availability === "AVAILABLE" ? "green" : "amber"}>{displayLabel(cei.availability)}</StatusPill>
       </div>
       {cei.availability !== "AVAILABLE" ? (
-        <p role="status" className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-[10px] leading-5 text-amber-950">{cei.notice ? String(cei.notice) : "The canonical CEI groups are not available for this claim's current state. Missing CEI data is not a negative assessment."}</p>
+        <p role="status" className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-[11px] leading-5 text-amber-950">{cei.notice ? formatPresentationText(cei.notice) : "The canonical CEI groups are not available for this claim's current state. Missing CEI data is not a negative assessment."}</p>
       ) : (
         <>
           <div className="mt-3 grid gap-2 sm:grid-cols-2">
             <div className="rounded-lg border border-slate-200 bg-white p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h4 className="text-[10px] font-semibold text-slate-900">Assessment</h4>
+                <h4 className="text-[11px] font-semibold text-slate-900">Assessment</h4>
                 <StatusPill>{stateLabel}</StatusPill>
               </div>
-              {decision.title ? <p className="mt-1 text-xs font-semibold text-slate-900">{String(decision.title)}</p> : null}
-              {decision.summary ? <p className="mt-1 text-[10px] leading-4 text-slate-600">{String(decision.summary)}</p> : null}
-              {question ? <p className="mt-2 border-t border-slate-100 pt-2 text-[10px] leading-4 text-slate-700"><span className="font-semibold">Effective claim question:</span> {String(question)}</p> : null}
-              {questions.alignment_state ? <p className="mt-1 text-[9px] text-slate-500">Question alignment: {displayLabel(questions.alignment_state)}</p> : null}
-              {questions.alignment_limitation ? <p className="mt-1 text-[9px] leading-4 text-slate-500">{String(questions.alignment_limitation)}</p> : null}
-              <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[9px] text-slate-500">
+              {decision.title ? <p className="mt-1 text-xs font-semibold text-slate-900">{formatPresentationText(decision.title)}</p> : null}
+              {decision.summary ? <p className="mt-1 text-[11px] leading-5 text-slate-600">{formatPresentationText(decision.summary)}</p> : null}
+              {question ? <p className="mt-2 border-t border-slate-100 pt-2 text-[11px] leading-5 text-slate-700"><span className="font-semibold">Effective claim question:</span> {formatPresentationText(question)}</p> : null}
+              {questions.alignment_state ? <p className="mt-1 text-[10px] text-slate-500">Question alignment: {displayLabel(questions.alignment_state)}</p> : null}
+              {questions.alignment_limitation ? <p className="mt-1 text-[10px] leading-5 text-slate-500">{formatPresentationText(questions.alignment_limitation)}</p> : null}
+              <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[10px] text-slate-500">
                 <span>{summaryValue(decision.evaluated_applicable_requirement_count, "Not reported")} assessed</span>
                 <span>{summaryValue(decision.applicable_requirement_count, "Not reported")} applicable</span>
                 <span>{summaryValue(decision.observed_registry_object_count, "Not reported")} Registry objects</span>
               </div>
             </div>
             <div className="rounded-lg border border-slate-200 bg-white p-3">
-              <h4 className="text-[10px] font-semibold text-slate-900">Continuous assurance state</h4>
+              <h4 className="text-[11px] font-semibold text-slate-900">Continuous assurance state</h4>
               <div className="mt-2 flex flex-wrap gap-2">
                 <StatusPill>{displayLabel(revalidation.temporal_state, "Temporal state not supplied")}</StatusPill>
                 <StatusPill tone={revalidation.revalidation_required === true ? "amber" : "slate"}>{revalidation.revalidation_required === true ? "Revalidation required" : revalidation.revalidation_required === false ? "No revalidation required" : "Revalidation state not supplied"}</StatusPill>
               </div>
-              {revalidation.boundary ? <p className="mt-2 text-[9px] leading-4 text-slate-500">{String(revalidation.boundary)}</p> : null}
+              {revalidation.boundary ? <p className="mt-2 text-[10px] leading-5 text-slate-500">{formatPresentationText(revalidation.boundary)}</p> : null}
             </div>
           </div>
           <div className="mt-3 grid gap-2 sm:grid-cols-2">
@@ -1516,7 +1535,7 @@ function PTLPillarCEISummaryLists({ readState }: { readState: PTLPillarProfileRe
               return (
                 <section key={key} className="min-w-0 rounded-lg border border-slate-200 bg-white p-3" data-testid={`ptl-cei-${key}`}>
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h4 className="text-[10px] font-semibold text-slate-900">{title}</h4>
+                    <h4 className="text-[11px] font-semibold text-slate-900">{title}</h4>
                     <StatusPill>{count} {count === 1 ? "item" : "items"}</StatusPill>
                   </div>
                   {items.length ? (
@@ -1528,25 +1547,25 @@ function PTLPillarCEISummaryLists({ readState }: { readState: PTLPillarProfileRe
                         return (
                           <li key={String(item.item_id ?? item.finding_id ?? item.action_id ?? index)} className="border-l-2 border-slate-200 pl-2.5">
                             <div className="flex flex-wrap items-start justify-between gap-1">
-                              <span className="min-w-0 text-[10px] font-semibold text-slate-800">{displayLabel(headline)}</span>
-                              {state ? <span className="text-[8px] text-slate-500">{displayLabel(state)}</span> : null}
+                              <span className="min-w-0 text-[11px] leading-4 font-semibold text-slate-800">{displayLabel(headline)}</span>
+                              {state ? <span className="text-[9px] text-slate-500">{displayLabel(state)}</span> : null}
                             </div>
-                            {detail ? <p className="mt-0.5 whitespace-pre-wrap text-[9px] leading-4 text-slate-600">{String(detail)}</p> : null}
-                            {item.limitation ? <p className="mt-0.5 text-[9px] leading-4 text-slate-500">Limitation: {String(item.limitation)}</p> : null}
-                            {item.recommended_next_step ? <p className="mt-0.5 text-[9px] leading-4 text-slate-500">Next step: {String(item.recommended_next_step)}</p> : null}
+                            {detail ? <p className="mt-1 whitespace-pre-wrap text-[10px] leading-5 text-slate-600">{formatPresentationText(detail)}</p> : null}
+                            {item.limitation ? <p className="mt-1 text-[10px] leading-5 text-slate-500">Limitation: {formatPresentationText(item.limitation)}</p> : null}
+                            {item.recommended_next_step ? <p className="mt-1 text-[10px] leading-5 text-slate-500">Next step: {formatPresentationText(item.recommended_next_step)}</p> : null}
                           </li>
                         );
                       })}
                     </ul>
-                  ) : <p className="mt-2 text-[9px] leading-4 text-slate-500">{String(section.empty_state_explanation ?? section.notice ?? fallback)}</p>}
-                  {section.items_truncated === true ? <p className="mt-2 text-[8px] text-amber-800">This source summary is bounded; additional records remain in Claim Internal View.</p> : null}
+                  ) : <p className="mt-2 text-[10px] leading-5 text-slate-500">{formatPresentationText(section.empty_state_explanation ?? section.notice ?? fallback)}</p>}
+                  {section.items_truncated === true ? <p className="mt-2 text-[9px] text-amber-800">This source summary is bounded; additional records remain in Claim Internal View.</p> : null}
                 </section>
               );
             })}
           </div>
         </>
       )}
-      {summary.assurance.notice ? <p className="mt-3 text-[9px] leading-4 text-slate-500">{summary.assurance.notice}</p> : null}
+      {summary.assurance.notice ? <p className="mt-3 text-[10px] leading-5 text-slate-500">{formatPresentationText(summary.assurance.notice)}</p> : null}
     </section>
   );
 }
@@ -1597,7 +1616,7 @@ function PTLEventsTimelineSection({
             <select value={selectedClaimVersionKey} onChange={(event) => onSelectionChange(event.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 outline-none focus:border-slate-500">
               {claims.map((claim) => {
                 const value = String(claim.claim_id) + ":" + String(claim.version_number);
-                return <option key={value} value={value}>Claim {claim.claim_number ?? claim.claim_id} · {claim.name}</option>;
+                return <option key={value} value={value}>Claim {claim.claim_number ?? claim.claim_id} · {formatPresentationText(claim.name)}</option>;
               })}
             </select>
           </label>
@@ -2010,13 +2029,13 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
         <div className="p-5 sm:p-6">
           <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">{formatPTLPillarLayer(pillar.layer)} · Workspace {workspaceId}</div>
           <h1 className="mt-2 text-2xl font-semibold tracking-tight text-slate-950">{pillar.title} Profile</h1>
-          <p className="mt-2 max-w-4xl text-sm leading-6 text-slate-600">{pillar.purpose}</p>
+          <p className="mt-2 max-w-4xl text-sm leading-6 text-slate-600">{formatPresentationText(pillar.purpose)}</p>
           <div className="mt-4 rounded-xl border border-blue-100 bg-blue-50/50 p-3">
             <div className="text-[9px] font-semibold uppercase tracking-wide text-blue-800">Example institutional claim question</div>
-            <p className="mt-1 text-xs leading-5 text-slate-800">{pillar.example_claim_question}</p>
+            <p className="mt-1 text-xs leading-5 text-slate-800">{formatPresentationText(pillar.example_claim_question)}</p>
           </div>
           <div className="mt-4 flex flex-wrap gap-2">
-            <span className="rounded-lg bg-slate-100 px-3 py-2 text-[10px] font-semibold text-slate-700">Subject: {subject.display_name}</span>
+            <span className="rounded-lg bg-slate-100 px-3 py-2 text-[10px] font-semibold text-slate-700">Subject: {formatPresentationText(subject.display_name)}</span>
             <span className="rounded-lg bg-slate-100 px-3 py-2 text-[10px] font-semibold text-slate-700">{mappedClaims.length} mapped claims</span>
             {claimsSectionUnavailable ? <StatusPill tone="amber">Claim projection unavailable</StatusPill> : null}
           </div>
@@ -2044,7 +2063,7 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
           <div>
             <div className="text-[9px] font-bold uppercase tracking-[0.14em] text-blue-700">01 · Canonical pillar overview</div>
             <h2 id="overview-heading" className="mt-1 text-base font-semibold text-slate-950">P{String(pillar.pillar_number).padStart(2, "0")} · {pillar.title}</h2>
-            <p className="mt-1 max-w-3xl text-xs leading-5 text-slate-600">{pillar.purpose}</p>
+            <p className="mt-1 max-w-3xl text-xs leading-5 text-slate-600">{formatPresentationText(pillar.purpose)}</p>
           </div>
           <StatusPill tone="green">Subject scoped · Read only</StatusPill>
         </div>
@@ -2052,12 +2071,12 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
           <div className="rounded-xl border border-slate-200 p-3"><div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Canonical pillar</div><div className="mt-1 text-sm font-semibold text-slate-950">P{String(pillar.pillar_number).padStart(2, "0")} · {pillar.title}</div></div>
           <div className="rounded-xl border border-slate-200 p-3"><div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Layer</div><div className="mt-1 text-sm font-semibold text-slate-950">{formatPTLPillarLayer(pillar.layer)}</div></div>
           <div className="rounded-xl border border-slate-200 p-3"><div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Mapped claims</div><div className="mt-1 text-sm font-semibold text-slate-950">{pillarClaims?.mapped_claim_count.toLocaleString() ?? (claimsSectionUnavailable ? "Unavailable" : "0")}</div></div>
-          <div className="rounded-xl border border-slate-200 p-3"><div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Analytics authority</div><div className="mt-1 text-sm font-semibold text-slate-950">{pillar.analytics_owners.join(" · ")}</div></div>
+          <div className="rounded-xl border border-slate-200 p-3"><div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Analytics authority</div><div className="mt-1 text-sm font-semibold text-slate-950">{pillar.analytics_owners.map((owner) => displayLabel(owner)).join(" · ")}</div></div>
         </div>
         <div className="mt-4">
-          <div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Canonical examples / coverage areas</div>
+          <div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Coverage areas</div>
           <div className="mt-2 flex flex-wrap gap-2">
-            {pillar.canonical_examples.map((example) => <span key={example} className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[10px] text-slate-700">{example}</span>)}
+            {pillar.canonical_examples.map((example) => <span key={example} className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[10px] text-slate-700">{formatPresentationText(example)}</span>)}
           </div>
         </div>
         {isSynthesis ? (
@@ -2124,13 +2143,13 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
                 <div className="text-[9px] font-semibold uppercase tracking-wide text-slate-500">History for selected claim</div>
-                <div className="mt-1 text-xs font-semibold text-slate-900">Claim {selectedClaim.claim_number ?? selectedClaim.claim_id} · {selectedClaim.name}</div>
+                <div className="mt-1 text-xs font-semibold text-slate-900">Claim {selectedClaim.claim_number ?? selectedClaim.claim_id} · {formatPresentationText(selectedClaim.name)}</div>
                 <p className="mt-1 text-[9px] leading-4 text-slate-500">Approvals, disputes, challenges and reviews are read from Claim Operations for this selected claim only.</p>
               </div>
               {profileReadState?.governanceHistory ? <StatusPill>{displayLabel(profileReadState.governanceHistory.materialization_status ?? "HISTORY_RETURNED")}</StatusPill> : null}
             </div>
             {profileReadState?.loading ? <p role="status" className="mt-3 text-[10px] text-slate-500">Loading selected-claim governance history…</p> : null}
-            {profileReadState?.governanceHistoryError ? <p role="status" className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-[10px] leading-5 text-amber-950">{profileReadState.governanceHistoryError.message}</p> : null}
+            {profileReadState?.governanceHistoryError ? <p role="status" className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-[10px] leading-5 text-amber-950">{formatPresentationText(profileReadState.governanceHistoryError.message)}</p> : null}
             {profileReadState?.governanceHistory ? (
               <div className="mt-3 grid gap-2 sm:grid-cols-2">
                 {([
@@ -2159,7 +2178,7 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
                                   <span className="text-[10px] font-semibold text-slate-800">{displayLabel(heading)}</span>
                                   {status ? <span className="text-[9px] text-slate-500">{displayLabel(status)}</span> : null}
                                 </div>
-                                {details ? <p className="mt-0.5 text-[9px] leading-4 text-slate-600">{String(details)}</p> : null}
+                                {details ? <p className="mt-0.5 text-[9px] leading-4 text-slate-600">{formatPresentationText(details)}</p> : null}
                                 {created ? <p className="mt-0.5 text-[8px] text-slate-400">Submitted {formatClaimOperationsDateTime(created, workspaceTime)}</p> : null}
                               </li>
                             );
