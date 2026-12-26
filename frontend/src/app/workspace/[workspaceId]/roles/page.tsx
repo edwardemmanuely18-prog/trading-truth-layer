@@ -883,7 +883,7 @@ function WorkspaceRolesV2PageContent() {
                 })}
 
                 {assignments.length === 0 ? <div className="rounded-xl border border-slate-200 bg-white px-6 py-12 text-center text-sm text-slate-500">No member access assignments found.</div> : null}
-                <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs leading-5 text-slate-600">Enforcement boundary: this view shows persisted assignment configuration and retained access history, not a standalone authorization verdict. The existing Authorization policy bridge still governs protected operations; profile, domain and elevated-assignment state do not override plan entitlements, resource scope, canonical domain workflows or mandatory review controls. Detailed audit-event history remains part of the security acceptance stage.</div>
+                <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs leading-5 text-slate-600">Enforcement boundary: this view shows persisted assignment configuration and retained access history, not a standalone authorization verdict. A profile assignment will not independently authorize domain operations; the separate security stage and existing Authorization policy bridge still govern protected operations. Profile, domain and elevated-assignment state do not override plan entitlements, resource scope, canonical domain workflows or mandatory review controls. Detailed audit-event history remains part of the security acceptance stage.</div>
               </section>
             )}
           </>
