@@ -48,16 +48,19 @@ const WORKSPACE_LANDING_CANDIDATES: readonly WorkspaceLandingCandidate[] = [
     path: "public-trust-layer",
     domain: "public_trust_layer",
     pageKeys: ["feature.public_trust.page.fund_institution_strategy_profile.access"],
+    requiredCapabilities: ["verification.read"],
   },
   {
     path: "claim-operations",
     domain: "claim_operations",
     pageKeys: ["feature.claim_operations.access", "feature.claim_operations.page.overview.access"],
+    requiredCapabilities: ["claims.read"],
   },
   {
     path: "evidence-acquisition",
     domain: "evidence_acquisition",
     pageKeys: ["feature.evidence.acquisition.access"],
+    requiredCapabilities: ["evidence.acquisition.read"],
   },
   {
     path: "evidence-explorer",
