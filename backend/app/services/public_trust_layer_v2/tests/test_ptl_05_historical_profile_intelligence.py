@@ -11,6 +11,7 @@ from sqlalchemy.dialects import postgresql
 from app.models.ucs_claim import UCSClaim
 from app.models.ucs_claim_snapshot_revision import UCSClaimSnapshotAvailable
 from app.services.market_environment.models.claim_context import MarketEnvironmentClaimContextSnapshot
+import app.services.public_trust_layer_v2.commercial_entitlements as ptl_commercial_entitlements
 from app.services.public_trust_layer_v2.services.historical_profile_intelligence_service import (
     PTLHistoricalIntelligenceNotFound,
     PTLHistoricalIntelligenceSourceUnavailable,
@@ -18,6 +19,22 @@ from app.services.public_trust_layer_v2.services.historical_profile_intelligence
     get_public_claim_historical_profile_intelligence,
 )
 from app.services.temporal_trust_v2 import TemporalTrustService
+
+
+
+
+
+@pytest.fixture(autouse=True)
+def _use_fake_db_without_commercial_entitlement_io(monkeypatch):
+    """Keep these service-projection tests independent of the entitlement database.
+
+    The entitlement contract has dedicated integration and route-policy tests.
+    This module intentionally supplies a focused ORM fake for UCS, Market
+    Environment and Temporal Trust projection behavior, not an entitlement
+    snapshot/grant database. Production entitlement enforcement remains enabled
+    in the P03 workflow and is exercised by its dedicated contract coverage.
+    """
+    monkeypatch.setattr(ptl_commercial_entitlements, "entitlements_v2_enabled", lambda: False)
 
 
 class FakeQuery:
