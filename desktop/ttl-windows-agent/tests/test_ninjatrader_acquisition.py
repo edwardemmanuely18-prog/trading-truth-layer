@@ -87,7 +87,7 @@ def test_ninjatrader_discovery_uses_acknowledged_installation_and_opaque_account
     monkeypatch.setattr(nt.platform, "system", lambda: "Windows")
     monkeypatch.setattr(nt, "collect_host_inventory", lambda: SimpleNamespace(platform_supported=True, platform_name="Windows"))
     monkeypatch.setattr(nt, "discover_local_providers", lambda _host: report)
-    monkeypatch.setattr(nt, "_bridge_get_json", lambda _path: [{
+    monkeypatch.setattr(nt, "_bridge_get_json", lambda _path, **_kwargs: [{
         "account_id": "NT-ACCT-0001",
         "account_name": "Primary Demo",
         "connection_status": "connected",
@@ -146,7 +146,7 @@ def test_ninjatrader_discovery_fails_closed_when_multiple_installations_make_acc
     monkeypatch.setattr(nt.platform, "system", lambda: "Windows")
     monkeypatch.setattr(nt, "collect_host_inventory", lambda: SimpleNamespace(platform_supported=True, platform_name="Windows"))
     monkeypatch.setattr(nt, "discover_local_providers", lambda _host: report)
-    monkeypatch.setattr(nt, "_bridge_get_json", lambda _path: [{
+    monkeypatch.setattr(nt, "_bridge_get_json", lambda _path, **_kwargs: [{
         "account_id": "NT-ACCT-0001",
         "account_name": "Primary Demo",
         "connection_status": "connected",
@@ -166,7 +166,7 @@ def test_ninjatrader_discovery_never_guesses_demo_or_live_environment(tmp_path, 
     monkeypatch.setattr(nt.platform, "system", lambda: "Windows")
     monkeypatch.setattr(nt, "collect_host_inventory", lambda: SimpleNamespace(platform_supported=True, platform_name="Windows"))
     monkeypatch.setattr(nt, "discover_local_providers", lambda _host: report)
-    monkeypatch.setattr(nt, "_bridge_get_json", lambda _path: [{
+    monkeypatch.setattr(nt, "_bridge_get_json", lambda _path, **_kwargs: [{
         "account_id": "NT-ACCT-0001",
         "account_name": "Primary",
         "connection_status": "connected",
@@ -240,7 +240,7 @@ def test_ninjatrader_discovery_matches_duplicate_native_ids_to_exact_installatio
     monkeypatch.setattr(nt.platform, "system", lambda: "Windows")
     monkeypatch.setattr(nt, "collect_host_inventory", lambda: SimpleNamespace(platform_supported=True, platform_name="Windows"))
     monkeypatch.setattr(nt, "discover_local_providers", lambda _host: report)
-    monkeypatch.setattr(nt, "_bridge_get_json", lambda _path: [
+    monkeypatch.setattr(nt, "_bridge_get_json", lambda _path, **_kwargs: [
         {
             "account_id": "NT-DUPLICATE-0001",
             "account_name": "Broker A",
@@ -280,7 +280,7 @@ def test_ninjatrader_discovery_rejects_duplicate_account_without_installation_ev
     monkeypatch.setattr(nt.platform, "system", lambda: "Windows")
     monkeypatch.setattr(nt, "collect_host_inventory", lambda: SimpleNamespace(platform_supported=True, platform_name="Windows"))
     monkeypatch.setattr(nt, "discover_local_providers", lambda _host: report)
-    monkeypatch.setattr(nt, "_bridge_get_json", lambda _path: [
+    monkeypatch.setattr(nt, "_bridge_get_json", lambda _path, **_kwargs: [
         {
             "account_id": "NT-DUPLICATE-0001",
             "account_name": "Broker A",
@@ -481,26 +481,35 @@ def test_ninjatrader_incremental_command_revalidates_account_and_scopes_bridge_q
     checkpoint = "2026-12-25T00:00:00Z"
     bridge_calls = []
     bridge_payloads = {
-        "/accounts": [
-            {
-                "account_id": "NT-ACCT-0001",
-                "account_name": "Primary Demo",
-                "connection_status": "connected",
-                "environment": "demo",
-            }
-        ],
-        "/orders": [
-            {"order_id": "OLD-ORDER", "time": "2026-12-24T23:59:59Z"},
-            {
-                "order_id": "NEW-ORDER",
-                "instrument": "ES 03-27",
-                "side": "Buy",
-                "quantity": 1,
-                "time": "2026-12-25T03:00:00Z",
-            },
-        ],
-        "/executions": [
-            {
+        "/capabilities": {
+            "historical_complete": True,
+            "incremental_complete": True,
+            "checkpoint_eligible": True,
+        },
+        "/accounts": [{
+            "account_id": "NT-ACCT-0001",
+            "account_name": "Primary Demo",
+            "connection_status": "connected",
+            "environment": "demo",
+        }],
+        "/orders": {
+            "coverage": "complete_history",
+            "complete": True,
+            "orders": [
+                {"order_id": "OLD-ORDER", "time": "2026-12-24T23:59:59Z"},
+                {
+                    "order_id": "NEW-ORDER",
+                    "instrument": "ES 03-27",
+                    "side": "Buy",
+                    "quantity": 1,
+                    "time": "2026-12-25T03:00:00Z",
+                },
+            ],
+        },
+        "/executions": {
+            "coverage": "complete_history",
+            "complete": True,
+            "executions": [{
                 "execution_id": "NEW-EXECUTION",
                 "order_id": "NEW-ORDER",
                 "instrument": "ES 03-27",
@@ -508,12 +517,12 @@ def test_ninjatrader_incremental_command_revalidates_account_and_scopes_bridge_q
                 "quantity": 1,
                 "price": 6050.25,
                 "time": "2026-12-25T03:00:01Z",
-            }
-        ],
+            }],
+        },
     }
 
-    def bridge_get(path, *, query=None):
-        bridge_calls.append((path, dict(query or {})))
+    def bridge_get(path, *, query=None, base_url=None):
+        bridge_calls.append((path, dict(query or {}), base_url))
         return bridge_payloads[path]
 
     monkeypatch.setattr(nt, "_bridge_get_json", bridge_get)
@@ -542,10 +551,12 @@ def test_ninjatrader_incremental_command_revalidates_account_and_scopes_bridge_q
     assert [item["evidence_type"] for item in result["records"]] == ["ORDER", "EXECUTION"]
     assert result["records"][0]["provider_ids"]["order_id"] == "NEW-ORDER"
     assert result["records"][1]["provider_ids"]["execution_id"] == "NEW-EXECUTION"
-    assert [call[0] for call in bridge_calls] == ["/accounts", "/orders", "/executions"]
+    assert [call[0] for call in bridge_calls] == ["/capabilities", "/accounts", "/orders", "/executions"]
     scoped_calls = [call for call in bridge_calls if call[0] in {"/orders", "/executions"}]
     assert len(scoped_calls) == 2
     assert all(call[1].get("accountId") == "NT-ACCT-0001" for call in scoped_calls)
+    expected_base = nt._bridge_base_url_for_installation(r"C:\Program Files\NinjaTrader 8")
+    assert all(call[2] == expected_base for call in bridge_calls)
     assert "NT-ACCT-0001" not in json.dumps(result, sort_keys=True)
 
 
@@ -579,3 +590,43 @@ def test_ninjatrader_history_command_rejects_account_reference_outside_acknowled
 
     assert error.value.code == "ninjatrader_selected_account_unavailable"
     assert bridge_calls == []
+
+
+
+def test_ninjatrader_current_session_only_addon_cannot_advance_history_checkpoint(
+    tmp_path,
+    monkeypatch,
+):
+    state, selected, inventory_sha256 = _prepare_ninjatrader_history_sync(tmp_path, monkeypatch)
+    calls = []
+
+    def bridge_get(path, *, query=None, base_url=None):
+        calls.append(path)
+        if path == "/capabilities":
+            return {
+                "provider_key": "ninjatrader",
+                "historical_complete": False,
+                "incremental_complete": False,
+                "checkpoint_eligible": False,
+                "history_coverage": "current_session_only",
+            }
+        raise AssertionError("Account and evidence endpoints must not be called without complete-history support.")
+
+    monkeypatch.setattr(nt, "_bridge_get_json", bridge_get)
+    with pytest.raises(nt.NinjaTraderAcquisitionError) as error:
+        nt.execute_ninjatrader_connector_command(
+            {
+                "command_type": "synchronize_incremental",
+                "payload": {
+                    "environment": "demo",
+                    "account_ref": selected["account_ref"],
+                    "installation_id": selected["installation_ref"],
+                    "inventory_sha256": inventory_sha256,
+                    "evidence_categories": ["orders", "executions"],
+                    "history_since": "2026-12-25T00:00:00Z",
+                },
+            },
+            state_store=state,
+        )
+    assert error.value.code == "ninjatrader_history_coverage_unavailable"
+    assert calls == ["/capabilities"]
