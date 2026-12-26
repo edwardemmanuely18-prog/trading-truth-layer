@@ -134,7 +134,7 @@ function summaryPeriod(
     if (typeof raw !== "string" || !raw.trim()) return "";
     const clean = raw.trim();
     if (regionalTime && /^\d{4}-\d{2}-\d{2}(?:$|T)/.test(clean)) return formatClaimOperationsDateTime(clean, regionalTime);
-    return clean.replace(/[_]+/g, " ").replace(/\\s+/g, " ");
+    return clean.replace(/[_]+/g, " ").replace(/\s+/g, " ");
   };
   if (typeof value === "string" && value.trim()) {
     const clean = value.trim();
@@ -1432,6 +1432,161 @@ function PTLPillarSourcePeriodExplorer({
           <button type="button" onClick={() => setPage((value) => Math.min(pageCount - 1, value + 1))} disabled={safePage >= pageCount - 1} className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-[9px] font-semibold text-slate-700 disabled:opacity-40">Next</button>
         </div>
       </div>
+    </section>
+  );
+}
+
+function PTLCEISummaryPanel({
+  cei,
+  claimQuestion,
+  decisionSummary,
+}: {
+  cei: Record<string, unknown>;
+  claimQuestion: string | null;
+  decisionSummary: Record<string, unknown>;
+}) {
+  const sections = detailRecord(cei.sections);
+  const questions = detailRecord(cei.questions);
+  const question = summaryValue(
+    decisionSummary.effective_question ?? questions.effective_question ?? questions.canonical_question ?? claimQuestion,
+    "",
+  );
+  const categories = [
+    { key: "key_findings", title: "Key findings", fallback: "No finding record was materialized for this assessment." },
+    { key: "strengths", title: "Supporting findings", fallback: "No supporting finding passed the current evidence and requirement support gate." },
+    { key: "weaknesses_limitations", title: "Weaknesses and limitations", fallback: "No structured limitation was emitted by this projection." },
+    { key: "observed_controls", title: "Observed controls", fallback: "No control observation met the current evidence-linkage threshold." },
+    { key: "observed_risks", title: "Observed risks", fallback: "No adverse signal met the current evidence and classification threshold." },
+    { key: "revalidation_impact", title: "Revalidation impacts", fallback: "No explicit Temporal Trust impact assessment was supplied." },
+    { key: "follow_up_actions", title: "Next actions", fallback: "No follow-up action candidate was supplied by this CEI projection.", root: true },
+    { key: "trust_drivers", title: "Trust drivers", fallback: "No dimension-level driver met the current evidence, verification and conflict guards." },
+    { key: "revalidation_triggers", title: "Revalidation triggers", fallback: "No revalidation trigger was configured by the active claim profile." },
+  ];
+  return (
+    <section className="mt-4 rounded-xl border border-slate-200 bg-slate-50/60 p-3" data-testid="ptl-cei-summary-lists" aria-labelledby="ptl-cei-summary-heading">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 id="ptl-cei-summary-heading" className="text-sm font-semibold text-slate-950">Claim Evidence Intelligence summary</h3>
+        <StatusPill>Assessment summary · Read only</StatusPill>
+      </div>
+      {question ? (
+        <div className="mt-3 rounded-lg border border-blue-100 bg-white p-3">
+          <div className="text-[9px] font-semibold uppercase tracking-wide text-blue-800">Institutional claim question</div>
+          <p className="mt-1 text-xs leading-5 text-slate-800">{displayText(question)}</p>
+          <div className="mt-1 text-[9px] text-slate-500">Alignment · {displayLabel(questions.alignment_state ?? decisionSummary.question_alignment_state, "Not reported")}</div>
+        </div>
+      ) : null}
+      <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+        {categories.map((category) => {
+          const section = detailRecord(sections[category.key]);
+          const rawItems = category.root ? cei.follow_up_actions : section.items;
+          const rows = summaryItems(rawItems);
+          const empty = displayText(section.empty_state_explanation ?? category.fallback, category.fallback);
+          return (
+            <article key={category.key} className="min-w-0 rounded-lg border border-slate-200 bg-white p-3" data-testid={"ptl-cei-summary-" + category.key}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h4 className="text-xs font-semibold text-slate-900">{category.title}</h4>
+                <span className="text-[9px] text-slate-500">{rows.length} {rows.length === 1 ? "item" : "items"}</span>
+              </div>
+              {rows.length ? (
+                <ul className="mt-2 space-y-2">
+                  {rows.slice(0, 2).map((item, index) => {
+                    const title = item.display_title ?? item.title ?? item.label ?? item.finding_type ?? item.trigger ?? item.action_category ?? category.title;
+                    const detail = item.display_summary ?? item.summary ?? item.meaning ?? item.text ?? item.rationale ?? item.description ?? item.reason ?? item.expected_outcome;
+                    const status = item.status ?? item.state ?? item.impact_state ?? item.linkage_state;
+                    return (
+                      <li key={String(item.item_id ?? item.finding_id ?? item.action_id ?? item.trigger_id ?? index)} className="border-l-2 border-slate-200 pl-2.5">
+                        <div className="text-[10px] font-semibold text-slate-800">{displayText(title, category.title)}</div>
+                        {detail ? <p className="mt-0.5 text-[9px] leading-4 text-slate-600">{displayText(detail).slice(0, 180)}</p> : null}
+                        {status ? <div className="mt-1 text-[9px] text-slate-500">{displayLabel(status)}</div> : null}
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : (
+                <p className="mt-2 text-[9px] leading-4 text-slate-500">{empty.slice(0, 220)}</p>
+              )}
+              {rows.length > 2 ? <div className="mt-2 text-[9px] text-slate-500">Showing 2 of {rows.length}. Full detail remains in Claim Internal View.</div> : null}
+            </article>
+          );
+        })}
+      </div>
+      <p className="mt-3 text-[9px] leading-4 text-slate-500">These are claim-scoped summary lists from the current CEI snapshot. They do not replace the complete requirement assessments, evidence lineage, findings or action records in Claim Internal View.</p>
+    </section>
+  );
+}
+
+function PTLClaimGovernanceHistorySection({
+  claim,
+  history,
+  loading,
+}: {
+  claim: PTLInstitutionalClaim | null;
+  history: Record<string, unknown> | null;
+  loading: boolean;
+}) {
+  const regionalTime = useClaimOperationsRegionalTime();
+  const categories = [
+    { key: "approvals", title: "Approvals" },
+    { key: "reviews", title: "Reviews" },
+    { key: "disputes", title: "Disputes" },
+    { key: "challenges", title: "Challenges" },
+  ];
+  return (
+    <section className="mt-4 rounded-xl border border-slate-200 bg-slate-50/60 p-3" data-testid="ptl-claim-governance-history" aria-labelledby="ptl-claim-governance-history-heading">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h3 id="ptl-claim-governance-history-heading" className="text-sm font-semibold text-slate-950">Claim decisions and review history</h3>
+          <p className="mt-1 text-[10px] leading-4 text-slate-600">Approval, review, dispute and challenge records for the selected claim. This is a read-only summary of Claim Operations governance history.</p>
+        </div>
+        {claim ? <StatusPill>Claim {claim.claim_number ?? claim.claim_id}</StatusPill> : null}
+      </div>
+      {!claim ? (
+        <p className="mt-3 text-xs text-slate-600">Select a mapped claim to view its governance history.</p>
+      ) : loading ? (
+        <p role="status" className="mt-3 text-xs text-slate-500">Loading claim governance history…</p>
+      ) : !history ? (
+        <p className="mt-3 rounded-lg border border-dashed border-slate-200 bg-white p-3 text-[10px] leading-4 text-slate-600">Governance history was not materialized in the returned canonical claim snapshot. No approval or review outcome is inferred.</p>
+      ) : (
+        <>
+          <div className="mt-3 grid gap-2 sm:grid-cols-2">
+            {categories.map((category) => {
+              const rows = summaryItems(history[category.key]);
+              return (
+                <article key={category.key} className="min-w-0 rounded-lg border border-slate-200 bg-white p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h4 className="text-xs font-semibold text-slate-900">{category.title}</h4>
+                    <span className="text-[9px] text-slate-500">{rows.length}</span>
+                  </div>
+                  {rows.length ? (
+                    <ul className="mt-2 space-y-2">
+                      {rows.slice(0, 3).map((item, index) => {
+                        const title = item.title ?? item.record_type ?? item.review_type ?? item.dispute_type ?? item.challenge_type ?? item.approval_type ?? category.title.slice(0, -1) + " record";
+                        const detail = item.summary ?? item.reason ?? item.outcome ?? item.description ?? item.notes;
+                        const status = item.status ?? item.decision ?? item.outcome_state;
+                        const dateValue = item.created_at ?? item.submitted_at ?? item.updated_at ?? item.resolved_at;
+                        const date = typeof dateValue === "string" && dateValue ? formatClaimOperationsDateTime(dateValue, regionalTime) : null;
+                        return (
+                          <li key={String(item.id ?? item.record_id ?? index)} className="border-l-2 border-slate-200 pl-2.5">
+                            <div className="flex flex-wrap items-center justify-between gap-1">
+                              <span className="text-[10px] font-semibold text-slate-800">{displayText(title, category.title)}</span>
+                              {status ? <StatusPill tone={String(status).toUpperCase().includes("APPROV") || String(status).toUpperCase() === "RESOLVED" ? "green" : "slate"}>{displayLabel(status)}</StatusPill> : null}
+                            </div>
+                            {detail ? <p className="mt-0.5 text-[9px] leading-4 text-slate-600">{displayText(detail).slice(0, 180)}</p> : null}
+                            {date ? <div className="mt-1 text-[9px] text-slate-500">{date}</div> : null}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  ) : (
+                    <p className="mt-2 text-[9px] leading-4 text-slate-500">No {category.title.toLowerCase()} records appear in the returned claim history.</p>
+                  )}
+                  {rows.length > 3 ? <div className="mt-2 text-[9px] text-slate-500">Showing 3 of {rows.length} records.</div> : null}
+                </article>
+              );
+            })}
+          </div>
+        </>
+      )}
     </section>
   );
 }
