@@ -66,6 +66,9 @@ _CONTEXT_KEYS = (
     "auth_throttle_ip_key_hash",
     "api_client_credential_hash",
     "api_client_id",
+    "provider_connector_id",
+    "provider_connector_pairing_challenge_hash",
+    "provider_connector_credential_token_hash",
     "ti_workspace_projection_worker_id",
     "ti_workspace_projection_lease_token",
     "platform_user_directory",
@@ -106,6 +109,9 @@ _SET_CONTEXT_SQL = text(
         set_config('ttl.auth_throttle_ip_key_hash', :auth_throttle_ip_key_hash, true),
         set_config('ttl.api_client_credential_hash', :api_client_credential_hash, true),
         set_config('ttl.api_client_id', :api_client_id, true),
+        set_config('ttl.provider_connector_id', :provider_connector_id, true),
+        set_config('ttl.provider_connector_pairing_challenge_hash', :provider_connector_pairing_challenge_hash, true),
+        set_config('ttl.provider_connector_credential_token_hash', :provider_connector_credential_token_hash, true),
         set_config('ttl.ti_workspace_projection_worker_id', :ti_workspace_projection_worker_id, true),
         set_config('ttl.ti_workspace_projection_lease_token', :ti_workspace_projection_lease_token, true),
         set_config('ttl.platform_user_directory', :platform_user_directory, true),
@@ -511,6 +517,9 @@ def set_rls_context(
     auth_throttle_ip_key_hash: Any = _UNSET,
     api_client_credential_hash: Any = _UNSET,
     api_client_id: Any = _UNSET,
+    provider_connector_id: Any = _UNSET,
+    provider_connector_pairing_challenge_hash: Any = _UNSET,
+    provider_connector_credential_token_hash: Any = _UNSET,
     ti_workspace_projection_worker_id: Any = _UNSET,
     ti_workspace_projection_lease_token: Any = _UNSET,
     platform_user_directory: Any = _UNSET,
@@ -554,6 +563,11 @@ def set_rls_context(
         "auth_throttle_ip_key_hash": lambda v: _sha256_hex(v, "auth_throttle_ip_key_hash"),
         "api_client_credential_hash": lambda v: _sha256_hex(v, "api_client_credential_hash"),
         "api_client_id": lambda v: _uuid_id(v, "api_client_id"),
+        # Set only after the connector-token verification SQL function returns
+        # the connector's authoritative workspace and identity.
+        "provider_connector_id": lambda v: _uuid_id(v, "provider_connector_id"),
+        "provider_connector_pairing_challenge_hash": lambda v: _sha256_hex(v, "provider_connector_pairing_challenge_hash"),
+        "provider_connector_credential_token_hash": lambda v: _sha256_hex(v, "provider_connector_credential_token_hash"),
         "ti_workspace_projection_worker_id": lambda v: _scope_id(v, "ti_workspace_projection_worker_id"),
         "ti_workspace_projection_lease_token": lambda v: _uuid_id(v, "ti_workspace_projection_lease_token"),
         "platform_user_directory": lambda v: "true" if bool(v) else "",
@@ -591,6 +605,9 @@ def set_rls_context(
         "auth_throttle_ip_key_hash": auth_throttle_ip_key_hash,
         "api_client_credential_hash": api_client_credential_hash,
         "api_client_id": api_client_id,
+        "provider_connector_id": provider_connector_id,
+        "provider_connector_pairing_challenge_hash": provider_connector_pairing_challenge_hash,
+        "provider_connector_credential_token_hash": provider_connector_credential_token_hash,
         "ti_workspace_projection_worker_id": ti_workspace_projection_worker_id,
         "ti_workspace_projection_lease_token": ti_workspace_projection_lease_token,
         "platform_user_directory": platform_user_directory,
@@ -698,6 +715,9 @@ def _clear_bootstrap_kwargs() -> dict[str, Any]:
         "auth_throttle_ip_key_hash": None,
         "api_client_credential_hash": None,
         "api_client_id": None,
+        "provider_connector_id": None,
+        "provider_connector_pairing_challenge_hash": None,
+        "provider_connector_credential_token_hash": None,
     }
 
 
@@ -905,6 +925,512 @@ def set_rls_feedback_context(
         feedback_attachment_scan_access=attachment_scan_access,
         feedback_attachment_purge_access=attachment_purge_access,
     )
+
+def set_rls_platform_user_directory_context(session: Session) -> dict[str, str]:
+    """Enable the platform user-directory scope after platform-owner authorization."""
+    if not context_values(session).get("user_id"):
+        raise RuntimeError("Platform user-directory scope requires a verified user context")
+    return set_rls_context(session, platform_user_directory=True, platform_audit_access=None)
+
+
+def set_rls_platform_audit_context(session: Session) -> dict[str, str]:
+    """Enable NULL-workspace platform audit reads after platform-owner authorization."""
+    current = context_values(session)
+    if not current.get("user_id") or current.get("platform_user_directory") != "true":
+        raise RuntimeError("Platform audit scope requires a verified platform-owner context")
+    return set_rls_context(session, platform_audit_access=True)
+
+
+def set_rls_workspace_context(session: Session, user_id: int, workspace_id: int) -> dict[str, str]:
+    """Set workspace only after caller has verified the user's membership."""
+    return set_rls_context(
+        session,
+        user_id=user_id,
+        workspace_id=workspace_id,
+        platform_user_directory=None,
+        platform_audit_access=None,
+        **_clear_bootstrap_kwargs(),
+        **_clear_iean_context_kwargs(),
+    )
+
+
+def set_rls_api_client_credential_context(session: Session, credential_hash: str) -> dict[str, str]:
+    """Set a one-row API-client credential bootstrap scope.
+
+    Call only after receiving a bearer credential. RLS policies must bind
+    credential-table bootstrap reads to this exact SHA-256 digest. The raw
+    credential is never placed in a GUC or persisted.
+    """
+    return set_rls_context(
+        session,
+        user_id=None,
+        workspace_id=None,
+        public_verification_workspace_id=None,
+        public_verification_claim_id=None,
+        public_verification_version_number=None,
+        public_verification_certificate_id=None,
+        session_token_hash=None,
+        auth_email=None,
+        email_verification_token_hash=None,
+        password_reset_token_hash=None,
+        auth_challenge_token_hash=None,
+        auth_throttle_email_key_hash=None,
+        auth_throttle_ip_key_hash=None,
+        api_client_credential_hash=credential_hash,
+        api_client_id=None,
+        platform_user_directory=None,
+        platform_audit_access=None,
+        market_environment_state_write=None,
+        iean_invitation_token_hash=None,
+        iean_session_token_hash=None,
+        iean_invitation_id=None,
+        iean_session_id=None,
+        iean_request_id=None,
+        iean_participant_id=None,
+    )
+
+
+def set_rls_api_client_workspace_context(
+    session: Session, workspace_id: int, api_client_id: Any | None = None
+) -> dict[str, str]:
+    """Promote an authenticated API client to identity-bound workspace RLS scope.
+
+    API clients are not human users and therefore retain ``ttl.user_id`` as
+    NULL. The credential-hash bootstrap scope is cleared before tenant reads.
+    When supplied, the canonical API-client UUID is retained in the dedicated
+    ``ttl.api_client_id`` context setting for safe repository-scope propagation.
+    """
+    return set_rls_context(
+        session,
+        user_id=None,
+        workspace_id=workspace_id,
+        api_client_id=api_client_id,
+        public_verification_workspace_id=None,
+        public_verification_claim_id=None,
+        public_verification_version_number=None,
+        public_verification_certificate_id=None,
+        session_token_hash=None,
+        auth_email=None,
+        email_verification_token_hash=None,
+        password_reset_token_hash=None,
+        auth_challenge_token_hash=None,
+        auth_throttle_email_key_hash=None,
+        auth_throttle_ip_key_hash=None,
+        api_client_credential_hash=None,
+        platform_user_directory=None,
+        platform_audit_access=None,
+        market_environment_state_write=None,
+        iean_invitation_token_hash=None,
+        iean_session_token_hash=None,
+        iean_invitation_id=None,
+        iean_session_id=None,
+        iean_request_id=None,
+        iean_participant_id=None,
+    )
+
+
+def clear_rls_context(session: Session) -> None:
+    """Clear in-memory metadata; caller must close/rollback the Session."""
+    session.info.pop(RLS_CONTEXT_INFO_KEY, None)
+
+
+def set_rls_iean_invitation_token_context(session: Session, token_hash: str) -> dict[str, str]:
+    """Set an external invitation-token bootstrap scope, never an internal user/workspace scope."""
+    return set_rls_context(
+        session,
+        user_id=None,
+        workspace_id=None,
+        session_token_hash=None,
+        api_client_credential_hash=None,
+        api_client_id=None,
+        auth_email=None,
+        email_verification_token_hash=None,
+        password_reset_token_hash=None,
+        auth_challenge_token_hash=None,
+        auth_throttle_email_key_hash=None,
+        auth_throttle_ip_key_hash=None,
+        platform_user_directory=None,
+        platform_audit_access=None,
+        iean_invitation_token_hash=token_hash,
+        iean_session_token_hash=None,
+        iean_invitation_id=None,
+        iean_session_id=None,
+        iean_request_id=None,
+        iean_participant_id=None,
+    )
+
+
+def set_rls_iean_session_token_context(session: Session, token_hash: str) -> dict[str, str]:
+    """Set a distinct external submission-session token bootstrap scope."""
+    return set_rls_context(
+        session,
+        user_id=None,
+        workspace_id=None,
+        session_token_hash=None,
+        api_client_credential_hash=None,
+        api_client_id=None,
+        auth_email=None,
+        email_verification_token_hash=None,
+        password_reset_token_hash=None,
+        auth_challenge_token_hash=None,
+        auth_throttle_email_key_hash=None,
+        auth_throttle_ip_key_hash=None,
+        platform_user_directory=None,
+        platform_audit_access=None,
+        iean_invitation_token_hash=None,
+        iean_session_token_hash=token_hash,
+        iean_invitation_id=None,
+        iean_session_id=None,
+        iean_request_id=None,
+        iean_participant_id=None,
+    )
+
+
+def set_rls_iean_invitation_scope(
+    session: Session,
+    *,
+    invitation_id: str,
+    request_id: str,
+    participant_id: str,
+) -> dict[str, str]:
+    """Promote a verified invitation token to its exact request/participant chain."""
+    return set_rls_context(
+        session,
+        user_id=None,
+        workspace_id=None,
+        session_token_hash=None,
+        platform_user_directory=None,
+        platform_audit_access=None,
+        **_clear_bootstrap_kwargs(),
+        iean_invitation_token_hash=None,
+        iean_session_token_hash=None,
+        iean_invitation_id=invitation_id,
+        iean_session_id=None,
+        iean_request_id=request_id,
+        iean_participant_id=participant_id,
+    )
+
+
+def set_rls_iean_session_scope(
+    session: Session,
+    *,
+    session_id: str,
+    invitation_id: str,
+    participant_id: str,
+) -> dict[str, str]:
+    """Promote a verified session token to its session/invitation/participant chain."""
+    return set_rls_context(
+        session,
+        user_id=None,
+        workspace_id=None,
+        session_token_hash=None,
+        platform_user_directory=None,
+        platform_audit_access=None,
+        **_clear_bootstrap_kwargs(),
+        iean_invitation_token_hash=None,
+        iean_session_token_hash=None,
+        iean_invitation_id=invitation_id,
+        iean_session_id=session_id,
+        iean_request_id=None,
+        iean_participant_id=participant_id,
+    )
+
+
+def set_rls_iean_request_scope(
+    session: Session,
+    *,
+    request_id: str,
+    participant_id: str,
+) -> dict[str, str]:
+    """Bind external access to one verified IEAN request and participant."""
+    return set_rls_context(
+        session,
+        user_id=None,
+        workspace_id=None,
+        session_token_hash=None,
+        platform_user_directory=None,
+        platform_audit_access=None,
+        **_clear_bootstrap_kwargs(),
+        iean_invitation_token_hash=None,
+        iean_session_token_hash=None,
+        iean_request_id=request_id,
+        iean_participant_id=participant_id,
+    )
+
+
+def set_provider_connector_pairing_challenge_context(
+    session: Session,
+    challenge_hash: Any,
+) -> dict[str, str]:
+    """Bootstrap a single pending connector lookup using an untrusted one-time challenge.
+
+    The database RLS policy matches the digest against one pending, unexpired
+    connector row. This does not verify a device signature or grant general
+    workspace access; it only allows reading the matching public-key record.
+    """
+    if any(context_values(session).values()):
+        raise RuntimeError("PROVIDER_CONNECTOR_PAIRING_BOOTSTRAP_REQUIRES_EXCLUSIVE_CONTEXT")
+    return set_rls_context(
+        session,
+        user_id=None,
+        workspace_id=None,
+        api_client_id=None,
+        provider_connector_id=None,
+        provider_connector_pairing_challenge_hash=challenge_hash,
+        provider_connector_credential_token_hash=None,
+    )
+
+
+def set_provider_connector_credential_bootstrap_context(
+    session: Session,
+    credential_token_hash: Any,
+) -> dict[str, str]:
+    """Bootstrap a single connector lookup using a supplied bearer-token digest.
+
+    The database RLS policy matches only an operational, unexpired connector row.
+    The caller must promote the returned exact row identity to connector scope
+    before reading or updating any further row.
+    """
+    if any(context_values(session).values()):
+        raise RuntimeError("PROVIDER_CONNECTOR_CREDENTIAL_BOOTSTRAP_REQUIRES_EXCLUSIVE_CONTEXT")
+    return set_rls_context(
+        session,
+        user_id=None,
+        workspace_id=None,
+        api_client_id=None,
+        provider_connector_id=None,
+        provider_connector_pairing_challenge_hash=None,
+        provider_connector_credential_token_hash=credential_token_hash,
+    )
+
+
+def set_verified_provider_connector_rls_context(
+    session: Session,
+    *,
+    workspace_id: Any,
+    connector_id: Any,
+) -> dict[str, str]:
+    """Apply the connector scope only after a DB verifier has authenticated its token.
+
+    Callers must first invoke the security-definer connector credential or pairing
+    verifier. The verifier's returned workspace and connector identity must be
+    passed unchanged here. This function never authenticates a bearer itself.
+    """
+    expected_workspace_id = _positive_id(workspace_id, "workspace_id")
+    expected_connector_id = _uuid_id(connector_id, "provider_connector_id")
+    existing = context_values(session)
+    allowed_existing = {
+        "workspace_id",
+        "provider_connector_id",
+        "provider_connector_pairing_challenge_hash",
+        "provider_connector_credential_token_hash",
+    }
+    if any(value for key, value in existing.items() if key not in allowed_existing):
+        raise RuntimeError("PROVIDER_CONNECTOR_RLS_SCOPE_REQUIRES_EXCLUSIVE_CONNECTOR_CONTEXT")
+    if existing.get("workspace_id") and existing["workspace_id"] != expected_workspace_id:
+        raise RuntimeError("PROVIDER_CONNECTOR_RLS_WORKSPACE_CONTEXT_MISMATCH")
+    if existing.get("provider_connector_id") and existing["provider_connector_id"] != expected_connector_id:
+        raise RuntimeError("PROVIDER_CONNECTOR_RLS_IDENTITY_CONTEXT_MISMATCH")
+
+    return set_rls_context(
+        session,
+        user_id=None,
+        workspace_id=expected_workspace_id,
+        api_client_credential_hash=None,
+        api_client_id=None,
+        provider_connector_id=expected_connector_id,
+        provider_connector_pairing_challenge_hash=None,
+        provider_connector_credential_token_hash=None,
+    )
+
+
+def set_rls_market_environment_state_write_context(session: Session, enabled: bool = True) -> dict[str, str]:
+    """Authorize a single authenticated API operation to mutate global ME state snapshots.
+
+    This flag is set only after the route has performed its workspace/platform authorization.
+    It is transaction-local in PostgreSQL and is discarded when the session closes.
+    """
+    return set_rls_context(session, market_environment_state_write=bool(enabled))
+
+
+def set_rls_account_security_audit_context(
+    session: Session,
+    enabled: bool = True,
+) -> str:
+    """Temporarily authorize one account-security audit INSERT.
+
+    This flag is deliberately not stored in persistent ORM session metadata and is not included
+    in the automatic RLS context reapplication. The caller must clear it
+    before commit. A rollback also clears this transaction-local setting.
+    """
+    bind = session.get_bind()
+    if getattr(getattr(bind, "dialect", None), "name", None) != "postgresql":
+        return ""
+
+    if enabled:
+        current = context_values(session)
+        if current.get("workspace_id"):
+            raise RuntimeError(
+                "Account-security audit scope cannot be enabled in a workspace context"
+            )
+        if current.get("platform_audit_access") == "true":
+            raise RuntimeError(
+                "Account-security audit scope cannot overlap platform audit access"
+            )
+
+    value = "true" if enabled else ""
+    session.execute(
+        text("SELECT set_config('ttl.account_security_audit_access', :value, true)"),
+        {"value": value},
+    )
+    return value
+
+
+def _clear_iean_context_kwargs() -> dict[str, Any]:
+    return {
+        "iean_invitation_token_hash": None,
+        "iean_session_token_hash": None,
+        "iean_invitation_id": None,
+        "iean_session_id": None,
+        "iean_request_id": None,
+        "iean_participant_id": None,
+    }
+
+
+def set_rls_user_context(session: Session, user_id: int, *, session_token_hash: Any = _UNSET) -> dict[str, str]:
+    """Promote to a verified user; clear bootstrap lookups but retain session hash."""
+    kwargs: dict[str, Any] = {
+        "user_id": user_id,
+        "workspace_id": None,
+        "platform_user_directory": None,
+        "platform_audit_access": None,
+        **_clear_bootstrap_kwargs(),
+        **_clear_iean_context_kwargs(),
+    }
+    if session_token_hash is not _UNSET:
+        kwargs["session_token_hash"] = session_token_hash
+    return set_rls_context(session, **kwargs)
+
+
+def set_rls_session_token_context(session: Session, token_hash: str) -> dict[str, str]:
+    """Set the one-row browser-session bootstrap scope before user resolution."""
+    return set_rls_context(
+        session,
+        user_id=None,
+        workspace_id=None,
+        session_token_hash=token_hash,
+        platform_user_directory=None,
+        platform_audit_access=None,
+        **_clear_bootstrap_kwargs(),
+        **_clear_iean_context_kwargs(),
+    )
+
+
+def set_rls_auth_email_context(session: Session, email: str) -> dict[str, str]:
+    """Permit only a matching normalized-email bootstrap lookup in users."""
+    return set_rls_context(
+        session,
+        user_id=None,
+        workspace_id=None,
+        session_token_hash=None,
+        api_client_credential_hash=None,
+        api_client_id=None,
+        auth_email=email,
+        platform_user_directory=None,
+        platform_audit_access=None,
+        email_verification_token_hash=None,
+        password_reset_token_hash=None,
+        auth_challenge_token_hash=None,
+        auth_throttle_email_key_hash=None,
+        auth_throttle_ip_key_hash=None,
+        **_clear_iean_context_kwargs(),
+    )
+
+
+def set_rls_email_verification_context(session: Session, token_hash: str) -> dict[str, str]:
+    return set_rls_context(
+        session,
+        user_id=None,
+        workspace_id=None,
+        session_token_hash=None,
+        api_client_credential_hash=None,
+        api_client_id=None,
+        auth_email=None,
+        email_verification_token_hash=token_hash,
+        password_reset_token_hash=None,
+        auth_challenge_token_hash=None,
+        auth_throttle_email_key_hash=None,
+        auth_throttle_ip_key_hash=None,
+        platform_user_directory=None,
+        platform_audit_access=None,
+        **_clear_iean_context_kwargs(),
+    )
+
+
+def set_rls_password_reset_context(session: Session, token_hash: str) -> dict[str, str]:
+    return set_rls_context(
+        session,
+        user_id=None,
+        workspace_id=None,
+        session_token_hash=None,
+        api_client_credential_hash=None,
+        api_client_id=None,
+        auth_email=None,
+        email_verification_token_hash=None,
+        password_reset_token_hash=token_hash,
+        auth_challenge_token_hash=None,
+        auth_throttle_email_key_hash=None,
+        auth_throttle_ip_key_hash=None,
+        platform_user_directory=None,
+        platform_audit_access=None,
+        **_clear_iean_context_kwargs(),
+    )
+
+
+def set_rls_auth_challenge_context(session: Session, token_hash: str) -> dict[str, str]:
+    return set_rls_context(
+        session,
+        user_id=None,
+        workspace_id=None,
+        session_token_hash=None,
+        api_client_credential_hash=None,
+        api_client_id=None,
+        auth_email=None,
+        email_verification_token_hash=None,
+        password_reset_token_hash=None,
+        auth_challenge_token_hash=token_hash,
+        auth_throttle_email_key_hash=None,
+        auth_throttle_ip_key_hash=None,
+        platform_user_directory=None,
+        platform_audit_access=None,
+        **_clear_iean_context_kwargs(),
+    )
+
+
+def set_rls_auth_throttle_context(session: Session, key_hashes: Iterable[str]) -> dict[str, str]:
+    keys = list(key_hashes)
+    if len(keys) > 2:
+        raise ValueError("auth throttle context accepts at most an email and IP key hash")
+    email_key = keys[0] if keys else None
+    ip_key = keys[1] if len(keys) > 1 else None
+    return set_rls_context(
+        session,
+        user_id=None,
+        workspace_id=None,
+        session_token_hash=None,
+        api_client_credential_hash=None,
+        api_client_id=None,
+        auth_email=None,
+        email_verification_token_hash=None,
+        password_reset_token_hash=None,
+        auth_challenge_token_hash=None,
+        auth_throttle_email_key_hash=email_key,
+        auth_throttle_ip_key_hash=ip_key,
+        platform_user_directory=None,
+        platform_audit_access=None,
+        **_clear_iean_context_kwargs(),
+    )
+
 
 def set_rls_platform_user_directory_context(session: Session) -> dict[str, str]:
     """Enable the platform user-directory scope after platform-owner authorization."""

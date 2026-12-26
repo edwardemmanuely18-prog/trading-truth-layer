@@ -11,6 +11,7 @@ on:
     paths:
       - "backend/app/services/provider_connections/**"
       - "backend/app/api/acquisition_entitlement.py"
+      - "backend/app/core/config.py"
       - "backend/app/api/routes/provider_connections.py"
       - "backend/app/services/evidence_acquisition/desktop_trading_engine/**"
       - "backend/app/services/evidence_acquisition/gateway_engine/**"
@@ -67,6 +68,7 @@ jobs:
             tests/provider_connections/test_credential_references.py \
             tests/provider_connections/test_provider_credential_rotation_persistence.py \
             tests/provider_connections/test_tradestation_desktop_client.py \
+            tests/provider_connections/test_provider_enrollment_v2.py \
             tests/gateway_engine/test_provider_runtime_parity.py \
             -q
 
@@ -89,6 +91,15 @@ jobs:
 
       - name: Install frontend dependencies
         run: npm ci
+
+      - name: Focused Provider Connections ESLint
+        run: |
+          npx eslint \
+            'src/app/workspace/[workspaceId]/provider-connections/desktop/new/page.tsx' \
+            src/components/provider-connections/forms/desktop_engine/providers/TradeStationForm.tsx
+
+      - name: TypeScript validation
+        run: npx tsc --noEmit
 
       - name: Build frontend
         run: npm run build

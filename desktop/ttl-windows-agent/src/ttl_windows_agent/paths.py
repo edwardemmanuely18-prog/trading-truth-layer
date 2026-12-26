@@ -30,6 +30,16 @@ class AgentPaths:
     def lock_file(self) -> Path:
         return self.root / "agent.lock"
 
+    def provider_connector_identity_file(self, enrollment_id: str) -> Path:
+        """Return an enrollment-specific identity path without accepting path fragments."""
+        import uuid
+
+        try:
+            normalized = str(uuid.UUID(str(enrollment_id)))
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise ValueError("Provider enrollment ID must be a UUID.") from exc
+        return self.root / "provider-connectors" / f"{normalized}.dpapi.json"
+
     @property
     def log_dir(self) -> Path:
         return self.root / "logs"

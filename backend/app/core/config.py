@@ -129,6 +129,12 @@ class Settings(BaseSettings):
     # Backward-compatible single-callback fallback when the plural allowlist is unset.
     CTRADER_OAUTH_REDIRECT_URI: str | None = None
 
+    # Provider Enrollment V2 stays disabled until staged schema and provider acceptance.
+    PROVIDER_ENROLLMENT_ENABLED: bool = False
+    PROVIDER_ENROLLMENT_REFERENCE_KEY: SecretStr | None = None
+    # TradeStation stays blocked until explicit external SaaS/read-only approval.
+    TRADESTATION_PUBLIC_SAAS_APPROVED: bool = False
+
     # Dedicated stable HMAC key for one-time cTrader OAuth state signing.
     # Keep identical across API instances; do not reuse the token encryption key.
     CTRADER_OAUTH_STATE_SIGNING_KEY: SecretStr | None = None
