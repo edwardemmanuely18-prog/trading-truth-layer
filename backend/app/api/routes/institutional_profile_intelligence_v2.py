@@ -648,6 +648,46 @@ _PROFILE_BLOCKED_KEYS = frozenset({
 })
 
 
+
+_MARKET_OBSERVATION_REFERENCE_FIELDS = (
+    "observation_id", "series_id", "dimension_code", "dimension_name",
+    "series_code", "series_name", "source_series_key", "provider_code",
+    "provider_name", "producer_authority", "dataset_code", "dataset_name",
+    "frequency", "seasonal_adjustment", "period", "period_end", "observed_at",
+    "value", "unit", "vintage_date", "released_at",
+    "temporal_availability_basis", "evidence_timestamp_source",
+    "revision_number", "release_id", "release_name",
+    "release_published_at", "release_vintage_date",
+)
+_MARKET_STATE_REFERENCE_FIELDS = (
+    "id", "snapshot_id", "scope_code", "dimension_code", "dimension_name",
+    "as_of_date", "generated_at", "state_label", "directional_state",
+    "confidence_band", "series_observed", "series_expected",
+    "freshness_status", "coherence_status", "methodology_version",
+    "scope_mapping",
+)
+
+
+def _profile_market_reference(value: Any, fields: tuple[str, ...]) -> dict[str, Any] | None:
+    """Expose only the safe, self-describing fields from one exact ME snapshot reference."""
+    if not isinstance(value, Mapping):
+        return None
+    projected: dict[str, Any] = {}
+    for key in fields:
+        item = value.get(key)
+        if item is None:
+            continue
+        if isinstance(item, bool | int | float):
+            projected[key] = item
+        elif isinstance(item, str):
+            rendered = item.strip()
+            if rendered:
+                projected[key] = rendered[:400]
+        elif key == "scope_mapping" and isinstance(item, Mapping):
+            projected[key] = _profile_safe_value(item, depth=1, max_list_items=12)
+    return projected or None
+
+
 def _profile_safe_value(value: Any, *, depth: int = 0, max_list_items: int = 40) -> Any:
     """Bound JSON-safe domain output for the internal, read-only PTL profile."""
     if value is None or isinstance(value, (bool, int)):
@@ -1473,6 +1513,8 @@ def get_institutional_subject_claim_version_market_context(
             func.jsonb_array_length(MarketEnvironmentClaimContextSnapshot.environment_state_references).label("environment_state_reference_count"),
             MarketEnvironmentClaimContextSnapshot.created_at,
             MarketEnvironmentClaimContextSnapshot.relevance_basis,
+            MarketEnvironmentClaimContextSnapshot.observation_references,
+            MarketEnvironmentClaimContextSnapshot.environment_state_references,
         )
         .filter(
             MarketEnvironmentClaimContextSnapshot.workspace_id == workspace_id,
@@ -1516,6 +1558,26 @@ def get_institutional_subject_claim_version_market_context(
             "environment_state_reference_count": int(market[9] or 0),
             "materialized_at": _iso(market[10]),
             "relevance_basis": _profile_safe_value(market[11]) or {},
+            "observation_references": [
+                projected for projected in (
+                    _profile_market_reference(item, _MARKET_OBSERVATION_REFERENCE_FIELDS)
+                    for item in (market[12] if isinstance(market[12], (list, tuple)) else [])
+                ) if projected
+            ][:100],
+            "observation_references_truncated": (
+                int(market[8] or 0) > 100
+                or len(market[12] if isinstance(market[12], (list, tuple)) else []) > 100
+            ),
+            "environment_state_references": [
+                projected for projected in (
+                    _profile_market_reference(item, _MARKET_STATE_REFERENCE_FIELDS)
+                    for item in (market[13] if isinstance(market[13], (list, tuple)) else [])
+                ) if projected
+            ][:50],
+            "environment_state_references_truncated": (
+                int(market[9] or 0) > 50
+                or len(market[13] if isinstance(market[13], (list, tuple)) else []) > 50
+            ),
         },
         "notice": "Market Environment context is source-owned and exact-version scoped. PTL does not derive market observations, eligibility or environment state.",
         "read_mode": "EXACT_CLAIM_VERSION_MARKET_ENVIRONMENT_READ_ONLY",

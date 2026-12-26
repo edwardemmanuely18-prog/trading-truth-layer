@@ -2,6 +2,11 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
+import { api } from "@/lib/api";
+import { ClaimEvidenceIntelligencePanel } from "@/components/claim-operations/ClaimIntelligencePrimitives";
+import { useClaimOperationsRegionalTime, formatClaimOperationsDateTime } from "@/components/claim-operations/claimOperationsRegionalTime";
+import { buildTimelineWindow, classifyTimelineItem, countTimelinePeriodRelations } from "@/components/claim-operations/timelineTemporalWindow";
+import type { TimelineEventRecord } from "@/components/claim-operations/claimEvidenceIntelligenceContracts";
 import {
   ArrowLeft,
   ArrowRight,
@@ -29,6 +34,7 @@ import {
   type PTLInstitutionalClaimsProjection,
   type PTLInstitutionalClaimVersionTIAnalyticsProjection,
   type PTLInstitutionalClaimVersionEventsTimeline,
+  type PTLInstitutionalClaimVersionTimelineEvent,
   type PTLInstitutionalClaimVersionAnalyticsProjection,
   type PTLInstitutionalClaimVersionEvidenceMarketDependencies,
   type PTLInstitutionalClaimVersionMarketContext,
@@ -70,6 +76,8 @@ type PTLPillarProfileReadState = {
   marketContextError: Error | null;
   historical: PTLHistoricalProfileIntelligence | null;
   historicalError: Error | null;
+  claimEvidenceIntelligence: Record<string, unknown> | null;
+  claimEvidenceIntelligenceError: Error | null;
 };
 
 function formatTimelineTimestamp(value: string | null): string {
@@ -675,6 +683,24 @@ function PTLPillarMappedClaimIntelligenceSection({
 
   const statusCounts = (key: keyof PTLPillarMappedClaimSourceRow) =>
     rows.filter((row) => row[key] !== null).length;
+  const crossClaimSummary = useMemo(() => rows.reduce((summary, row) => {
+    summary.analytics += row.analytics ? 1 : 0;
+    summary.registryObjects += row.evidence?.evidence?.references?.length ?? 0;
+    summary.marketObservations += row.market?.market_context?.observation_references?.length ?? 0;
+    summary.marketStates += row.market?.market_context?.environment_state_references?.length ?? 0;
+    summary.dependencies += row.evidence?.dependencies?.relationship_edges?.length ?? 0;
+    summary.temporalEvents += row.events?.events.length ?? 0;
+    summary.historicalRecords += row.historical?.register.items.length ?? 0;
+    return summary;
+  }, {
+    analytics: 0,
+    registryObjects: 0,
+    marketObservations: 0,
+    marketStates: 0,
+    dependencies: 0,
+    temporalEvents: 0,
+    historicalRecords: 0,
+  }), [rows]);
 
   return (
     <section className="mt-4 rounded-xl border border-slate-200 p-3" aria-labelledby="pillar-mapped-claim-intelligence-heading">
@@ -695,6 +721,24 @@ function PTLPillarMappedClaimIntelligenceSection({
         {loaded ? <StatusPill>{statusCounts("events")} Temporal Trust reads</StatusPill> : null}
         {loaded ? <StatusPill>{statusCounts("historical")} historical reads</StatusPill> : null}
       </div>
+      {loaded ? (
+        <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-7" data-testid="ptl-cross-claim-intelligence-summary">
+          {([
+            ["Exact analytics", crossClaimSummary.analytics],
+            ["Registry references", crossClaimSummary.registryObjects],
+            ["Market observations", crossClaimSummary.marketObservations],
+            ["Market states", crossClaimSummary.marketStates],
+            ["Dependency edges", crossClaimSummary.dependencies],
+            ["Temporal events", crossClaimSummary.temporalEvents],
+            ["Historical records", crossClaimSummary.historicalRecords],
+          ] as const).map(([label, count]) => (
+            <div key={label} className="rounded-lg border border-slate-200 bg-slate-50 p-2">
+              <div className="text-[8px] font-semibold uppercase tracking-wide text-slate-500">{label}</div>
+              <div className="mt-1 text-sm font-semibold tabular-nums text-slate-900">{count.toLocaleString()}</div>
+            </div>
+          ))}
+        </div>
+      ) : null}
       {failure ? <p className="mt-2 text-[9px] leading-4 text-amber-900">{failure}</p> : null}
       {loading && !rows.length ? <p role="status" className="mt-3 text-xs text-slate-500">Reading mapped source versions in bounded batches…</p> : null}
       {rows.length ? (
@@ -712,9 +756,12 @@ function PTLPillarMappedClaimIntelligenceSection({
             return (
               <article key={`${row.claim.claim_id}:${row.claim.version_number}`} className="rounded-lg border border-slate-200 p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
+                  <div className="min-w-0">
                     <div className="text-[10px] font-semibold text-slate-900">{row.claim.name}</div>
                     <div className="mt-0.5 text-[9px] text-slate-500">Claim {row.claim.claim_number ?? row.claim.claim_id} · P{String(row.claim.pillar_number).padStart(2, "0")} · v{row.claim.version_number} · {row.claim.lifecycle} / {row.claim.visibility}</div>
+                    {row.claim.claim_id !== null ? (
+                      <Link href={`/workspace/${workspaceId}/ucs/${row.claim.claim_id}?version_number=${row.claim.version_number}`} className="mt-1 inline-flex text-[9px] font-semibold text-blue-800 underline underline-offset-2">Open exact claim version</Link>
+                    ) : null}
                   </div>
                   <span className="text-[9px] text-slate-500">{row.claim.mapped_connection_count} mapped source connections</span>
                 </div>
@@ -772,6 +819,98 @@ function PTLPillarMappedClaimIntelligenceSection({
                   <span>Events exact: {row.events ? "yes" : "no"}</span>
                   <span>History exact: {row.historical ? "yes" : "not eligible / unavailable"}</span>
                 </div>
+                <details className="mt-3 rounded-lg border border-slate-200 bg-white">
+                  <summary className="cursor-pointer px-3 py-2 text-[9px] font-semibold text-slate-800">Inspect all returned source details for this exact claim version</summary>
+                  <div className="grid gap-3 border-t border-slate-200 p-3 lg:grid-cols-2">
+                    <div className="rounded-lg bg-slate-50 p-3">
+                      <div className="text-[9px] font-semibold text-slate-700">DAS / TPS / Trust Intelligence outputs</div>
+                      <p className="mt-1 break-words text-[9px] leading-5 text-slate-700">{detailText(das.outputs ?? analyticsRecord.analytics ?? analyticsRecord.state ?? "No exact analytical values returned.")}</p>
+                      <p className="mt-2 text-[8px] leading-4 text-slate-500">Canonical owner: {pillarNumber === 12 ? "Trust Intelligence" : "DAS / TPS as applicable"}. PTL displays returned values and does not recompute them.</p>
+                    </div>
+                    <div className="rounded-lg bg-slate-50 p-3">
+                      <div className="text-[9px] font-semibold text-slate-700">Evidence Registry · exact references</div>
+                      {(row.evidence?.evidence.references ?? []).length ? (
+                        <div className="mt-2 space-y-2">
+                          {row.evidence!.evidence.references.map((reference) => (
+                            <div key={reference.canonical_evidence_id} className="rounded-md border border-slate-200 bg-white p-2">
+                              <div className="break-all text-[8px] font-semibold text-slate-900">{reference.canonical_evidence_id}</div>
+                              <div className="mt-1 text-[8px] text-slate-600">{reference.evidence_type} · v{reference.evidence_version} · {reference.lifecycle}</div>
+                              <div className="mt-1 break-all font-mono text-[8px] text-slate-500">{reference.evidence_hash}</div>
+                            </div>
+                          ))}
+                        </div>
+                      ) : <p className="mt-2 text-[9px] text-slate-600">No exact Registry references returned for this claim version.</p>}
+                    </div>
+                    <div className="rounded-lg bg-slate-50 p-3">
+                      <div className="text-[9px] font-semibold text-slate-700">Market Environment · source observations and release vintages</div>
+                      {(row.market?.market_context?.observation_references ?? []).length ? (
+                        <div className="mt-2 space-y-2">
+                          {row.market!.market_context!.observation_references!.map((observation) => (
+                            <div key={observation.observation_id} className="rounded-md border border-slate-200 bg-white p-2">
+                              <div className="text-[8px] font-semibold text-slate-900">{observation.series_name ?? observation.series_code ?? "Observation"}</div>
+                              <div className="mt-1 text-[8px] text-slate-700">{observation.period} · {observation.value ?? "Value not reported"} {observation.unit ?? ""}</div>
+                              <div className="mt-1 text-[8px] text-slate-500">{observation.provider_name ?? observation.provider_code ?? "Provider not supplied"} · {observation.temporal_availability_basis ?? "Timing basis unavailable"}</div>
+                              <div className="mt-1 text-[8px] text-slate-500">Published {observation.release_published_at ?? observation.released_at ?? "not reported"} · Vintage {observation.release_vintage_date ?? observation.vintage_date ?? "not reported"} · Revision {observation.revision_number ?? "not reported"}</div>
+                              <div className="mt-1 break-all font-mono text-[8px] text-slate-500">Observation {observation.observation_id} · release {observation.release_id ?? "not linked"}</div>
+                            </div>
+                          ))}
+                        </div>
+                      ) : <p className="mt-2 text-[9px] text-slate-600">No eligible source observation reference was projected for this exact version.</p>}
+                      {(row.market?.market_context?.environment_state_references ?? []).length ? (
+                        <div className="mt-2 space-y-1">
+                          {row.market!.market_context!.environment_state_references!.map((state) => (
+                            <div key={state.id} className="rounded-md border border-slate-200 bg-white p-2">
+                              <div className="text-[8px] font-semibold text-slate-800">{state.dimension_name ?? state.dimension_code} · {state.state_label ?? "State not labelled"}</div>
+                              <div className="mt-1 text-[8px] text-slate-500">{state.as_of_date} · {state.directional_state ?? "Direction not reported"} · {state.confidence_band ?? "Confidence not reported"}</div>
+                              <div className="mt-1 text-[8px] text-slate-500">Snapshot {state.snapshot_id ?? "not supplied"} · {state.coherence_status ?? "Coherence not supplied"} · {state.freshness_status ?? "Freshness not supplied"}</div>
+                            </div>
+                          ))}
+                        </div>
+                      ) : null}
+                      {row.market?.market_context?.observation_references_truncated || row.market?.market_context?.environment_state_references_truncated
+                        ? <p className="mt-2 text-[8px] text-amber-900">Market references are bounded by the source projection; additional records may exist.</p>
+                        : null}
+                    </div>
+                    <div className="rounded-lg bg-slate-50 p-3">
+                      <div className="text-[9px] font-semibold text-slate-700">Temporal Trust · exact events and explicit pillar scope</div>
+                      {(row.events?.events ?? []).length ? (
+                        <div className="mt-2 space-y-2">
+                          {row.events!.events.map((event) => (
+                            <div key={event.event_id} className="rounded-md border border-slate-200 bg-white p-2">
+                              <div className="text-[8px] font-semibold text-slate-900">{event.event_type.replaceAll("_", " ")} · {event.materiality}</div>
+                              <div className="mt-1 text-[8px] text-slate-600">{event.source_type} · {event.timestamp_basis === "EFFECTIVE_AT" ? "Effective" : "Observed"} · {formatTimelineTimestamp(event.effective_at ?? event.observed_at)}</div>
+                              <div className="mt-1 text-[8px] text-slate-500">{event.affected_pillars.join(" · ") || "No affected pillar scope supplied"}</div>
+                              <div className="mt-1 break-all text-[8px] text-slate-500">{event.source_reference ?? "Source reference not supplied"} · {event.revalidation_scope ?? "Revalidation scope not supplied"}</div>
+                            </div>
+                          ))}
+                        </div>
+                      ) : <p className="mt-2 text-[9px] text-slate-600">No event records returned for this exact version.</p>}
+                      {row.events?.may_be_truncated ? <p className="mt-2 text-[8px] text-amber-900">Temporal Trust returned a bounded event window.</p> : null}
+                    </div>
+                    <div className="rounded-lg bg-slate-50 p-3 lg:col-span-2">
+                      <div className="text-[9px] font-semibold text-slate-700">Canonical cross-pillar dependencies</div>
+                      {row.evidence?.dependencies?.availability === "AVAILABLE" ? (
+                        <RelationshipEdgeGroups
+                          edges={row.evidence.dependencies.relationship_edges as unknown[]}
+                          total={row.evidence.dependencies.relationship_edges_total}
+                          truncated={row.evidence.dependencies.relationship_edges_truncated}
+                        />
+                      ) : <p className="mt-2 text-[9px] text-slate-600">No canonical dependency edges were returned for this exact claim version.</p>}
+                    </div>
+                    {row.historical ? (
+                      <div className="rounded-lg bg-slate-50 p-3 lg:col-span-2">
+                        <div className="text-[9px] font-semibold text-slate-700">Historical Profile · exact version</div>
+                        <div className="mt-1 text-[9px] leading-5 text-slate-700">Register {row.historical.register.items.length} records · market state {detailText(detailRecord(historyTracks.market_state).status)} · strategy {detailText(detailRecord(historyTracks.strategy_performance).status)} · drawdown {detailText(detailRecord(historyTracks.drawdown_recovery).status)} · evidence {detailText(detailRecord(historyTracks.evidence_coverage).status)}</div>
+                        {row.historical.register.items.slice(0, 12).map((item, index) => (
+                          <div key={`${item.record_type}:${item.title ?? index}:${index}`} className="mt-2 border-t border-slate-200 pt-2">
+                            <div className="text-[8px] font-semibold text-slate-800">{item.title ?? item.record_type}</div>
+                            <div className="text-[8px] text-slate-500">{item.record_type.replaceAll("_", " ")} · {String(item.event_occurred_at ?? item.source_published_at ?? item.source_as_of_at ?? item.registered_at ?? "Time not supplied")}</div>
+                          </div>
+                        ))}
+                      </div>
+                    ) : null}
+                  </div>
+                </details>
               </article>
             );
           })}
@@ -1384,6 +1523,246 @@ function PTLInvestigationsSection({
   );
 }
 
+
+type PTLPillarSourcePeriodExplorerProps = {
+  events: PTLInstitutionalClaimVersionTimelineEvent[];
+  marketObservations: Array<Record<string, unknown>>;
+  declaredPeriod?: Record<string, unknown>;
+  marketObservationsTruncated?: boolean;
+};
+
+type PTLPillarSourcePeriodRow = {
+  key: string;
+  track: "TEMPORAL_TRUST" | "MARKET_ENVIRONMENT";
+  title: string;
+  sourceTime: string;
+  sourceBasis: string;
+  relation: "BEFORE" | "DURING" | "AFTER" | "UNCLASSIFIED";
+  searchText: string;
+  event?: PTLInstitutionalClaimVersionTimelineEvent;
+  market?: Record<string, unknown>;
+};
+
+function PTLPillarSourcePeriodExplorer({
+  events,
+  marketObservations,
+  declaredPeriod,
+  marketObservationsTruncated = false,
+}: PTLPillarSourcePeriodExplorerProps) {
+  const regionalTime = useClaimOperationsRegionalTime();
+  const timeZone = regionalTime.timezone || "UTC";
+  const [fromDate, setFromDate] = useState("");
+  const [toDate, setToDate] = useState("");
+  const [query, setQuery] = useState("");
+  const [page, setPage] = useState(0);
+  const pageSize = 25;
+
+  const timelineItems = useMemo<TimelineEventRecord[]>(() => events.map((event) => ({
+    item_id: event.event_id,
+    event_id: event.event_id,
+    title: event.event_type,
+    text: [event.source_type, event.materiality, event.trigger_family].filter(Boolean).join(" "),
+    status: event.materiality,
+    event_kind: event.event_type,
+    source_system_id: event.source_type,
+    source_event_time: event.effective_at,
+    source_observed_at: event.observed_at,
+    temporal_basis: "SOURCE_EVENT",
+  })), [events]);
+
+  const marketItems = useMemo<TimelineEventRecord[]>(() => marketObservations.map((observation, index) => ({
+    item_id: String(observation.observation_id ?? observation.id ?? index),
+    title: String(observation.series_name ?? observation.series_code ?? "Market observation"),
+    text: [
+      observation.provider_name, observation.dataset_name, observation.dimension_name,
+      observation.value, observation.unit, observation.temporal_availability_basis,
+    ].filter(Boolean).join(" "),
+    status: String(observation.temporal_availability_basis ?? "MARKET_OBSERVATION"),
+    event_kind: "MARKET_OBSERVATION",
+    source_system_id: String(observation.provider_code ?? observation.provider_name ?? "MARKET_ENVIRONMENT"),
+    evidence_period_start: observation.period == null ? null : String(observation.period),
+    evidence_period_end: observation.period_end == null
+      ? (observation.period == null ? null : String(observation.period))
+      : String(observation.period_end),
+    temporal_basis: "SOURCE_OBSERVATION_PERIOD",
+  })), [marketObservations]);
+
+  const window = useMemo(
+    () => buildTimelineWindow(declaredPeriod, fromDate, toDate, timeZone),
+    [declaredPeriod, fromDate, toDate, timeZone],
+  );
+  const eventCounts = useMemo(
+    () => countTimelinePeriodRelations(timelineItems, window, timeZone),
+    [timelineItems, window, timeZone],
+  );
+  const marketCounts = useMemo(
+    () => countTimelinePeriodRelations(marketItems, window, timeZone),
+    [marketItems, window, timeZone],
+  );
+
+  const rows = useMemo<PTLPillarSourcePeriodRow[]>(() => {
+    const eventRows = events.map((event, index): PTLPillarSourcePeriodRow => {
+      const relation = classifyTimelineItem(timelineItems[index], window, timeZone);
+      const sourceTime = event.effective_at ?? event.observed_at ?? "";
+      return {
+        key: `TT:${event.event_id}`,
+        track: "TEMPORAL_TRUST",
+        title: event.event_type.replaceAll("_", " "),
+        sourceTime,
+        sourceBasis: event.timestamp_basis === "EFFECTIVE_AT" ? "Effective time" : "Observed time",
+        relation,
+        searchText: [
+          event.event_id, event.event_type, event.source_type, event.source_reference,
+          event.materiality, event.trigger_family, event.revalidation_scope,
+          ...event.affected_pillars,
+        ].filter(Boolean).join(" ").toLowerCase(),
+        event,
+      };
+    });
+    const marketRows = marketObservations.map((observation, index): PTLPillarSourcePeriodRow => {
+      const relation = classifyTimelineItem(marketItems[index], window, timeZone);
+      return {
+        key: `ME:${String(observation.observation_id ?? observation.id ?? index)}`,
+        track: "MARKET_ENVIRONMENT",
+        title: String(observation.series_name ?? observation.series_code ?? "Market observation"),
+        sourceTime: String(observation.period ?? ""),
+        sourceBasis: "Observation reference period",
+        relation,
+        searchText: [
+          observation.provider_name, observation.provider_code, observation.dataset_name,
+          observation.dimension_name, observation.dimension_code, observation.series_name,
+          observation.series_code, observation.value, observation.unit,
+          observation.temporal_availability_basis, observation.release_name,
+        ].filter(Boolean).join(" ").toLowerCase(),
+        market: observation,
+      };
+    });
+    return [...eventRows, ...marketRows];
+  }, [events, marketObservations, timelineItems, marketItems, window, timeZone]);
+
+  const normalizedQuery = query.trim().toLowerCase();
+  const filtered = rows.filter((item) => !normalizedQuery || item.searchText.includes(normalizedQuery));
+  const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const safePage = Math.min(page, pageCount - 1);
+  const pageRows = filtered.slice(safePage * pageSize, (safePage + 1) * pageSize);
+  const hasCustomWindow = Boolean(fromDate || toDate);
+  const reset = () => { setFromDate(""); setToDate(""); setPage(0); };
+  const displayTime = (value: string) => value
+    ? formatClaimOperationsDateTime(value, regionalTime)
+    : "Source time not supplied";
+
+  return (
+    <section className="mt-4 rounded-xl border border-slate-200 bg-slate-50/60 p-3" data-testid="ptl-pillar-source-period-explorer">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h3 className="text-xs font-semibold text-slate-950">Shared event-period explorer</h3>
+          <p className="mt-1 max-w-4xl text-[10px] leading-5 text-slate-600">One workspace-time window classifies Temporal Trust event instants and Market Environment observation periods separately. Source event time, source observation time, market reference period and publication/vintage time remain distinct.</p>
+        </div>
+        <StatusPill>Temporal Trust + Market Environment</StatusPill>
+      </div>
+      <div className="mt-3 rounded-lg border border-slate-200 bg-white p-3">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="block">
+            <span className="mb-1 block text-[9px] font-semibold uppercase tracking-wide text-slate-500">Source date/time from</span>
+            <input type="datetime-local" step="60" value={fromDate} onChange={(event) => { setFromDate(event.target.value); setPage(0); }} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800" />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-[9px] font-semibold uppercase tracking-wide text-slate-500">Source date/time to</span>
+            <input type="datetime-local" step="60" value={toDate} onChange={(event) => { setToDate(event.target.value); setPage(0); }} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800" />
+          </label>
+        </div>
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+          <p className="text-[9px] leading-4 text-slate-500">Empty boundaries use this exact claim version&apos;s Market Environment claim period. Workspace timezone: {timeZone}. Inclusive boundaries; chronology does not establish causation.</p>
+          {hasCustomWindow ? <button type="button" onClick={reset} className="rounded-md border border-slate-300 px-2.5 py-1.5 text-[9px] font-semibold text-slate-700 hover:bg-slate-50">Reset to claim period</button> : null}
+        </div>
+        {!window.valid ? <p role="status" className="mt-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-[10px] leading-4 text-amber-900">{window.issue ?? "The selected source period is not valid."} Period classification is unclassified until both boundaries can be established.</p> : null}
+      </div>
+      <div className="mt-3 grid gap-3 lg:grid-cols-2">
+        {([
+          ["Temporal Trust events", eventCounts],
+          ["Market Environment observations", marketCounts],
+        ] as const).map(([title, counts]) => (
+          <div key={title} className="rounded-lg border border-slate-200 bg-white p-3">
+            <div className="text-[10px] font-semibold text-slate-800">{title}</div>
+            <div className="mt-2 grid grid-cols-4 gap-1">
+              {([
+                ["Before", counts.before], ["During", counts.during],
+                ["After", counts.after], ["Unclassified", counts.unclassified],
+              ] as const).map(([label, count]) => (
+                <div key={label} className="rounded-md bg-slate-50 p-2">
+                  <div className="text-[8px] uppercase tracking-wide text-slate-500">{label}</div>
+                  <div className="mt-1 text-sm font-semibold tabular-nums text-slate-900">{count}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+      {(marketObservationsTruncated || eventCounts.unclassified > 0 || marketCounts.unclassified > 0) ? (
+        <p className="mt-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-[9px] leading-4 text-amber-900">
+          {marketObservationsTruncated ? "The source-owned Market Environment reference list is bounded; additional observations may exist. " : ""}
+          {eventCounts.unclassified > 0 ? `${eventCounts.unclassified} Temporal Trust event(s) cannot be placed reliably from their source timestamps. ` : ""}
+          {marketCounts.unclassified > 0 ? `${marketCounts.unclassified} Market Environment observation(s) cannot be placed reliably from their reference period and selected boundaries. ` : ""}
+          Missing or timezone-unqualified source time is not replaced with ingestion time.
+        </p>
+      ) : null}
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+        <label className="min-w-0 flex-1">
+          <span className="sr-only">Search events and market observations</span>
+          <input value={query} onChange={(event) => { setQuery(event.target.value); setPage(0); }} placeholder="Search events, providers, metrics or observations" className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800" />
+        </label>
+        <span className="text-[9px] text-slate-500">{filtered.length} matching records · {rows.length} returned</span>
+      </div>
+      <div className="mt-2 space-y-2">
+        {pageRows.map((row) => {
+          const periodLabel = row.relation === "DURING" ? "During period"
+            : row.relation === "BEFORE" ? "Before period"
+              : row.relation === "AFTER" ? "After period" : "Unclassified";
+          return (
+            <details key={row.key} className="rounded-lg border border-slate-200 bg-white">
+              <summary className="flex cursor-pointer flex-wrap items-center gap-2 px-3 py-2.5">
+                <StatusPill tone={row.track === "TEMPORAL_TRUST" ? "violet" : "slate"}>{row.track === "TEMPORAL_TRUST" ? "Temporal Trust" : "Market Environment"}</StatusPill>
+                <span className="min-w-0 flex-1 break-words text-[10px] font-semibold text-slate-900">{row.title}</span>
+                <StatusPill tone={row.relation === "UNCLASSIFIED" ? "amber" : row.relation === "DURING" ? "green" : "slate"}>{periodLabel}</StatusPill>
+              </summary>
+              <div className="grid gap-2 border-t border-slate-100 p-3 sm:grid-cols-2">
+                <div className="rounded-md bg-slate-50 p-2">
+                  <div className="text-[8px] font-semibold uppercase tracking-wide text-slate-500">{row.sourceBasis}</div>
+                  <div className="mt-1 break-words text-[10px] text-slate-800">{displayTime(row.sourceTime)}</div>
+                </div>
+                {row.event ? (
+                  <>
+                    <div className="rounded-md bg-slate-50 p-2"><div className="text-[8px] font-semibold uppercase tracking-wide text-slate-500">Event classification</div><div className="mt-1 text-[10px] text-slate-800">{row.event.materiality} · {row.event.timestamp_basis}</div></div>
+                    <div className="rounded-md bg-slate-50 p-2"><div className="text-[8px] font-semibold uppercase tracking-wide text-slate-500">Source</div><div className="mt-1 break-all text-[10px] text-slate-800">{row.event.source_type} · {row.event.source_reference ?? "Reference not supplied"}</div></div>
+                    <div className="rounded-md bg-slate-50 p-2"><div className="text-[8px] font-semibold uppercase tracking-wide text-slate-500">Affected pillars</div><div className="mt-1 text-[10px] text-slate-800">{row.event.affected_pillars.join(" · ") || "Not supplied"}</div></div>
+                    <div className="rounded-md bg-slate-50 p-2"><div className="text-[8px] font-semibold uppercase tracking-wide text-slate-500">Revalidation scope</div><div className="mt-1 text-[10px] text-slate-800">{row.event.revalidation_scope ?? "Not supplied"} · {row.event.trigger_family ?? "Trigger not supplied"}</div></div>
+                  </>
+                ) : row.market ? (
+                  <>
+                    <div className="rounded-md bg-slate-50 p-2"><div className="text-[8px] font-semibold uppercase tracking-wide text-slate-500">Observation value</div><div className="mt-1 break-words text-[10px] font-semibold text-slate-900">{row.market.value == null ? "Not reported" : `${String(row.market.value)} ${String(row.market.unit ?? "")}`}</div></div>
+                    <div className="rounded-md bg-slate-50 p-2"><div className="text-[8px] font-semibold uppercase tracking-wide text-slate-500">Provider / series</div><div className="mt-1 break-words text-[10px] text-slate-800">{String(row.market.provider_name ?? row.market.provider_code ?? "Provider not supplied")} · {String(row.market.series_name ?? row.market.series_code ?? "Series not supplied")}</div></div>
+                    <div className="rounded-md bg-slate-50 p-2"><div className="text-[8px] font-semibold uppercase tracking-wide text-slate-500">Publication / vintage</div><div className="mt-1 break-words text-[10px] text-slate-800">Published: {displayTime(String(row.market.release_published_at ?? row.market.released_at ?? ""))} · Vintage: {String(row.market.release_vintage_date ?? row.market.vintage_date ?? "Not supplied")}</div></div>
+                    <div className="rounded-md bg-slate-50 p-2"><div className="text-[8px] font-semibold uppercase tracking-wide text-slate-500">Point-in-time basis</div><div className="mt-1 break-words text-[10px] text-slate-800">{String(row.market.temporal_availability_basis ?? "Not supplied")} · {String(row.market.evidence_timestamp_source ?? "Timestamp source not established")} · Revision {String(row.market.revision_number ?? "Not supplied")}</div></div>
+                    <div className="rounded-md bg-slate-50 p-2"><div className="text-[8px] font-semibold uppercase tracking-wide text-slate-500">Exact source references</div><div className="mt-1 break-all text-[10px] text-slate-800">Observation {String(row.market.observation_id ?? "Not supplied")} · Release {String(row.market.release_id ?? "Not supplied")} · {String(row.market.dataset_name ?? row.market.dataset_code ?? "Dataset not supplied")}</div></div>
+                  </>
+                ) : null}
+              </div>
+            </details>
+          );
+        })}
+        {!pageRows.length ? <div className="rounded-lg border border-dashed border-slate-200 p-3 text-xs text-slate-600">No source records match the search. Unavailable or unreturned records are not inferred.</div> : null}
+      </div>
+      <div className="mt-3 flex items-center justify-between gap-2">
+        <span className="text-[9px] text-slate-500">Showing {filtered.length ? safePage * pageSize + 1 : 0}–{Math.min(filtered.length, (safePage + 1) * pageSize)} of {filtered.length} records</span>
+        <div className="flex gap-2">
+          <button type="button" onClick={() => setPage((value) => Math.max(0, value - 1))} disabled={safePage === 0} className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-[9px] font-semibold text-slate-700 disabled:opacity-40">Previous 25</button>
+          <button type="button" onClick={() => setPage((value) => Math.min(pageCount - 1, value + 1))} disabled={safePage >= pageCount - 1} className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-[9px] font-semibold text-slate-700 disabled:opacity-40">Next 25</button>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 function PTLEventsTimelineSection({
   claims,
   selectedClaim,
@@ -1434,6 +1813,15 @@ function PTLEventsTimelineSection({
             <span>{readState.timeline.count} returned events · Claim {readState.timeline.claim_id} · v{readState.timeline.version_number}</span>
             <span>{readState.timeline.may_be_truncated ? "Bounded timeline · more events may exist" : "Returned event window"}</span>
           </div>
+          <PTLPillarSourcePeriodExplorer
+            events={readState.timeline.events}
+            marketObservations={(readState.marketContext?.market_context?.observation_references ?? []) as Array<Record<string, unknown>>}
+            declaredPeriod={{
+              start: readState.marketContext?.market_context?.period_start,
+              end: readState.marketContext?.market_context?.period_end,
+            }}
+            marketObservationsTruncated={readState.marketContext?.market_context?.observation_references_truncated ?? false}
+          />
           {readState.timeline.events.length ? (
             <ol className="space-y-2">
               {readState.timeline.events.map((item) => (
@@ -1453,6 +1841,26 @@ function PTLEventsTimelineSection({
           ) : (
             <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 p-4 text-xs leading-5 text-slate-600">No Temporal Trust event records were returned for this exact claim version. No events have been inferred.</div>
           )}
+          {readState.claimEvidenceIntelligence ? (
+            <details className="rounded-xl border border-blue-200 bg-white">
+              <summary className="cursor-pointer list-none px-4 py-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-semibold text-slate-900">Detailed Claim Evidence Intelligence</div>
+                    <p className="mt-1 text-[10px] leading-4 text-slate-600">Full exact-version CEI assessment, source-time evidence timeline, selected-record provenance and relationship lineage from the canonical Claim Internal View projection.</p>
+                  </div>
+                  <StatusPill tone="green">Claim {detailText(readState.claimEvidenceIntelligence.claim_id ?? selectedClaim?.claim_id)} · v{detailText(readState.claimEvidenceIntelligence.version_number ?? selectedClaim?.version_number)}</StatusPill>
+                </div>
+              </summary>
+              <div className="border-t border-slate-200 p-2 sm:p-3">
+                <ClaimEvidenceIntelligencePanel value={readState.claimEvidenceIntelligence} />
+              </div>
+            </details>
+          ) : readState.claimEvidenceIntelligenceError ? (
+            <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-[10px] leading-5 text-amber-950">
+              Detailed CEI: {readState.claimEvidenceIntelligenceError.message}
+            </div>
+          ) : null}
         </div>
       ) : null}
     </section>
@@ -1486,6 +1894,8 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
     marketContextError: null,
     historical: null,
     historicalError: null,
+    claimEvidenceIntelligence: null,
+    claimEvidenceIntelligenceError: null,
   });
 
   useEffect(() => {
@@ -1599,9 +2009,14 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
     const historicalRequest = historyEligible
       ? getPTLClaimHistoricalProfileIntelligence(workspaceId, selectedClaimId, selectedClaimVersion, { page: 1, pageSize: 25 })
       : Promise.resolve(null);
+    // Reuse the canonical Claim Internal View CEI contract for this exact
+    // subject-linked claim version rather than approximating the evidence timeline.
+    const claimEvidenceRequest = api.getUcsV2Claim(
+      workspaceId, selectedClaimId, undefined, selectedClaimVersion, true,
+    );
 
-    void Promise.allSettled([analyticsRequest, evidenceRequest, timelineRequest, marketRequest, historicalRequest]).then(
-      ([analyticsResult, evidenceResult, timelineResult, marketResult, historicalResult]) => {
+    void Promise.allSettled([analyticsRequest, evidenceRequest, timelineRequest, marketRequest, historicalRequest, claimEvidenceRequest]).then(
+      ([analyticsResult, evidenceResult, timelineResult, marketResult, historicalResult, claimEvidenceResult]) => {
         if (!active) return;
         const isTrustIntelligence = pillar?.pillar_number === 12;
         setReadState({
@@ -1651,6 +2066,40 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
               ? historicalResult.reason
               : new Error("Historical Profile Intelligence is unavailable for this exact claim version.")
             : null,
+          claimEvidenceIntelligence: claimEvidenceResult.status === "fulfilled" &&
+            claimEvidenceResult.value.metadata.workspace_id === workspaceId &&
+            claimEvidenceResult.value.metadata.claim_id === selectedClaimId &&
+            claimEvidenceResult.value.metadata.version_number === selectedClaimVersion &&
+            claimEvidenceResult.value.claim.id === selectedClaimId &&
+            claimEvidenceResult.value.claim.version_number === selectedClaimVersion &&
+            claimEvidenceResult.value.claim.pillar_number === pillar?.pillar_number &&
+            claimEvidenceResult.value.definition.identity.claim_id === selectedClaimId &&
+            claimEvidenceResult.value.definition.identity.version_number === selectedClaimVersion
+            ? (() => {
+                const state = claimEvidenceResult.value.state;
+                const intelligence = state.claim_intelligence as (typeof state.claim_intelligence & Record<string, unknown>) | undefined;
+                const candidate = intelligence?.claim_evidence_intelligence;
+                return candidate && typeof candidate === "object" && !Array.isArray(candidate)
+                  ? candidate as Record<string, unknown>
+                  : null;
+              })()
+            : null,
+          claimEvidenceIntelligenceError: claimEvidenceResult.status === "rejected"
+            ? claimEvidenceResult.reason instanceof Error
+              ? claimEvidenceResult.reason
+              : new Error("The full Claim Evidence Intelligence projection is unavailable for this exact claim version.")
+            : claimEvidenceResult.status === "fulfilled" && (
+                claimEvidenceResult.value.metadata.workspace_id !== workspaceId ||
+                claimEvidenceResult.value.metadata.claim_id !== selectedClaimId ||
+                claimEvidenceResult.value.metadata.version_number !== selectedClaimVersion ||
+                claimEvidenceResult.value.claim.id !== selectedClaimId ||
+                claimEvidenceResult.value.claim.version_number !== selectedClaimVersion ||
+                claimEvidenceResult.value.claim.pillar_number !== pillar?.pillar_number ||
+                claimEvidenceResult.value.definition.identity.claim_id !== selectedClaimId ||
+                claimEvidenceResult.value.definition.identity.version_number !== selectedClaimVersion
+              )
+              ? new Error("Returned Claim Evidence Intelligence did not match the selected workspace, subject-linked claim, pillar and exact version.")
+              : null,
         });
       },
     );
@@ -1682,6 +2131,8 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
           marketContextError: null,
           historical: null,
           historicalError: null,
+          claimEvidenceIntelligence: null,
+          claimEvidenceIntelligenceError: null,
         }
     : null;
 

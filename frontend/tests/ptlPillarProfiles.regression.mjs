@@ -190,6 +190,21 @@ check(workspace.includes("Market Environment") && workspace.includes("Evidence R
 check(workspace.includes("type PTLPillarIISClaimRead"), "IIS mapped-claim reads are grouped per exact claim version");
 check(workspace.includes("claims={availableClaimsForPillar}"), "IIS investigation and event-phase reader receives all mapped claim versions");
 check(workspace.includes("Load authorized investigations and event windows"), "One applied access purpose gates the mapped IIS temporal request set");
+check(workspace.includes("PTLPillarSourcePeriodExplorer"), "Pillar profile combines Temporal Trust and Market Environment in a shared period explorer");
+check(workspace.includes("ptl-pillar-source-period-explorer"), "The source-period explorer is exposed as a testable profile section");
+check(workspace.includes("Source date/time from") && workspace.includes("Source date/time to"), "Pillar source period controls support a user-selected inclusive range");
+check(workspace.includes("countTimelinePeriodRelations") && workspace.includes("classifyTimelineItem"), "Pillar period classifications reuse canonical Claim Internal View temporal semantics");
+check(workspace.includes("Temporal Trust events") && workspace.includes("Market Environment observations"), "The event explorer keeps event and market period counts separate");
+check(workspace.includes("observation_references") && workspace.includes("environment_state_references"), "Pillar market explorer consumes source observation and exact state references");
+check(workspace.includes("release_published_at") && workspace.includes("release_vintage_date"), "Market observations retain release and vintage provenance separately");
+check(workspace.includes("claimEvidenceIntelligence"), "The selected exact claim version loads its canonical CEI projection");
+check(workspace.includes("ClaimEvidenceIntelligencePanel"), "The pillar profile reuses the full Claim Internal View CEI evidence and lineage component");
+check(workspace.includes("claimEvidenceResult.value.definition.identity.version_number === selectedClaimVersion"), "CEI detail is withheld unless its exact canonical claim version matches");
+check(workspace.includes("ptl-cross-claim-intelligence-summary"), "Mapped-claim roll-up exposes cross-claim intelligence summary metrics");
+check(workspace.includes("Inspect all returned source details for this exact claim version"), "Mapped claims expose exact-version drill-down source details");
+check(workspace.includes("Open exact claim version"), "Mapped-claim detail links to the exact canonical UCS version");
+check(workspace.includes("Market Environment · source observations and release vintages"), "Cross-claim details expose individual Market Environment records");
+check(workspace.includes("Canonical cross-pillar dependencies"), "Cross-claim details expose canonical dependency lineage");
 console.log(`PTL-P03 twelve-pillar profile regression: PASS (${assertions} assertions)`);
 
 
