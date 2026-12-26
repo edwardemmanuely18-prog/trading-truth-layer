@@ -162,4 +162,32 @@ check(workspace.includes("Authorized case events"), "IIS panel shows bounded, au
 check(workspace.includes("subject_linkage.validated"), "frontend verifies exact subject linkage");
 check(workspace.includes("detail.tvs_verification.verification_path"), "frontend links to canonical verification when available");
 
+
+// Corrective one-batch historical, temporal and structured-data acceptance.
+check(apiSource.includes("PTLHistoricalProfileIntelligence"), "Pillar profiles consume the canonical PTL-05 historical projection");
+check(apiSource.includes("getPTLClaimHistoricalProfileIntelligence("), "Historical Profile Intelligence reuses the existing canonical read service");
+check(apiSource.includes("getPTLInstitutionalClaimVersionInvestigationTimeline("), "Pillar profile exposes the dedicated IIS temporal read client");
+check(apiSource.includes("PTLInstitutionalTemporalEpisodeWindow"), "Pre/during/post windows have an explicit typed contract");
+check(apiSource.includes("X-IIS-Access-Purpose"), "Temporal profile requests preserve the IIS access-purpose header");
+check(workspace.includes("function PTLHistoricalIntelligenceSection"), "Historical Profile renders a dedicated five-track view");
+for (const track of ["Market-state history", "Strategy performance", "Drawdown and recovery", "Material events", "Evidence coverage"]) {
+  check(workspace.includes(track), `Historical Profile renders the ${track} track`);
+}
+check(workspace.includes("Historical Findings & Activity Register"), "Historical Profile renders the bounded source-typed activity register");
+check(workspace.includes("PRE_EVENT") && workspace.includes("DURING_EVENT") && workspace.includes("POST_EVENT"), "IIS episode windows distinguish pre-event, during-event and post-event phases");
+check(workspace.includes("getPTLInstitutionalClaimVersionInvestigationTimeline("), "IIS episode windows are loaded on demand through the dedicated temporal read");
+check(workspace.includes("READ_TEMPORAL"), "The user-facing investigation view distinguishes strict temporal authorization");
+check(workspace.includes("Not established in the authorized IIS episode record"), "Missing event windows are not inferred");
+check(!workspace.includes('return "Structured detail available"'), "Nested domain data is no longer discarded behind the generic structured-detail placeholder");
+check(workspace.includes("serialized.slice(0, 480)"), "Deep nested objects are rendered through a bounded canonical-field serializer");
+
+check(workspace.includes("function PTLPillarMappedClaimIntelligenceSection"), "The profile supports a pillar-wide mapped-claim source roll-up");
+check(workspace.includes("Load all mapped claim versions"), "The mapped-claim source roll-up is explicitly user-triggered");
+check(workspace.includes("boundedClaims = validClaims.slice(0, batchLimit)"), "The mapped source read uses an explicit bounded candidate set");
+check(workspace.includes("(analyticsResult.value as PTLInstitutionalClaimVersionAnalyticsProjection).claim.claim_id === claimId"), "DAS/TPS data is checked against the exact nested claim identity");
+check(workspace.includes("(analyticsResult.value as PTLInstitutionalClaimVersionTIAnalyticsProjection).claim_id === claimId"), "P12 TI data is checked against its exact synthesis claim identity");
+check(workspace.includes("Market Environment") && workspace.includes("Evidence Registry") && workspace.includes("Temporal Trust"), "Mapped source roll-up displays canonical analytics, evidence, market and event sources");
+check(workspace.includes("type PTLPillarIISClaimRead"), "IIS mapped-claim reads are grouped per exact claim version");
+check(workspace.includes("claims={availableClaimsForPillar}"), "IIS investigation and event-phase reader receives all mapped claim versions");
+check(workspace.includes("Load authorized investigations and event windows"), "One applied access purpose gates the mapped IIS temporal request set");
 console.log(`PTL-P03 twelve-pillar profile regression: PASS (${assertions} assertions)`);

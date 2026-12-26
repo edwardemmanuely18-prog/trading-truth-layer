@@ -266,3 +266,174 @@ def test_claim_bound_iis_projection_filters_exact_claim_subject_and_version(monk
     assert "actor_user_id" not in result["investigations"][0]["findings"][0]
     assert result["investigations"][0]["events"][0]["event_type"] == "CASE_UPDATED"
     assert "actor_user_id" not in result["investigations"][0]["events"][0]
+
+
+def test_claim_bound_iis_temporal_projection_uses_exact_subject_version_and_canonical_windows(monkeypatch):
+    from app.api.routes import institutional_profile_intelligence_v2 as route
+
+    profile = SimpleNamespace(institutional_profile_id="iec-profile-100")
+    exact_candidate = {
+        "investigation_id": "iis-case-1",
+        "claim_id": 59,
+        "version_number": 1,
+        "subject_reference_json": {"type": "INSTITUTION", "id": "iec-profile-100"},
+        "title": "Compliance review",
+        "status": "OPEN",
+        "case_classification": "INTERNAL",
+        "case_type": "REGULATORY",
+        "detected_at": datetime(2026, 12, 24, tzinfo=timezone.utc),
+    }
+    wrong_version = {**exact_candidate, "investigation_id": "iis-case-2", "version_number": 2}
+    wrong_subject = {
+        **exact_candidate,
+        "investigation_id": "iis-case-3",
+        "subject_reference_json": {"type": "INSTITUTION", "id": "another-profile"},
+    }
+
+    class FakeIIS:
+        def __init__(self, db):
+            pass
+
+        def list_accessible(self, **kwargs):
+            assert kwargs["claim_id"] == 59
+            assert kwargs["version_number"] == 1
+            assert kwargs["subject_reference"] == {"type": "INSTITUTION", "id": "iec-profile-100"}
+            return [exact_candidate, wrong_version, wrong_subject]
+
+    class FakeTemporal:
+        def __init__(self, db):
+            pass
+
+        def get_timeline(self, **kwargs):
+            assert kwargs["workspace_id"] == 1
+            assert kwargs["investigation_id"] == "iis-case-1"
+            assert kwargs["actor_id"] == "user-100"
+            assert kwargs["purpose"] == "Validate P10 event windows and exact claim history."
+            return {
+                "episode_windows": [
+                    {
+                        "window_id": "private-window-id",
+                        "window_type": "PRE_EVENT",
+                        "starts_at": datetime(2026, 10, 1, tzinfo=timezone.utc),
+                        "ends_at": datetime(2026, 10, 3, tzinfo=timezone.utc),
+                        "timezone": "UTC",
+                        "calendar_code": "UTC_24X7",
+                        "boundary_semantics": "START_INCLUSIVE_END_EXCLUSIVE",
+                        "methodology_name": "Stress event review",
+                        "methodology_version": "1.0",
+                    },
+                    {
+                        "window_id": "private-window-id-2",
+                        "window_type": "DURING_EVENT",
+                        "starts_at": datetime(2026, 10, 3, tzinfo=timezone.utc),
+                        "ends_at": datetime(2026, 10, 5, tzinfo=timezone.utc),
+                        "timezone": "UTC",
+                        "calendar_code": "UTC_24X7",
+                        "boundary_semantics": "START_INCLUSIVE_END_EXCLUSIVE",
+                        "methodology_name": "Stress event review",
+                        "methodology_version": "1.0",
+                    },
+                    {
+                        "window_id": "private-window-id-3",
+                        "window_type": "POST_EVENT",
+                        "starts_at": datetime(2026, 10, 5, tzinfo=timezone.utc),
+                        "ends_at": datetime(2026, 10, 10, tzinfo=timezone.utc),
+                        "timezone": "UTC",
+                        "calendar_code": "UTC_24X7",
+                        "boundary_semantics": "START_INCLUSIVE_END_EXCLUSIVE",
+                        "methodology_name": "Stress event review",
+                        "methodology_version": "1.0",
+                    },
+                ],
+                "temporal_records": [
+                    {
+                        "temporal_record_id": "private-record-id",
+                        "record_type": "OBSERVED_EVENT",
+                        "title": "Market disruption observed",
+                        "description": "Source-reported disruption event.",
+                        "source_domain": "MARKET_ENVIRONMENT",
+                        "source_timezone": "UTC",
+                        "event_time_precision": "EXACT",
+                        "event_occurred_at": datetime(2026, 10, 4, tzinfo=timezone.utc),
+                        "canonical_reference_json": {"canonical_id": "private-source-id"},
+                        "safe_context_json": {"event_category": "MARKET_DISRUPTION", "source_hash": "private-hash"},
+                    }
+                ],
+            }
+
+    monkeypatch.setattr(route, "_active_institution_subject", lambda *args, **kwargs: (object(), profile))
+    monkeypatch.setattr(route, "_load_exact_subject_claim_version", lambda **kwargs: _claim())
+    monkeypatch.setattr(route, "InvestigationCenterService", FakeIIS)
+    monkeypatch.setattr(route, "TemporalReconstructionService", FakeTemporal)
+
+    result = route.get_institutional_subject_claim_version_investigation_timeline(
+        workspace_id=1,
+        subject_id=SUBJECT_ID,
+        claim_id=59,
+        version_number=1,
+        access_purpose="Validate P10 event windows and exact claim history.",
+        authorization=SimpleNamespace(user_id="user-100"),
+        db=_db_session(),
+        ucs=object(),
+    )
+
+    assert result["pillar_number"] == 10
+    assert result["investigation_count"] == 1
+    assert len(result["investigations"][0]["episode_windows"]) == 3
+    assert [item["window_type"] for item in result["investigations"][0]["episode_windows"]] == [
+        "PRE_EVENT", "DURING_EVENT", "POST_EVENT",
+    ]
+    assert result["investigations"][0]["temporal_records"][0]["title"] == "Market disruption observed"
+    rendered = repr(result)
+    assert "private-window-id" not in rendered
+    assert "private-record-id" not in rendered
+    assert "private-source-id" not in rendered
+    assert "private-hash" not in rendered
+
+
+def test_claim_bound_iis_temporal_projection_preserves_missing_authority_state(monkeypatch):
+    from app.api.routes import institutional_profile_intelligence_v2 as route
+
+    profile = SimpleNamespace(institutional_profile_id="iec-profile-100")
+    candidate = {
+        "investigation_id": "iis-case-1",
+        "claim_id": 59,
+        "version_number": 1,
+        "subject_reference_json": {"type": "INSTITUTION", "id": "iec-profile-100"},
+        "title": "Compliance review",
+    }
+
+    class FakeIIS:
+        def __init__(self, db):
+            pass
+
+        def list_accessible(self, **kwargs):
+            return [candidate]
+
+    class FakeTemporal:
+        def __init__(self, db):
+            pass
+
+        def get_timeline(self, **kwargs):
+            raise ValueError("Current approved mandate and scope records could not be resolved")
+
+    monkeypatch.setattr(route, "_active_institution_subject", lambda *args, **kwargs: (object(), profile))
+    monkeypatch.setattr(route, "_load_exact_subject_claim_version", lambda **kwargs: _claim())
+    monkeypatch.setattr(route, "InvestigationCenterService", FakeIIS)
+    monkeypatch.setattr(route, "TemporalReconstructionService", FakeTemporal)
+
+    result = route.get_institutional_subject_claim_version_investigation_timeline(
+        workspace_id=1,
+        subject_id=SUBJECT_ID,
+        claim_id=59,
+        version_number=1,
+        access_purpose="Validate P10 event windows and exact claim history.",
+        authorization=SimpleNamespace(user_id="user-100"),
+        db=_db_session(),
+        ucs=object(),
+    )
+
+    case = result["investigations"][0]
+    assert case["temporal_availability"] == "TEMPORAL_AUTHORITY_NOT_ESTABLISHED"
+    assert case["episode_windows"] == []
+    assert case["temporal_records"] == []
