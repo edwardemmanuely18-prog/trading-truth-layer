@@ -199,7 +199,8 @@ def test_fc_p07_existing_feedback_security_boundaries_are_not_weakened_by_fc_p06
         assert marker in p04
     assert "feedback_investigate_access" in p05
     assert "feedback_security_access" not in p05
-    assert "feedback_security_access=security_access" in routes
+    assert "security_access=security_access" in routes
+    assert "feedback_security_access=security_access" in context
     assert "feedback_attachment_scan_access" in context
     assert "feedback_attachment_purge_access" in context
     assert "trg_ttl_feedback_attachment_guard_v1" in _sql("002_fc_p02_schema_rls_apply.sql")

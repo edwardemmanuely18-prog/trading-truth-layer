@@ -44,6 +44,14 @@ BEGIN
     RAISE EXCEPTION 'FC_P06_POSTCHECK_FAIL: product link INSERT is not investigator/manager scoped';
   END IF;
 
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_indexes
+    WHERE schemaname='public' AND tablename='ttl_feedback_links_v1'
+      AND indexname='uq_ttl_feedback_link_active_target_v1'
+  ) THEN
+    RAISE EXCEPTION 'FC_P06_POSTCHECK_FAIL: active product link uniqueness missing';
+  END IF;
+
   IF EXISTS (
     SELECT 1 FROM pg_policies
     WHERE schemaname='public' AND tablename='ttl_feedback_links_v1'
