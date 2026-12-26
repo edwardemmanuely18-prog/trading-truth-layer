@@ -237,66 +237,8 @@ def test_transport_does_not_repair_for_non_expiry_connector_authorization_failur
 
 
 
-def test_transport_claims_and_completes_only_bounded_mt5_connector_commands(tmp_path: Path, monkeypatch) -> None:
-    enrollment_id = str(uuid.uuid4())
-    command_id = str(uuid.uuid4())
-    completed_result = {
-        "success": True,
-        "verified": True,
-        "provider_key": "mt5",
-        "records": [{"evidence_type": "DEAL", "provider_ids": {"deal_id": "deal-1"}}],
-    }
-    command_client = FakeCommandClient(
-        str(uuid.uuid4()),
-        commands=[{
-            "command_id": command_id,
-            "command_type": "synchronize_history",
-            "payload": {"provider_key": "mt5"},
-        }],
-    )
-    transport = AgentTransportClient(
-        identity=_device_identity(),
-        state_store=AgentStateStore(tmp_path / "agent-state.json"),
-        logger=logging.getLogger("ttl_windows_agent.tests"),
-        provider_connector_pairing_client=FakePairingClient(command_client.connector_id),
-        provider_connector_command_client=command_client,
-    )
-    execution_calls: list[dict[str, Any]] = []
-
-    def fake_executor(command, provider_key, state_store):
-        execution_calls.append({
-            "command": command,
-            "provider_key": provider_key,
-            "state_store": state_store,
-        })
-        return completed_result
-
-    monkeypatch.setattr(
-        AgentTransportClient,
-        "_execute_provider_connector_command",
-        staticmethod(fake_executor),
-    )
-
-    count = asyncio.run(transport._process_provider_connector_commands(
-        enrollment_id=enrollment_id,
-        provider_key="mt5",
-        limit=5,
-    ))
-
-    assert count == 1
-    assert command_client.claims == 1
-    assert len(execution_calls) == 1
-    assert execution_calls[0]["provider_key"] == "mt5"
-    assert command_client.completions == [{
-        "enrollment_id": enrollment_id,
-        "command_id": command_id,
-        "response": completed_result,
-        "failed": False,
-    }]
-
-
 def test_transport_never_claims_commands_for_providers_without_an_accepted_executor(tmp_path: Path) -> None:
-    for index, provider_key in enumerate(("ctrader", "ninjatrader")):
+    for index, provider_key in enumerate(("ctrader", "mt5", "ninjatrader")):
         command_client = FakeCommandClient(str(uuid.uuid4()), commands=[{
             "command_id": str(uuid.uuid4()),
             "command_type": "synchronize_history",
