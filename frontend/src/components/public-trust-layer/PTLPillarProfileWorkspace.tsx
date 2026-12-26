@@ -141,7 +141,8 @@ function uniqueMessages(messages: Array<string | null | undefined>): string[] {
 
 function displayLabel(value: unknown, fallback = "Not labelled"): string {
   const raw = typeof value === "string" && value.trim() ? value.trim() : fallback;
-  const title = raw.replace(/[_-]+/g, " ").replace(/\s+/g, " ").toLowerCase()
+  const cleaned = raw.replace(/[_-]+/g, " ").replace(/\bV\d+\b/gi, "").replace(/\s+/g, " ").trim();
+  const title = cleaned.toLowerCase()
     .replace(/\b\w/g, (letter) => letter.toUpperCase());
   const acronyms: Record<string, string> = {
     api: "API", cei: "CEI", das: "DAS", iec: "IEC", iis: "IIS",
@@ -198,7 +199,7 @@ function ClaimCard({
         </div>
         <span className="text-[9px] text-slate-500">P{String(claim.pillar_number).padStart(2, "0")}</span>
       </div>
-      <h3 className="mt-2 text-sm font-semibold text-slate-950">{claim.name}</h3>
+      <h3 className="mt-2 text-sm font-semibold text-slate-950">{formatPresentationText(claim.name)}</h3>
       <div className="mt-3 grid gap-2 sm:grid-cols-3">
         <div className="rounded-lg bg-slate-50 p-2.5">
           <div className="text-[9px] font-semibold uppercase tracking-wide text-slate-500">TVS verification</div>
@@ -391,7 +392,7 @@ function PTLPillarMappedClaimIntelligenceSection({
         {loaded ? <StatusPill>{summary.market} market contexts available</StatusPill> : null}
         {loaded ? <StatusPill>{summary.events} Temporal Trust events</StatusPill> : null}
       </div>
-      {failure ? <p className="mt-2 text-xs leading-5 text-amber-900">{failure}</p> : null}
+      {failure ? <p className="mt-2 text-xs leading-5 text-amber-900">{formatPresentationText(failure)}</p> : null}
       {loading && !rows.length ? <p role="status" className="mt-3 text-xs text-slate-500">Reading bounded claim summaries…</p> : null}
       {rows.length ? (
         <div className="mt-3 grid gap-3 lg:grid-cols-2">
@@ -672,7 +673,7 @@ function PTLAnalyticsSection({
         </div>
         <div className="mt-2 flex flex-wrap items-baseline gap-1">
           <span className="text-base font-semibold tabular-nums text-slate-950">{value}</span>
-          {unit !== null ? <span className="text-xs text-slate-500">{String(unit)}</span> : null}
+          {unit !== null ? <span className="text-xs text-slate-500">{formatPresentationText(unit)}</span> : null}
         </div>
         <div className="mt-1 text-[9px] leading-4 text-slate-500">{owner}</div>
         {(item.measurement_period || item.period || item.methodology) ? (
@@ -718,7 +719,7 @@ function PTLAnalyticsSection({
         <StatusPill tone={analytics?.availability === "AVAILABLE" ? "green" : analytics ? "slate" : "amber"}>{summaryValue(analytics?.availability ?? projection?.availability, readState?.claimEvidenceIntelligence ? "CEI analytics snapshot available" : "Analytics not available")}</StatusPill>
       </div>
       {!analytics && !displayedEngineRows.length && !displayedSourceRows.length ? (
-        <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">{readState?.nativeAnalyticsError?.message ?? "No exact, current claim analytics or classified metric observations were returned for this claim."}</p>
+        <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">{formatPresentationText(readState?.nativeAnalyticsError?.message ?? "No exact, current claim analytics or classified metric observations were returned for this claim.")}</p>
       ) : (
         <>
           <div className="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
@@ -750,7 +751,7 @@ function PTLAnalyticsSection({
             <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-[10px] leading-5 text-amber-950" data-testid="ptl-analytics-limitations">
               <div className="font-semibold">Source and analytics limitations</div>
               <ul className="mt-1 list-disc space-y-1 pl-4">
-                {uniqueMessages([...(analytics?.warnings ?? []), ...(analytics?.limitations ?? [])]).slice(0, 3).map((message) => <li key={message}>{message}</li>)}
+                {uniqueMessages([...(analytics?.warnings ?? []), ...(analytics?.limitations ?? [])]).slice(0, 3).map((message) => <li key={message}>{formatPresentationText(message)}</li>)}
               </ul>
             </div>
           ) : null}
@@ -1423,7 +1424,7 @@ function PTLPillarSourcePeriodExplorer({
               <span className="min-w-0 flex-1 text-xs font-semibold text-slate-900">{displayLabel(row.title)}</span>
               <StatusPill tone={row.relation === "UNCLASSIFIED" ? "amber" : row.relation === "DURING" ? "green" : "slate"}>{relationLabel(row.relation)}</StatusPill>
             </div>
-            <p className="mt-2 text-xs leading-5 text-slate-700">{row.summary}</p>
+            <p className="mt-2 text-xs leading-5 text-slate-700">{formatPresentationText(row.summary)}</p>
             <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-slate-500">
               <span>{row.sourceBasis}: {displayTime(row.sourceTime)}</span>
               {row.evidence?.source_system_id ? <span>Source: {displayLabel(row.evidence.source_system_id)}</span> : null}
@@ -2024,13 +2025,13 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
         <div className="p-5 sm:p-6">
           <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">{formatPTLPillarLayer(pillar.layer)} · Workspace {workspaceId}</div>
           <h1 className="mt-2 text-2xl font-semibold tracking-tight text-slate-950">{pillar.title} Profile</h1>
-          <p className="mt-2 max-w-4xl text-sm leading-6 text-slate-600">{pillar.purpose}</p>
+          <p className="mt-2 max-w-4xl text-sm leading-6 text-slate-600">{formatPresentationText(pillar.purpose)}</p>
           <div className="mt-4 rounded-xl border border-blue-100 bg-blue-50/50 p-3">
             <div className="text-[9px] font-semibold uppercase tracking-wide text-blue-800">Example institutional claim question</div>
-            <p className="mt-1 text-xs leading-5 text-slate-800">{pillar.example_claim_question}</p>
+            <p className="mt-1 text-xs leading-5 text-slate-800">{formatPresentationText(pillar.example_claim_question)}</p>
           </div>
           <div className="mt-4 flex flex-wrap gap-2">
-            <span className="rounded-lg bg-slate-100 px-3 py-2 text-[10px] font-semibold text-slate-700">Subject: {subject.display_name}</span>
+            <span className="rounded-lg bg-slate-100 px-3 py-2 text-[10px] font-semibold text-slate-700">Subject: {formatPresentationText(subject.display_name)}</span>
             <span className="rounded-lg bg-slate-100 px-3 py-2 text-[10px] font-semibold text-slate-700">{mappedClaims.length} mapped claims</span>
             {claimsSectionUnavailable ? <StatusPill tone="amber">Claim projection unavailable</StatusPill> : null}
           </div>
@@ -2058,7 +2059,7 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
           <div>
             <div className="text-[9px] font-bold uppercase tracking-[0.14em] text-blue-700">01 · Canonical pillar overview</div>
             <h2 id="overview-heading" className="mt-1 text-base font-semibold text-slate-950">P{String(pillar.pillar_number).padStart(2, "0")} · {pillar.title}</h2>
-            <p className="mt-1 max-w-3xl text-xs leading-5 text-slate-600">{pillar.purpose}</p>
+            <p className="mt-1 max-w-3xl text-xs leading-5 text-slate-600">{formatPresentationText(pillar.purpose)}</p>
           </div>
           <StatusPill tone="green">Subject scoped · Read only</StatusPill>
         </div>
@@ -2066,7 +2067,7 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
           <div className="rounded-xl border border-slate-200 p-3"><div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Canonical pillar</div><div className="mt-1 text-sm font-semibold text-slate-950">P{String(pillar.pillar_number).padStart(2, "0")} · {pillar.title}</div></div>
           <div className="rounded-xl border border-slate-200 p-3"><div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Layer</div><div className="mt-1 text-sm font-semibold text-slate-950">{formatPTLPillarLayer(pillar.layer)}</div></div>
           <div className="rounded-xl border border-slate-200 p-3"><div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Mapped claims</div><div className="mt-1 text-sm font-semibold text-slate-950">{pillarClaims?.mapped_claim_count.toLocaleString() ?? (claimsSectionUnavailable ? "Unavailable" : "0")}</div></div>
-          <div className="rounded-xl border border-slate-200 p-3"><div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Analytics authority</div><div className="mt-1 text-sm font-semibold text-slate-950">{pillar.analytics_owners.join(" · ")}</div></div>
+          <div className="rounded-xl border border-slate-200 p-3"><div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Analytics authority</div><div className="mt-1 text-sm font-semibold text-slate-950">{pillar.analytics_owners.map((owner) => displayLabel(owner)).join(" · ")}</div></div>
         </div>
         <div className="mt-4">
           <div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Coverage areas</div>
@@ -2138,13 +2139,13 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
                 <div className="text-[9px] font-semibold uppercase tracking-wide text-slate-500">History for selected claim</div>
-                <div className="mt-1 text-xs font-semibold text-slate-900">Claim {selectedClaim.claim_number ?? selectedClaim.claim_id} · {selectedClaim.name}</div>
+                <div className="mt-1 text-xs font-semibold text-slate-900">Claim {selectedClaim.claim_number ?? selectedClaim.claim_id} · {formatPresentationText(selectedClaim.name)}</div>
                 <p className="mt-1 text-[9px] leading-4 text-slate-500">Approvals, disputes, challenges and reviews are read from Claim Operations for this selected claim only.</p>
               </div>
               {profileReadState?.governanceHistory ? <StatusPill>{displayLabel(profileReadState.governanceHistory.materialization_status ?? "HISTORY_RETURNED")}</StatusPill> : null}
             </div>
             {profileReadState?.loading ? <p role="status" className="mt-3 text-[10px] text-slate-500">Loading selected-claim governance history…</p> : null}
-            {profileReadState?.governanceHistoryError ? <p role="status" className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-[10px] leading-5 text-amber-950">{profileReadState.governanceHistoryError.message}</p> : null}
+            {profileReadState?.governanceHistoryError ? <p role="status" className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-[10px] leading-5 text-amber-950">{formatPresentationText(profileReadState.governanceHistoryError.message)}</p> : null}
             {profileReadState?.governanceHistory ? (
               <div className="mt-3 grid gap-2 sm:grid-cols-2">
                 {([
@@ -2173,7 +2174,7 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
                                   <span className="text-[10px] font-semibold text-slate-800">{displayLabel(heading)}</span>
                                   {status ? <span className="text-[9px] text-slate-500">{displayLabel(status)}</span> : null}
                                 </div>
-                                {details ? <p className="mt-0.5 text-[9px] leading-4 text-slate-600">{String(details)}</p> : null}
+                                {details ? <p className="mt-0.5 text-[9px] leading-4 text-slate-600">{formatPresentationText(details)}</p> : null}
                                 {created ? <p className="mt-0.5 text-[8px] text-slate-400">Submitted {formatClaimOperationsDateTime(created, workspaceTime)}</p> : null}
                               </li>
                             );
