@@ -60,6 +60,28 @@ BEGIN
     RAISE EXCEPTION 'FC_P05_AI_POSTCHECK_FAIL: broad legacy platform policy remains';
   END IF;
 
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema='public' AND table_name='ttl_feedback_ai_assessments_v1'
+      AND column_name='created_by_user_id'
+  ) THEN
+    RAISE EXCEPTION 'FC_P05_AI_POSTCHECK_FAIL: creator attribution column missing';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_indexes
+    WHERE schemaname='public' AND tablename='ttl_feedback_ai_assessments_v1'
+      AND indexname='uq_ttl_feedback_ai_item_model_prompt_v1'
+  ) THEN
+    RAISE EXCEPTION 'FC_P05_AI_POSTCHECK_FAIL: unique idempotency index missing';
+  END IF;
+
+  IF NOT has_column_privilege('ttl_app_runtime','public.ttl_feedback_ai_assessments_v1','review_state','UPDATE')
+     OR has_column_privilege('ttl_app_runtime','public.ttl_feedback_ai_assessments_v1','assessment_payload_json','UPDATE')
+     OR has_table_privilege('ttl_app_runtime','public.ttl_feedback_ai_assessments_v1','DELETE') THEN
+    RAISE EXCEPTION 'FC_P05_AI_POSTCHECK_FAIL: runtime assessment update privileges are too broad';
+  END IF;
+
   RAISE NOTICE 'FC_P05_AI_POSTCHECK=PASS; RLS=enabled_forced; investigator_read_insert=granted; review_update=manager_scoped; delete=denied';
 END;
 $fc_p05_ai_postcheck$;
