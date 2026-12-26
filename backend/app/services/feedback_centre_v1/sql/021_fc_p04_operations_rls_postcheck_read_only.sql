@@ -46,24 +46,58 @@ BEGIN
     RAISE EXCEPTION 'FC_P04_OPS_POSTCHECK_FAIL: event write branches are incomplete';
   END IF;
 
-  FOREACH v_table IN ARRAY ARRAY['ttl_feedback_assignments_v1','ttl_feedback_decisions_v1'] LOOP
-    v_policy := CASE v_table
-      WHEN 'ttl_feedback_assignments_v1' THEN 'ttl_feedback_assignment_platform_v1'
-      ELSE 'ttl_feedback_decision_platform_v1'
-    END;
-    SELECT qual,with_check INTO v_qual,v_check
-    FROM pg_policies
-    WHERE schemaname='public' AND tablename=v_table AND policyname=v_policy;
-    IF v_qual IS NULL OR v_check IS NULL
-       OR v_qual NOT ILIKE '%feedback_platform_access%'
-       OR v_qual NOT ILIKE '%feedback_record_manage%'
-       OR v_qual NOT ILIKE '%feedback_security_access%'
-       OR v_check NOT ILIKE '%feedback_platform_access%'
-       OR v_check NOT ILIKE '%feedback_record_manage%'
-       OR v_check NOT ILIKE '%feedback_security_access%' THEN
-      RAISE EXCEPTION 'FC_P04_OPS_POSTCHECK_FAIL: parent-aware manage policy missing on %',v_table;
-    END IF;
-  END LOOP;
+  SELECT qual INTO v_qual
+  FROM pg_policies
+  WHERE schemaname='public' AND tablename='ttl_feedback_events_v1'
+    AND policyname='ttl_feedback_events_select_v1' AND cmd='SELECT';
+  IF v_qual IS NULL
+     OR v_qual NOT ILIKE '%feedback_investigate_access%'
+     OR v_qual NOT ILIKE '%CUSTOMER_VISIBLE%'
+     OR v_qual NOT ILIKE '%feedback_security_access%' THEN
+    RAISE EXCEPTION 'FC_P04_OPS_POSTCHECK_FAIL: event SELECT is not investigator restricted';
+  END IF;
+
+  SELECT qual INTO v_qual
+  FROM pg_policies
+  WHERE schemaname='public' AND tablename='ttl_feedback_assignments_v1'
+    AND policyname='ttl_feedback_assignment_select_v1' AND cmd='SELECT';
+  IF v_qual IS NULL OR v_qual NOT ILIKE '%feedback_platform_access%' THEN
+    RAISE EXCEPTION 'FC_P04_OPS_POSTCHECK_FAIL: assignment SELECT missing';
+  END IF;
+
+  SELECT with_check INTO v_check
+  FROM pg_policies
+  WHERE schemaname='public' AND tablename='ttl_feedback_assignments_v1'
+    AND policyname='ttl_feedback_assignment_insert_v1' AND cmd='INSERT';
+  IF v_check IS NULL OR v_check NOT ILIKE '%feedback_record_manage%' THEN
+    RAISE EXCEPTION 'FC_P04_OPS_POSTCHECK_FAIL: assignment INSERT requires management';
+  END IF;
+
+  SELECT qual,with_check INTO v_qual,v_check
+  FROM pg_policies
+  WHERE schemaname='public' AND tablename='ttl_feedback_assignments_v1'
+    AND policyname='ttl_feedback_assignment_update_v1' AND cmd='UPDATE';
+  IF v_qual IS NULL OR v_check IS NULL
+     OR v_qual NOT ILIKE '%feedback_record_manage%'
+     OR v_check NOT ILIKE '%feedback_record_manage%' THEN
+    RAISE EXCEPTION 'FC_P04_OPS_POSTCHECK_FAIL: assignment UPDATE requires management';
+  END IF;
+
+  SELECT qual INTO v_qual
+  FROM pg_policies
+  WHERE schemaname='public' AND tablename='ttl_feedback_decisions_v1'
+    AND policyname='ttl_feedback_decision_select_v1' AND cmd='SELECT';
+  IF v_qual IS NULL OR v_qual NOT ILIKE '%feedback_investigate_access%' THEN
+    RAISE EXCEPTION 'FC_P04_OPS_POSTCHECK_FAIL: decision SELECT requires investigation';
+  END IF;
+
+  SELECT with_check INTO v_check
+  FROM pg_policies
+  WHERE schemaname='public' AND tablename='ttl_feedback_decisions_v1'
+    AND policyname='ttl_feedback_decision_insert_v1' AND cmd='INSERT';
+  IF v_check IS NULL OR v_check NOT ILIKE '%feedback_record_manage%' THEN
+    RAISE EXCEPTION 'FC_P04_OPS_POSTCHECK_FAIL: decision INSERT requires management';
+  END IF;
 
   IF NOT has_table_privilege('ttl_app_runtime','public.ttl_feedback_items_v1','UPDATE') THEN
     RAISE EXCEPTION 'FC_P04_OPS_POSTCHECK_FAIL: item UPDATE privilege missing';
