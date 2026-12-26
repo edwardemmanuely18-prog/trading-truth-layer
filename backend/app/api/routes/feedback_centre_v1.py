@@ -25,6 +25,7 @@ from app.api.deps import get_current_user
 from app.core.config import settings
 from app.core.db import get_db
 from app.core.rls_context import set_rls_feedback_context
+from app.services.audit_service import log_audit_event
 from app.models.user import User
 from app.schemas.feedback_centre_v1 import (
     FeedbackAttachmentCustomerResponse,
@@ -50,6 +51,7 @@ from app.services.feedback_centre_v1.attachments import (
 from app.services.feedback_centre_v1.attachment_storage import (
     build_feedback_attachment_runtime,
     build_feedback_attachment_storage,
+    preflight_feedback_attachment_runtime,
 )
 from app.services.feedback_centre_v1.service import (
     FeedbackAccessDenied,
@@ -421,6 +423,59 @@ def download_feedback_attachment_content(
         raise HTTPException(status_code=503, detail={"code": str(exc)}) from exc
     except FeedbackAttachmentError as exc:
         raise HTTPException(status_code=503, detail={"code": str(exc)}) from exc
+
+
+@router.get(
+    "/platform/feedback/v1/attachments/runtime-preflight",
+)
+def feedback_attachment_runtime_preflight(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Run a protected, non-secret diagnostic of private storage and ClamAV.
+
+    It writes and deletes one disposable object in the dedicated feedback
+    attachment prefix. It never enables customer uploads.
+    """
+    try:
+        require_active_platform_feedback_grant(
+            db,
+            user_id=current_user.id,
+            capability_code="feedback.manage",
+        )
+        set_rls_feedback_context(
+            db,
+            platform_access=True,
+            record_manage=True,
+        )
+        result = preflight_feedback_attachment_runtime(settings)
+        log_audit_event(
+            db,
+            event_type="FEEDBACK_ATTACHMENT_RUNTIME_PREFLIGHT_EXECUTED",
+            entity_type="feedback_attachment_runtime",
+            entity_id="GLOBAL",
+            actor_id=str(current_user.id),
+            provenance_scope="PLATFORM",
+            metadata={
+                "runtime_ready": result.get("runtime_ready"),
+                "storage": result.get("storage"),
+                "scanner": result.get("scanner"),
+                "retention_policy": result.get("retention_policy"),
+                "upload_feature_flag": result.get("upload_feature_flag"),
+            },
+            commit=True,
+        )
+        return {
+            "runtime_ready": result.get("runtime_ready", "BLOCKED"),
+            "upload_feature_flag": result.get("upload_feature_flag", "DISABLED"),
+            "checks": result,
+            "uploads_enabled": False,
+        }
+    except FeedbackAccessDenied as exc:
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "FEEDBACK_PLATFORM_GRANT_REQUIRED", "capability": "feedback.manage"},
+        ) from exc
 
 
 @router.get(
