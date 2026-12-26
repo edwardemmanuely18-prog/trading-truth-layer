@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 
 import Navbar from "@/components/Navbar";
+import { decodeProviderConnectionRouteParam } from "@/lib/providerConnectionRoute";
 import DesktopAgentProviderSelectionPanel, { type DesktopAgentProviderSelection } from "@/components/provider-connections/DesktopAgentProviderSelectionPanel";
 import {
     deleteProviderConnection,
@@ -79,7 +80,7 @@ export default function ProviderConnectionDetailPage() {
     const params = useParams<{ workspaceId: string; connectionId: string }>();
     const router = useRouter();
     const workspaceId = Number(params.workspaceId);
-    const connectionId = String(params.connectionId || "");
+    const connectionId = decodeProviderConnectionRouteParam(params.connectionId);
 
     const [connection, setConnection] = useState<ProviderConnectionDetail | null>(null);
     const [loading, setLoading] = useState(true);
