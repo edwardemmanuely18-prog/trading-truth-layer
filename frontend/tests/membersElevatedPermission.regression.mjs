@@ -5,7 +5,7 @@ const page = readFileSync("src/app/workspace/[workspaceId]/members/page.tsx", "u
 const api = readFileSync("src/lib/api.ts", "utf8");
 const inventory = JSON.parse(readFileSync("../backend/app/services/authorization_v2/route_policy_inventory.json", "utf8"));
 
-assert.ok(page.includes("currentMember?.user_id === user?.id"));
+assert.ok(page.includes("currentMember && user && currentMember.user_id === user.id"));
 assert.ok(page.includes('currentMember && currentMember.membership_status === "active"'));
 assert.match(page, /getSelfWorkspacePtlApprovalStatusV2/);
 assert.match(page, /requestSelfWorkspacePtlApprovalV2/);
