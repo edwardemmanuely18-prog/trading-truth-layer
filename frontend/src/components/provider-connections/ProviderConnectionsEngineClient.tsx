@@ -305,7 +305,10 @@ export default function ProviderConnectionsEngineClient({ engine }: { engine: Pr
 
     const definitions = useMemo(() => {
         const entries = (acquisition?.provider_definitions ?? [])
-            .filter((item) => engineKey(item.engine) === engine);
+            .filter((item) => engineKey(item.engine) === engine)
+            // The live Desktop Engine release currently accepts direct cTrader OAuth only.
+            // Keep MT4/MT5/NinjaTrader Agent work on its preserved development branches.
+            .filter((item) => engine !== "desktop" || item.name.trim().toLowerCase().replace(/[\\s_-]+/g, "") === "ctrader");
         const unique = new Map<string, EvidenceAcquisitionProviderDefinition>();
         entries.forEach((item) => {
             const key = item.name.trim().toLowerCase();
