@@ -20,18 +20,13 @@ import {
   type AdministrationV2EffectiveAuthorization,
   type AdministrationV2FounderBootstrapStatus,
   type AdministrationV2MembershipStatus,
-  type AdministrationV2ProfileVersion,
   type AdministrationV2ScopeKind,
   type WorkspaceInviteV2,
   type WorkspaceMemberV2,
 } from "../../../../lib/api";
 import { TTL_DOMAINS } from "../../../../components/administration-access-v2/shared/domainCatalog";
-import { DOMAIN_ACCESS_LEVELS, DOMAIN_ACCESS_LEVEL_LABELS } from "../../../../components/administration-access-v2/shared/accessLevels";
+import { DOMAIN_ACCESS_LEVEL_LABELS } from "../../../../components/administration-access-v2/shared/accessLevels";
 import { ELEVATED_PERMISSION_LABELS, ELEVATED_PERMISSION_DOMAIN_ACTIONS } from "../../../../components/administration-access-v2/shared/elevatedPermissions";
-
-const DEFAULT_DOMAIN_ACCESS = Object.fromEntries(
-  TTL_DOMAINS.map((item) => [item.key, "no_access"]),
-) as Record<AdministrationV2DomainKey, AdministrationV2AccessLevel>;
 
 const SCOPE_KINDS: AdministrationV2ScopeKind[] = [
   "workspace", "institution", "fund", "strategy", "account", "claim", "investigation", "record",
@@ -140,7 +135,6 @@ function WorkspaceMembersPageContent() {
   const [editDesignation, setEditDesignation] = useState("");
   const [editDepartment, setEditDepartment] = useState("");
   const [editDescription, setEditDescription] = useState("");
-  const [editReason, setEditReason] = useState("Administrative access review and reassignment.");
   const [editElevatedDomain, setEditElevatedDomain] = useState<MemberElevatedDomain>("claim_operations");
   const [editElevatedAction, setEditElevatedAction] = useState<AdministrationV2ElevatedAction>("approve");
   const [editElevatedScopeId, setEditElevatedScopeId] = useState("");
@@ -796,7 +790,7 @@ function WorkspaceMembersPageContent() {
                 </div>
                 {memberHistory.lifecycle_markers?.latest_reason ? <p className="mt-3 text-sm text-slate-600"><span className="font-medium">Latest lifecycle reason:</span> {memberHistory.lifecycle_markers.latest_reason}</p> : null}
                 <div className="mt-4 space-y-3">
-                  {(memberHistory.access_assignment_versions || []).length === 0 ? <div className="rounded-xl bg-slate-50 p-4 text-sm text-slate-500">No versioned access assignments are recorded for this membership.</div> : memberHistory.access_assignment_versions.map((assignment: any) => (
+                  {(memberHistory.access_assignment_versions || []).length === 0 ? <div className="rounded-xl bg-slate-50 p-4 text-sm text-slate-500">No access assignment history is recorded for this membership.</div> : memberHistory.access_assignment_versions.map((assignment: any) => (
                     <article key={assignment.assignment_id} className="rounded-xl border border-slate-200 p-4">
                       <div className="flex flex-wrap items-center justify-between gap-2"><div className="font-semibold">Access assignment</div><StatusPill value={assignment.assignment_status || "unknown"} /></div>
                       <div className="mt-1 text-xs text-slate-500">Created {formatDate(assignment.created_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)} · Actor #{assignment.created_by_user_id ?? "—"} · {assignment.assignment_source || "manual"}</div>
