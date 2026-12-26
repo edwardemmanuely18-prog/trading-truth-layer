@@ -116,6 +116,17 @@ function summaryItems(value: unknown): Array<Record<string, unknown>> {
     : [];
 }
 
+function uniqueMessages(values: Array<string | null | undefined>): string[] {
+  const seen = new Set<string>();
+  return values.flatMap((value) => {
+    if (!value || !value.trim()) return [];
+    const key = value.trim().replace(/\\s+/g, " ").toLocaleLowerCase();
+    if (seen.has(key)) return [];
+    seen.add(key);
+    return [displayText(value)];
+  });
+}
+
 function summaryCount(value: unknown): number | null {
   const number = typeof value === "number" ? value : typeof value === "string" && value.trim() ? Number(value) : NaN;
   return Number.isFinite(number) ? number : null;
@@ -446,7 +457,7 @@ function PTLPillarMappedClaimIntelligenceSection({
             );
           })}
         </div>
-      ) : loaded ? <p className="mt-3 text-xs text-slate-600">No valid mapped claim versions were available for the source read.</p> : null}
+      ) : loaded ? <p className="mt-3 text-xs text-slate-600">No valid mapped claims were available for the source read.</p> : null}
     </section>
   );
 }
@@ -726,8 +737,13 @@ function PTLAnalyticsSection({
             </div>
             {!metricRows.length ? <p className="mt-3 rounded-lg border border-dashed border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">No classified metric values were returned for this claim. Summary coverage figures do not imply that individual values were supplied.</p> : null}
           </div>
-          {(analytics?.warnings?.length ?? 0) || (analytics?.limitations?.length ?? 0) ? (
-            <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-[10px] leading-5 text-amber-950">{[...(analytics?.warnings ?? []), ...(analytics?.limitations ?? [])].filter(Boolean).slice(0, 3).join(" ")}</p>
+          {uniqueMessages([...(analytics?.warnings ?? []), ...(analytics?.limitations ?? [])]).length ? (
+            <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-[10px] leading-5 text-amber-950" data-testid="ptl-analytics-limitations">
+              <div className="font-semibold">Source and analytics limitations</div>
+              <ul className="mt-1 list-disc space-y-1 pl-4">
+                {uniqueMessages([...(analytics?.warnings ?? []), ...(analytics?.limitations ?? [])]).slice(0, 3).map((message) => <li key={message}>{message}</li>)}
+              </ul>
+            </div>
           ) : null}
         </>
       )}
@@ -1025,7 +1041,7 @@ function PTLInvestigationsSection({
         loaded: true,
         truncated: validClaims.length > boundedClaims.length || mayHaveMore,
         failure: boundedClaims.length < validClaims.length || mayHaveMore
-          ? "The IIS read is bounded to 50 mapped claim versions; additional candidates may remain in Claim Operations."
+          ? "The IIS read is bounded to 50 mapped claims; additional candidates may remain in Claim Operations."
           : "",
       });
     }
@@ -1045,7 +1061,7 @@ function PTLInvestigationsSection({
         <StatusPill>IIS · purpose-bound read</StatusPill>
       </div>
       {!claims.length ? (
-        <div className="mt-4 rounded-xl border border-dashed border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">No subject-linked claim versions were returned for this pillar.</div>
+        <div className="mt-4 rounded-xl border border-dashed border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">No subject-linked claims were returned for this pillar.</div>
       ) : (
         <div className="mt-4 space-y-3">
           <div className="rounded-lg border border-slate-200 p-3">
@@ -1054,20 +1070,20 @@ function PTLInvestigationsSection({
               <input value={purpose} onChange={(event) => setPurpose(event.target.value)} minLength={8} maxLength={2000} placeholder="State the legitimate reason for reviewing IIS findings and temporal history for these mapped claims." className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-normal" />
             </label>
             <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-              <span className="text-[9px] text-slate-500">{claims.length} mapped claim versions · each access check is independent</span>
+              <span className="text-[9px] text-slate-500">{claims.length} mapped claims · each access check is independent</span>
               <button type="button" onClick={() => void readAllClaims()} disabled={loading || loaded || purpose.trim().length < 8} className="rounded-lg bg-slate-950 px-3 py-2 text-[10px] font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50">
                 {loading ? "Checking " + rows.length + " / " + Math.min(claims.length, 50) + " claim versions…" : loaded ? "IIS summaries loaded" : "Load authorized investigation summaries"}
               </button>
             </div>
           </div>
           {failure ? <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-[10px] leading-5 text-amber-950">{failure}</div> : null}
-          {truncated ? <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-[10px] leading-5 text-amber-950">The mapped claim scan is bounded. This request reads at most 50 returned versions; additional candidates may remain in Claim Operations.</div> : null}
-          {loading && !rows.length ? <div role="status" className="text-xs text-slate-500"><LoaderCircle className="mr-2 inline h-4 w-4 animate-spin" aria-hidden="true" /> Rechecking IIS READ and READ_TEMPORAL for mapped claim versions…</div> : null}
+          {truncated ? <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-[10px] leading-5 text-amber-950">The mapped claim scan is bounded. This request reads at most 50 returned claims; additional candidates may remain in Claim Operations.</div> : null}
+          {loading && !rows.length ? <div role="status" className="text-xs text-slate-500"><LoaderCircle className="mr-2 inline h-4 w-4 animate-spin" aria-hidden="true" /> Rechecking IIS READ and READ_TEMPORAL for mapped claims…</div> : null}
           {loaded ? (
             <div className="grid gap-2 grid-cols-2 sm:grid-cols-4">
               {([
                 ["Authorized cases", caseCount],
-                ["Claim versions checked", rows.length],
+                ["Claims checked", rows.length],
                 ["Temporal windows", windowCount],
                 ["Temporal records", temporalRecordCount],
               ] as const).map(([label, count]) => (
@@ -1108,7 +1124,7 @@ function PTLInvestigationsSection({
                     <div className="rounded-lg bg-slate-50 p-2"><div className="text-[9px] text-slate-500">Remediation items</div><div className="text-sm font-semibold">{remediations}</div></div>
                     <div className="rounded-lg bg-slate-50 p-2"><div className="text-[9px] text-slate-500">Event / temporal records</div><div className="text-sm font-semibold">{events + records}</div></div>
                   </div>
-                ) : <p className="mt-2 text-[10px] text-slate-600">No authorized IIS cases or temporal records were returned for this exact claim version.</p>}
+                ) : <p className="mt-2 text-[10px] text-slate-600">No authorized IIS cases or temporal records were returned for this claim.</p>}
                 {(cases.length || temporalCases.length) ? (
                   <p className="mt-2 text-[9px] leading-4 text-slate-500">
                     Case titles, findings, evidence records and pre/during/post chronology remain in the canonical investigation and claim views. This pillar profile shows only authorized availability and aggregate counts.
@@ -1118,7 +1134,7 @@ function PTLInvestigationsSection({
               </article>
             );
           })}
-          {!rows.length && loaded ? <p className="text-xs text-slate-600">No mapped claim versions were returned by the authorized IIS read.</p> : null}
+          {!rows.length && loaded ? <p className="text-xs text-slate-600">No mapped claims were returned by the authorized IIS read.</p> : null}
         </div>
       )}
     </section>
@@ -1452,14 +1468,14 @@ function PTLCEISummaryPanel({
     "",
   );
   const categories = [
-    { key: "requirement_assessments", title: "Requirement assessment", fallback: "No requirement assessment detail was returned.", root: true },
+    { key: "requirement_assessments", title: "Requirement assessment", fallback: "No requirement assessment detail was returned.", rootKey: "requirement_assessments" },
     { key: "key_findings", title: "Key findings", fallback: "No finding record was materialized for this assessment." },
     { key: "strengths", title: "Supporting findings", fallback: "No supporting finding passed the current evidence and requirement support gate." },
     { key: "weaknesses_limitations", title: "Weaknesses and limitations", fallback: "No structured limitation was emitted by this projection." },
     { key: "observed_controls", title: "Observed controls", fallback: "No control observation met the current evidence-linkage threshold." },
     { key: "observed_risks", title: "Observed risks", fallback: "No adverse signal met the current evidence and classification threshold." },
     { key: "revalidation_impact", title: "Revalidation impacts", fallback: "No explicit Temporal Trust impact assessment was supplied." },
-    { key: "follow_up_actions", title: "Next actions", fallback: "No follow-up action candidate was supplied by this CEI projection.", root: true },
+    { key: "follow_up_actions", title: "Next actions", fallback: "No follow-up action candidate was supplied by this CEI projection.", rootKey: "follow_up_actions" },
     { key: "trust_drivers", title: "Trust drivers", fallback: "No dimension-level driver met the current evidence, verification and conflict guards." },
     { key: "revalidation_triggers", title: "Revalidation triggers", fallback: "No revalidation trigger was configured by the active claim profile." },
   ];
@@ -1479,7 +1495,7 @@ function PTLCEISummaryPanel({
       <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
         {categories.map((category) => {
           const section = detailRecord(sections[category.key]);
-          const rawItems = category.root ? cei.follow_up_actions : section.items;
+          const rawItems = category.rootKey ? cei[category.rootKey] : section.items;
           const rows = summaryItems(rawItems);
           const empty = displayText(section.empty_state_explanation ?? category.fallback, category.fallback);
           return (
@@ -1491,9 +1507,9 @@ function PTLCEISummaryPanel({
               {rows.length ? (
                 <ul className="mt-2 space-y-2">
                   {rows.slice(0, 2).map((item, index) => {
-                    const title = item.display_title ?? item.title ?? item.label ?? item.finding_type ?? item.trigger ?? item.action_category ?? category.title;
-                    const detail = item.display_summary ?? item.summary ?? item.meaning ?? item.text ?? item.rationale ?? item.description ?? item.reason ?? item.expected_outcome;
-                    const status = item.status ?? item.state ?? item.impact_state ?? item.linkage_state;
+                    const title = item.display_title ?? item.title ?? item.label ?? item.requirement_name ?? item.requirement_id ?? item.finding_type ?? item.trigger ?? item.action_category ?? category.title;
+                    const detail = item.display_summary ?? item.summary ?? item.meaning ?? item.text ?? item.rationale ?? item.description ?? item.reason ?? item.expected_outcome ?? item.assessment_summary;
+                    const status = item.status ?? item.state ?? item.assessment_state ?? item.impact_state ?? item.linkage_state;
                     return (
                       <li key={String(item.item_id ?? item.finding_id ?? item.action_id ?? item.trigger_id ?? index)} className="border-l-2 border-slate-200 pl-2.5">
                         <div className="text-[10px] font-semibold text-slate-800">{displayText(title, category.title)}</div>
@@ -1563,6 +1579,7 @@ function PTLClaimGovernanceHistorySection({
                       {rows.slice(0, 3).map((item, index) => {
                         const title = item.title ?? item.record_type ?? item.review_type ?? item.dispute_type ?? item.challenge_type ?? item.approval_type ?? category.title.slice(0, -1) + " record";
                         const detail = item.summary ?? item.reason ?? item.outcome ?? item.description ?? item.notes;
+                        const actor = item.actor_name ?? item.submitted_by_name ?? item.reviewer_name ?? item.approver_name ?? item.created_by_name ?? item.actor;
                         const status = item.status ?? item.decision ?? item.outcome_state;
                         const dateValue = item.created_at ?? item.submitted_at ?? item.updated_at ?? item.resolved_at;
                         const date = typeof dateValue === "string" && dateValue ? formatClaimOperationsDateTime(dateValue, regionalTime) : null;
@@ -1573,6 +1590,7 @@ function PTLClaimGovernanceHistorySection({
                               {status ? <StatusPill tone={String(status).toUpperCase().includes("APPROV") || String(status).toUpperCase() === "RESOLVED" ? "green" : "slate"}>{displayLabel(status)}</StatusPill> : null}
                             </div>
                             {detail ? <p className="mt-0.5 text-[9px] leading-4 text-slate-600">{displayText(detail).slice(0, 180)}</p> : null}
+                            {actor ? <div className="mt-1 text-[9px] text-slate-500">By {displayText(actor)}</div> : null}
                             {date ? <div className="mt-1 text-[9px] text-slate-500">{date}</div> : null}
                           </li>
                         );
@@ -2144,7 +2162,7 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
             </div>
             {claimsProjection?.claim_scan.may_have_more ? (
               <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[10px] leading-5 text-amber-950">
-                The canonical claim projection is bounded and may contain additional matching versions. The displayed list is not represented as exhaustive.
+                The canonical claim projection is bounded and may contain additional matching claims. The displayed list is not represented as exhaustive.
               </div>
             ) : null}
             {mappedClaims.map((claim) => <ClaimCard key={`${claim.claim_id ?? "unassigned"}-${claim.version_number}`} claim={claim} workspaceId={workspaceId} />)}
