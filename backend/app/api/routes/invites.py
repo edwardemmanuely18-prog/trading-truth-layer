@@ -188,29 +188,22 @@ def _normalize_invite_request(payload: WorkspaceMemberInviteV2) -> None:
     if str(payload.role or "member").strip().lower() != "member":
         raise HTTPException(
             status_code=422,
-            detail="Legacy workspace roles are not assignable in Members V2. Configure domain access and separately governed elevated permissions.",
+            detail="Legacy workspace roles are not assignable in Members V2. Configure access through a published profile and separately governed elevated permissions.",
         )
     if payload.profile_overrides:
         raise HTTPException(
             status_code=422,
-            detail="Member-specific access overrides are disabled. Select a complete access profile or provide one explicit access level for each of the nine domains.",
+            detail="Member-specific access overrides are disabled. Select one published access profile.",
         )
-    if payload.profile_version_id is not None:
-        if payload.domain_access:
-            raise HTTPException(
-                status_code=422,
-                detail="Select a published access profile or a complete manual nine-domain matrix, not both.",
-            )
-        return
-    supplied_domains = [
-        item.domain.value if hasattr(item.domain, "value") else str(item.domain)
-        for item in payload.domain_access
-    ]
-    if len(supplied_domains) != len(DOMAIN_KEYS) or set(supplied_domains) != set(DOMAIN_KEYS):
-        missing = sorted(set(DOMAIN_KEYS) - set(supplied_domains))
+    if payload.profile_version_id is None:
         raise HTTPException(
             status_code=422,
-            detail=f"An invitation without an access profile must specify exactly one permission for all nine domains; missing: {', '.join(missing) or 'none'}.",
+            detail="A published access profile is required for new member invitations. Manual domain matrices are not accepted.",
+        )
+    if payload.domain_access:
+        raise HTTPException(
+            status_code=422,
+            detail="Do not submit a manual domain matrix with a published access profile. The profile supplies all nine domains.",
         )
 
 
