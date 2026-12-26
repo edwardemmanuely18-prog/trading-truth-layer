@@ -955,7 +955,7 @@ function WorkspaceRolesV2PageContent() {
         <Modal title="Assign access profile to member" onClose={() => setShowAssign(false)}>
           <div className="space-y-4">
             <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-              Applying a profile replaces the member's base-access assignment only when existing grants can be safely retained or reconciled. Active legacy overrides or pending/live elevated grants block replacement; no access is silently revoked or inherited.
+              Applying a profile replaces the member&apos;s base-access assignment only when existing grants can be safely retained or reconciled. Active legacy overrides or pending/live elevated grants block replacement; no access is silently revoked or inherited.
             </div>
             <Field label="Active workspace member">
               <select value={assignUserId} onChange={(event) => setAssignUserId(event.target.value)} className="form-input">
