@@ -1469,9 +1469,9 @@ function PTLPillarCEISummaryLists({ readState }: { readState: PTLPillarProfileRe
           <h3 className="text-sm font-semibold text-slate-950">Claim Evidence Intelligence</h3>
           <p className="mt-1 text-[10px] leading-4 text-slate-600">Summary lists from the authoritative CEI projection for this selected claim. Full assessment detail remains in Claim Internal View.</p>
         </div>
-        <StatusPill tone={summary.availability === "AVAILABLE" ? "green" : "amber"}>{displayLabel(summary.availability)}</StatusPill>
+        <StatusPill tone={cei.availability === "AVAILABLE" ? "green" : "amber"}>{displayLabel(cei.availability)}</StatusPill>
       </div>
-      {summary.availability !== "AVAILABLE" ? (
+      {cei.availability !== "AVAILABLE" ? (
         <p role="status" className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-[10px] leading-5 text-amber-950">{cei.notice ? String(cei.notice) : "The canonical CEI groups are not available for this claim's current state. Missing CEI data is not a negative assessment."}</p>
       ) : (
         <>
@@ -1538,7 +1538,7 @@ function PTLPillarCEISummaryLists({ readState }: { readState: PTLPillarProfileRe
           </div>
         </>
       )}
-      {summary.notice ? <p className="mt-3 text-[9px] leading-4 text-slate-500">{summary.notice}</p> : null}
+      {summary.assurance.notice ? <p className="mt-3 text-[9px] leading-4 text-slate-500">{summary.assurance.notice}</p> : null}
     </section>
   );
 }
