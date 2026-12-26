@@ -226,6 +226,13 @@ def test_enrollment_encrypted_account_identity_satisfies_selected_account_guard(
     from app.services.provider_connections.credential_references import seal_provider_account_identity
 
     service, persistence, connection = _service_and_connection()
+    # Account identity encryption uses its own at-rest key, separate from the
+    # cTrader OAuth token-vault key configured below.
+    monkeypatch.setattr(service_module.os, "getenv", lambda name: {
+        "TTL_PROVIDER_CREDENTIAL_ENCRYPTION_KEY": encryption_key,
+        "CTRADER_CLIENT_ID": "app-id",
+        "CTRADER_CLIENT_SECRET": "app-secret",
+    }.get(name))
     account_identity = seal_provider_account_identity("12345678")
     connection.configuration = {
         # The ID is absent from the safe projection and ordinary credentials.
@@ -251,11 +258,8 @@ def test_enrollment_encrypted_account_identity_satisfies_selected_account_guard(
     }
     persistence.update(connection)
     monkeypatch.setattr(service_module.settings, "CTRADER_TOKEN_ENCRYPTION_KEY", SecretStr(encryption_key))
-    monkeypatch.setattr(service_module.os, "getenv", lambda name: {
-        "CTRADER_CLIENT_ID": "app-id",
-        "CTRADER_CLIENT_SECRET": "app-secret",
-    }.get(name))
-
+    # Keep the distinct identity-encryption key available to both the
+    # finalizer helper and token refresh code under the mocked environment.
     refresh_calls = []
 
     def fake_refresh(**kwargs):
