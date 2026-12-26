@@ -271,9 +271,7 @@ BEGIN
       FROM public.provider_connectors AS c
      WHERE c.id = p_connector_id
        AND c.credential_token_hash = p_credential_token_hash
-       AND c.status IN ('paired', 'connected', 'degraded', 'disconnected')
-       AND c.credential_expires_at IS NOT NULL
-       AND c.credential_expires_at > clock_timestamp()
+       AND c.status IN ('paired', 'connected', 'degraded', 'disconnected', 'reauth_required')
      LIMIT 1;
 END;
 $function$;
