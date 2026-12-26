@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 from app.models.feedback_centre_v1 import (
     FeedbackAttachmentV1,
     FeedbackAssignmentV1,
+    FeedbackAttachmentV1,
     FeedbackCategoryV1,
     FeedbackDecisionV1,
     FeedbackEventV1,
@@ -1209,12 +1210,12 @@ def list_platform_feedback_queue(
 # FC-P04 internal operations -------------------------------------------------
 
 _FEEDBACK_ALLOWED_TRANSITIONS = {
-    "RECEIVED": {"TRIAGE", "UNDER_REVIEW", "CLOSED"},
-    "TRIAGE": {"UNDER_REVIEW", "INVESTIGATION", "AWAITING_SUBMITTER", "RESOLVED", "DUPLICATE", "CLOSED"},
-    "UNDER_REVIEW": {"INVESTIGATION", "AWAITING_SUBMITTER", "ACTION_TRACKING", "RESOLVED", "DUPLICATE", "CLOSED"},
-    "INVESTIGATION": {"UNDER_REVIEW", "AWAITING_SUBMITTER", "ACTION_TRACKING", "RESOLVED", "DUPLICATE", "CLOSED"},
-    "AWAITING_SUBMITTER": {"UNDER_REVIEW", "INVESTIGATION", "ACTION_TRACKING", "RESOLVED", "CLOSED"},
-    "ACTION_TRACKING": {"INVESTIGATION", "AWAITING_SUBMITTER", "RESOLVED", "CLOSED"},
+    "RECEIVED": {"TRIAGE"},
+    "TRIAGE": {"UNDER_REVIEW", "INVESTIGATION", "AWAITING_SUBMITTER", "RESOLVED"},
+    "UNDER_REVIEW": {"INVESTIGATION", "AWAITING_SUBMITTER", "ACTION_TRACKING", "RESOLVED"},
+    "INVESTIGATION": {"UNDER_REVIEW", "AWAITING_SUBMITTER", "ACTION_TRACKING", "RESOLVED"},
+    "AWAITING_SUBMITTER": {"UNDER_REVIEW", "INVESTIGATION", "ACTION_TRACKING", "RESOLVED"},
+    "ACTION_TRACKING": {"INVESTIGATION", "AWAITING_SUBMITTER", "RESOLVED"},
     "RESOLVED": {"INVESTIGATION", "ACTION_TRACKING", "CLOSED"},
     "DUPLICATE": {"CLOSED"},
     "CLOSED": set(),
@@ -1343,6 +1344,11 @@ def get_platform_feedback_item(db: Session, *, feedback_id: UUID) -> dict[str, A
         FeedbackEventV1.feedback_id == feedback_id,
         FeedbackEventV1.workspace_id == item.workspace_id,
     ).order_by(FeedbackEventV1.occurred_at.asc()).limit(300).all()
+    attachments = db.query(FeedbackAttachmentV1).filter(
+        FeedbackAttachmentV1.feedback_id == feedback_id,
+        FeedbackAttachmentV1.workspace_id == item.workspace_id,
+    ).order_by(FeedbackAttachmentV1.created_at.asc()).limit(100).all()
+    active_assignment = next((a for a in assignments if a.effective_to is None), None)
     return {
         "feedback_id": item.feedback_id,
         "workspace_id": item.workspace_id,
@@ -1363,6 +1369,7 @@ def get_platform_feedback_item(db: Session, *, feedback_id: UUID) -> dict[str, A
         "workflow_status": item.workflow_status,
         "internal_severity": item.internal_severity,
         "internal_priority": item.internal_priority,
+        "assigned_user_id": active_assignment.assigned_user_id if active_assignment else None,
         "assigned_team_code": item.assigned_team_code,
         "customer_status_label": item.customer_status_label,
         "customer_status_summary": item.customer_status_summary,
@@ -1415,6 +1422,18 @@ def get_platform_feedback_item(db: Session, *, feedback_id: UUID) -> dict[str, A
             "safe_metadata": e.safe_metadata_json or {},
             "occurred_at": e.occurred_at,
         } for e in events],
+        "attachments": [{
+            "attachment_id": a.attachment_id,
+            "original_filename": a.original_filename,
+            "media_type": a.media_type,
+            "byte_length": a.byte_length,
+            "scan_status": a.scan_status,
+            "visibility_class": a.visibility_class,
+            "uploaded_at": a.uploaded_at,
+            "scanned_at": a.scanned_at,
+            "retention_state": a.retention_state,
+            "retention_expires_at": a.retention_expires_at,
+        } for a in attachments],
     }
 
 
@@ -1545,10 +1564,12 @@ def add_platform_feedback_customer_response(
     *,
     feedback_id: UUID,
     actor_user_id: int,
+    expected_row_version: int,
     body_text: str,
 ) -> dict[str, Any]:
     item = _platform_feedback_item_locked(db, feedback_id)
-    if item.workflow_status in {"RESOLVED", "CLOSED"}:
+    _check_feedback_row_version(item, expected_row_version)
+    if item.workflow_status in {"RESOLVED", "DUPLICATE", "CLOSED"}:
         raise FeedbackConflict("FEEDBACK_REPLY_WINDOW_CLOSED")
     body = body_text.strip()
     if not body:
@@ -1655,6 +1676,8 @@ def transition_platform_feedback_item(
     from_status = str(item.workflow_status)
     if to_status not in _FEEDBACK_ALLOWED_TRANSITIONS.get(from_status, set()):
         raise FeedbackConflict("FEEDBACK_WORKFLOW_TRANSITION_INVALID")
+    if not (internal_reason or "").strip():
+        raise ValueError("FEEDBACK_STATUS_REASON_REQUIRED")
     if customer_visible and to_status in {"RESOLVED", "CLOSED"} and not (customer_summary or "").strip():
         summary = "This feedback item has been resolved." if to_status == "RESOLVED" else "This feedback item has been closed."
     else:
@@ -1697,3 +1720,76 @@ def transition_platform_feedback_item(
     )
     db.commit()
     return get_platform_feedback_item(db, feedback_id=feedback_id) or {}
+
+
+def list_platform_feedback_operations_queue(
+    db: Session,
+    *,
+    queue_key: str,
+    limit: int = 50,
+) -> list[dict[str, Any]]:
+    """Internal queue projection. Caller must verify feedback.triage first."""
+    if not 1 <= int(limit) <= 100:
+        raise ValueError("FEEDBACK_LIMIT_OUT_OF_RANGE")
+    allowed = {
+        "all", "new", "triage", "under-review", "investigation",
+        "awaiting-submitter", "action-tracking", "resolved", "unassigned", "priority",
+    }
+    if queue_key not in allowed:
+        raise ValueError("FEEDBACK_QUEUE_INVALID")
+    query = db.query(FeedbackItemV1)
+    status_by_queue = {
+        "new": "RECEIVED",
+        "triage": "TRIAGE",
+        "under-review": "UNDER_REVIEW",
+        "investigation": "INVESTIGATION",
+        "awaiting-submitter": "AWAITING_SUBMITTER",
+        "action-tracking": "ACTION_TRACKING",
+        "resolved": "RESOLVED",
+    }
+    if queue_key in status_by_queue:
+        query = query.filter(FeedbackItemV1.workflow_status == status_by_queue[queue_key])
+    elif queue_key == "priority":
+        query = query.filter(
+            FeedbackItemV1.internal_priority.in_(("P0", "P1")),
+            FeedbackItemV1.workflow_status.notin_(("RESOLVED", "DUPLICATE", "CLOSED")),
+        )
+    elif queue_key == "unassigned":
+        active_assignment_ids = db.query(FeedbackAssignmentV1.feedback_id).filter(
+            FeedbackAssignmentV1.effective_to.is_(None)
+        )
+        query = query.filter(~FeedbackItemV1.feedback_id.in_(active_assignment_ids))
+    rows = query.order_by(
+        FeedbackItemV1.updated_at.desc(),
+        FeedbackItemV1.feedback_id.desc(),
+    ).limit(limit).all()
+    if not rows:
+        return []
+    ids = [row.feedback_id for row in rows]
+    active_assignments = db.query(FeedbackAssignmentV1).filter(
+        FeedbackAssignmentV1.feedback_id.in_(ids),
+        FeedbackAssignmentV1.effective_to.is_(None),
+    ).all()
+    assignment_by_feedback = {a.feedback_id: a for a in active_assignments}
+    result = []
+    for row in rows:
+        assignment = assignment_by_feedback.get(row.feedback_id)
+        result.append({
+            "feedback_id": row.feedback_id,
+            "workspace_id": row.workspace_id,
+            "public_reference": row.public_reference,
+            "feedback_type_code": row.feedback_type_code,
+            "sentiment_code": row.sentiment_code,
+            "product_area_code": row.product_area_code,
+            "title": row.title,
+            "workflow_status": row.workflow_status,
+            "user_reported_impact": row.user_reported_impact,
+            "internal_severity": row.internal_severity,
+            "internal_priority": row.internal_priority,
+            "assigned_user_id": assignment.assigned_user_id if assignment else None,
+            "assigned_team_code": assignment.assigned_team_code if assignment else None,
+            "row_version": row.row_version,
+            "created_at": row.created_at,
+            "updated_at": row.updated_at,
+        })
+    return result

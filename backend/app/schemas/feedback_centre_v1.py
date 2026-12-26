@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -277,16 +277,52 @@ class FeedbackOperationsDecisionCreate(BaseModel):
 
 class FeedbackOperationsCustomerResponseCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    expected_row_version: int = Field(ge=1)
     body_text: str = Field(min_length=1, max_length=10000)
 
 
 class FeedbackOperationsTransitionCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     expected_row_version: int = Field(ge=1)
-    to_status: Literal["TRIAGE", "UNDER_REVIEW", "INVESTIGATION", "AWAITING_SUBMITTER", "ACTION_TRACKING", "RESOLVED", "DUPLICATE", "CLOSED"]
+    to_status: Literal["TRIAGE", "UNDER_REVIEW", "INVESTIGATION", "AWAITING_SUBMITTER", "ACTION_TRACKING", "RESOLVED", "CLOSED"]
     customer_visible: bool = True
     customer_summary: str | None = Field(default=None, max_length=500)
-    internal_reason: str | None = Field(default=None, max_length=1000)
+    internal_reason: str = Field(min_length=3, max_length=1000)
 
 
 FeedbackItemCustomerResponse.model_rebuild()
+
+
+class FeedbackOperationsOverviewResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    total: int
+    by_status: dict[str, int]
+    unassigned: int
+    priority_open: int
+
+
+class FeedbackOperationsItemResponse(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    feedback_id: UUID
+    workspace_id: int
+    public_reference: str
+    submitter_user_id: int
+    feedback_type_code: str
+    title: str
+    description: str
+    workflow_status: str
+    row_version: int
+    assignments: list[dict[str, Any]] = Field(default_factory=list)
+    decisions: list[dict[str, Any]] = Field(default_factory=list)
+    messages: list[dict[str, Any]] = Field(default_factory=list)
+    events: list[dict[str, Any]] = Field(default_factory=list)
+    attachments: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class FeedbackOperationsResponseMessage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    message_id: UUID
+    author_kind: Literal["TTL_STAFF"]
+    body_text: str
+    created_at: datetime
+    row_version: int
