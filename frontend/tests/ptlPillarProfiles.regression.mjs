@@ -203,7 +203,7 @@ check(workspace.includes("metricPageCount - 1") && workspace.includes('data-test
 check(workspace.includes('data-testid="ptl-analytics-metric-grid"') && workspace.includes("sm:grid-cols-2 lg:grid-cols-4"), "four compact analytics cards fit in a single desktop row");
 check(workspace.includes("className=\"min-w-0 rounded-lg border border-slate-200 bg-white p-2\""), "analytics cards use compact spacing without removing the detail fields");
 check(workspace.includes("formatPresentationText(item.interpretation).slice(0, 240)"), "compact analytics cards preserve readable extended interpretation detail");
-check(workspace.includes("function formatPresentationText") && workspace.includes("raw.replace(/_/g, \" \")"), "all underscores in source-provided presentation text are normalized");
+check(workspace.includes("function formatPresentationText") && workspace.includes(".replace(/_/g, \" \")"), "all underscores in source-provided presentation text are normalized");
 check(workspace.includes("replace(/\\bV\\d+\\b/gi, \"\")"), "standalone V-number presentation tokens are removed from display labels");
 check(workspace.includes("replace(/\\b[A-Z0-9]+(?:_[A-Z0-9]+)+\\b/g, (token) => displayLabel(token))"), "all-caps underscore phrases are converted to readable labels");
 check(workspace.includes("replace(/\\s*[,·]\\s*\\bV\\d+\\b/gi, \"\")"), "version suffix cleanup does not leave dangling punctuation");
