@@ -1794,3 +1794,452 @@ def list_platform_feedback_operations_queue(
             "updated_at": row.updated_at,
         })
     return result
+
+
+# FC-P05 Feedback Intelligence ------------------------------------------------
+
+_FEEDBACK_INTELLIGENCE_MODEL = "ttl-lexicon-sentiment-v1"
+_FEEDBACK_INTELLIGENCE_PROMPT_VERSION = "lexicon-v1"
+_FEEDBACK_INTELLIGENCE_MAX_CANDIDATES = 500
+_FEEDBACK_INTELLIGENCE_POSITIVE = frozenset({
+    "clear", "easy", "excellent", "fast", "helpful", "intuitive", "love", "reliable",
+    "smooth", "stable", "useful", "great", "good", "accurate", "works", "worked",
+    "improved", "improvement", "simple", "secure", "responsive", "efficient",
+})
+_FEEDBACK_INTELLIGENCE_NEGATIVE = frozenset({
+    "bad", "broken", "confusing", "crash", "crashes", "difficult", "failed", "failure",
+    "failing", "frustrating", "hard", "incorrect", "inaccurate", "missing", "poor",
+    "slow", "unstable", "unusable", "wrong", "error", "errors", "bug", "bugs",
+    "blocked", "unresponsive", "unreliable", "problem", "problems", "issue", "issues",
+})
+_FEEDBACK_INTELLIGENCE_NEGATIONS = frozenset({"not", "no", "never", "hardly", "without", "isnt", "wasnt", "doesnt", "cant", "cannot"})
+_FEEDBACK_INTELLIGENCE_STOPWORDS = frozenset({
+    "the", "and", "for", "that", "this", "with", "from", "have", "has", "had", "was",
+    "were", "are", "you", "your", "our", "their", "they", "them", "then", "when",
+    "what", "which", "who", "where", "why", "how", "but", "not", "can", "could",
+    "would", "should", "will", "just", "into", "about", "after", "before", "there",
+    "here", "been", "being", "very", "more", "less", "also", "only", "some", "any",
+    "all", "each", "one", "two", "use", "used", "using", "user", "users", "page",
+})
+
+
+def _feedback_intelligence_tokens(value: str) -> set[str]:
+    """Return normalized, non-stopword tokens for similarity only; never expose them."""
+    import re
+    import unicodedata
+
+    normalized = unicodedata.normalize("NFKC", value or "").casefold()
+    tokens = re.findall(r"[a-z][a-z0-9']{2,31}", normalized)
+    return {
+        token.strip("'") for token in tokens
+        if token not in _FEEDBACK_INTELLIGENCE_STOPWORDS
+        and token not in _FEEDBACK_INTELLIGENCE_NEGATIONS
+        and not token.isdigit()
+    }
+
+
+def score_feedback_sentiment(value: str) -> dict[str, Any]:
+    """Deterministic, explainable baseline classifier; suggestions never overwrite reported sentiment."""
+    import re
+
+    tokens = re.findall(r"[a-z][a-z']{1,31}", (value or "").casefold())
+    positive_hits = 0
+    negative_hits = 0
+    remaining_negation = 0
+    for token in tokens:
+        if token in _FEEDBACK_INTELLIGENCE_NEGATIONS:
+            remaining_negation = 3
+            continue
+        positive = token in _FEEDBACK_INTELLIGENCE_POSITIVE
+        negative = token in _FEEDBACK_INTELLIGENCE_NEGATIVE
+        if positive:
+            if remaining_negation:
+                negative_hits += 1
+            else:
+                positive_hits += 1
+        elif negative:
+            if remaining_negation:
+                positive_hits += 1
+            else:
+                negative_hits += 1
+        if remaining_negation:
+            remaining_negation -= 1
+
+    matched = positive_hits + negative_hits
+    net = positive_hits - negative_hits
+    if positive_hits and negative_hits and abs(net) <= max(1, int(matched * 0.34)):
+        sentiment = "mixed"
+    elif net > 0:
+        sentiment = "positive"
+    elif net < 0:
+        sentiment = "negative"
+    else:
+        sentiment = "neutral"
+    confidence = 0.35 if matched == 0 else min(0.95, 0.50 + (abs(net) / max(matched, 1)) * 0.45)
+    if sentiment == "mixed":
+        confidence = min(0.85, 0.50 + (min(positive_hits, negative_hits) / matched) * 0.35)
+    return {
+        "suggested_sentiment_code": sentiment,
+        "confidence": round(float(confidence), 4),
+        "assessment_payload": {
+            "algorithm": _FEEDBACK_INTELLIGENCE_MODEL,
+            "positive_lexicon_hits": positive_hits,
+            "negative_lexicon_hits": negative_hits,
+            "matched_lexicon_terms": matched,
+            "reported_sentiment_was_overwritten": False,
+        },
+    }
+
+
+def _feedback_intelligence_cutoff(days: int) -> datetime:
+    if not 7 <= int(days) <= 365:
+        raise ValueError("FEEDBACK_INTELLIGENCE_DAYS_OUT_OF_RANGE")
+    return _utcnow() - timedelta(days=int(days))
+
+
+def get_feedback_intelligence_overview(db: Session, *, days: int = 90) -> dict[str, Any]:
+    """Aggregate non-security feedback only; never projects free text or identifiers."""
+    cutoff = _feedback_intelligence_cutoff(days)
+    base = db.query(FeedbackItemV1).filter(
+        FeedbackItemV1.created_at >= cutoff,
+        FeedbackItemV1.feedback_type_code != "security_privacy",
+    )
+    total = int(base.count())
+    by_status = {
+        str(code): int(count) for code, count in base.with_entities(
+            FeedbackItemV1.workflow_status, func.count(FeedbackItemV1.feedback_id)
+        ).group_by(FeedbackItemV1.workflow_status).all()
+    }
+    by_type = {
+        str(code): int(count) for code, count in base.with_entities(
+            FeedbackItemV1.feedback_type_code, func.count(FeedbackItemV1.feedback_id)
+        ).group_by(FeedbackItemV1.feedback_type_code).all()
+    }
+    by_sentiment = {
+        str(code): int(count) for code, count in base.with_entities(
+            FeedbackItemV1.sentiment_code, func.count(FeedbackItemV1.feedback_id)
+        ).group_by(FeedbackItemV1.sentiment_code).all()
+    }
+    day_rows = base.with_entities(
+        func.date(FeedbackItemV1.created_at), func.count(FeedbackItemV1.feedback_id)
+    ).group_by(func.date(FeedbackItemV1.created_at)).order_by(func.date(FeedbackItemV1.created_at)).all()
+    unresolved = sum(count for status, count in by_status.items() if status not in {"RESOLVED", "DUPLICATE", "CLOSED"})
+    return {
+        "period_days": int(days),
+        "total_feedback": total,
+        "unresolved_feedback": int(unresolved),
+        "by_status": by_status,
+        "by_type": by_type,
+        "reported_sentiment": by_sentiment,
+        "daily_trend": [{"date": day.isoformat(), "count": int(count)} for day, count in day_rows],
+        "excludes_security_privacy": True,
+    }
+
+
+def get_feedback_intelligence_product_areas(db: Session, *, days: int = 90) -> dict[str, Any]:
+    """Return aggregate product-area reporting with taxonomy labels and no feedback text."""
+    cutoff = _feedback_intelligence_cutoff(days)
+    base_filters = (
+        FeedbackItemV1.created_at >= cutoff,
+        FeedbackItemV1.feedback_type_code != "security_privacy",
+    )
+    area_counts = db.query(
+        FeedbackItemV1.product_area_code,
+        func.count(FeedbackItemV1.feedback_id),
+    ).filter(*base_filters).group_by(FeedbackItemV1.product_area_code).all()
+    sentiment_rows = db.query(
+        FeedbackItemV1.product_area_code,
+        FeedbackItemV1.sentiment_code,
+        func.count(FeedbackItemV1.feedback_id),
+    ).filter(*base_filters).group_by(
+        FeedbackItemV1.product_area_code, FeedbackItemV1.sentiment_code
+    ).all()
+    unresolved_rows = db.query(
+        FeedbackItemV1.product_area_code,
+        func.count(FeedbackItemV1.feedback_id),
+    ).filter(
+        *base_filters,
+        FeedbackItemV1.workflow_status.notin_(("RESOLVED", "DUPLICATE", "CLOSED")),
+    ).group_by(FeedbackItemV1.product_area_code).all()
+    from app.models.feedback_centre_v1 import FeedbackCategoryV1
+    labels = {
+        row.code: row.display_name for row in db.query(FeedbackCategoryV1).filter(
+            FeedbackCategoryV1.category_kind == "PRODUCT_AREA",
+            FeedbackCategoryV1.is_active.is_(True),
+        ).all()
+    }
+    sentiment_by_area: dict[str, dict[str, int]] = {}
+    for area, sentiment, count in sentiment_rows:
+        sentiment_by_area.setdefault(str(area), {})[str(sentiment)] = int(count)
+    unresolved_by_area = {str(area): int(count) for area, count in unresolved_rows}
+    areas = []
+    for area, count in area_counts:
+        code = str(area)
+        reported = sentiment_by_area.get(code, {})
+        areas.append({
+            "product_area_code": code,
+            "product_area_label": labels.get(code, code.replace("_", " ").title()),
+            "feedback_count": int(count),
+            "unresolved_count": unresolved_by_area.get(code, 0),
+            "reported_sentiment": reported,
+        })
+    areas.sort(key=lambda row: (-row["feedback_count"], row["product_area_code"]))
+    return {"period_days": int(days), "areas": areas, "excludes_security_privacy": True}
+
+
+def get_feedback_recurring_clusters(
+    db: Session, *, days: int = 90, min_cluster_size: int = 2, limit: int = 20
+) -> dict[str, Any]:
+    """Detect recurring text patterns on a bounded candidate set; return aggregates only."""
+    import hashlib
+
+    cutoff = _feedback_intelligence_cutoff(days)
+    if not 2 <= int(min_cluster_size) <= 10 or not 1 <= int(limit) <= 50:
+        raise ValueError("FEEDBACK_INTELLIGENCE_CLUSTER_LIMIT_OUT_OF_RANGE")
+    query = db.query(
+        FeedbackItemV1.feedback_id,
+        FeedbackItemV1.feedback_type_code,
+        FeedbackItemV1.product_area_code,
+        FeedbackItemV1.sentiment_code,
+        FeedbackItemV1.created_at,
+        FeedbackItemV1.title,
+        FeedbackItemV1.description,
+    ).filter(
+        FeedbackItemV1.created_at >= cutoff,
+        FeedbackItemV1.feedback_type_code != "security_privacy",
+    ).order_by(FeedbackItemV1.created_at.desc(), FeedbackItemV1.feedback_id.desc())
+    candidates = query.limit(_FEEDBACK_INTELLIGENCE_MAX_CANDIDATES + 1).all()
+    truncated = len(candidates) > _FEEDBACK_INTELLIGENCE_MAX_CANDIDATES
+    candidates = candidates[:_FEEDBACK_INTELLIGENCE_MAX_CANDIDATES]
+    records = []
+    for row in candidates:
+        tokens = _feedback_intelligence_tokens(f"{row.title or ''} {row.description or ''}")
+        if tokens:
+            records.append({
+                "id": row.feedback_id,
+                "type": row.feedback_type_code,
+                "area": row.product_area_code,
+                "sentiment": row.sentiment_code,
+                "created_at": row.created_at,
+                "tokens": tokens,
+            })
+    groups: dict[tuple[str, str], list[int]] = {}
+    for index, row in enumerate(records):
+        groups.setdefault((str(row["area"]), str(row["type"])), []).append(index)
+    clusters = []
+    for (area, type_code), indices in groups.items():
+        parent = {idx: idx for idx in indices}
+        edge_scores: dict[tuple[int, int], float] = {}
+
+        def find(idx: int) -> int:
+            while parent[idx] != idx:
+                parent[idx] = parent[parent[idx]]
+                idx = parent[idx]
+            return idx
+
+        for offset, left_idx in enumerate(indices):
+            left_tokens = records[left_idx]["tokens"]
+            for right_idx in indices[offset + 1:]:
+                right_tokens = records[right_idx]["tokens"]
+                union = left_tokens | right_tokens
+                if not union:
+                    continue
+                score = len(left_tokens & right_tokens) / len(union)
+                if score >= 0.42:
+                    root_left, root_right = find(left_idx), find(right_idx)
+                    if root_left != root_right:
+                        parent[root_right] = root_left
+                    edge_scores[(left_idx, right_idx)] = score
+        components: dict[int, list[int]] = {}
+        for idx in indices:
+            components.setdefault(find(idx), []).append(idx)
+        for members in components.values():
+            if len(members) < min_cluster_size:
+                continue
+            member_ids = sorted(str(records[idx]["id"]) for idx in members)
+            digest = hashlib.sha256((area + "|" + type_code + "|" + "|".join(member_ids)).encode("utf-8")).hexdigest()[:12].upper()
+            member_rows = [records[idx] for idx in members]
+            sentiment_counts: dict[str, int] = {}
+            for member in member_rows:
+                sentiment = str(member["sentiment"])
+                sentiment_counts[sentiment] = sentiment_counts.get(sentiment, 0) + 1
+            similarities = [score for (left, right), score in edge_scores.items() if left in members and right in members]
+            clusters.append({
+                "cluster_reference": f"FC-{digest}",
+                "product_area_code": area,
+                "feedback_type_code": type_code,
+                "item_count": len(member_rows),
+                "first_seen": min(row["created_at"] for row in member_rows),
+                "last_seen": max(row["created_at"] for row in member_rows),
+                "reported_sentiment": sentiment_counts,
+                "similarity_score": round(sum(similarities) / len(similarities), 4) if similarities else 0.0,
+            })
+    clusters.sort(key=lambda row: (-row["item_count"], -row["last_seen"].timestamp(), row["cluster_reference"]))
+    return {
+        "period_days": int(days),
+        "minimum_cluster_size": int(min_cluster_size),
+        "candidate_limit": _FEEDBACK_INTELLIGENCE_MAX_CANDIDATES,
+        "scanned_items": len(candidates),
+        "truncated": truncated,
+        "clusters": clusters[:limit],
+        "excludes_security_privacy": True,
+        "returns_item_text_or_ids": False,
+    }
+
+
+def run_feedback_sentiment_assessments(
+    db: Session, *, actor_user_id: int, days: int = 90, limit: int = 50
+) -> dict[str, Any]:
+    """Create bounded, pending-human suggestions. Customer-reported sentiment is never overwritten."""
+    if not 1 <= int(limit) <= 100:
+        raise ValueError("FEEDBACK_INTELLIGENCE_ASSESSMENT_LIMIT_OUT_OF_RANGE")
+    cutoff = _feedback_intelligence_cutoff(days)
+    from app.models.feedback_centre_v1 import FeedbackAIAssessmentV1
+
+    candidates = db.query(FeedbackItemV1).filter(
+        FeedbackItemV1.created_at >= cutoff,
+        FeedbackItemV1.feedback_type_code != "security_privacy",
+    ).order_by(FeedbackItemV1.created_at.desc(), FeedbackItemV1.feedback_id.desc()).limit(500).all()
+    candidate_ids = [row.feedback_id for row in candidates]
+    existing_ids = set()
+    if candidate_ids:
+        existing_ids = {
+            row.feedback_id for row in db.query(FeedbackAIAssessmentV1.feedback_id).filter(
+                FeedbackAIAssessmentV1.feedback_id.in_(candidate_ids),
+                FeedbackAIAssessmentV1.model_identifier == _FEEDBACK_INTELLIGENCE_MODEL,
+                FeedbackAIAssessmentV1.prompt_version == _FEEDBACK_INTELLIGENCE_PROMPT_VERSION,
+                FeedbackAIAssessmentV1.review_state.in_(("PENDING_HUMAN", "CONFIRMED")),
+            ).all()
+        }
+    selected = [row for row in candidates if row.feedback_id not in existing_ids][:limit]
+    token_by_id = {
+        row.feedback_id: _feedback_intelligence_tokens(f"{row.title or ''} {row.description or ''}")
+        for row in candidates
+    }
+    created = []
+    for item in selected:
+        score = score_feedback_sentiment(f"{item.title or ''} {item.description or ''}")
+        current_tokens = token_by_id.get(item.feedback_id, set())
+        similarities = []
+        for other in candidates:
+            if other.feedback_id == item.feedback_id:
+                continue
+            if other.feedback_type_code != item.feedback_type_code or other.product_area_code != item.product_area_code:
+                continue
+            other_tokens = token_by_id.get(other.feedback_id, set())
+            union = current_tokens | other_tokens
+            similarity = len(current_tokens & other_tokens) / len(union) if union else 0.0
+            if similarity >= 0.55:
+                similarities.append((similarity, other.feedback_id))
+        similar_ids = [feedback_id for _similarity, feedback_id in sorted(similarities, key=lambda pair: (-pair[0], str(pair[1])))[:3]]
+        assessment = FeedbackAIAssessmentV1(
+            feedback_id=item.feedback_id,
+            workspace_id=item.workspace_id,
+            model_identifier=_FEEDBACK_INTELLIGENCE_MODEL,
+            prompt_version=_FEEDBACK_INTELLIGENCE_PROMPT_VERSION,
+            suggested_type_code=None,
+            suggested_sentiment_code=score["suggested_sentiment_code"],
+            suggested_product_area_code=item.product_area_code,
+            confidence=score["confidence"],
+            summary_text=None,
+            similar_feedback_ids=similar_ids,
+            assessment_payload_json=score["assessment_payload"],
+            review_state="PENDING_HUMAN",
+        )
+        db.add(assessment)
+        created.append({
+            "feedback_id": str(item.feedback_id),
+            "suggested_sentiment_code": score["suggested_sentiment_code"],
+            "confidence": score["confidence"],
+            "similar_feedback_count": len(similar_ids),
+        })
+    db.flush()
+    for item in selected:
+        _audit_platform_feedback_action(
+            db, actor_user_id=actor_user_id, item=item,
+            event_type="FEEDBACK_AI_ASSESSMENT_CREATED",
+            metadata={"model_identifier": _FEEDBACK_INTELLIGENCE_MODEL, "prompt_version": _FEEDBACK_INTELLIGENCE_PROMPT_VERSION},
+        )
+    db.commit()
+    return {
+        "created_count": len(created),
+        "skipped_existing_count": len(existing_ids),
+        "model_identifier": _FEEDBACK_INTELLIGENCE_MODEL,
+        "prompt_version": _FEEDBACK_INTELLIGENCE_PROMPT_VERSION,
+        "review_state": "PENDING_HUMAN",
+        "reported_sentiment_overwritten": False,
+        "assessments": created,
+    }
+
+
+def list_pending_feedback_assessments(db: Session, *, limit: int = 50) -> list[dict[str, Any]]:
+    from app.models.feedback_centre_v1 import FeedbackAIAssessmentV1
+
+    if not 1 <= int(limit) <= 100:
+        raise ValueError("FEEDBACK_INTELLIGENCE_ASSESSMENT_LIMIT_OUT_OF_RANGE")
+    rows = db.query(
+        FeedbackAIAssessmentV1,
+        FeedbackItemV1.public_reference,
+        FeedbackItemV1.feedback_type_code,
+        FeedbackItemV1.product_area_code,
+    ).join(
+        FeedbackItemV1,
+        and_(
+            FeedbackItemV1.feedback_id == FeedbackAIAssessmentV1.feedback_id,
+            FeedbackItemV1.workspace_id == FeedbackAIAssessmentV1.workspace_id,
+        ),
+    ).filter(
+        FeedbackAIAssessmentV1.review_state == "PENDING_HUMAN",
+        FeedbackItemV1.feedback_type_code != "security_privacy",
+    ).order_by(FeedbackAIAssessmentV1.created_at.desc()).limit(limit).all()
+    return [{
+        "assessment_id": assessment.assessment_id,
+        "feedback_id": assessment.feedback_id,
+        "public_reference": public_reference,
+        "feedback_type_code": type_code,
+        "product_area_code": area_code,
+        "suggested_sentiment_code": assessment.suggested_sentiment_code,
+        "confidence": float(assessment.confidence) if assessment.confidence is not None else None,
+        "review_state": assessment.review_state,
+        "created_at": assessment.created_at,
+    } for assessment, public_reference, type_code, area_code in rows]
+
+
+def review_feedback_intelligence_assessment(
+    db: Session, *, assessment_id: UUID, actor_user_id: int, review_state: str
+) -> dict[str, Any]:
+    from app.models.feedback_centre_v1 import FeedbackAIAssessmentV1
+
+    if review_state not in {"CONFIRMED", "REJECTED"}:
+        raise ValueError("FEEDBACK_INTELLIGENCE_REVIEW_STATE_INVALID")
+    assessment = db.query(FeedbackAIAssessmentV1).filter(
+        FeedbackAIAssessmentV1.assessment_id == assessment_id
+    ).with_for_update().first()
+    if assessment is None:
+        raise FeedbackNotFound("FEEDBACK_INTELLIGENCE_ASSESSMENT_NOT_FOUND")
+    if assessment.review_state != "PENDING_HUMAN":
+        raise FeedbackConflict("FEEDBACK_INTELLIGENCE_ASSESSMENT_ALREADY_REVIEWED")
+    item = db.query(FeedbackItemV1).filter(
+        FeedbackItemV1.feedback_id == assessment.feedback_id,
+        FeedbackItemV1.workspace_id == assessment.workspace_id,
+        FeedbackItemV1.feedback_type_code != "security_privacy",
+    ).first()
+    if item is None:
+        raise FeedbackNotFound("FEEDBACK_INTELLIGENCE_ASSESSMENT_NOT_FOUND")
+    assessment.review_state = review_state
+    assessment.reviewed_by_user_id = actor_user_id
+    assessment.reviewed_at = _utcnow()
+    _audit_platform_feedback_action(
+        db, actor_user_id=actor_user_id, item=item,
+        event_type="FEEDBACK_AI_ASSESSMENT_REVIEWED",
+        metadata={"assessment_id": str(assessment_id), "review_state": review_state},
+    )
+    db.commit()
+    return {
+        "assessment_id": assessment.assessment_id,
+        "feedback_id": assessment.feedback_id,
+        "review_state": assessment.review_state,
+        "reviewed_by_user_id": assessment.reviewed_by_user_id,
+        "reviewed_at": assessment.reviewed_at,
+        "reported_sentiment_overwritten": False,
+    }
