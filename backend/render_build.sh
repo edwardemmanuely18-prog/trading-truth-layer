@@ -9,6 +9,74 @@ mkdir -p "$PLAYWRIGHT_BROWSERS_PATH"
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 
+# Spotware's official 0.9.2 distribution pins protobuf 3.20.1 and Twisted
+# 24.3.0 exactly. Install the SDK without its legacy dependency pins so TTL's
+# protobuf==6.33.5 and the current, patched Twisted TLS runtime stay intact.
+python -m pip install --no-deps "ctrader-open-api==0.9.2"
+
+# Fail the deployment build if the official SDK, required protobuf messages,
+# Twisted reactor, or the repository's protobuf pin cannot be imported.
+python - <<'PY'
+from importlib.metadata import version
+
+from google.protobuf import __version__ as protobuf_version
+from ctrader_open_api import Client, EndPoints, Protobuf, TcpProtocol
+from ctrader_open_api.messages.OpenApiMessages_pb2 import (
+    ProtoOAApplicationAuthReq,
+    ProtoOAAccountAuthReq,
+    ProtoOAGetAccountListByAccessTokenReq,
+    ProtoOAGetCtidProfileByTokenReq,
+    ProtoOAReconcileReq,
+    ProtoOATraderReq,
+    ProtoOASymbolsListReq,
+    ProtoOASymbolByIdReq,
+    ProtoOASubscribeSpotsReq,
+    ProtoOAUnsubscribeSpotsReq,
+    ProtoOAOrderListReq,
+    ProtoOADealListReq,
+)
+from ctrader_open_api.messages.OpenApiModelMessages_pb2 import ProtoOATradeSide
+from twisted.internet import reactor
+
+expected = {
+    "ctrader-open-api": "0.9.2",
+    "Twisted": "26.10.0",
+    "protobuf": "6.33.5",
+}
+actual = {
+    "ctrader-open-api": version("ctrader-open-api"),
+    "Twisted": version("Twisted"),
+    "protobuf": protobuf_version,
+}
+if actual != expected:
+    raise SystemExit(f"Unexpected cTrader runtime versions: {actual!r}")
+
+# Instantiate the same request classes imported by TTL's native adapter.
+for message_type in (
+    ProtoOAApplicationAuthReq,
+    ProtoOAAccountAuthReq,
+    ProtoOAGetAccountListByAccessTokenReq,
+    ProtoOAGetCtidProfileByTokenReq,
+    ProtoOAReconcileReq,
+    ProtoOATraderReq,
+    ProtoOASymbolsListReq,
+    ProtoOASymbolByIdReq,
+    ProtoOASubscribeSpotsReq,
+    ProtoOAUnsubscribeSpotsReq,
+    ProtoOAOrderListReq,
+    ProtoOADealListReq,
+):
+    message_type()
+
+assert Client is not None and EndPoints is not None and TcpProtocol is not None
+assert Protobuf is not None and ProtoOATradeSide is not None and reactor is not None
+print(
+    "TTL_CTRADER_OPEN_API_BUILD_PREFLIGHT=PASS "
+    f"sdk={actual['ctrader-open-api']} twisted={actual['Twisted']} "
+    f"protobuf={actual['protobuf']}"
+)
+PY
+
 # Install only the exact Playwright-pinned headless Chromium shell.
 # Render's native build user cannot elevate to root; OS libraries must already
 # be present in the base runtime. CI installs them separately before this script.
