@@ -4,7 +4,12 @@ import pytest
 from fastapi import HTTPException
 
 from app.api.routes.invites import _normalize_invite_request
-from app.api.routes.roles_v2 import _reject_self_or_beneficiary_decision
+from types import SimpleNamespace
+
+from app.api.routes.roles_v2 import (
+    _reject_self_or_beneficiary_decision,
+    _workspace_administrator_has_decision_authority,
+)
 from app.schemas.administration_v2_members import WorkspaceMemberInviteV2
 
 
@@ -68,6 +73,96 @@ def test_elevated_decisions_reject_the_requester_and_beneficiary():
             decision="rejecting",
         )
     assert beneficiary_error.value.status_code == 409
+
+
+class _QueuedQuery:
+    def __init__(self, result):
+        self.result = result
+
+    def join(self, *args, **kwargs):
+        return self
+
+    def filter(self, *args, **kwargs):
+        return self
+
+    def order_by(self, *args, **kwargs):
+        return self
+
+    def all(self):
+        return self.result
+
+    def first(self):
+        return self.result[0] if isinstance(self.result, list) and self.result else (
+            None if isinstance(self.result, list) else self.result
+        )
+
+
+class _QueuedSession:
+    def __init__(self, results):
+        self.results = iter(results)
+
+    def query(self, *entities):
+        return _QueuedQuery(next(self.results))
+
+
+def test_workspace_administrator_with_baseline_equivalent_override_can_decide_requests():
+    # Older published Workspace Administrator assignments may contain an
+    # Administration Operating override that exactly matches the canonical
+    # profile baseline. The source label alone must not disable delegation.
+    membership = SimpleNamespace(id=19, user_id=14)
+    assignment = SimpleNamespace(
+        id=35,
+        profile_version_id=2,
+        starts_at=None,
+        expires_at=None,
+    )
+    profile_version = SimpleNamespace(id=2)
+    profile = SimpleNamespace(profile_code="workspace_administrator")
+    baseline = SimpleNamespace(id=1)
+    effective_grant = SimpleNamespace(expires_at=None, grant_source="override")
+    workspace_scope = SimpleNamespace(
+        effective_at=None,
+        expires_at=None,
+        scope_kind="workspace",
+        domain_key="administration",
+    )
+    db = _QueuedSession([
+        [(membership, assignment)],
+        (profile_version, profile),
+        baseline,
+        [(effective_grant, workspace_scope)],
+    ])
+
+    assert _workspace_administrator_has_decision_authority(
+        db,
+        workspace_id=1,
+        user_id=14,
+    ) is True
+
+
+def test_workspace_administrator_without_effective_workspace_operating_grant_cannot_decide():
+    membership = SimpleNamespace(id=19, user_id=14)
+    assignment = SimpleNamespace(
+        id=35,
+        profile_version_id=2,
+        starts_at=None,
+        expires_at=None,
+    )
+    profile_version = SimpleNamespace(id=2)
+    profile = SimpleNamespace(profile_code="workspace_administrator")
+    baseline = SimpleNamespace(id=1)
+    db = _QueuedSession([
+        [(membership, assignment)],
+        (profile_version, profile),
+        baseline,
+        [],
+    ])
+
+    assert _workspace_administrator_has_decision_authority(
+        db,
+        workspace_id=1,
+        user_id=14,
+    ) is False
 
 
 def test_decision_routes_use_workspace_administrator_delegation_not_generic_approve_grant():
