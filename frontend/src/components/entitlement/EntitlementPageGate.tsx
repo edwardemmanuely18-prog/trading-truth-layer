@@ -76,7 +76,7 @@ export default function EntitlementPageGate({ entitlementKey, featureLabel, chil
             {dashboardDomainDenied
               ? "Your current member access assignment does not include the Dashboard Read-only permission. The workspace's commercial entitlement is checked separately."
               : missingAssignment
-                ? "This membership does not have one active, effective Authorization V2 access assignment for the workspace."
+                ? "This membership does not have one active access assignment for the workspace."
                 : "Your current workspace authorization does not permit this page. The workspace's commercial entitlement is checked separately."}
           </p>
           <p className="mt-3 text-sm leading-6 text-slate-600">
