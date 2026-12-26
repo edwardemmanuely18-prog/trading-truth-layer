@@ -305,3 +305,130 @@ def test_mt5_price_scope_resolves_relevant_symbols_without_emitting_symbols(monk
 
     assert result["prices"] == [{"name": "EURUSD", "bid": 1.1}]
     assert result["symbols"] == []
+
+
+
+def test_mt5_connector_translator_builds_strict_native_records_and_keeps_account_opaque():
+    payload = {
+        "account": {
+            "login": "a" * 64,
+            "broker_account_id": "a" * 64,
+            "balance": 10000.0,
+            "equity": 10250.0,
+            "margin": 200.0,
+            "margin_free": 10050.0,
+            "currency": "USD",
+            "leverage": 100.0,
+        },
+        "financial": {"balance": 10000.0, "equity": 10250.0},
+        "orders": [{
+            "order_id": "order-1001",
+            "symbol": "EURUSD",
+            "volume_initial": 0.1,
+            "volume_current": 0.1,
+            "order_type": "BUY_LIMIT",
+            "side": "BUY",
+            "price_open": 1.081,
+            "price_stoplimit": 1.08,
+            "stop_loss": 1.07,
+            "take_profit": 1.09,
+            "time": "2026-12-25T10:00:00Z",
+            "time_done": "2026-12-25T10:00:00Z",
+        }],
+        "deals": [{
+            "deal_id": "deal-2001",
+            "order_id": "order-1001",
+            "deal_type": "BUY",
+            "side": "BUY",
+            "symbol": "EURUSD",
+            "volume": 0.1,
+            "price": 1.082,
+            "profit": 12.5,
+            "realized_pnl": 12.5,
+            "commission": -0.5,
+            "swap": 0.0,
+            "fee": 0.0,
+            "deal_time": "2026-12-25T10:01:00Z",
+        }],
+        "positions": [{
+            "position_id": "position-3001",
+            "side": "BUY",
+            "position_status": "OPEN",
+            "symbol": "EURUSD",
+            "volume": 0.1,
+            "open_price": 1.082,
+            "current_price": 1.083,
+            "stop_loss": 1.07,
+            "take_profit": 1.09,
+            "unrealized_pnl": 10.0,
+            "overnight_swap": 0.0,
+            "time": "2026-12-25T10:01:00Z",
+            "time_update": "2026-12-25T10:02:00Z",
+        }],
+        "symbols": [{
+            "name": "EURUSD",
+            "description": "Euro versus US dollar",
+            "path": "Forex\\Majors",
+            "trade_contract_size": 100000.0,
+            "point": 0.00001,
+        }],
+        "prices": [{
+            "name": "EURUSD",
+            "time": "2026-12-25T10:03:00Z",
+            "bid": 1.0829,
+            "ask": 1.0830,
+            "last": 1.08295,
+        }],
+    }
+
+    records = mt5_acquisition._mt5_records_from_evidence_payload(
+        payload,
+        environment="demo",
+    )
+
+    by_type = {record["evidence_type"]: record for record in records if record["evidence_type"] in {
+        "ACCOUNT", "ORDER", "DEAL", "POSITION", "SYMBOL", "PRICE"
+    }}
+    assert set(by_type) == {"ACCOUNT", "ORDER", "DEAL", "POSITION", "SYMBOL", "PRICE"}
+    assert by_type["ORDER"]["provider_ids"] == {"order_id": "order-1001"}
+    assert by_type["ORDER"]["trading"]["limit_price"] == 1.081
+    assert by_type["DEAL"]["provider_ids"]["deal_id"] == "deal-2001"
+    assert by_type["DEAL"]["timing"]["executed_at"] == "2026-12-25T10:01:00Z"
+    assert by_type["POSITION"]["provider_ids"]["position_id"] == "position-3001"
+    assert by_type["SYMBOL"]["instrument"]["symbol"] == "EURUSD"
+    assert by_type["PRICE"]["trading"]["current_price"] == 1.08295
+
+    # Raw provider account identity is replaced before the command result is
+    # persisted. The server independently binds the command to its selected
+    # enrollment account reference.
+    serialized = json.dumps(records, sort_keys=True)
+    assert ("a" * 64) not in serialized
+    assert '"login": null' in serialized
+    assert '"broker_account_id": null' in serialized
+
+
+def test_mt5_connector_translator_rejects_event_records_without_provider_timestamps():
+    with pytest.raises(mt5_acquisition.MT5AcquisitionError) as error:
+        mt5_acquisition._mt5_records_from_evidence_payload(
+            {
+                "orders": [{
+                    "order_id": "order-without-time",
+                    "symbol": "EURUSD",
+                    "volume_initial": 0.1,
+                }]
+            },
+            environment="demo",
+        )
+    assert error.value.code == "mt5_event_timestamp_missing"
+
+
+def test_mt5_connector_dispatch_rejects_unsupported_command_without_touching_terminal(monkeypatch):
+    class NeverState:
+        pass
+
+    with pytest.raises(mt5_acquisition.MT5AcquisitionError) as error:
+        mt5_acquisition.execute_mt5_connector_command(
+            {"command_type": "place_order", "payload": {}},
+            NeverState(),
+        )
+    assert error.value.code == "agent_command_unsupported"
