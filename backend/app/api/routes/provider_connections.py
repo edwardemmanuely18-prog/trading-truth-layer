@@ -75,9 +75,6 @@ from app.services.provider_connections.ctrader_oauth_authorization import (
 from app.services.provider_connections.ctrader_enrollment import (
     ctrader_enrollment_adapter,
 )
-from app.services.provider_connections.native_connector_enrollment import (
-    native_connector_enrollment_adapter,
-)
 from app.services.provider_connections.ctrader_token_lifecycle import (
     CTraderTokenLifecycleError,
     CTraderReauthorizationRequired,
@@ -1052,25 +1049,25 @@ def finalize_ctrader_enrollment(
             engine_key="desktop_trading",
             provider_code=provider_key,
         )
-        if provider_key == "ctrader":
-            _require_ctrader_enrollment_context(
-                db,
-                workspace_id=workspace_id,
-                enrollment_id=enrollment_id,
+        if provider_key != "ctrader":
+            raise HTTPException(
+                status_code=404,
+                detail={
+                    "code": "provider_not_in_live_release",
+                    "message": "Only cTrader enrollment finalization is included in the current production release.",
+                },
             )
-            result = ctrader_enrollment_adapter.finalize(
-                db,
-                workspace_id=int(workspace_id),
-                enrollment_id=str(enrollment_id),
-                user_id=int(current_user.id),
-            )
-        else:
-            result = native_connector_enrollment_adapter.finalize(
-                db,
-                workspace_id=int(workspace_id),
-                enrollment_id=str(enrollment_id),
-                user_id=int(current_user.id),
-            )
+        _require_ctrader_enrollment_context(
+            db,
+            workspace_id=workspace_id,
+            enrollment_id=enrollment_id,
+        )
+        result = ctrader_enrollment_adapter.finalize(
+            db,
+            workspace_id=int(workspace_id),
+            enrollment_id=str(enrollment_id),
+            user_id=int(current_user.id),
+        )
         db.commit()
         return result
     except ProviderEnrollmentError as exc:
@@ -1122,9 +1119,6 @@ def get_connection(
             provider_connection_id=str(connection_id),
             db_session=db,
         )
-        authorization = psc_binding.get("authorization") if isinstance(psc_binding, dict) else None
-        agent_binding = authorization.get("desktop_agent_binding") if isinstance(authorization, dict) else None
-        detail["desktop_agent_binding"] = agent_binding if isinstance(agent_binding, dict) else None
         return detail
 
     except KeyError as exc:
