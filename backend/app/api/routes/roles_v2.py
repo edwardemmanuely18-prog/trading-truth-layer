@@ -70,7 +70,6 @@ from app.services.administration_v2.access_catalog import ELEVATED_PERMISSION_DO
 router = APIRouter(tags=["administration-v2-roles"])
 
 _ADMINISTER_ROLES = require_v2_elevated_permission("administration", "administer")
-_APPROVE_ADMIN_ELEVATED = require_v2_elevated_permission("administration", "approve")
 _ROLES_CONFIGURE_ENTITLEMENT = require_v2_optional_mapped_entitlement(
     "feature.administration.roles.configure",
     "operation",
