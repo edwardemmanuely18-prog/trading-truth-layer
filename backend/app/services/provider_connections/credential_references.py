@@ -27,9 +27,6 @@ class CredentialReferenceError(ValueError):
 _ENV_REFERENCE = re.compile(r"^env://([A-Za-z_][A-Za-z0-9_]*)$")
 _MT5_KEYS = {"login", "password", "server"}
 _DESKTOP_REFERENCE_REQUIRED_PROVIDERS = {
-    "tradestation",
-    "trade station",
-    "trade_station",
     "trading technologies",
     "tradingtechnologies",
     "tt",
@@ -304,3 +301,80 @@ def prepare_desktop_connection_credentials(
             raise CredentialReferenceError("MT5 credential field 'login' must be an integer account ID.") from exc
 
     return runtime_credentials, persisted_config
+
+
+_PROVIDER_ENROLLMENT_CREDENTIAL_ALLOWED = {"access_token", "refresh_token"}
+
+
+def seal_provider_enrollment_credentials(credentials: Mapping[str, Any]) -> str:
+    """Encrypt a provider OAuth credential bundle before connection finalization.
+
+    A complete access/refresh pair is stored only inside authenticated
+    ciphertext. No token value is returned by any enrollment API.
+    """
+    values = dict(credentials or {})
+    if set(values) != _PROVIDER_ENROLLMENT_CREDENTIAL_ALLOWED:
+        raise CredentialReferenceError(
+            "A provider enrollment must store exactly one access/refresh token pair."
+        )
+    access_token = values.get("access_token")
+    refresh_token = values.get("refresh_token")
+    if not isinstance(access_token, str) or not access_token.strip():
+        raise CredentialReferenceError("The provider enrollment access token is missing.")
+    if not isinstance(refresh_token, str) or not refresh_token.strip():
+        raise CredentialReferenceError("The provider enrollment refresh token is missing.")
+    plaintext = json.dumps(
+        {"access_token": access_token.strip(), "refresh_token": refresh_token.strip()},
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return _provider_credential_fernet().encrypt(plaintext).decode("ascii")
+
+
+def open_provider_enrollment_credentials(ciphertext: str) -> dict[str, str]:
+    """Decrypt a validated enrollment credential bundle without returning it to API clients."""
+    if not isinstance(ciphertext, str) or not ciphertext.strip():
+        raise CredentialReferenceError("The provider enrollment credential ciphertext is missing.")
+    try:
+        payload = json.loads(
+            _provider_credential_fernet().decrypt(ciphertext.encode("ascii")).decode("utf-8")
+        )
+    except (InvalidToken, ValueError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise CredentialReferenceError("The provider enrollment credential bundle could not be decrypted.") from exc
+    if not isinstance(payload, dict) or set(payload) != _PROVIDER_ENROLLMENT_CREDENTIAL_ALLOWED:
+        raise CredentialReferenceError("The provider enrollment credential bundle is invalid.")
+    access_token = payload.get("access_token")
+    refresh_token = payload.get("refresh_token")
+    if not isinstance(access_token, str) or not access_token.strip():
+        raise CredentialReferenceError("The provider enrollment access token is invalid.")
+    if not isinstance(refresh_token, str) or not refresh_token.strip():
+        raise CredentialReferenceError("The provider enrollment refresh token is invalid.")
+    return {"access_token": access_token, "refresh_token": refresh_token}
+
+
+def seal_provider_account_identity(account_id: str) -> str:
+    """Encrypt an exact provider account identifier for server-side binding only."""
+    value = str(account_id or "").strip()
+    if not value or len(value) > 256:
+        raise CredentialReferenceError("The provider account identity is invalid.")
+    return _provider_credential_fernet().encrypt(
+        json.dumps({"account_id": value}, separators=(",", ":")).encode("utf-8")
+    ).decode("ascii")
+
+
+def open_provider_account_identity(ciphertext: str) -> str:
+    """Decrypt one provider account identity at the server-side finalization boundary."""
+    if not isinstance(ciphertext, str) or not ciphertext.strip():
+        raise CredentialReferenceError("The provider account identity ciphertext is missing.")
+    try:
+        payload = json.loads(
+            _provider_credential_fernet().decrypt(ciphertext.encode("ascii")).decode("utf-8")
+        )
+    except (InvalidToken, ValueError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise CredentialReferenceError("The provider account identity could not be decrypted.") from exc
+    if not isinstance(payload, dict) or set(payload) != {"account_id"}:
+        raise CredentialReferenceError("The provider account identity ciphertext is invalid.")
+    value = payload.get("account_id")
+    if not isinstance(value, str) or not value or len(value) > 256:
+        raise CredentialReferenceError("The provider account identity is invalid.")
+    return value

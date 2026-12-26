@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import Navbar from "../../../../../../components/Navbar";
-import CTraderOAuthDesktopPanel from "../../../../../../components/provider-connections/CTraderOAuthDesktopPanel";
+import CTraderEnrollmentDesktopPanel from "../../../../../../components/provider-connections/CTraderEnrollmentDesktopPanel";
+import NativeConnectorEnrollmentDesktopPanel from "@/components/provider-connections/NativeConnectorEnrollmentDesktopPanel";
 import DesktopAgentEnrollmentPanel from "@/components/provider-connections/DesktopAgentEnrollmentPanel";
 import DesktopAgentProviderSelectionPanel, { type DesktopAgentProviderSelection } from "@/components/provider-connections/DesktopAgentProviderSelectionPanel";
 import ProviderSetupHeader from "../../../../../../components/provider-connections/ProviderSetupHeader";
@@ -108,6 +109,18 @@ export default function DesktopProviderConnectionPage() {
     const providerKey = normalizeDesktopProviderKey(provider);
     const providerAvailable = OPERATIONAL_DESKTOP_PROVIDERS.has(providerKey);
     const isMT5Provider = ["metatrader 5", "metatrader5", "mt5"].includes(providerKey);
+    const isNinjaTraderProvider = ["ninjatrader", "ninja trader", "ninjatrader 8"].includes(providerKey);
+    const isNativeEnrollmentProvider = isMT5Provider || isNinjaTraderProvider;
+
+    function filterEvidenceCategoriesForProvider(categories: EvidenceCategory[]): EvidenceCategory[] {
+        if (isNinjaTraderProvider) {
+            return categories.filter((category) => ["orders", "executions", "account"].includes(category));
+        }
+        if (isMT5Provider) {
+            return categories.filter((category) => category !== "user" && category !== "activity");
+        }
+        return categories;
+    }
 
     // ============================================================
     // Desktop Connection Configuration
@@ -181,7 +194,7 @@ export default function DesktopProviderConnectionPage() {
             "prices",
             "activity",
             "history",
-        ] as EvidenceCategory[]).filter((category) => !isMT5Provider || (category !== "user" && category !== "activity")),
+        ] as EvidenceCategory[]).filter((category) => filterEvidenceCategoriesForProvider([category]).includes(category)),
 
         synchronization: {
             mode: "manual",
@@ -250,13 +263,9 @@ export default function DesktopProviderConnectionPage() {
         setMt5AgentVerification(null);
         setConfiguration((previous) => ({
             ...previous,
-            evidenceCategories: isMT5Provider
-                ? previous.evidenceCategories.filter(
-                    (category) => category !== "user" && category !== "activity",
-                  )
-                : previous.evidenceCategories,
+            evidenceCategories: filterEvidenceCategoriesForProvider(previous.evidenceCategories),
         }));
-    }, [provider, isMT5Provider]);
+    }, [provider, isMT5Provider, isNinjaTraderProvider]);
 
     // ============================================================
     // Runtime UI State
@@ -382,9 +391,7 @@ export default function DesktopProviderConnectionPage() {
                 account_ref: selection.account_ref,
                 inventory_sha256: latest.inventory_sha256,
                 environment: configuration.environment,
-                evidence_categories: configuration.evidenceCategories.filter(
-                    (category) => !isMT5Provider || (category !== "user" && category !== "activity"),
-                ),
+                evidence_categories: filterEvidenceCategoriesForProvider(configuration.evidenceCategories),
                 history_days: 30,
                 ...(providerConnectionId ? { provider_connection_id: providerConnectionId } : {}),
             },
@@ -501,7 +508,7 @@ export default function DesktopProviderConnectionPage() {
     function toggleEvidenceCategory(
         category: EvidenceCategory,
     ) {
-        if (isMT5Provider && (category === "user" || category === "activity")) {
+        if (!filterEvidenceCategoriesForProvider([category]).includes(category)) {
             return;
         }
         setConfiguration((previous) => {
@@ -615,11 +622,7 @@ export default function DesktopProviderConnectionPage() {
         "history",
     ];
 
-    const availableEvidenceCategories = isMT5Provider
-        ? ALL_EVIDENCE_CATEGORIES.filter(
-            (category) => category !== "user" && category !== "activity",
-          )
-        : ALL_EVIDENCE_CATEGORIES;
+    const availableEvidenceCategories = filterEvidenceCategoriesForProvider(ALL_EVIDENCE_CATEGORIES);
 
     function formatSynchronizationMode(
         mode: SynchronizationMode,
@@ -745,14 +748,10 @@ export default function DesktopProviderConnectionPage() {
         }[];
     }[];
 
-    const visibleEvidenceGroups = isMT5Provider
-        ? EVIDENCE_GROUPS.map((group) => ({
-            ...group,
-            items: group.items.filter(
-                (item) => item.value !== "user" && item.value !== "activity",
-            ),
-          })).filter((group) => group.items.length > 0)
-        : EVIDENCE_GROUPS;
+    const visibleEvidenceGroups = EVIDENCE_GROUPS.map((group) => ({
+        ...group,
+        items: group.items.filter((item) => filterEvidenceCategoriesForProvider([item.value]).includes(item.value)),
+    })).filter((group) => group.items.length > 0);
     const PROFILE_EVIDENCE_CATEGORIES: Record<Exclude<SynchronizationProfile, "custom">, EvidenceCategory[]> = {
         complete_verification: [...ALL_EVIDENCE_CATEGORIES],
         performance_analytics: [
@@ -905,6 +904,15 @@ export default function DesktopProviderConnectionPage() {
 
 
     async function handleTestConnection() {
+        if (isNativeEnrollmentProvider) {
+            showActionFeedback(
+                "error",
+                isNinjaTraderProvider
+                    ? "Use the enrollment-first NinjaTrader panel to discover and explicitly select the account before evidence acquisition."
+                    : "Use the enrollment-first native connector panel to verify account selection and complete the initial evidence-ingestion acceptance.",
+            );
+            return;
+        }
         try {
             if (!validateSelectedProvider()) return;
 
@@ -944,19 +952,9 @@ export default function DesktopProviderConnectionPage() {
                     showActionFeedback("error", "Connection name is required before validating the TradeStation setup.");
                     return;
                 }
-                if (!validateCredentialReference()) return;
-
-                const providerValidationError = validateProviderConfiguration(provider, credentials, "desktop_engine");
-                if (providerValidationError) {
-                    showActionFeedback("error", providerValidationError);
-                    return;
-                }
-
-                setTestResponse(null);
-                setWorkflowState("ready_to_create");
                 showActionFeedback(
-                    "success",
-                    "Setup checks passed. Creating this connection will perform the TradeStation OAuth exchange and verify that the exact account ID is permitted to that OAuth identity. No broker session has been created yet.",
+                    "error",
+                    "Complete TradeStation OAuth authorization and explicitly select an account before running verification from the connection details page.",
                 );
                 return;
             }
@@ -1037,15 +1035,27 @@ export default function DesktopProviderConnectionPage() {
     }
 
     async function handleCreateConnection() {
+        if (isNativeEnrollmentProvider) {
+            showActionFeedback(
+                "error",
+                isNinjaTraderProvider
+                    ? "Use the enrollment-first NinjaTrader panel to pair the Windows Agent, select an account and finalize this connection."
+                    : "Use the enrollment-first native connector panel to pair the Windows Agent, select an account and finalize this MT5 connection.",
+            );
+            return;
+        }
+        if (isTradeStation) {
+            showActionFeedback(
+                "error",
+                "TradeStation enrollment is unavailable in this release. The enrollment-first authorization, account-selection and finalization workflow is still being completed; do not create a legacy connection here.",
+            );
+            return;
+        }
         let agentBindingFailedMessage: string | null = null;
         let selectedAgentBinding = agentProviderSelection;
         try {
             if (!validateSelectedProvider()) return;
-            if (isTradeStation && workflowState !== "ready_to_create") {
-                showActionFeedback("error", "Validate the TradeStation setup before creating the provider connection.");
-                return;
-            }
-            if (!isMT4 && !isCTrader && !isMotiveWave && !isTradeStation && workflowState !== "test_success") {
+            if (!isMT4 && !isCTrader && !isMotiveWave && workflowState !== "test_success") {
                 showActionFeedback("error", "Run Test Connection successfully before creating this provider connection.");
                 return;
             }
@@ -1115,7 +1125,7 @@ export default function DesktopProviderConnectionPage() {
                 }
             }
 
-            if (!validateCredentialReference()) return;
+            if (!isCTrader && !validateCredentialReference()) return;
 
             const providerValidationError = isCTrader
                 ? null
@@ -1140,9 +1150,7 @@ export default function DesktopProviderConnectionPage() {
                 connection_name: configuration.connectionName,
                 environment: configuration.environment,
                 synchronization_profile: configuration.synchronizationProfile,
-                evidence_categories: configuration.evidenceCategories.filter(
-                    (category) => !isMT5Provider || (category !== "user" && category !== "activity"),
-                ),
+                evidence_categories: filterEvidenceCategoriesForProvider(configuration.evidenceCategories),
                 credentials: isCTrader ? {} : buildSubmittedCredentials(),
                 credential_reference: isCTrader || isMT5
                     ? undefined
@@ -1290,6 +1298,10 @@ export default function DesktopProviderConnectionPage() {
                     description={
                         isCTrader
                             ? "Discover the installed cTrader application on an approved Windows computer, then use TTL’s existing Spotware OAuth and account authorization workflow."
+                            : isNinjaTraderProvider
+                                ? "Create a temporary enrollment, pair the Windows Agent, select the exact NinjaTrader installation/account, then acquire and ingest orders and executions through the UEA and Evidence Registry."
+                            : isMT5Provider
+                                ? "Create a temporary enrollment, pair the Windows Agent, choose the exact account, finalize the connection, and ingest historical evidence through the UEA and Evidence Registry."
                             : isMT5
                                 ? "Select and verify an explicitly consented, connected MT5 terminal session through the approved Windows Agent, then create the connection and acquire its first evidence package."
                             : isMT4
@@ -1308,6 +1320,22 @@ export default function DesktopProviderConnectionPage() {
                                 { title: "Authorize identity", instruction: "Complete the read-only OAuth authorization with Spotware." },
                                 { title: "Select account", instruction: "Choose the exact permitted account from the OAuth callback, then verify the connection." },
                             ]
+                            : isNinjaTraderProvider
+                                ? [
+                                    { title: "Connection details", instruction: "Name the connection, choose Demo or Live, and select Orders and Executions evidence." },
+                                    { title: "Agent pairing", instruction: "Keep the approved Windows Agent online with the authenticated NinjaTrader AddOn bridge running." },
+                                    { title: "Account discovery", instruction: "Match each account to its exact acknowledged NinjaTrader installation and explicitly select one account." },
+                                    { title: "Finalize connection", instruction: "Create the canonical Provider Connection only after explicit account selection." },
+                                    { title: "History and incremental sync", instruction: "Acquire account-scoped orders and executions, then ingest through UEA and the Evidence Registry before advancing the checkpoint." },
+                                ]
+                            : isMT5Provider
+                                ? [
+                                    { title: "Connection details", instruction: "Name the connection, choose Demo or Live, and select evidence categories." },
+                                    { title: "Agent pairing", instruction: "Keep the approved Windows Agent online with local read-only discovery consent enabled." },
+                                    { title: "Account discovery", instruction: "Request a fresh account snapshot and explicitly select the intended account." },
+                                    { title: "Finalize connection", instruction: "Create the canonical Provider Connection only after account selection." },
+                                    { title: "History and incremental sync", instruction: "Acquire locally and ingest through UEA and the Evidence Registry before advancing the checkpoint." },
+                                ]
                             : isMT4
                                 ? [
                                     { title: "Connection details", instruction: "Name the connection and select the environment." },
@@ -1371,38 +1399,42 @@ export default function DesktopProviderConnectionPage() {
                     </div>
                 </section>
 
-                <DesktopAgentEnrollmentPanel workspaceId={workspaceId} />
-                <DesktopAgentProviderSelectionPanel
-                    workspaceId={workspaceId}
-                    provider={provider}
-                    onSelectionChange={handleAgentProviderSelectionChange}
-                />
-                {agentBindingOutcome ? (
-                    <div className={`mt-3 rounded-lg border p-3 text-xs leading-5 ${agentBindingOutcome.ok ? "border-emerald-200 bg-emerald-50 text-emerald-900" : "border-amber-200 bg-amber-50 text-amber-950"}`} role="status">
-                        {agentBindingOutcome.message}
-                    </div>
-                ) : null}
-                {agentProviderSelection ? (
-                    <section className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-4" aria-live="polite">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div>
-                                <p className="text-[9px] font-bold uppercase tracking-[0.14em] text-emerald-800">Agent discovery context</p>
-                                <h2 className="mt-1 text-sm font-semibold text-emerald-950">{agentProviderSelection.installation_name}</h2>
-                                <p className="mt-1 text-[10px] text-emerald-800">{agentProviderSelection.agent_label} · {agentProviderSelection.integration_kind.replaceAll("_", " ")} · {agentProviderSelection.provider_status.replaceAll("_", " ")}</p>
-                                {agentProviderSelection.account_ref ? (
-                                    <p className="mt-1 text-[10px] text-emerald-800">
-                                        Account preview: {agentProviderSelection.account_label} · {agentProviderSelection.account_environment}
-                                    </p>
-                                ) : null}
+                {!isCTrader && !isTradeStation && !isNativeEnrollmentProvider ? (
+                    <>
+                        <DesktopAgentEnrollmentPanel workspaceId={workspaceId} />
+                        <DesktopAgentProviderSelectionPanel
+                            workspaceId={workspaceId}
+                            provider={provider}
+                            onSelectionChange={handleAgentProviderSelectionChange}
+                        />
+                        {agentBindingOutcome ? (
+                            <div className={`mt-3 rounded-lg border p-3 text-xs leading-5 ${agentBindingOutcome.ok ? "border-emerald-200 bg-emerald-50 text-emerald-900" : "border-amber-200 bg-amber-50 text-amber-950"}`} role="status">
+                                {agentBindingOutcome.message}
                             </div>
-                            <span className="rounded-md border border-emerald-300 bg-white px-2.5 py-1 text-[9px] font-bold uppercase tracking-wide text-emerald-800">Selected for connection binding</span>
-                        </div>
-                        <p className="mt-2 text-[10px] leading-5 text-emerald-900">
-                            {isMT5
-                                ? "The selected installation and opaque account reference are checked against a fresh local scan. Verification attaches read-only to the already-running terminal; no login, order or trade command is issued."
-                                : "The selected installation and opaque account reference will be attached to the Provider Connection after it is created. TTL rechecks the current Agent heartbeat, inventory checksum, installation/account relationship and environment. This selection does not authenticate, test, or verify the provider."}
-                        </p>
-                    </section>
+                        ) : null}
+                        {agentProviderSelection ? (
+                            <section className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-4" aria-live="polite">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <div>
+                                        <p className="text-[9px] font-bold uppercase tracking-[0.14em] text-emerald-800">Agent discovery context</p>
+                                        <h2 className="mt-1 text-sm font-semibold text-emerald-950">{agentProviderSelection.installation_name}</h2>
+                                        <p className="mt-1 text-[10px] text-emerald-800">{agentProviderSelection.agent_label} · {agentProviderSelection.integration_kind.replaceAll("_", " ")} · {agentProviderSelection.provider_status.replaceAll("_", " ")}</p>
+                                        {agentProviderSelection.account_ref ? (
+                                            <p className="mt-1 text-[10px] text-emerald-800">
+                                                Account preview: {agentProviderSelection.account_label} · {agentProviderSelection.account_environment}
+                                            </p>
+                                        ) : null}
+                                    </div>
+                                    <span className="rounded-md border border-emerald-300 bg-white px-2.5 py-1 text-[9px] font-bold uppercase tracking-wide text-emerald-800">Selected for connection binding</span>
+                                </div>
+                                <p className="mt-2 text-[10px] leading-5 text-emerald-900">
+                                    {isMT5
+                                        ? "The selected installation and opaque account reference are checked against a fresh local scan. Verification attaches read-only to the already-running terminal; no login, order or trade command is issued."
+                                        : "The selected installation and opaque account reference will be attached to the Provider Connection after it is created. TTL rechecks the current Agent heartbeat, inventory checksum, installation/account relationship and environment. This selection does not authenticate, test, or verify the provider."}
+                                </p>
+                            </section>
+                        ) : null}
+                    </>
                 ) : null}
                 {isMT5 && mt5AgentVerification ? (
                     <section className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4" aria-live="polite">
@@ -1429,7 +1461,7 @@ export default function DesktopProviderConnectionPage() {
 
                             <h2 className="text-base font-semibold tracking-tight">
 
-                                {isCTrader ? "cTrader OAuth Authorization" : isMT4 ? "MT4 Bridge Setup" : isMT5 ? "MT5 Native Windows Session" : isMotiveWave ? "MotiveWave Bridge Setup" : "Provider Authentication & Adapter Setup"}
+                                {isCTrader ? "cTrader OAuth Authorization" : isTradeStation ? "TradeStation Enrollment Status" : isMT4 ? "MT4 Bridge Setup" : isMT5 ? "MT5 Native Windows Session" : isMotiveWave ? "MotiveWave Bridge Setup" : "Provider Authentication & Adapter Setup"}
 
                             </h2>
 
@@ -1437,6 +1469,8 @@ export default function DesktopProviderConnectionPage() {
 
                                 {isCTrader
                                     ? "TTL manages the cTrader application credentials on the backend. Authorize each cTrader identity through Spotware, then choose the exact demo or live trading account. Access tokens and refresh tokens are exchanged and encrypted server-side; they are never entered or displayed here."
+                                    : isTradeStation
+                                        ? "TradeStation is not yet enabled in this release. TTL is completing the enrollment-first authorization and explicit account-binding workflow. Do not use a legacy credential reference or create a connection before that workflow is available."
                                     : isMT5
                                         ? "MT5 uses the selected, explicitly consented Windows Agent session. No terminal path, broker password or server-side credential reference is entered here. Verify the exact running installation and account before creating the connection."
                                     : provider.trim().toLowerCase() === "metatrader 4" ||
@@ -1459,10 +1493,48 @@ export default function DesktopProviderConnectionPage() {
                     <div className="mt-10">
 
                         {isCTrader ? (
-                            <CTraderOAuthDesktopPanel
+                            <CTraderEnrollmentDesktopPanel
                                 workspaceId={workspaceId}
-                                createdConnectionId={createdConnectionId}
+                                connectionName={configuration.connectionName}
+                                environment={configuration.environment}
+                                synchronizationProfile={configuration.synchronizationProfile}
+                                evidenceCategories={configuration.evidenceCategories}
                             />
+                        ) : isNinjaTraderProvider ? (
+                            <div className="space-y-4">
+                                <DesktopAgentEnrollmentPanel workspaceId={workspaceId} />
+                                <NativeConnectorEnrollmentDesktopPanel
+                                    workspaceId={workspaceId}
+                                    providerKey="ninjatrader"
+                                    providerLabel="NinjaTrader"
+                                    connectionName={configuration.connectionName}
+                                    environment={configuration.environment}
+                                    synchronizationProfile={configuration.synchronizationProfile}
+                                    evidenceCategories={filterEvidenceCategoriesForProvider(configuration.evidenceCategories)}
+                                />
+                            </div>
+                        ) : isMT5Provider ? (
+                            <div className="space-y-4">
+                                <DesktopAgentEnrollmentPanel workspaceId={workspaceId} />
+                                <NativeConnectorEnrollmentDesktopPanel
+                                    workspaceId={workspaceId}
+                                    providerKey="metatrader_5"
+                                    providerLabel="MetaTrader 5"
+                                    connectionName={configuration.connectionName}
+                                    environment={configuration.environment}
+                                    synchronizationProfile={configuration.synchronizationProfile}
+                                    evidenceCategories={configuration.evidenceCategories.filter(
+                                        (category) => category !== "user" && category !== "activity",
+                                    )}
+                                />
+                            </div>
+                        ) : isTradeStation ? (
+                            <section className="rounded-xl border border-amber-200 bg-amber-50 p-5" role="status">
+                                <h3 className="text-sm font-semibold text-amber-950">TradeStation enrollment is not available yet</h3>
+                                <p className="mt-2 text-xs leading-5 text-amber-900">
+                                    The approved workflow requires authorization and account discovery first, followed by your explicit account selection and only then Provider Connection creation. That enrollment-first flow is not yet complete, so this legacy form is disabled.
+                                </p>
+                            </section>
                         ) : (
                             <ProviderConnectionForm
                                 provider={provider}
@@ -1805,7 +1877,7 @@ export default function DesktopProviderConnectionPage() {
 
                     <div className="mt-10 flex flex-wrap gap-4">
 
-                        {!isCTrader ? (
+                        {!isCTrader && !isTradeStation && !isNativeEnrollmentProvider ? (
                             <button
                                 type="button"
                                 onClick={handleTestConnection}
@@ -1816,19 +1888,21 @@ export default function DesktopProviderConnectionPage() {
                             </button>
                         ) : null}
 
-                        <button
-
-                            onClick={handleCreateConnection}
-
-                            className="rounded-xl bg-slate-900 px-8 py-3 font-medium text-white hover:bg-slate-800 disabled:opacity-50"
-
-                            disabled={submitting || (!isMT4 && !isCTrader && !isMotiveWave && !isTradeStation && workflowState !== "test_success") || (isTradeStation && workflowState !== "ready_to_create")}
-
-                        >
-
-                            {isMT4 ? "Create MT4 Connection" : isMT5 ? "Create MT5 Connection & Acquire Evidence" : isCTrader ? "Create cTrader Connection" : isTradeStation ? "Create TradeStation Connection" : "Create Provider Connection"}
-
-                        </button>
+                        {!isCTrader && !isNativeEnrollmentProvider ? (
+                                                    <button
+                            
+                                                        onClick={handleCreateConnection}
+                            
+                                                        className="rounded-xl bg-slate-900 px-8 py-3 font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+                            
+                                                        disabled={submitting || isTradeStation || (!isMT4 && !isCTrader && !isMotiveWave && workflowState !== "test_success")}
+                            
+                                                    >
+                            
+                                                        {isTradeStation ? "TradeStation Enrollment Unavailable" : isMT4 ? "Create MT4 Connection" : isMT5 ? "Create MT5 Connection & Acquire Evidence" : isCTrader ? "Create cTrader Connection" : "Create Provider Connection"}
+                            
+                                                    </button>
+                        ) : null}
 
                         </div>
 

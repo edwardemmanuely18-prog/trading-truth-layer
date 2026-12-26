@@ -7,6 +7,7 @@ on:
       - feat/ttl-windows-agent-stage3-self-service-enrollment-20261213
       - ttl-windows-agent-stage4-provider-onboarding-20261214
       - ttl-windows-agent-stage5-installer-20261214
+      - feat/provider-enrollment-v2-mainline-reconcile-20261223
     paths:
       - "desktop/ttl-windows-agent/**"
       - ".github/workflows/ttl-windows-agent-ci.yml"

@@ -162,6 +162,7 @@ from .workspace_isolation import connections_for_workspace
 from .credential_references import (
     CredentialReferenceError,
     ensure_provider_credential_override_encryption_ready,
+    open_provider_account_identity,
     persist_provider_credential_overrides,
     prepare_desktop_connection_credentials,
     prepare_provider_connection_credentials,
@@ -5356,6 +5357,16 @@ class ProviderConnectionsService:
                     or credentials.get("ctidTraderAccountId")
                     or credentials.get("account_id")
                 )
+            if canonical_account_id in (None, ""):
+                encrypted_account_identity = configuration.get("ctrader_account_identity_ciphertext")
+                if encrypted_account_identity:
+                    try:
+                        canonical_account_id = open_provider_account_identity(str(encrypted_account_identity))
+                    except CredentialReferenceError:
+                        if connect:
+                            raise CTraderTokenLifecycleError(
+                                "The encrypted cTrader account identity is unavailable. Reauthorize and select the account again."
+                            ) from None
             if canonical_account_id not in (None, ""):
                 credentials["account_id"] = str(canonical_account_id)
             authorization = configuration.get("ctrader_oauth_authorization") or {}
@@ -7933,8 +7944,26 @@ class ProviderConnectionsService:
         credential_reference: str | None = None,
         db: Any | None = None,
         actor_user_id: int | None = None,
+        defer_runtime_activation: bool = False,
+        ctrader_account_identity_ciphertext: str | None = None,
+        ctrader_account_ref: str | None = None,
+        ctrader_enrollment_id: str | None = None,
+        ctrader_account_projection: dict[str, Any] | None = None,
+        ctrader_enrollment_token_bundle: dict[str, str] | None = None,
+        native_connector_enrollment_id: str | None = None,
+        native_connector_id: str | None = None,
+        native_account_identity_ciphertext: str | None = None,
+        native_account_ref: str | None = None,
+        native_account_projection: dict[str, Any] | None = None,
     ) -> DesktopConnectionCreateResponse:
-        """Create a Desktop connection after pre-network capacity reservation."""
+        """Create a Desktop connection after pre-network capacity reservation.
+
+        Enrollment finalization may persist a preauthorized or paired
+        provider as DISCONNECTED without opening its native session. The
+        normal path is unchanged; only explicit cTrader OAuth finalization or
+        an approved native-connector account selection may request deferred
+        activation.
+        """
         from app.services.entitlements_v2.provider_connection_capacity import (
             provider_connection_metering_enabled,
         )
@@ -7942,22 +7971,135 @@ class ProviderConnectionsService:
         metering_enabled = provider_connection_metering_enabled()
         # Preserve the established non-metered engine startup sequence while
         # moving V2 metered startup behind the durable capacity reservation.
-        if not metering_enabled:
+        if not metering_enabled and not defer_runtime_activation:
             self._ensure_desktop_engine_running()
 
         provider_key = " ".join(provider.strip().lower().split())
         provider = provider.strip()
+        native_connector_deferred = False
+        if defer_runtime_activation and provider_key in {"ctrader", "c trader"}:
+            if (
+                not ctrader_account_identity_ciphertext
+                or not ctrader_account_ref
+                or not ctrader_enrollment_id
+            ):
+                raise ValueError("cTrader enrollment finalization requires an encrypted account identity and enrollment binding.")
+            token_bundle = dict(ctrader_enrollment_token_bundle or {})
+            if (
+                set(token_bundle) != {"access_token", "refresh_token"}
+                or any(not isinstance(value, str) or not value.strip() for value in token_bundle.values())
+            ):
+                raise ValueError("cTrader enrollment finalization requires a complete server-held OAuth token pair.")
+            if any((
+                native_connector_enrollment_id,
+                native_connector_id,
+                native_account_identity_ciphertext,
+                native_account_ref,
+                native_account_projection,
+            )):
+                raise ValueError("Native connector enrollment fields cannot be mixed with cTrader OAuth finalization.")
+        elif defer_runtime_activation:
+            from app.services.provider_connections.enrollment_v2 import (
+                PROVIDER_ENROLLMENT_CATALOG,
+                ProviderEnrollmentError,
+            )
+
+            provider_code = {
+                "metatrader 4": "metatrader_4",
+                "metatrader4": "metatrader_4",
+                "mt4": "metatrader_4",
+                "metatrader 5": "metatrader_5",
+                "metatrader5": "metatrader_5",
+                "mt5": "metatrader_5",
+                "motivewave": "motivewave",
+                "ninjatrader": "ninjatrader",
+                "ninja trader": "ninjatrader",
+                "quantower": "quantower",
+                "sierra chart": "sierra_chart",
+                "sierra_chart": "sierra_chart",
+                "multicharts": "multicharts",
+                "multi charts": "multicharts",
+                "interactive brokers desktop": "interactive_brokers",
+                "interactive brokers": "interactive_brokers",
+                "interactive_brokers": "interactive_brokers",
+                "trading technologies": "trading_technologies",
+                "trading_technologies": "trading_technologies",
+            }.get(provider_key, provider_key.replace(" ", "_").replace("-", "_"))
+            descriptor = PROVIDER_ENROLLMENT_CATALOG.get(provider_code)
+            if (
+                descriptor is None
+                or not descriptor.get("connector_required")
+                or descriptor.get("authorization_method") != "native_connector"
+                or descriptor.get("availability") != "available"
+            ):
+                raise ValueError("Deferred native connection creation requires an available native connector provider.")
+            if not all((
+                native_connector_enrollment_id,
+                native_connector_id,
+                native_account_identity_ciphertext,
+                native_account_ref,
+            )):
+                raise ValueError("Native connector finalization requires an encrypted account identity and connector/enrollment binding.")
+            if ctrader_enrollment_token_bundle is not None:
+                raise ValueError("Native connector finalization cannot accept OAuth token bundles.")
+            ordinary_credentials = dict(credentials or {})
+            sensitive_account_keys = {
+                "account_id", "ctid_trader_account_id", "ctidTraderAccountId",
+                "login", "password", "secret", "access_token", "refresh_token",
+            }
+            if any(key in ordinary_credentials for key in sensitive_account_keys):
+                raise ValueError("Native connector account identity and credentials cannot be supplied as ordinary connection credentials.")
+            native_connector_deferred = True
+        else:
+            if ctrader_enrollment_token_bundle is not None or any((
+                native_connector_enrollment_id,
+                native_connector_id,
+                native_account_identity_ciphertext,
+                native_account_ref,
+                native_account_projection,
+            )):
+                raise ValueError("Server-held enrollment material is not accepted outside deferred enrollment finalization.")
+
         agent_native_mt5 = provider_key in {"metatrader 5", "metatrader5", "mt5"} and not credential_reference
+        # Browser/API credential validation remains strict. Enrollment OAuth
+        # tokens arrive through the separate server-only argument above and
+        # are merged only into the in-memory runtime credential dictionary.
         desktop_credentials, persisted_credential_config = prepare_desktop_connection_credentials(
             provider=provider,
             credentials=credentials,
             credential_reference=credential_reference,
         )
+        if defer_runtime_activation and not native_connector_deferred:
+            # cTrader OAuth uses its dedicated server-held token bundle;
+            # native connector finalization intentionally has no OAuth tokens.
+            desktop_credentials.update(token_bundle)
         connection_name = " ".join(connection_name.strip().split())
-        bridge_definition = get_bridge_definition(provider)
-        pairing_supported = bool(bridge_definition.pairing_supported)
-        bridge_required = pairing_supported or bridge_definition.mode == DesktopConnectionMode.LOCAL_BRIDGE
-        waiting_for_bridge = bridge_required
+        if native_connector_deferred:
+            # Native enrollment has already paired the customer's connector
+            # with an Ed25519 proof. Do not create a second legacy bridge token
+            # or leave the canonical connection waiting for an MQL/HTTP bridge.
+            pairing_supported = False
+            bridge_required = False
+            waiting_for_bridge = False
+            bridge_configuration = {
+                "mode": "native_connector",
+                "name": None,
+                "version": None,
+                "pairing_supported": False,
+                "pairing_state": BridgePairingState.NOT_APPLICABLE.value,
+            }
+        else:
+            bridge_definition = get_bridge_definition(provider)
+            pairing_supported = bool(bridge_definition.pairing_supported)
+            bridge_required = pairing_supported or bridge_definition.mode == DesktopConnectionMode.LOCAL_BRIDGE
+            waiting_for_bridge = bridge_required
+            bridge_configuration = {
+                "mode": bridge_definition.mode.value,
+                "name": bridge_definition.bridge_name,
+                "version": bridge_definition.bridge_version,
+                "pairing_supported": pairing_supported,
+                "pairing_state": BridgePairingState.PENDING.value if pairing_supported else BridgePairingState.NOT_APPLICABLE.value,
+            }
         runtime_connection_id = f"{workspace_id}:{provider}:{connection_name}"
         existing = self._find_existing_connection_for_create(
             workspace_id=workspace_id,
@@ -8027,11 +8169,65 @@ class ProviderConnectionsService:
                     safe_credentials = strip_inline_ctrader_tokens(desktop_credentials)
                     safe_credentials.pop("client_id", None)
                     safe_credentials.pop("client_secret", None)
+                    if defer_runtime_activation:
+                        # The selected cTrader account ID is runtime material,
+                        # not ordinary JSON connection metadata.
+                        safe_credentials.pop("account_id", None)
+                        safe_credentials.pop("ctid_trader_account_id", None)
+                        safe_credentials.pop("ctidTraderAccountId", None)
                     persisted_credential_config = {
                         "credentials": safe_credentials,
                         CTRADER_OAUTH_VAULT_KEY: oauth_envelope,
                     }
+                if defer_runtime_activation:
+                    persisted_credential_config["ctrader_account_identity_ciphertext"] = str(ctrader_account_identity_ciphertext)
+                    persisted_credential_config["ctrader_enrollment_id"] = str(ctrader_enrollment_id)
+                    persisted_credential_config["ctrader_account_ref"] = str(ctrader_account_ref)
+                    projection = dict(ctrader_account_projection or {})
+                    if str(projection.get("account_ref") or "") != str(ctrader_account_ref):
+                        raise ValueError("The cTrader account projection does not match the selected opaque account reference.")
+                    persisted_credential_config["ctrader_account"] = projection
+                    # Raw provider account IDs must never be copied into
+                    # customer-visible connection projection metadata.
+                    for sensitive_key in ("account_id", "ctid_trader_account_id", "ctidTraderAccountId", "login"):
+                        persisted_credential_config["ctrader_account"].pop(sensitive_key, None)
+                    persisted_credential_config["ctrader_oauth_authorization"] = {
+                        "status": "ACTIVE",
+                        "authorized_by_user_id": int(actor_user_id) if actor_user_id is not None else None,
+                        "initiated_by_user_id": int(actor_user_id) if actor_user_id is not None else None,
+                        "scope": "accounts",
+                        "selected_at": ctrader_utc_now().isoformat(),
+                        "environment": str(environment).strip().lower(),
+                        "enrollment_id": str(ctrader_enrollment_id),
+                    }
                 desktop_credentials["token_expires_at"] = expires_at
+
+        if native_connector_deferred:
+            safe_credentials = dict(persisted_credential_config.get("credentials") or {})
+            for sensitive_key in (
+                "account_id", "ctid_trader_account_id", "ctidTraderAccountId",
+                "login", "password", "secret", "access_token", "refresh_token",
+            ):
+                safe_credentials.pop(sensitive_key, None)
+            projection = dict(native_account_projection or {})
+            if str(projection.get("account_ref") or "") != str(native_account_ref):
+                raise ValueError("The native account projection does not match the selected opaque account reference.")
+            for sensitive_key in (
+                "account_id", "ctid_trader_account_id", "ctidTraderAccountId",
+                "login", "password", "secret", "access_token", "refresh_token",
+            ):
+                projection.pop(sensitive_key, None)
+            persisted_credential_config = {
+                "credentials": safe_credentials,
+                "native_connector_enrollment": {
+                    "enrollment_id": str(native_connector_enrollment_id),
+                    "connector_id": str(native_connector_id),
+                    "account_identity_ciphertext": str(native_account_identity_ciphertext),
+                    "account_ref": str(native_account_ref),
+                    "account": projection,
+                    "approved_by_user_id": int(actor_user_id) if actor_user_id is not None else None,
+                },
+            }
 
         pairing_token: str | None = None
         if pairing_supported:
@@ -8065,15 +8261,8 @@ class ProviderConnectionsService:
             # Agent-native MT5 connections are deliberately inert on the hosted
             # API. Native attach/test/acquisition occurs on the approved Windows
             # Agent, never by enabling the legacy hosted MT5 adapter.
-            require_runtime=not agent_native_mt5,
+            require_runtime=not agent_native_mt5 and not defer_runtime_activation,
         )
-        bridge_configuration = {
-            "mode": bridge_definition.mode.value,
-            "name": bridge_definition.bridge_name,
-            "version": bridge_definition.bridge_version,
-            "pairing_supported": pairing_supported,
-            "pairing_state": BridgePairingState.PENDING.value if pairing_supported else BridgePairingState.NOT_APPLICABLE.value,
-        }
         if pairing_token is not None:
             bridge_configuration["pairing_token"] = pairing_token
 
@@ -8092,7 +8281,7 @@ class ProviderConnectionsService:
             },
             status=(
                 ConnectionStatus.WAITING_FOR_BRIDGE if waiting_for_bridge
-                else ConnectionStatus.DISCONNECTED if agent_native_mt5
+                else ConnectionStatus.DISCONNECTED if agent_native_mt5 or native_connector_deferred or defer_runtime_activation
                 else ConnectionStatus.CONNECTING
             ),
             health=ConnectionHealth.UNKNOWN,
@@ -8107,7 +8296,7 @@ class ProviderConnectionsService:
         if staged_existing is not None:
             return self._existing_desktop_create_response(staged_existing, workspace_id=workspace_id)
 
-        if staged:
+        if staged and not defer_runtime_activation:
             try:
                 self._ensure_desktop_engine_running()
             except Exception:
@@ -8118,7 +8307,7 @@ class ProviderConnectionsService:
                 raise
 
         runtime = RuntimeConnection(connection=runtime_connection, provider=desktop_provider)
-        if not waiting_for_bridge and not ctrader_oauth_pending and not agent_native_mt5 and not desktop_provider.connected:
+        if not defer_runtime_activation and not waiting_for_bridge and not ctrader_oauth_pending and not agent_native_mt5 and not desktop_provider.connected:
             try:
                 desktop_provider.connect()
             except Exception:
@@ -8137,7 +8326,7 @@ class ProviderConnectionsService:
             runtime_connection.status = ConnectionStatus.WAITING_FOR_BRIDGE
             runtime_connection.health = ConnectionHealth.UNKNOWN
             runtime_connection.connected = False
-        elif ctrader_oauth_pending or agent_native_mt5:
+        elif ctrader_oauth_pending or agent_native_mt5 or defer_runtime_activation:
             runtime_connection.status = ConnectionStatus.DISCONNECTED
             runtime_connection.health = ConnectionHealth.UNKNOWN
             runtime_connection.connected = False
@@ -8196,12 +8385,16 @@ class ProviderConnectionsService:
             created_at=runtime_connection.created_at,
             bridge_required=bridge_required,
             bridge_pairing_state=bridge_configuration["pairing_state"],
-            bridge_name=bridge_definition.bridge_name,
-            bridge_version=bridge_definition.bridge_version,
+            bridge_name=bridge_configuration.get("name"),
+            bridge_version=bridge_configuration.get("version"),
             bridge_download_url=(
                 f"/api/workspaces/{workspace_id}/provider-connections/"
                 f"{quote(runtime_connection.id, safe='')}/bridge/download"
-                if bridge_definition.template_path and pairing_token
+                if (
+                    not native_connector_deferred
+                    and bridge_definition.template_path
+                    and pairing_token
+                )
                 else None
             ),
             bridge_pairing_token=pairing_token,
