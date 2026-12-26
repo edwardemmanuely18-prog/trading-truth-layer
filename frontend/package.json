@@ -21,7 +21,8 @@
     "test:ti-overview-automatic-history": "node tests/trustIntelligenceOverviewAutomaticHistory.regression.mjs && node tests/trustIntelligenceOverviewAutomaticLoading.regression.mjs",
     "test:ti-projection-transport": "tsc --target ES2020 --lib ES2020,DOM --module commonjs --strict --skipLibCheck --outDir node_modules/.cache/ttl-ti-projection-transport-tests src/components/trust-intelligence-v2/trustIntelligenceWorkspaceProjectionTransport.ts tests/trustIntelligenceWorkspaceProjectionTransport.regression.ts && node node_modules/.cache/ttl-ti-projection-transport-tests/tests/trustIntelligenceWorkspaceProjectionTransport.regression.js",
     "test:ptl-artifact-proxy": "tsc --target ES2020 --lib ES2020,DOM --module commonjs --strict --skipLibCheck --outDir node_modules/.cache/ttl-ptl-artifact-proxy-tests src/lib/ptl-artifact-proxy.ts tests/ptlArtifactProxy.regression.ts && node node_modules/.cache/ttl-ptl-artifact-proxy-tests/tests/ptlArtifactProxy.regression.js && node tests/ptlArtifactProxySource.regression.mjs",
-    "test:ptl-publication-governance": "node tests/ptlPublicationGovernanceWorkspace.regression.mjs"
+    "test:ptl-publication-governance": "node tests/ptlPublicationGovernanceWorkspace.regression.mjs",
+    "test:active-workspace-landing": "tsc --target ES2020 --lib ES2020,DOM --module commonjs --strict --skipLibCheck --outDir node_modules/.cache/ttl-active-workspace-landing-tests src/lib/active-workspace-context.ts tests/activeWorkspaceLanding.regression.ts && node node_modules/.cache/ttl-active-workspace-landing-tests/tests/activeWorkspaceLanding.regression.js && node tests/activeWorkspaceContext.regression.mjs"
   },
   "dependencies": {
     "@sentry/nextjs": "^10.53.1",
