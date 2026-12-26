@@ -3,6 +3,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { apiFetch } from "@/lib/api";
+import {
+    clearCTraderOAuthCallbackContext,
+    rememberCTraderOAuthCallbackContext,
+} from "./ctraderOAuthCallbackContext";
 
 type ProviderConnectionRow = {
     id: string;
@@ -26,7 +30,6 @@ type Props = {
     createdConnectionId: string | null;
 };
 
-const OAUTH_CONTEXT_KEY = "ttl_ctrader_oauth_context";
 const CTRADER_AUTH_ORIGIN = "https://id.ctrader.com";
 const CTRADER_AUTH_PATH = "/my/settings/openapi/grantingaccess/";
 
@@ -87,6 +90,7 @@ export default function CTraderOAuthDesktopPanel({
         if (startingId) return;
         setStartingId(connection.id);
         setError("");
+        let pendingState: string | null = null;
         try {
             const response = await apiFetch<OAuthStartResponse>(
                 `/workspaces/${encodeURIComponent(String(workspaceId))}/provider-connections/${encodeURIComponent(connection.id)}/ctrader/oauth/start`,
@@ -136,15 +140,21 @@ export default function CTraderOAuthDesktopPanel({
                 throw new Error("The registered cTrader callback path does not match TTL's OAuth callback page.");
             }
 
-            // OAuth state is an opaque one-time CSRF correlation value, not an access credential.
-            // It is scoped to this tab and is compared exactly by the callback before token exchange.
-            window.sessionStorage.setItem(OAUTH_CONTEXT_KEY, JSON.stringify({
-                workspace_id: workspaceId,
-                connection_id: connection.id,
-                state: signedState,
-            }));
+            // Store only the signed one-time state and minimum connection context.
+            // A short-lived same-origin fallback supports callbacks opened by
+            // Spotware in a different tab; no provider tokens enter browser storage.
+            pendingState = signedState;
+            rememberCTraderOAuthCallbackContext({
+                kind: "legacy",
+                context: {
+                    workspace_id: workspaceId,
+                    connection_id: connection.id,
+                    state: signedState,
+                },
+            });
             window.location.assign(authorizationUrl.toString());
         } catch (err) {
+            if (pendingState) clearCTraderOAuthCallbackContext(pendingState);
             setError(err instanceof Error ? err.message : "Unable to start cTrader authorization.");
             setStartingId(null);
         }

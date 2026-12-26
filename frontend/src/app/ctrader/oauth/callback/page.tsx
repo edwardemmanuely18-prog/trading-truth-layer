@@ -3,18 +3,14 @@
 import { Suspense, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { apiFetch } from "@/lib/api";
-
-type LegacyOAuthCallbackContext = {
-  workspace_id: number;
-  connection_id: string;
-  state: string;
-};
-
-type EnrollmentOAuthCallbackContext = {
-  workspace_id: number;
-  enrollment_id: string;
-  state: string;
-};
+import {
+  clearCTraderOAuthCallbackContext,
+  consumeCTraderOAuthCallbackContext,
+} from "@/components/provider-connections/ctraderOAuthCallbackContext";
+import type {
+  EnrollmentCTraderOAuthCallbackContext,
+  LegacyCTraderOAuthCallbackContext,
+} from "@/components/provider-connections/ctraderOAuthCallbackContext";
 
 type AuthorizedAccount = {
   account_id: string;
@@ -49,8 +45,8 @@ function CallbackContent() {
   const started = useRef(false);
   const [status, setStatus] = useState("Completing cTrader authorization…");
   const [error, setError] = useState("");
-  const [legacyClaims, setLegacyClaims] = useState<LegacyOAuthCallbackContext | null>(null);
-  const [enrollmentClaims, setEnrollmentClaims] = useState<EnrollmentOAuthCallbackContext | null>(null);
+  const [legacyClaims, setLegacyClaims] = useState<LegacyCTraderOAuthCallbackContext | null>(null);
+  const [enrollmentClaims, setEnrollmentClaims] = useState<EnrollmentCTraderOAuthCallbackContext | null>(null);
   const [accounts, setAccounts] = useState<AuthorizedAccount[]>([]);
   const [snapshot, setSnapshot] = useState<EnrollmentDiscoverySnapshot | null>(null);
   const [selected, setSelected] = useState("");
@@ -70,52 +66,34 @@ function CallbackContent() {
     window.history.replaceState({}, document.title, window.location.pathname);
 
     if (providerError) {
-      window.sessionStorage.removeItem("ttl_ctrader_oauth_context");
-      window.sessionStorage.removeItem("ttl_ctrader_enrollment_oauth_context");
+      clearCTraderOAuthCallbackContext(returnedState || undefined);
       setError("cTrader did not complete authorization. Return to the workspace and start authorization again.");
       setStatus("Authorization was not completed.");
       return;
     }
 
     if (!code) {
+      clearCTraderOAuthCallbackContext(returnedState || undefined);
       setError("The cTrader callback did not include an authorization code. Start authorization again from the workspace.");
       setStatus("Authorization response incomplete.");
       return;
     }
 
-    // New connections use an enrollment-scoped callback. Existing saved
-    // connections retain the legacy connection-scoped reauthorization path.
-    const enrollmentRaw = window.sessionStorage.getItem("ttl_ctrader_enrollment_oauth_context");
-    if (enrollmentRaw) {
-      let context: EnrollmentOAuthCallbackContext;
-      try {
-        const stored = JSON.parse(enrollmentRaw) as Partial<EnrollmentOAuthCallbackContext>;
-        if (
-          !Number.isSafeInteger(Number(stored.workspace_id))
-          || Number(stored.workspace_id) <= 0
-          || typeof stored.enrollment_id !== "string"
-          || !stored.enrollment_id
-          || typeof stored.state !== "string"
-          || !stored.state
-        ) {
-          throw new Error("The initiating TTL enrollment session is incomplete. Start cTrader enrollment again.");
-        }
-        if (!returnedState || returnedState !== stored.state) {
-          throw new Error("The cTrader callback state does not match the enrollment started by this browser session.");
-        }
-        context = {
-          workspace_id: Number(stored.workspace_id),
-          enrollment_id: stored.enrollment_id,
-          state: returnedState,
-        };
-        setEnrollmentClaims(context);
-        window.sessionStorage.removeItem("ttl_ctrader_enrollment_oauth_context");
-      } catch (err) {
-        window.sessionStorage.removeItem("ttl_ctrader_enrollment_oauth_context");
-        setError(err instanceof Error ? err.message : "The cTrader enrollment state is invalid.");
-        setStatus("Authorization could not be validated.");
-        return;
-      }
+    // Resolve the initiating flow by the exact state returned by Spotware.
+    // The helper first accepts the original tab-scoped record and then checks a
+    // short-lived same-origin record for callbacks opened in a separate tab.
+    const callbackContext = consumeCTraderOAuthCallbackContext(returnedState);
+    if (!callbackContext) {
+      setError(
+        "The initiating TTL browser session is unavailable or expired. Restart cTrader authorization from the same workspace and keep site storage enabled.",
+      );
+      setStatus("Authorization could not be validated.");
+      return;
+    }
+
+    if (callbackContext.kind === "enrollment") {
+      const context = callbackContext.context;
+      setEnrollmentClaims(context);
 
       void (async () => {
         try {
@@ -163,40 +141,8 @@ function CallbackContent() {
       return;
     }
 
-    let context: LegacyOAuthCallbackContext;
-    try {
-      const storedRaw = window.sessionStorage.getItem("ttl_ctrader_oauth_context");
-      const stored = storedRaw ? JSON.parse(storedRaw) as Partial<LegacyOAuthCallbackContext> : null;
-      if (!returnedState) {
-        throw new Error("cTrader did not return the OAuth state parameter. TTL cannot securely correlate this authorization response. Start authorization again.");
-      }
-      if (
-        !stored
-        || !Number.isSafeInteger(Number(stored.workspace_id))
-        || Number(stored.workspace_id) <= 0
-        || typeof stored.connection_id !== "string"
-        || !stored.connection_id
-        || typeof stored.state !== "string"
-        || !stored.state
-      ) {
-        throw new Error("The initiating TTL browser session is unavailable. Start cTrader reauthorization again.");
-      }
-      if (returnedState !== stored.state) {
-        throw new Error("The cTrader callback state does not match the state created by this browser session.");
-      }
-      context = {
-        workspace_id: Number(stored.workspace_id),
-        connection_id: stored.connection_id,
-        state: returnedState,
-      };
-      setLegacyClaims(context);
-      window.sessionStorage.removeItem("ttl_ctrader_oauth_context");
-    } catch (err) {
-      window.sessionStorage.removeItem("ttl_ctrader_oauth_context");
-      setError(err instanceof Error ? err.message : "The authorization state is invalid.");
-      setStatus("Authorization could not be validated.");
-      return;
-    }
+    const context = callbackContext.context;
+    setLegacyClaims(context);
 
     void (async () => {
       try {

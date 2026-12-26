@@ -21,6 +21,8 @@ on:
       - "backend/tests/provider_connections/**"
       - "frontend/src/app/workspace/**/provider-connections/**"
       - "frontend/src/components/provider-connections/**"
+      - "frontend/src/app/ctrader/oauth/callback/**"
+      - "frontend/tests/ctraderOAuthCallbackContext.regression.ts"
       - "frontend/src/lib/api.ts"
       - ".github/workflows/provider-connections-regression.yml"
 
@@ -91,6 +93,9 @@ jobs:
 
       - name: Install frontend dependencies
         run: npm ci
+
+      - name: cTrader OAuth callback-context regression
+        run: npm run test:ctrader-oauth-context
 
       - name: Focused Provider Connections ESLint
         run: |
