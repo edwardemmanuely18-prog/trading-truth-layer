@@ -696,8 +696,8 @@ function PTLAnalyticsSection({
               {!displayedSourceRows.length ? <p className="mt-3 text-xs text-slate-600">No source-reported values were disclosed in the current claim snapshot. Inventory counts do not imply values were supplied.</p> : null}
             </section>
           </div>
-          {analytics.warnings.length || analytics.limitations.length ? (
-            <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-[10px] leading-5 text-amber-950">{[...analytics.warnings, ...analytics.limitations].filter(Boolean).slice(0, 3).join(" ")}</p>
+          {(analytics?.warnings?.length ?? 0) || (analytics?.limitations?.length ?? 0) ? (
+            <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-[10px] leading-5 text-amber-950">{[...(analytics?.warnings ?? []), ...(analytics?.limitations ?? [])].filter(Boolean).slice(0, 3).join(" ")}</p>
           ) : null}
         </>
       )}
@@ -1409,11 +1409,13 @@ function PTLEventsTimelineSection({
   const questions = detailRecord(cei.questions);
   const requirementSummary = detailRecord(cei.requirement_summary);
   const evidenceTimeline = detailRecord(sections.evidence_timeline);
+  const decisionIntelligence = detailRecord(sections.decision_intelligence);
+  const evidenceQuality = detailRecord(sections.evidence_quality);
   const evidenceItems = summaryItems(evidenceTimeline.items) as TimelineEventRecord[];
-  const keyFindings = summaryItems(detailRecord(sections.key_findings).items);
-  const supportingFindings = summaryItems(detailRecord(sections.strengths).items);
-  const observedControls = summaryItems(detailRecord(sections.observed_controls).items);
-  const observedRisks = summaryItems(detailRecord(sections.observed_risks).items);
+  const keyFindings = summaryItems(detailRecord(decisionIntelligence.key_findings).items);
+  const supportingFindings = summaryItems(detailRecord(decisionIntelligence.strengths).items);
+  const observedControls = summaryItems(detailRecord(evidenceQuality.observed_controls).items);
+  const observedRisks = summaryItems(detailRecord(evidenceQuality.observed_risks).items);
   const visiblePoints = [...keyFindings, ...supportingFindings, ...observedRisks, ...observedControls].slice(0, 4);
   const assessedCount = summaryCount(requirementSummary.evaluated_requirement_count);
   const totalCount = summaryCount(requirementSummary.profile_requirement_count);
