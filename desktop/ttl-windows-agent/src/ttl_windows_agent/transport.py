@@ -359,7 +359,6 @@ class AgentTransportClient:
 
                         recoverable_codes = {
                             "connector_credential_expired",
-                            "connector_credential_invalid",
                         }
                         if not (
                             isinstance(heartbeat_error, ProviderConnectorIdentityError)
