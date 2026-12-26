@@ -648,7 +648,7 @@ _PROFILE_BLOCKED_KEYS = frozenset({
 })
 
 
-def _profile_safe_value(value: Any, *, depth: int = 0) -> Any:
+def _profile_safe_value(value: Any, *, depth: int = 0, max_list_items: int = 40) -> Any:
     """Bound JSON-safe domain output for the internal, read-only PTL profile."""
     if value is None or isinstance(value, (bool, int)):
         return value
@@ -666,17 +666,17 @@ def _profile_safe_value(value: Any, *, depth: int = 0) -> Any:
             normalized = key.lower().replace("-", "_")
             if not key or normalized in _PROFILE_BLOCKED_KEYS:
                 continue
-            safe = _profile_safe_value(raw_value, depth=depth + 1)
+            safe = _profile_safe_value(raw_value, depth=depth + 1, max_list_items=max_list_items)
             if safe is not None:
                 output[key] = safe
         return output
     if isinstance(value, (list, tuple)):
         return [
-            safe for raw in list(value)[:40]
-            if (safe := _profile_safe_value(raw, depth=depth + 1)) is not None
+            safe for raw in list(value)[:max(0, min(int(max_list_items), 200))]
+            if (safe := _profile_safe_value(raw, depth=depth + 1, max_list_items=max_list_items)) is not None
         ]
     if hasattr(value, "value"):
-        return _profile_safe_value(value.value, depth=depth + 1)
+        return _profile_safe_value(value.value, depth=depth + 1, max_list_items=max_list_items)
     if hasattr(value, "isoformat"):
         try:
             return value.isoformat()
@@ -1150,6 +1150,11 @@ def get_institutional_subject_claim_version_evidence_market_dependencies(
         "relationship_edges", "relationship_summary", "materialization_status",
         "intelligence_version", "generated_at",
     )
+    raw_relationship_edges = relationships.get("relationship_edges")
+    relationship_edges_total = (
+        len(raw_relationship_edges) if isinstance(raw_relationship_edges, (list, tuple)) else 0
+    )
+    projected_relationship_edges = _profile_safe_value(raw_relationship_edges, max_list_items=160) or []
     dependencies = {
         "availability": "AVAILABLE" if any(relationships.get(key) for key in dependency_fields) else "NOT_REPORTED",
         "owner": "CLAIM_OPERATIONS",
@@ -1157,7 +1162,9 @@ def get_institutional_subject_claim_version_evidence_market_dependencies(
         "consumed_by": _profile_safe_value(relationships.get("consumed_by")) or [],
         "depends_on": _profile_safe_value(relationships.get("depends_on")) or [],
         "related_claims": _profile_safe_value(relationships.get("related_claims")) or [],
-        "relationship_edges": _profile_safe_value(relationships.get("relationship_edges")) or [],
+        "relationship_edges": projected_relationship_edges,
+        "relationship_edges_total": relationship_edges_total,
+        "relationship_edges_truncated": relationship_edges_total > len(projected_relationship_edges),
         "relationship_summary": _profile_safe_value(relationships.get("relationship_summary")),
         "materialization_status": _profile_safe_value(relationships.get("materialization_status")),
         "intelligence_version": _profile_safe_value(relationships.get("intelligence_version")),
