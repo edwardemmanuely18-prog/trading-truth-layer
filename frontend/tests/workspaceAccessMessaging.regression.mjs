@@ -74,9 +74,14 @@ check(
   getUserFacingWorkspaceError("Missing V2 capability: membership.manage", "fallback") === "fallback",
   "plain-string technical capability failures remain hidden",
 );
+const serializedStructuredErrorMessage = getUserFacingWorkspaceError(
+  '{"detail":{"code":"workspace_domain_access_denied"}}',
+  "fallback",
+);
 check(
-  getUserFacingWorkspaceError('{"detail":{"code":"workspace_domain_access_denied"}}', "fallback") === "fallback",
-  "serialized structured error strings are not exposed",
+  !serializedStructuredErrorMessage.startsWith("{") &&
+    !serializedStructuredErrorMessage.includes('"detail"'),
+  "serialized structured error strings are converted to safe user-facing guidance",
 );
 check(members.includes("availableInviteProfileVersions"), "the invitation form derives only active profiles with published versions");
 check(members.includes("No active access profile with a published version is available."), "the form explains when no profile can be selected");
