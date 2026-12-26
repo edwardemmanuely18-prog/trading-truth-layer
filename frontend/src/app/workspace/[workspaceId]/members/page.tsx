@@ -188,8 +188,7 @@ function WorkspaceMembersPageContent() {
       grant.domain === editElevatedDomain &&
       grant.action === editElevatedAction &&
       Number(grant.scope?.id) === Number(editElevatedScopeId) &&
-      ["pending_approval", "active", "suspended"].includes(grant.status) &&
-      (!grant.expires_at || new Date(grant.expires_at).getTime() > Date.now())
+      ["pending_approval", "active", "suspended"].includes(grant.status)
     ),
     [selectedMember, editElevatedDomain, editElevatedAction, editElevatedScopeId],
   );
