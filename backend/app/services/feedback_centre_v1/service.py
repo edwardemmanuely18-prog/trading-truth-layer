@@ -16,14 +16,23 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models.feedback_centre_v1 import (
+    FeedbackAssignmentV1,
     FeedbackAttachmentV1,
     FeedbackCategoryV1,
+    FeedbackDecisionV1,
     FeedbackEventV1,
     FeedbackItemV1,
+    FeedbackLinkV1,
     FeedbackMessageV1,
+    FeedbackPlatformAccessGrantV1,
 )
 from app.services.audit_service import log_audit_event
 from app.services.feedback_centre_v1.customer_projection import _customer_item, _customer_timeline_event
+from app.services.feedback_centre_v1.operations_contracts import (
+    customer_status_for_workflow,
+    validate_feedback_target_uri,
+    validate_feedback_workflow_transition,
+)
 from app.services.feedback_centre_v1.forms import (
     FORM_VERSION,
     get_feedback_form_catalogue,
@@ -1175,6 +1184,570 @@ def require_active_platform_feedback_grant(db: Session, *, user_id: int, capabil
         raise FeedbackAccessDenied("FEEDBACK_PLATFORM_CAPABILITY_REQUIRED")
 
 
+
+
+def has_active_platform_feedback_grant(
+    db: Session,
+    *,
+    user_id: int,
+    capability_code: str,
+) -> bool:
+    now = _utcnow()
+    return db.query(FeedbackPlatformAccessGrantV1.grant_id).filter(
+        FeedbackPlatformAccessGrantV1.user_id == user_id,
+        FeedbackPlatformAccessGrantV1.capability_code == capability_code,
+        FeedbackPlatformAccessGrantV1.grant_status == "ACTIVE",
+        FeedbackPlatformAccessGrantV1.effective_from <= now,
+        or_(
+            FeedbackPlatformAccessGrantV1.expires_at.is_(None),
+            FeedbackPlatformAccessGrantV1.expires_at > now,
+        ),
+        FeedbackPlatformAccessGrantV1.revoked_at.is_(None),
+    ).first() is not None
+
+
+def require_any_active_platform_feedback_grant(
+    db: Session,
+    *,
+    user_id: int,
+    capability_codes: tuple[str, ...],
+) -> str:
+    now = _utcnow()
+    grant = db.query(FeedbackPlatformAccessGrantV1.capability_code).filter(
+        FeedbackPlatformAccessGrantV1.user_id == user_id,
+        FeedbackPlatformAccessGrantV1.capability_code.in_(capability_codes),
+        FeedbackPlatformAccessGrantV1.grant_status == "ACTIVE",
+        FeedbackPlatformAccessGrantV1.effective_from <= now,
+        or_(
+            FeedbackPlatformAccessGrantV1.expires_at.is_(None),
+            FeedbackPlatformAccessGrantV1.expires_at > now,
+        ),
+        FeedbackPlatformAccessGrantV1.revoked_at.is_(None),
+    ).order_by(FeedbackPlatformAccessGrantV1.capability_code.asc()).first()
+    if grant is None:
+        raise FeedbackAccessDenied("FEEDBACK_PLATFORM_CAPABILITY_REQUIRED")
+    return str(grant[0])
+
+
+def _platform_feedback_item_for_update(
+    db: Session,
+    *,
+    feedback_id: UUID,
+) -> FeedbackItemV1:
+    item = (
+        db.query(FeedbackItemV1)
+        .filter(FeedbackItemV1.feedback_id == feedback_id)
+        .with_for_update()
+        .first()
+    )
+    if item is None:
+        raise FeedbackNotFound("FEEDBACK_NOT_FOUND")
+    return item
+
+
+def _check_expected_feedback_version(item: FeedbackItemV1, expected_row_version: int) -> None:
+    if item.row_version != expected_row_version:
+        raise FeedbackConflict("FEEDBACK_ROW_VERSION_CONFLICT")
+
+
+def _add_platform_feedback_event(
+    db: Session,
+    *,
+    item: FeedbackItemV1,
+    user_id: int,
+    event_code: str,
+    from_status: str | None,
+    to_status: str | None,
+    safe_metadata: dict[str, Any] | None = None,
+) -> FeedbackEventV1:
+    event = FeedbackEventV1(
+        feedback_id=item.feedback_id,
+        workspace_id=item.workspace_id,
+        event_code=event_code,
+        actor_user_id=user_id,
+        actor_kind="TTL_STAFF",
+        from_status=from_status,
+        to_status=to_status,
+        visibility_class="INTERNAL_ONLY",
+        safe_metadata_json=safe_metadata or {},
+    )
+    db.add(event)
+    db.flush()
+    return event
+
+
+def _audit_feedback_operation(
+    *,
+    event_type: str,
+    item: FeedbackItemV1,
+    user_id: int,
+    old_state: dict[str, Any],
+    new_state: dict[str, Any],
+    metadata: dict[str, Any] | None = None,
+) -> None:
+    log_audit_event(
+        None,
+        event_type=event_type,
+        entity_type="feedback_item",
+        entity_id=str(item.feedback_id),
+        actor_id=str(user_id),
+        workspace_id=str(item.workspace_id),
+        old_state=old_state,
+        new_state=new_state,
+        metadata=metadata or {},
+        commit=False,
+    )
+
+
+def get_platform_feedback_item(db: Session, *, feedback_id: UUID) -> dict[str, Any]:
+    item = (
+        db.query(FeedbackItemV1)
+        .filter(FeedbackItemV1.feedback_id == feedback_id)
+        .first()
+    )
+    if item is None:
+        raise FeedbackNotFound("FEEDBACK_NOT_FOUND")
+
+    messages = db.query(FeedbackMessageV1).filter(
+        FeedbackMessageV1.feedback_id == feedback_id,
+        FeedbackMessageV1.workspace_id == item.workspace_id,
+    ).order_by(FeedbackMessageV1.created_at.asc(), FeedbackMessageV1.message_id.asc()).all()
+    events = db.query(FeedbackEventV1).filter(
+        FeedbackEventV1.feedback_id == feedback_id,
+        FeedbackEventV1.workspace_id == item.workspace_id,
+    ).order_by(FeedbackEventV1.occurred_at.asc(), FeedbackEventV1.event_id.asc()).all()
+    assignments = db.query(FeedbackAssignmentV1).filter(
+        FeedbackAssignmentV1.feedback_id == feedback_id,
+        FeedbackAssignmentV1.workspace_id == item.workspace_id,
+    ).order_by(FeedbackAssignmentV1.effective_from.asc(), FeedbackAssignmentV1.assignment_id.asc()).all()
+    decisions = db.query(FeedbackDecisionV1).filter(
+        FeedbackDecisionV1.feedback_id == feedback_id,
+        FeedbackDecisionV1.workspace_id == item.workspace_id,
+    ).order_by(FeedbackDecisionV1.decision_version.asc()).all()
+    links = db.query(FeedbackLinkV1).filter(
+        FeedbackLinkV1.feedback_id == feedback_id,
+        FeedbackLinkV1.workspace_id == item.workspace_id,
+    ).order_by(FeedbackLinkV1.created_at.asc(), FeedbackLinkV1.link_id.asc()).all()
+
+    return {
+        "item": {
+            "feedback_id": item.feedback_id,
+            "workspace_id": item.workspace_id,
+            "submitter_user_id": item.submitter_user_id,
+            "public_reference": item.public_reference,
+            "feedback_type_code": item.feedback_type_code,
+            "sentiment_code": item.sentiment_code,
+            "product_area_code": item.product_area_code,
+            "title": item.title,
+            "description": item.description,
+            "expected_outcome": item.expected_outcome,
+            "actual_outcome": item.actual_outcome,
+            "reproduction_steps": item.reproduction_steps,
+            "frequency_code": item.frequency_code,
+            "user_impact": item.user_impact,
+            "form_answers": item.form_answers_json or {},
+            "visibility": item.visibility,
+            "workflow_status": item.workflow_status,
+            "user_reported_impact": item.user_reported_impact,
+            "internal_severity": item.internal_severity,
+            "internal_priority": item.internal_priority,
+            "assigned_team_code": item.assigned_team_code,
+            "customer_status_label": item.customer_status_label,
+            "customer_status_summary": item.customer_status_summary,
+            "customer_decision_code": item.customer_decision_code,
+            "customer_decision_rationale": item.customer_decision_rationale,
+            "decision_visibility": item.decision_visibility,
+            "route_key": item.route_key,
+            "release_identifier": item.release_identifier,
+            "row_version": item.row_version,
+            "created_at": item.created_at,
+            "updated_at": item.updated_at,
+            "resolved_at": item.resolved_at,
+            "closed_at": item.closed_at,
+        },
+        "messages": [
+            {
+                "message_id": message.message_id,
+                "author_user_id": message.author_user_id,
+                "author_kind": message.author_kind,
+                "visibility_class": message.visibility_class,
+                "body_text": message.body_text,
+                "created_at": message.created_at,
+            }
+            for message in messages
+        ],
+        "events": [
+            {
+                "event_id": event.event_id,
+                "event_code": event.event_code,
+                "actor_user_id": event.actor_user_id,
+                "actor_kind": event.actor_kind,
+                "from_status": event.from_status,
+                "to_status": event.to_status,
+                "visibility_class": event.visibility_class,
+                "safe_metadata": event.safe_metadata_json or {},
+                "occurred_at": event.occurred_at,
+            }
+            for event in events
+        ],
+        "assignments": [
+            {
+                "assignment_id": assignment.assignment_id,
+                "assigned_user_id": assignment.assigned_user_id,
+                "assigned_team_code": assignment.assigned_team_code,
+                "assigned_by_user_id": assignment.assigned_by_user_id,
+                "assignment_reason": assignment.assignment_reason,
+                "effective_from": assignment.effective_from,
+                "effective_to": assignment.effective_to,
+            }
+            for assignment in assignments
+        ],
+        "decisions": [
+            {
+                "decision_id": decision.decision_id,
+                "decision_code": decision.decision_code,
+                "internal_rationale": decision.internal_rationale,
+                "customer_rationale": decision.customer_rationale,
+                "customer_visible": decision.customer_visible,
+                "decision_version": decision.decision_version,
+                "decided_by_user_id": decision.decided_by_user_id,
+                "created_at": decision.created_at,
+            }
+            for decision in decisions
+        ],
+        "links": [
+            {
+                "link_id": link.link_id,
+                "link_kind": link.link_kind,
+                "target_system": link.target_system,
+                "target_reference": link.target_reference,
+                "target_uri": link.target_uri,
+                "link_status": link.link_status,
+                "created_by_user_id": link.created_by_user_id,
+                "created_at": link.created_at,
+                "retired_at": link.retired_at,
+            }
+            for link in links
+        ],
+    }
+
+
+def assign_platform_feedback_item(
+    db: Session,
+    *,
+    feedback_id: UUID,
+    user_id: int,
+    expected_row_version: int,
+    assigned_user_id: int | None,
+    assigned_team_code: str | None,
+    assignment_reason: str,
+) -> dict[str, Any]:
+    item = _platform_feedback_item_for_update(db, feedback_id=feedback_id)
+    _check_expected_feedback_version(item, expected_row_version)
+    if assigned_user_id is not None and not has_active_platform_feedback_grant(
+        db, user_id=assigned_user_id, capability_code="feedback.triage"
+    ):
+        raise ValueError("FEEDBACK_ASSIGNMENT_TARGET_NOT_AN_ACTIVE_OPERATOR")
+
+    now = _utcnow()
+    active = db.query(FeedbackAssignmentV1).filter(
+        FeedbackAssignmentV1.feedback_id == feedback_id,
+        FeedbackAssignmentV1.workspace_id == item.workspace_id,
+        FeedbackAssignmentV1.effective_to.is_(None),
+    ).with_for_update().first()
+    if active is not None:
+        active.effective_to = now
+
+    assignment = FeedbackAssignmentV1(
+        feedback_id=feedback_id,
+        workspace_id=item.workspace_id,
+        assigned_user_id=assigned_user_id,
+        assigned_team_code=assigned_team_code,
+        assigned_by_user_id=user_id,
+        assignment_reason=assignment_reason,
+        effective_from=now,
+    )
+    old_state = {"assigned_team_code": item.assigned_team_code}
+    item.assigned_team_code = assigned_team_code
+    item.row_version += 1
+    item.updated_at = now
+    db.add(assignment)
+    db.flush()
+    _add_platform_feedback_event(
+        db,
+        item=item,
+        user_id=user_id,
+        event_code="ASSIGNMENT_CHANGED",
+        from_status=item.workflow_status,
+        to_status=item.workflow_status,
+        safe_metadata={"assignment_id": str(assignment.assignment_id), "assigned_user_id": assigned_user_id, "assigned_team_code": assigned_team_code},
+    )
+    _audit_feedback_operation(
+        event_type="FEEDBACK_ASSIGNMENT_CHANGED",
+        item=item,
+        user_id=user_id,
+        old_state=old_state,
+        new_state={"assigned_user_id": assigned_user_id, "assigned_team_code": assigned_team_code, "row_version": item.row_version},
+        metadata={"assignment_id": str(assignment.assignment_id)},
+    )
+    db.commit()
+    db.refresh(assignment)
+    return {"assignment_id": assignment.assignment_id, "row_version": item.row_version}
+
+
+def update_platform_feedback_workflow(
+    db: Session,
+    *,
+    feedback_id: UUID,
+    user_id: int,
+    expected_row_version: int,
+    workflow_status: str,
+    internal_severity: str | None,
+    internal_priority: str | None,
+    customer_status_summary: str | None,
+) -> dict[str, Any]:
+    item = _platform_feedback_item_for_update(db, feedback_id=feedback_id)
+    _check_expected_feedback_version(item, expected_row_version)
+    previous = item.workflow_status
+    validate_feedback_workflow_transition(previous, workflow_status)
+    label, default_summary = customer_status_for_workflow(workflow_status)
+    now = _utcnow()
+    old_state = {
+        "workflow_status": previous,
+        "internal_severity": item.internal_severity,
+        "internal_priority": item.internal_priority,
+        "customer_status_label": item.customer_status_label,
+    }
+    item.workflow_status = workflow_status
+    item.internal_severity = internal_severity
+    item.internal_priority = internal_priority
+    item.customer_status_label = label
+    item.customer_status_summary = customer_status_summary if customer_status_summary is not None else default_summary
+    item.resolved_at = now if workflow_status == "RESOLVED" else None
+    item.closed_at = now if workflow_status == "CLOSED" else None
+    item.row_version += 1
+    item.updated_at = now
+    _add_platform_feedback_event(
+        db,
+        item=item,
+        user_id=user_id,
+        event_code="WORKFLOW_STATUS_CHANGED",
+        from_status=previous,
+        to_status=workflow_status,
+        safe_metadata={"row_version": item.row_version},
+    )
+    _audit_feedback_operation(
+        event_type="FEEDBACK_WORKFLOW_STATUS_CHANGED",
+        item=item,
+        user_id=user_id,
+        old_state=old_state,
+        new_state={
+            "workflow_status": workflow_status,
+            "internal_severity": internal_severity,
+            "internal_priority": internal_priority,
+            "customer_status_label": label,
+            "row_version": item.row_version,
+        },
+    )
+    db.commit()
+    return {
+        "feedback_id": item.feedback_id,
+        "workflow_status": item.workflow_status,
+        "customer_status_label": item.customer_status_label,
+        "customer_status_summary": item.customer_status_summary,
+        "row_version": item.row_version,
+    }
+
+
+def add_platform_feedback_message(
+    db: Session,
+    *,
+    feedback_id: UUID,
+    user_id: int,
+    body_text: str,
+    visibility_class: str,
+) -> dict[str, Any]:
+    item = _platform_feedback_item_for_update(db, feedback_id=feedback_id)
+    if visibility_class not in {"INTERNAL_ONLY", "CUSTOMER_VISIBLE"}:
+        raise ValueError("FEEDBACK_MESSAGE_VISIBILITY_INVALID")
+    if visibility_class == "CUSTOMER_VISIBLE" and item.workflow_status in {"RESOLVED", "CLOSED", "DUPLICATE"}:
+        raise FeedbackConflict("FEEDBACK_REPLY_WINDOW_CLOSED")
+    message = FeedbackMessageV1(
+        feedback_id=feedback_id,
+        workspace_id=item.workspace_id,
+        author_user_id=user_id,
+        author_kind="TTL_STAFF",
+        visibility_class=visibility_class,
+        body_text=body_text,
+    )
+    db.add(message)
+    db.flush()
+    _add_platform_feedback_event(
+        db,
+        item=item,
+        user_id=user_id,
+        event_code="INTERNAL_NOTE_ADDED" if visibility_class == "INTERNAL_ONLY" else "CUSTOMER_RESPONSE_SENT",
+        from_status=item.workflow_status,
+        to_status=item.workflow_status,
+        safe_metadata={"message_id": str(message.message_id), "visibility_class": visibility_class},
+    )
+    _audit_feedback_operation(
+        event_type="FEEDBACK_INTERNAL_NOTE_ADDED" if visibility_class == "INTERNAL_ONLY" else "FEEDBACK_CUSTOMER_RESPONSE_SENT",
+        item=item,
+        user_id=user_id,
+        old_state={},
+        new_state={"message_id": str(message.message_id), "visibility_class": visibility_class},
+    )
+    db.commit()
+    db.refresh(message)
+    return {
+        "message_id": message.message_id,
+        "author_kind": message.author_kind,
+        "visibility_class": message.visibility_class,
+        "body_text": message.body_text,
+        "created_at": message.created_at,
+    }
+
+
+def create_platform_feedback_decision(
+    db: Session,
+    *,
+    feedback_id: UUID,
+    user_id: int,
+    expected_row_version: int,
+    decision_code: str,
+    internal_rationale: str,
+    customer_visibility: str,
+    customer_rationale: str | None,
+) -> dict[str, Any]:
+    item = _platform_feedback_item_for_update(db, feedback_id=feedback_id)
+    _check_expected_feedback_version(item, expected_row_version)
+    if item.workflow_status == "CLOSED":
+        raise FeedbackConflict("FEEDBACK_DECISION_NOT_AVAILABLE")
+    prior = db.query(FeedbackDecisionV1).filter(
+        FeedbackDecisionV1.feedback_id == feedback_id,
+        FeedbackDecisionV1.workspace_id == item.workspace_id,
+    ).order_by(FeedbackDecisionV1.decision_version.desc()).first()
+    decision = FeedbackDecisionV1(
+        feedback_id=feedback_id,
+        workspace_id=item.workspace_id,
+        decision_code=decision_code,
+        internal_rationale=internal_rationale,
+        customer_rationale=customer_rationale,
+        customer_visible=customer_visibility != "HIDDEN",
+        decided_by_user_id=user_id,
+        supersedes_decision_id=prior.decision_id if prior is not None else None,
+        decision_version=(prior.decision_version + 1) if prior is not None else 1,
+    )
+    item.customer_decision_code = decision_code if customer_visibility != "HIDDEN" else None
+    item.customer_decision_rationale = customer_rationale if customer_visibility != "HIDDEN" else None
+    item.decision_visibility = customer_visibility
+    item.row_version += 1
+    item.updated_at = _utcnow()
+    db.add(decision)
+    db.flush()
+    _add_platform_feedback_event(
+        db,
+        item=item,
+        user_id=user_id,
+        event_code="DECISION_RECORDED",
+        from_status=item.workflow_status,
+        to_status=item.workflow_status,
+        safe_metadata={"decision_id": str(decision.decision_id), "decision_version": decision.decision_version, "customer_visible": decision.customer_visible},
+    )
+    _audit_feedback_operation(
+        event_type="FEEDBACK_DECISION_RECORDED",
+        item=item,
+        user_id=user_id,
+        old_state={},
+        new_state={"decision_code": decision_code, "decision_version": decision.decision_version, "decision_visibility": customer_visibility, "row_version": item.row_version},
+        metadata={"decision_id": str(decision.decision_id)},
+    )
+    db.commit()
+    db.refresh(decision)
+    return {
+        "decision_id": decision.decision_id,
+        "feedback_id": feedback_id,
+        "decision_code": decision.decision_code,
+        "decision_version": decision.decision_version,
+        "customer_visible": decision.customer_visible,
+        "decision_visibility": customer_visibility,
+        "row_version": item.row_version,
+    }
+
+
+def create_platform_feedback_link(
+    db: Session,
+    *,
+    feedback_id: UUID,
+    user_id: int,
+    expected_row_version: int,
+    link_kind: str,
+    target_system: str,
+    target_reference: str,
+    target_uri: str | None,
+) -> dict[str, Any]:
+    item = _platform_feedback_item_for_update(db, feedback_id=feedback_id)
+    _check_expected_feedback_version(item, expected_row_version)
+    normalized_uri = validate_feedback_target_uri(target_uri)
+    reference = target_reference.strip()
+    if not reference:
+        raise ValueError("FEEDBACK_LINK_REFERENCE_REQUIRED")
+    duplicate = db.query(FeedbackLinkV1).filter(
+        FeedbackLinkV1.feedback_id == feedback_id,
+        FeedbackLinkV1.workspace_id == item.workspace_id,
+        FeedbackLinkV1.link_kind == link_kind,
+        FeedbackLinkV1.target_system == target_system,
+        FeedbackLinkV1.target_reference == reference,
+        FeedbackLinkV1.link_status == "ACTIVE",
+    ).first()
+    if duplicate is not None:
+        raise FeedbackConflict("FEEDBACK_LINK_ALREADY_ACTIVE")
+    link = FeedbackLinkV1(
+        feedback_id=feedback_id,
+        workspace_id=item.workspace_id,
+        link_kind=link_kind,
+        target_system=target_system,
+        target_reference=reference,
+        target_uri=normalized_uri,
+        link_status="ACTIVE",
+        created_by_user_id=user_id,
+    )
+    item.row_version += 1
+    item.updated_at = _utcnow()
+    db.add(link)
+    db.flush()
+    _add_platform_feedback_event(
+        db,
+        item=item,
+        user_id=user_id,
+        event_code="ENGINEERING_LINK_ADDED",
+        from_status=item.workflow_status,
+        to_status=item.workflow_status,
+        safe_metadata={"link_id": str(link.link_id), "link_kind": link_kind, "target_system": target_system, "target_reference": reference},
+    )
+    _audit_feedback_operation(
+        event_type="FEEDBACK_ENGINEERING_LINK_ADDED",
+        item=item,
+        user_id=user_id,
+        old_state={},
+        new_state={"link_kind": link_kind, "target_system": target_system, "target_reference": reference, "row_version": item.row_version},
+        metadata={"link_id": str(link.link_id)},
+    )
+    db.commit()
+    db.refresh(link)
+    return {
+        "link_id": link.link_id,
+        "feedback_id": feedback_id,
+        "link_kind": link.link_kind,
+        "target_system": link.target_system,
+        "target_reference": link.target_reference,
+        "target_uri": link.target_uri,
+        "link_status": link.link_status,
+        "created_at": link.created_at,
+        "row_version": item.row_version,
+    }
+
 def list_platform_feedback_queue(
     db: Session,
     *,
@@ -1199,6 +1772,8 @@ def list_platform_feedback_queue(
         "user_reported_impact": row.user_reported_impact,
         "internal_severity": row.internal_severity,
         "internal_priority": row.internal_priority,
+        "assigned_team_code": row.assigned_team_code,
+        "row_version": row.row_version,
         "created_at": row.created_at,
         "updated_at": row.updated_at,
     } for row in rows]
