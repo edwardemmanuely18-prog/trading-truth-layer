@@ -663,6 +663,39 @@ def test_enrollment_enables_ctrader_but_rejects_unapproved_adapters(enrollment_c
     assert tradestation.value.code == "provider_not_available"
 
 
+@pytest.mark.parametrize(
+    ("provider_key", "expected_availability"),
+    [
+        ("tradestation", "external_approval_required"),
+        ("metatrader_4", "connector_implementation_pending"),
+        ("metatrader_5", "connector_implementation_pending"),
+        ("motivewave", "connector_implementation_pending"),
+        ("ninjatrader", "connector_implementation_pending"),
+        ("quantower", "connector_implementation_pending"),
+        ("sierra_chart", "connector_implementation_pending"),
+        ("multicharts", "edition_confirmation_required"),
+        ("interactive_brokers", "connector_implementation_pending"),
+        ("trading_technologies", "runtime_unavailable"),
+    ],
+)
+def test_provider_catalog_keeps_unaccepted_native_vendors_unavailable(
+    enrollment_context,
+    provider_key,
+    expected_availability,
+):
+    service, db = enrollment_context
+    assert PROVIDER_ENROLLMENT_CATALOG[provider_key]["availability"] == expected_availability
+
+    with pytest.raises(ProviderEnrollmentError) as rejected:
+        _create(
+            service,
+            db,
+            provider_key=provider_key,
+            idempotency_key="unavailable-" + provider_key.replace("_", "-") + "-01",
+        )
+    assert rejected.value.code == "provider_not_available"
+
+
 def test_enrollment_metadata_is_allowlisted_and_cannot_override_system_fields(enrollment_context):
     service, db = enrollment_context
 
