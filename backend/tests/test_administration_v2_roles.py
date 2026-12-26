@@ -17,6 +17,7 @@ from app.services.administration_v2.access_profiles import (
     SYSTEM_ACCESS_PROFILE_TEMPLATES,
     LEGACY_SYSTEM_ACCESS_PROFILE_TEMPLATES,
     normalize_profile_domain_access,
+    require_complete_profile_domain_matrix,
     permission_architecture,
     profile_content_hash,
 )
@@ -63,6 +64,24 @@ def test_profile_matrix_rejects_unknown_access_level():
             {"domain": "dashboard", "access_level": "owner"},
         ])
     assert error.value.status_code == 422
+
+
+def test_complete_profile_domain_matrix_requires_all_nine_domains_once():
+    complete = [
+        {"domain": domain, "access_level": "no_access"}
+        for domain in DOMAIN_KEYS
+    ]
+    assert set(require_complete_profile_domain_matrix(complete)) == set(DOMAIN_KEYS)
+
+    with pytest.raises(HTTPException) as missing:
+        require_complete_profile_domain_matrix(complete[:-1])
+    assert missing.value.status_code == 422
+    assert "all nine domains" in str(missing.value.detail)
+
+    duplicate = complete[:-1] + [{"domain": "dashboard", "access_level": "operating"}]
+    with pytest.raises(HTTPException) as repeated:
+        require_complete_profile_domain_matrix(duplicate)
+    assert repeated.value.status_code == 422
 
 
 def test_profile_content_hash_is_stable_and_domain_order_independent():
