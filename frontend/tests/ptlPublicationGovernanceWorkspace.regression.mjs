@@ -28,3 +28,9 @@ assert.match(api, /decidePTLReportPublicationReview/);
 assert.match(api, /publishPTLReportPublicationReview/);
 
 process.stdout.write("PTL publication governance workspace regression: passed\n");
+
+assert.match(reports, /reportArtifacts\\.find\\(\\(item\\) => item\\.publication_readiness\\?\\.candidate_for_review\\)/);
+assert.match(reports, /RPT2 \\+ AIV2 candidate/);
+assert.match(reports, /candidateCount/);
+assert.doesNotMatch(reports, /Summary publication is not file sharing/);
+
