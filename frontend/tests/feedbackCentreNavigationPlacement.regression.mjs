@@ -19,4 +19,7 @@ const institutionalEnd = navbar.indexOf("</nav>", institutionalStart);
 assert.ok(institutionalStart >= 0 && institutionalEnd > institutionalStart, "institutional domain navigation must exist");
 const institutional = navbar.slice(institutionalStart, institutionalEnd);
 assert.ok(!institutional.includes('"Feedback Centre"'), "Feedback Centre must not remain an institutional-domain tile");
+assert.ok(institutional.includes("xl:grid-cols-9"), "institutional domains must fit on one row at desktop widths");
+assert.ok(institutional.includes("2xl:grid-cols-10"), "ultra-wide layout must retain one-row domain navigation");
+assert.ok(!institutional.includes("xl:grid-cols-5"), "desktop domain navigation must not wrap into a second row");
 console.log("Feedback Centre global navigation placement regression passed.");
