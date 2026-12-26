@@ -2144,10 +2144,14 @@ def run_feedback_sentiment_assessments(
     cutoff = _feedback_intelligence_cutoff(days)
     from app.models.feedback_centre_v1 import FeedbackAIAssessmentV1
 
+    # Lock candidate parent items so concurrent assessment runs serialize
+    # before checking the per-item/model/prompt uniqueness constraint.
     candidates = db.query(FeedbackItemV1).filter(
         FeedbackItemV1.created_at >= cutoff,
         FeedbackItemV1.feedback_type_code != "security_privacy",
-    ).order_by(FeedbackItemV1.created_at.desc(), FeedbackItemV1.feedback_id.desc()).limit(500).all()
+    ).order_by(
+        FeedbackItemV1.created_at.desc(), FeedbackItemV1.feedback_id.desc()
+    ).with_for_update().limit(500).all()
     candidate_ids = [row.feedback_id for row in candidates]
     existing_ids = set()
     if candidate_ids:
@@ -2156,7 +2160,6 @@ def run_feedback_sentiment_assessments(
                 FeedbackAIAssessmentV1.feedback_id.in_(candidate_ids),
                 FeedbackAIAssessmentV1.model_identifier == _FEEDBACK_INTELLIGENCE_MODEL,
                 FeedbackAIAssessmentV1.prompt_version == _FEEDBACK_INTELLIGENCE_PROMPT_VERSION,
-                FeedbackAIAssessmentV1.review_state.in_(("PENDING_HUMAN", "CONFIRMED")),
             ).all()
         }
     selected = [row for row in candidates if row.feedback_id not in existing_ids][:limit]
@@ -2185,6 +2188,7 @@ def run_feedback_sentiment_assessments(
             workspace_id=item.workspace_id,
             model_identifier=_FEEDBACK_INTELLIGENCE_MODEL,
             prompt_version=_FEEDBACK_INTELLIGENCE_PROMPT_VERSION,
+            created_by_user_id=actor_user_id,
             suggested_type_code=None,
             suggested_sentiment_code=score["suggested_sentiment_code"],
             suggested_product_area_code=item.product_area_code,
