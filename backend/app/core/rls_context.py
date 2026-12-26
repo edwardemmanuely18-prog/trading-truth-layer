@@ -1277,22 +1277,6 @@ def set_rls_account_security_audit_context(
     return value
 
 
-def _clear_bootstrap_kwargs() -> dict[str, Any]:
-    return {
-        "auth_email": None,
-        "email_verification_token_hash": None,
-        "password_reset_token_hash": None,
-        "auth_challenge_token_hash": None,
-        "auth_throttle_email_key_hash": None,
-        "auth_throttle_ip_key_hash": None,
-        "api_client_credential_hash": None,
-        "api_client_id": None,
-        "provider_connector_id": None,
-        "provider_connector_pairing_challenge_hash": None,
-        "provider_connector_credential_token_hash": None,
-    }
-
-
 def _clear_iean_context_kwargs() -> dict[str, Any]:
     return {
         "iean_invitation_token_hash": None,
