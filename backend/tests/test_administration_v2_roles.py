@@ -29,8 +29,9 @@ def test_eight_active_system_profiles_are_defined_once_and_have_nine_domains():
     assert "reviewer_approver" not in {item["profile_code"] for item in SYSTEM_ACCESS_PROFILE_TEMPLATES}
     assert len(LEGACY_SYSTEM_ACCESS_PROFILE_TEMPLATES) == 1
     assert LEGACY_SYSTEM_ACCESS_PROFILE_TEMPLATES[0]["profile_code"] == "reviewer_approver"
-    for profile in SYSTEM_ACCESS_PROFILE_TEMPLATES:
+    for profile in (*SYSTEM_ACCESS_PROFILE_TEMPLATES, *LEGACY_SYSTEM_ACCESS_PROFILE_TEMPLATES):
         assert set(profile["domain_access"]) == set(DOMAIN_KEYS)
+        assert len(profile["domain_access"]) == 9
 
 
 def test_new_domain_entries_default_to_no_access():
