@@ -914,4 +914,4 @@ def test_feedback_centre_routes_are_feature_gated_and_inventoried():
     assert all(row["resolved_dependency_names"] == ["require_v2_workspace_access"] for row in customer)
     assert all(row["coverage_status"] == "auth_route_contract_review_required" for row in platform)
     assert inventory["route_registration_count"] == 739
-    assert inventory["unique_method_path_count"] == 734
+    assert inventory["unique_method_path_count"] == 735
