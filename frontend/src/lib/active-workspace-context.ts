@@ -32,6 +32,7 @@ type WorkspaceLandingCandidate = {
   path: string;
   domain: string;
   pageKeys: string[];
+  anyPageKeys?: string[];
   requiredCapabilities?: string[];
 };
 
@@ -45,9 +46,17 @@ const WORKSPACE_LANDING_CANDIDATES: readonly WorkspaceLandingCandidate[] = [
     pageKeys: ["feature.dashboard.analytics.core"],
   },
   {
-    path: "public-trust-layer/fund-institution-strategy-profile",
+    path: "public-trust-layer",
     domain: "public_trust_layer",
-    pageKeys: ["feature.public_trust.page.fund_institution_strategy_profile.access"],
+    pageKeys: [],
+    anyPageKeys: [
+      "feature.public_trust.page.fund_institution_strategy_profile.access",
+      "feature.public_trust.page.public_claims_verification_records.access",
+      "feature.public_trust.page.evidence_transparency_provenance.access",
+      "feature.public_trust.page.trust_intelligence_disclosure.access",
+      "feature.public_trust.page.institutional_reports_certificates_evidence_packages.access",
+      "feature.public_trust.page.publication_sharing_disclosure_governance.access",
+    ],
     requiredCapabilities: ["verification.read"],
   },
   {
@@ -65,12 +74,12 @@ const WORKSPACE_LANDING_CANDIDATES: readonly WorkspaceLandingCandidate[] = [
   {
     path: "evidence-explorer",
     domain: "evidence_registry",
-    pageKeys: [],
+    pageKeys: ["feature.evidence.registry.page.evidence_explorer.access"],
   },
   {
     path: "institutional-investigation-v2",
     domain: "iis",
-    pageKeys: [],
+    pageKeys: ["feature.iis.access", "feature.iis.page.case_portfolio.access"],
     requiredCapabilities: ["investigation.read"],
   },
   {
@@ -130,7 +139,13 @@ function canOpenWorkspaceLandingCandidate(
   // states fail closed rather than being mistaken for a disabled rollout.
   if (navigation.enabled === false) return true;
   if (navigation.enabled !== true) return false;
-  return candidate.pageKeys.every((key) => navigation.pages?.[key] === true);
+  const allPageKeysGranted = candidate.pageKeys.every(
+    (key) => navigation.pages?.[key] === true,
+  );
+  const anyPageKeyGranted = candidate.anyPageKeys
+    ? candidate.anyPageKeys.some((key) => navigation.pages?.[key] === true)
+    : true;
+  return allPageKeysGranted && anyPageKeyGranted;
 }
 
 /**
