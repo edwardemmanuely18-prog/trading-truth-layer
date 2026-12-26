@@ -1801,6 +1801,8 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
     historicalError: null,
     claimEvidenceIntelligence: null,
     claimEvidenceIntelligenceError: null,
+    claimAnalyticsIntelligence: null,
+    claimAnalyticsState: null,
   });
 
   useEffect(() => {
@@ -1924,6 +1926,24 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
       ([analyticsResult, evidenceResult, timelineResult, marketResult, historicalResult, claimEvidenceResult]) => {
         if (!active) return;
         const isTrustIntelligence = pillar?.pillar_number === 12;
+        const canonicalSnapshotMatches = claimEvidenceResult.status === "fulfilled" &&
+          claimEvidenceResult.value.metadata.workspace_id === workspaceId &&
+          claimEvidenceResult.value.metadata.claim_id === selectedClaimId &&
+          claimEvidenceResult.value.metadata.version_number === selectedClaimVersion &&
+          claimEvidenceResult.value.claim.id === selectedClaimId &&
+          claimEvidenceResult.value.claim.version_number === selectedClaimVersion &&
+          claimEvidenceResult.value.claim.pillar_number === pillar?.pillar_number &&
+          claimEvidenceResult.value.definition.identity.claim_id === selectedClaimId &&
+          claimEvidenceResult.value.definition.identity.version_number === selectedClaimVersion;
+        const canonicalState = canonicalSnapshotMatches ? claimEvidenceResult.value.state : null;
+        const canonicalClaimIntelligence = canonicalState?.claim_intelligence as (typeof canonicalState.claim_intelligence & Record<string, unknown>) | undefined;
+        const canonicalCei = canonicalClaimIntelligence?.claim_evidence_intelligence;
+        const analyticsIntelligence = canonicalClaimIntelligence && typeof canonicalClaimIntelligence === "object"
+          ? canonicalClaimIntelligence as Record<string, unknown>
+          : null;
+        const analyticsState = canonicalState?.analytics && typeof canonicalState.analytics === "object"
+          ? canonicalState.analytics as Record<string, unknown>
+          : null;
         setReadState({
           key: selectedReadKey,
           loading: false,
@@ -1971,40 +1991,18 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
               ? historicalResult.reason
               : new Error("Historical Profile Intelligence is unavailable for this exact claim version.")
             : null,
-          claimEvidenceIntelligence: claimEvidenceResult.status === "fulfilled" &&
-            claimEvidenceResult.value.metadata.workspace_id === workspaceId &&
-            claimEvidenceResult.value.metadata.claim_id === selectedClaimId &&
-            claimEvidenceResult.value.metadata.version_number === selectedClaimVersion &&
-            claimEvidenceResult.value.claim.id === selectedClaimId &&
-            claimEvidenceResult.value.claim.version_number === selectedClaimVersion &&
-            claimEvidenceResult.value.claim.pillar_number === pillar?.pillar_number &&
-            claimEvidenceResult.value.definition.identity.claim_id === selectedClaimId &&
-            claimEvidenceResult.value.definition.identity.version_number === selectedClaimVersion
-            ? (() => {
-                const state = claimEvidenceResult.value.state;
-                const intelligence = state.claim_intelligence as (typeof state.claim_intelligence & Record<string, unknown>) | undefined;
-                const candidate = intelligence?.claim_evidence_intelligence;
-                return candidate && typeof candidate === "object" && !Array.isArray(candidate)
-                  ? candidate as Record<string, unknown>
-                  : null;
-              })()
+          claimEvidenceIntelligence: canonicalCei && typeof canonicalCei === "object" && !Array.isArray(canonicalCei)
+            ? canonicalCei as Record<string, unknown>
             : null,
           claimEvidenceIntelligenceError: claimEvidenceResult.status === "rejected"
             ? claimEvidenceResult.reason instanceof Error
               ? claimEvidenceResult.reason
-              : new Error("The full Claim Evidence Intelligence projection is unavailable for this exact claim version.")
-            : claimEvidenceResult.status === "fulfilled" && (
-                claimEvidenceResult.value.metadata.workspace_id !== workspaceId ||
-                claimEvidenceResult.value.metadata.claim_id !== selectedClaimId ||
-                claimEvidenceResult.value.metadata.version_number !== selectedClaimVersion ||
-                claimEvidenceResult.value.claim.id !== selectedClaimId ||
-                claimEvidenceResult.value.claim.version_number !== selectedClaimVersion ||
-                claimEvidenceResult.value.claim.pillar_number !== pillar?.pillar_number ||
-                claimEvidenceResult.value.definition.identity.claim_id !== selectedClaimId ||
-                claimEvidenceResult.value.definition.identity.version_number !== selectedClaimVersion
-              )
-              ? new Error("Returned Claim Evidence Intelligence did not match the selected workspace, subject-linked claim, pillar and exact version.")
+              : new Error("The canonical claim snapshot is unavailable for this exact version.")
+            : claimEvidenceResult.status === "fulfilled" && !canonicalSnapshotMatches
+              ? new Error("The canonical analytics and evidence snapshot did not match this exact workspace, subject-linked claim, pillar and version.")
               : null,
+          claimAnalyticsIntelligence: analyticsIntelligence,
+          claimAnalyticsState: analyticsState,
         });
       },
     );
@@ -2038,6 +2036,8 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
           historicalError: null,
           claimEvidenceIntelligence: null,
           claimEvidenceIntelligenceError: null,
+          claimAnalyticsIntelligence: null,
+          claimAnalyticsState: null,
         }
     : null;
 
