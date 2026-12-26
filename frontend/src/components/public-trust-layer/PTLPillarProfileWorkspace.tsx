@@ -100,7 +100,7 @@ function detailRecord(value: unknown): Record<string, unknown> {
 function displayText(value: unknown, fallback = "Not supplied"): string {
   if (value === null || value === undefined || value === "") return fallback;
   if (typeof value !== "string" && typeof value !== "number" && typeof value !== "boolean") return fallback;
-  return String(value).replace(/[_]+/g, " ").replace(/\s+/g, " ").trim() || fallback;
+  return String(value).replaceAll("_", " ").split(" ").filter(Boolean).join(" ").trim() || fallback;
 }
 
 function summaryValue(value: unknown, fallback = "Not reported"): string {
@@ -652,9 +652,9 @@ function PTLAnalyticsSection({
     const owner = displayLabel(item.owner_system ?? item.source ?? item.source_system ?? (sourceReported ? "External source" : "DAS / TPS"));
     const status = displayLabel(item.state ?? item.output_state ?? (sourceReported ? "SOURCE_REPORTED" : "COMPUTED"));
     return (
-      <article key={String(item.evidence_id ?? item.metric_id ?? item.metric ?? title) + ":" + index} className="rounded-lg border border-slate-200 bg-white p-3">
+      <article key={String(item.evidence_id ?? item.metric_id ?? item.metric ?? title) + ":" + index} className="min-w-0 rounded-lg border border-slate-200 bg-white p-3">
         <div className="flex flex-wrap items-start justify-between gap-2">
-          <div className="text-xs font-semibold text-slate-900">{title}</div>
+          <div className="min-w-0 text-xs font-semibold text-slate-900">{title}</div>
           <StatusPill tone={sourceReported ? "amber" : status.toUpperCase() === "COMPUTED" ? "green" : "slate"}>{sourceReported ? "Source reported" : status}</StatusPill>
         </div>
         <div className="mt-2 flex flex-wrap items-baseline gap-1">
@@ -669,8 +669,8 @@ function PTLAnalyticsSection({
           </div>
         ) : null}
         {presentationValue.detail ? <p className="mt-2 text-[9px] leading-4 text-slate-500">{presentationValue.detail}</p> : null}
-        {item.interpretation ? <p className="mt-2 text-[10px] leading-4 text-slate-600">{String(item.interpretation).slice(0, 180)}</p> : null}
-        {item.calculation_basis ? <p className="mt-1 text-[9px] leading-4 text-slate-500">Basis · {String(item.calculation_basis).slice(0, 140)}</p> : null}
+        {item.interpretation ? <p className="mt-2 text-[10px] leading-4 text-slate-600">{displayText(item.interpretation).slice(0, 180)}</p> : null}
+        {item.calculation_basis ? <p className="mt-1 text-[9px] leading-4 text-slate-500">Basis · {displayText(item.calculation_basis).slice(0, 140)}</p> : null}
         {sourceReported ? (
           <div className="mt-2 space-y-1 text-[9px] leading-4 text-amber-900">
             <p>Source-reported observation. Its presentation here does not convert it into a TTL calculation.</p>
@@ -716,25 +716,15 @@ function PTLAnalyticsSection({
             <div className="rounded-xl border border-slate-200 p-3"><div className="text-[9px] font-semibold uppercase text-slate-500">Source-reported records</div><div className="mt-1 text-lg font-semibold text-slate-950">{sourceMetricCount}</div><div className="text-[9px] text-slate-500">{eligibleSourceCount === null ? "Eligibility not reported" : eligibleSourceCount + " eligible supporting"}</div></div>
             <div className="rounded-xl border border-slate-200 p-3"><div className="text-[9px] font-semibold uppercase text-slate-500">Source review</div><div className="mt-1 text-lg font-semibold text-slate-950">{excludedSourceCount ?? "Not reported"}</div><div className="text-[9px] text-slate-500">Mapped but excluded / review required</div></div>
           </div>
-          <div className="mt-4 grid gap-3 lg:grid-cols-2">
-            <section className="rounded-xl border border-indigo-100 bg-indigo-50/30 p-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-xs font-semibold text-slate-900">TTL-computed metrics</h3>
-                <StatusPill tone="green">DAS / TPS</StatusPill>
-              </div>
-              <p className="mt-1 text-[10px] leading-4 text-slate-600">Already-materialized outputs only. PTL does not calculate or reinterpret their numeric values.</p>
-              <div className="mt-3 space-y-2">{visibleComputedRows.map((row) => metricCard(row.item, row.index, false))}</div>
-              {!visibleComputedRows.length ? <p className="mt-3 text-xs text-slate-600">No computed metrics appear on this page.</p> : null}
-            </section>
-            <section className="rounded-xl border border-amber-100 bg-amber-50/30 p-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-xs font-semibold text-slate-900">Source-reported metrics</h3>
-                <StatusPill tone="amber">External source</StatusPill>
-              </div>
-              <p className="mt-1 text-[10px] leading-4 text-slate-600">Source observations are disclosed separately, with their own source, measurement period and supplied status.</p>
-              <div className="mt-3 space-y-2">{visibleSourceRows.map((row) => metricCard(row.item, row.index, true))}</div>
-              {!displayedSourceRows.length ? <p className="mt-3 text-xs text-slate-600">No source-reported values were disclosed in the current claim snapshot. Inventory counts do not imply values were supplied.</p> : null}
-            </section>
+          <div className="mt-4">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-xs font-semibold text-slate-900">Claim metric register</h3>
+              <span className="text-[9px] text-slate-500">Computed results first · source observations remain separately identified</span>
+            </div>
+            <div className="grid gap-2 sm:grid-cols-2" data-testid="ptl-analytics-metric-grid">
+              {visibleMetricRows.map((row) => metricCard(row.item, row.index, row.sourceReported))}
+            </div>
+            {!metricRows.length ? <p className="mt-3 rounded-lg border border-dashed border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">No classified metric values were returned for this claim. Summary coverage figures do not imply that individual values were supplied.</p> : null}
           </div>
           {(analytics?.warnings?.length ?? 0) || (analytics?.limitations?.length ?? 0) ? (
             <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-[10px] leading-5 text-amber-950">{[...(analytics?.warnings ?? []), ...(analytics?.limitations ?? [])].filter(Boolean).slice(0, 3).join(" ")}</p>
@@ -1541,7 +1531,7 @@ function PTLEventsTimelineSection({
                   const summary = point.display_summary ?? point.summary ?? point.observation ?? point.text ?? point.meaning;
                   return <li key={String(point.finding_id ?? point.item_id ?? headline) + ":" + index} className="border-l-2 border-slate-200 pl-3">
                     <div className="text-[10px] font-semibold text-slate-800">{displayLabel(headline)}</div>
-                    {summary ? <p className="mt-0.5 text-[10px] leading-4 text-slate-600">{String(summary)}</p> : null}
+                    {summary ? <p className="mt-0.5 text-[10px] leading-4 text-slate-600">{displayText(summary)}</p> : null}
                   </li>;
                 })}
               </ul>
