@@ -149,8 +149,13 @@ check(workspace.includes("evidenceSummaryMatches") && workspace.includes("claimE
 check(workspace.includes("api.getUcsV2ClaimGovernanceHistory("), "the selected claim reads its Claim Operations governance history");
 check(workspace.includes("governanceHistoryMatches") && workspace.includes("record.version_number) === selectedClaimVersion"), "governance history is rejected if any row escapes the exact selected claim record");
 check(workspace.includes('data-testid="ptl-selected-claim-governance"'), "claim governance has a selected-claim regression anchor");
-for (const label of ["Approvals", "Disputes", "Challenges", "Reviews"]) {
-  check(workspace.includes(`["${label}", profileReadState.governanceHistory.${label.toLowerCase()}]`), `selected-claim governance displays ${label.toLowerCase()}`);
+for (const [label, field] of [
+  ["Approvals", "approvals"],
+  ["Disputes", "disputes"],
+  ["Challenges", "challenges"],
+  ["Reviews", "reviews"],
+]) {
+  check(workspace.includes(`["${label}", profileReadState.governanceHistory.${field}]`), `selected-claim governance displays ${field}`);
 }
 check(catalog.match(/example_claim_question:\s*"/g)?.length === 12, "all twelve pillars have a tailored example institutional claim question");
 check(workspace.includes("{pillar.example_claim_question}"), "the selected pillar overview displays its tailored example question");
