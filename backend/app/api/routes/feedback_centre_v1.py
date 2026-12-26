@@ -126,8 +126,12 @@ def _require_matching_workspace(workspace_id: int, access: V2WorkspaceAuthorizat
         raise HTTPException(status_code=403, detail={"code": "FEEDBACK_WORKSPACE_CONTEXT_MISMATCH"})
 
 
-def _require_feedback_platform_context(db: Session, *, user_id: int, capability_code: str, record_manage: bool = False, investigate_access: bool = False, respond_access: bool = False) -> None:
+def _require_feedback_platform_context(db: Session, *, user_id: int, capability_code: str, record_manage: bool = False, investigate_access: bool = False, respond_access: bool = False, manage_access: bool = False) -> None:
     require_active_platform_feedback_grant(db, user_id=user_id, capability_code=capability_code)
+    if manage_access:
+        require_active_platform_feedback_grant(
+            db, user_id=user_id, capability_code="feedback.manage"
+        )
     security_access = False
     security_capability = "feedback.security.manage" if record_manage else "feedback.security.read"
     try:
@@ -848,6 +852,7 @@ def review_feedback_intelligence_assessment_route(
             capability_code="feedback.investigate",
             record_manage=True,
             investigate_access=True,
+            manage_access=True,
         )
         return review_feedback_intelligence_assessment(
             db,
