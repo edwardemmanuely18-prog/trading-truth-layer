@@ -3,18 +3,16 @@ from __future__ import annotations
 import hashlib
 import json
 from datetime import datetime, timezone
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from ttl_windows_agent.catalogue import DESKTOP_PROVIDER_SPECS
-from ttl_windows_agent.discovery import AgentDiscoveryReport
 from ttl_windows_agent.models import (
+    AgentDiscoveryReport,
     DiscoveryStatus,
     InstalledApplication,
     ProviderDiscoveryResult,
-    ProviderFamily,
 )
 from ttl_windows_agent.provider_plugins import ProviderAccountSnapshot
 from ttl_windows_agent.state import AgentStateStore
