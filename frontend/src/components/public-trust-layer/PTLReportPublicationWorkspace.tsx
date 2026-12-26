@@ -4,7 +4,6 @@ import EntitlementActionGate from "@/components/entitlement/EntitlementActionGat
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import {
-  AlertCircle,
   CheckCircle2,
   ExternalLink,
   FileLock2,
