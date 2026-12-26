@@ -123,11 +123,10 @@ def _selection_payload(command: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def _discover_selected_terminal(
+def _discover_mt5_inventory(
     *,
-    selection: Mapping[str, Any],
     state_store: AgentStateStore,
-) -> tuple[str, str, dict[str, Any]]:
+) -> tuple[dict[str, Any], Any, Any, bytes, str]:
     state = state_store.read() or {}
     if state.get("mt5_read_only_session_discovery_enabled") is not True:
         raise MT5AcquisitionError(
@@ -155,9 +154,36 @@ def _discover_selected_terminal(
         raise MT5AcquisitionError(reason, "MT5 is installed, but a consented, connected terminal session and account were not confirmed.")
 
     projection = build_inventory_projection(report, state_store)
-    projected_provider = next((item for item in projection.get("providers", []) if item.get("provider_key") == "mt5"), None)
+    projected_provider = next(
+        (item for item in projection.get("providers", []) if item.get("provider_key") == "mt5"),
+        None,
+    )
     if not isinstance(projected_provider, dict):
         raise MT5AcquisitionError("mt5_inventory_invalid", "The current MT5 Agent inventory could not be validated.")
+    encoded_inventory = json.dumps(
+        projection,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    ).encode("utf-8")
+    inventory_sha256 = hashlib.sha256(encoded_inventory).hexdigest()
+    return projected_provider, provider, report, salt, inventory_sha256
+
+
+def _discover_selected_terminal(
+    *,
+    selection: Mapping[str, Any],
+    state_store: AgentStateStore,
+) -> tuple[str, str, dict[str, Any]]:
+    projected_provider, provider, _report, salt, inventory_sha256 = _discover_mt5_inventory(
+        state_store=state_store,
+    )
+    if not hmac.compare_digest(inventory_sha256, str(selection.get("inventory_sha256") or "")):
+        raise MT5AcquisitionError(
+            "mt5_inventory_changed",
+            "MT5 Agent inventory changed after the account was approved. Refresh discovery and finalize the current account again.",
+        )
+    state = state_store.read() or {}
     installation = next(
         (item for item in projected_provider.get("installations", []) if item.get("installation_id") == selection["installation_id"]),
         None,
@@ -355,3 +381,420 @@ def execute_mt5_agent_command(command: Mapping[str, Any], state_store: AgentStat
                 adapter.disconnect()
             except Exception:
                 _LOGGER.warning("MT5 local runtime shutdown failed; error_type=%s", "SHUTDOWN_ERROR")
+
+
+def _mt5_records_from_evidence_payload(
+    payload: Mapping[str, Any],
+    *,
+    environment: str,
+    maximum_records: int = 500,
+) -> list[dict[str, Any]]:
+    """Translate consented MT5 acquisition output into the strict native UEA record envelope."""
+    if not isinstance(payload, Mapping):
+        raise MT5AcquisitionError("mt5_evidence_payload_invalid", "MT5 returned an invalid evidence package.")
+
+    now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    account = payload.get("account") if isinstance(payload.get("account"), Mapping) else {}
+    financial = payload.get("financial") if isinstance(payload.get("financial"), Mapping) else {}
+    records: list[dict[str, Any]] = []
+
+    def _number(source: Mapping[str, Any], *keys: str) -> float | None:
+        for key in keys:
+            value = source.get(key)
+            if isinstance(value, bool) or value is None:
+                continue
+            try:
+                result = float(value)
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(result):
+                return result
+        return None
+
+    def _text(source: Mapping[str, Any], *keys: str) -> str | None:
+        for key in keys:
+            value = source.get(key)
+            if value is not None and str(value).strip():
+                return str(value).strip()[:256]
+        return None
+
+    def _timestamp(source: Mapping[str, Any], *keys: str) -> str:
+        for key in keys:
+            value = source.get(key)
+            if isinstance(value, str) and value.strip():
+                parsed = _utc(datetime.fromisoformat(value.replace("Z", "+00:00"))) if "T" in value else None
+                if parsed:
+                    return parsed
+        return now
+
+    def _append(
+        evidence_type: str,
+        *,
+        provider_ids: Mapping[str, Any] | None = None,
+        instrument: Mapping[str, Any] | None = None,
+        trading: Mapping[str, Any] | None = None,
+        timing: Mapping[str, Any] | None = None,
+        raw_payload: Mapping[str, Any] | None = None,
+        custom_fields: Mapping[str, Any] | None = None,
+        tags: list[str] | None = None,
+    ) -> None:
+        record = {
+            "evidence_type": evidence_type,
+            "status": "NEW",
+            "provider_ids": dict(provider_ids or {}),
+            "instrument": dict(instrument or {}),
+            "trading": dict(trading or {}),
+            "timing": {"observed_at": now, **dict(timing or {})},
+            "raw_payload": _json_safe(dict(raw_payload or {}), account_ref=None),
+            "custom_fields": dict(custom_fields or {}),
+            "tags": list(tags or ["native", "mt5"]),
+        }
+        records.append(record)
+        if len(records) > maximum_records:
+            raise MT5AcquisitionError(
+                "mt5_native_evidence_record_limit",
+                f"MT5 returned more than {maximum_records} normalized evidence records. Narrow the evidence scope or history window.",
+            )
+
+    # One account anchor per completed command ensures each batch remains
+    # explicitly tied to the opaque account selected in the enrollment.
+    if account or financial:
+        account_trading: dict[str, Any] = {}
+        for key in ("balance", "equity", "margin", "margin_free", "margin_level", "leverage"):
+            value = _number(account, key)
+            if value is not None:
+                mapped = {
+                    "margin_free": "free_margin",
+                    "margin_level": "margin_level",
+                }.get(key, key)
+                if mapped in {
+                    "balance", "equity", "margin", "free_margin", "margin_level", "leverage"
+                }:
+                    account_trading[mapped] = value
+        _append(
+            "ACCOUNT",
+            instrument={},
+            trading=account_trading,
+            raw_payload={"account": account, "financial": financial},
+            custom_fields={"account_state": _text(account, "account_state") or environment},
+        )
+
+    financial_types = (
+        ("BALANCE", "balance", ("balance", "current_balance")),
+        ("EQUITY", "equity", ("equity", "current_equity")),
+        ("MARGIN", "margin", ("margin", "used_margin")),
+        ("BUYING_POWER", "buying_power", ("buying_power", "margin_free", "available_margin")),
+    )
+    for evidence_type, canonical_key, keys in financial_types:
+        value = _number(financial, *keys)
+        if value is None:
+            value = _number(account, *keys)
+        if value is not None:
+            _append(
+                evidence_type,
+                trading={canonical_key: value, "currency": _text(account, "currency")},
+                raw_payload={"value": value, "currency": _text(account, "currency")},
+            )
+
+    for order in payload.get("orders") or []:
+        if not isinstance(order, Mapping):
+            continue
+        order_id = _text(order, "order_id", "ticket_id", "ticket")
+        if not order_id:
+            raise MT5AcquisitionError("mt5_order_identifier_missing", "MT5 returned an order without a provider order identifier.")
+        _append(
+            "ORDER",
+            provider_ids={"order_id": order_id},
+            instrument={"symbol": _text(order, "symbol")},
+            trading={
+                key: value for key, value in {
+                    "side": _text(order, "side"),
+                    "status": _text(order, "status", "order_type"),
+                    "volume": _number(order, "volume_initial", "volume_current", "volume"),
+                    "limit_price": _number(order, "price_open"),
+                    "stop_price": _number(order, "price_stoplimit"),
+                    "stop_loss": _number(order, "stop_loss"),
+                    "take_profit": _number(order, "take_profit"),
+                }.items() if value is not None
+            },
+            timing={"created_at": _timestamp(order, "time", "time_done")},
+            raw_payload=order,
+            custom_fields={"order_type": _text(order, "order_type")},
+        )
+
+    for deal in payload.get("deals") or []:
+        if not isinstance(deal, Mapping):
+            continue
+        deal_id = _text(deal, "deal_id", "ticket_id", "ticket")
+        if not deal_id:
+            raise MT5AcquisitionError("mt5_deal_identifier_missing", "MT5 returned a deal without a provider deal identifier.")
+        provider_ids = {"deal_id": deal_id}
+        order_id = _text(deal, "order_id")
+        if order_id:
+            provider_ids["order_id"] = order_id
+        trading = {
+            key: value for key, value in {
+                "side": _text(deal, "side"),
+                "volume": _number(deal, "volume"),
+                "entry_price": _number(deal, "price"),
+                "profit": _number(deal, "profit"),
+                "realized_pnl": _number(deal, "realized_pnl", "profit"),
+                "commission": _number(deal, "commission"),
+                "swap": _number(deal, "swap"),
+                "fees": _number(deal, "fee"),
+                "currency": _text(account, "currency"),
+            }.items() if value is not None
+        }
+        _append(
+            "DEAL",
+            provider_ids=provider_ids,
+            instrument={"symbol": _text(deal, "symbol")},
+            trading=trading,
+            timing={"executed_at": _timestamp(deal, "deal_time", "time")},
+            raw_payload=deal,
+            custom_fields={"transaction_type": _text(deal, "deal_type")},
+        )
+
+    for position in payload.get("positions") or []:
+        if not isinstance(position, Mapping):
+            continue
+        position_id = _text(position, "position_id", "ticket_id")
+        if not position_id:
+            raise MT5AcquisitionError("mt5_position_identifier_missing", "MT5 returned a position without a provider position identifier.")
+        timing = {
+            "opened_at": _timestamp(position, "time"),
+            "modified_at": _timestamp(position, "time_update", "time"),
+        }
+        _append(
+            "POSITION",
+            provider_ids={"position_id": position_id},
+            instrument={"symbol": _text(position, "symbol")},
+            trading={
+                key: value for key, value in {
+                    "side": _text(position, "side"),
+                    "position_status": _text(position, "position_status") or "OPEN",
+                    "volume": _number(position, "volume"),
+                    "entry_price": _number(position, "open_price"),
+                    "current_price": _number(position, "current_price"),
+                    "stop_loss": _number(position, "stop_loss"),
+                    "take_profit": _number(position, "take_profit"),
+                    "unrealized_pnl": _number(position, "unrealized_pnl"),
+                    "swap": _number(position, "overnight_swap"),
+                }.items() if value is not None
+            },
+            timing=timing,
+            raw_payload=position,
+        )
+
+    for history_order in payload.get("history") or []:
+        if not isinstance(history_order, Mapping):
+            continue
+        history_id = _text(history_order, "order_id", "ticket_id", "ticket")
+        if not history_id:
+            continue
+        _append(
+            "HISTORY",
+            provider_ids={"order_id": history_id},
+            instrument={"symbol": _text(history_order, "symbol")},
+            trading={
+                key: value for key, value in {
+                    "status": _text(history_order, "status", "state"),
+                    "volume": _number(history_order, "volume_initial", "volume_current", "volume"),
+                    "side": _text(history_order, "side", "order_type"),
+                }.items() if value is not None
+            },
+            timing={"created_at": _timestamp(history_order, "time_setup", "time", "time_done")},
+            raw_payload=history_order,
+        )
+
+    for symbol in payload.get("symbols") or []:
+        if not isinstance(symbol, Mapping):
+            continue
+        name = _text(symbol, "name", "symbol")
+        if not name:
+            continue
+        _append(
+            "SYMBOL",
+            provider_ids={"external_id": name},
+            instrument={
+                key: value for key, value in {
+                    "symbol": name,
+                    "asset_class": _text(symbol, "path"),
+                    "market": _text(symbol, "description"),
+                    "contract_size": _number(symbol, "trade_contract_size"),
+                    "point_size": _number(symbol, "point"),
+                }.items() if value is not None
+            },
+            raw_payload=symbol,
+        )
+
+    for price in payload.get("prices") or []:
+        if not isinstance(price, Mapping):
+            continue
+        symbol = _text(price, "name", "symbol")
+        if not symbol:
+            continue
+        current_price = _number(price, "last", "bid", "ask")
+        trading = {"current_price": current_price} if current_price is not None else {}
+        _append(
+            "PRICE",
+            provider_ids={"external_id": f"{symbol}:{_timestamp(price, 'time')}"},
+            instrument={"symbol": symbol},
+            trading=trading,
+            timing={"observed_at": _timestamp(price, "time")},
+            raw_payload=price,
+        )
+
+    encoded = json.dumps(records, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    if len(encoded) > 235_000:
+        raise MT5AcquisitionError(
+            "mt5_native_evidence_payload_too_large",
+            "The normalized MT5 evidence package exceeds the secure 256 KB connector command limit. Narrow the evidence scope or history window.",
+        )
+    return records
+
+
+def _discover_mt5_connector_accounts(
+    *,
+    payload: Mapping[str, Any],
+    state_store: AgentStateStore,
+) -> dict[str, Any]:
+    environment = str(payload.get("environment") or "").strip().lower()
+    if environment not in {"demo", "live"}:
+        raise MT5AcquisitionError("mt5_environment_invalid", "The enrollment environment must be Demo or Live.")
+
+    projected_provider, provider, _report, salt, inventory_sha256 = _discover_mt5_inventory(
+        state_store=state_store,
+    )
+    installations = projected_provider.get("installations", [])
+    projected_accounts = projected_provider.get("accounts", [])
+    if not isinstance(installations, list) or not isinstance(projected_accounts, list):
+        raise MT5AcquisitionError("mt5_inventory_invalid", "The projected MT5 inventory is malformed.")
+
+    installation_refs = {
+        str(item.get("installation_id")) for item in installations
+        if isinstance(item, Mapping) and isinstance(item.get("installation_id"), str)
+    }
+    visible_refs = {
+        (str(item.get("account_ref")), str(item.get("installation_ref")))
+        for item in projected_accounts
+        if isinstance(item, Mapping)
+    }
+    installation_identities: list[tuple[str, str]] = []
+    for application in provider.installed_applications:
+        normalized_path = (application.install_location or "").strip().casefold().replace("/", "\\").rstrip("\\")
+        material = "\0".join((
+            "mt5",
+            application.display_name.strip().casefold(),
+            (application.publisher or "").strip().casefold(),
+            normalized_path,
+        )).encode("utf-8")
+        installation_ref = hmac.new(salt, material, hashlib.sha256).hexdigest()
+        if normalized_path and installation_ref in installation_refs:
+            installation_identities.append((normalized_path, installation_ref))
+
+    accounts: list[dict[str, Any]] = []
+    requested_environment = environment
+    for account in provider.provider_accounts:
+        raw_account_id = str(getattr(account, "account_id", "") or "").strip()
+        source_path = str(getattr(account, "installation_identity", "") or "").casefold().replace("/", "\\").rstrip("\\")
+        if not raw_account_id or not source_path:
+            continue
+        matching = [
+            installation_ref for path, installation_ref in installation_identities
+            if source_path == path or source_path.startswith(path + "\\")
+        ]
+        installation_ref = max(
+            ((len(path), reference) for path, reference in installation_identities
+             if source_path == path or source_path.startswith(path + "\\")),
+            default=(0, ""),
+        )[1]
+        if not installation_ref or not matching:
+            continue
+        account_ref = hmac.new(
+            salt,
+            ("mt5" + "\0" + installation_ref + "\0" + raw_account_id).encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
+        if (account_ref, installation_ref) not in visible_refs:
+            continue
+        account_environment = str(getattr(account, "environment", "unknown") or "unknown").lower()
+        connection_state = str(getattr(account, "connection_state", "unknown") or "unknown").lower()
+        accounts.append({
+            "account_id": raw_account_id,
+            "agent_account_ref": account_ref,
+            "agent_installation_ref": installation_ref,
+            "agent_inventory_sha256": inventory_sha256,
+            "account_name": str(getattr(account, "account_label", "MT5 account"))[:64],
+            "account_type": "MetaTrader 5",
+            "currency": getattr(account, "currency", None),
+            "status": connection_state,
+            "environment": account_environment,
+            "eligible": connection_state == "connected" and account_environment == requested_environment,
+        })
+        if len(accounts) > 500:
+            raise MT5AcquisitionError("mt5_account_limit", "MT5 returned more than 500 visible accounts.")
+    if not accounts:
+        raise MT5AcquisitionError(
+            "mt5_account_discovery_empty",
+            "No MT5 account could be tied to the current Agent installation inventory.",
+        )
+    return {
+        "success": True,
+        "accounts": accounts,
+        "inventory_sha256": inventory_sha256,
+        "observed_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+    }
+
+
+def execute_mt5_connector_command(
+    command: Mapping[str, Any],
+    state_store: AgentStateStore,
+) -> dict[str, Any]:
+    """Execute only bounded, read-only MT5 connector command types."""
+    command_type = str(command.get("command_type") or "")
+    payload = command.get("payload")
+    if not isinstance(payload, Mapping):
+        raise MT5AcquisitionError("mt5_command_payload_invalid", "The MT5 connector command payload is invalid.")
+
+    if command_type == "discover_accounts":
+        return _discover_mt5_connector_accounts(payload=payload, state_store=state_store)
+
+    if command_type not in {"verify_connection", "synchronize_history", "synchronize_incremental"}:
+        raise MT5AcquisitionError("agent_command_unsupported", "The MT5 connector command is not supported.")
+
+    legacy_type = "mt5.verify" if command_type == "verify_connection" else "mt5.acquire"
+    result = execute_mt5_agent_command(
+        {"command_type": legacy_type, "payload": dict(payload)},
+        state_store,
+    )
+    if not result.get("success"):
+        return result
+    if command_type == "verify_connection":
+        return {
+            "success": True,
+            "verified": True,
+            "connector_provider": "mt5",
+            "account_ref": payload.get("account_ref"),
+            "checks": result.get("checks", []),
+            "environment": result.get("environment"),
+        }
+
+    evidence_payload = result.get("evidence_payload")
+    records = _mt5_records_from_evidence_payload(
+        evidence_payload if isinstance(evidence_payload, Mapping) else {},
+        environment=str(payload.get("environment") or "demo"),
+    )
+    return {
+        "success": True,
+        "verified": True,
+        "provider_key": "mt5",
+        "account_ref": payload.get("account_ref"),
+        "records": records,
+        "records_sha256": hashlib.sha256(
+            json.dumps(records, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        ).hexdigest(),
+    }
+
+
+
