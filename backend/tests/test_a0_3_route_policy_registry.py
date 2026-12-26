@@ -452,7 +452,7 @@ def test_reconciled_inventory_preserves_retired_v1_routes_and_adds_live_routes()
     assert payload["route_registration_count"] == len(payload["routes"])
     assert payload["unique_method_path_count"] == len({(row["method"], row["path"]) for row in payload["routes"]})
     assert payload["retired_route_count"] == 21
-    assert len(payload["retired_routes"]) == 19
+    assert len(payload["retired_routes"]) == 21
     active_ids = {row["route_id"] for row in payload["routes"]}
     retired_ids = {row["route_id"] for row in payload["retired_routes"]}
     assert len(active_ids) == len(payload["routes"])
