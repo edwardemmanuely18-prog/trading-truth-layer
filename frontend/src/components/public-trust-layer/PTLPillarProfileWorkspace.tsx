@@ -1744,6 +1744,8 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
     claimEvidenceIntelligenceError: null,
     claimAnalyticsIntelligence: null,
     claimAnalyticsState: null,
+    claimGovernanceHistory: null,
+    claimQuestion: null,
   });
 
   useEffect(() => {
@@ -1889,6 +1891,20 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
         const analyticsState = canonicalState?.analytics && typeof canonicalState.analytics === "object"
           ? canonicalState.analytics as Record<string, unknown>
           : null;
+        const governanceCandidate = canonicalState?.governance_history;
+        const governanceHistory = governanceCandidate !== null &&
+          typeof governanceCandidate === "object" && !Array.isArray(governanceCandidate)
+          ? governanceCandidate as Record<string, unknown>
+          : null;
+        const canonicalDefinition = canonicalSnapshotMatches
+          ? claimEvidenceResult.value.definition as unknown as Record<string, unknown>
+          : null;
+        const questionCandidate = canonicalDefinition?.institutional_question ??
+          canonicalClaimIntelligence?.institutional_question ??
+          detailRecord(canonicalCei).effective_question;
+        const claimQuestion = typeof questionCandidate === "string" && questionCandidate.trim()
+          ? questionCandidate.trim()
+          : null;
         setReadState({
           key: selectedReadKey,
           loading: false,
@@ -1948,6 +1964,8 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
               : null,
           claimAnalyticsIntelligence: analyticsIntelligence,
           claimAnalyticsState: analyticsState,
+          claimGovernanceHistory: governanceHistory,
+          claimQuestion,
         });
       },
     );
