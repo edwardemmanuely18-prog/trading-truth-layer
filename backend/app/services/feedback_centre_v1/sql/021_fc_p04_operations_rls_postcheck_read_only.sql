@@ -26,7 +26,7 @@ BEGIN
   WHERE schemaname='public' AND tablename='ttl_feedback_events_v1'
     AND policyname='ttl_feedback_events_select_v1' AND cmd='SELECT';
   IF v_qual IS NULL
-     OR v_qual NOT ILIKE '%feedback_record_manage%'
+     OR v_qual NOT ILIKE '%feedback_investigate_access%'
      OR v_qual NOT ILIKE '%CUSTOMER_VISIBLE%'
      OR v_qual NOT ILIKE '%feedback_security_access%' THEN
     RAISE EXCEPTION 'FC_P04_OPS_POSTCHECK_FAIL: event visibility policy is not grant-aware';
