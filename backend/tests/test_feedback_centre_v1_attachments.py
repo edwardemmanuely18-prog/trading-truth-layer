@@ -22,6 +22,7 @@ from app.services.feedback_centre_v1.attachments import (
 from app.services.feedback_centre_v1.attachment_storage import (
     S3FeedbackAttachmentStorage,
     build_feedback_attachment_runtime,
+    preflight_feedback_attachment_runtime,
 )
 
 
@@ -223,6 +224,7 @@ class _FakeS3:
         self.delete_error = delete_error
         self.calls = []
         self.deleted = []
+        self.objects = {}
 
     def get_public_access_block(self, **_kwargs):
         return {
@@ -255,10 +257,13 @@ class _FakeS3:
 
     def put_object(self, **kwargs):
         self.calls.append(("put", kwargs))
+        self.objects[kwargs["Key"]] = kwargs["Body"]
         return {"VersionId": "quarantine-v1"}
 
     def copy_object(self, **kwargs):
         self.calls.append(("copy", kwargs))
+        source_key = kwargs["CopySource"]["Key"]
+        self.objects[kwargs["Key"]] = self.objects[source_key]
         return {"VersionId": "clean-v1"}
 
     def list_object_versions(self, **kwargs):
@@ -269,12 +274,16 @@ class _FakeS3:
         self.deleted.extend(kwargs["Delete"]["Objects"])
         if self.delete_error:
             return {"Errors": [{"Key": kwargs["Delete"]["Objects"][0]["Key"], "Code": "AccessDenied"}]}
+        for item in kwargs["Delete"]["Objects"]:
+            self.objects.pop(item["Key"], None)
         return {}
 
     def get_object(self, **kwargs):
+        payload = self.objects.get(kwargs["Key"], b"clean")
+
         class Body:
             def read(self):
-                return b"clean"
+                return payload
             def close(self):
                 return None
 
@@ -320,6 +329,88 @@ def test_private_s3_adapter_rejects_storage_key_path_traversal():
         storage.get("feedback/clean/7/../secret")
 
 
+class _FakeB2(_FakeS3):
+    def __init__(self, *, public=False, object_lock=False, encryption=True):
+        super().__init__(public=public)
+        self.object_lock = object_lock
+        self.encryption = encryption
+
+    def head_bucket(self, **_kwargs):
+        return {}
+
+    def get_bucket_acl(self, **_kwargs):
+        if self.public:
+            grants = [
+                {
+                    "Grantee": {"Type": "Group", "URI": "http://acs.amazonaws.com/groups/global/AllUsers"},
+                    "Permission": "READ",
+                }
+            ]
+        else:
+            grants = [
+                {
+                    "Grantee": {"Type": "CanonicalUser", "ID": "b2-owner"},
+                    "Permission": "FULL_CONTROL",
+                }
+            ]
+        return {"Owner": {"ID": "b2-owner"}, "Grants": grants}
+
+    def get_bucket_encryption(self, **_kwargs):
+        if not self.encryption:
+            return {"ServerSideEncryptionConfiguration": {"Rules": []}}
+        return {
+            "ServerSideEncryptionConfiguration": {
+                "Rules": [{"ApplyServerSideEncryptionByDefault": {"SSEAlgorithm": "AES256"}}]
+            }
+        }
+
+    def get_object_lock_configuration(self, **_kwargs):
+        return {
+            "ObjectLockConfiguration": {
+                "ObjectLockEnabled": "Enabled" if self.object_lock else "Disabled"
+            }
+        }
+
+
+def _private_b2_storage(client):
+    return S3FeedbackAttachmentStorage(
+        client,
+        bucket_name="ttl-feedback-b2-private",
+        region_name="us-west-004",
+        backblaze_b2=True,
+    )
+
+
+def test_backblaze_b2_adapter_accepts_private_owner_only_encrypted_versioned_bucket():
+    client = _FakeB2()
+    storage = _private_b2_storage(client)
+    assert storage.provider_code == "BACKBLAZE_B2_FEEDBACK_PRIVATE_V1"
+    result = storage.verify_write_read_delete()
+    assert result == {
+        "provider": "BACKBLAZE_B2_FEEDBACK_PRIVATE_V1",
+        "private_bucket": "PASS",
+        "versioned_write": "PASS",
+        "read_after_write": "PASS",
+        "versioned_delete": "PASS",
+    }
+    assert client.deleted
+
+
+def test_backblaze_b2_adapter_rejects_public_bucket_acl():
+    with pytest.raises(FeedbackAttachmentStorageError, match="BUCKET_ACL_IS_PUBLIC"):
+        _private_b2_storage(_FakeB2(public=True))
+
+
+def test_backblaze_b2_adapter_rejects_object_lock_and_default_retention():
+    with pytest.raises(FeedbackAttachmentStorageError, match="OBJECT_LOCK_UNSUPPORTED"):
+        _private_b2_storage(_FakeB2(object_lock=True))
+
+
+def test_backblaze_b2_adapter_rejects_missing_default_encryption():
+    with pytest.raises(FeedbackAttachmentStorageError, match="ENCRYPTION_REQUIRED"):
+        _private_b2_storage(_FakeB2(encryption=False))
+
+
 def test_attachment_runtime_refuses_activation_without_approved_retention_configuration():
     settings = types.SimpleNamespace(
         TTL_FEEDBACK_ATTACHMENT_UPLOAD_ENABLED=True,
@@ -332,7 +423,7 @@ def test_attachment_runtime_refuses_activation_without_approved_retention_config
         TTL_FEEDBACK_ATTACHMENT_CLAMAV_PORT=3310,
         TTL_FEEDBACK_ATTACHMENT_CLAMAV_TIMEOUT_SECONDS=15.0,
     )
-    with pytest.raises(Exception, match="FEEDBACK_ATTACHMENT_CONFIGURATION_INCOMPLETE"):
+    with pytest.raises(Exception, match="FEEDBACK_ATTACHMENT_RETENTION_POLICY_INCOMPLETE"):
         build_feedback_attachment_runtime(settings)
 
 
@@ -342,3 +433,19 @@ def test_private_s3_adapter_fails_closed_when_delete_objects_returns_partial_err
         storage.delete_all_versions(
             "feedback/clean/7/00000000-0000-4000-8000-000000000001/00000000-0000-4000-8000-000000000004"
         )
+
+
+def test_attachment_runtime_preflight_reports_missing_infrastructure_without_enabling_uploads():
+    settings = types.SimpleNamespace(
+        TTL_FEEDBACK_ATTACHMENT_UPLOAD_ENABLED=False,
+        TTL_FEEDBACK_ATTACHMENT_STORAGE_PROVIDER="BACKBLAZE_B2",
+        TTL_FEEDBACK_ATTACHMENT_RETENTION_POLICY_CODE=None,
+        TTL_FEEDBACK_ATTACHMENT_RETENTION_DAYS=None,
+        TTL_FEEDBACK_ATTACHMENT_CLAMAV_HOST=None,
+    )
+    result = preflight_feedback_attachment_runtime(settings)
+    assert result["upload_feature_flag"] == "DISABLED"
+    assert result["storage"] == "NOT_CONFIGURED"
+    assert result["scanner"] == "NOT_CONFIGURED"
+    assert result["retention_policy"] == "NOT_CONFIGURED"
+    assert result["runtime_ready"] == "BLOCKED"
