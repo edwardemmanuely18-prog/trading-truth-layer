@@ -1983,6 +1983,7 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
       ) : null}
 
       <PTLAnalyticsSection
+        workspaceId={workspaceId}
         pillarNumber={pillar.pillar_number}
         selectedClaim={selectedClaim}
         readState={profileReadState}
@@ -1995,8 +1996,9 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
         readState={profileReadState}
         workspaceId={workspaceId}
       />
-      <PTLHistoricalIntelligenceSection selectedClaim={selectedClaim} readState={profileReadState} />
+      <PTLHistoricalIntelligenceSection workspaceId={workspaceId} selectedClaim={selectedClaim} readState={profileReadState} />
       <PTLEvidenceMarketDependenciesSection
+        workspaceId={workspaceId}
         selectedClaim={selectedClaim}
         readState={profileReadState}
       />
