@@ -31,6 +31,7 @@ from app.schemas.administration_v2_members import WorkspaceMemberInviteV2
 from app.services.administration_v2.access_profiles import create_invitation_profile_assignment
 from app.services.administration_v2.commercial_entitlements import require_profile_version_entitlement
 from app.services.administration_v2.membership_lifecycle import (
+    active_assignment_override_domains,
     activate_invitation_access,
     create_access_assignment,
     retire_assignment,
@@ -461,6 +462,30 @@ def create_workspace_invite_v2(
     )
 
     if existing_pending:
+        existing_proposals = db.query(WorkspaceMemberAccessAssignment).filter(
+            WorkspaceMemberAccessAssignment.invitation_id == existing_pending.id,
+            WorkspaceMemberAccessAssignment.status.in_(["proposed", "pending"]),
+        ).all()
+        for proposal in existing_proposals:
+            live_override_domains = active_assignment_override_domains(db, proposal)
+            if live_override_domains:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        "This pending invitation contains legacy override grants that must be reconciled before the invitation can be replaced. "
+                        f"Affected domains: {', '.join(live_override_domains)}. "
+                        "The existing invitation and grants have been preserved."
+                    ),
+                )
+            live_elevated = db.query(WorkspaceElevatedPermissionGrant.id).filter(
+                WorkspaceElevatedPermissionGrant.assignment_id == proposal.id,
+                WorkspaceElevatedPermissionGrant.status.in_(["pending_approval", "active", "suspended"]),
+            ).count()
+            if live_elevated:
+                raise HTTPException(
+                    status_code=409,
+                    detail="This pending invitation has live elevated permission requests or grants that must be reconciled before replacement. The invitation and grants have been preserved.",
+                )
         _retire_invitation_assignments(
             db,
             existing_pending.id,
