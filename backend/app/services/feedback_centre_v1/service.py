@@ -1938,8 +1938,8 @@ def get_feedback_intelligence_overview(db: Session, *, days: int = 90) -> dict[s
     unresolved = raw_unresolved if raw_unresolved >= threshold else None
     return {
         "period_days": int(days),
-        "total_feedback": total if total >= _FEEDBACK_INTELLIGENCE_MIN_BUCKET_SIZE else None,
-        "unresolved_feedback": int(unresolved) if unresolved is not None else None,
+        "total_feedback": total if total >= _FEEDBACK_INTELLIGENCE_MIN_BUCKET_SIZE and suppressed == 0 else None,
+        "unresolved_feedback": int(unresolved) if unresolved is not None and suppressed == 0 else None,
         "by_status": by_status,
         "by_type": by_type,
         "reported_sentiment": by_sentiment,
@@ -1996,10 +1996,8 @@ def get_feedback_intelligence_product_areas(db: Session, *, days: int = 90) -> d
             continue
         code = str(area)
         raw_sentiment = sentiment_by_area.get(code, {})
-        reported = {
-            sentiment: bucket_count for sentiment, bucket_count in raw_sentiment.items()
-            if bucket_count >= threshold
-        }
+        has_small_sentiment_bucket = any(bucket_count < threshold for bucket_count in raw_sentiment.values())
+        reported = {} if has_small_sentiment_bucket else dict(raw_sentiment)
         suppressed_sentiment_buckets += sum(
             1 for bucket_count in raw_sentiment.values() if bucket_count < threshold
         )
@@ -2105,10 +2103,11 @@ def get_feedback_recurring_clusters(
             for member in member_rows:
                 sentiment = str(member["sentiment"])
                 raw_sentiment_counts[sentiment] = raw_sentiment_counts.get(sentiment, 0) + 1
-            sentiment_counts = {
-                sentiment: count for sentiment, count in raw_sentiment_counts.items()
-                if count >= _FEEDBACK_INTELLIGENCE_MIN_BUCKET_SIZE
-            }
+            has_small_sentiment_bucket = any(
+                count < _FEEDBACK_INTELLIGENCE_MIN_BUCKET_SIZE
+                for count in raw_sentiment_counts.values()
+            )
+            sentiment_counts = {} if has_small_sentiment_bucket else raw_sentiment_counts
             similarities = [score for (left, right), score in edge_scores.items() if left in members and right in members]
             clusters.append({
                 "cluster_reference": f"FC-{digest}",
