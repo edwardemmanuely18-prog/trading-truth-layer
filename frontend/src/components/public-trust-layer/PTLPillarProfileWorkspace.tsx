@@ -2,8 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { api } from "@/lib/api";
-import { useClaimOperationsRegionalTime, formatClaimOperationsDateTime } from "@/components/claim-operations/claimOperationsRegionalTime";
+import { api, type UCSGovernanceHistoryState } from "@/lib/api";
+import { useClaimOperationsRegionalTime, formatClaimOperationsDateTime, type ClaimOperationsRegionalTime } from "@/components/claim-operations/claimOperationsRegionalTime";
 import { buildTimelineWindow, classifyTimelineItem, countTimelinePeriodRelations } from "@/components/claim-operations/timelineTemporalWindow";
 import type { TimelineEventRecord } from "@/components/claim-operations/claimEvidenceIntelligenceContracts";
 import {
@@ -21,6 +21,7 @@ import {
   getPTLInstitutionalClaimVersionEventsTimeline,
   getPTLInstitutionalClaimVersionAnalytics,
   getPTLInstitutionalClaimVersionEvidenceMarketDependencies,
+  getPTLInstitutionalClaimEvidenceAssuranceDetail,
   getPTLInstitutionalClaimVersionMarketContext,
   getPTLInstitutionalClaimVersionInvestigations,
   getPTLInstitutionalClaimVersionInvestigationTimeline,
@@ -34,6 +35,7 @@ import {
   type PTLInstitutionalClaimVersionTimelineEvent,
   type PTLInstitutionalClaimVersionAnalyticsProjection,
   type PTLInstitutionalClaimVersionEvidenceMarketDependencies,
+  type PTLInstitutionalClaimEvidenceAssuranceDetail,
   type PTLInstitutionalClaimVersionMarketContext,
   type PTLInstitutionalClaimVersionInvestigations,
   type PTLInstitutionalClaimVersionInvestigationTimeline,
@@ -75,6 +77,10 @@ type PTLPillarProfileReadState = {
   historicalError: Error | null;
   claimEvidenceIntelligence: Record<string, unknown> | null;
   claimEvidenceIntelligenceError: Error | null;
+  claimEvidenceSummary: PTLInstitutionalClaimEvidenceAssuranceDetail | null;
+  claimEvidenceSummaryError: Error | null;
+  governanceHistory: UCSGovernanceHistoryState | null;
+  governanceHistoryError: Error | null;
   claimAnalyticsIntelligence: Record<string, unknown> | null;
   claimAnalyticsState: Record<string, unknown> | null;
 };
@@ -118,11 +124,15 @@ function displayLabel(value: unknown, fallback = "Not labelled"): string {
   return raw.replace(/[_-]+/g, " ").replace(/\s+/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
-function summaryPeriod(value: unknown): string {
-  if (typeof value === "string" && value.trim()) return value.trim();
+function summaryPeriod(value: unknown, regionalTime?: ClaimOperationsRegionalTime): string {
+  const formatPart = (raw: unknown) => {
+    const text = summaryValue(raw, "");
+    return text && regionalTime ? formatClaimOperationsDateTime(text, regionalTime) : text;
+  };
+  if (typeof value === "string" && value.trim()) return formatPart(value);
   const period = detailRecord(value);
-  const start = summaryValue(period.start ?? period.period_start, "");
-  const end = summaryValue(period.end ?? period.period_end, "");
+  const start = formatPart(period.start ?? period.period_start);
+  const end = formatPart(period.end ?? period.period_end);
   if (!start && !end) return "Period not supplied";
   return start && end ? (start === end ? start : `${start} – ${end}`) : start || end;
 }
@@ -157,7 +167,7 @@ function ClaimCard({
         <div className="flex flex-wrap items-center gap-1.5">
           <StatusPill>{displayLabel(claim.lifecycle)}</StatusPill>
           <StatusPill>{displayLabel(claim.visibility)}</StatusPill>
-          <span className="text-[9px] text-slate-500">Claim {claim.claim_number ?? claim.claim_id ?? "—"} · v{claim.version_number}</span>
+          <span className="text-[9px] text-slate-500">Claim {claim.claim_number ?? claim.claim_id ?? "—"}</span>
         </div>
         <span className="text-[9px] text-slate-500">P{String(claim.pillar_number).padStart(2, "0")}</span>
       </div>
@@ -260,7 +270,7 @@ function PTLPillarMappedClaimIntelligenceSection({
           : getPTLInstitutionalClaimVersionAnalytics(workspaceId, subjectId, claimId, version);
         const evidenceRequest = getPTLInstitutionalClaimVersionEvidenceMarketDependencies(workspaceId, subjectId, claimId, version);
         const marketRequest = getPTLInstitutionalClaimVersionMarketContext(workspaceId, subjectId, claimId, version);
-        const eventsRequest = getPTLInstitutionalClaimVersionEventsTimeline(workspaceId, subjectId, claimId, version, 25);
+        const eventsRequest = getPTLInstitutionalClaimVersionEventsTimeline(workspaceId, subjectId, claimId, version, 100);
         const eligibleHistory = String(claim.lifecycle ?? "").toUpperCase() === "LOCKED" &&
           String(claim.visibility ?? "").toUpperCase() === "PUBLIC";
         const historyRequest = eligibleHistory
@@ -386,7 +396,7 @@ function PTLPillarMappedClaimIntelligenceSection({
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="text-sm font-semibold text-slate-950">{row.claim.name}</div>
-                    <div className="mt-1 text-[10px] text-slate-500">Claim {row.claim.claim_number ?? row.claim.claim_id} · P{String(row.claim.pillar_number).padStart(2, "0")} · v{row.claim.version_number} · {displayLabel(row.claim.lifecycle)} / {displayLabel(row.claim.visibility)}</div>
+                    <div className="mt-1 text-[10px] text-slate-500">Claim {row.claim.claim_number ?? row.claim.claim_id} · P{String(row.claim.pillar_number).padStart(2, "0")} · {displayLabel(row.claim.lifecycle)} / {displayLabel(row.claim.visibility)}</div>
                   </div>
                   <StatusPill tone={row.analytics ? "green" : "amber"}>{statusLabel}</StatusPill>
                 </div>
@@ -419,7 +429,7 @@ function PTLPillarMappedClaimIntelligenceSection({
             );
           })}
         </div>
-      ) : loaded ? <p className="mt-3 text-xs text-slate-600">No valid mapped claim versions were available for the source read.</p> : null}
+      ) : loaded ? <p className="mt-3 text-xs text-slate-600">No valid mapped claims were available for the source read.</p> : null}
     </section>
   );
 }
@@ -1001,7 +1011,7 @@ function PTLInvestigationsSection({
         loaded: true,
         truncated: validClaims.length > boundedClaims.length || mayHaveMore,
         failure: boundedClaims.length < validClaims.length || mayHaveMore
-          ? "The IIS read is bounded to 50 mapped claim versions; additional candidates may remain in Claim Operations."
+          ? "The IIS read is bounded to 50 mapped claims; additional candidates may remain in Claim Operations."
           : "",
       });
     }
@@ -1021,7 +1031,7 @@ function PTLInvestigationsSection({
         <StatusPill>IIS · purpose-bound read</StatusPill>
       </div>
       {!claims.length ? (
-        <div className="mt-4 rounded-xl border border-dashed border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">No subject-linked claim versions were returned for this pillar.</div>
+        <div className="mt-4 rounded-xl border border-dashed border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">No subject-linked claims were returned for this pillar.</div>
       ) : (
         <div className="mt-4 space-y-3">
           <div className="rounded-lg border border-slate-200 p-3">
@@ -1030,20 +1040,20 @@ function PTLInvestigationsSection({
               <input value={purpose} onChange={(event) => setPurpose(event.target.value)} minLength={8} maxLength={2000} placeholder="State the legitimate reason for reviewing IIS findings and temporal history for these mapped claims." className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-normal" />
             </label>
             <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-              <span className="text-[9px] text-slate-500">{claims.length} mapped claim versions · each access check is independent</span>
+              <span className="text-[9px] text-slate-500">{claims.length} mapped claims · each access check is independent</span>
               <button type="button" onClick={() => void readAllClaims()} disabled={loading || loaded || purpose.trim().length < 8} className="rounded-lg bg-slate-950 px-3 py-2 text-[10px] font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50">
-                {loading ? "Checking " + rows.length + " / " + Math.min(claims.length, 50) + " claim versions…" : loaded ? "IIS summaries loaded" : "Load authorized investigation summaries"}
+                {loading ? "Checking " + rows.length + " / " + Math.min(claims.length, 50) + " claims…" : loaded ? "IIS summaries loaded" : "Load authorized investigation summaries"}
               </button>
             </div>
           </div>
           {failure ? <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-[10px] leading-5 text-amber-950">{failure}</div> : null}
           {truncated ? <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-[10px] leading-5 text-amber-950">The mapped claim scan is bounded. This request reads at most 50 returned versions; additional candidates may remain in Claim Operations.</div> : null}
-          {loading && !rows.length ? <div role="status" className="text-xs text-slate-500"><LoaderCircle className="mr-2 inline h-4 w-4 animate-spin" aria-hidden="true" /> Rechecking IIS READ and READ_TEMPORAL for mapped claim versions…</div> : null}
+          {loading && !rows.length ? <div role="status" className="text-xs text-slate-500"><LoaderCircle className="mr-2 inline h-4 w-4 animate-spin" aria-hidden="true" /> Rechecking IIS READ and READ_TEMPORAL for mapped claims…</div> : null}
           {loaded ? (
             <div className="grid gap-2 grid-cols-2 sm:grid-cols-4">
               {([
                 ["Authorized cases", caseCount],
-                ["Claim versions checked", rows.length],
+                ["Claims checked", rows.length],
                 ["Temporal windows", windowCount],
                 ["Temporal records", temporalRecordCount],
               ] as const).map(([label, count]) => (
@@ -1068,7 +1078,7 @@ function PTLInvestigationsSection({
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0">
                     <h3 className="text-xs font-semibold text-slate-900">{row.claim.name}</h3>
-                    <p className="mt-0.5 text-[9px] text-slate-500">Claim {row.claim.claim_number ?? row.claim.claim_id} · v{row.claim.version_number}</p>
+                    <p className="mt-0.5 text-[9px] text-slate-500">Claim {row.claim.claim_number ?? row.claim.claim_id}</p>
                   </div>
                   <div className="flex flex-wrap gap-1">
                     <StatusPill tone={row.investigations?.investigation_count ? "green" : "slate"}>{displayLabel(row.investigations?.availability ?? "READ_UNAVAILABLE")}</StatusPill>
@@ -1094,7 +1104,7 @@ function PTLInvestigationsSection({
               </article>
             );
           })}
-          {!rows.length && loaded ? <p className="text-xs text-slate-600">No mapped claim versions were returned by the authorized IIS read.</p> : null}
+          {!rows.length && loaded ? <p className="text-xs text-slate-600">No mapped claims were returned by the authorized IIS read.</p> : null}
         </div>
       )}
     </section>
@@ -1153,7 +1163,7 @@ function PTLPillarSourcePeriodExplorer({
   const [toDate, setToDate] = useState("");
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(0);
-  const pageSize = 25;
+  const pageSize = 50;
 
   const timelineItems = useMemo<TimelineEventRecord[]>(() => [
     ...evidenceItems,
@@ -1376,7 +1386,7 @@ function PTLPillarSourcePeriodExplorer({
         </label>
         <span className="text-[9px] text-slate-500">{filtered.length} matching · {rows.length} returned</span>
       </div>
-      <div className="mt-2 space-y-2">
+      <div className="mt-2 grid gap-2 sm:grid-cols-2">
         {pageRows.map((row) => (
           <article key={row.key} className="rounded-lg border border-slate-200 bg-white p-3">
             <div className="flex flex-wrap items-center gap-2">
@@ -1546,6 +1556,7 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
   });
 
   const [selectedClaimVersionKey, setSelectedClaimVersionKey] = useState("");
+  const workspaceTime = useClaimOperationsRegionalTime();
   const [readState, setReadState] = useState<PTLPillarProfileReadState>({
     key: "",
     loading: false,
@@ -1563,6 +1574,10 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
     historicalError: null,
     claimEvidenceIntelligence: null,
     claimEvidenceIntelligenceError: null,
+    claimEvidenceSummary: null,
+    claimEvidenceSummaryError: null,
+    governanceHistory: null,
+    governanceHistoryError: null,
     claimAnalyticsIntelligence: null,
     claimAnalyticsState: null,
   });
@@ -1665,7 +1680,7 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
       workspaceId, subjectId, selectedClaimId, selectedClaimVersion,
     );
     const timelineRequest = getPTLInstitutionalClaimVersionEventsTimeline(
-      workspaceId, subjectId, selectedClaimId, selectedClaimVersion, 25,
+      workspaceId, subjectId, selectedClaimId, selectedClaimVersion, 100,
     );
     // Market Environment retains its own page, operation and market-data
     // authorization. Its failure must not block Registry or Claim Operations.
@@ -1683,9 +1698,15 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
     const claimEvidenceRequest = api.getUcsV2Claim(
       workspaceId, selectedClaimId, undefined, selectedClaimVersion, true,
     );
+    const claimEvidenceSummaryRequest = getPTLInstitutionalClaimEvidenceAssuranceDetail(
+      workspaceId, subjectId, selectedClaimId, selectedClaimVersion,
+    );
+    const governanceHistoryRequest = api.getUcsV2ClaimGovernanceHistory(
+      workspaceId, selectedClaimId, selectedClaimVersion,
+    );
 
-    void Promise.allSettled([analyticsRequest, evidenceRequest, timelineRequest, marketRequest, historicalRequest, claimEvidenceRequest]).then(
-      ([analyticsResult, evidenceResult, timelineResult, marketResult, historicalResult, claimEvidenceResult]) => {
+    void Promise.allSettled([analyticsRequest, evidenceRequest, timelineRequest, marketRequest, historicalRequest, claimEvidenceRequest, claimEvidenceSummaryRequest, governanceHistoryRequest]).then(
+      ([analyticsResult, evidenceResult, timelineResult, marketResult, historicalResult, claimEvidenceResult, claimEvidenceSummaryResult, governanceHistoryResult]) => {
         if (!active) return;
         const isTrustIntelligence = pillar?.pillar_number === 12;
         const canonicalSnapshotMatches = claimEvidenceResult.status === "fulfilled" &&
@@ -1698,6 +1719,26 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
           claimEvidenceResult.value.definition.identity.claim_id === selectedClaimId &&
           claimEvidenceResult.value.definition.identity.version_number === selectedClaimVersion;
         const canonicalState = canonicalSnapshotMatches ? claimEvidenceResult.value.state : null;
+        const evidenceSummaryMatches = claimEvidenceSummaryResult.status === "fulfilled" &&
+          claimEvidenceSummaryResult.value.workspace_id === workspaceId &&
+          claimEvidenceSummaryResult.value.subject_id === subjectId &&
+          claimEvidenceSummaryResult.value.claim.claim_id === selectedClaimId &&
+          claimEvidenceSummaryResult.value.claim.version_number === selectedClaimVersion &&
+          claimEvidenceSummaryResult.value.claim.pillar_number === pillar?.pillar_number;
+        const governanceCollections = governanceHistoryResult.status === "fulfilled" ? [
+          governanceHistoryResult.value.audit_timeline,
+          governanceHistoryResult.value.reviews,
+          governanceHistoryResult.value.disputes,
+          governanceHistoryResult.value.challenges,
+          governanceHistoryResult.value.approvals,
+        ] : [];
+        const governanceHistoryMatches = governanceHistoryResult.status === "fulfilled" &&
+          governanceCollections.every((rows) => Array.isArray(rows) && rows.every((raw) => {
+            const record = detailRecord(raw);
+            return Number(record.workspace_id) === workspaceId &&
+              Number(record.claim_id) === selectedClaimId &&
+              Number(record.version_number) === selectedClaimVersion;
+          }));
         const canonicalClaimCandidate = canonicalState?.claim_intelligence;
         const canonicalClaimIntelligence = canonicalClaimCandidate !== null &&
           typeof canonicalClaimCandidate === "object" && !Array.isArray(canonicalClaimCandidate)
@@ -1767,6 +1808,22 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
             : claimEvidenceResult.status === "fulfilled" && !canonicalSnapshotMatches
               ? new Error("The canonical analytics and evidence snapshot did not match this exact workspace, subject-linked claim, pillar and version.")
               : null,
+          claimEvidenceSummary: evidenceSummaryMatches ? claimEvidenceSummaryResult.value : null,
+          claimEvidenceSummaryError: claimEvidenceSummaryResult.status === "rejected"
+            ? claimEvidenceSummaryResult.reason instanceof Error
+              ? claimEvidenceSummaryResult.reason
+              : new Error("The canonical grouped CEI summary is unavailable for this exact claim.")
+            : claimEvidenceSummaryResult.status === "fulfilled" && !evidenceSummaryMatches
+              ? new Error("The grouped CEI response did not match this exact workspace, subject, claim, version and pillar.")
+              : null,
+          governanceHistory: governanceHistoryMatches ? governanceHistoryResult.value : null,
+          governanceHistoryError: governanceHistoryResult.status === "rejected"
+            ? governanceHistoryResult.reason instanceof Error
+              ? governanceHistoryResult.reason
+              : new Error("Claim-specific governance history is unavailable.")
+            : governanceHistoryResult.status === "fulfilled" && !governanceHistoryMatches
+              ? new Error("Governance history contained a record outside the selected workspace, claim and exact claim record.")
+              : null,
           claimAnalyticsIntelligence: analyticsIntelligence,
           claimAnalyticsState: analyticsState,
         });
@@ -1802,6 +1859,10 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
           historicalError: null,
           claimEvidenceIntelligence: null,
           claimEvidenceIntelligenceError: null,
+          claimEvidenceSummary: null,
+          claimEvidenceSummaryError: null,
+          governanceHistory: null,
+          governanceHistoryError: null,
           claimAnalyticsIntelligence: null,
           claimAnalyticsState: null,
         }
@@ -1840,10 +1901,13 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
           <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">{formatPTLPillarLayer(pillar.layer)} · Workspace {workspaceId}</div>
           <h1 className="mt-2 text-2xl font-semibold tracking-tight text-slate-950">{pillar.title} Profile</h1>
           <p className="mt-2 max-w-4xl text-sm leading-6 text-slate-600">{pillar.purpose}</p>
+          <div className="mt-4 rounded-xl border border-blue-100 bg-blue-50/50 p-3">
+            <div className="text-[9px] font-semibold uppercase tracking-wide text-blue-800">Example institutional claim question</div>
+            <p className="mt-1 text-xs leading-5 text-slate-800">{pillar.example_claim_question}</p>
+          </div>
           <div className="mt-4 flex flex-wrap gap-2">
             <span className="rounded-lg bg-slate-100 px-3 py-2 text-[10px] font-semibold text-slate-700">Subject: {subject.display_name}</span>
-            <span className="rounded-lg bg-slate-100 px-3 py-2 text-[10px] font-semibold text-slate-700">Version {subject.version}</span>
-            <span className="rounded-lg bg-slate-100 px-3 py-2 text-[10px] font-semibold text-slate-700">{mappedClaims.length} mapped claim versions</span>
+            <span className="rounded-lg bg-slate-100 px-3 py-2 text-[10px] font-semibold text-slate-700">{mappedClaims.length} mapped claims</span>
             {claimsSectionUnavailable ? <StatusPill tone="amber">Claim projection unavailable</StatusPill> : null}
           </div>
           <div className="mt-4 flex flex-wrap gap-2">
@@ -1952,7 +2016,7 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
         ) : mappedClaims.length ? (
           <div className="mt-4 space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-500">
-              <span>{pillarClaims?.mapped_claim_count.toLocaleString()} mapped claim versions for this pillar and subject</span>
+              <span>{pillarClaims?.mapped_claim_count.toLocaleString()} mapped claims for this pillar and subject</span>
               <span>{claimsProjection?.claim_scan.may_have_more ? `Bounded scan · limit ${claimsProjection.claim_scan.candidate_limit}` : "Returned candidate set"}</span>
             </div>
             {claimsProjection?.claim_scan.may_have_more ? (
@@ -1965,7 +2029,7 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
         ) : (
           <div className="mt-4 rounded-xl border border-dashed border-slate-200 bg-slate-50 p-4 text-xs leading-5 text-slate-600">
             {pillarClaims?.mapped_claim_count === 0
-              ? "No matching canonical claim versions were returned for this subject and pillar."
+              ? "No matching canonical claims were returned for this subject and pillar."
               : "The canonical claim projection did not return a claim list for this pillar."}
           </div>
         )}
