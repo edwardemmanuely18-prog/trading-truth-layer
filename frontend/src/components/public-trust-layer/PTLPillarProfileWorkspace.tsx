@@ -489,23 +489,22 @@ function PTLPillarMappedClaimIntelligenceSection({
   claims: PTLInstitutionalClaim[];
   mayHaveMore: boolean;
 }) {
-  const [rows, setRows] = useState<PTLPillarMappedClaimSourceRow[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [loaded, setLoaded] = useState(false);
-  const [failure, setFailure] = useState("");
+  const [loadState, setLoadState] = useState<{
+    key: string;
+    rows: PTLPillarMappedClaimSourceRow[];
+    loading: boolean;
+    loaded: boolean;
+    failure: string;
+  } | null>(null);
   const requestKey = [workspaceId, subjectId, pillarNumber, claims.map((item) => `${item.claim_id}:${item.version_number}`).join(",")].join("|");
-  const requestKeyRef = useRef(requestKey);
   const sequenceRef = useRef(0);
-
-  useEffect(() => {
-    requestKeyRef.current = requestKey;
-    sequenceRef.current += 1;
-    setRows([]);
-    setLoading(false);
-    setLoaded(false);
-    setFailure("");
-    return () => { sequenceRef.current += 1; };
-  }, [requestKey]);
+  const activeState = loadState?.key === requestKey
+    ? loadState
+    : { key: requestKey, rows: [], loading: false, loaded: false, failure: "" };
+  const rows = activeState.rows;
+  const loading = activeState.loading;
+  const loaded = activeState.loaded;
+  const failure = activeState.failure;
 
   const loadAllMappedClaims = async () => {
     if (loading || loaded || !claims.length) return;
@@ -517,12 +516,11 @@ function PTLPillarMappedClaimIntelligenceSection({
     const sequence = sequenceRef.current + 1;
     sequenceRef.current = sequence;
     const activeKey = requestKey;
-    setLoading(true);
-    setFailure("");
+    setLoadState({ key: activeKey, rows: [], loading: true, loaded: false, failure: "" });
     const collected: PTLPillarMappedClaimSourceRow[] = [];
 
     for (let offset = 0; offset < boundedClaims.length; offset += 3) {
-      if (sequenceRef.current !== sequence || requestKeyRef.current !== activeKey) return;
+      if (sequenceRef.current !== sequence) return;
       const batch = boundedClaims.slice(offset, offset + 3);
       const results = await Promise.all(batch.map(async (claim) => {
         const claimId = claim.claim_id as number;
@@ -582,17 +580,21 @@ function PTLPillarMappedClaimIntelligenceSection({
         } satisfies PTLPillarMappedClaimSourceRow;
       }));
       collected.push(...results);
-      if (sequenceRef.current === sequence && requestKeyRef.current === activeKey) {
-        setRows([...collected]);
+      if (sequenceRef.current === sequence) {
+        setLoadState({ key: activeKey, rows: [...collected], loading: true, loaded: false, failure: "" });
       }
     }
 
-    if (sequenceRef.current === sequence && requestKeyRef.current === activeKey) {
-      setLoaded(true);
-      setLoading(false);
-      if (boundedClaims.length < validClaims.length || mayHaveMore) {
-        setFailure(`Bounded source load: ${boundedClaims.length} of ${validClaims.length} returned versions. The canonical claim scan may contain additional mapped versions.`);
-      }
+    if (sequenceRef.current === sequence) {
+      setLoadState({
+        key: activeKey,
+        rows: [...collected],
+        loading: false,
+        loaded: true,
+        failure: boundedClaims.length < validClaims.length || mayHaveMore
+          ? `Bounded source load: ${boundedClaims.length} of ${validClaims.length} returned versions. The canonical claim scan may contain additional mapped versions.`
+          : "",
+      });
     }
   };
 
@@ -1099,23 +1101,24 @@ function PTLInvestigationsSection({
   mayHaveMore: boolean;
 }) {
   const [purpose, setPurpose] = useState("");
-  const [rows, setRows] = useState<PTLPillarIISClaimRead[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [loaded, setLoaded] = useState(false);
-  const [truncated, setTruncated] = useState(false);
-  const [failure, setFailure] = useState("");
+  const [loadState, setLoadState] = useState<{
+    key: string;
+    rows: PTLPillarIISClaimRead[];
+    loading: boolean;
+    loaded: boolean;
+    truncated: boolean;
+    failure: string;
+  } | null>(null);
   const sequenceRef = useRef(0);
   const claimKey = [workspaceId, subjectId, claims.map((item) => `${item.claim_id}:${item.version_number}`).join(",")].join("|");
-
-  useLayoutEffect(() => {
-    sequenceRef.current += 1;
-    setRows([]);
-    setLoading(false);
-    setLoaded(false);
-    setTruncated(false);
-    setFailure("");
-    return () => { sequenceRef.current += 1; };
-  }, [claimKey]);
+  const activeState = loadState?.key === claimKey
+    ? loadState
+    : { key: claimKey, rows: [], loading: false, loaded: false, truncated: false, failure: "" };
+  const rows = activeState.rows;
+  const loading = activeState.loading;
+  const loaded = activeState.loaded;
+  const truncated = activeState.truncated;
+  const failure = activeState.failure;
 
   const readAllClaims = async () => {
     if (purpose.trim().length < 8 || loading || loaded) return;
@@ -1126,9 +1129,15 @@ function PTLInvestigationsSection({
     const boundedClaims = validClaims.slice(0, batchLimit);
     const sequence = sequenceRef.current + 1;
     sequenceRef.current = sequence;
-    setLoading(true);
-    setFailure("");
-    setTruncated(validClaims.length > boundedClaims.length || mayHaveMore);
+    const activeKey = claimKey;
+    setLoadState({
+      key: activeKey,
+      rows: [],
+      loading: true,
+      loaded: false,
+      truncated: validClaims.length > boundedClaims.length || mayHaveMore,
+      failure: "",
+    });
     const collected: PTLPillarIISClaimRead[] = [];
 
     for (let offset = 0; offset < boundedClaims.length; offset += 3) {
@@ -1171,14 +1180,23 @@ function PTLInvestigationsSection({
         return { claim, investigations, investigationsError, temporal, temporalError };
       }));
       collected.push(...results);
-      if (sequenceRef.current === sequence) setRows([...collected]);
+      if (sequenceRef.current === sequence) {
+        setLoadState((previous) => previous?.key === activeKey
+          ? { ...previous, rows: [...collected] }
+          : previous);
+      }
     }
     if (sequenceRef.current === sequence) {
-      setLoaded(true);
-      setLoading(false);
-      if (boundedClaims.length < validClaims.length || mayHaveMore) {
-        setFailure(`The projection returned ${boundedClaims.length} mapped versions for this batch. Additional source claim versions may exist in the bounded canonical claim scan.`);
-      }
+      setLoadState({
+        key: activeKey,
+        rows: [...collected],
+        loading: false,
+        loaded: true,
+        truncated: validClaims.length > boundedClaims.length || mayHaveMore,
+        failure: boundedClaims.length < validClaims.length || mayHaveMore
+          ? `The projection returned ${boundedClaims.length} mapped versions for this batch. Additional source claim versions may exist in the bounded canonical claim scan.`
+          : "",
+      });
     }
   };
 
