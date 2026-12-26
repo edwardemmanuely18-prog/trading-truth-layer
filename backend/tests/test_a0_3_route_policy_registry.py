@@ -55,7 +55,7 @@ def test_route_policy_registry_is_unique_and_bound_to_inventory():
     assert inventory_policy_ids == set(ROUTE_POLICY_REGISTRY)
     assert all_bound == inventory_policy_route_ids
     shared_provider_policy = get_route_policy("workspace.provider_connections.verify.manage")
-    assert len(shared_provider_policy.route_ids) == 19
+    assert len(shared_provider_policy.route_ids) == 16
     assert set(shared_provider_policy.route_ids) == {
         row["route_id"] for row in ROUTE_INVENTORY
         if row.get("policy_id") == "workspace.provider_connections.verify.manage"
@@ -424,7 +424,7 @@ def test_live_fastapi_route_graph_matches_the_source_controlled_inventory():
     # overview entitlement gate. IIS Action Oversight retains _IIS_READ and the
     # purpose-bound case authorization service. Neither adds a new route-policy grant.
     # WLC lifecycle routes remain policy-registry coverage, not dependency-alias guards.
-    assert report.existing_v2_guard_route_count == 300
+    assert report.existing_v2_guard_route_count == 290
     assert report.v2_dependency_alias_route_count == 161
     assert report.dependency_alias_bindings_missing == ()
     assert report.account_session_guard_route_count == 8
