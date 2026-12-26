@@ -85,6 +85,7 @@ function testSameTabLegacyReauthorizationIsConsumedFromSessionStorage(): void {
     },
   });
 
+  const localKey = findContextKey("signed-legacy-state");
   const consumed = consumeCTraderOAuthCallbackContext("signed-legacy-state");
   assert(consumed?.kind === "legacy", "Expected the legacy callback context.");
   assertEqual(consumed.context.connection_id, "17:cTrader:Primary", "Legacy connection identity");
@@ -93,7 +94,7 @@ function testSameTabLegacyReauthorizationIsConsumedFromSessionStorage(): void {
     null,
     "Same-tab session context must be consumed",
   );
-  assertEqual(findContextKey("signed-legacy-state"), "", "Local fallback must be removed after consumption");
+  assertEqual(sharedLocalStorage.getItem(localKey), null, "Local fallback must be removed after consumption");
 }
 
 function testCallbackInAnotherTabRecoversEnrollmentByExactState(): void {
@@ -110,10 +111,11 @@ function testCallbackInAnotherTabRecoversEnrollmentByExactState(): void {
   // Simulate a provider returning into a new tab: sessionStorage is new,
   // while same-origin localStorage remains shared.
   currentSessionStorage = new MemoryStorage();
+  const localKey = findContextKey("signed-enrollment-state");
   const consumed = consumeCTraderOAuthCallbackContext("signed-enrollment-state");
   assert(consumed?.kind === "enrollment", "Expected cross-tab enrollment recovery.");
   assertEqual(consumed.context.enrollment_id, "enrollment-23", "Enrollment identity");
-  assertEqual(findContextKey("signed-enrollment-state"), "", "Cross-tab fallback must be consumed once");
+  assertEqual(sharedLocalStorage.getItem(localKey), null, "Cross-tab fallback must be consumed once");
 }
 
 function testWrongStateCannotConsumeAnotherAuthorizationContext(): void {
