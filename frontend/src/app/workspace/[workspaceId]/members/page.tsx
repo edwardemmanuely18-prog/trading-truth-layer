@@ -697,7 +697,7 @@ function WorkspaceMembersPageContent() {
                         <select
                           value={editElevatedDomain}
                           onChange={(event) => {
-                            const nextDomain = event.target.value as AdministrationV2DomainKey;
+                            const nextDomain = event.target.value as MemberElevatedDomain;
                             setEditElevatedDomain(nextDomain);
                             setEditElevatedAction(ELEVATED_PERMISSION_DOMAIN_ACTIONS[nextDomain][0]);
                             setEditElevatedScopeId("");
