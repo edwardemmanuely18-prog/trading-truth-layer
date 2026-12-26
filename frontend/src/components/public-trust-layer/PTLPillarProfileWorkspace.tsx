@@ -3,7 +3,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { api } from "@/lib/api";
-import { ClaimEvidenceIntelligencePanel } from "@/components/claim-operations/ClaimIntelligencePrimitives";
 import { useClaimOperationsRegionalTime, formatClaimOperationsDateTime } from "@/components/claim-operations/claimOperationsRegionalTime";
 import { buildTimelineWindow, classifyTimelineItem, countTimelinePeriodRelations } from "@/components/claim-operations/timelineTemporalWindow";
 import type { TimelineEventRecord } from "@/components/claim-operations/claimEvidenceIntelligenceContracts";
@@ -78,6 +77,8 @@ type PTLPillarProfileReadState = {
   historicalError: Error | null;
   claimEvidenceIntelligence: Record<string, unknown> | null;
   claimEvidenceIntelligenceError: Error | null;
+  claimAnalyticsIntelligence: Record<string, unknown> | null;
+  claimAnalyticsState: Record<string, unknown> | null;
 };
 
 function formatTimelineTimestamp(value: string | null): string {
@@ -129,6 +130,44 @@ function detailText(value: unknown, depth = 0): string {
       .join(" · ");
   }
   return String(value);
+}
+
+function summaryValue(value: unknown, fallback = "Not reported"): string {
+  if (value === null || value === undefined || value === "") return fallback;
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return String(value);
+  if (Array.isArray(value)) return value.length ? `${value.length} records` : fallback;
+  return fallback;
+}
+
+function summaryItems(value: unknown): Array<Record<string, unknown>> {
+  return Array.isArray(value)
+    ? value.filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object" && !Array.isArray(item)))
+    : [];
+}
+
+function summaryCount(value: unknown): number | null {
+  const number = typeof value === "number" ? value : typeof value === "string" && value.trim() ? Number(value) : NaN;
+  return Number.isFinite(number) ? number : null;
+}
+
+function displayLabel(value: unknown, fallback = "Not labelled"): string {
+  const raw = typeof value === "string" && value.trim() ? value.trim() : fallback;
+  return raw.replace(/[_-]+/g, " ").replace(/\s+/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
+function summaryPeriod(value: unknown): string {
+  if (typeof value === "string" && value.trim()) return value.trim();
+  const period = detailRecord(value);
+  const start = summaryValue(period.start ?? period.period_start, "");
+  const end = summaryValue(period.end ?? period.period_end, "");
+  if (!start && !end) return "Period not supplied";
+  return start && end ? (start === end ? start : `${start} – ${end}`) : start || end;
+}
+
+function exactClaimInternalHref(workspaceId: number, claim: PTLInstitutionalClaim | null): string | null {
+  return claim?.claim_id && claim.version_number > 0
+    ? `/workspace/${workspaceId}/ucs/${claim.claim_id}?version_number=${claim.version_number}`
+    : null;
 }
 
 function uniqueDetailItems(items: Array<Record<string, unknown>>): Array<Record<string, unknown>> {
