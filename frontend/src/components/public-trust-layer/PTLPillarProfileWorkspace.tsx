@@ -1463,6 +1463,9 @@ function PTLCEISummaryPanel({
 }) {
   const sections = detailRecord(cei.sections);
   const questions = detailRecord(cei.questions);
+  const requirementSummary = detailRecord(cei.requirement_summary);
+  const decisionState = decisionSummary.state ?? decisionSummary.decision_state;
+  const decisionTitle = decisionSummary.title ?? decisionSummary.decision_title;
   const question = summaryValue(
     decisionSummary.effective_question ?? questions.effective_decision_question ?? questions.canonical_question ?? claimQuestion,
     "",
@@ -1484,6 +1487,23 @@ function PTLCEISummaryPanel({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 id="ptl-cei-summary-heading" className="text-sm font-semibold text-slate-950">Claim Evidence Intelligence summary</h3>
         <StatusPill>Assessment summary · Read only</StatusPill>
+      </div>
+      <div className="mt-3 grid gap-2 sm:grid-cols-3">
+        <div className="rounded-lg border border-slate-200 bg-white p-2.5">
+          <div className="text-[9px] font-semibold uppercase tracking-wide text-slate-500">CEI assessment</div>
+          <div className="mt-1 text-xs font-semibold text-slate-900">{displayLabel(decisionState, "Not reported")}</div>
+          {decisionTitle ? <p className="mt-0.5 text-[9px] leading-4 text-slate-500">{displayText(decisionTitle)}</p> : null}
+        </div>
+        <div className="rounded-lg border border-slate-200 bg-white p-2.5">
+          <div className="text-[9px] font-semibold uppercase tracking-wide text-slate-500">Requirements assessed</div>
+          <div className="mt-1 text-xs font-semibold text-slate-900">{summaryValue(decisionSummary.evaluated_applicable_requirement_count ?? requirementSummary.evaluated_requirement_count, "Not reported")} / {summaryValue(decisionSummary.applicable_requirement_count ?? requirementSummary.profile_requirement_count, "Not reported")}</div>
+          <p className="mt-0.5 text-[9px] leading-4 text-slate-500">{summaryValue(requirementSummary.not_evaluated_requirement_count, "Not reported")} not evaluated</p>
+        </div>
+        <div className="rounded-lg border border-slate-200 bg-white p-2.5">
+          <div className="text-[9px] font-semibold uppercase tracking-wide text-slate-500">Observed Registry population</div>
+          <div className="mt-1 text-xs font-semibold text-slate-900">{summaryValue(decisionSummary.observed_registry_object_count, "Not reported")}</div>
+          <p className="mt-0.5 text-[9px] leading-4 text-slate-500">Population context is not a sufficiency score.</p>
+        </div>
       </div>
       {question ? (
         <div className="mt-3 rounded-lg border border-blue-100 bg-white p-3">
@@ -1590,7 +1610,7 @@ function PTLClaimGovernanceHistorySection({
                               {status ? <StatusPill tone={String(status).toUpperCase().includes("APPROV") || String(status).toUpperCase() === "RESOLVED" ? "green" : "slate"}>{displayLabel(status)}</StatusPill> : null}
                             </div>
                             {detail ? <p className="mt-0.5 text-[9px] leading-4 text-slate-600">{displayText(detail).slice(0, 180)}</p> : null}
-                            {actor ? <div className="mt-1 text-[9px] text-slate-500">By {displayText(actor)}</div> : null}
+                            {actor ? <div className="mt-1 text-[9px] text-slate-500">By {displayText(actor)}</div> : item.actor_id ? <div className="mt-1 text-[9px] text-slate-500">Actor ID · {displayText(item.actor_id)}</div> : null}
                             {date ? <div className="mt-1 text-[9px] text-slate-500">{date}</div> : null}
                           </li>
                         );
