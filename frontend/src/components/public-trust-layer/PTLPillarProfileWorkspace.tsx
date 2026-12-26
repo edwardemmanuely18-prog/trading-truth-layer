@@ -110,7 +110,8 @@ function detailText(value: unknown, depth = 0): string {
     if (!entries.length) return "No populated fields";
     if (depth >= 5) {
       try {
-        return JSON.stringify(value).slice(0, 480);
+        const serialized = JSON.stringify(value);
+        return serialized ? serialized.slice(0, 480) : "Structured value";
       } catch {
         return "Nested source object could not be serialized for display";
       }
