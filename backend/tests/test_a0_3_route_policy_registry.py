@@ -207,7 +207,7 @@ def test_registry_inventory_covers_every_registered_endpoint_and_records_securit
             "public_bearer_contract_verified",
         }
         for row in ROUTE_INVENTORY
-    ) == 424  # Adds six FC-P05 routes to current-main security review debt; Windows Agent routes remain excluded.
+    ) == 427  # Includes FC-P06 submitter and investigator routes; Windows Agent routes remain excluded.
 
 
 def test_workspace_settings_routes_are_accounted_for_without_rewriting_their_current_rollout_status():
