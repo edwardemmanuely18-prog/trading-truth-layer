@@ -603,12 +603,9 @@ function PTLAnalyticsSection({
     .filter(isPresentableAnalyticsOutput)
     .slice(0, 4);
   const approvedInventoryRows = inventoryItems.filter((item) =>
-    item.eligible_for_claim === true &&
-    item.value_disclosed === true &&
     item.claim_disposition === "ELIGIBLE_SUPPORTING" &&
-    String(item.mapping_status ?? "").toUpperCase() === "APPROVED" &&
-    item.quantity_dimension_conflict !== true &&
     item.scope_eligible === true &&
+    item.value_disclosed === true &&
     item.source_reported_value !== null &&
     item.source_reported_value !== undefined &&
     ["string", "number", "boolean"].includes(typeof item.source_reported_value),
@@ -629,7 +626,11 @@ function PTLAnalyticsSection({
           end: item.period_end,
         },
         methodology: item.methodology_name,
-        independently_verified: item.source_reported_not_independently_verified === false ? null : false,
+        independently_verified: item.source_reported_not_independently_verified === true ? false : null,
+        scope_eligible: item.scope_eligible,
+        claim_disposition: item.claim_disposition,
+        mapping_status: item.mapping_status,
+        mapping_reason: item.mapping_reason,
         provenance_type: "SOURCE_SUBMITTED",
       }))).filter((item) => scalarMetricValue(item) !== null).slice(0, 4);
   const scalar = (item: Record<string, unknown>, keys: string[]) => {
