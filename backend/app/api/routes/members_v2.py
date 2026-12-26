@@ -798,6 +798,13 @@ def request_workspace_member_elevated_permission_v2(
         domain, action = require_valid_elevated_permission(payload.domain, payload.action)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    # IIS permissions are governed by its case-level reviewer/approver assignment
+    # model; the generic member editor must never create or change IIS grants.
+    if domain == "iis":
+        raise HTTPException(
+            status_code=409,
+            detail="IIS permissions are managed through investigation-specific authority and case assignments.",
+        )
 
     try:
         membership, _user = _get_member_or_404(db, workspace_id, user_id)
