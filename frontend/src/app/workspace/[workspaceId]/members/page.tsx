@@ -161,7 +161,7 @@ function WorkspaceMembersPageContent() {
       (selectedMember?.access?.domain_grants || []).some((grant) =>
         grant.domain === domain &&
         grant.status === "active" &&
-        ["read_only", "operating"].includes(grant.access_level) &&
+        grant.access_level === "operating" &&
         Number(grant.scope?.id) > 0
       )
     ),
@@ -174,7 +174,7 @@ function WorkspaceMembersPageContent() {
       if (
         grant.domain !== editElevatedDomain ||
         grant.status !== "active" ||
-        !["read_only", "operating"].includes(grant.access_level) ||
+        !grant.access_level === "operating" ||
         !Number.isSafeInteger(Number(grant.scope?.id)) ||
         Number(grant.scope?.id) <= 0
       ) continue;
@@ -182,6 +182,17 @@ function WorkspaceMembersPageContent() {
     }
     return [...byId.values()];
   }, [selectedMember, editElevatedDomain]);
+
+  const editElevatedDuplicate = useMemo(
+    () => (selectedMember?.access?.elevated_permissions || []).some((grant: any) =>
+      grant.domain === editElevatedDomain &&
+      grant.action === editElevatedAction &&
+      Number(grant.scope?.id) === Number(editElevatedScopeId) &&
+      ["pending_approval", "active", "suspended"].includes(grant.status) &&
+      (!grant.expires_at || new Date(grant.expires_at).getTime() > Date.now())
+    ),
+    [selectedMember, editElevatedDomain, editElevatedAction, editElevatedScopeId],
+  );
 
   useEffect(() => {
     if (!editElevatedDomainOptions.includes(editElevatedDomain)) {
@@ -674,7 +685,7 @@ function WorkspaceMembersPageContent() {
                 </p>
                 {editElevatedDomainOptions.length === 0 ? (
                   <p className="mt-3 rounded-lg bg-white/80 p-3 text-xs text-slate-600">
-                    No active Read-only or Operating base-access scope is available for a generic elevated request. Assign the appropriate domain access first. IIS is intentionally excluded from this generic selector.
+                    No active Operating base-access scope is available for a generic elevated request. Assign the appropriate domain access first. IIS is intentionally excluded from this generic selector.
                   </p>
                 ) : (
                   <>
@@ -736,6 +747,11 @@ function WorkspaceMembersPageContent() {
                         placeholder="Explain why this member needs the selected elevated action in this domain and scope."
                       />
                     </label>
+                    {editElevatedDuplicate ? (
+                      <p className="mt-3 rounded-lg bg-amber-50 p-3 text-xs text-amber-800">
+                        A pending or live elevated grant already exists for this exact domain, action and resource scope. Resolve it in Roles & Permissions before requesting another.
+                      </p>
+                    ) : null}
                     {TTL_DOMAINS.some((domain) =>
                       (selectedMember.access?.domain_access?.[domain.key] || "no_access") !== editAccess[domain.key]
                     ) ? (
@@ -759,6 +775,7 @@ function WorkspaceMembersPageContent() {
                         editElevatedSubmitting ||
                         editElevatedReason.trim().length < 10 ||
                         !editElevatedScopeId ||
+                        editElevatedDuplicate ||
                         TTL_DOMAINS.some((domain) =>
                           (selectedMember.access?.domain_access?.[domain.key] || "no_access") !== editAccess[domain.key]
                         )
