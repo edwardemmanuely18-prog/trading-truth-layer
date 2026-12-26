@@ -1934,11 +1934,12 @@ def get_feedback_intelligence_overview(db: Session, *, days: int = 90) -> dict[s
         + sum(1 for _code, count in raw_sentiment if int(count) < threshold)
         + sum(1 for _day, count in raw_days if int(count) < threshold)
     )
-    unresolved = sum(count for status, count in by_status.items() if status not in {"RESOLVED", "DUPLICATE", "CLOSED"})
+    raw_unresolved = sum(int(count) for status, count in raw_status if status not in {"RESOLVED", "DUPLICATE", "CLOSED"})
+    unresolved = raw_unresolved if raw_unresolved >= threshold else None
     return {
         "period_days": int(days),
         "total_feedback": total if total >= _FEEDBACK_INTELLIGENCE_MIN_BUCKET_SIZE else None,
-        "unresolved_feedback": int(unresolved) if unresolved >= _FEEDBACK_INTELLIGENCE_MIN_BUCKET_SIZE else None,
+        "unresolved_feedback": int(unresolved) if unresolved is not None else None,
         "by_status": by_status,
         "by_type": by_type,
         "reported_sentiment": by_sentiment,
