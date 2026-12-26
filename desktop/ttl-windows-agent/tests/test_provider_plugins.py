@@ -390,3 +390,67 @@ def test_sierra_dtc_auth_failure_never_reports_connected(monkeypatch):
     result = plugins._probe_sierra_chart()
     assert result.status == "local_bridge_auth_required"
     assert result.accounts == ()
+
+
+
+def test_ninjatrader_plugin_routes_to_exact_installation_endpoint(tmp_path, monkeypatch):
+    from ttl_windows_agent.ninjatrader_bridge import bridge_port_for_installation
+
+    install = tmp_path / "NinjaTrader 8"
+    (install / "bin").mkdir(parents=True)
+    process = RunningProcess(404, "NinjaTrader.exe", str(install / "bin" / "NinjaTrader.exe"))
+    port = bridge_port_for_installation(str(install))
+    calls = []
+
+    def fake_http(url: str, **kwargs):
+        calls.append(url)
+        if url.endswith("/health"):
+            return plugins._HttpResult(200, {
+                "ok": True,
+                "runtime_ready": True,
+                "installation_path": str(install),
+            })
+        return plugins._HttpResult(200, [{
+            "account_id": "987654321",
+            "account_name": "Primary",
+            "connection_status": "connected",
+            "environment": "demo",
+            "installation_path": str(install),
+        }])
+
+    monkeypatch.setattr(plugins, "_http_json", fake_http)
+    result = plugins.DESKTOP_PROVIDER_PLUGINS["ninjatrader"].probe(
+        installed=True,
+        running=(process,),
+    )
+
+    assert result.status == "local_bridge_healthy"
+    assert result.accounts[0].installation_identity == str(install)
+    assert calls == [
+        f"http://127.0.0.1:{port}/health",
+        f"http://127.0.0.1:{port}/accounts",
+    ]
+
+
+def test_ninjatrader_plugin_rejects_bridge_from_another_installation(tmp_path, monkeypatch):
+    install = tmp_path / "NinjaTrader 8"
+    other = tmp_path / "Other NinjaTrader"
+    (install / "bin").mkdir(parents=True)
+    other.mkdir()
+    process = RunningProcess(405, "NinjaTrader.exe", str(install / "bin" / "NinjaTrader.exe"))
+
+    def fake_http(url: str, **kwargs):
+        return plugins._HttpResult(200, {
+            "ok": True,
+            "runtime_ready": True,
+            "installation_path": str(other),
+        })
+
+    monkeypatch.setattr(plugins, "_http_json", fake_http)
+    result = plugins.DESKTOP_PROVIDER_PLUGINS["ninjatrader"].probe(
+        installed=True,
+        running=(process,),
+    )
+
+    assert result.status == "local_bridge_unavailable"
+    assert result.accounts == ()
