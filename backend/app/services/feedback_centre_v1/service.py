@@ -2024,8 +2024,6 @@ def get_feedback_recurring_clusters(
     db: Session, *, days: int = 90, min_cluster_size: int = 3, limit: int = 20
 ) -> dict[str, Any]:
     """Detect recurring text patterns on a bounded candidate set; return aggregates only."""
-    import hashlib
-
     cutoff = _feedback_intelligence_cutoff(days)
     if not 3 <= int(min_cluster_size) <= 10 or not 1 <= int(limit) <= 50:
         raise ValueError("FEEDBACK_INTELLIGENCE_CLUSTER_LIMIT_OUT_OF_RANGE")
@@ -2089,15 +2087,6 @@ def get_feedback_recurring_clusters(
         for members in components.values():
             if len(members) < min_cluster_size:
                 continue
-            # Stable, opaque cluster reference derived from shared normalized terms and
-            # aggregate dimensions. Do not encode feedback identifiers in the reference.
-            token_sets = [records[idx]["tokens"] for idx in members]
-            common_tokens = set.intersection(*token_sets) if token_sets else set()
-            signature_tokens = common_tokens or set.union(*token_sets)
-            signature = "|".join(sorted(signature_tokens))
-            digest = hashlib.sha256(
-                (area + "|" + type_code + "|" + str(len(members)) + "|" + signature).encode("utf-8")
-            ).hexdigest()[:12].upper()
             member_rows = [records[idx] for idx in members]
             raw_sentiment_counts: dict[str, int] = {}
             for member in member_rows:
@@ -2110,7 +2099,6 @@ def get_feedback_recurring_clusters(
             sentiment_counts = {} if has_small_sentiment_bucket else raw_sentiment_counts
             similarities = [score for (left, right), score in edge_scores.items() if left in members and right in members]
             clusters.append({
-                "cluster_reference": f"FC-{digest}",
                 "product_area_code": area,
                 "feedback_type_code": type_code,
                 "item_count": len(member_rows),
@@ -2119,7 +2107,9 @@ def get_feedback_recurring_clusters(
                 "reported_sentiment": sentiment_counts,
                 "similarity_score": round(sum(similarities) / len(similarities), 4) if similarities else 0.0,
             })
-    clusters.sort(key=lambda row: (-row["item_count"], -row["last_seen"].timestamp(), row["cluster_reference"]))
+    clusters.sort(key=lambda row: (-row["item_count"], -row["last_seen"].timestamp(), row["product_area_code"], row["feedback_type_code"]))
+    for index, cluster in enumerate(clusters, start=1):
+        cluster["cluster_reference"] = f"FC-THEME-{index:04d}"
     return {
         "period_days": int(days),
         "minimum_cluster_size": int(min_cluster_size),
