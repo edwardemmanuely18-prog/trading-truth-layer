@@ -203,6 +203,129 @@ def test_market_context_is_separately_gated_and_exact_version_scoped(monkeypatch
     assert result["version_number"] == 1
 
 
+
+def test_market_context_projects_bounded_source_observation_and_state_references(monkeypatch):
+    from app.api.routes import institutional_profile_intelligence_v2 as route
+
+    row = (
+        "market-context-1",
+        3,
+        "a" * 64,
+        "AVAILABLE",
+        "SYMBOL_SCOPE",
+        datetime(2026, 12, 1, tzinfo=timezone.utc).date(),
+        datetime(2026, 12, 24, tzinfo=timezone.utc).date(),
+        ["RATES", "VOLATILITY"],
+        2,
+        1,
+        datetime(2026, 12, 24, tzinfo=timezone.utc),
+        {"status": "RESOLVED", "global_fallback_used": False},
+        [
+            {
+                "observation_id": 71,
+                "series_id": "series-1",
+                "dimension_code": "RATES",
+                "dimension_name": "Rates",
+                "series_code": "POLICY_RATE",
+                "series_name": "Policy rate",
+                "provider_code": "CENTRAL_BANK",
+                "provider_name": "Central bank",
+                "period": "2026-12-01",
+                "period_end": "2026-12-01",
+                "value": "3.25",
+                "unit": "%",
+                "temporal_availability_basis": "SOURCE_VINTAGE",
+                "evidence_timestamp_source": "LINKED_RELEASE",
+                "release_id": "release-1",
+                "release_published_at": "2026-12-02T08:00:00+00:00",
+                "release_vintage_date": "2026-12-02",
+                "revision_number": 2,
+                "raw_source_payload": {"private": "must not be projected"},
+            },
+            {
+                "observation_id": 72,
+                "series_id": "series-2",
+                "dimension_code": "VOLATILITY",
+                "series_code": "VOL_INDEX",
+                "period": "2026-12-03",
+                "value": "17.5",
+                "unit": "index",
+            },
+        ],
+        [
+            {
+                "id": "state-1",
+                "snapshot_id": "snapshot-1",
+                "scope_code": "SYMBOL_SCOPE",
+                "dimension_code": "RATES",
+                "dimension_name": "Rates",
+                "as_of_date": "2026-12-24",
+                "generated_at": "2026-12-24T11:00:00+00:00",
+                "state_label": "ELEVATED",
+                "directional_state": "UP",
+                "confidence_band": "MODERATE",
+                "series_observed": 3,
+                "series_expected": 4,
+                "freshness_status": "CURRENT",
+                "coherence_status": "COHERENT",
+                "methodology_version": "2.1",
+                "scope_mapping": {"scope_type": "SYMBOL", "symbol_count": 1},
+                "private_payload": "must not be projected",
+            },
+        ],
+    )
+
+    class Query:
+        def filter(self, *args):
+            return self
+
+        def order_by(self, *args):
+            return self
+
+        def limit(self, *args):
+            return self
+
+        def first(self):
+            return row
+
+    class DB:
+        def __init__(self):
+            self.info = _db_session().info
+
+        def query(self, *args):
+            return Query()
+
+    monkeypatch.setattr(route, "_load_exact_subject_claim_version", lambda **kwargs: _claim())
+
+    result = route.get_institutional_subject_claim_version_market_context(
+        workspace_id=1,
+        subject_id=SUBJECT_ID,
+        claim_id=59,
+        version_number=1,
+        db=DB(),
+        ucs=object(),
+    )
+
+    market = result["market_context"]
+    assert result["availability"] == "AVAILABLE"
+    assert result["claim_id"] == 59
+    assert result["version_number"] == 1
+    assert [item["observation_id"] for item in market["observation_references"]] == [71, 72]
+    first = market["observation_references"][0]
+    assert first["provider_name"] == "Central bank"
+    assert first["value"] == "3.25"
+    assert first["release_published_at"] == "2026-12-02T08:00:00+00:00"
+    assert first["evidence_timestamp_source"] == "LINKED_RELEASE"
+    assert "raw_source_payload" not in first
+    assert len(market["environment_state_references"]) == 1
+    state = market["environment_state_references"][0]
+    assert state["snapshot_id"] == "snapshot-1"
+    assert state["scope_mapping"]["scope_type"] == "SYMBOL"
+    assert "private_payload" not in state
+    assert market["observation_references_truncated"] is False
+    assert market["environment_state_references_truncated"] is False
+
+
 def test_claim_bound_iis_projection_filters_exact_claim_subject_and_version(monkeypatch):
     from app.api.routes import institutional_profile_intelligence_v2 as route
 
