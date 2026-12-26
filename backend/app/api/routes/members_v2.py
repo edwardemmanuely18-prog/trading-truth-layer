@@ -870,7 +870,7 @@ def request_workspace_member_elevated_permission_v2(
                 WorkspaceDomainAccessGrant.workspace_id == workspace_id,
                 WorkspaceDomainAccessGrant.domain_key == domain,
                 WorkspaceDomainAccessGrant.scope_assignment_id == scope.id,
-                WorkspaceDomainAccessGrant.access_level.in_(["read_only", "operating"]),
+                WorkspaceDomainAccessGrant.access_level == "operating",
                 WorkspaceDomainAccessGrant.status == "active",
             )
             .with_for_update()
