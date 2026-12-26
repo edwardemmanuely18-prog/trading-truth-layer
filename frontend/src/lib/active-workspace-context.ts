@@ -32,6 +32,7 @@ type WorkspaceLandingCandidate = {
   path: string;
   domain: string;
   pageKeys: string[];
+  pageKeyMode?: "all" | "any";
   requiredCapabilities?: string[];
 };
 
@@ -42,21 +43,25 @@ const WORKSPACE_LANDING_CANDIDATES: readonly WorkspaceLandingCandidate[] = [
   {
     path: "dashboard",
     domain: "dashboard",
-    pageKeys: ["feature.dashboard.access", "feature.dashboard.analytics.core"],
+    pageKeys: ["feature.dashboard.analytics.core"],
   },
   {
     path: "public-trust-layer",
     domain: "public_trust_layer",
-    pageKeys: ["feature.public_trust.page.fund_institution_strategy_profile.access"],
-    requiredCapabilities: ["verification.read"],
+    pageKeys: [
+      "feature.public_trust.page.fund_institution_strategy_profile.access",
+      "feature.public_trust.page.public_claims_verification_records.access",
+      "feature.public_trust.page.evidence_transparency_provenance.access",
+      "feature.public_trust.page.trust_intelligence_disclosure.access",
+      "feature.public_trust.page.institutional_reports_certificates_evidence_packages.access",
+      "feature.public_trust.page.publication_sharing_disclosure_governance.access",
+    ],
+    pageKeyMode: "any",
   },
   {
     path: "claim-operations",
     domain: "claim_operations",
-    pageKeys: [
-      "feature.claim_operations.access",
-      "feature.claim_operations.page.overview.access",
-    ],
+    pageKeys: ["feature.claim_operations.page.overview.access"],
     requiredCapabilities: ["claims.read"],
   },
   {
@@ -88,10 +93,9 @@ const WORKSPACE_LANDING_CANDIDATES: readonly WorkspaceLandingCandidate[] = [
     requiredCapabilities: ["intelligence.read"],
   },
   {
-    path: "members",
+    path: "administration",
     domain: "administration",
-    pageKeys: ["feature.administration.page.members.access"],
-    requiredCapabilities: ["membership.read"],
+    pageKeys: ["feature.administration.iean.access"],
   },
   {
     path: "roles",
@@ -133,6 +137,10 @@ function canOpenWorkspaceLandingCandidate(
   // states fail closed rather than being mistaken for a disabled rollout.
   if (navigation.enabled === false) return true;
   if (navigation.enabled !== true) return false;
+  if (candidate.pageKeys.length === 0) return true;
+  if (candidate.pageKeyMode === "any") {
+    return candidate.pageKeys.some((key) => navigation.pages?.[key] === true);
+  }
   return candidate.pageKeys.every((key) => navigation.pages?.[key] === true);
 }
 
