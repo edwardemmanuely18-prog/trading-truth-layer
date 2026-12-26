@@ -91,7 +91,19 @@ class S3FeedbackAttachmentStorage:
                 # its buckets are versioned by default and use SSE-B2 AES256.
                 self._client.head_bucket(**self._bucket_args())
                 acl = self._client.get_bucket_acl(**self._bucket_args())
-                self._reject_public_acl(acl.get("Grants", []))
+                grants = acl.get("Grants", [])
+                self._reject_public_acl(grants)
+                if len(grants) != 1:
+                    raise FeedbackAttachmentStorageError("FEEDBACK_ATTACHMENT_BUCKET_ACL_NOT_PRIVATE_OWNER_ONLY")
+                owner_grant = grants[0]
+                owner = acl.get("Owner", {}).get("ID")
+                grantee = owner_grant.get("Grantee", {})
+                if (
+                    grantee.get("Type") not in {"CanonicalUser", None}
+                    or owner_grant.get("Permission") != "FULL_CONTROL"
+                    or (owner and grantee.get("ID") != owner)
+                ):
+                    raise FeedbackAttachmentStorageError("FEEDBACK_ATTACHMENT_BUCKET_ACL_NOT_PRIVATE_OWNER_ONLY")
                 versioning = self._client.get_bucket_versioning(**self._bucket_args())
                 if versioning.get("Status") != "Enabled":
                     raise FeedbackAttachmentStorageError("FEEDBACK_ATTACHMENT_BUCKET_VERSIONING_REQUIRED")
@@ -294,6 +306,13 @@ class S3FeedbackAttachmentStorage:
                     pass
 
 
+def _setting_secret(value: Any) -> str:
+    getter = getattr(value, "get_secret_value", None)
+    if callable(getter):
+        return str(getter())
+    return str(value or "")
+
+
 def _build_feedback_attachment_storage(settings):
     provider = str(getattr(settings, "TTL_FEEDBACK_ATTACHMENT_STORAGE_PROVIDER", "BACKBLAZE_B2") or "").strip().upper()
     try:
@@ -307,8 +326,10 @@ def _build_feedback_attachment_storage(settings):
         region = str(getattr(settings, "TTL_FEEDBACK_ATTACHMENT_B2_REGION", "") or "").strip()
         endpoint = str(getattr(settings, "TTL_FEEDBACK_ATTACHMENT_B2_ENDPOINT_URL", "") or "").strip().rstrip("/")
         key_id = str(getattr(settings, "TTL_FEEDBACK_ATTACHMENT_B2_APPLICATION_KEY_ID", "") or "").strip()
-        key_secret = str(getattr(settings, "TTL_FEEDBACK_ATTACHMENT_B2_APPLICATION_KEY", "") or "")
-        required = (bucket, region, endpoint, key_id, key_secret)
+        key_secret = _setting_secret(getattr(settings, "TTL_FEEDBACK_ATTACHMENT_B2_APPLICATION_KEY", None)).strip()
+        key_bucket = str(getattr(settings, "TTL_FEEDBACK_ATTACHMENT_B2_KEY_BUCKET", "") or "").strip()
+        key_prefix = str(getattr(settings, "TTL_FEEDBACK_ATTACHMENT_B2_KEY_NAME_PREFIX", "") or "").strip()
+        required = (bucket, region, endpoint, key_id, key_secret, key_bucket, key_prefix)
         if any(not value for value in required):
             raise FeedbackAttachmentUnavailable("FEEDBACK_ATTACHMENT_B2_CONFIGURATION_INCOMPLETE")
         if not _B2_REGION_RE.fullmatch(region):
@@ -316,6 +337,10 @@ def _build_feedback_attachment_storage(settings):
         expected_endpoint = f"https://s3.{region}.backblazeb2.com"
         if endpoint != expected_endpoint:
             raise FeedbackAttachmentUnavailable("FEEDBACK_ATTACHMENT_B2_ENDPOINT_MISMATCH")
+        if key_bucket != bucket:
+            raise FeedbackAttachmentUnavailable("FEEDBACK_ATTACHMENT_B2_KEY_BUCKET_SCOPE_MISMATCH")
+        if key_prefix != "feedback/":
+            raise FeedbackAttachmentUnavailable("FEEDBACK_ATTACHMENT_B2_KEY_PREFIX_SCOPE_MISMATCH")
 
         artifact_bucket = os.environ.get("TTL_ARTIFACT_INTEGRITY_B2_BUCKET", "").strip()
         artifact_key_id = os.environ.get("TTL_ARTIFACT_INTEGRITY_B2_APPLICATION_KEY_ID", "").strip()
