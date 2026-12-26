@@ -1462,7 +1462,7 @@ function PTLPillarCEISummaryLists({ readState }: { readState: PTLPillarProfileRe
     formatPresentationText(formatClaimOperationsText(value, regionalTime), fallback);
   const summary = readState?.claimEvidenceSummary ?? null;
   if (readState?.claimEvidenceSummaryError && !summary) {
-    return <div role="status" className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-950" data-testid="ptl-cei-summary-unavailable">{formatPresentationText(readState.claimEvidenceSummaryError.message)}</div>;
+    return <div role="status" className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-950" data-testid="ptl-cei-summary-unavailable">{formatCeiText(readState.claimEvidenceSummaryError.message)}</div>;
   }
   if (!summary) {
     return <div className="mt-4 rounded-lg border border-dashed border-slate-200 bg-slate-50 p-3 text-xs leading-5 text-slate-600" data-testid="ptl-cei-summary-unavailable">Canonical grouped CEI summaries have not been returned for this selected claim.</div>;
@@ -1502,7 +1502,7 @@ function PTLPillarCEISummaryLists({ readState }: { readState: PTLPillarProfileRe
         <StatusPill tone={cei.availability === "AVAILABLE" ? "green" : "amber"}>{displayLabel(cei.availability)}</StatusPill>
       </div>
       {cei.availability !== "AVAILABLE" ? (
-        <p role="status" className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-[11px] leading-5 text-amber-950">{cei.notice ? formatPresentationText(cei.notice) : "The canonical CEI groups are not available for this claim's current state. Missing CEI data is not a negative assessment."}</p>
+        <p role="status" className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-[11px] leading-5 text-amber-950">{cei.notice ? formatCeiText(cei.notice) : "The canonical CEI groups are not available for this claim's current state. Missing CEI data is not a negative assessment."}</p>
       ) : (
         <>
           <div className="mt-3 grid gap-2 sm:grid-cols-2">
@@ -1550,7 +1550,7 @@ function PTLPillarCEISummaryLists({ readState }: { readState: PTLPillarProfileRe
                         return (
                           <li key={String(item.item_id ?? item.finding_id ?? item.action_id ?? index)} className="border-l-2 border-slate-200 pl-2.5">
                             <div className="flex flex-wrap items-start justify-between gap-1">
-                              <span className="min-w-0 text-[11px] leading-4 font-semibold text-slate-800">{displayLabel(headline)}</span>
+                              <span className="min-w-0 text-[11px] leading-4 font-semibold text-slate-800">{formatCeiText(displayLabel(headline))}</span>
                               {state ? <span className="text-[9px] text-slate-500">{displayLabel(state)}</span> : null}
                             </div>
                             {detail ? <p className="mt-1 whitespace-pre-wrap text-[10px] leading-5 text-slate-600">{formatCeiText(detail)}</p> : null}
