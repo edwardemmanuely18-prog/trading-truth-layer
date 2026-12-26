@@ -207,7 +207,7 @@ def test_registry_inventory_covers_every_registered_endpoint_and_records_securit
             "public_bearer_contract_verified",
         }
         for row in ROUTE_INVENTORY
-    ) == 424  # Includes unresolved Agent bearer-token and device-code contract reviews; current route debt is counted from the reconciled inventory.
+    ) == 426  # Includes unresolved Agent bearer-token and the two FC-P03 platform feedback routes. and device-code contract reviews; current route debt is counted from the reconciled inventory.
 
 
 def test_workspace_settings_routes_are_accounted_for_without_rewriting_their_current_rollout_status():
