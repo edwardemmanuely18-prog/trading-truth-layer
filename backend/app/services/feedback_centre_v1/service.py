@@ -1937,14 +1937,14 @@ def get_feedback_intelligence_overview(db: Session, *, days: int = 90) -> dict[s
     unresolved = sum(count for status, count in by_status.items() if status not in {"RESOLVED", "DUPLICATE", "CLOSED"})
     return {
         "period_days": int(days),
-        "total_feedback": total,
-        "unresolved_feedback": int(unresolved),
+        "total_feedback": total if total >= _FEEDBACK_INTELLIGENCE_MIN_BUCKET_SIZE else None,
+        "unresolved_feedback": int(unresolved) if unresolved >= _FEEDBACK_INTELLIGENCE_MIN_BUCKET_SIZE else None,
         "by_status": by_status,
         "by_type": by_type,
         "reported_sentiment": by_sentiment,
         "daily_trend": daily_trend,
         "minimum_bucket_size": threshold,
-        "suppressed_bucket_count": suppressed,
+        "small_buckets_suppressed": suppressed > 0,
         "excludes_security_privacy": True,
     }
 
@@ -2014,8 +2014,8 @@ def get_feedback_intelligence_product_areas(db: Session, *, days: int = 90) -> d
     return {
         "period_days": int(days),
         "minimum_bucket_size": threshold,
-        "suppressed_area_count": suppressed_areas,
-        "suppressed_sentiment_bucket_count": suppressed_sentiment_buckets,
+        "small_areas_suppressed": suppressed_areas > 0,
+        "small_sentiment_buckets_suppressed": suppressed_sentiment_buckets > 0,
         "areas": areas,
         "excludes_security_privacy": True,
     }
@@ -2118,7 +2118,8 @@ def get_feedback_recurring_clusters(
         "minimum_cluster_size": int(min_cluster_size),
         "minimum_bucket_size": _FEEDBACK_INTELLIGENCE_MIN_BUCKET_SIZE,
         "candidate_limit": _FEEDBACK_INTELLIGENCE_MAX_CANDIDATES,
-        "scanned_items": len(candidates),
+        "scanned_items": len(candidates) if len(candidates) >= _FEEDBACK_INTELLIGENCE_MIN_BUCKET_SIZE else None,
+        "small_sample_suppressed": len(candidates) < _FEEDBACK_INTELLIGENCE_MIN_BUCKET_SIZE,
         "truncated": truncated,
         "clusters": clusters[:limit],
         "excludes_security_privacy": True,
