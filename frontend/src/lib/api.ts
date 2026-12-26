@@ -4359,6 +4359,7 @@ export type ApiErrorPayload = {
   upgrade_required?: boolean;
   reason_code?: string;
   action?: string | null;
+  required_action?: string;
   required_actor?: string;
   next_step?: string;
   changes_applied?: boolean;
@@ -7714,7 +7715,7 @@ function getApiErrorMessage(
       !candidate ||
       candidate.startsWith("{") ||
       candidate.startsWith("[") ||
-      /"code"\\s*:/.test(candidate)
+      /"code"\s*:/.test(candidate)
     ) return null;
     return candidate;
   };
