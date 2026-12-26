@@ -702,7 +702,7 @@ def test_provider_connections_operations_are_policy_bound_and_deletion_is_govern
     assert all(row["coverage_status"] == "v2_route_policy_registry" for row in provider_rows)
     assert len({row["policy_id"] for row in provider_rows}) == 15
     oauth_rows = [row for row in provider_rows if "/ctrader/oauth/" in row["path"]]
-    assert len(oauth_rows) == 4
+    assert len(oauth_rows) == 6
     assert {row["policy_id"] for row in oauth_rows} == {"workspace.provider_connections.verify.manage"}
     assert all(row["required_domain"] == "evidence_acquisition" for row in oauth_rows)
     assert all(row["minimum_level"] == "operating" for row in oauth_rows)
