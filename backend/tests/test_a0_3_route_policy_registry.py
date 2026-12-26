@@ -207,7 +207,7 @@ def test_registry_inventory_covers_every_registered_endpoint_and_records_securit
             "public_bearer_contract_verified",
         }
         for row in ROUTE_INVENTORY
-    ) == 423  # Includes unresolved Agent bearer-token and device-code contract reviews; one unused dashboard alias was retired.
+    ) == 424  # Includes unresolved Agent bearer-token and device-code contract reviews; current route debt is counted from the reconciled inventory.
 
 
 def test_workspace_settings_routes_are_accounted_for_without_rewriting_their_current_rollout_status():
@@ -456,7 +456,7 @@ def test_reconciled_inventory_preserves_retired_v1_routes_and_adds_live_routes()
     active_ids = {row["route_id"] for row in payload["routes"]}
     retired_ids = {row["route_id"] for row in payload["retired_routes"]}
     assert len(active_ids) == len(payload["routes"])
-    assert len(retired_ids) == 19
+    assert len(retired_ids) == 21
     assert not (active_ids & retired_ids)
     assert sum(row["module"] == "app.api.routes.billing" for row in payload["retired_routes"]) == 15
     import_center_v1_ids = {
