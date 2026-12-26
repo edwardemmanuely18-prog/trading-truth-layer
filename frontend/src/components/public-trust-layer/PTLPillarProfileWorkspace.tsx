@@ -1422,11 +1422,11 @@ function PTLPillarSourcePeriodExplorer({
               <span className="min-w-0 flex-1 text-xs font-semibold text-slate-900">{displayLabel(row.title)}</span>
               <StatusPill tone={row.relation === "UNCLASSIFIED" ? "amber" : row.relation === "DURING" ? "green" : "slate"}>{relationLabel(row.relation)}</StatusPill>
             </div>
-            <p className="mt-2 text-xs leading-5 text-slate-700">{row.summary}</p>
+            <p className="mt-2 text-xs leading-5 text-slate-700">{displayText(row.summary)}</p>
             <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-slate-500">
-              <span>{row.sourceBasis}: {displayTime(row.sourceTime)}</span>
+              <span>{displayLabel(row.sourceBasis)}: {displayTime(row.sourceTime)}</span>
               {row.evidence?.source_system_id ? <span>Source: {displayLabel(row.evidence.source_system_id)}</span> : null}
-              {row.market?.provider_name ? <span>Provider: {String(row.market.provider_name)}</span> : null}
+              {row.market?.provider_name ? <span>Provider: {displayText(row.market.provider_name)}</span> : null}
               {row.event ? <span>{displayLabel(row.event.materiality)} · {row.event.timestamp_basis === "EFFECTIVE_AT" ? "Effective" : "Observed"}</span> : null}
             </div>
             {row.market ? (
@@ -1468,7 +1468,7 @@ function PTLCEISummaryPanel({
     decisionSummary.effective_question ?? questions.effective_decision_question ?? questions.canonical_question ?? claimQuestion,
     "",
   );
-  const categories = [
+  const categories: Array<{ key: string; title: string; fallback: string; rootKey?: string }> = [
     { key: "requirement_assessments", title: "Requirement assessment", fallback: "No requirement assessment detail was returned.", rootKey: "requirement_assessments" },
     { key: "key_findings", title: "Key findings", fallback: "No finding record was materialized for this assessment." },
     { key: "strengths", title: "Supporting findings", fallback: "No supporting finding passed the current evidence and requirement support gate." },
