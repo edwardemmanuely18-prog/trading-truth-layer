@@ -57,16 +57,18 @@ class FakePairingClient:
 
 
 class FakeCommandClient:
-    def __init__(self, connector_id: str) -> None:
+    def __init__(
+        self,
+        connector_id: str,
+        heartbeat_results: list[Any] | None = None,
+        commands: list[dict[str, Any]] | None = None,
+    ) -> None:
         self.connector_id = connector_id
         self.heartbeats: list[str] = []
         self.claims = 0
-
-    def __init__(self, connector_id: str, heartbeat_results: list[Any] | None = None) -> None:
-        self.connector_id = connector_id
-        self.heartbeats: list[str] = []
-        self.claims = 0
+        self.completions: list[dict[str, Any]] = []
         self.heartbeat_results = list(heartbeat_results or [])
+        self.commands = list(commands or [])
 
     async def heartbeat(self, *, enrollment_id: str) -> dict[str, Any]:
         self.heartbeats.append(enrollment_id)
@@ -79,7 +81,11 @@ class FakeCommandClient:
 
     async def claim_commands(self, **kwargs: Any) -> dict[str, Any]:
         self.claims += 1
-        return {"commands": []}
+        return {"connector_id": self.connector_id, "commands": list(self.commands)}
+
+    async def complete_command(self, **kwargs: Any) -> dict[str, Any]:
+        self.completions.append(kwargs)
+        return {"command_id": kwargs["command_id"], "status": "completed"}
 
 
 def _device_identity() -> DeviceIdentity:
@@ -107,7 +113,7 @@ def test_transport_discovers_pairs_and_heartbeats_without_claiming_provider_comm
             "workspace_id": 41,
             "enrollments": [{
                 "enrollment_id": enrollment_id,
-                "provider_key": "mt5",
+                "provider_key": "metatrader_5",
                 "status": "pending",
             }],
         })
@@ -135,9 +141,11 @@ def test_transport_discovers_pairs_and_heartbeats_without_claiming_provider_comm
     assert calls[0]["headers"] == {"Authorization": f"Bearer {identity.access_token}"}
     assert pairing_client.calls[0]["workspace_id"] == 41
     assert pairing_client.calls[0]["enrollment_id"] == enrollment_id
-    assert pairing_client.calls[0]["provider_key"] == "mt5"
+    assert pairing_client.calls[0]["provider_key"] == "metatrader_5"
     assert command_client.heartbeats == [enrollment_id]
-    assert command_client.claims == 0
+    # The canonical catalog provider key is mapped to the local MT5 executor.
+    # An empty queue is still claimed only for the supported provider.
+    assert command_client.claims == 1
 
 
 
@@ -224,3 +232,83 @@ def test_transport_does_not_repair_for_non_expiry_connector_authorization_failur
     assert asyncio.run(transport._poll_provider_enrollments_once()) is False
     assert len(pairing_client.calls) == 1
     assert command_client.claims == 0
+
+
+
+def test_transport_claims_and_completes_only_bounded_mt5_connector_commands(tmp_path: Path, monkeypatch) -> None:
+    enrollment_id = str(uuid.uuid4())
+    command_id = str(uuid.uuid4())
+    completed_result = {
+        "success": True,
+        "verified": True,
+        "provider_key": "mt5",
+        "records": [{"evidence_type": "DEAL", "provider_ids": {"deal_id": "deal-1"}}],
+    }
+    command_client = FakeCommandClient(
+        str(uuid.uuid4()),
+        commands=[{
+            "command_id": command_id,
+            "command_type": "synchronize_history",
+            "payload": {"provider_key": "mt5"},
+        }],
+    )
+    transport = AgentTransportClient(
+        identity=_device_identity(),
+        state_store=AgentStateStore(tmp_path / "agent-state.json"),
+        logger=logging.getLogger("ttl_windows_agent.tests"),
+        provider_connector_pairing_client=FakePairingClient(command_client.connector_id),
+        provider_connector_command_client=command_client,
+    )
+    execution_calls: list[dict[str, Any]] = []
+
+    def fake_executor(command, provider_key, state_store):
+        execution_calls.append({
+            "command": command,
+            "provider_key": provider_key,
+            "state_store": state_store,
+        })
+        return completed_result
+
+    monkeypatch.setattr(
+        AgentTransportClient,
+        "_execute_provider_connector_command",
+        staticmethod(fake_executor),
+    )
+
+    count = asyncio.run(transport._process_provider_connector_commands(
+        enrollment_id=enrollment_id,
+        provider_key="mt5",
+        limit=5,
+    ))
+
+    assert count == 1
+    assert command_client.claims == 1
+    assert len(execution_calls) == 1
+    assert execution_calls[0]["provider_key"] == "mt5"
+    assert command_client.completions == [{
+        "enrollment_id": enrollment_id,
+        "command_id": command_id,
+        "response": completed_result,
+        "failed": False,
+    }]
+
+
+def test_transport_never_claims_commands_for_unsupported_provider(tmp_path: Path) -> None:
+    command_client = FakeCommandClient(str(uuid.uuid4()), commands=[{
+        "command_id": str(uuid.uuid4()),
+        "command_type": "synchronize_history",
+        "payload": {},
+    }])
+    transport = AgentTransportClient(
+        identity=_device_identity(),
+        state_store=AgentStateStore(tmp_path / "agent-state.json"),
+        logger=logging.getLogger("ttl_windows_agent.tests"),
+        provider_connector_command_client=command_client,
+    )
+    count = asyncio.run(transport._process_provider_connector_commands(
+        enrollment_id=str(uuid.uuid4()),
+        provider_key="ctrader",
+    ))
+    assert count == 0
+    assert command_client.claims == 0
+    assert command_client.completions == []
