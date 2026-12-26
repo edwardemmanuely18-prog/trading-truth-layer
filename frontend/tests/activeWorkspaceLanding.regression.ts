@@ -36,6 +36,7 @@ const ptlOnly = navigation(
   },
   {
     "feature.public_trust.page.fund_institution_strategy_profile.access": true,
+    "feature.dashboard.access": false,
     "feature.dashboard.analytics.core": false,
   },
 );
@@ -71,6 +72,7 @@ check(
 const dashboardAndPtl = navigation(
   { dashboard: "read_only", public_trust_layer: "operating" },
   {
+    "feature.dashboard.access": true,
     "feature.dashboard.analytics.core": true,
     "feature.public_trust.page.fund_institution_strategy_profile.access": true,
   },
