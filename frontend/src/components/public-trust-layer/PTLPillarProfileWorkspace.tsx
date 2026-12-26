@@ -119,6 +119,12 @@ function summaryCount(value: unknown): number | null {
   return Number.isFinite(number) ? number : null;
 }
 
+function uniqueMessages(messages: Array<string | null | undefined>): string[] {
+  return [...new Set(messages
+    .filter((message): message is string => typeof message === "string" && Boolean(message.trim()))
+    .map((message) => message.trim()))];
+}
+
 function displayLabel(value: unknown, fallback = "Not labelled"): string {
   const raw = typeof value === "string" && value.trim() ? value.trim() : fallback;
   const title = raw.replace(/[_-]+/g, " ").replace(/\s+/g, " ").toLowerCase()
@@ -239,6 +245,7 @@ function PTLPillarMappedClaimIntelligenceSection({
   claims: PTLInstitutionalClaim[];
   mayHaveMore: boolean;
 }) {
+  const regionalTime = useClaimOperationsRegionalTime();
   const [loadState, setLoadState] = useState<{
     key: string;
     rows: PTLPillarMappedClaimSourceRow[];
@@ -749,6 +756,7 @@ function PTLEvidenceMarketDependenciesSection({
   selectedClaim: PTLInstitutionalClaim | null;
   readState: PTLPillarProfileReadState | null;
 }) {
+  const regionalTime = useClaimOperationsRegionalTime();
   const projection = readState?.evidenceDependencies;
   const evidence = projection?.evidence;
   const marketResponse = readState?.marketContext;
@@ -857,6 +865,7 @@ function PTLHistoricalIntelligenceSection({
   selectedClaim: PTLInstitutionalClaim | null;
   readState: PTLPillarProfileReadState | null;
 }) {
+  const regionalTime = useClaimOperationsRegionalTime();
   const historical = readState?.historical;
   const tracks = historical?.tracks;
   const eligible = selectedClaim &&
@@ -1449,7 +1458,7 @@ function PTLPillarCEISummaryLists({ readState }: { readState: PTLPillarProfileRe
   const actionGroup = detailRecord(continuousAssurance.follow_up_actions);
   const revalidation = detailRecord(continuousAssurance.revalidation);
   const question = questions.effective_decision_question ?? questions.canonical_question ?? questions.submitted_question;
-  const stateLabel = displayLabel(decision.state ?? cei.availability ?? summary.availability);
+  const stateLabel = displayLabel(decision.state ?? cei.availability);
   const sections: Array<{ key: string; title: string; section: Record<string, unknown>; fallback: string }> = [
     { key: "key-findings", title: "Key findings", section: detailRecord(decisionIntelligence.key_findings), fallback: "No key findings were supplied in this CEI projection." },
     { key: "supporting-findings", title: "Supporting findings", section: detailRecord(decisionIntelligence.supporting_findings), fallback: "No supporting findings were supplied in this CEI projection." },
