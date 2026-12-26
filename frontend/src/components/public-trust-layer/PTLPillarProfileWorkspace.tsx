@@ -1139,19 +1139,24 @@ function PTLPillarSourcePeriodExplorer({
 
   const timelineItems = useMemo<TimelineEventRecord[]>(() => [
     ...evidenceItems,
-    ...events.map((event) => ({
-      item_id: event.event_id,
-      event_id: event.event_id,
-      title: event.event_type,
-      display_summary: event.event_type.replaceAll("_", " "),
-      text: [event.source_type, event.materiality, event.trigger_family].filter(Boolean).join(" "),
-      status: event.materiality,
-      event_kind: event.event_type,
-      source_system_id: event.source_type,
-      source_event_time: event.effective_at,
-      source_observed_at: event.observed_at,
-      temporal_basis: "SOURCE_EVENT",
-    })),
+    ...events.map((event) => {
+      const effectiveEventTime = event.timestamp_basis === "EFFECTIVE_AT" ? event.effective_at : null;
+      const observedEventTime = event.timestamp_basis === "OBSERVED_AT" ? event.observed_at : null;
+      return {
+        item_id: event.event_id,
+        event_id: event.event_id,
+        title: event.event_type,
+        display_summary: event.event_type.replaceAll("_", " "),
+        text: [event.source_type, event.materiality, event.trigger_family].filter(Boolean).join(" "),
+        status: event.materiality,
+        event_kind: event.event_type,
+        source_system_id: event.source_type,
+        source_event_time: effectiveEventTime,
+        source_observed_at: observedEventTime,
+        timestamp_basis: event.timestamp_basis,
+        temporal_basis: "SOURCE_EVENT",
+      };
+    }),
     ...marketObservations.map((observation, index) => ({
       item_id: String(observation.observation_id ?? observation.id ?? index),
       title: String(observation.series_name ?? observation.series_code ?? "Market observation"),
@@ -1222,7 +1227,12 @@ function PTLPillarSourcePeriodExplorer({
 
     const eventRows = events.map((event, index): PTLPillarSourcePeriodRow => {
       const timelineItem = timelineItems[evidenceItems.length + index];
-      const sourceTime = event.effective_at ?? event.observed_at ?? "";
+      const sourceTime = event.timestamp_basis === "EFFECTIVE_AT"
+        ? event.effective_at ?? ""
+        : event.observed_at ?? "";
+      const sourceBasis = sourceTime
+        ? event.timestamp_basis === "EFFECTIVE_AT" ? "Effective time" : "Observed time"
+        : "Source time not supplied";
       return {
         key: "TT:" + event.event_id,
         track: "TEMPORAL_TRUST",
@@ -1230,7 +1240,7 @@ function PTLPillarSourcePeriodExplorer({
         title: displayLabel(event.event_type),
         summary: displayLabel(event.trigger_family ?? event.materiality, "Temporal Trust event recorded for this claim."),
         sourceTime,
-        sourceBasis: event.timestamp_basis === "EFFECTIVE_AT" ? "Effective time" : "Observed time",
+        sourceBasis,
         relation: classifyTimelineItem(timelineItem, window, timeZone),
         sortKey: sourceChronologySortKey(sourceTime),
         searchText: [
