@@ -44,6 +44,8 @@ permissions:
 jobs:
   backend-regressions:
     runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: postgresql+psycopg://ttl_test:ttl_test@127.0.0.1:5432/ttl_test
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
