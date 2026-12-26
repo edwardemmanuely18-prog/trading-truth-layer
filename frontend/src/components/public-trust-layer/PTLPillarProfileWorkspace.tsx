@@ -511,11 +511,11 @@ function PTLAnalyticsSection({
   readState: PTLPillarProfileReadState | null;
 }) {
   const regionalTime = useClaimOperationsRegionalTime();
-  const [metricPage, setMetricPage] = useState(0);
+  const metricKey = selectedClaim ? `${selectedClaim.claim_id}:${selectedClaim.version_number}:${pillarNumber}` : "";
+  const [metricPageState, setMetricPageState] = useState<{ key: string; page: number }>({ key: "", page: 0 });
+  const metricPage = metricPageState.key === metricKey ? metricPageState.page : 0;
+  const setMetricPage = (nextPage: number) => setMetricPageState({ key: metricKey, page: nextPage });
   const metricPageSize = 4;
-  useEffect(() => {
-    setMetricPage(0);
-  }, [selectedClaim?.claim_id, selectedClaim?.version_number, pillarNumber]);
   const href = exactClaimInternalHref(workspaceId, selectedClaim);
   if (!selectedClaim) {
     return (
@@ -727,8 +727,8 @@ function PTLAnalyticsSection({
             <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3" data-testid="ptl-analytics-pagination">
               <span className="text-[10px] text-slate-500">Showing {safeMetricPage * metricPageSize + 1}–{Math.min(metricRows.length, (safeMetricPage + 1) * metricPageSize)} of {metricRows.length} metrics · computed outputs first</span>
               <div className="flex gap-2">
-                <button type="button" onClick={() => setMetricPage((value) => Math.max(0, value - 1))} disabled={safeMetricPage === 0} className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-[10px] font-semibold text-slate-700 disabled:opacity-40">Previous</button>
-                <button type="button" onClick={() => setMetricPage((value) => Math.min(metricPageCount - 1, value + 1))} disabled={safeMetricPage >= metricPageCount - 1} className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-[10px] font-semibold text-slate-700 disabled:opacity-40">Next</button>
+                <button type="button" onClick={() => setMetricPage(Math.max(0, safeMetricPage - 1))} disabled={safeMetricPage === 0} className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-[10px] font-semibold text-slate-700 disabled:opacity-40">Previous</button>
+                <button type="button" onClick={() => setMetricPage(Math.min(metricPageCount - 1, safeMetricPage + 1))} disabled={safeMetricPage >= metricPageCount - 1} className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-[10px] font-semibold text-slate-700 disabled:opacity-40">Next</button>
               </div>
             </div>
           ) : null}
@@ -1088,7 +1088,6 @@ function PTLInvestigationsSection({
             const remediations = cases.reduce((sum, item) => sum + item.remediations.length, 0);
             const events = cases.reduce((sum, item) => sum + item.events.length, 0);
             const records = temporalCases.reduce((sum, item) => sum + item.temporal_records.length, 0);
-            const windows = temporalCases.reduce((sum, item) => sum + item.episode_windows.length, 0);
             return (
               <article key={String(row.claim.claim_id) + ":" + String(row.claim.version_number)} className="rounded-xl border border-slate-200 p-3">
                 <div className="flex flex-wrap items-start justify-between gap-2">
