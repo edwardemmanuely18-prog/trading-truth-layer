@@ -1,0 +1,47 @@
+name: Feedback Centre Global Navigation
+
+on:
+  pull_request:
+    paths:
+      - "frontend/src/components/Navbar.tsx"
+      - "frontend/tests/feedbackCentreNavigationPlacement.regression.mjs"
+      - ".github/workflows/feedback-centre-global-navigation.yml"
+  push:
+    branches:
+      - "fix/feedback-centre-utility-navigation-20261226"
+    paths:
+      - "frontend/src/components/Navbar.tsx"
+      - "frontend/tests/feedbackCentreNavigationPlacement.regression.mjs"
+      - ".github/workflows/feedback-centre-global-navigation.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: feedback-centre-navigation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  navigation:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install frontend dependencies
+        run: npm ci
+      - name: Verify navigation placement
+        run: node tests/feedbackCentreNavigationPlacement.regression.mjs
+      - name: Lint navigation component
+        run: npx eslint src/components/Navbar.tsx
+      - name: TypeScript validation
+        run: npx tsc --noEmit --incremental false
+      - name: Production build
+        run: npm run build

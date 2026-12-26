@@ -1281,6 +1281,15 @@ export default function Navbar({ workspaceId }: Props) {
                 <Link href={guidebooksHref} className={utilityNavClass(guidebooksActive)}>
                   Guidebooks
                 </Link>
+                {resolvedWorkspaceId ? (
+                  <Link
+                    href={base + "/feedback"}
+                    aria-current={feedbackCentreActive ? "page" : undefined}
+                    className={utilityNavClass(feedbackCentreActive)}
+                  >
+                    Feedback Centre
+                  </Link>
+                ) : null}
               </nav>
               <div className="hidden items-center gap-2 sm:flex">
                 <span className="inline-flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-[9px] font-bold uppercase tracking-[0.14em] text-emerald-700">
@@ -1368,7 +1377,7 @@ export default function Navbar({ workspaceId }: Props) {
                   "Public Trust Layer",
                   activeDomain === "public",
                 ],
-                [[], `${base}/feedback`, "Feedback Centre", activeDomain === "feedback", true],
+
                 [
                   [
                     "feature.administration.page.members.access",
