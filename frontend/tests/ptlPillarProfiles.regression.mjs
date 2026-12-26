@@ -179,7 +179,7 @@ check(workspace.includes("getPTLInstitutionalClaimVersionInvestigationTimeline("
 check(workspace.includes("READ_TEMPORAL"), "The user-facing investigation view distinguishes strict temporal authorization");
 check(workspace.includes("Not established in the authorized IIS episode record"), "Missing event windows are not inferred");
 check(!workspace.includes('return "Structured detail available"'), "Nested domain data is no longer discarded behind the generic structured-detail placeholder");
-check(workspace.includes("Structured value (expand in canonical source)"), "Deep nested objects are bounded and point back to the canonical source");
+check(workspace.includes("serialized.slice(0, 480)"), "Deep nested objects are rendered through a bounded canonical-field serializer");
 
 check(workspace.includes("function PTLPillarMappedClaimIntelligenceSection"), "The profile supports a pillar-wide mapped-claim source roll-up");
 check(workspace.includes("Load all mapped claim versions"), "The mapped-claim source roll-up is explicitly user-triggered");
