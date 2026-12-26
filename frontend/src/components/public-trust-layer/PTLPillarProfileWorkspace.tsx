@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { api, type UCSGovernanceHistoryState } from "@/lib/api";
-import { useClaimOperationsRegionalTime, formatClaimOperationsDateTime, type ClaimOperationsRegionalTime } from "@/components/claim-operations/claimOperationsRegionalTime";
+import { useClaimOperationsRegionalTime, formatClaimOperationsDateTime, formatClaimOperationsText, type ClaimOperationsRegionalTime } from "@/components/claim-operations/claimOperationsRegionalTime";
 import { buildTimelineWindow, classifyTimelineItem, countTimelinePeriodRelations } from "@/components/claim-operations/timelineTemporalWindow";
 import type { TimelineEventRecord } from "@/components/claim-operations/claimEvidenceIntelligenceContracts";
 import {
@@ -1457,6 +1457,9 @@ function PTLPillarSourcePeriodExplorer({
 }
 
 function PTLPillarCEISummaryLists({ readState }: { readState: PTLPillarProfileReadState | null }) {
+  const regionalTime = useClaimOperationsRegionalTime();
+  const formatCeiText = (value: unknown, fallback = "") =>
+    formatPresentationText(formatClaimOperationsText(value, regionalTime), fallback);
   const summary = readState?.claimEvidenceSummary ?? null;
   if (readState?.claimEvidenceSummaryError && !summary) {
     return <div role="status" className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-950" data-testid="ptl-cei-summary-unavailable">{formatPresentationText(readState.claimEvidenceSummaryError.message)}</div>;
@@ -1508,11 +1511,11 @@ function PTLPillarCEISummaryLists({ readState }: { readState: PTLPillarProfileRe
                 <h4 className="text-[11px] font-semibold text-slate-900">Assessment</h4>
                 <StatusPill>{stateLabel}</StatusPill>
               </div>
-              {decision.title ? <p className="mt-1 text-xs font-semibold text-slate-900">{formatPresentationText(decision.title)}</p> : null}
-              {decision.summary ? <p className="mt-1 text-[11px] leading-5 text-slate-600">{formatPresentationText(decision.summary)}</p> : null}
-              {question ? <p className="mt-2 border-t border-slate-100 pt-2 text-[11px] leading-5 text-slate-700"><span className="font-semibold">Effective claim question:</span> {formatPresentationText(question)}</p> : null}
+              {decision.title ? <p className="mt-1 text-xs font-semibold text-slate-900">{formatCeiText(decision.title)}</p> : null}
+              {decision.summary ? <p className="mt-1 text-[11px] leading-5 text-slate-600">{formatCeiText(decision.summary)}</p> : null}
+              {question ? <p className="mt-2 border-t border-slate-100 pt-2 text-[11px] leading-5 text-slate-700"><span className="font-semibold">Effective claim question:</span> {formatCeiText(question)}</p> : null}
               {questions.alignment_state ? <p className="mt-1 text-[10px] text-slate-500">Question alignment: {displayLabel(questions.alignment_state)}</p> : null}
-              {questions.alignment_limitation ? <p className="mt-1 text-[10px] leading-5 text-slate-500">{formatPresentationText(questions.alignment_limitation)}</p> : null}
+              {questions.alignment_limitation ? <p className="mt-1 text-[10px] leading-5 text-slate-500">{formatCeiText(questions.alignment_limitation)}</p> : null}
               <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[10px] text-slate-500">
                 <span>{summaryValue(decision.evaluated_applicable_requirement_count, "Not reported")} assessed</span>
                 <span>{summaryValue(decision.applicable_requirement_count, "Not reported")} applicable</span>
@@ -1525,7 +1528,7 @@ function PTLPillarCEISummaryLists({ readState }: { readState: PTLPillarProfileRe
                 <StatusPill>{displayLabel(revalidation.temporal_state, "Temporal state not supplied")}</StatusPill>
                 <StatusPill tone={revalidation.revalidation_required === true ? "amber" : "slate"}>{revalidation.revalidation_required === true ? "Revalidation required" : revalidation.revalidation_required === false ? "No revalidation required" : "Revalidation state not supplied"}</StatusPill>
               </div>
-              {revalidation.boundary ? <p className="mt-2 text-[10px] leading-5 text-slate-500">{formatPresentationText(revalidation.boundary)}</p> : null}
+              {revalidation.boundary ? <p className="mt-2 text-[10px] leading-5 text-slate-500">{formatCeiText(revalidation.boundary)}</p> : null}
             </div>
           </div>
           <div className="mt-3 grid gap-2 sm:grid-cols-2">
@@ -1550,14 +1553,14 @@ function PTLPillarCEISummaryLists({ readState }: { readState: PTLPillarProfileRe
                               <span className="min-w-0 text-[11px] leading-4 font-semibold text-slate-800">{displayLabel(headline)}</span>
                               {state ? <span className="text-[9px] text-slate-500">{displayLabel(state)}</span> : null}
                             </div>
-                            {detail ? <p className="mt-1 whitespace-pre-wrap text-[10px] leading-5 text-slate-600">{formatPresentationText(detail)}</p> : null}
-                            {item.limitation ? <p className="mt-1 text-[10px] leading-5 text-slate-500">Limitation: {formatPresentationText(item.limitation)}</p> : null}
-                            {item.recommended_next_step ? <p className="mt-1 text-[10px] leading-5 text-slate-500">Next step: {formatPresentationText(item.recommended_next_step)}</p> : null}
+                            {detail ? <p className="mt-1 whitespace-pre-wrap text-[10px] leading-5 text-slate-600">{formatCeiText(detail)}</p> : null}
+                            {item.limitation ? <p className="mt-1 text-[10px] leading-5 text-slate-500">Limitation: {formatCeiText(item.limitation)}</p> : null}
+                            {item.recommended_next_step ? <p className="mt-1 text-[10px] leading-5 text-slate-500">Next step: {formatCeiText(item.recommended_next_step)}</p> : null}
                           </li>
                         );
                       })}
                     </ul>
-                  ) : <p className="mt-2 text-[10px] leading-5 text-slate-500">{formatPresentationText(section.empty_state_explanation ?? section.notice ?? fallback)}</p>}
+                  ) : <p className="mt-2 text-[10px] leading-5 text-slate-500">{formatCeiText(section.empty_state_explanation ?? section.notice ?? fallback)}</p>}
                   {section.items_truncated === true ? <p className="mt-2 text-[9px] text-amber-800">This source summary is bounded; additional records remain in Claim Internal View.</p> : null}
                 </section>
               );
@@ -1565,7 +1568,7 @@ function PTLPillarCEISummaryLists({ readState }: { readState: PTLPillarProfileRe
           </div>
         </>
       )}
-      {summary.assurance.notice ? <p className="mt-3 text-[10px] leading-5 text-slate-500">{formatPresentationText(summary.assurance.notice)}</p> : null}
+      {summary.assurance.notice ? <p className="mt-3 text-[10px] leading-5 text-slate-500">{formatCeiText(summary.assurance.notice)}</p> : null}
     </section>
   );
 }
