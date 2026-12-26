@@ -158,7 +158,7 @@ for (const [label, field] of [
   check(workspace.includes(`["${label}", profileReadState.governanceHistory.${field}]`), `selected-claim governance displays ${field}`);
 }
 check(catalog.match(/example_claim_question:\s*"/g)?.length === 12, "all twelve pillars have a tailored example institutional claim question");
-check(workspace.includes("{pillar.example_claim_question}"), "the selected pillar overview displays its tailored example question");
+check(workspace.includes("formatPresentationText(pillar.example_claim_question)"), "the selected pillar overview displays its tailored example question through the presentation formatter");
 check(!directory.includes("Profile version") && !presentation.includes("Profile version"), "pillar and institutional headers do not expose profile-version badges");
 check(!presentation.includes("Mapped Financial claim versions") && !presentation.includes("Mapped Trading claim versions") && !presentation.includes("Mapped Risk claim versions"), "institutional claim summaries use claim-entry language rather than version labels");
 check(workspace.includes('return raw.replace(/[_-]+/g, " ")') || workspace.includes('replace(/[_-]+/g, " ")'), "machine labels are normalized before they appear in the pillar UI");
