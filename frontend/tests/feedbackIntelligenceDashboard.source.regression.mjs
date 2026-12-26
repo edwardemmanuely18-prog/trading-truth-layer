@@ -24,7 +24,7 @@ for (const contract of [
   "Reject",
   "feedback.investigate",
   "feedback.analytics.read",
-  "reported_sentiment_overwritten",
+  "Customer-reported sentiment was not changed",
 ]) assert.ok(component.toLowerCase().includes(contract.toLowerCase()), "Missing intelligence UI contract: " + contract);
 
 assert.ok(page.includes("FeedbackIntelligenceDashboard"));
