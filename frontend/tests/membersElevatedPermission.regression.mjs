@@ -5,7 +5,7 @@ const page = readFileSync("src/app/workspace/[workspaceId]/members/page.tsx", "u
 const api = readFileSync("src/lib/api.ts", "utf8");
 const inventory = JSON.parse(readFileSync("../backend/app/services/authorization_v2/route_policy_inventory.json", "utf8"));
 
-assert.match(page, /selectedMember\.user_id === user\.id/);
+assert.match(page, /currentMember\\?\\.user_id === user\\?\\.id/);
 assert.match(page, /getSelfWorkspacePtlApprovalStatusV2/);
 assert.match(page, /requestSelfWorkspacePtlApprovalV2/);
 assert.match(page, /Your PTL elevated permission request/);
@@ -15,7 +15,12 @@ assert.match(page, /WorkspaceRequestFailureNotice/);
 assert.match(api, /function getApiErrorMessage/);
 assert.match(api, /workspace_domain_access_denied/);
 assert.match(api, /elevated_permission_denied/);
-assert.doesNotMatch(api, /payload\?\.detail \|\|\s*rawText/);
+const formatterStart = api.indexOf("function getApiErrorMessage");
+const formatterEnd = api.indexOf("const MAX_API_ERROR_BODY_CHARS", formatterStart);
+assert.ok(formatterStart >= 0 && formatterEnd > formatterStart, "human-readable API error formatter must exist");
+const formatter = api.slice(formatterStart, formatterEnd);
+assert.doesNotMatch(formatter, /rawText/, "formatter must not return serialized raw response bodies");
+assert.match(api, /const message = getApiErrorMessage\\(payload, res\\.status\\)/);
 
 const ptlRoutes = inventory.routes.filter((row) => row.module === "app.api.routes.public_trust_layer_v2");
 for (const endpoint of ["get_ptl_artifacts", "get_ptl_artifact"]) {
