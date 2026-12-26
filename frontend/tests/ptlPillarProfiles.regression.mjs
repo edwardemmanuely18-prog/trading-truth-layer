@@ -145,7 +145,7 @@ check(!workspace.includes("Object.entries(dasOutputs)"), "Pillar Analytics does 
 check(!workspace.includes("serialized.slice(0, 480)"), "the pillar profile no longer serializes nested technical payloads into the page");
 
 check(workspace.includes("getPTLInstitutionalClaimEvidenceAssuranceDetail("), "the selected claim reads the canonical grouped CEI detail endpoint");
-check(workspace.includes("evidenceSummaryMatches") && workspace.includes("claimEvidenceSummaryResult.value.claim.claim_id === selectedClaimId"), "CEI response is checked against exact workspace, subject, claim, version and pillar");
+check(workspace.includes("evidenceSummaryMatches") && workspace.includes("subject_linkage.validated === true") && workspace.includes('read_mode === "EXACT_CLAIM_VERSION_BOUNDED_READ_ONLY"') && workspace.includes("claimEvidenceSummaryResult.value.claim.claim_id === selectedClaimId"), "CEI response is checked against workspace, validated subject linkage, bounded read mode, exact claim, version and pillar");
 check(workspace.includes("api.getUcsV2ClaimGovernanceHistory("), "the selected claim reads its Claim Operations governance history");
 check(workspace.includes("governanceHistoryMatches") && workspace.includes("record.version_number) === selectedClaimVersion"), "governance history is rejected if any row escapes the exact selected claim record");
 check(workspace.includes('data-testid="ptl-selected-claim-governance"'), "claim governance has a selected-claim regression anchor");
