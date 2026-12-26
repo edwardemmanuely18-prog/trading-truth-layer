@@ -43,6 +43,15 @@ BEGIN
     RAISE EXCEPTION 'FC_P05_AI_PREFLIGHT_FAIL: expected prior AI policy missing or changed; manual review required';
   END IF;
 
-  RAISE NOTICE 'FC_P05_AI_PREFLIGHT=PASS; existing assessment table retained; RLS enabled and forced; no writes performed';
+  IF EXISTS (
+    SELECT 1
+    FROM public.ttl_feedback_ai_assessments_v1
+    GROUP BY workspace_id,feedback_id,model_identifier,prompt_version
+    HAVING count(*) > 1
+  ) THEN
+    RAISE EXCEPTION 'FC_P05_AI_PREFLIGHT_FAIL: duplicate assessments prevent unique idempotency index';
+  END IF;
+
+  RAISE NOTICE 'FC_P05_AI_PREFLIGHT=PASS; existing assessment table retained; duplicate check passed; RLS enabled and forced; no writes performed';
 END;
 $fc_p05_ai_preflight$;
