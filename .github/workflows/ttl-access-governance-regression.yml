@@ -1,0 +1,88 @@
+name: TTL access governance regression
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "backend/app/api/routes/invites.py"
+      - "backend/app/api/routes/members_v2.py"
+      - "backend/app/api/routes/roles_v2.py"
+      - "backend/app/schemas/administration_v2_members.py"
+      - "backend/app/services/administration_v2/**"
+      - "backend/app/services/authorization_v2/member_access_resolver.py"
+      - "backend/tests/test_administration_v2_*.py"
+      - "frontend/src/app/workspace/[workspaceId]/members/page.tsx"
+      - "frontend/src/app/workspace/[workspaceId]/roles/page.tsx"
+      - "frontend/src/lib/api.ts"
+      - "frontend/package.json"
+      - "frontend/package-lock.json"
+      - ".github/workflows/ttl-access-governance-regression.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  backend-access-governance:
+    name: Backend access governance regressions
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      DATABASE_URL: sqlite:///./ttl-access-governance-ci.db
+      TTL_DATABASE_SERVICE: api
+      APP_ENV: test
+      SECRET_KEY: ttl-access-governance-ci-only
+      TTL_ENTITLEMENTS_V2_ENABLED: "true"
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Install backend requirements
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m pip install pytest
+      - name: Run access governance regressions
+        run: |
+          python -m pytest -q \
+            tests/test_administration_v2_roles.py \
+            tests/test_administration_v2_roles_routes.py \
+            tests/test_administration_v2_members.py \
+            tests/test_administration_v2_members_routes.py \
+            tests/test_administration_v2_batch4_integration.py \
+            tests/test_administration_v2_delegated_approval_contract.py \
+            tests/test_administration_v2_profile_orm_alignment.py \
+            tests/test_administration_v2_foundation_contracts.py
+
+  frontend-access-governance:
+    name: Frontend type-check and access governance lint
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install frontend dependencies
+        run: npm ci
+      - name: Type-check frontend
+        run: npx tsc --noEmit --pretty false
+      - name: Lint updated access governance screens and API
+        run: |
+          npx eslint \
+            --rule '@typescript-eslint/no-explicit-any: off' \
+            'src/app/workspace/[workspaceId]/members/page.tsx' \
+            'src/app/workspace/[workspaceId]/roles/page.tsx'

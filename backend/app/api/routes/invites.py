@@ -31,6 +31,7 @@ from app.schemas.administration_v2_members import WorkspaceMemberInviteV2
 from app.services.administration_v2.access_profiles import create_invitation_profile_assignment
 from app.services.administration_v2.commercial_entitlements import require_profile_version_entitlement
 from app.services.administration_v2.membership_lifecycle import (
+    active_assignment_override_domains,
     activate_invitation_access,
     create_access_assignment,
     retire_assignment,
@@ -48,6 +49,7 @@ from app.services.notifications_v2.administration_membership_publisher import (
     publish_workspace_invitation_accepted_after_commit,
 )
 from app.services.authorization_v2.capabilities import MEMBERSHIP_MANAGE, MEMBERSHIP_READ
+from app.services.administration_v2.access_catalog import DOMAIN_KEYS
 
 router = APIRouter(prefix="/invites", tags=["invites"])
 workspace_invites_router = APIRouter(tags=["administration-v2-members"])
@@ -186,7 +188,22 @@ def _normalize_invite_request(payload: WorkspaceMemberInviteV2) -> None:
     if str(payload.role or "member").strip().lower() != "member":
         raise HTTPException(
             status_code=422,
-            detail="Legacy workspace roles are not assignable in Members V2. Configure domain access and separately governed elevated permissions.",
+            detail="Legacy workspace roles are not assignable in Members V2. Configure access through a published profile and separately governed elevated permissions.",
+        )
+    if payload.profile_overrides:
+        raise HTTPException(
+            status_code=422,
+            detail="Member-specific access overrides are disabled. Select one published access profile.",
+        )
+    if payload.profile_version_id is None:
+        raise HTTPException(
+            status_code=422,
+            detail="A published access profile is required for new member invitations. Manual domain matrices are not accepted.",
+        )
+    if payload.domain_access:
+        raise HTTPException(
+            status_code=422,
+            detail="Do not submit a manual domain matrix with a published access profile. The profile supplies all nine domains.",
         )
 
 
@@ -438,6 +455,30 @@ def create_workspace_invite_v2(
     )
 
     if existing_pending:
+        existing_proposals = db.query(WorkspaceMemberAccessAssignment).filter(
+            WorkspaceMemberAccessAssignment.invitation_id == existing_pending.id,
+            WorkspaceMemberAccessAssignment.status.in_(["proposed", "pending"]),
+        ).all()
+        for proposal in existing_proposals:
+            live_override_domains = active_assignment_override_domains(db, proposal)
+            if live_override_domains:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        "This pending invitation contains legacy override grants that must be reconciled before the invitation can be replaced. "
+                        f"Affected domains: {', '.join(live_override_domains)}. "
+                        "The existing invitation and grants have been preserved."
+                    ),
+                )
+            live_elevated = db.query(WorkspaceElevatedPermissionGrant.id).filter(
+                WorkspaceElevatedPermissionGrant.assignment_id == proposal.id,
+                WorkspaceElevatedPermissionGrant.status.in_(["pending_approval", "active", "suspended"]),
+            ).count()
+            if live_elevated:
+                raise HTTPException(
+                    status_code=409,
+                    detail="This pending invitation has live elevated permission requests or grants that must be reconciled before replacement. The invitation and grants have been preserved.",
+                )
         _retire_invitation_assignments(
             db,
             existing_pending.id,

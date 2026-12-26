@@ -42,6 +42,7 @@ from app.services.administration_v2.access_catalog import (
     require_elevated_action,
 )
 from app.services.administration_v2.membership_lifecycle import (
+    active_assignment_override_domains,
     ensure_membership_active,
     normalize_scopes,
     retire_assignment,
@@ -253,6 +254,27 @@ def normalize_profile_domain_access(items: Iterable[Any] | None) -> dict[str, st
     return output
 
 
+def require_complete_profile_domain_matrix(items: Iterable[Any] | None) -> dict[str, str]:
+    """Require one explicit base-access level for each of the nine domains."""
+    supplied = list(items or ())
+    access_map = normalize_profile_domain_access(supplied)
+    supplied_domains = {
+        require_domain(
+            item.get("domain", item.get("domain_key", ""))
+            if isinstance(item, dict)
+            else getattr(item, "domain", getattr(item, "domain_key", ""))
+        ).value
+        for item in supplied
+    }
+    if len(supplied) != len(DOMAIN_KEYS) or supplied_domains != set(DOMAIN_KEYS):
+        missing = sorted(set(DOMAIN_KEYS) - supplied_domains)
+        raise HTTPException(
+            status_code=422,
+            detail=f"An access profile must specify exactly one permission for all nine domains; missing: {', '.join(missing) or 'none'}.",
+        )
+    return access_map
+
+
 def profile_content_hash(domain_access: dict[str, str]) -> str:
     canonical = json.dumps(
         {key: domain_access[key] for key in sorted(DOMAIN_KEYS)},
@@ -343,7 +365,7 @@ def permission_architecture() -> dict[str, Any]:
             "Workspace Owner Operating access is still bounded by subscribed-plan entitlements, quotas, resource scope and mandatory workflow/security governance.",
             "Commercial feature availability is enforced independently by Entitlements V2 and is never bypassed by workspace ownership.",
             "Profile versions are immutable; publishing a new version never silently updates existing assignments.",
-            "Individual member overrides remain separately visible and historically reconstructable.",
+            "New assignments use complete nine-domain profile matrices; legacy live override grants remain visible for explicit reconciliation and are never silently removed.",
             "Elevated permissions are separate from base access and are not embedded in profile versions.",
             "Workspace ownership cannot override canonical domain integrity, TVS, Registry, IIS, Trust Intelligence, PTL or mandatory review controls.",
             "IEAN external participant identity and eligibility remain separate from internal workspace membership.",
@@ -510,7 +532,7 @@ def create_custom_profile(
         raise HTTPException(status_code=422, detail="Profile name must contain at least 3 characters.")
     if len(reason) < 10:
         raise HTTPException(status_code=422, detail="A profile change reason of at least 10 characters is required.")
-    access_map = normalize_profile_domain_access(domain_access)
+    access_map = require_complete_profile_domain_matrix(domain_access)
     exists = db.query(WorkspaceAccessProfile).filter(
         WorkspaceAccessProfile.profile_type == "custom",
         WorkspaceAccessProfile.workspace_id == workspace_id,
@@ -562,7 +584,7 @@ def create_profile_version(
     reason = str(change_reason or "").strip()
     if len(reason) < 10:
         raise HTTPException(status_code=422, detail="A profile version change reason of at least 10 characters is required.")
-    access_map = normalize_profile_domain_access(domain_access)
+    access_map = require_complete_profile_domain_matrix(domain_access)
     versions = db.query(WorkspaceAccessProfileVersion).filter(
         WorkspaceAccessProfileVersion.profile_id == profile.id
     ).all()
@@ -724,20 +746,13 @@ def assign_profile_to_member(
         raise HTTPException(status_code=409, detail="Published profile version does not contain a complete domain matrix.")
 
     override_items = list(overrides or ())
-    override_map = normalize_profile_domain_access(override_items)
+    if override_items:
+        raise HTTPException(
+            status_code=422,
+            detail="Member-specific access overrides are disabled. Reconcile existing grants, then assign a complete access profile.",
+        )
     override_domains: set[str] = set()
-    for item in override_items:
-        if isinstance(item, dict):
-            domain_value = item.get("domain", item.get("domain_key", ""))
-        else:
-            domain_value = getattr(item, "domain", getattr(item, "domain_key", ""))
-        try:
-            override_domains.add(require_domain(domain_value).value)
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    # Empty overrides are normal. normalize_profile_domain_access is a full
-    # default-deny map, so only explicitly supplied domains are applied.
     scope_items = normalize_scopes(scopes)
     if not scopes:
         scope_items = [{
@@ -766,6 +781,28 @@ def assign_profile_to_member(
     ).all()
     next_number = max((int(item.assignment_version) for item in prior_versions), default=0) + 1
     if active_previous is not None:
+        live_override_domains = active_assignment_override_domains(db, active_previous)
+        if live_override_domains:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "This member has active legacy override grants that must be reconciled before the assignment can be replaced. "
+                    f"Affected domains: {', '.join(live_override_domains)}. "
+                    "The existing assignment and grants have been preserved."
+                ),
+            )
+        live_elevated_count = db.query(WorkspaceElevatedPermissionGrant.id).filter(
+            WorkspaceElevatedPermissionGrant.assignment_id == active_previous.id,
+            WorkspaceElevatedPermissionGrant.status.in_(["pending_approval", "active", "suspended"]),
+        ).count()
+        if live_elevated_count:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "This member has pending or live elevated permission grants that must be reconciled before the profile can be replaced. "
+                    "The existing assignment and grants have been preserved."
+                ),
+            )
         retire_assignment(db, active_previous, reason="Superseded by a new published access-profile assignment.")
 
     assignment = WorkspaceMemberAccessAssignment(
@@ -793,7 +830,7 @@ def assign_profile_to_member(
         # workspace scope.
         if not selected_scopes:
             continue
-        level = override_map[domain] if domain in override_domains else grant_by_domain[domain].access_level
+        level = grant_by_domain[domain].access_level
         for scope in selected_scopes:
             scope_row = WorkspaceAccessScopeAssignment(
                 scope_key=token_hex(24),
@@ -814,7 +851,7 @@ def assign_profile_to_member(
                 workspace_id=workspace_id,
                 domain_key=domain,
                 access_level=level,
-                grant_source="override" if domain in override_domains else "profile",
+                grant_source="profile",
                 profile_domain_grant_id=grant_by_domain[domain].id,
                 scope_assignment_id=scope_row.id,
                 status="active",
@@ -889,20 +926,12 @@ def create_invitation_profile_assignment(
         raise HTTPException(status_code=409, detail="Published profile version does not contain a complete nine-domain matrix.")
 
     override_items = list(overrides or ())
-    override_map = normalize_profile_domain_access(override_items)
+    if override_items:
+        raise HTTPException(
+            status_code=422,
+            detail="Member-specific access overrides are disabled. Choose a complete access profile without overrides.",
+        )
     override_domains: set[str] = set()
-    for item in override_items:
-        if isinstance(item, dict):
-            raw_domain = item.get("domain", item.get("domain_key", ""))
-        else:
-            raw_domain = getattr(item, "domain", getattr(item, "domain_key", ""))
-        try:
-            domain = require_domain(raw_domain).value
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-        if domain in override_domains:
-            raise HTTPException(status_code=422, detail=f"Duplicate profile override: {domain}.")
-        override_domains.add(domain)
 
     scope_items = normalize_scopes(list(scopes or ()))
     owner_baseline_code = _owner_profile_baseline_code(
@@ -939,7 +968,7 @@ def create_invitation_profile_assignment(
         selected_scopes = [scope for scope in scope_items if scope["domain"] in (None, domain)]
         if not selected_scopes:
             continue
-        level = override_map[domain] if domain in override_domains else grant_by_domain[domain].access_level
+        level = grant_by_domain[domain].access_level
         for scope in selected_scopes:
             scope_row = WorkspaceAccessScopeAssignment(
                 scope_key=token_hex(24),
@@ -961,7 +990,7 @@ def create_invitation_profile_assignment(
                 workspace_id=workspace_id,
                 domain_key=domain,
                 access_level=level,
-                grant_source="override" if domain in override_domains else "profile",
+                grant_source="profile",
                 profile_domain_grant_id=grant_by_domain[domain].id,
                 scope_assignment_id=scope_row.id,
                 status="active",

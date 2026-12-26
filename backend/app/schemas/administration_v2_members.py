@@ -73,8 +73,9 @@ class WorkspaceMemberInviteV2(BaseModel):
     department: str | None = Field(default=None, max_length=120)
     membership_description: str | None = Field(default=None, max_length=2000)
     expires_in_days: int = Field(default=7, ge=1, le=30)
-    # A published reusable profile may be selected instead of a manual matrix.
-    # Member-specific differences remain explicit overrides on this invitation.
+    # New V2 invitations require one published access profile.
+    # Compatibility fields remain in the transport contract, but the route
+    # rejects manual matrices and non-empty member-specific overrides.
     profile_version_id: int | None = Field(default=None, gt=0)
     profile_overrides: list[DomainAccessInput] = Field(default_factory=list)
     domain_access: list[DomainAccessInput] = Field(default_factory=list)
@@ -98,6 +99,8 @@ class FounderAuthorityBootstrapInput(BaseModel):
 
 
 class WorkspaceMemberAccessReplace(BaseModel):
+    """Legacy compatibility payload; direct manual replacement is disabled."""
+
     domain_access: list[DomainAccessInput] = Field(default_factory=list)
     scopes: list[AccessScopeInput] = Field(default_factory=list)
     elevated_permissions: list[ElevatedPermissionInput] = Field(default_factory=list)

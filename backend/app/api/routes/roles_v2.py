@@ -58,6 +58,9 @@ from app.services.authorization_v2.capabilities import (
     ROLE_READ,
 )
 from app.models.workspace_elevated_permission_grant import WorkspaceElevatedPermissionGrant
+from app.models.workspace_access_profile import WorkspaceAccessProfile
+from app.models.workspace_access_profile_version import WorkspaceAccessProfileVersion
+from app.models.workspace_access_profile_domain_grant import WorkspaceAccessProfileDomainGrant
 from app.models.workspace_member_access_assignment import WorkspaceMemberAccessAssignment
 from app.models.workspace_membership import WorkspaceMembership
 from app.models.workspace_access_scope_assignment import WorkspaceAccessScopeAssignment
@@ -67,7 +70,6 @@ from app.services.administration_v2.access_catalog import ELEVATED_PERMISSION_DO
 router = APIRouter(tags=["administration-v2-roles"])
 
 _ADMINISTER_ROLES = require_v2_elevated_permission("administration", "administer")
-_APPROVE_ADMIN_ELEVATED = require_v2_elevated_permission("administration", "approve")
 _ROLES_CONFIGURE_ENTITLEMENT = require_v2_optional_mapped_entitlement(
     "feature.administration.roles.configure",
     "operation",
@@ -86,6 +88,142 @@ def _require_extra_capability(access: V2WorkspaceAuthorization, capability: str)
         access.service.require(access.context, _workspace_authorization_request(access, capability))
     except (AuthorizationV2Error, PermissionError, ValueError) as exc:
         raise HTTPException(status_code=403, detail="The authenticated principal is not authorized for this V2 capability.") from exc
+
+
+def _workspace_administrator_has_decision_authority(
+    db: Session, *, workspace_id: int, user_id: int,
+) -> bool:
+    """Verify the canonical Workspace Administrator baseline for this workspace.
+
+    This is a narrow delegated role for deciding other members' elevated
+    permission requests. It does not create an Administration:approve grant
+    or confer any other elevated action.
+    """
+    now = datetime.now(timezone.utc)
+    rows = (
+        db.query(WorkspaceMembership, WorkspaceMemberAccessAssignment)
+        .join(WorkspaceMemberAccessAssignment, WorkspaceMemberAccessAssignment.membership_id == WorkspaceMembership.id)
+        .filter(
+            WorkspaceMembership.workspace_id == workspace_id,
+            WorkspaceMembership.user_id == user_id,
+            WorkspaceMembership.membership_status == "active",
+            WorkspaceMemberAccessAssignment.workspace_id == workspace_id,
+            WorkspaceMemberAccessAssignment.status == "active",
+        )
+        .order_by(WorkspaceMemberAccessAssignment.assignment_version.desc(), WorkspaceMemberAccessAssignment.id.desc())
+        .all()
+    )
+    # Multiple active assignments are an invalid/ambiguous state; fail closed.
+    if len(rows) != 1:
+        return False
+    membership, assignment = rows[0]
+    # The sole active assignment must be a published-profile assignment.
+    # A parallel legacy/manual assignment makes the identity ambiguous.
+    if assignment.profile_version_id is None:
+        return False
+
+    assignment_start = _normalize_datetime(assignment.starts_at)
+    assignment_expiry = _normalize_datetime(assignment.expires_at)
+    if (assignment_start and assignment_start > now) or (assignment_expiry and assignment_expiry <= now):
+        return False
+
+    profile_row = (
+        db.query(WorkspaceAccessProfileVersion, WorkspaceAccessProfile)
+        .join(WorkspaceAccessProfile, WorkspaceAccessProfile.id == WorkspaceAccessProfileVersion.profile_id)
+        .filter(
+            WorkspaceAccessProfileVersion.id == assignment.profile_version_id,
+            WorkspaceAccessProfileVersion.status.in_(["published", "retired"]),
+            WorkspaceAccessProfile.profile_type == "system",
+            WorkspaceAccessProfile.profile_code == "workspace_administrator",
+            WorkspaceAccessProfile.workspace_id.is_(None),
+            WorkspaceAccessProfile.status == "active",
+        )
+        .first()
+    )
+    if profile_row is None:
+        return False
+    profile_version, _profile = profile_row
+
+    # The canonical profile itself must grant Administration: Operating.
+    baseline_grant = db.query(WorkspaceAccessProfileDomainGrant.id).filter(
+        WorkspaceAccessProfileDomainGrant.profile_version_id == profile_version.id,
+        WorkspaceAccessProfileDomainGrant.domain_key == "administration",
+        WorkspaceAccessProfileDomainGrant.access_level == "operating",
+    ).first()
+    if baseline_grant is None:
+        return False
+
+    # An ambiguous legacy Administration override must never be treated as
+    # delegated approval authority, even when an underlying Operating grant
+    # is also present.
+    administration_overrides = db.query(WorkspaceDomainAccessGrant.id).filter(
+        WorkspaceDomainAccessGrant.assignment_id == assignment.id,
+        WorkspaceDomainAccessGrant.workspace_id == workspace_id,
+        WorkspaceDomainAccessGrant.domain_key == "administration",
+        WorkspaceDomainAccessGrant.grant_source == "override",
+        WorkspaceDomainAccessGrant.status.in_(["active", "suspended"]),
+    ).first()
+    if administration_overrides is not None:
+        return False
+
+    # Require the member's currently effective grant to remain workspace-wide
+    # Administration: Operating. A restricted, expired, suspended or changed
+    # assignment cannot retain delegated decision authority.
+    effective_rows = (
+        db.query(WorkspaceDomainAccessGrant, WorkspaceAccessScopeAssignment)
+        .join(WorkspaceAccessScopeAssignment, WorkspaceAccessScopeAssignment.id == WorkspaceDomainAccessGrant.scope_assignment_id)
+        .filter(
+            WorkspaceDomainAccessGrant.assignment_id == assignment.id,
+            WorkspaceDomainAccessGrant.workspace_id == workspace_id,
+            WorkspaceDomainAccessGrant.domain_key == "administration",
+            WorkspaceDomainAccessGrant.access_level == "operating",
+            WorkspaceDomainAccessGrant.status == "active",
+            WorkspaceAccessScopeAssignment.assignment_id == assignment.id,
+            WorkspaceAccessScopeAssignment.workspace_id == workspace_id,
+            WorkspaceAccessScopeAssignment.scope_kind == "workspace",
+            WorkspaceAccessScopeAssignment.domain_key == "administration",
+        )
+        .all()
+    )
+    for grant, scope in effective_rows:
+        grant_expiry = _normalize_datetime(grant.expires_at)
+        scope_start = _normalize_datetime(scope.effective_at)
+        scope_expiry = _normalize_datetime(scope.expires_at)
+        if grant_expiry and grant_expiry <= now:
+            continue
+        if scope_start and scope_start > now:
+            continue
+        if scope_expiry and scope_expiry <= now:
+            continue
+        return True
+    return False
+
+
+def _require_workspace_administrator_decision_authority(
+    db: Session, *, workspace_id: int, user_id: int,
+) -> None:
+    if not _workspace_administrator_has_decision_authority(
+        db, workspace_id=workspace_id, user_id=user_id,
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Only an active Workspace Administrator with workspace-wide Administration Operating access may decide elevated permission requests.",
+        )
+
+
+def _reject_self_or_beneficiary_decision(
+    *, actor_user_id: int, requester_user_id: int | None, beneficiary_user_id: int, decision: str,
+) -> None:
+    if requester_user_id is not None and int(requester_user_id) == int(actor_user_id):
+        raise HTTPException(
+            status_code=409,
+            detail=f"Separation of duties prohibits {decision} an elevated permission request you submitted.",
+        )
+    if int(beneficiary_user_id) == int(actor_user_id):
+        raise HTTPException(
+            status_code=409,
+            detail=f"Separation of duties prohibits {decision} an elevated permission request for your own membership.",
+        )
 
 
 def _commit_or_conflict(db: Session, detail: str = "The requested profile operation conflicts with existing data.") -> None:
@@ -258,6 +396,9 @@ def get_roles_permission_architecture(
         "commercial_role_model": get_administration_role_model(db, workspace_id=workspace_id)
         if db is not None else None,
         **permission_architecture(),
+        "can_approve_elevated_permissions": _workspace_administrator_has_decision_authority(
+            db, workspace_id=workspace_id, user_id=access.user_id,
+        ),
         "elevated_permission_domain_actions": {key: sorted(value) for key, value in ELEVATED_PERMISSION_DOMAIN_ACTIONS.items()},
     }
 
@@ -557,12 +698,10 @@ def approve_workspace_elevated_permission(
         "subdomain",
         "administration:roles_permissions",
     )),
-    _administer: V2WorkspaceAuthorization = Depends(_ADMINISTER_ROLES),
-    _approve_elevated: V2WorkspaceAuthorization = Depends(_APPROVE_ADMIN_ELEVATED),
-    _commercial_operation: V2WorkspaceAuthorization = Depends(_ROLES_CONFIGURE_ENTITLEMENT),
 ):
     _match_workspace(workspace_id, access)
     _require_extra_capability(access, MEMBERSHIP_MANAGE)
+    _require_workspace_administrator_decision_authority(db, workspace_id=workspace_id, user_id=access.user_id)
     grant, assignment, membership, _scope = _elevated_grant_for_decision(db, workspace_id, grant_id)
     if grant.status != "pending_approval":
         raise HTTPException(status_code=409, detail="Only pending elevated permission requests can be approved.")
@@ -581,8 +720,12 @@ def approve_workspace_elevated_permission(
     now = datetime.now(timezone.utc)
     if base_expiry and base_expiry <= now:
         raise HTTPException(status_code=409, detail="The underlying base domain grant has expired.")
-    if int(grant.requested_by_user_id) == int(access.user_id):
-        raise HTTPException(status_code=409, detail="Separation of duties prohibits approving your own elevated permission request.")
+    _reject_self_or_beneficiary_decision(
+        actor_user_id=access.user_id,
+        requester_user_id=grant.requested_by_user_id,
+        beneficiary_user_id=membership.user_id,
+        decision="approving",
+    )
     grant.status = "active"
     grant.approved_by_user_id = access.user_id
     grant.granted_by_user_id = access.user_id
@@ -617,18 +760,20 @@ def reject_workspace_elevated_permission(
         "subdomain",
         "administration:roles_permissions",
     )),
-    _administer: V2WorkspaceAuthorization = Depends(_ADMINISTER_ROLES),
-    _approve_elevated: V2WorkspaceAuthorization = Depends(_APPROVE_ADMIN_ELEVATED),
-    _commercial_operation: V2WorkspaceAuthorization = Depends(_ROLES_CONFIGURE_ENTITLEMENT),
 ):
     _match_workspace(workspace_id, access)
     _require_extra_capability(access, MEMBERSHIP_MANAGE)
-    grant, _assignment, _membership, _scope = _elevated_grant_for_decision(db, workspace_id, grant_id)
+    _require_workspace_administrator_decision_authority(db, workspace_id=workspace_id, user_id=access.user_id)
+    grant, _assignment, membership, _scope = _elevated_grant_for_decision(db, workspace_id, grant_id)
     if grant.status != "pending_approval":
         raise HTTPException(status_code=409, detail="Only pending elevated permission requests can be rejected.")
     previous_status = str(grant.status)
-    if int(grant.requested_by_user_id) == int(access.user_id):
-        raise HTTPException(status_code=409, detail="Separation of duties prohibits deciding your own elevated permission request.")
+    _reject_self_or_beneficiary_decision(
+        actor_user_id=access.user_id,
+        requester_user_id=grant.requested_by_user_id,
+        beneficiary_user_id=membership.user_id,
+        decision="rejecting",
+    )
     now = datetime.now(timezone.utc)
     grant.status = "rejected"
     grant.decided_by_user_id = access.user_id
