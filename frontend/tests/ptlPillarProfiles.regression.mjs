@@ -9,6 +9,7 @@ const directory = read("components/public-trust-layer/PTLPillarProfileDirectory.
 const workspace = read("components/public-trust-layer/PTLPillarProfileWorkspace.tsx");
 const access = read("components/public-trust-layer/InstitutionalProfileAccessWorkspace.tsx");
 const presentation = read("components/public-trust-layer/InstitutionalProfilePresentation.tsx");
+const regionalTime = read("components/claim-operations/claimOperationsRegionalTime.ts");
 const api = read("lib/public-trust-layer-api.ts");
 const directoryRoute = read("app/workspace/[workspaceId]/public-trust-layer/institutional-profile-access/[subjectId]/pillars/page.tsx");
 const pillarRoute = read("app/workspace/[workspaceId]/public-trust-layer/institutional-profile-access/[subjectId]/pillars/[pillarSlug]/page.tsx");
@@ -41,6 +42,8 @@ for (const [key, slug, title, layer] of canonical) {
   check(catalog.includes(`title: "${title}"`), `canonical title present: ${title}`);
   check(catalog.includes(`layer: "${layer}"`), `canonical layer preserved: ${key}`);
 }
+check((catalog.match(/example_claim_question: "/g) ?? []).length === 12, "every canonical pillar includes its own example institutional claim question");
+check(catalog.includes("example_claim_question:") && catalog.includes("Can the institution") === false, "example questions are authored in the canonical pillar catalogue");
 check(catalog.includes('role: "CROSS_PILLAR_SYNTHESIS"'), "P12 is explicitly a cross-pillar synthesis");
 check(catalog.includes("synthesizes_pillars: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]"), "P12 synthesizes exactly P01 through P11");
 check(catalog.includes("role: \"DOMAIN_PILLAR\""), "lower pillars remain domain pillars");
@@ -131,6 +134,13 @@ check(apiSource.includes("Number.isSafeInteger(claimId)") && apiSource.includes(
 // The pillar profile is an executive layer over canonical domain projections;
 // Claim Internal View remains the destination for complete claim-level detail.
 check(workspace.includes("function PTLAnalyticsSection"), "pillar Analytics is a dedicated claim-analytics section");
+check(workspace.includes("const metricPageSize = 4"), "Claim Analytics uses compact four-metric pages");
+check(workspace.includes("const metricRows = [") && workspace.includes("...displayedEngineRows.map") && workspace.includes("...displayedSourceRows.map"), "the shared metric register places TTL-computed outputs before source-reported observations");
+check(workspace.includes("ptl-analytics-metric-grid") && workspace.includes("ptl-analytics-pagination"), "metric cards use a shared responsive grid and dedicated pager");
+check(workspace.includes("computed outputs first") && workspace.includes("Previous") && workspace.includes("Next"), "analytics pagination identifies metric order and retains previous/next navigation");
+check(workspace.includes("summaryPeriod(item.measurement_period ?? item.period, regionalTime)"), "metric measurement periods use workspace regional date formatting");
+check(workspace.includes("uniqueMessages([...(analytics?.warnings") && workspace.includes("ptl-analytics-limitations"), "repeated analytics limitations are normalized and deduplicated before display");
+check(workspace.includes("displayText(value)") && workspace.includes("replaceAll(\"_\", \" \" )") === false, "source-facing labels are normalized without underscore-heavy text");
 check(workspace.includes(">Claim Analytics</h2>"), "the user-facing heading is Claim Analytics, not DAS domain outputs");
 check(workspace.includes("TTL-computed metrics") && workspace.includes("Source-reported metrics"), "Claim Analytics keeps calculated and source-reported metrics separate");
 check(workspace.includes("analytics_intelligence") && workspace.includes("engine_outputs"), "computed metrics come from the canonical CIL engine-output collection");
@@ -154,6 +164,10 @@ check(workspace.includes("claimAnalyticsState: analyticsState"), "the exact cano
 
 check(workspace.includes("function PTLEventsTimelineSection"), "Events Timeline is one dedicated section");
 check(workspace.includes("Unified evidence & events timeline"), "Events Timeline presents one integrated chronology");
+check(workspace.includes("const pageSize = 50"), "the unified event timeline renders up to fifty cards per page");
+check(workspace.includes("ptl-timeline-event-grid") && workspace.includes("sm:grid-cols-2"), "timeline events render in a responsive two-column card layout");
+check(workspace.includes("getPTLInstitutionalClaimVersionEventsTimeline(workspaceId, subjectId, claimId, version, 100)") || workspace.includes("selectedClaimVersion, 100"), "the bounded timeline read requests enough records to fill a fifty-card page");
+check(workspace.includes("Showing {filtered.length ? safePage * pageSize + 1") && workspace.includes("Previous") && workspace.includes("Next"), "timeline retains explicit page counts and previous/next navigation");
 check(workspace.includes("sections.evidence_timeline"), "the chronology consumes CEI evidence_timeline from the canonical claim snapshot");
 check(workspace.includes("evidenceItems={evidenceItems}"), "CEI evidence records are passed into the shared chronology");
 check(workspace.includes('track: "CEI_EVIDENCE"'), "the chronology classifies Claim Internal View evidence records as a first-class track");
@@ -165,9 +179,18 @@ check(workspace.includes('event.timestamp_basis === "EFFECTIVE_AT" ? event.effec
 check(workspace.includes('event.timestamp_basis === "OBSERVED_AT" ? event.observed_at : null'), "Temporal Trust observed time is used only when its source basis declares OBSERVED_AT");
 check(workspace.includes('sourceBasis = sourceTime') && workspace.includes('"Source time not supplied"'), "Temporal Trust rows disclose missing source time without substituting another timestamp");
 check(workspace.includes("source_event_time: effectiveEventTime") && workspace.includes("source_observed_at: observedEventTime"), "shared chronology classification receives only the timestamp declared by Temporal Trust");
-check(workspace.includes("sections.decision_intelligence") && workspace.includes("sections.evidence_quality"), "CEI point summaries follow the canonical grouped section contract");
-check(workspace.includes("decisionIntelligence.key_findings") && workspace.includes("decisionIntelligence.strengths"), "decision points are read from canonical Decision Intelligence subsections");
-check(workspace.includes("evidenceQuality.observed_controls") && workspace.includes("evidenceQuality.observed_risks"), "control and risk points are read from canonical Evidence Quality subsections");
+check(workspace.includes("function PTLCEISummaryPanel") && workspace.includes("ptl-cei-summary-lists"), "the pillar profile renders a dedicated read-only CEI summary");
+check(workspace.includes("sections[category.key]"), "CEI summaries read their canonical section keys instead of guessed nested groups");
+for (const key of ["key_findings", "strengths", "weaknesses_limitations", "observed_controls", "observed_risks", "revalidation_impact", "trust_drivers", "revalidation_triggers"]) {
+  check(workspace.includes('key: "' + key + '"'), "CEI summary includes canonical section: " + key);
+}
+check(workspace.includes('rootKey: "requirement_assessments"') && workspace.includes("cei[category.rootKey]"), "the profile shows the root claim-level requirement assessment list");
+check(workspace.includes('rootKey: "follow_up_actions"'), "next actions come from the canonical CEI root follow-up collection");
+check(workspace.includes("effective_decision_question") && workspace.includes("Institutional claim question"), "the institutional question is sourced from the canonical CEI question contract");
+check(workspace.includes("decisionSummary.applicable_requirement_count") && workspace.includes("evaluated_applicable_requirement_count"), "CEI assessment summary shows applicable and evaluated requirement counts");
+check(workspace.includes("empty_state_explanation") && workspace.includes("No supporting finding"), "CEI summary cards preserve explicit section empty-state explanations");
+check(!workspace.includes("decisionIntelligence.key_findings") && !workspace.includes("evidenceQuality.observed_controls"), "the profile no longer reads non-existent nested CEI groups");
+check(!workspace.includes("<ClaimEvidenceIntelligencePanel"), "full CEI detail remains outside the concise pillar workspace");
 check(!workspace.includes("<ClaimEvidenceIntelligencePanel"), "full CEI detail remains outside the concise pillar workspace");
 check(workspace.includes("classifyTimelineItem") && workspace.includes("countTimelinePeriodRelations"), "timeline reuses canonical before/during/after period classification");
 check(workspace.includes("Source date/time from") && workspace.includes("Source date/time to"), "the unified timeline retains user-selected source-period boundaries");
@@ -188,6 +211,12 @@ check(!workspace.includes("Canonical Registry references"), "raw Registry identi
 check(!workspace.includes("what_it_establishes"), "raw relationship payload fields are not printed into the pillar page");
 
 check(workspace.includes("function PTLInvestigationsSection"), "Investigations has a dedicated summary section");
+check(workspace.includes("function PTLClaimGovernanceHistorySection") && workspace.includes("ptl-claim-governance-history"), "Claim Governance includes a dedicated read-only history panel");
+check(workspace.includes("canonicalState?.governance_history") && workspace.includes("claimGovernanceHistory: governanceHistory"), "claim governance history is taken from the selected exact canonical claim state");
+for (const key of ["approvals", "reviews", "disputes", "challenges"]) {
+  check(workspace.includes('key: "' + key + '"'), "Claim Governance lists " + key);
+}
+check(workspace.includes("item.actor_id") && workspace.includes("item.created_at") && workspace.includes("formatClaimOperationsDateTime(dateValue, regionalTime)"), "governance records preserve actor identity and display regional timestamps");
 check(workspace.includes("Investigation access purpose"), "IIS reads still require an explicit access purpose");
 check(workspace.includes("getPTLInstitutionalClaimVersionInvestigations(") && workspace.includes("getPTLInstitutionalClaimVersionInvestigationTimeline("), "IIS case and temporal reads remain separate canonical authorized operations");
 check(workspace.includes("READ_TEMPORAL"), "the investigation section keeps temporal authorization distinct");
@@ -214,6 +243,10 @@ check(workspace.includes("claimEvidenceIntelligenceError"), "CEI unavailable or 
 check(workspace.includes("may_be_truncated") && workspace.includes("observation_references_truncated"), "bounded event and Market Environment reads retain truncation notices");
 check(workspace.includes("Missing or timezone-unqualified time is not replaced with ingestion time"), "timeline never substitutes ingestion time for absent source time");
 check(workspace.includes("exactClaimInternalHref"), "all detail links preserve exact claim and version identity");
+check(workspace.includes("formatClaimOperationsDateTime") && workspace.includes("summaryPeriod") && regionalTime.includes("function formatClaimOperationsDateTime"), "profile dates use the shared regional date and timezone formatter");
+check(workspace.includes("example_claim_question"), "the profile introduces each pillar with its own example claim question");
+check(!workspace.includes("Profile version {subject.version}") && !workspace.includes("Version {subject.version}") && !workspace.includes("Exact version "), "pillar profile UI does not expose subject or claim version badges");
+check(!directory.includes("Profile version {subject.version}") && !access.includes("Profile version {selectedSubject.version}") && !access.includes("Version {subject.version}"), "pillar entry points do not expose profile version chips");
 check(!/\b(createPTLSubject|createPTLAccountSubject|activatePTLSubject|updatePTLSubject|createPTLRelationship|savePTLProfileConfiguration|createPTLPublicationDraft|savePTLOwnershipStructureDraft)\s*\(/.test(workspace), "the pillar presentation remains read-only");
 
 console.log(`PTL-P03 summary-first twelve-pillar profile regression: PASS (${assertions} assertions)`);
