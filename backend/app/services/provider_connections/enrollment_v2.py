@@ -691,6 +691,39 @@ class ProviderEnrollmentService:
             if reference in seen:
                 continue
             seen.add(reference)
+            agent_projection: dict[str, str] = {}
+            agent_reference_fields = (
+                ("agent_account_ref", "agent_account_ref"),
+                ("agent_installation_ref", "agent_installation_ref"),
+                ("agent_inventory_sha256", "agent_inventory_sha256"),
+            )
+            for source_key, stored_key in agent_reference_fields:
+                value = source.get(source_key)
+                if value is None:
+                    continue
+                candidate = str(value).strip()
+                if (
+                    len(candidate) != 64
+                    or any(character not in "0123456789abcdef" for character in candidate)
+                ):
+                    raise ProviderEnrollmentError(
+                        "agent_inventory_reference_invalid",
+                        "The Windows Agent returned an invalid opaque inventory reference.",
+                        http_status=422,
+                    )
+                agent_projection[stored_key] = candidate
+
+            if connector is not None and row.provider_key == "mt5" and (
+                set(agent_projection) != {
+                    "agent_account_ref", "agent_installation_ref", "agent_inventory_sha256"
+                }
+            ):
+                raise ProviderEnrollmentError(
+                    "agent_mt5_inventory_binding_required",
+                    "MT5 connector discovery must include the Agent's opaque account, installation and inventory references.",
+                    http_status=422,
+                )
+
             projected.append({
                 "account_ref": reference,
                 "account_identity_ciphertext": seal_provider_account_identity(account_id),
@@ -700,6 +733,7 @@ class ProviderEnrollmentService:
                 "status": _safe_label(source.get("status"), 48),
                 "environment": str(source.get("environment") or (row.metadata_json or {}).get("environment") or "unknown"),
                 "eligible": bool(source.get("eligible", True)),
+                **agent_projection,
             })
         if not projected:
             raise ProviderEnrollmentError("account_discovery_empty", "No usable provider account identities were returned.", http_status=422)
@@ -712,6 +746,15 @@ class ProviderEnrollmentService:
                 "currency": item["currency"],
                 "status": item["status"],
                 "environment": item["environment"],
+                **{
+                    key: item[key]
+                    for key in (
+                        "agent_account_ref",
+                        "agent_installation_ref",
+                        "agent_inventory_sha256",
+                    )
+                    if key in item
+                },
             }
             for item in projected
         ]
@@ -1036,7 +1079,11 @@ class ProviderEnrollmentService:
             account_identity_ciphertext=str(selected.get("account_identity_ciphertext") or ""),
             account_projection_json={
                 key: selected.get(key)
-                for key in ("account_name", "account_type", "currency", "status", "environment")
+                for key in (
+                    "account_name", "account_type", "currency", "status", "environment",
+                    "agent_account_ref", "agent_installation_ref", "agent_inventory_sha256",
+                )
+                if key in selected
             },
             approved_by_user_id=int(user_id),
             approved_at=_utcnow(),
@@ -1587,6 +1634,68 @@ class ProviderEnrollmentService:
                     "Synchronization commands must target the exact account selected and bound to this canonical Provider Connection.",
                     http_status=403,
                 )
+
+            if connector.provider_key == "mt5":
+                projection = dict(binding.account_projection_json or {})
+                local_account_ref = str(projection.get("agent_account_ref") or "")
+                local_installation_ref = str(projection.get("agent_installation_ref") or "")
+                inventory_sha256 = str(projection.get("agent_inventory_sha256") or "")
+                for name, value in (
+                    ("Agent account", local_account_ref),
+                    ("Agent installation", local_installation_ref),
+                    ("Agent inventory", inventory_sha256),
+                ):
+                    if (
+                        len(value) != 64
+                        or any(character not in "0123456789abcdef" for character in value)
+                    ):
+                        raise ProviderEnrollmentError(
+                            "agent_mt5_inventory_binding_unavailable",
+                            f"The finalized MT5 connection is missing its approved opaque {name.lower()} reference. Refresh Agent discovery and finalize again.",
+                            http_status=409,
+                        )
+
+                allowed_categories = {
+                    "trades", "orders", "deals", "positions", "account", "balance",
+                    "equity", "margin", "buying_power", "broker", "server",
+                    "terminal", "symbols", "prices", "history",
+                }
+                categories = safe_payload.get("evidence_categories")
+                if categories is None:
+                    categories = [
+                        "trades", "orders", "deals", "positions", "account",
+                        "balance", "equity", "margin", "buying_power", "prices",
+                    ]
+                if (
+                    not isinstance(categories, list)
+                    or not categories
+                    or any(not isinstance(item, str) or item not in allowed_categories for item in categories)
+                ):
+                    raise ProviderEnrollmentError(
+                        "mt5_evidence_scope_invalid",
+                        "The requested MT5 evidence scope is invalid.",
+                        http_status=422,
+                    )
+                history_days = safe_payload.get("history_days", 30)
+                if isinstance(history_days, bool) or not isinstance(history_days, int) or not 1 <= history_days <= 90:
+                    raise ProviderEnrollmentError(
+                        "mt5_history_window_invalid",
+                        "The MT5 history window must be between 1 and 90 days.",
+                        http_status=422,
+                    )
+                # Replace all provider/installation/account selectors with
+                # values retained in the signed Agent discovery snapshot and
+                # the human-approved account binding. The browser cannot
+                # supply or switch the local MT5 account identity.
+                safe_payload.update({
+                    "provider_key": "mt5",
+                    "installation_id": local_installation_ref,
+                    "account_ref": local_account_ref,
+                    "inventory_sha256": inventory_sha256,
+                    "environment": str((enrollment.metadata_json or {}).get("environment") or "demo").lower(),
+                    "evidence_categories": list(dict.fromkeys(categories)),
+                    "history_days": history_days,
+                })
         elif account_ref is not None:
             ref = str(account_ref).strip()
             snapshot = (
