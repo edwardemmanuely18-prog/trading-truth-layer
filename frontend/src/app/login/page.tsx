@@ -61,7 +61,9 @@ function LoginPageInner() {
   }, [prefilledEmail]);
 
   useEffect(() => {
-    if (authLoading || !isAuthenticated || !user) return;
+    // The submit handler performs the post-login redirect while loading.
+    // Avoid starting a second navigation from the authenticated-session effect.
+    if (authLoading || loading || !isAuthenticated || !user) return;
     let active = true;
     void (async () => {
       const pendingInvite = window.sessionStorage.getItem(PENDING_INVITE_SESSION_KEY);
@@ -86,7 +88,7 @@ function LoginPageInner() {
       router.replace(destination.href);
     })();
     return () => { active = false; };
-  }, [authLoading, isAuthenticated, user, safeRedirect, workspaces, router, billingOnboarding, billingPlan, billingInterval]);
+  }, [authLoading, loading, isAuthenticated, user, safeRedirect, workspaces, router, billingOnboarding, billingPlan, billingInterval]);
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
