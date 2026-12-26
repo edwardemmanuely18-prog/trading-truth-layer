@@ -1635,7 +1635,7 @@ class ProviderEnrollmentService:
                     http_status=403,
                 )
 
-            if connector.provider_key == "mt5":
+            if connector.provider_key in {"mt5", "metatrader_5"}:
                 projection = dict(binding.account_projection_json or {})
                 local_account_ref = str(projection.get("agent_account_ref") or "")
                 local_installation_ref = str(projection.get("agent_installation_ref") or "")
