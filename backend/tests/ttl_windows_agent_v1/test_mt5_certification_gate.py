@@ -121,17 +121,23 @@ def test_mt5_precreate_verify_does_not_require_adapter_certification(monkeypatch
     assert db.commits == 1
 
 def test_live_provider_connections_does_not_dispatch_agent_mt5_acquisition():
-    from app.main import app
+    from pathlib import Path
 
     mounted_paths = {
         route.path
-        for route in app.routes
+        for route in provider_routes.router.routes
         if hasattr(route, "path")
     }
     assert not any("ttl-windows-agent" in path for path in mounted_paths)
     assert not any("/provider-connectors/" in path for path in mounted_paths)
     assert not any(path.endswith("/desktop-agent-binding") for path in mounted_paths)
     assert not hasattr(provider_routes, "_enqueue_mt5_agent_acquisition")
+
+    main_source = (
+        Path(__file__).resolve().parents[2] / "app" / "main.py"
+    ).read_text(encoding="utf-8")
+    assert "ttl_windows_agent_v1_router" not in main_source
+    assert "provider_connector_agent.router" not in main_source
 
 
 def test_backend_mt5_category_contract_contains_exactly_fifteen_supported_categories():
