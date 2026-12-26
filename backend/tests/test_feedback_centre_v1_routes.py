@@ -31,6 +31,7 @@ def feedback_route_client(monkeypatch):
         reply_not_found=False,
         reply_conflict=False,
         platform_grant_denied=False,
+        platform_grant_calls=[],
         withdrawal_not_found=False,
         withdrawal_conflict=False,
         withdrawal_result=None,
@@ -223,6 +224,7 @@ def feedback_route_client(monkeypatch):
         }
 
     def require_active_platform_feedback_grant(*_args, **_kwargs):
+        state.platform_grant_calls.append(_kwargs.get("capability_code"))
         if state.platform_grant_denied:
             raise FeedbackAccessDenied("FEEDBACK_PLATFORM_CAPABILITY_REQUIRED")
 
@@ -267,6 +269,37 @@ def feedback_route_client(monkeypatch):
         transition_platform_feedback_item=lambda _db, **_kwargs: {},
         require_active_platform_feedback_grant=require_active_platform_feedback_grant,
         request_customer_feedback_withdrawal=request_customer_feedback_withdrawal,
+        get_feedback_intelligence_overview=lambda _db, **_kwargs: {
+            "period_days": 90, "total_feedback": None, "unresolved_feedback": None,
+            "by_status": {}, "by_type": {}, "reported_sentiment": {}, "daily_trend": [],
+            "minimum_bucket_size": 3, "small_buckets_suppressed": True,
+            "excludes_security_privacy": True,
+        },
+        get_feedback_intelligence_product_areas=lambda _db, **_kwargs: {
+            "period_days": 90, "minimum_bucket_size": 3, "small_areas_suppressed": True,
+            "small_sentiment_buckets_suppressed": False, "areas": [],
+            "excludes_security_privacy": True,
+        },
+        get_feedback_recurring_clusters=lambda _db, **_kwargs: {
+            "period_days": 90, "minimum_cluster_size": 3, "minimum_bucket_size": 3,
+            "candidate_limit": 500, "scanned_items": None, "small_sample_suppressed": True,
+            "truncated": False, "clusters": [], "excludes_security_privacy": True,
+            "returns_item_text_or_ids": False,
+        },
+        run_feedback_sentiment_assessments=lambda _db, **_kwargs: {
+            "created_count": 0, "skipped_existing_count": 0,
+            "model_identifier": "ttl-lexicon-sentiment-v1", "prompt_version": "lexicon-v1",
+            "review_state": "PENDING_HUMAN", "reported_sentiment_overwritten": False,
+            "assessments": [],
+        },
+        list_pending_feedback_assessments=lambda _db, **_kwargs: [],
+        review_feedback_intelligence_assessment=lambda _db, **_kwargs: {
+            "assessment_id": UUID("00000000-0000-4000-8000-000000000005"),
+            "feedback_id": UUID("00000000-0000-4000-8000-000000000001"),
+            "review_state": "CONFIRMED", "reviewed_by_user_id": 11,
+            "reviewed_at": datetime(2026, 12, 24, tzinfo=timezone.utc),
+            "reported_sentiment_overwritten": False,
+        },
     )
 
     modules = {
@@ -694,3 +727,58 @@ def test_attachment_runtime_preflight_sets_platform_rls_audits_and_never_enables
     assert audit["event_type"] == "FEEDBACK_ATTACHMENT_RUNTIME_PREFLIGHT_EXECUTED"
     assert audit["provenance_scope"] == "PLATFORM"
     assert "application_key" not in str(response.json()).lower()
+
+
+def test_feedback_intelligence_analytics_requires_analytics_grant_and_suppresses_small_sample(feedback_route_client):
+    response = feedback_route_client.client.get("/api/platform/feedback/v1/intelligence/overview")
+
+    assert response.status_code == 200
+    assert response.json()["total_feedback"] is None
+    assert response.json()["minimum_bucket_size"] == 3
+    assert response.json()["small_buckets_suppressed"] is True
+    assert response.json()["excludes_security_privacy"] is True
+    assert "feedback.analytics.read" in feedback_route_client.state.platform_grant_calls
+    assert feedback_route_client.state.rls_context_calls == [(True, False)]
+
+
+def test_feedback_intelligence_analytics_fails_before_rls_context_without_grant(feedback_route_client):
+    feedback_route_client.state.platform_grant_denied = True
+    response = feedback_route_client.client.get("/api/platform/feedback/v1/intelligence/overview")
+
+    assert response.status_code == 403
+    assert response.json()["detail"]["code"] == "FEEDBACK_PLATFORM_GRANT_REQUIRED"
+    assert feedback_route_client.state.rls_context_calls == []
+
+
+def test_feedback_intelligence_recurring_endpoint_has_three_item_minimum(feedback_route_client):
+    response = feedback_route_client.client.get(
+        "/api/platform/feedback/v1/intelligence/recurring?min_cluster_size=3"
+    )
+
+    assert response.status_code == 200
+    assert response.json()["minimum_cluster_size"] == 3
+    assert response.json()["returns_item_text_or_ids"] is False
+    assert "feedback.analytics.read" in feedback_route_client.state.platform_grant_calls
+
+
+def test_feedback_intelligence_assessment_endpoints_require_investigate_grant(feedback_route_client):
+    response = feedback_route_client.client.post(
+        "/api/platform/feedback/v1/intelligence/assessments/run",
+        json={"period_days": 90, "limit": 25},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["review_state"] == "PENDING_HUMAN"
+    assert response.json()["reported_sentiment_overwritten"] is False
+    assert "feedback.investigate" in feedback_route_client.state.platform_grant_calls
+    assert feedback_route_client.state.rls_context_calls == [(True, False)]
+
+
+def test_feedback_intelligence_pending_review_is_separate_from_analytics_permission(feedback_route_client):
+    feedback_route_client.state.platform_grant_denied = True
+    response = feedback_route_client.client.get(
+        "/api/platform/feedback/v1/intelligence/assessments/pending"
+    )
+
+    assert response.status_code == 403
+    assert feedback_route_client.state.rls_context_calls == []
