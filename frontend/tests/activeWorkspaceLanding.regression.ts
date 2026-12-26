@@ -135,18 +135,18 @@ check(
   "An explicitly disabled entitlement rollout uses the existing domain and capability authorization",
 );
 
-const wrongCapability = navigation(
-  { trust_intelligence: "operating" },
+const pageWithoutDomainAccess = navigation(
+  { trust_intelligence: "no_access" },
   { "feature.trust_intelligence.page.overview.access": true },
 );
 check(
   resolveWorkspaceLandingPath(
     1,
-    wrongCapability,
+    pageWithoutDomainAccess,
     { ...baseAuthorization, capabilities: [] },
   ),
   "/workspace/1/access",
-  "A page decision does not replace its required actor capability",
+  "A page decision does not replace effective domain access",
 );
 
 const claimOperationsOnly = navigation(
