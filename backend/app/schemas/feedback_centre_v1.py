@@ -225,8 +225,247 @@ class FeedbackQueueItemResponse(BaseModel):
     user_reported_impact: str | None
     internal_severity: str | None
     internal_priority: str | None
+    assigned_team_code: str | None = None
+    row_version: int = 1
     created_at: datetime
     updated_at: datetime
 
 
 FeedbackItemCustomerResponse.model_rebuild()
+
+
+class FeedbackOperationsMessageResponse(BaseModel):
+    message_id: UUID
+    author_user_id: int
+    author_kind: Literal["CUSTOMER", "TTL_STAFF", "SYSTEM"]
+    visibility_class: Literal["CUSTOMER_VISIBLE", "INTERNAL_ONLY"]
+    body_text: str
+    created_at: datetime
+
+
+class FeedbackOperationsEventResponse(BaseModel):
+    event_id: UUID
+    event_code: str
+    actor_user_id: int | None
+    actor_kind: Literal["CUSTOMER", "TTL_STAFF", "SYSTEM"]
+    from_status: str | None
+    to_status: str | None
+    visibility_class: Literal["CUSTOMER_VISIBLE", "INTERNAL_ONLY"]
+    safe_metadata: dict[str, object]
+    occurred_at: datetime
+
+
+class FeedbackOperationsAssignmentResponse(BaseModel):
+    assignment_id: UUID
+    assigned_user_id: int | None
+    assigned_team_code: str | None
+    assigned_by_user_id: int
+    assignment_reason: str
+    effective_from: datetime
+    effective_to: datetime | None
+
+
+class FeedbackOperationsDecisionResponse(BaseModel):
+    decision_id: UUID
+    decision_code: str
+    internal_rationale: str
+    customer_rationale: str | None
+    customer_visible: bool
+    decision_version: int
+    decided_by_user_id: int
+    created_at: datetime
+
+
+class FeedbackOperationsLinkResponse(BaseModel):
+    link_id: UUID
+    link_kind: Literal["ENGINEERING", "INCIDENT", "ROADMAP", "RELEASE", "PULL_REQUEST", "DEPLOYMENT", "DOCUMENTATION"]
+    target_system: str
+    target_reference: str
+    target_uri: str | None
+    link_status: Literal["ACTIVE", "RETIRED"]
+    created_by_user_id: int
+    created_at: datetime
+    retired_at: datetime | None
+
+
+class FeedbackOperationsItemData(BaseModel):
+    feedback_id: UUID
+    workspace_id: int
+    submitter_user_id: int
+    public_reference: str
+    feedback_type_code: str
+    sentiment_code: FeedbackSentiment
+    product_area_code: str
+    title: str
+    description: str
+    expected_outcome: str | None
+    actual_outcome: str | None
+    reproduction_steps: str | None
+    frequency_code: str | None
+    user_impact: str | None
+    form_answers: dict[str, str]
+    visibility: FeedbackVisibility
+    workflow_status: str
+    user_reported_impact: str | None
+    internal_severity: str | None
+    internal_priority: str | None
+    assigned_team_code: str | None
+    customer_status_label: str
+    customer_status_summary: str | None
+    customer_decision_code: str | None
+    customer_decision_rationale: str | None
+    decision_visibility: Literal["HIDDEN", "SUMMARY_ONLY", "FULL_APPROVED"]
+    route_key: str | None
+    release_identifier: str | None
+    row_version: int
+    created_at: datetime
+    updated_at: datetime
+    resolved_at: datetime | None
+    closed_at: datetime | None
+
+
+class FeedbackOperationsItemResponse(BaseModel):
+    item: FeedbackOperationsItemData
+    messages: list[FeedbackOperationsMessageResponse] = Field(default_factory=list)
+    events: list[FeedbackOperationsEventResponse] = Field(default_factory=list)
+    assignments: list[FeedbackOperationsAssignmentResponse] = Field(default_factory=list)
+    decisions: list[FeedbackOperationsDecisionResponse] = Field(default_factory=list)
+    links: list[FeedbackOperationsLinkResponse] = Field(default_factory=list)
+
+
+class FeedbackAssignmentRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_row_version: int = Field(ge=1)
+    assigned_user_id: int | None = Field(default=None, gt=0)
+    assigned_team_code: str | None = Field(default=None, min_length=2, max_length=64, pattern=r"^[a-z][a-z0-9_]{1,63}$")
+    assignment_reason: str = Field(min_length=5, max_length=1000)
+
+    @field_validator("assignment_reason", mode="before")
+    @classmethod
+    def normalize_assignment_reason(cls, value):
+        return value.replace("\\x00", "").strip() if isinstance(value, str) else value
+
+    @model_validator(mode="after")
+    def require_one_assignment_target(self):
+        if (self.assigned_user_id is None) == (self.assigned_team_code is None):
+            raise ValueError("Provide exactly one assigned user or team.")
+        return self
+
+
+class FeedbackWorkflowUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_row_version: int = Field(ge=1)
+    workflow_status: Literal["TRIAGE", "UNDER_REVIEW", "INVESTIGATION", "AWAITING_SUBMITTER", "ACTION_TRACKING", "RESOLVED", "DUPLICATE", "CLOSED"]
+    internal_severity: Literal["P0", "P1", "P2", "P3"] | None = None
+    internal_priority: Literal["P0", "P1", "P2", "P3"] | None = None
+    customer_status_summary: str | None = Field(default=None, max_length=500)
+
+    @field_validator("customer_status_summary", mode="before")
+    @classmethod
+    def normalize_customer_summary(cls, value):
+        return value.replace("\\x00", "").strip() if isinstance(value, str) else value
+
+
+class FeedbackInternalNoteCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    body_text: str = Field(min_length=1, max_length=10000)
+
+    @field_validator("body_text", mode="before")
+    @classmethod
+    def normalize_internal_note(cls, value):
+        return value.replace("\\x00", "").strip() if isinstance(value, str) else value
+
+
+class FeedbackPlatformResponseCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    body_text: str = Field(min_length=1, max_length=10000)
+
+    @field_validator("body_text", mode="before")
+    @classmethod
+    def normalize_platform_response(cls, value):
+        return value.replace("\\x00", "").strip() if isinstance(value, str) else value
+
+
+class FeedbackDecisionCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_row_version: int = Field(ge=1)
+    decision_code: Literal["UNDECIDED", "ACCEPTED", "PLANNED", "DEFERRED", "DECLINED", "CANNOT_REPRODUCE", "OUT_OF_SCOPE", "DUPLICATE"]
+    internal_rationale: str = Field(min_length=1, max_length=10000)
+    customer_visibility: Literal["HIDDEN", "SUMMARY_ONLY", "FULL_APPROVED"] = "HIDDEN"
+    customer_rationale: str | None = Field(default=None, max_length=1000)
+
+    @field_validator("internal_rationale", "customer_rationale", mode="before")
+    @classmethod
+    def normalize_decision_text(cls, value):
+        return value.replace("\\x00", "").strip() if isinstance(value, str) else value
+
+    @model_validator(mode="after")
+    def validate_customer_decision_visibility(self):
+        if self.customer_visibility == "HIDDEN" and self.customer_rationale:
+            raise ValueError("A hidden decision cannot contain customer rationale.")
+        if self.customer_visibility != "HIDDEN" and not self.customer_rationale:
+            raise ValueError("Customer rationale is required for a visible decision.")
+        return self
+
+
+class FeedbackLinkCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_row_version: int = Field(ge=1)
+    link_kind: Literal["ENGINEERING", "INCIDENT", "ROADMAP", "RELEASE", "PULL_REQUEST", "DEPLOYMENT", "DOCUMENTATION"]
+    target_system: str = Field(min_length=2, max_length=64, pattern=r"^[a-z][a-z0-9_-]{1,63}$")
+    target_reference: str = Field(min_length=1, max_length=256)
+    target_uri: str | None = Field(default=None, max_length=2048)
+
+    @field_validator("target_reference", mode="before")
+    @classmethod
+    def normalize_target_reference(cls, value):
+        return value.replace("\\x00", "").strip() if isinstance(value, str) else value
+
+    @field_validator("target_uri")
+    @classmethod
+    def validate_safe_target_uri(cls, value):
+        from app.services.feedback_centre_v1.operations_contracts import validate_feedback_target_uri
+        return validate_feedback_target_uri(value)
+
+
+class FeedbackAssignmentResult(BaseModel):
+    assignment_id: UUID
+    row_version: int
+
+
+class FeedbackWorkflowUpdateResult(BaseModel):
+    feedback_id: UUID
+    workflow_status: str
+    customer_status_label: str
+    customer_status_summary: str | None
+    row_version: int
+
+
+class FeedbackOperationsMessageResult(BaseModel):
+    message_id: UUID
+    author_kind: Literal["TTL_STAFF"]
+    visibility_class: Literal["CUSTOMER_VISIBLE", "INTERNAL_ONLY"]
+    body_text: str
+    created_at: datetime
+
+
+class FeedbackDecisionResult(BaseModel):
+    decision_id: UUID
+    feedback_id: UUID
+    decision_code: str
+    decision_version: int
+    customer_visible: bool
+    decision_visibility: str
+    row_version: int
+
+
+class FeedbackLinkResult(BaseModel):
+    link_id: UUID
+    feedback_id: UUID
+    link_kind: str
+    target_system: str
+    target_reference: str
+    target_uri: str | None
+    link_status: Literal["ACTIVE", "RETIRED"]
+    created_at: datetime
+    row_version: int
