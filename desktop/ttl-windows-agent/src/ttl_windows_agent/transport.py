@@ -11,7 +11,7 @@ import random
 import threading
 import uuid
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import urlsplit, urlunsplit
 
 import httpx
@@ -82,6 +82,7 @@ class AgentTransportClient:
         provider_enrollment_poll_interval_seconds: float = 60.0,
         provider_connector_pairing_client: Any | None = None,
         provider_connector_command_client: Any | None = None,
+        provider_connector_executors: dict[str, Callable[[dict[str, Any], AgentStateStore], dict[str, Any]]] | None = None,
     ) -> None:
         self.identity = identity
         self.state_store = state_store
@@ -95,6 +96,7 @@ class AgentTransportClient:
         )
         self.provider_connector_pairing_client = provider_connector_pairing_client
         self.provider_connector_command_client = provider_connector_command_client
+        self.provider_connector_executors = dict(provider_connector_executors or {})
         self._next_provider_enrollment_poll_at = 0.0
 
     async def run_forever(self, stop_event: threading.Event) -> None:
@@ -389,6 +391,11 @@ class AgentTransportClient:
                     # MT5 is the only provider with a bounded native executor
                     # wired in this release. Other providers remain paired and
                     # heartbeat-only; never claim their queued work.
+                if not stop_event.is_set():
+                    await self._process_provider_connector_commands(
+                        enrollment_id=enrollment_id,
+                        provider_key=provider_key,
+                    )
                 paired_count += 1
                 self.logger.info(
                     "Provider connector paired and heartbeat verified; provider_key=%s",
@@ -403,6 +410,67 @@ class AgentTransportClient:
                     type(exc).__name__,
                 )
         return paired_count > 0
+
+    async def _process_provider_connector_commands(
+        self,
+        *,
+        enrollment_id: str,
+        provider_key: str,
+        limit: int = 5,
+    ) -> int:
+        """Execute connector commands only when an adapter explicitly registers a handler."""
+        executor = self.provider_connector_executors.get(str(provider_key or "").strip().lower())
+        if executor is None or self.provider_connector_command_client is None:
+            return 0
+
+        batch = await self.provider_connector_command_client.claim_commands(
+            enrollment_id=enrollment_id,
+            limit=max(1, min(int(limit), 5)),
+        )
+        commands = batch.get("commands", [])
+        if not isinstance(commands, list):
+            raise AgentTransportError("Provider connector command batch is invalid.")
+
+        completed = 0
+        for command in commands:
+            if not isinstance(command, dict):
+                continue
+            command_id = command.get("command_id")
+            command_type = str(command.get("command_type") or "")
+            if not isinstance(command_id, str) or not command_id:
+                continue
+            try:
+                result = await asyncio.to_thread(executor, command, self.state_store)
+                if not isinstance(result, dict):
+                    raise AgentTransportError("Provider adapter returned an invalid command result.")
+                failed = result.get("success") is not True
+            except Exception as exc:
+                code = str(getattr(exc, "code", None) or "provider_connector_execution_failed")[:96]
+                result = {"success": False, "verified": False, "error_code": code}
+                failed = True
+
+            try:
+                await self.provider_connector_command_client.complete_command(
+                    enrollment_id=enrollment_id,
+                    command_id=command_id,
+                    response=result,
+                    failed=failed,
+                )
+                completed += 1
+                self.logger.info(
+                    "Provider connector command acknowledged; provider_key=%s command_type=%s success=%s",
+                    str(provider_key)[:48],
+                    command_type[:48],
+                    not failed,
+                )
+            except Exception as exc:
+                self.logger.warning(
+                    "Provider connector command acknowledgement unavailable; provider_key=%s command_type=%s error_type=%s",
+                    str(provider_key)[:48],
+                    command_type[:48],
+                    type(exc).__name__,
+                )
+        return completed
 
     @staticmethod
     def _agent_workspace_id(enrollment: dict[str, Any]) -> int:
