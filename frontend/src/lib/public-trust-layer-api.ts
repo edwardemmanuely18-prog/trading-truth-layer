@@ -718,6 +718,7 @@ export type PTLInstitutionalClaimVersionEvidenceMarketDependencies = {
   dependencies: {
     availability: string; owner: string; supports: unknown[]; consumed_by: unknown[];
     depends_on: unknown[]; related_claims: unknown[]; relationship_edges: unknown[];
+    relationship_edges_total: number; relationship_edges_truncated: boolean;
     relationship_summary: string | null; materialization_status: unknown;
     intelligence_version: string | null; generated_at: string | null;
   };
@@ -2092,7 +2093,7 @@ export function getPTLClaimTrustIntelligenceDisclosure(
 }
 
 export type PTLHistoricalRegisterRecord = {
-  record_type: "SOURCE_EVIDENCE_OBSERVATION" | "MARKET_OBSERVATION" | "ANALYTICAL_OUTPUT_CHANGE_OBSERVED";
+  record_type: "SOURCE_EVIDENCE_OBSERVATION" | "SOURCE_METRIC_REPORT" | "MARKET_OBSERVATION" | "ANALYTICAL_OUTPUT_CHANGE_OBSERVED";
   title?: string | null;
   [key: string]: unknown;
 };
@@ -2184,7 +2185,9 @@ export type PTLHistoricalProfileIntelligence = {
     };
     material_events: {
       status: string;
+      source_observation_count: number;
       source_evidence_observation_count: number;
+      source_metric_report_count: number;
       analytical_output_change_count: number;
       account_strategy_event_records_available: boolean;
       notice: string;
