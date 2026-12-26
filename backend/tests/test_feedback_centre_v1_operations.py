@@ -95,7 +95,7 @@ def test_operations_migrations_are_ordered_transactional_and_read_only_at_edges(
     assert "SECURITY_ACCESS" in apply
     assert "feedback_investigate_access" in apply
     assert "ttl_feedback_assignment_select_v1" in apply
-    assert "ttl_feedback_decision_select_v1" in apply.upper()
+    assert "TTL_FEEDBACK_DECISION_SELECT_V1" in apply.upper()
     assert "REVOKE UPDATE,DELETE ON public.ttl_feedback_decisions_v1" in apply
     assert "CREATE POLICY" not in postcheck.upper()
     assert "GRANT " not in postcheck.upper()
@@ -130,6 +130,23 @@ def test_operation_routes_check_grants_before_setting_platform_rls_context():
     assert "respond_access=True" in routes
     assert "investigate_access=True" in routes
 
+
+def test_operations_routes_are_explicitly_inventoried():
+    inventory = __import__("json").loads(
+        (BACKEND_ROOT / "app/services/authorization_v2/route_policy_inventory.json").read_text(encoding="utf-8")
+    )
+    expected = {
+        ("GET", "/api/platform/feedback/v1/overview"),
+        ("GET", "/api/platform/feedback/v1/items/{feedback_id}"),
+        ("PATCH", "/api/platform/feedback/v1/items/{feedback_id}/triage"),
+        ("PUT", "/api/platform/feedback/v1/items/{feedback_id}/assignment"),
+        ("POST", "/api/platform/feedback/v1/items/{feedback_id}/internal-notes"),
+        ("POST", "/api/platform/feedback/v1/items/{feedback_id}/responses"),
+        ("POST", "/api/platform/feedback/v1/items/{feedback_id}/decisions"),
+        ("POST", "/api/platform/feedback/v1/items/{feedback_id}/transitions"),
+    }
+    actual = {(row["method"], row["path"]) for row in inventory["routes"] if row.get("module") == "app.api.routes.feedback_centre_v1"}
+    assert expected.issubset(actual)
 
 def test_internal_operations_migration_does_not_enable_attachment_uploads():
     apply = (SQL_ROOT / "020_fc_p04_operations_rls_apply.sql").read_text().lower()
