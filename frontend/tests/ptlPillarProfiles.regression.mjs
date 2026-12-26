@@ -161,6 +161,14 @@ check(workspace.includes('track: "TEMPORAL_TRUST"'), "the chronology classifies 
 check(workspace.includes('track: "MARKET_ENVIRONMENT"'), "the chronology classifies Market Environment observations as a first-class track");
 check(workspace.includes("source_event_time_utc") && workspace.includes("evidence_period_start_utc"), "timeline ordering uses canonical normalized source timestamps where available");
 check(workspace.includes("sourceChronologySortKey"), "timeline ordering avoids inventing an instant for timezone-unqualified values");
+check(workspace.includes('event.timestamp_basis === "EFFECTIVE_AT" ? event.effective_at : null'), "Temporal Trust effective time is used only when its source basis declares EFFECTIVE_AT");
+check(workspace.includes('event.timestamp_basis === "OBSERVED_AT" ? event.observed_at : null'), "Temporal Trust observed time is used only when its source basis declares OBSERVED_AT");
+check(workspace.includes('sourceBasis = sourceTime') && workspace.includes('"Source time not supplied"'), "Temporal Trust rows disclose missing source time without substituting another timestamp");
+check(workspace.includes("source_event_time: effectiveEventTime") && workspace.includes("source_observed_at: observedEventTime"), "shared chronology classification receives only the timestamp declared by Temporal Trust");
+check(workspace.includes("sections.decision_intelligence") && workspace.includes("sections.evidence_quality"), "CEI point summaries follow the canonical grouped section contract");
+check(workspace.includes("decisionIntelligence.key_findings") && workspace.includes("decisionIntelligence.strengths"), "decision points are read from canonical Decision Intelligence subsections");
+check(workspace.includes("evidenceQuality.observed_controls") && workspace.includes("evidenceQuality.observed_risks"), "control and risk points are read from canonical Evidence Quality subsections");
+check(!workspace.includes("<ClaimEvidenceIntelligencePanel"), "full CEI detail remains outside the concise pillar workspace");
 check(workspace.includes("classifyTimelineItem") && workspace.includes("countTimelinePeriodRelations"), "timeline reuses canonical before/during/after period classification");
 check(workspace.includes("Source date/time from") && workspace.includes("Source date/time to"), "the unified timeline retains user-selected source-period boundaries");
 check(workspace.includes("CEI assessment") && workspace.includes("CEI findings & evidence points"), "the timeline section surfaces concise CEI decision points above the feed");
