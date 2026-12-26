@@ -56,6 +56,7 @@ BEGIN
       FROM public.provider_connectors AS c
      WHERE c.id = p_connector_id
        AND c.credential_token_hash = p_credential_token_hash
+       AND c.revoked_at IS NULL
        AND c.status IN (
            'paired', 'connected', 'degraded', 'disconnected', 'reauth_required'
        )
