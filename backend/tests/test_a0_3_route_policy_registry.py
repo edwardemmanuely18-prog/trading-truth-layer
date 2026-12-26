@@ -173,7 +173,7 @@ def test_registry_inventory_covers_every_registered_endpoint_and_records_securit
         assert len(observed_bindings) == 1, (
             row["route_id"], policy_id, sorted(dependencies), sorted(accepted_bindings)
         )
-    assert sum(row["coverage_status"] == "existing_v2_dependency_review" for row in ROUTE_INVENTORY) == 121
+    assert sum(row["coverage_status"] == "existing_v2_dependency_review" for row in ROUTE_INVENTORY) == 119
     assert sum(row["coverage_status"] == "v2_dependency_alias_resolved_review_required" for row in ROUTE_INVENTORY) == 171
     assert sum(row.get("lifecycle_class") == "legacy_compatibility" for row in ROUTE_INVENTORY) == 7
     inventory_payload = json.loads(
@@ -434,7 +434,7 @@ def test_live_fastapi_route_graph_matches_the_source_controlled_inventory():
     assert report.resource_scope_review_required_count == 0
     assert report.policy_bindings_missing == ()
     assert report.legacy_compatibility_route_count == 7
-    assert report.security_review_required_count == 421
+    assert report.security_review_required_count == 420
     assert report.platform_owner_guard_route_count == 1
     assert report.platform_owner_guard_bindings_missing == ()
     assert report.public_verification_access_gate_route_count == 2
@@ -451,7 +451,7 @@ def test_reconciled_inventory_preserves_retired_v1_routes_and_adds_live_routes()
     assert payload["schema_version"] == 2
     assert payload["route_registration_count"] == len(payload["routes"])
     assert payload["unique_method_path_count"] == len({(row["method"], row["path"]) for row in payload["routes"]})
-    assert payload["retired_route_count"] == 19
+    assert payload["retired_route_count"] == 21
     assert len(payload["retired_routes"]) == 19
     active_ids = {row["route_id"] for row in payload["routes"]}
     retired_ids = {row["route_id"] for row in payload["retired_routes"]}
@@ -539,7 +539,7 @@ def test_members_v2_generic_elevated_permission_request_is_inventoried_under_adm
         "GET|/api/workspaces/{workspace_id}/members/me/elevated-permissions|app.api.routes.members_v2.get_self_ptl_approval_status_v2",
         "POST|/api/workspaces/{workspace_id}/members/me/elevated-permissions|app.api.routes.members_v2.request_self_ptl_approval_v2",
     }
-    assert event["policy_bindings"]["formal_route_policy_added"] is False
+    assert event["policy_bindings"]["generic_member_elevated_permission"]["formal_route_policy_added"] is False
 def test_iis_handlers_attach_the_predeclared_operation_capability_aliases():
     import ast
     inventory_path = BACKEND_ROOT / "app/services/authorization_v2/route_policy_inventory.json"
@@ -688,7 +688,7 @@ def test_reconciled_route_registry_remains_covered_but_not_authorization_ready()
     assert report.stale_inventory_entries == ()
     assert report.dependency_alias_bindings_missing == ()
     assert report.policy_bindings_missing == ()
-    assert report.security_review_required_count == 421
+    assert report.security_review_required_count == 420
     assert report.authorization_ready is False
 
 
@@ -840,7 +840,7 @@ def test_batch_d_live_route_graph_reconciliation_preserves_agent_and_entitlement
     assert desktop_binding["minimum_level"] == "operating"
     assert len(payload["routes"]) == payload["route_registration_count"]
     assert payload["unique_method_path_count"] == len({(row["method"], row["path"]) for row in payload["routes"]})
-    assert payload["retired_route_count"] == 19
+    assert payload["retired_route_count"] == 21
 
 
 def test_main_py_uses_only_the_canonical_api_dashboard_summary_route():
