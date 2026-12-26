@@ -84,4 +84,5 @@ jobs:
             tests/test_feedback_centre_v1_operations.py \
             tests/test_g0_p0_c2_rls_context.py \
             tests/test_workspace_rls_session_context_visibility.py \
+            tests/test_a0_3_route_policy_registry.py \
             -q
