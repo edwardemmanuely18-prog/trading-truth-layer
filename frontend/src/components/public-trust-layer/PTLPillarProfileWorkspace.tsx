@@ -77,6 +77,7 @@ type PTLPillarProfileReadState = {
   claimEvidenceIntelligenceError: Error | null;
   claimAnalyticsIntelligence: Record<string, unknown> | null;
   claimAnalyticsState: Record<string, unknown> | null;
+  claimGovernanceHistory: Record<string, unknown> | null;
 };
 
 function StatusPill({ children, tone = "slate" }: { children: ReactNode; tone?: "slate" | "green" | "amber" | "violet" }) {
@@ -456,7 +457,7 @@ function PTLPillarMappedClaimIntelligenceSection({
             );
           })}
         </div>
-      ) : loaded ? <p className="mt-3 text-xs text-slate-600">No valid mapped claim versions were available for the source read.</p> : null}
+      ) : loaded ? <p className="mt-3 text-xs text-slate-600">No valid mapped claims were available for the source read.</p> : null}
     </section>
   );
 }
@@ -1038,7 +1039,7 @@ function PTLInvestigationsSection({
         loaded: true,
         truncated: validClaims.length > boundedClaims.length || mayHaveMore,
         failure: boundedClaims.length < validClaims.length || mayHaveMore
-          ? "The IIS read is bounded to 50 mapped claim versions; additional candidates may remain in Claim Operations."
+          ? "The IIS read is bounded to 50 mapped claims; additional candidates may remain in Claim Operations."
           : "",
       });
     }
@@ -1058,7 +1059,7 @@ function PTLInvestigationsSection({
         <StatusPill>IIS · purpose-bound read</StatusPill>
       </div>
       {!claims.length ? (
-        <div className="mt-4 rounded-xl border border-dashed border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">No subject-linked claim versions were returned for this pillar.</div>
+        <div className="mt-4 rounded-xl border border-dashed border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">No subject-linked claims were returned for this pillar.</div>
       ) : (
         <div className="mt-4 space-y-3">
           <div className="rounded-lg border border-slate-200 p-3">
@@ -1067,15 +1068,15 @@ function PTLInvestigationsSection({
               <input value={purpose} onChange={(event) => setPurpose(event.target.value)} minLength={8} maxLength={2000} placeholder="State the legitimate reason for reviewing IIS findings and temporal history for these mapped claims." className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-normal" />
             </label>
             <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-              <span className="text-[9px] text-slate-500">{claims.length} mapped claim versions · each access check is independent</span>
+              <span className="text-[9px] text-slate-500">{claims.length} mapped claims · each access check is independent</span>
               <button type="button" onClick={() => void readAllClaims()} disabled={loading || loaded || purpose.trim().length < 8} className="rounded-lg bg-slate-950 px-3 py-2 text-[10px] font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50">
-                {loading ? "Checking " + rows.length + " / " + Math.min(claims.length, 50) + " claim versions…" : loaded ? "IIS summaries loaded" : "Load authorized investigation summaries"}
+                {loading ? "Checking " + rows.length + " / " + Math.min(claims.length, 50) + " claims…" : loaded ? "IIS summaries loaded" : "Load authorized investigation summaries"}
               </button>
             </div>
           </div>
           {failure ? <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-[10px] leading-5 text-amber-950">{failure}</div> : null}
           {truncated ? <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-[10px] leading-5 text-amber-950">The mapped claim scan is bounded. This request reads at most 50 returned versions; additional candidates may remain in Claim Operations.</div> : null}
-          {loading && !rows.length ? <div role="status" className="text-xs text-slate-500"><LoaderCircle className="mr-2 inline h-4 w-4 animate-spin" aria-hidden="true" /> Rechecking IIS READ and READ_TEMPORAL for mapped claim versions…</div> : null}
+          {loading && !rows.length ? <div role="status" className="text-xs text-slate-500"><LoaderCircle className="mr-2 inline h-4 w-4 animate-spin" aria-hidden="true" /> Rechecking IIS READ and READ_TEMPORAL for mapped claims…</div> : null}
           {loaded ? (
             <div className="grid gap-2 grid-cols-2 sm:grid-cols-4">
               {([
@@ -1105,7 +1106,7 @@ function PTLInvestigationsSection({
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0">
                     <h3 className="text-xs font-semibold text-slate-900">{row.claim.name}</h3>
-                    <p className="mt-0.5 text-[9px] text-slate-500">Claim {row.claim.claim_number ?? row.claim.claim_id} · v{row.claim.version_number}</p>
+                    <p className="mt-0.5 text-[9px] text-slate-500">Claim {row.claim.claim_number ?? row.claim.claim_id}</p>
                   </div>
                   <div className="flex flex-wrap gap-1">
                     <StatusPill tone={row.investigations?.investigation_count ? "green" : "slate"}>{displayLabel(row.investigations?.availability ?? "READ_UNAVAILABLE")}</StatusPill>
@@ -1131,7 +1132,7 @@ function PTLInvestigationsSection({
               </article>
             );
           })}
-          {!rows.length && loaded ? <p className="text-xs text-slate-600">No mapped claim versions were returned by the authorized IIS read.</p> : null}
+          {!rows.length && loaded ? <p className="text-xs text-slate-600">No mapped claims were returned by the authorized IIS read.</p> : null}
         </div>
       )}
     </section>
@@ -1190,7 +1191,7 @@ function PTLPillarSourcePeriodExplorer({
   const [toDate, setToDate] = useState("");
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(0);
-  const pageSize = 25;
+  const pageSize = 50;
 
   const timelineItems = useMemo<TimelineEventRecord[]>(() => [
     ...evidenceItems,
@@ -1383,7 +1384,7 @@ function PTLPillarSourcePeriodExplorer({
           </label>
         </div>
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-          <p className="text-[9px] leading-4 text-slate-500">Empty boundaries use this exact claim version&apos;s Market Environment claim period. Workspace timezone: {timeZone}. Inclusive boundaries; chronology does not establish causation.</p>
+          <p className="text-[9px] leading-4 text-slate-500">Empty boundaries use the selected claim&apos;s Market Environment claim period. Workspace timezone: {timeZone}. Inclusive boundaries; chronology does not establish causation.</p>
           {hasCustomWindow ? <button type="button" onClick={reset} className="rounded-md border border-slate-300 px-2.5 py-1.5 text-[9px] font-semibold text-slate-700 hover:bg-slate-50">Reset to claim period</button> : null}
         </div>
         {!window.valid ? <p role="status" className="mt-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-[10px] leading-4 text-amber-900">{window.issue ?? "The selected source period is not valid."} Period classification is unclassified until both boundaries can be established.</p> : null}
@@ -1413,9 +1414,9 @@ function PTLPillarSourcePeriodExplorer({
         </label>
         <span className="text-[9px] text-slate-500">{filtered.length} matching · {rows.length} returned</span>
       </div>
-      <div className="mt-2 space-y-2">
+      <div className="mt-2 grid gap-2 sm:grid-cols-2" data-testid="ptl-timeline-event-grid">
         {pageRows.map((row) => (
-          <article key={row.key} className="rounded-lg border border-slate-200 bg-white p-3">
+          <article key={row.key} className="min-w-0 rounded-lg border border-slate-200 bg-white p-3">
             <div className="flex flex-wrap items-center gap-2">
               <StatusPill tone={row.track === "TEMPORAL_TRUST" ? "violet" : row.track === "CEI_EVIDENCE" ? "green" : "slate"}>{trackLabel(row.track)}</StatusPill>
               <span className="min-w-0 flex-1 text-xs font-semibold text-slate-900">{displayLabel(row.title)}</span>
@@ -1423,15 +1424,15 @@ function PTLPillarSourcePeriodExplorer({
             </div>
             <p className="mt-2 text-xs leading-5 text-slate-700">{row.summary}</p>
             <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-slate-500">
-              <span>{row.sourceBasis}: {displayTime(row.sourceTime)}</span>
+              <span>{displayLabel(row.sourceBasis)}: {displayTime(row.sourceTime)}</span>
               {row.evidence?.source_system_id ? <span>Source: {displayLabel(row.evidence.source_system_id)}</span> : null}
-              {row.market?.provider_name ? <span>Provider: {String(row.market.provider_name)}</span> : null}
+              {row.market?.provider_name ? <span>Provider: {displayText(row.market.provider_name)}</span> : null}
               {row.event ? <span>{displayLabel(row.event.materiality)} · {row.event.timestamp_basis === "EFFECTIVE_AT" ? "Effective" : "Observed"}</span> : null}
             </div>
             {row.market ? (
               <div className="mt-2 text-[10px] text-slate-500">
                 {row.market.release_published_at ? "Published " + displayTime(String(row.market.release_published_at)) : "Publication time not supplied"}
-                {row.market.release_vintage_date ? " · Vintage " + String(row.market.release_vintage_date) : ""}
+                {row.market.release_vintage_date ? " · Vintage " + displayTime(String(row.market.release_vintage_date)) : ""}
               </div>
             ) : null}
           </article>
@@ -1490,24 +1491,24 @@ function PTLEventsTimelineSection({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 id="events-timeline-heading" className="text-sm font-semibold text-slate-950">Events & Evidence Timeline</h2>
-          <p className="mt-1 text-xs leading-5 text-slate-600">One source chronology and a short CEI assessment summary for the selected, exact claim version.</p>
+          <p className="mt-1 text-xs leading-5 text-slate-600">One source chronology and a concise CEI assessment summary for the selected claim.</p>
         </div>
         <StatusPill>Claim-scoped · Read only</StatusPill>
       </div>
       {claims.length ? (
         <div className="mt-4 grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
           <label className="block min-w-0">
-            <span className="mb-1 block text-[9px] font-bold uppercase tracking-wide text-slate-500">Canonical claim version</span>
+            <span className="mb-1 block text-[9px] font-bold uppercase tracking-wide text-slate-500">Select claim</span>
             <select value={selectedClaimVersionKey} onChange={(event) => onSelectionChange(event.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 outline-none focus:border-slate-500">
               {claims.map((claim) => {
                 const value = String(claim.claim_id) + ":" + String(claim.version_number);
-                return <option key={value} value={value}>Claim {claim.claim_number ?? claim.claim_id} · v{claim.version_number} · {claim.name}</option>;
+                return <option key={value} value={value}>Claim {claim.claim_number ?? claim.claim_id} · {claim.name}</option>;
               })}
             </select>
           </label>
-          {selectedClaim ? <StatusPill>Exact version {selectedClaim.version_number}</StatusPill> : null}
+          {selectedClaim ? <StatusPill>Selected claim</StatusPill> : null}
         </div>
-      ) : <div className="mt-4 rounded-xl border border-dashed border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">No exact subject-linked claim version was returned for this pillar.</div>}
+      ) : <div className="mt-4 rounded-xl border border-dashed border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">No claim is currently mapped to this pillar for the selected subject.</div>}
       {selectedClaim && readState?.loading ? <p role="status" className="mt-4 text-xs text-slate-500">Loading the canonical event and evidence summary…</p> : null}
       {selectedClaim && readState?.timelineError ? <p role="status" className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">{readState.timelineError.message}</p> : null}
       {selectedClaim && !readState?.loading ? (
@@ -1702,7 +1703,7 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
       workspaceId, subjectId, selectedClaimId, selectedClaimVersion,
     );
     const timelineRequest = getPTLInstitutionalClaimVersionEventsTimeline(
-      workspaceId, subjectId, selectedClaimId, selectedClaimVersion, 25,
+      workspaceId, subjectId, selectedClaimId, selectedClaimVersion, 100,
     );
     // Market Environment retains its own page, operation and market-data
     // authorization. Its failure must not block Registry or Claim Operations.
@@ -1994,7 +1995,7 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
             </div>
             {claimsProjection?.claim_scan.may_have_more ? (
               <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[10px] leading-5 text-amber-950">
-                The canonical claim projection is bounded and may contain additional matching versions. The displayed list is not represented as exhaustive.
+                The canonical claim projection is bounded and may contain additional matching claims. The displayed list is not represented as exhaustive.
               </div>
             ) : null}
             {mappedClaims.map((claim) => <ClaimCard key={`${claim.claim_id ?? "unassigned"}-${claim.version_number}`} claim={claim} workspaceId={workspaceId} />)}
@@ -2002,7 +2003,7 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
         ) : (
           <div className="mt-4 rounded-xl border border-dashed border-slate-200 bg-slate-50 p-4 text-xs leading-5 text-slate-600">
             {pillarClaims?.mapped_claim_count === 0
-              ? "No matching canonical claim versions were returned for this subject and pillar."
+              ? "No matching canonical claims were returned for this subject and pillar."
               : "The canonical claim projection did not return a claim list for this pillar."}
           </div>
         )}
