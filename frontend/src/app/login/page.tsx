@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, Suspense, useEffect, useMemo, useState } from "react";
+import { FormEvent, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { api, getStoredActiveWorkspaceId, setStoredActiveWorkspaceId } from "../../lib/api";
@@ -10,9 +10,9 @@ import {
   normalizeBillingInterval,
   normalizeSafeInternalRedirect,
   PENDING_INVITE_SESSION_KEY,
-  resolvePostAuthenticationDestination,
   storePostAuthRedirect,
 } from "../../lib/active-workspace-context";
+import { resolvePostAuthenticationDestinationWithAccess } from "../../lib/active-workspace-api";
 import { useAuth } from "../../components/AuthProvider";
 
 const MFA_CHALLENGE_KEY = "ttl_mfa_challenge";
@@ -40,6 +40,7 @@ function LoginPageInner() {
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
+  const postAuthNavigationStarted = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [showResendVerification, setShowResendVerification] = useState(false);
   const [resendMessage, setResendMessage] = useState("");
@@ -61,29 +62,34 @@ function LoginPageInner() {
   }, [prefilledEmail]);
 
   useEffect(() => {
-    if (authLoading || !isAuthenticated || !user) return;
-    const pendingInvite = typeof window !== "undefined"
-      ? window.sessionStorage.getItem(PENDING_INVITE_SESSION_KEY)
-      : null;
-    const billingOnboardingPending = billingOnboarding || window.sessionStorage.getItem("ttl_billing_onboarding_pending") === "true";
-    const destination = resolvePostAuthenticationDestination(workspaces, {
-      pendingInvite: Boolean(pendingInvite),
-      billingOnboarding: billingOnboardingPending,
-      billingPlan: billingPlan ?? window.sessionStorage.getItem("ttl_billing_onboarding_plan"),
-      billingInterval: billingInterval ?? window.sessionStorage.getItem("ttl_billing_onboarding_interval"),
-      preferredWorkspaceId: getStoredActiveWorkspaceId(),
-      redirect: safeRedirect,
-    });
-    if (destination.workspaceId !== null) {
-      setStoredActiveWorkspaceId(destination.workspaceId);
-    }
-    if (destination.reason === "billing_onboarding") {
-      window.sessionStorage.removeItem("ttl_billing_onboarding_pending");
-      window.sessionStorage.removeItem("ttl_billing_onboarding_plan");
-      window.sessionStorage.removeItem("ttl_billing_onboarding_interval");
-    }
-    router.replace(destination.href);
-  }, [authLoading, isAuthenticated, user, safeRedirect, workspaces, router, billingOnboarding, billingPlan, billingInterval]);
+    // The submit handler performs the post-login redirect while loading.
+    // Avoid starting a second navigation from the authenticated-session effect.
+    if (authLoading || loading || postAuthNavigationStarted.current || !isAuthenticated || !user) return;
+    let active = true;
+    void (async () => {
+      const pendingInvite = window.sessionStorage.getItem(PENDING_INVITE_SESSION_KEY);
+      const billingOnboardingPending = billingOnboarding || window.sessionStorage.getItem("ttl_billing_onboarding_pending") === "true";
+      const destination = await resolvePostAuthenticationDestinationWithAccess(workspaces, {
+        pendingInvite: Boolean(pendingInvite),
+        billingOnboarding: billingOnboardingPending,
+        billingPlan: billingPlan ?? window.sessionStorage.getItem("ttl_billing_onboarding_plan"),
+        billingInterval: billingInterval ?? window.sessionStorage.getItem("ttl_billing_onboarding_interval"),
+        preferredWorkspaceId: getStoredActiveWorkspaceId(),
+        redirect: safeRedirect,
+      });
+      if (!active) return;
+      if (destination.workspaceId !== null) {
+        setStoredActiveWorkspaceId(destination.workspaceId);
+      }
+      if (destination.reason === "billing_onboarding") {
+        window.sessionStorage.removeItem("ttl_billing_onboarding_pending");
+        window.sessionStorage.removeItem("ttl_billing_onboarding_plan");
+        window.sessionStorage.removeItem("ttl_billing_onboarding_interval");
+      }
+      router.replace(destination.href);
+    })();
+    return () => { active = false; };
+  }, [authLoading, loading, isAuthenticated, user, safeRedirect, workspaces, router, billingOnboarding, billingPlan, billingInterval]);
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
@@ -95,6 +101,7 @@ function LoginPageInner() {
       if (billingInterval) window.sessionStorage.setItem("ttl_billing_onboarding_interval", billingInterval);
       const result = await api.login({ email: email.trim(), password });
       if (result.challenge_token) {
+        postAuthNavigationStarted.current = true;
         storePostAuthRedirect(window.sessionStorage, safeRedirect);
         window.sessionStorage.setItem(MFA_CHALLENGE_KEY, result.challenge_token);
         window.sessionStorage.setItem(MFA_SETUP_KEY, result.mfa_setup_required ? "true" : "false");
@@ -105,7 +112,7 @@ function LoginPageInner() {
       }
       await refresh();
       const pendingInvite = window.sessionStorage.getItem(PENDING_INVITE_SESSION_KEY);
-      const destination = resolvePostAuthenticationDestination(result.workspaces || [], {
+      const destination = await resolvePostAuthenticationDestinationWithAccess(result.workspaces || [], {
         pendingInvite: Boolean(pendingInvite),
         billingOnboarding: billingOnboarding || window.sessionStorage.getItem("ttl_billing_onboarding_pending") === "true",
         billingPlan: billingPlan ?? window.sessionStorage.getItem("ttl_billing_onboarding_plan"),
@@ -114,6 +121,7 @@ function LoginPageInner() {
         redirect: safeRedirect,
       });
       clearPostAuthRedirect(window.sessionStorage);
+      postAuthNavigationStarted.current = true;
       if (destination.workspaceId !== null) {
         setStoredActiveWorkspaceId(destination.workspaceId);
       }
@@ -124,6 +132,7 @@ function LoginPageInner() {
       }
       router.push(destination.href);
     } catch (err) {
+      postAuthNavigationStarted.current = false;
       clearPostAuthRedirect(window.sessionStorage);
       const message = err instanceof Error ? err.message : "Login failed";
       setError(message);

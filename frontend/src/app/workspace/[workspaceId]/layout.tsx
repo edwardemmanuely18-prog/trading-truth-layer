@@ -6,6 +6,7 @@ import { useAuth } from "../../../components/AuthProvider";
 import { WorkspaceTimeProvider } from "../../../components/WorkspaceTimeProvider";
 import NotificationRuntimeProvider from "../../../components/notifications-v2/NotificationRuntimeProvider";
 import { getStoredActiveWorkspaceId, setStoredActiveWorkspaceId } from "../../../lib/api";
+import { getWorkspaceLandingPath } from "../../../lib/active-workspace-api";
 
 export default function WorkspaceRouteLayout({
   children,
@@ -53,8 +54,11 @@ export default function WorkspaceRouteLayout({
     }
 
     if (workspaces.length === 1) {
-      setStoredActiveWorkspaceId(workspaces[0].workspace_id);
-      router.replace(`/workspace/${workspaces[0].workspace_id}/dashboard`);
+      const onlyWorkspaceId = workspaces[0].workspace_id;
+      setStoredActiveWorkspaceId(onlyWorkspaceId);
+      void getWorkspaceLandingPath(onlyWorkspaceId).then((landingPath) => {
+        router.replace(landingPath);
+      });
       return;
     }
     if (workspaces.length > 1) {

@@ -1,0 +1,73 @@
+name: TTL permission-aware workspace landing
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "frontend/src/lib/active-workspace-context.ts"
+      - "frontend/src/lib/active-workspace-api.ts"
+      - "frontend/src/app/login/page.tsx"
+      - "frontend/src/app/mfa/page.tsx"
+      - "frontend/src/app/register/page.tsx"
+      - "frontend/src/app/page.tsx"
+      - "frontend/src/app/workspaces/select/page.tsx"
+      - "frontend/src/app/workspace/[workspaceId]/page.tsx"
+      - "frontend/src/app/workspace/[workspaceId]/layout.tsx"
+      - "frontend/src/app/workspace/[workspaceId]/access/page.tsx"
+      - "frontend/src/components/Navbar.tsx"
+      - "frontend/src/components/entitlement/EntitlementPageGate.tsx"
+      - "frontend/tests/activeWorkspaceContext.regression.mjs"
+      - "frontend/tests/activeWorkspaceLanding.regression.ts"
+      - "frontend/package.json"
+      - "frontend/package-lock.json"
+      - ".github/workflows/ttl-permission-aware-workspace-landing.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  frontend-landing-validation:
+    name: Frontend permission-aware landing validation
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Run workspace landing and post-auth regressions
+        run: npm run test:active-workspace-landing
+
+      - name: Type-check frontend
+        run: npx tsc --noEmit --pretty false
+
+      - name: Lint updated navigation and authorization entry points
+        run: |
+          npx eslint \
+            src/lib/active-workspace-context.ts \
+            src/lib/active-workspace-api.ts \
+            src/app/login/page.tsx \
+            src/app/mfa/page.tsx \
+            src/app/register/page.tsx \
+            src/app/page.tsx \
+            src/app/workspaces/select/page.tsx \
+            'src/app/workspace/[workspaceId]/page.tsx' \
+            'src/app/workspace/[workspaceId]/layout.tsx' \
+            'src/app/workspace/[workspaceId]/access/page.tsx' \
+            src/components/Navbar.tsx \
+            src/components/entitlement/EntitlementPageGate.tsx
+
+      - name: Build production frontend
+        run: npm run build

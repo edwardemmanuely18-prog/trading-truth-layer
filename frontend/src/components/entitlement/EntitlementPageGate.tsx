@@ -76,11 +76,11 @@ export default function EntitlementPageGate({ entitlementKey, featureLabel, chil
             {dashboardDomainDenied
               ? "Your current member access assignment does not include the Dashboard Read-only permission. The workspace's commercial entitlement is checked separately."
               : missingAssignment
-                ? "This membership does not have one active, effective Authorization V2 access assignment for the workspace."
+                ? "This membership does not have one active access assignment for the workspace."
                 : "Your current workspace authorization does not permit this page. The workspace's commercial entitlement is checked separately."}
           </p>
           <p className="mt-3 text-sm leading-6 text-slate-600">
-            Ask the workspace Authorization administrator to review the active membership and its effective V2 domain access. Dashboard viewing requires at least Read-only Dashboard access.
+            Ask the workspace Authorization administrator to review your active workspace membership and assigned domain access. Dashboard viewing requires at least Read-only Dashboard access.
           </p>
           {errorCode ? <p className="mt-3 text-xs text-slate-500">Authorization result: {errorCode.replace(/_/g, " ")}</p> : null}
           <button type="button" onClick={refresh} className="mt-5 rounded-xl bg-slate-950 px-4 py-2.5 text-sm font-semibold text-white">

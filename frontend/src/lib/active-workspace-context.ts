@@ -15,6 +15,175 @@ export type PostAuthenticationDestination = {
 
 export type SessionStorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
+export type WorkspaceLandingNavigationSnapshot = {
+  workspace_id: number;
+  enabled: boolean;
+  domain_access: Record<string, unknown>;
+  pages: Record<string, boolean>;
+};
+
+export type WorkspaceLandingAuthorizationSnapshot = {
+  workspace_id: number;
+  membership_status: string;
+  capabilities: string[];
+};
+
+type WorkspaceLandingCandidate = {
+  path: string;
+  domain: string;
+  pageKeys: string[];
+  requiredCapabilities?: string[];
+};
+
+// Keep this list limited to stable, workspace-level module overview routes.
+// Resource-specific pages are deliberately excluded because they need their
+// own resource-scope and workflow checks after the member enters a module.
+const WORKSPACE_LANDING_CANDIDATES: readonly WorkspaceLandingCandidate[] = [
+  {
+    path: "dashboard",
+    domain: "dashboard",
+    pageKeys: ["feature.dashboard.access", "feature.dashboard.analytics.core"],
+  },
+  {
+    path: "public-trust-layer",
+    domain: "public_trust_layer",
+    pageKeys: ["feature.public_trust.page.fund_institution_strategy_profile.access"],
+    requiredCapabilities: ["verification.read"],
+  },
+  {
+    path: "claim-operations",
+    domain: "claim_operations",
+    pageKeys: [
+      "feature.claim_operations.access",
+      "feature.claim_operations.page.overview.access",
+    ],
+    requiredCapabilities: ["claims.read"],
+  },
+  {
+    path: "evidence-acquisition",
+    domain: "evidence_acquisition",
+    pageKeys: [],
+    requiredCapabilities: ["evidence.acquisition.read"],
+  },
+  {
+    path: "evidence-explorer",
+    domain: "evidence_registry",
+    pageKeys: ["feature.evidence.registry.page.evidence_explorer.access"],
+  },
+  {
+    path: "institutional-investigation-v2",
+    domain: "iis",
+    pageKeys: ["feature.iis.access", "feature.iis.page.case_portfolio.access"],
+    requiredCapabilities: ["investigation.read"],
+  },
+  {
+    path: "market-environment",
+    domain: "market_environment",
+    pageKeys: ["feature.market_environment.page.overview.access"],
+  },
+  {
+    path: "trust-intelligence",
+    domain: "trust_intelligence",
+    pageKeys: ["feature.trust_intelligence.page.overview.access"],
+    requiredCapabilities: ["intelligence.read"],
+  },
+  {
+    path: "members",
+    domain: "administration",
+    pageKeys: ["feature.administration.page.members.access"],
+    requiredCapabilities: ["membership.read"],
+  },
+  {
+    path: "roles",
+    domain: "administration",
+    pageKeys: ["feature.administration.page.roles_permissions.access"],
+    requiredCapabilities: ["role.read"],
+  },
+  {
+    path: "billing",
+    domain: "administration",
+    pageKeys: ["feature.administration.page.billings.access"],
+    requiredCapabilities: ["billing.read"],
+  },
+];
+
+function hasWorkspaceReadAccess(value: unknown): boolean {
+  const level = String(value ?? "").trim().toLowerCase();
+  return level === "read_only" || level === "operating";
+}
+
+function canOpenWorkspaceLandingCandidate(
+  candidate: WorkspaceLandingCandidate,
+  navigation: WorkspaceLandingNavigationSnapshot,
+  authorization: WorkspaceLandingAuthorizationSnapshot,
+): boolean {
+  if (
+    !hasWorkspaceReadAccess(navigation.domain_access?.[candidate.domain]) ||
+    (candidate.requiredCapabilities ?? []).some(
+      (capability) => !authorization.capabilities.includes(capability),
+    )
+  ) {
+    return false;
+  }
+
+  // With Entitlements enabled, the server's navigation projection has
+  // already combined actor authorization, exact resource mappings and the
+  // current commercial page grants. When explicitly disabled, existing page
+  // gates defer to the established domain authorization path. Unknown rollout
+  // states fail closed rather than being mistaken for a disabled rollout.
+  if (navigation.enabled === false) return true;
+  if (navigation.enabled !== true) return false;
+  return candidate.pageKeys.every((key) => navigation.pages?.[key] === true);
+}
+
+/**
+ * Select a module overview only when the current member can open that exact
+ * workspace page. The requested redirect is a preference, never an authority.
+ */
+export function resolveWorkspaceLandingPath(
+  workspaceId: number,
+  navigation: WorkspaceLandingNavigationSnapshot,
+  authorization: WorkspaceLandingAuthorizationSnapshot,
+  requestedPath?: string | null,
+): string {
+  const fallback = `/workspace/${workspaceId}/access`;
+  if (
+    !Number.isSafeInteger(workspaceId) ||
+    workspaceId < 1 ||
+    navigation.workspace_id !== workspaceId ||
+    authorization.workspace_id !== workspaceId ||
+    String(authorization.membership_status || "").toLowerCase() !== "active"
+  ) {
+    return fallback;
+  }
+
+  const safeRequestedPath = normalizeSafeInternalRedirect(requestedPath);
+  if (safeRequestedPath) {
+    try {
+      const parsed = new URL(safeRequestedPath, "https://ttl.invalid");
+      const normalizedPath = parsed.pathname.replace(/\/+$/, "");
+      const requestedCandidate = WORKSPACE_LANDING_CANDIDATES.find(
+        (candidate) => normalizedPath === `/workspace/${workspaceId}/${candidate.path}`,
+      );
+      if (
+        requestedCandidate &&
+        canOpenWorkspaceLandingCandidate(requestedCandidate, navigation, authorization)
+      ) {
+        return safeRequestedPath;
+      }
+    } catch {
+      // Ignore malformed navigation preferences and choose a verified default.
+    }
+  }
+
+  const firstAccessible = WORKSPACE_LANDING_CANDIDATES.find((candidate) =>
+    canOpenWorkspaceLandingCandidate(candidate, navigation, authorization),
+  );
+  return firstAccessible
+    ? `/workspace/${workspaceId}/${firstAccessible.path}`
+    : fallback;
+}
+
 export type BillingPlanKey = "professional" | "firm" | "institutional";
 export type BillingIntervalKey = "month" | "year";
 
