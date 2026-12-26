@@ -15,6 +15,7 @@ from sqlalchemy import and_, func, or_, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.models.user import User
 from app.models.feedback_centre_v1 import (
     FeedbackAssignmentV1,
     FeedbackAttachmentV1,
@@ -1277,6 +1278,7 @@ def _add_platform_feedback_event(
 
 
 def _audit_feedback_operation(
+    db: Session,
     *,
     event_type: str,
     item: FeedbackItemV1,
@@ -1286,7 +1288,7 @@ def _audit_feedback_operation(
     metadata: dict[str, Any] | None = None,
 ) -> None:
     log_audit_event(
-        None,
+        db,
         event_type=event_type,
         entity_type="feedback_item",
         entity_id=str(item.feedback_id),
@@ -1444,10 +1446,8 @@ def assign_platform_feedback_item(
 ) -> dict[str, Any]:
     item = _platform_feedback_item_for_update(db, feedback_id=feedback_id)
     _check_expected_feedback_version(item, expected_row_version)
-    if assigned_user_id is not None and not has_active_platform_feedback_grant(
-        db, user_id=assigned_user_id, capability_code="feedback.triage"
-    ):
-        raise ValueError("FEEDBACK_ASSIGNMENT_TARGET_NOT_AN_ACTIVE_OPERATOR")
+    if assigned_user_id is not None and db.query(User.id).filter(User.id == assigned_user_id).first() is None:
+        raise ValueError("FEEDBACK_ASSIGNMENT_TARGET_NOT_FOUND")
 
     now = _utcnow()
     active = db.query(FeedbackAssignmentV1).filter(
@@ -1483,6 +1483,7 @@ def assign_platform_feedback_item(
         safe_metadata={"assignment_id": str(assignment.assignment_id), "assigned_user_id": assigned_user_id, "assigned_team_code": assigned_team_code},
     )
     _audit_feedback_operation(
+        db,
         event_type="FEEDBACK_ASSIGNMENT_CHANGED",
         item=item,
         user_id=user_id,
@@ -1537,6 +1538,7 @@ def update_platform_feedback_workflow(
         safe_metadata={"row_version": item.row_version},
     )
     _audit_feedback_operation(
+        db,
         event_type="FEEDBACK_WORKFLOW_STATUS_CHANGED",
         item=item,
         user_id=user_id,
@@ -1592,6 +1594,7 @@ def add_platform_feedback_message(
         safe_metadata={"message_id": str(message.message_id), "visibility_class": visibility_class},
     )
     _audit_feedback_operation(
+        db,
         event_type="FEEDBACK_INTERNAL_NOTE_ADDED" if visibility_class == "INTERNAL_ONLY" else "FEEDBACK_CUSTOMER_RESPONSE_SENT",
         item=item,
         user_id=user_id,
@@ -1656,6 +1659,7 @@ def create_platform_feedback_decision(
         safe_metadata={"decision_id": str(decision.decision_id), "decision_version": decision.decision_version, "customer_visible": decision.customer_visible},
     )
     _audit_feedback_operation(
+        db,
         event_type="FEEDBACK_DECISION_RECORDED",
         item=item,
         user_id=user_id,
@@ -1727,6 +1731,7 @@ def create_platform_feedback_link(
         safe_metadata={"link_id": str(link.link_id), "link_kind": link_kind, "target_system": target_system, "target_reference": reference},
     )
     _audit_feedback_operation(
+        db,
         event_type="FEEDBACK_ENGINEERING_LINK_ADDED",
         item=item,
         user_id=user_id,
