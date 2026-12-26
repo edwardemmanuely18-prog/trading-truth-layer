@@ -713,7 +713,7 @@ class ProviderEnrollmentService:
                     )
                 agent_projection[stored_key] = candidate
 
-            if connector is not None and row.provider_key == "mt5" and (
+            if connector is not None and row.provider_key in {"mt5", "metatrader_5"} and (
                 set(agent_projection) != {
                     "agent_account_ref", "agent_installation_ref", "agent_inventory_sha256"
                 }
