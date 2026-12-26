@@ -364,7 +364,7 @@ function PTLPillarMappedClaimIntelligenceSection({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h3 id="pillar-mapped-claim-intelligence-heading" className="text-sm font-semibold text-slate-950">Claims mapped to this pillar</h3>
-          <p className="mt-1 max-w-4xl text-xs leading-5 text-slate-600">A concise view of each mapped claim version and the canonical material available for review. Each summary stays linked to its exact Claim Internal View.</p>
+          <p className="mt-1 max-w-4xl text-xs leading-5 text-slate-600">A concise view of each mapped claim and the canonical material available for review. Each summary stays linked to its exact Claim Internal View.</p>
         </div>
         <button type="button" onClick={() => void loadAllMappedClaims()} disabled={loading || loaded || !claims.length} className="rounded-lg bg-slate-950 px-3 py-2 text-[10px] font-semibold text-white disabled:opacity-50">
           {loading ? "Loading claim summaries…" : loaded ? "Claim summaries loaded" : "Load mapped claim summaries"}
@@ -521,7 +521,7 @@ function PTLAnalyticsSection({
     return (
       <section id="analytics" aria-labelledby="analytics-heading" className="scroll-mt-28 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
         <h2 id="analytics-heading" className="text-sm font-semibold text-slate-950">Claim Analytics</h2>
-        <p className="mt-2 text-xs text-slate-600">No exact subject-linked claim version is available for this pillar.</p>
+        <p className="mt-2 text-xs text-slate-600">No exact subject-linked claim is available for this pillar.</p>
       </section>
     );
   }
@@ -780,7 +780,7 @@ function PTLEvidenceMarketDependenciesSection({
         <StatusPill>Canonical source summaries</StatusPill>
       </div>
       {!selectedClaim ? (
-        <p className="mt-3 text-xs text-slate-600">No exact subject-linked claim version is available.</p>
+        <p className="mt-3 text-xs text-slate-600">No exact subject-linked claim is available.</p>
       ) : readState?.loading ? (
         <p role="status" className="mt-3 text-xs text-slate-500">Loading exact-version evidence and context…</p>
       ) : (
@@ -890,7 +890,7 @@ function PTLHistoricalIntelligenceSection({
         </div>
         <StatusPill>PTL historical read</StatusPill>
       </div>
-      {!selectedClaim ? <p className="mt-3 text-xs text-slate-600">No exact subject-linked claim version is selected.</p>
+      {!selectedClaim ? <p className="mt-3 text-xs text-slate-600">No exact subject-linked claim is selected.</p>
       : !eligible ? <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">Historical source access currently requires a LOCKED / PUBLIC claim. The claim remains available in Claim Governance.</p>
       : readState?.loading ? <p role="status" className="mt-3 text-xs text-slate-500">Loading historical summary…</p>
       : readState?.historicalError ? <p role="status" className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">{readState.historicalError.message}</p>
