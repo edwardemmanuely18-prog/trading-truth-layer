@@ -332,6 +332,7 @@ class FeedbackAIAssessmentV1(Base):
     similar_feedback_ids = Column(ARRAY(UUID(as_uuid=True)), nullable=False, server_default=text("'{}'::uuid[]"))
     assessment_payload_json = Column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
     review_state = Column(String(24), nullable=False, server_default=text("'PENDING_HUMAN'"))
+    created_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     reviewed_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     reviewed_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
