@@ -373,7 +373,7 @@ export function getUserFacingWorkspaceError(error: unknown, fallback: string): s
   }
 
   const record = getErrorRecord(error);
-  const message = errorMessage(error, record);
+  const message = typeof error === "string" ? error.trim() : errorMessage(error, record);
   if (
     message &&
     !message.startsWith("{") &&

@@ -108,6 +108,7 @@ function WorkspaceMembersPageContent() {
   const [members, setMembers] = useState<WorkspaceMemberV2[]>([]);
   const [invites, setInvites] = useState<WorkspaceInviteV2[]>([]);
   const [accessProfiles, setAccessProfiles] = useState<AdministrationV2AccessProfile[]>([]);
+  const [accessProfilesError, setAccessProfilesError] = useState<unknown>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -202,16 +203,22 @@ function WorkspaceMembersPageContent() {
     }
   }, [editElevatedScopes, editElevatedScopeId]);
 
+  const availableInviteProfileVersions = useMemo(
+    () => accessProfiles.flatMap((profile) => {
+      if (profile.status !== "active") return [];
+      const version = [...profile.versions]
+        .filter((item) => item.status === "published")
+        .sort((left, right) => right.version_number - left.version_number)[0];
+      return version ? [{ profile, version }] : [];
+    }),
+    [accessProfiles],
+  );
+
   const selectedInviteProfileVersion = useMemo(() => {
     const versionId = Number(inviteProfileVersionId);
     if (!Number.isSafeInteger(versionId) || versionId <= 0) return null;
-    for (const profile of accessProfiles) {
-      if (profile.status !== "active") continue;
-      const version = profile.versions.find((item) => item.id === versionId && item.status === "published");
-      if (version) return { profile, version };
-    }
-    return null;
-  }, [accessProfiles, inviteProfileVersionId]);
+    return availableInviteProfileVersions.find((item) => item.version.id === versionId) ?? null;
+  }, [availableInviteProfileVersions, inviteProfileVersionId]);
 
   const loadPage = useCallback(async () => {
     if (!workspaceId) return;
@@ -219,17 +226,24 @@ function WorkspaceMembersPageContent() {
     setError(null);
     setWorkspaceAuthorization(null);
     setFounderBootstrapStatus(null);
+    setAccessProfilesError(null);
     try {
-      const [memberRows, inviteRows, profileRows, authorization, bootstrapStatus] = await Promise.all([
+      const [memberRows, inviteRows, profileResult, authorization, bootstrapStatus] = await Promise.all([
         api.listWorkspaceMembersV2(workspaceId),
         api.listWorkspaceInvitesV2(workspaceId).catch(() => []),
-        api.listWorkspaceAccessProfilesV2(workspaceId).catch(() => []),
+        api.listWorkspaceAccessProfilesV2(workspaceId)
+          .then((profiles) => ({ profiles, error: null as unknown }))
+          .catch((profileError: unknown) => ({
+            profiles: [] as AdministrationV2AccessProfile[],
+            error: profileError,
+          })),
         api.getWorkspaceAuthorizationV2(workspaceId).catch(() => null),
         api.getFounderBootstrapStatusV2(workspaceId).catch(() => null),
       ]);
       setMembers(memberRows);
       setInvites(inviteRows);
-      setAccessProfiles(profileRows);
+      setAccessProfiles(profileResult.profiles);
+      setAccessProfilesError(profileResult.error);
       setWorkspaceAuthorization(authorization);
       setFounderBootstrapStatus(bootstrapStatus);
     } catch (err) {
@@ -336,7 +350,9 @@ function WorkspaceMembersPageContent() {
     event.preventDefault();
     if (!workspaceId) return;
     if (!selectedInviteProfileVersion) {
-      setError("Select an active access profile before creating the invitation.");
+      setError(new Error(
+        "Select an active, published access profile before creating the invitation. If none are available, open Roles & Permissions and publish an access profile first.",
+      ));
       return;
     }
     setSaving(true);
@@ -566,17 +582,39 @@ function WorkspaceMembersPageContent() {
                 <select
                   id="invite-profile-version"
                   required
+                  disabled={loading || Boolean(accessProfilesError) || availableInviteProfileVersions.length === 0}
                   value={inviteProfileVersionId}
                   onChange={(event) => setInviteProfileVersionId(event.target.value)}
-                  className="mt-2 w-full rounded-lg border border-slate-300 px-3 py-2"
+                  className="mt-2 w-full rounded-lg border border-slate-300 px-3 py-2 disabled:cursor-not-allowed disabled:bg-slate-50"
                 >
                   <option value="">Select an access profile</option>
-                  {accessProfiles.filter((profile) => profile.status === "active").map((profile) => {
-                    const published = [...profile.versions].filter((version) => version.status === "published").sort((a, b) => b.version_number - a.version_number)[0];
-                    return published ? <option key={profile.id} value={published.id}>{profile.name} · {profile.profile_type === "system" ? "TTL maintained" : "Custom"}</option> : null;
-                  })}
+                  {availableInviteProfileVersions.map(({ profile, version }) => (
+                    <option key={profile.id} value={version.id}>
+                      {profile.name} · {profile.profile_type === "system" ? "TTL maintained" : "Custom"}
+                    </option>
+                  ))}
                 </select>
-                {selectedInviteProfileVersion ? (
+                {accessProfilesError ? (
+                  <div className="mt-3">
+                    <WorkspaceRequestFailureNotice
+                      error={accessProfilesError}
+                      areaLabel="workspace access profiles"
+                      fallbackMessage="TTL could not load the workspace access profiles. Invitation creation is unavailable until profile access is restored."
+                      onRetry={() => void loadPage()}
+                    />
+                  </div>
+                ) : loading ? (
+                  <p className="mt-2 text-xs text-slate-500">Checking active access profiles and their published versions…</p>
+                ) : availableInviteProfileVersions.length === 0 ? (
+                  <div role="status" className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+                    <p className="font-semibold">No active access profile with a published version is available.</p>
+                    <p className="mt-1 text-xs leading-5">
+                      Invitations require a published nine-domain access profile. Open{" "}
+                      <a href={`/workspace/${workspaceId}/roles`} className="font-semibold underline">Roles &amp; permissions</a>
+                      {" "}to create or publish one, then return here.
+                    </p>
+                  </div>
+                ) : selectedInviteProfileVersion ? (
                   <div className="mt-3">
                     <p className="text-sm font-medium text-slate-800">{selectedInviteProfileVersion.profile.name}</p>
                     <p className="mt-1 text-xs text-slate-500">The invitation will use this profile&apos;s complete nine-domain permission matrix. Individual domain overrides are not available.</p>

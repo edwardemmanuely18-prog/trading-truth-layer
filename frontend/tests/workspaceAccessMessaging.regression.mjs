@@ -16,6 +16,7 @@ const navbar = read("../src/components/Navbar.tsx");
 const selector = read("../src/app/workspaces/select/page.tsx");
 const dashboard = read("../src/app/workspace/[workspaceId]/dashboard/page.tsx");
 const roles = read("../src/app/workspace/[workspaceId]/roles/page.tsx");
+const members = read("../src/app/workspace/[workspaceId]/members/page.tsx");
 const participants = read("../src/app/workspace/[workspaceId]/administration/participants/page.tsx");
 
 let assertions = 0;
@@ -64,6 +65,25 @@ const capabilityMessage = getUserFacingWorkspaceError(capabilityError, "fallback
 check(capabilityMessage.includes("external participant register"), "IEAN capability denial is translated to a clear feature name");
 check(!capabilityMessage.includes("V2") && !capabilityMessage.includes("iean.participant.read"), "IEAN capability message hides internal implementation details");
 check(getUserFacingWorkspaceError(new Error("A normal service message."), "fallback") === "A normal service message.", "ordinary service errors retain their intended wording");
+const invitePrerequisiteMessage = "Select an active, published access profile before creating the invitation.";
+check(
+  getUserFacingWorkspaceError(invitePrerequisiteMessage, "fallback") === invitePrerequisiteMessage,
+  "plain client-side invitation validation is shown instead of the generic Members failure",
+);
+check(
+  getUserFacingWorkspaceError("Missing V2 capability: membership.manage", "fallback") === "fallback",
+  "plain-string technical capability failures remain hidden",
+);
+check(
+  getUserFacingWorkspaceError('{"detail":{"code":"workspace_domain_access_denied"}}', "fallback") === "fallback",
+  "serialized structured error strings are not exposed",
+);
+check(members.includes("availableInviteProfileVersions"), "the invitation form derives only active profiles with published versions");
+check(members.includes("No active access profile with a published version is available."), "the form explains when no profile can be selected");
+check(members.includes("Invitation creation is unavailable until profile access is restored."), "profile-list API failures are shown distinctly");
+check(members.includes("setAccessProfilesError(profileResult.error)"), "profile loading failures are retained instead of silently converted to an empty list");
+check(members.includes('href={`/workspace/${workspaceId}/roles`}'), "the empty state links directly to Roles & Permissions");
+check(!members.includes("api.listWorkspaceAccessProfilesV2(workspaceId).catch(() => [])"), "profile-list failures are no longer swallowed");
 check(notice.includes("Required access"), "access notice displays required access level");
 check(notice.includes("Your current access"), "access notice displays current access level");
 check(notice.includes("Changing workspace context does not change your permissions"), "access notice explains context is not authority");
