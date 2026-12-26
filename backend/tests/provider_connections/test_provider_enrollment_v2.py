@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
 
@@ -518,8 +518,8 @@ def test_agent_connector_discovery_keeps_finalized_live_connector_and_excludes_e
     selected_account_ref = "a" * 64
     enrollment_row.status = "completed"
     enrollment_row.selected_account_ref = selected_account_ref
-    enrollment_row.expires_at = _utcnow() - timedelta(minutes=5)
-    connector_row.credential_expires_at = _utcnow() + timedelta(hours=1)
+    enrollment_row.expires_at = datetime.now(timezone.utc) - timedelta(minutes=5)
+    connector_row.credential_expires_at = datetime.now(timezone.utc) + timedelta(hours=1)
     db.add(ProviderConnectionAccountBindingModel(
         id="binding-native-discovery-0001",
         workspace_id=41,
@@ -531,7 +531,7 @@ def test_agent_connector_discovery_keeps_finalized_live_connector_and_excludes_e
         account_identity_ciphertext="encrypted-selected-account-identity",
         account_projection_json={"account_name": "Demo Main", "currency": "USD"},
         approved_by_user_id=72,
-        approved_at=_utcnow(),
+        approved_at=datetime.now(timezone.utc),
     ))
     db.flush()
 
@@ -547,7 +547,7 @@ def test_agent_connector_discovery_keeps_finalized_live_connector_and_excludes_e
 
     # Revocation immediately removes a completed enrollment from Agent polling.
     connector_row.status = "revoked"
-    connector_row.revoked_at = _utcnow()
+    connector_row.revoked_at = datetime.now(timezone.utc)
     connector_row.credential_token_hash = None
     db.flush()
     assert service.list_agent_connector_enrollments(
@@ -562,7 +562,7 @@ def test_agent_connector_discovery_keeps_finalized_live_connector_and_excludes_e
         idempotency_key="agent-discovery-expired-pending-0001",
     )
     expired_row = db.query(ProviderEnrollmentModel).filter_by(id=expired["enrollment_id"]).one()
-    expired_row.expires_at = _utcnow() - timedelta(minutes=1)
+    expired_row.expires_at = datetime.now(timezone.utc) - timedelta(minutes=1)
     db.flush()
     assert service.list_agent_connector_enrollments(
         db, workspace_id=41, user_id=72, limit=50
