@@ -762,6 +762,7 @@ def test_feedback_intelligence_recurring_endpoint_has_three_item_minimum(feedbac
     assert response.json()["returns_item_text_or_ids"] is False
     assert "feedback.investigate" in feedback_route_client.state.platform_grant_calls
     assert "feedback.analytics.read" not in feedback_route_client.state.platform_grant_calls
+    assert feedback_route_client.state.rls_context_args[-1]["investigate_access"] is True
 
 
 def test_feedback_intelligence_assessment_endpoints_require_investigate_grant(feedback_route_client):
@@ -775,6 +776,7 @@ def test_feedback_intelligence_assessment_endpoints_require_investigate_grant(fe
     assert response.json()["reported_sentiment_overwritten"] is False
     assert "feedback.investigate" in feedback_route_client.state.platform_grant_calls
     assert feedback_route_client.state.rls_context_calls == [(True, False)]
+    assert feedback_route_client.state.rls_context_args[-1]["investigate_access"] is True
 
 
 def test_feedback_intelligence_pending_review_is_separate_from_analytics_permission(feedback_route_client):
