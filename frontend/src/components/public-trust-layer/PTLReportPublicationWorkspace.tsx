@@ -302,7 +302,7 @@ export default function PTLReportPublicationWorkspace({ workspaceId }: Props) {
             const status = !supported
               ? "SOURCE ADAPTER REQUIRED"
               : candidateCount > 0
-                ? candidateCount + (candidateCount === 1 ? " CANDIDATE" : " CANDIDATES")
+                ? candidateCount + (candidateCount === 1 ? " VERSION LINKED" : " VERSIONS LINKED")
                 : "NEW VERSION REQUIRED";
             return (
               <div key={item.value} className="rounded-xl border border-slate-200 p-3">
@@ -316,7 +316,7 @@ export default function PTLReportPublicationWorkspace({ workspaceId }: Props) {
                 <p className="mt-2 text-[10px] leading-4 text-slate-500">{item.limitation}</p>
                 <div className="mt-3 text-[10px] font-semibold text-slate-700">
                   {count} artifact version(s)
-                  {candidateCount > 0 ? <span className="ml-1 font-normal text-emerald-700">· {candidateCount} with RPT2 + AIV2 prerequisites</span> : null}
+                  {candidateCount > 0 ? <span className="ml-1 font-normal text-emerald-700">· {candidateCount} with RPT2 + AIV2 links</span> : null}
                 </div>
               </div>
             );
@@ -352,7 +352,7 @@ export default function PTLReportPublicationWorkspace({ workspaceId }: Props) {
                 {artifacts.length === 0 && <option value="">No report artifacts found</option>}
                 {artifacts.map((artifact) => (
                   <option key={artifact.artifact_id + ":" + artifact.artifact_version} value={artifact.artifact_id + ":" + artifact.artifact_version}>
-                    {artifact.artifact_type.replaceAll("_", " ")} · {artifact.title} · v{artifact.artifact_version}{artifact.publication_readiness?.candidate_for_review ? " · RPT2 + AIV2 candidate" : " · Not review-ready"}
+                    {artifact.artifact_type.replaceAll("_", " ")} · {artifact.title} · v{artifact.artifact_version}{artifact.publication_readiness?.candidate_for_review ? " · RPT2 + AIV2 linked (verify on select)" : " · Not review-ready"}
                   </option>
                 ))}
               </select>
