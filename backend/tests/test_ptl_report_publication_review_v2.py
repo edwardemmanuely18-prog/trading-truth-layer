@@ -320,9 +320,12 @@ def test_ptl_artifact_publication_readiness_fails_closed_for_unsupported_types()
 
 
 def test_ptl_report_publication_listing_and_private_report_verification_are_in_source_route_inventory():
-    from app.services.authorization_v2.route_policy_registry import ROUTE_INVENTORY
+    import json
+    from pathlib import Path
 
-    by_id = {row["route_id"]: row for row in ROUTE_INVENTORY}
+    inventory_path = Path(__file__).parents[1] / "app" / "services" / "authorization_v2" / "route_policy_inventory.json"
+    inventory = json.loads(inventory_path.read_text(encoding="utf-8"))
+    by_id = {row["route_id"]: row for row in inventory["routes"]}
     list_route = by_id[
         "GET|/api/workspaces/{workspace_id}/public-trust-layer/report-publication-reviews|app.api.routes.ptl_report_publication_v2.list_ptl_report_publication_reviews"
     ]
