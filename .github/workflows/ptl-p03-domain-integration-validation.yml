@@ -12,6 +12,8 @@ on:
       - "backend/app/services/investigation_center_v2/repositories/**"
       - "backend/app/services/public_trust_layer_v2/institutional_intelligence.py"
       - "backend/app/services/public_trust_layer_v2/services/public_claims_service.py"
+      - "backend/app/services/public_trust_layer_v2/services/historical_profile_intelligence_service.py"
+      - "backend/app/services/public_trust_layer_v2/tests/test_ptl_05_historical_profile_intelligence.py"
       - "backend/app/services/authorization_v2/route_policy_inventory.json"
       - "backend/tests/test_ptl_institutional_intelligence_route_import.py"
       - "backend/tests/test_ptl_institutional_intelligence_route_inventory.py"
@@ -67,6 +69,7 @@ jobs:
             app/services/temporal_trust_v2 \
             app/services/investigation_center_v2 \
             app/services/public_trust_layer_v2/institutional_intelligence.py \
+            app/services/public_trust_layer_v2/services/historical_profile_intelligence_service.py \
             app/services/authorization_v2
 
       - name: Run exact-version P03 regressions
@@ -75,6 +78,7 @@ jobs:
             tests/test_ptl_institutional_intelligence_route_import.py \
             tests/test_ptl_institutional_intelligence_route_inventory.py \
             tests/test_ptl_pillar_profile_exact_version_projections.py \
+            app/services/public_trust_layer_v2/tests/test_ptl_05_historical_profile_intelligence.py \
             app/services/temporal_trust_v2/tests/test_ti07_revalidation_integrity.py \
             tests/test_a0_3_route_policy_registry.py
 

@@ -11,6 +11,7 @@ from sqlalchemy.dialects import postgresql
 from app.models.ucs_claim import UCSClaim
 from app.models.ucs_claim_snapshot_revision import UCSClaimSnapshotAvailable
 from app.services.market_environment.models.claim_context import MarketEnvironmentClaimContextSnapshot
+import app.services.public_trust_layer_v2.commercial_entitlements as ptl_commercial_entitlements
 from app.services.public_trust_layer_v2.services.historical_profile_intelligence_service import (
     PTLHistoricalIntelligenceNotFound,
     PTLHistoricalIntelligenceSourceUnavailable,
@@ -18,6 +19,22 @@ from app.services.public_trust_layer_v2.services.historical_profile_intelligence
     get_public_claim_historical_profile_intelligence,
 )
 from app.services.temporal_trust_v2 import TemporalTrustService
+
+
+
+
+
+@pytest.fixture(autouse=True)
+def _use_fake_db_without_commercial_entitlement_io(monkeypatch):
+    """Keep these service-projection tests independent of the entitlement database.
+
+    The entitlement contract has dedicated integration and route-policy tests.
+    This module intentionally supplies a focused ORM fake for UCS, Market
+    Environment and Temporal Trust projection behavior, not an entitlement
+    snapshot/grant database. Production entitlement enforcement remains enabled
+    in the P03 workflow and is exercised by its dedicated contract coverage.
+    """
+    monkeypatch.setattr(ptl_commercial_entitlements, "entitlements_v2_enabled", lambda: False)
 
 
 class FakeQuery:
@@ -449,6 +466,41 @@ def test_unlinked_source_timeline_records_and_opaque_source_ids_are_withheld(mon
     assert "private-source-system-id" not in rendered
     assert "private-connection-id" not in rendered
     assert "Should not be shown" not in rendered
+
+
+def test_source_metric_reports_keep_their_source_category_and_measurement_fields(monkeypatch):
+    snapshot = _snapshot()
+    snapshot.bundle_json["observed_scope"]["registry_evidence_ids"].append("registry-metric-1")
+    snapshot.bundle_json["observed_scope"]["timeline_events"].append({
+        "registry_object_id": "registry-metric-1",
+        "title": "Source metric: filing_completion_ratio",
+        "category": "SOURCE_METRIC_REPORT",
+        "evidence_type": "SOURCE_METRIC",
+        "source_metric_key": "filing_completion_ratio",
+        "source_metric_value": "0.93",
+        "source_metric_unit": "ratio",
+        "source_metric_dimension": "regulatory filings",
+        "source_event_time": "2025-04-04T09:00:00+00:00",
+        "source_observed_at": "2025-04-04T09:01:00+00:00",
+        "ingested_at": "2025-04-04T09:05:00+00:00",
+        "temporal_basis": "SOURCE_EVENT_TIME",
+        "temporal_confidence": "SOURCE_DECLARED",
+        "eligibility_state": "ELIGIBLE_IN_MATERIALIZED_SCOPE",
+    })
+    result, _ = _call(monkeypatch, snapshot=snapshot)
+    item = next(item for item in result["register"]["items"] if item["record_type"] == "SOURCE_METRIC_REPORT")
+    assert item["source_category"] == "SOURCE_METRIC_REPORT"
+    assert item["event_kind"] == "SOURCE_METRIC_REPORT"
+    assert item["source_metric_key"] == "filing_completion_ratio"
+    assert item["source_metric_value"] == 0.93
+    assert item["source_metric_unit"] == "ratio"
+    assert item["source_metric_dimension"] == "regulatory filings"
+    assert item["support_kind"] == "SOURCE_REPORTED_METRIC"
+    assert item["materiality"] == "NOT_ASSESSED"
+    assert item["claim_verification"] == "NOT_A_TVS_VERIFICATION_RESULT"
+    assert result["tracks"]["material_events"]["source_observation_count"] == 2
+    assert result["tracks"]["material_events"]["source_evidence_observation_count"] == 1
+    assert result["tracks"]["material_events"]["source_metric_report_count"] == 1
 
 
 def test_market_observation_remains_a_distinct_source_observation_not_causal_evidence(monkeypatch):
