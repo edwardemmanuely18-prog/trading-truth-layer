@@ -21,6 +21,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.core.rls_context import context_values
+from app.services.administration_v2.access_catalog import WORKSPACE_OWNER_BASELINE_CODES
 from app.services.artifact_integrity_v2.canonical import canonical_json_sha256
 
 from .publication_authorization import (
@@ -170,6 +171,54 @@ def _first_row(result: Any, *, label: str) -> Mapping[str, Any] | None:
 
 def _rows(result: Any) -> list[Mapping[str, Any]]:
     return list(result.mappings().all())
+
+
+def _require_workspace_owner_assignment(
+    assignment: Any | None,
+    *,
+    workspace_id: int,
+    membership_id: int,
+    assignment_id: int,
+) -> None:
+    """Require the active, canonical owner-baseline assignment for final publication."""
+    if (
+        assignment is None
+        or int(getattr(assignment, "id", 0) or 0) != int(assignment_id)
+        or int(getattr(assignment, "workspace_id", 0) or 0) != int(workspace_id)
+        or int(getattr(assignment, "membership_id", 0) or 0) != int(membership_id)
+        or str(getattr(assignment, "status", "") or "").strip().lower() != "active"
+        or str(getattr(assignment, "baseline_code", "") or "").strip().lower()
+        not in WORKSPACE_OWNER_BASELINE_CODES
+    ):
+        raise PermissionError(
+            "Final PTL report publication is reserved for the designated active Workspace Owner assignment."
+        )
+
+
+def _require_independent_workspace_owner_publisher(
+    review: Mapping[str, Any],
+    events: list[Mapping[str, Any]],
+    *,
+    actor_user_id: int,
+) -> None:
+    """Keep the final Workspace Owner publisher independent from all prior actors."""
+    if len(events) != 3 or _status_from_events(events) != "APPROVED_FOR_PUBLICATION":
+        raise PTLReportReviewConflict(
+            "Both independent report-publication approval stages must be APPROVED before publishing."
+        )
+    prior_actor_ids = {
+        int(review["submitted_by_user_id"]),
+        int(events[1]["actor_user_id"]),
+        int(events[2]["actor_user_id"]),
+    }
+    if len(prior_actor_ids) != 3:
+        raise PTLReportReviewConflict(
+            "The submission, disclosure review and publication authorization must have three distinct actors."
+        )
+    if int(actor_user_id) in prior_actor_ids:
+        raise PermissionError(
+            "The Workspace Owner publisher must be different from the report submitter, disclosure reviewer and publication authorizer."
+        )
 
 
 def _validate_workspace_actor(session: Session, *, workspace_id: int, actor_user_id: int) -> None:
@@ -639,6 +688,9 @@ def get_approved_report_authorization_decision_v2(
     review, events = _load_review(session, workspace_id=workspace_id, review_id=parsed)
     if _status_from_events(events) != "APPROVED_FOR_PUBLICATION" or len(events) != 3:
         raise PTLReportReviewConflict("Both independent report-publication approval stages must be APPROVED")
+    _require_independent_workspace_owner_publisher(
+        review, events, actor_user_id=actor_user_id,
+    )
     final_event = events[2]
     head_hash = str(final_event["event_sha256"]).strip().lower()
     if not _SHA256_RE.fullmatch(head_hash):

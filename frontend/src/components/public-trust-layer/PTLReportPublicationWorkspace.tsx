@@ -502,7 +502,7 @@ export default function PTLReportPublicationWorkspace({ workspaceId }: Props) {
                       <button type="button" onClick={() => void recordDecision()} disabled={busy || !decisionReason.trim()} className="rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white disabled:opacity-40">
                         Record {nextApprovalStage === "DISCLOSURE_REVIEW" ? "disclosure review" : "publication authorization"}
                       </button>
-                      <p className="text-[10px] text-slate-500">The submitter cannot approve, and the two stages require different actors.</p>
+                      <p className="text-[10px] text-slate-500">The submitter cannot approve. The two approval stages require different reviewers. The designated Workspace Owner is the separate final publisher and must differ from the submitter and both approvers.</p>
                     </div>
                   </EntitlementActionGate>
                 )}
@@ -510,6 +510,9 @@ export default function PTLReportPublicationWorkspace({ workspaceId }: Props) {
                 {selectedReview.review_status === "APPROVED_FOR_PUBLICATION" && selectedReview.publication_status === "NOT_PUBLISHED" && (
                   <EntitlementActionGate workspaceId={workspaceId} entitlementKey="feature.public_trust.institutional_reports.publish">
                     <div className="space-y-2 border-t border-slate-200 pt-3">
+                      <p className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-[10px] leading-4 text-blue-950">
+                        Final publication is reserved for the designated Workspace Owner, who must be different from the submitter and both approvers. The owner must also hold the explicit public_trust_layer:publish permission and institutional-reports publication entitlement.
+                      </p>
                       <label className="block text-xs font-medium text-slate-700">
                         Publication reason
                         <textarea value={publishReason} onChange={(event) => setPublishReason(event.target.value)} rows={2} maxLength={500} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />

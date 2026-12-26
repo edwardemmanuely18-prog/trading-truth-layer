@@ -346,3 +346,80 @@ def test_ptl_report_publication_listing_and_private_report_verification_are_in_s
     assert "get_current_user" in private_route["dependencies"]
     assert "get_db" in private_route["dependencies"]
     assert private_route["required_domain"] == "public_trust_layer"
+
+
+
+@pytest.mark.parametrize("publisher_id", [7, 8, 9])
+def test_workspace_owner_publisher_must_be_distinct_from_submitter_and_both_approvers(publisher_id):
+    review, events = _approved_chain(submitter=7, disclosure_reviewer=8, publication_reviewer=9)
+    with pytest.raises(PermissionError, match="Workspace Owner publisher must be different"):
+        approval._require_independent_workspace_owner_publisher(
+            review, events, actor_user_id=publisher_id,
+        )
+
+
+def test_distinct_workspace_owner_publisher_is_accepted_by_actor_separation_guard():
+    review, events = _approved_chain(submitter=7, disclosure_reviewer=8, publication_reviewer=9)
+    approval._require_independent_workspace_owner_publisher(
+        review, events, actor_user_id=10,
+    )
+
+
+def test_publisher_guard_rejects_an_approval_chain_with_duplicate_prior_actors():
+    review, events = _approved_chain(submitter=7, disclosure_reviewer=8, publication_reviewer=8)
+    with pytest.raises(approval.PTLReportReviewConflict, match="three distinct actors"):
+        approval._require_independent_workspace_owner_publisher(
+            review, events, actor_user_id=10,
+        )
+
+
+def test_final_publisher_must_have_the_canonical_active_workspace_owner_assignment():
+    assignment = SimpleNamespace(
+        id=810,
+        workspace_id=41,
+        membership_id=510,
+        status="active",
+        baseline_code="workspace_owner_v2",
+    )
+    approval._require_workspace_owner_assignment(
+        assignment, workspace_id=41, membership_id=510, assignment_id=810,
+    )
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"baseline_code": None},
+        {"baseline_code": "customer_pre_subscription_v2"},
+        {"status": "suspended"},
+        {"workspace_id": 42},
+        {"membership_id": 511},
+        {"id": 811},
+    ],
+)
+def test_final_publisher_rejects_non_owner_or_mismatched_assignments(changes):
+    assignment = SimpleNamespace(
+        id=810,
+        workspace_id=41,
+        membership_id=510,
+        status="active",
+        baseline_code="workspace_owner_v2",
+    )
+    for key, value in changes.items():
+        setattr(assignment, key, value)
+    with pytest.raises(PermissionError, match="designated active Workspace Owner"):
+        approval._require_workspace_owner_assignment(
+            assignment, workspace_id=41, membership_id=510, assignment_id=810,
+        )
+
+
+def test_publication_route_requires_owner_assignment_in_addition_to_elevated_permission_and_entitlement():
+    from pathlib import Path
+
+    route_path = Path(__file__).parents[1] / "app" / "api" / "routes" / "ptl_report_publication_v2.py"
+    source = route_path.read_text(encoding="utf-8")
+    assert "WorkspaceMemberAccessAssignment" in source
+    assert "access.effective_access.assignment_id" in source
+    assert "_require_workspace_owner_assignment(" in source
+    assert 'require_route_policy("ptl.governance.publications.publish")' in source
+    assert "entitlement_key=PTL_REPORTS_PUBLISH_KEY" in source
