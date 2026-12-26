@@ -17,6 +17,8 @@ on:
       - "frontend/src/app/internal/feedback-operations/**"
       - "frontend/src/components/feedback-centre/FeedbackOperationsWorkbench.tsx"
       - "frontend/src/lib/platform-feedback-operations-api.ts"
+      - "frontend/src/components/Navbar.tsx"
+      - "frontend/tests/feedbackCentreNavigationPlacement.regression.mjs"
       - "frontend/tests/feedbackOperationsWorkbench.source.regression.mjs"
       - ".github/workflows/fc-p04-internal-operations.yml"
   pull_request:
@@ -35,6 +37,8 @@ on:
       - "frontend/src/app/internal/feedback-operations/**"
       - "frontend/src/components/feedback-centre/FeedbackOperationsWorkbench.tsx"
       - "frontend/src/lib/platform-feedback-operations-api.ts"
+      - "frontend/src/components/Navbar.tsx"
+      - "frontend/tests/feedbackCentreNavigationPlacement.regression.mjs"
       - "frontend/tests/feedbackOperationsWorkbench.source.regression.mjs"
       - ".github/workflows/fc-p04-internal-operations.yml"
 
@@ -90,5 +94,7 @@ jobs:
         run: npx tsc --noEmit --incremental false
       - name: Workbench source regression
         run: node tests/feedbackOperationsWorkbench.source.regression.mjs
+      - name: Global navbar placement and single-row regression
+        run: node tests/feedbackCentreNavigationPlacement.regression.mjs
       - name: Production build
         run: npm run build
