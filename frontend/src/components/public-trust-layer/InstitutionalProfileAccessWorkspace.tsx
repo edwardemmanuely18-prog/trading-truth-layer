@@ -374,7 +374,7 @@ export default function InstitutionalProfileAccessWorkspace({ workspaceId }: { w
                         <div className="min-w-0">
                           <div className="text-[10px] font-bold uppercase tracking-[0.13em] text-slate-500">{typeLabel(subject.subject_type)} · {formatPtlDisplayLabel(subject.profile_status)}</div>
                           <div className="mt-1 break-words text-sm font-semibold text-slate-950 [overflow-wrap:anywhere]">{subject.display_name}</div>
-                          <div className="mt-1 text-[10px] text-slate-500">Version {subject.version}{subject.iec_institutional_profile_id ? " · IEC identity linked" : ""}</div>
+                          {subject.iec_institutional_profile_id ? <div className="mt-1 text-[10px] text-slate-500">IEC identity linked</div> : null}
                         </div>
                       </div>
                       <span className={`shrink-0 rounded-full border px-2 py-1 text-[9px] font-bold uppercase tracking-wide ${statusClass(subject.profile_status)}`}>{subject.profile_status}</span>
