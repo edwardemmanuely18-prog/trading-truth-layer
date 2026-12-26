@@ -171,7 +171,7 @@ check(apiSource.includes("PTLInstitutionalTemporalEpisodeWindow"), "Pre/during/p
 check(apiSource.includes("X-IIS-Access-Purpose"), "Temporal profile requests preserve the IIS access-purpose header");
 check(workspace.includes("function PTLHistoricalIntelligenceSection"), "Historical Profile renders a dedicated five-track view");
 for (const track of ["Market-state history", "Strategy performance", "Drawdown and recovery", "Material events", "Evidence coverage"]) {
-  check(workspace.includes(track), \`Historical Profile renders the \${track} track\`);
+  check(workspace.includes(track), `Historical Profile renders the ${track} track`);
 }
 check(workspace.includes("Historical Findings & Activity Register"), "Historical Profile renders the bounded source-typed activity register");
 check(workspace.includes("PRE_EVENT") && workspace.includes("DURING_EVENT") && workspace.includes("POST_EVENT"), "IIS episode windows distinguish pre-event, during-event and post-event phases");
