@@ -55,11 +55,35 @@ def test_route_policy_registry_is_unique_and_bound_to_inventory():
     assert inventory_policy_ids == set(ROUTE_POLICY_REGISTRY)
     assert all_bound == inventory_policy_route_ids
     shared_provider_policy = get_route_policy("workspace.provider_connections.verify.manage")
-    assert len(shared_provider_policy.route_ids) == 18
+    assert len(shared_provider_policy.route_ids) == 19
     assert set(shared_provider_policy.route_ids) == {
         row["route_id"] for row in ROUTE_INVENTORY
         if row.get("policy_id") == "workspace.provider_connections.verify.manage"
     }
+
+
+def test_native_enrollment_account_selection_reuses_existing_provider_policy():
+    route_id = "POST|/api/workspaces/{workspace_id}/provider-connections/enrollments/{enrollment_id}/accounts/select|app.api.routes.provider_connections.select_provider_enrollment_account"
+    rows = [row for row in ROUTE_INVENTORY if row.get("route_id") == route_id]
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["policy_id"] == "workspace.provider_connections.verify.manage"
+    assert row["required_domain"] == "evidence_acquisition"
+    assert row["minimum_level"] == "operating"
+    assert row["coverage_status"] == "v2_route_policy_registry"
+    assert "_require_workspace_operator" in row["dependencies"]
+    assert "_DESKTOP_ENGINE_MANAGE" in row["dependencies"]
+    assert "require_route_policy(workspace.provider_connections.verify.manage)" in row["dependencies"]
+
+    payload = json.loads(
+        (BACKEND_ROOT / "app/services/authorization_v2/route_policy_inventory.json").read_text(encoding="utf-8")
+    )
+    event = next(
+        item for item in reversed(payload["reconciliation_history"])
+        if item.get("change") == "native_provider_enrollment_account_selection_route_reconciliation"
+    )
+    assert event["added_active_routes"] == [route_id]
+    assert event["policy_bindings"]["native_enrollment_account_selection"]["new_permission_grant"] is False
 
 
 def test_shared_route_policy_rejects_inconsistent_access_contracts(monkeypatch):
