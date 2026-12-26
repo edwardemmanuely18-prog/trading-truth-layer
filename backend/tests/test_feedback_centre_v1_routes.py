@@ -760,7 +760,8 @@ def test_feedback_intelligence_recurring_endpoint_has_three_item_minimum(feedbac
     assert response.status_code == 200
     assert response.json()["minimum_cluster_size"] == 3
     assert response.json()["returns_item_text_or_ids"] is False
-    assert "feedback.analytics.read" in feedback_route_client.state.platform_grant_calls
+    assert "feedback.investigate" in feedback_route_client.state.platform_grant_calls
+    assert "feedback.analytics.read" not in feedback_route_client.state.platform_grant_calls
 
 
 def test_feedback_intelligence_assessment_endpoints_require_investigate_grant(feedback_route_client):
