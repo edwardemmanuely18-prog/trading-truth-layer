@@ -341,6 +341,10 @@ function WorkspaceMembersPageContent() {
   async function handleInvite(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!workspaceId) return;
+    if (!selectedInviteProfileVersion) {
+      setError("Select an active access profile before creating the invitation.");
+      return;
+    }
     setSaving(true);
     setError(null);
     setNotice(null);
@@ -564,35 +568,48 @@ function WorkspaceMembersPageContent() {
               <label className="block text-sm"><span className="mb-1 block font-medium">Membership description</span><textarea value={description} onChange={(event) => setDescription(event.target.value)} maxLength={2000} rows={2} className="w-full rounded-lg border border-slate-300 px-3 py-2" placeholder="Purpose and responsibilities within this workspace" /></label>
 
               <div className="rounded-2xl border border-slate-200 p-4">
-                <label className="block text-sm font-medium" htmlFor="invite-profile-version">Reusable access profile (optional)</label>
+                <label className="block text-sm font-medium" htmlFor="invite-profile-version">Access profile *</label>
                 <select
                   id="invite-profile-version"
+                  required
                   value={inviteProfileVersionId}
-                  onChange={(event) => {
-                    const nextId = event.target.value;
-                    setInviteProfileVersionId(nextId);
-                    const numericId = Number(nextId);
-                    const found = accessProfiles.flatMap((profile) => profile.versions.map((version) => ({ profile, version })))
-                      .find((item) => item.version.id === numericId && item.profile.status === "active" && item.version.status === "published");
-                  }}
+                  onChange={(event) => setInviteProfileVersionId(event.target.value)}
                   className="mt-2 w-full rounded-lg border border-slate-300 px-3 py-2"
                 >
-                  <option value="">No reusable profile — configure manually</option>
-                  {accessProfiles.filter((profile) => profile.status === "active").flatMap((profile) => profile.versions
-                    .filter((version) => version.status === "published")
-                    .map((version) => <option key={`${profile.id}-${version.id}`} value={version.id}>{profile.name} · v{version.version_number} ({profile.profile_type})</option>))}
+                  <option value="">Select an access profile</option>
+                  {accessProfiles.filter((profile) => profile.status === "active").map((profile) => {
+                    const published = profile.versions.find((version) => version.status === "published");
+                    return published ? <option key={profile.id} value={published.id}>{profile.name} · {profile.profile_type === "system" ? "TTL maintained" : "Custom"}</option> : null;
+                  })}
                 </select>
                 {selectedInviteProfileVersion ? (
-                  <p className="mt-2 text-xs text-slate-600">Selected immutable snapshot: <strong>{selectedInviteProfileVersion.profile.name} · v{selectedInviteProfileVersion.version.version_number}</strong>. Changes in the matrix below are stored as member-specific overrides and will not modify the reusable profile.</p>
+                  <div className="mt-3">
+                    <p className="text-sm font-medium text-slate-800">{selectedInviteProfileVersion.profile.name}</p>
+                    <p className="mt-1 text-xs text-slate-500">The invitation will use this profile's complete nine-domain permission matrix. Individual domain overrides are not available.</p>
+                  </div>
                 ) : (
-                  <p className="mt-2 text-xs text-slate-500">Only active profiles with a published version can be selected. If profiles are unavailable to this account, configure the nine-domain matrix manually.</p>
+                  <p className="mt-2 text-xs text-slate-500">Choose one active profile. Its published permission matrix will be applied when the invitation is accepted.</p>
                 )}
               </div>
 
               <div>
-                <div className="mb-3 flex flex-wrap items-end justify-between gap-2"><div><h3 className="font-semibold">{selectedInviteProfileVersion ? "Profile baseline and member-specific overrides" : "Nine-domain base access"}</h3><p className="text-xs text-slate-500">All domains default to No Access without a profile. Operating access does not confer Approve, Publish, Lock, Export or Administer.</p></div><label className="text-sm">Invitation expires in <select value={expiresInDays} onChange={(event) => setExpiresInDays(Number(event.target.value))} className="ml-2 rounded-lg border border-slate-300 px-2 py-1"><option value={7}>7 days</option><option value={14}>14 days</option><option value={30}>30 days</option></select></label></div>
+                <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
+                  <div>
+                    <h3 className="font-semibold">Access included with the selected profile</h3>
+                    <p className="text-xs text-slate-500">All nine domains are inherited from the profile. Elevated actions remain separately governed.</p>
+                  </div>
+                  <label className="text-sm">Invitation expires in <select value={expiresInDays} onChange={(event) => setExpiresInDays(Number(event.target.value))} className="ml-2 rounded-lg border border-slate-300 px-2 py-1"><option value={7}>7 days</option><option value={14}>14 days</option><option value={30}>30 days</option></select></label>
+                </div>
                 <div className="overflow-x-auto rounded-xl border border-slate-200">
-                  <table className="min-w-full text-sm"><thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500"><tr><th className="px-4 py-3">Domain</th><th className="px-4 py-3">Base access</th></tr></thead><tbody>{TTL_DOMAINS.map((domain) => <tr key={domain.key} className="border-t border-slate-100"><td className="px-4 py-3 font-medium">{domain.label}</td><td className="px-4 py-2"><select value={inviteAccess[domain.key]} onChange={(event) => setInviteAccess((current) => ({ ...current, [domain.key]: event.target.value as AdministrationV2AccessLevel }))} className="w-full max-w-xs rounded-lg border border-slate-300 px-3 py-2">{DOMAIN_ACCESS_LEVELS.map((level) => <option key={level} value={level}>{DOMAIN_ACCESS_LEVEL_LABELS[level]}</option>)}</select></td></tr>)}</tbody></table>
+                  <table className="min-w-full text-sm">
+                    <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500"><tr><th className="px-4 py-3">Domain</th><th className="px-4 py-3">Base access</th></tr></thead>
+                    <tbody>{TTL_DOMAINS.map((domain) => (
+                      <tr key={domain.key} className="border-t border-slate-100">
+                        <td className="px-4 py-3 font-medium">{domain.label}</td>
+                        <td className="px-4 py-3">{DOMAIN_ACCESS_LEVEL_LABELS[selectedInviteProfileVersion?.version.domain_access[domain.key] || "no_access"]}</td>
+                      </tr>
+                    ))}</tbody>
+                  </table>
                 </div>
               </div>
 
@@ -610,7 +627,7 @@ function WorkspaceMembersPageContent() {
                   <label className="mt-3 block text-sm"><span className="mb-1 block">Justification</span><textarea value={elevatedReason} onChange={(event) => setElevatedReason(event.target.value)} maxLength={2000} rows={2} className="w-full rounded-lg border border-slate-300 px-3 py-2" placeholder="At least 10 characters when requesting an elevated action" /></label>
                 </div>
               </div>
-              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4"><p className="max-w-2xl text-xs text-slate-500">The system will retain a hashed token only. The plaintext invite link is returned once after creation for controlled sharing.</p><button type="submit" disabled={saving || !email.trim()} className="rounded-xl bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50">{saving ? "Creating…" : "Create invitation proposal"}</button></div>
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4"><p className="max-w-2xl text-xs text-slate-500">The system will retain a hashed token only. The plaintext invite link is returned once after creation for controlled sharing.</p><button type="submit" disabled={saving || !email.trim() || !selectedInviteProfileVersion} className="rounded-xl bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50">{saving ? "Creating…" : "Create invitation proposal"}</button></div>
             </form>
           </section>
         ) : null}
