@@ -333,7 +333,7 @@ def test_ninjatrader_command_allowlist_requires_approved_identity_for_history(tm
                 "command_type": "synchronize_history",
                 "payload": {
                     "environment": "demo",
-                    "account_ref": "a" * 64,
+                    "account_ref": "not-an-opaque-reference",
                     "installation_id": "b" * 64,
                     "inventory_sha256": "c" * 64,
                     "evidence_categories": ["orders", "executions"],
