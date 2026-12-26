@@ -86,7 +86,7 @@ check(workspace.includes("claim_scan.may_have_more"), "bounded canonical claim r
 check(workspace.includes("version_number") && workspace.includes("claim.claim_id"), "claim links preserve canonical claim and version identity");
 check(workspace.includes("tvs_verification"), "Claim Governance displays the existing TVS availability projection");
 check(workspace.includes("claim_evidence_intelligence"), "Claim Governance displays the existing exact-version CEI availability projection");
-check((catalog.match(/integration: "AVAILABLE"/g) ?? []).length === 6, "all six canonical profile sections are marked integrated");
+check((catalog.match(/integration: "AVAILABLE",/g) ?? []).length === 6, "all six canonical profile sections are marked integrated");
 check(workspace.includes("<PTLAnalyticsSection"), "profile renders the native analytics section");
 check(workspace.includes("<PTLEventsTimelineSection"), "profile renders the Temporal Trust timeline section");
 check(workspace.includes("<PTLEvidenceMarketDependenciesSection"), "profile renders the Registry and Market Environment section");
