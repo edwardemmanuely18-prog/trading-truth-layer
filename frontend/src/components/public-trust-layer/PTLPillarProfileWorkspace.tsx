@@ -1128,9 +1128,11 @@ function PTLEvidenceMarketDependenciesSection({
 }
 
 function PTLHistoricalIntelligenceSection({
+  workspaceId,
   selectedClaim,
   readState,
 }: {
+  workspaceId: number;
   selectedClaim: PTLInstitutionalClaim | null;
   readState: PTLPillarProfileReadState | null;
 }) {
@@ -1139,39 +1141,60 @@ function PTLHistoricalIntelligenceSection({
   const eligible = selectedClaim &&
     String(selectedClaim.lifecycle ?? "").toUpperCase() === "LOCKED" &&
     String(selectedClaim.visibility ?? "").toUpperCase() === "PUBLIC";
-  const percent = (v: number | null | undefined) => v == null ? "Not reported" : `${(v * 100).toFixed(1)}%`;
+  const href = exactClaimInternalHref(workspaceId, selectedClaim);
+  const percent = (value: number | null | undefined) => value == null ? "Not reported" : (value * 100).toFixed(1) + "%";
+  const metric = (label: string, value: string, detail: string) => (
+    <div className="rounded-lg border border-slate-200 bg-white p-3">
+      <div className="text-[9px] font-semibold uppercase tracking-wide text-slate-500">{label}</div>
+      <div className="mt-1 text-sm font-semibold text-slate-950">{value}</div>
+      <div className="mt-1 text-[10px] leading-4 text-slate-500">{detail}</div>
+    </div>
+  );
+
   return (
     <section className="mt-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5" aria-labelledby="historical-profile-intelligence-heading">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 id="historical-profile-intelligence-heading" className="text-sm font-semibold text-slate-950">Historical Profile Intelligence</h2>
-          <p className="mt-1 text-xs leading-5 text-slate-600">Five synchronized historical tracks and the source-typed activity register for the selected exact claim version.</p>
+          <h2 id="historical-profile-intelligence-heading" className="text-sm font-semibold text-slate-950">Historical context</h2>
+          <p className="mt-1 text-xs leading-5 text-slate-600">A compact view of the historical tracks available for this exact claim version. Detailed observations and the complete activity register remain in Claim Internal View.</p>
         </div>
-        <StatusPill>PTL-05 · Historical read</StatusPill>
+        <StatusPill>PTL historical read</StatusPill>
       </div>
-      {!selectedClaim ? <p className="mt-3 text-xs text-slate-600">Select an exact subject-linked claim version.</p>
-      : !eligible ? <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">The historical source currently accepts only LOCKED / PUBLIC claim versions. This claim remains visible in Claim Governance.</p>
-      : readState?.loading ? <p className="mt-3 text-xs text-slate-500">Loading the exact-version historical projection…</p>
-      : readState?.historicalError ? <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">{readState.historicalError.message}</p>
-      : !historical || !tracks ? <p className="mt-3 text-xs text-slate-600">No historical projection was returned for this exact claim version.</p>
+      {!selectedClaim ? <p className="mt-3 text-xs text-slate-600">No exact subject-linked claim version is selected.</p>
+      : !eligible ? <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">Historical source access currently requires a LOCKED / PUBLIC claim version. The claim remains available in Claim Governance.</p>
+      : readState?.loading ? <p role="status" className="mt-3 text-xs text-slate-500">Loading historical summary…</p>
+      : readState?.historicalError ? <p role="status" className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">{readState.historicalError.message}</p>
+      : !historical || !tracks ? <p className="mt-3 text-xs text-slate-600">No historical projection was returned for this exact version.</p>
       : (
-        <div className="mt-4 space-y-3">
-          <div className="flex flex-wrap items-center gap-2"><StatusPill>{historical.canonical_snapshot.provenance_status ?? "Provenance not reported"}</StatusPill><StatusPill>Claim {historical.claim.claim_id} · v{historical.claim.version_number}</StatusPill><StatusPill>{historical.time_axis.chronology_precision.replaceAll("_", " ")}</StatusPill></div>
-          <div className="rounded-lg bg-slate-50 p-3 text-[10px]">
-            <span className="font-semibold text-slate-700">Shared time axis:</span> {historical.time_axis.claim_period_start ?? "Start not supplied"} – {historical.time_axis.claim_period_end ?? "End not supplied"}.
+        <>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <StatusPill tone={historical.canonical_snapshot.provenance_status === "CURRENT_HASH_MATCH" ? "green" : "slate"}>{displayLabel(historical.canonical_snapshot.provenance_status, "Provenance not reported")}</StatusPill>
+            <StatusPill>Claim {historical.claim.claim_id} · v{historical.claim.version_number}</StatusPill>
+            <StatusPill>{displayLabel(historical.time_axis.chronology_precision)}</StatusPill>
+          </div>
+          <div className="mt-3 rounded-lg bg-slate-50 p-3 text-[10px] leading-5 text-slate-700">
+            **Claim period:** {historical.time_axis.claim_period_start ?? "Start not supplied"} – {historical.time_axis.claim_period_end ?? "End not supplied"}.
             <p className="mt-1 text-[9px] leading-4 text-slate-500">{historical.time_axis.mixed_timestamp_qualification_notice}</p>
           </div>
-          <div className="grid gap-3 lg:grid-cols-2">
-            <article className="rounded-xl border border-slate-200 p-3"><div className="flex justify-between gap-2"><h3 className="text-xs font-semibold">1 · Market-state history</h3><StatusPill>{tracks.market_state.status.replaceAll("_", " ")}</StatusPill></div><p className="mt-1 text-[9px] text-slate-500">Authority: {tracks.market_state.authority}</p>{tracks.market_state.points.slice(0,8).map((item,i)=><div key={String(item.snapshot_id??item.snapshot_version??i)} className="mt-2 rounded-lg bg-slate-50 p-2 text-[9px]">{detailText(item)}</div>)}{!tracks.market_state.points.length?<p className="mt-2 text-[10px] text-slate-600">No point-in-time market snapshots in this scope.</p>:null}<p className="mt-2 text-[9px] text-slate-500">{tracks.market_state.notice}</p></article>
-            <article className="rounded-xl border border-slate-200 p-3"><div className="flex justify-between gap-2"><h3 className="text-xs font-semibold">2 · Strategy performance</h3><StatusPill>{tracks.strategy_performance.status.replaceAll("_", " ")}</StatusPill></div><p className="mt-1 text-[9px] text-slate-500">Authority: {tracks.strategy_performance.authority} · Method: {tracks.strategy_performance.canonical_performance_version??"Not reported"}</p>{tracks.strategy_performance.capital_base_observations?.points.slice(0,8).map((item,i)=><div key={item.timestamp+":"+i} className="mt-1 flex justify-between gap-2 rounded-lg bg-slate-50 p-2 text-[9px]"><span>{formatTimelineTimestamp(item.timestamp)}</span><span>{item.value.toLocaleString()} {tracks.strategy_performance.capital_base_observations?.display_unit??tracks.strategy_performance.capital_base_observations?.unit??""}</span></div>)}<p className="mt-2 text-[9px] text-slate-500">{tracks.strategy_performance.notice}</p><p className="mt-1 text-[9px] text-slate-500">Return series: {tracks.strategy_performance.return_series.length} · {tracks.strategy_performance.return_basis.replaceAll("_"," ")}</p></article>
-            <article className="rounded-xl border border-slate-200 p-3"><div className="flex justify-between gap-2"><h3 className="text-xs font-semibold">3 · Drawdown and recovery</h3><StatusPill>{tracks.drawdown_recovery.status.replaceAll("_"," ")}</StatusPill></div><p className="mt-1 text-[9px] text-slate-500">Authority: {tracks.drawdown_recovery.authority}</p>{tracks.drawdown_recovery.series.map(series=><div key={series.metric_key} className="mt-2 rounded-lg bg-slate-50 p-2"><div className="text-[10px] font-semibold">{series.metric_key.replaceAll("_"," ")} · {series.point_count} points</div>{series.points.slice(0,8).map((item,i)=><div key={item.timestamp+":"+i} className="mt-1 flex justify-between gap-2 text-[9px]"><span>{formatTimelineTimestamp(item.timestamp)}</span><span>{item.value} {series.display_unit??series.unit??""}</span></div>)}</div>)}{!tracks.drawdown_recovery.series.length?<p className="mt-2 text-[10px] text-slate-600">No canonical drawdown/recovery series returned.</p>:null}<p className="mt-2 text-[9px] text-slate-500">{tracks.drawdown_recovery.notice}</p></article>
-            <article className="rounded-xl border border-slate-200 p-3"><div className="flex justify-between gap-2"><h3 className="text-xs font-semibold">4 · Material events</h3><StatusPill>{tracks.material_events.status.replaceAll("_"," ")}</StatusPill></div><div className="mt-2 grid grid-cols-3 gap-2"><div className="rounded-lg bg-slate-50 p-2"><div className="text-[9px] text-slate-500">Source evidence records</div><div className="text-sm font-semibold">{tracks.material_events.source_evidence_observation_count}</div></div><div className="rounded-lg bg-slate-50 p-2"><div className="text-[9px] text-slate-500">Source metric reports</div><div className="text-sm font-semibold">{tracks.material_events.source_metric_report_count}</div></div><div className="rounded-lg bg-slate-50 p-2"><div className="text-[9px] text-slate-500">Analytical changes</div><div className="text-sm font-semibold">{tracks.material_events.analytical_output_change_count}</div></div></div><p className="mt-2 text-[9px] text-slate-500">{tracks.material_events.notice}</p></article>
-            <article className="rounded-xl border border-slate-200 p-3 lg:col-span-2"><div className="flex justify-between gap-2"><h3 className="text-xs font-semibold">5 · Evidence coverage</h3><StatusPill>{tracks.evidence_coverage.status.replaceAll("_"," ")}</StatusPill></div><div className="mt-2 grid gap-2 sm:grid-cols-2 xl:grid-cols-4"><div className="rounded-lg bg-slate-50 p-2"><div className="text-[9px] text-slate-500">Required evidence</div><div className="text-sm font-semibold">{percent(tracks.evidence_coverage.required_evidence_coverage_ratio)}</div></div><div className="rounded-lg bg-slate-50 p-2"><div className="text-[9px] text-slate-500">Eligible class coverage</div><div className="text-sm font-semibold">{percent(tracks.evidence_coverage.eligible_evidence_class_coverage_ratio)}</div></div><div className="rounded-lg bg-slate-50 p-2"><div className="text-[9px] text-slate-500">Object coverage</div><div className="text-sm font-semibold">{percent(tracks.evidence_coverage.object_coverage_ratio)}</div></div><div className="rounded-lg bg-slate-50 p-2"><div className="text-[9px] text-slate-500">Registered / eligible</div><div className="text-sm font-semibold">{tracks.evidence_coverage.registered_evidence_count??"Not reported"} / {tracks.evidence_coverage.eligible_evidence_count??"Not reported"}</div></div></div><p className="mt-2 text-[9px] text-slate-500">Observed period: {tracks.evidence_coverage.observed_period_start??"Not supplied"} – {tracks.evidence_coverage.observed_period_end??"Not supplied"} · {tracks.evidence_coverage.assessment_state}</p><p className="mt-1 text-[9px] text-slate-500">{tracks.evidence_coverage.notice}</p></article>
+          <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-5">
+            {metric("Market-state history", displayLabel(tracks.market_state.status), tracks.market_state.points.length + " point-in-time states returned")}
+            {metric("Strategy performance", displayLabel(tracks.strategy_performance.status), tracks.strategy_performance.return_series.length + " return observations · " + (tracks.strategy_performance.capital_base_observations?.point_count ?? 0) + " capital observations")}
+            {metric("Drawdown & recovery", displayLabel(tracks.drawdown_recovery.status), tracks.drawdown_recovery.series.length + " canonical series returned")}
+            {metric("Material events", displayLabel(tracks.material_events.status), tracks.material_events.source_evidence_observation_count + " evidence · " + tracks.material_events.source_metric_report_count + " source metrics · " + tracks.material_events.analytical_output_change_count + " analytical changes")}
+            {metric("Evidence coverage", percent(tracks.evidence_coverage.required_evidence_coverage_ratio), tracks.evidence_coverage.required_requirement_count == null ? "Requirement coverage denominator not reported" : tracks.evidence_coverage.missing_required_requirement_count + " of " + tracks.evidence_coverage.required_requirement_count + " requirements missing")}
           </div>
-          <div className="rounded-xl border border-slate-200 p-3"><div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-xs font-semibold">Historical Findings & Activity Register</h3><StatusPill>{historical.register.items.length} shown · {historical.register.pagination.total_filtered_records} matched</StatusPill></div>{historical.register.pagination.source_history_truncated?<p className="mt-1 text-[9px] text-amber-800">Source history is bounded or truncated; this is not the full archive.</p>:null}{historical.register.items.length?historical.register.items.map((item,i)=><div key={String(item.source_record_id??item.record_id??item.record_type+":"+i)} className="mt-2 rounded-lg bg-slate-50 p-2.5"><div className="flex flex-wrap items-center justify-between gap-2"><div className="text-[10px] font-semibold">{detailText(item.title??item.event_kind??item.metric_key??item.evidence_type)}</div><StatusPill>{item.record_type.replaceAll("_"," ")}</StatusPill></div><div className="mt-1 text-[9px] text-slate-500">{detailText(item.event_occurred_at??item.occurred_at??item.source_published_at??item.source_observed_at??item.registered_at??item.acquired_at??item.timestamp)} · {detailText(item.source_domain??item.source_authority??item.authority??item.provider??item.dataset)}</div>{item.record_type === "SOURCE_METRIC_REPORT" ? <div className="mt-2 grid gap-2 sm:grid-cols-3"><div className="rounded-lg border border-slate-200 bg-white p-2"><div className="text-[9px] text-slate-500">Source metric</div><div className="mt-1 text-[10px] font-semibold text-slate-900">{detailText(item.source_metric_key)}</div></div><div className="rounded-lg border border-slate-200 bg-white p-2"><div className="text-[9px] text-slate-500">Reported value</div><div className="mt-1 text-[10px] font-semibold text-slate-900">{detailText(item.source_metric_value)} {detailText(item.source_metric_unit)}</div></div><div className="rounded-lg border border-slate-200 bg-white p-2"><div className="text-[9px] text-slate-500">Dimension / category</div><div className="mt-1 text-[10px] font-semibold text-slate-900">{detailText(item.source_metric_dimension??item.source_category)}</div></div></div> : null}{item.source_category ? <p className="mt-1 text-[9px] text-slate-500">Source category: {detailText(item.source_category)} · Temporal basis: {detailText(item.timestamp_basis)} · Eligibility: {detailText(item.eligibility_state)}</p> : null}{item.description?<p className="mt-1 text-[9px] text-slate-600">{detailText(item.description)}</p>:null}</div>):<p className="mt-2 text-[10px] text-slate-600">No historical register records returned for this exact claim version.</p>}{historical.register.pagination.has_next?<p className="mt-2 text-[9px] text-slate-500">More register pages remain available in the Historical Profile Intelligence workspace.</p>:null}</div>
-          <div className="rounded-lg border border-amber-200 bg-amber-50 p-3"><div className="text-[10px] font-semibold text-amber-950">Stress-period episode boundaries</div><p className="mt-1 text-[9px] leading-4 text-amber-900">{historical.episode_windows.reason}</p><p className="mt-1 text-[9px] leading-4 text-amber-900">Recorded pre/during/post boundaries are displayed below only when IIS supplies approved episode windows and the separate temporal-access check succeeds.</p></div>
-          {historical.notices.map((notice,i)=><p key={i} className="text-[9px] leading-4 text-slate-500">{notice}</p>)}
-        </div>
+          <div className="mt-3 flex flex-wrap gap-2 text-[10px] text-slate-500">
+            <span>Registered evidence: {tracks.evidence_coverage.registered_evidence_count ?? "Not reported"}</span>
+            <span>·</span>
+            <span>Eligible evidence: {tracks.evidence_coverage.eligible_evidence_count ?? "Not reported"}</span>
+            <span>·</span>
+            <span>Observed period: {summaryPeriod({start:tracks.evidence_coverage.observed_period_start,end:tracks.evidence_coverage.observed_period_end})}</span>
+          </div>
+          {(tracks.market_state.status === "AVAILABLE" || tracks.strategy_performance.status === "AVAILABLE" || tracks.drawdown_recovery.status === "AVAILABLE") ? (
+            <p className="mt-2 text-[9px] leading-4 text-slate-500">Only the statuses and source-owned counts returned by the historical projection are shown here. PTL does not reconstruct return, drawdown or recovery values.</p>
+          ) : null}
+          {href ? <div className="mt-4 flex justify-end"><Link href={href} className="inline-flex rounded-lg bg-slate-950 px-3 py-2 text-[10px] font-semibold text-white">Open historical detail in Claim Internal View</Link></div> : null}
+        </>
       )}
     </section>
   );
