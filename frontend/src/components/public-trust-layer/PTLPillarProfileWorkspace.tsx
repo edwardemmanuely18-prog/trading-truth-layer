@@ -100,7 +100,7 @@ function detailRecord(value: unknown): Record<string, unknown> {
 function displayText(value: unknown, fallback = "Not supplied"): string {
   if (value === null || value === undefined || value === "") return fallback;
   if (typeof value !== "string" && typeof value !== "number" && typeof value !== "boolean") return fallback;
-  return String(value).replace(/[_]+/g, " ").replace(/\\s+/g, " ").trim() || fallback;
+  return String(value).replace(/[_]+/g, " ").replace(/\s+/g, " ").trim() || fallback;
 }
 
 function summaryValue(value: unknown, fallback = "Not reported"): string {
@@ -133,12 +133,12 @@ function summaryPeriod(
   const formatBoundary = (raw: unknown): string => {
     if (typeof raw !== "string" || !raw.trim()) return "";
     const clean = raw.trim();
-    if (regionalTime && /^\\d{4}-\\d{2}-\\d{2}(?:$|T)/.test(clean)) return formatClaimOperationsDateTime(clean, regionalTime);
+    if (regionalTime && /^\d{4}-\d{2}-\d{2}(?:$|T)/.test(clean)) return formatClaimOperationsDateTime(clean, regionalTime);
     return clean.replace(/[_]+/g, " ").replace(/\\s+/g, " ");
   };
   if (typeof value === "string" && value.trim()) {
     const clean = value.trim();
-    const parts = clean.split(/\\s+[–—]\\s+/);
+    const parts = clean.split(/\s+[–—]\s+/);
     if (parts.length === 2) {
       const start = formatBoundary(parts[0]);
       const end = formatBoundary(parts[1]);
@@ -367,21 +367,21 @@ function PTLPillarMappedClaimIntelligenceSection({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h3 id="pillar-mapped-claim-intelligence-heading" className="text-sm font-semibold text-slate-950">Claims mapped to this pillar</h3>
-          <p className="mt-1 max-w-4xl text-xs leading-5 text-slate-600">A concise view of each mapped claim version and the canonical material available for review. Each summary stays linked to its exact Claim Internal View.</p>
+          <p className="mt-1 max-w-4xl text-xs leading-5 text-slate-600">A concise view of each mapped claim and the canonical material available for review. Each summary stays linked to its corresponding Claim Internal View.</p>
         </div>
         <button type="button" onClick={() => void loadAllMappedClaims()} disabled={loading || loaded || !claims.length} className="rounded-lg bg-slate-950 px-3 py-2 text-[10px] font-semibold text-white disabled:opacity-50">
           {loading ? "Loading claim summaries…" : loaded ? "Claim summaries loaded" : "Load mapped claim summaries"}
         </button>
       </div>
       <div className="mt-3 flex flex-wrap gap-2">
-        <StatusPill>{claims.length} mapped versions</StatusPill>
+        <StatusPill>{claims.length} mapped claims</StatusPill>
         {loaded ? <StatusPill>{summary.analytics} analytics projections</StatusPill> : null}
         {loaded ? <StatusPill>{summary.registry} Registry objects observed</StatusPill> : null}
         {loaded ? <StatusPill>{summary.market} market contexts available</StatusPill> : null}
         {loaded ? <StatusPill>{summary.events} Temporal Trust events</StatusPill> : null}
       </div>
       {failure ? <p className="mt-2 text-xs leading-5 text-amber-900">{failure}</p> : null}
-      {loading && !rows.length ? <p role="status" className="mt-3 text-xs text-slate-500">Reading bounded, exact-version summaries…</p> : null}
+      {loading && !rows.length ? <p role="status" className="mt-3 text-xs text-slate-500">Reading bounded claim summaries…</p> : null}
       {rows.length ? (
         <div className="mt-3 grid gap-3 lg:grid-cols-2">
           {rows.map((row) => {
@@ -522,7 +522,7 @@ function PTLAnalyticsSection({
     return (
       <section id="analytics" aria-labelledby="analytics-heading" className="scroll-mt-28 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
         <h2 id="analytics-heading" className="text-sm font-semibold text-slate-950">Claim Analytics</h2>
-        <p className="mt-2 text-xs text-slate-600">No exact subject-linked claim version is available for this pillar.</p>
+        <p className="mt-2 text-xs text-slate-600">No claim is currently mapped to this pillar for the selected subject.</p>
       </section>
     );
   }
@@ -530,7 +530,7 @@ function PTLAnalyticsSection({
     return (
       <section id="analytics" aria-labelledby="analytics-heading" className="scroll-mt-28 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
         <h2 id="analytics-heading" className="text-sm font-semibold text-slate-950">Claim Analytics</h2>
-        <p role="status" className="mt-3 text-xs text-slate-500"><LoaderCircle className="mr-2 inline h-4 w-4 animate-spin" aria-hidden="true" /> Loading exact-version claim analytics…</p>
+        <p role="status" className="mt-3 text-xs text-slate-500"><LoaderCircle className="mr-2 inline h-4 w-4 animate-spin" aria-hidden="true" /> Loading claim analytics…</p>
       </section>
     );
   }
@@ -707,7 +707,7 @@ function PTLAnalyticsSection({
         <StatusPill tone={analytics?.availability === "AVAILABLE" ? "green" : analytics ? "slate" : "amber"}>{summaryValue(analytics?.availability ?? projection?.availability, readState?.claimEvidenceIntelligence ? "CEI analytics snapshot available" : "Analytics not available")}</StatusPill>
       </div>
       {!analytics && !displayedEngineRows.length && !displayedSourceRows.length ? (
-        <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">{readState?.nativeAnalyticsError?.message ?? "No exact, current claim analytics or classified metric observations were returned for this version."}</p>
+        <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">{readState?.nativeAnalyticsError?.message ?? "No current claim analytics or classified metric observations were returned for this claim."}</p>
       ) : (
         <>
           <div className="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
@@ -770,6 +770,7 @@ function PTLEvidenceMarketDependenciesSection({
   const market = detailRecord(marketResponse?.market_context);
   const dependencies = projection?.dependencies;
   const href = exactClaimInternalHref(workspaceId, selectedClaim);
+  const regionalTime = useClaimOperationsRegionalTime();
   const dependencyCount = dependencies?.relationship_edges_total ??
     (dependencies ? (dependencies.depends_on?.length ?? 0) + (dependencies.supports?.length ?? 0) + (dependencies.consumed_by?.length ?? 0) : null);
   const dependencyTopics = [
@@ -826,7 +827,7 @@ function PTLEvidenceMarketDependenciesSection({
               </div>
               <div className="mt-2 grid gap-2 sm:grid-cols-2">
                 <div className="rounded-lg bg-white p-2"><div className="text-[9px] text-slate-500">Scope</div><div className="mt-1 text-xs font-semibold text-slate-900">{displayLabel(market.market_scope_code)}</div></div>
-                <div className="rounded-lg bg-white p-2"><div className="text-[9px] text-slate-500">Claim period</div><div className="mt-1 text-xs font-semibold text-slate-900">{summaryPeriod({start:market.period_start,end:market.period_end})}</div></div>
+                <div className="rounded-lg bg-white p-2"><div className="text-[9px] text-slate-500">Claim period</div><div className="mt-1 text-xs font-semibold text-slate-900">{summaryPeriod({start:market.period_start,end:market.period_end}, regionalTime)}</div></div>
                 <div className="rounded-lg bg-white p-2"><div className="text-[9px] text-slate-500">Observation references</div><div className="mt-1 text-xs font-semibold text-slate-900">{summaryValue(market.observation_reference_count, "Not reported")}</div></div>
                 <div className="rounded-lg bg-white p-2"><div className="text-[9px] text-slate-500">Environment states</div><div className="mt-1 text-xs font-semibold text-slate-900">{summaryValue(market.environment_state_reference_count, "Not reported")}</div></div>
               </div>
@@ -872,6 +873,7 @@ function PTLHistoricalIntelligenceSection({
   selectedClaim: PTLInstitutionalClaim | null;
   readState: PTLPillarProfileReadState | null;
 }) {
+  const regionalTime = useClaimOperationsRegionalTime();
   const historical = readState?.historical;
   const tracks = historical?.tracks;
   const eligible = selectedClaim &&
@@ -896,11 +898,11 @@ function PTLHistoricalIntelligenceSection({
         </div>
         <StatusPill>PTL historical read</StatusPill>
       </div>
-      {!selectedClaim ? <p className="mt-3 text-xs text-slate-600">No exact subject-linked claim version is selected.</p>
-      : !eligible ? <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">Historical source access currently requires a LOCKED / PUBLIC claim version. The claim remains available in Claim Governance.</p>
+      {!selectedClaim ? <p className="mt-3 text-xs text-slate-600">No claim is selected.</p>
+      : !eligible ? <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">Historical source access currently requires a locked, public claim. The claim remains available in Claim Governance.</p>
       : readState?.loading ? <p role="status" className="mt-3 text-xs text-slate-500">Loading historical summary…</p>
       : readState?.historicalError ? <p role="status" className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">{readState.historicalError.message}</p>
-      : !historical || !tracks ? <p className="mt-3 text-xs text-slate-600">No historical projection was returned for this exact version.</p>
+      : !historical || !tracks ? <p className="mt-3 text-xs text-slate-600">No historical projection was returned for this claim.</p>
       : (
         <>
           <div className="mt-3 flex flex-wrap gap-2">
@@ -909,7 +911,7 @@ function PTLHistoricalIntelligenceSection({
             <StatusPill>{displayLabel(historical.time_axis.chronology_precision)}</StatusPill>
           </div>
           <div className="mt-3 rounded-lg bg-slate-50 p-3 text-[10px] leading-5 text-slate-700">
-            <span className="font-semibold">Claim period:</span> {historical.time_axis.claim_period_start ?? "Start not supplied"} – {historical.time_axis.claim_period_end ?? "End not supplied"}.
+            <span className="font-semibold">Claim period:</span> {formatClaimOperationsDateTime(historical.time_axis.claim_period_start ?? "", regionalTime)} – {formatClaimOperationsDateTime(historical.time_axis.claim_period_end ?? "", regionalTime)}.
             <p className="mt-1 text-[9px] leading-4 text-slate-500">{historical.time_axis.mixed_timestamp_qualification_notice}</p>
           </div>
           <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-5">
@@ -924,7 +926,7 @@ function PTLHistoricalIntelligenceSection({
             <span>·</span>
             <span>Eligible evidence: {tracks.evidence_coverage.eligible_evidence_count ?? "Not reported"}</span>
             <span>·</span>
-            <span>Observed period: {summaryPeriod({start:tracks.evidence_coverage.observed_period_start,end:tracks.evidence_coverage.observed_period_end})}</span>
+            <span>Observed period: {summaryPeriod({start:tracks.evidence_coverage.observed_period_start,end:tracks.evidence_coverage.observed_period_end}, regionalTime)}</span>
           </div>
           {(tracks.market_state.status === "AVAILABLE" || tracks.strategy_performance.status === "AVAILABLE" || tracks.drawdown_recovery.status === "AVAILABLE") ? (
             <p className="mt-2 text-[9px] leading-4 text-slate-500">Only the statuses and source-owned counts returned by the historical projection are shown here. PTL does not reconstruct return, drawdown or recovery values.</p>
