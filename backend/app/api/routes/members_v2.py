@@ -877,7 +877,7 @@ def request_workspace_member_elevated_permission_v2(
             .all()
         )
         if len(base_grants) != 1:
-            raise HTTPException(status_code=409, detail="A matching active Read-only or Operating grant is required for the selected domain and scope.")
+            raise HTTPException(status_code=409, detail="A matching active Operating grant is required for the selected domain and scope.")
         base_grant = base_grants[0]
         base_expires = as_utc(getattr(base_grant, "expires_at", None))
         if base_expires is not None and base_expires <= now:
