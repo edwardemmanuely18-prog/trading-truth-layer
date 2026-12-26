@@ -119,7 +119,11 @@ def test_workspace_administrator_with_baseline_equivalent_override_can_decide_re
     profile_version = SimpleNamespace(id=2)
     profile = SimpleNamespace(profile_code="workspace_administrator")
     baseline = SimpleNamespace(id=1)
-    effective_grant = SimpleNamespace(expires_at=None, grant_source="override")
+    effective_grant = SimpleNamespace(
+        expires_at=None,
+        grant_source="override",
+        access_level="operating",
+    )
     workspace_scope = SimpleNamespace(
         effective_at=None,
         expires_at=None,
@@ -176,7 +180,8 @@ def test_decision_routes_use_workspace_administrator_delegation_not_generic_appr
 
     assert 'WorkspaceAccessProfile.profile_code == "workspace_administrator"' in source
     assert 'WorkspaceAccessProfileDomainGrant.access_level == "operating"' in source
-    assert 'WorkspaceDomainAccessGrant.access_level == "operating"' in source
+    assert 'WorkspaceDomainAccessGrant.access_level,' in source
+    assert 'return effective_levels == {"operating"}' in source
     assert 'WorkspaceAccessScopeAssignment.scope_kind == "workspace"' in source
     assert '"can_approve_elevated_permissions": _workspace_administrator_has_decision_authority' in source
     assert "_APPROVE_ADMIN_ELEVATED" not in source
