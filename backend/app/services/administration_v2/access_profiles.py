@@ -791,6 +791,18 @@ def assign_profile_to_member(
                     "The existing assignment and grants have been preserved."
                 ),
             )
+        live_elevated_count = db.query(WorkspaceElevatedPermissionGrant.id).filter(
+            WorkspaceElevatedPermissionGrant.assignment_id == active_previous.id,
+            WorkspaceElevatedPermissionGrant.status.in_(["pending_approval", "active", "suspended"]),
+        ).count()
+        if live_elevated_count:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "This member has pending or live elevated permission grants that must be reconciled before the profile can be replaced. "
+                    "The existing assignment and grants have been preserved."
+                ),
+            )
         retire_assignment(db, active_previous, reason="Superseded by a new published access-profile assignment.")
 
     assignment = WorkspaceMemberAccessAssignment(
