@@ -349,7 +349,7 @@ class FeedbackIntelligenceProductAreaItem(BaseModel):
     product_area_code: str
     product_area_label: str
     feedback_count: int
-    unresolved_count: int
+    unresolved_count: int | None
     reported_sentiment: dict[str, int]
 
 
