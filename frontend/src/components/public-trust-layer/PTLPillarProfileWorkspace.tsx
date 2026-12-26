@@ -437,6 +437,62 @@ function scalarMetricValue(item: Record<string, unknown>): string | number | boo
   return null;
 }
 
+function analyticsPresentationValue(item: Record<string, unknown>): {
+  label: string;
+  detail: string | null;
+  scalar: string | number | boolean | null;
+} {
+  const raw = item.value ?? item.display_value ?? item.numeric_value ??
+    item.source_reported_value ?? item.result;
+  if (raw === null || raw === undefined) {
+    return { label: "Value not disclosed", detail: null, scalar: null };
+  }
+  if (typeof raw === "number") {
+    return Number.isFinite(raw)
+      ? { label: String(raw), detail: null, scalar: raw }
+      : { label: "Value unavailable", detail: null, scalar: null };
+  }
+  if (typeof raw === "boolean") return { label: raw ? "Yes" : "No", detail: null, scalar: raw };
+  if (typeof raw === "string") {
+    const clean = raw.trim();
+    return clean && clean.length <= 120
+      ? { label: clean, detail: null, scalar: clean }
+      : { label: "Structured output", detail: "Open Claim Internal View for the owning engine's full representation.", scalar: null };
+  }
+  if (Array.isArray(raw)) {
+    return { label: raw.length + " observations", detail: "Structured engine output; detailed interpretation is available in Claim Internal View.", scalar: null };
+  }
+  if (typeof raw === "object") {
+    const record = detailRecord(raw);
+    const nodes = Array.isArray(record.nodes) ? record.nodes.length : null;
+    const edges = Array.isArray(record.edges) ? record.edges.length : null;
+    if (nodes !== null || edges !== null) {
+      return {
+        label: (nodes ?? 0) + " nodes · " + (edges ?? 0) + " relationships",
+        detail: "Canonical structured relationship output; full graph remains in Claim Internal View.",
+        scalar: null,
+      };
+    }
+    const observations = Array.isArray(record.observations) ? record.observations
+      : Array.isArray(record.items) ? record.items
+        : Array.isArray(record.metrics) ? record.metrics : null;
+    if (observations) {
+      return {
+        label: observations.length + " observations",
+        detail: "Structured output; individual observations remain in Claim Internal View.",
+        scalar: null,
+      };
+    }
+    return { label: "Structured output", detail: "Full output remains available in Claim Internal View.", scalar: null };
+  }
+  return { label: "Value not disclosed", detail: null, scalar: null };
+}
+
+function isPresentableAnalyticsOutput(item: Record<string, unknown>): boolean {
+  const value = analyticsPresentationValue(item);
+  return value.scalar !== null || value.label !== "Value not disclosed" && value.label !== "Value unavailable";
+}
+
 function PTLAnalyticsSection({
   workspaceId,
   pillarNumber,
@@ -512,14 +568,17 @@ function PTLAnalyticsSection({
   const intelligence = detailRecord(claimIntelligence.analytics_intelligence);
   const counts = detailRecord(intelligence.counts);
   const legacyRows = summaryItems(claimIntelligence.analytical_interpretations);
-  const engineRows = summaryItems(intelligence.engine_outputs).length
+  // Match Claim Internal View provenance classification exactly: if the
+  // canonical arrays are present, an empty array means no records, not a cue
+  // to resurrect a legacy interpretation list.
+  const engineRows = Array.isArray(intelligence.engine_outputs)
     ? summaryItems(intelligence.engine_outputs)
     : legacyRows.filter((item) => {
         const provenance = String(item.provenance_type ?? "").toUpperCase();
         const owner = String(item.owner_system ?? item.source ?? "").toUpperCase();
         return provenance === "ENGINE_OUTPUT" || ["DAS", "TPS", "TRUST_INTELLIGENCE_CLAIM_ENGINE"].includes(owner);
       });
-  const sourceRows = summaryItems(intelligence.source_submitted_observations).length
+  const sourceRows = Array.isArray(intelligence.source_submitted_observations)
     ? summaryItems(intelligence.source_submitted_observations)
     : legacyRows.filter((item) => {
         const provenance = String(item.provenance_type ?? "").toUpperCase();
@@ -541,7 +600,7 @@ function PTLAnalyticsSection({
       return provenance === "ENGINE_OUTPUT" ||
         ["DAS", "TPS", "TRUST_INTELLIGENCE_CLAIM_ENGINE"].includes(owner);
     })
-    .filter((item) => scalarMetricValue(item) !== null)
+    .filter(isPresentableAnalyticsOutput)
     .slice(0, 4);
   const approvedInventoryRows = inventoryItems.filter((item) =>
     item.eligible_for_claim === true &&
@@ -582,8 +641,9 @@ function PTLAnalyticsSection({
   };
   const metricCard = (item: Record<string, unknown>, index: number, sourceReported: boolean) => {
     const title = displayLabel(item.title ?? item.label ?? item.metric ?? item.name ?? item.key, sourceReported ? "Source metric" : "Calculated metric");
-    const value = scalarMetricValue(item);
-    const unit = scalar(item, ["unit", "display_unit", "source_reported_unit", "currency"]);
+    const presentationValue = analyticsPresentationValue(item);
+    const value = presentationValue.label;
+    const unit = scalar(item, ["display_unit", "unit", "source_reported_unit", "currency"]);
     const owner = displayLabel(item.owner_system ?? item.source ?? item.source_system ?? (sourceReported ? "External source" : "DAS / TPS"));
     const status = displayLabel(item.state ?? item.output_state ?? (sourceReported ? "SOURCE_REPORTED" : "COMPUTED"));
     return (
@@ -593,7 +653,7 @@ function PTLAnalyticsSection({
           <StatusPill tone={sourceReported ? "amber" : status.toUpperCase() === "COMPUTED" ? "green" : "slate"}>{sourceReported ? "Source reported" : status}</StatusPill>
         </div>
         <div className="mt-2 flex flex-wrap items-baseline gap-1">
-          <span className="text-lg font-semibold tabular-nums text-slate-950">{value === null ? "Value not disclosed" : String(value)}</span>
+          <span className="text-lg font-semibold tabular-nums text-slate-950">{value}</span>
           {unit !== null ? <span className="text-xs text-slate-500">{String(unit)}</span> : null}
         </div>
         <div className="mt-1 text-[10px] text-slate-500">{owner}</div>
@@ -603,6 +663,9 @@ function PTLAnalyticsSection({
             {item.methodology ? " · Method · " + displayLabel(item.methodology) : ""}
           </div>
         ) : null}
+        {presentationValue.detail ? <p className="mt-2 text-[9px] leading-4 text-slate-500">{presentationValue.detail}</p> : null}
+        {item.interpretation ? <p className="mt-2 text-[10px] leading-4 text-slate-600">{String(item.interpretation).slice(0, 180)}</p> : null}
+        {item.calculation_basis ? <p className="mt-1 text-[9px] leading-4 text-slate-500">Basis · {String(item.calculation_basis).slice(0, 140)}</p> : null}
         {sourceReported ? (
           <div className="mt-2 space-y-1 text-[9px] leading-4 text-amber-900">
             <p>Source-reported observation. Its presentation here does not convert it into a TTL calculation.</p>
@@ -616,7 +679,7 @@ function PTLAnalyticsSection({
     );
   };
 
-  const computedCount = summaryCount(counts.engine_computed_interpretations ?? das.computed_count) ?? displayedEngineRows.filter((item) => String(item.state ?? item.output_state ?? "").toUpperCase() === "COMPUTED").length;
+  const computedCount = summaryCount(counts.engine_computed_interpretations ?? das.computed_count) ?? engineRows.filter((item) => String(item.state ?? item.output_state ?? "").toUpperCase() === "COMPUTED").length;
   const sourceMetricCount = summaryCount(counts.source_metric_records ?? inventorySummary.source_metric_records) ?? inventoryItems.length;
   const eligibleSourceCount = summaryCount(counts.source_metric_eligible_supporting ?? inventorySummary.eligible_supporting);
   const excludedSourceCount = summaryCount(counts.source_metric_mapped_but_excluded ?? inventorySummary.mapped_but_excluded);
@@ -634,7 +697,7 @@ function PTLAnalyticsSection({
       ) : (
         <>
           <div className="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
-            <div className="rounded-xl border border-slate-200 p-3"><div className="text-[9px] font-semibold uppercase text-slate-500">TTL-computed outputs</div><div className="mt-1 text-lg font-semibold text-slate-950">{computedCount}</div><div className="text-[9px] text-slate-500">DAS computed count when supplied</div></div>
+            <div className="rounded-xl border border-slate-200 p-3"><div className="text-[9px] font-semibold uppercase text-slate-500">TTL-computed outputs</div><div className="mt-1 text-lg font-semibold text-slate-950">{computedCount}</div><div className="text-[9px] text-slate-500">Canonical engine outputs in COMPUTED state</div></div>
             <div className="rounded-xl border border-slate-200 p-3"><div className="text-[9px] font-semibold uppercase text-slate-500">DAS output coverage</div><div className="mt-1 text-lg font-semibold text-slate-950">{das.coverage_ratio == null ? "Not reported" : (Number(das.coverage_ratio) * 100).toFixed(1) + "%"}</div><div className="text-[9px] text-slate-500">{summaryValue(das.unavailable_count, "—")} unavailable · {summaryValue(das.insufficient_count, "—")} insufficient</div></div>
             <div className="rounded-xl border border-slate-200 p-3"><div className="text-[9px] font-semibold uppercase text-slate-500">Source-reported records</div><div className="mt-1 text-lg font-semibold text-slate-950">{sourceMetricCount}</div><div className="text-[9px] text-slate-500">{eligibleSourceCount === null ? "Eligibility not reported" : eligibleSourceCount + " eligible supporting"}</div></div>
             <div className="rounded-xl border border-slate-200 p-3"><div className="text-[9px] font-semibold uppercase text-slate-500">Source review</div><div className="mt-1 text-lg font-semibold text-slate-950">{excludedSourceCount ?? "Not reported"}</div><div className="text-[9px] text-slate-500">Mapped but excluded / review required</div></div>
