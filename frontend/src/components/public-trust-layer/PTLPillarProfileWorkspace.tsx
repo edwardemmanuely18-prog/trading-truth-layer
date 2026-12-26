@@ -600,7 +600,6 @@ function PTLAnalyticsSection({
       return provenance === "ENGINE_OUTPUT" ||
         ["DAS", "TPS", "TRUST_INTELLIGENCE_CLAIM_ENGINE"].includes(owner);
     })
-    .filter(isPresentableAnalyticsOutput)
     .slice(0, 4);
   const approvedInventoryRows = inventoryItems.filter((item) =>
     item.claim_disposition === "ELIGIBLE_SUPPORTING" &&
@@ -632,7 +631,7 @@ function PTLAnalyticsSection({
         mapping_status: item.mapping_status,
         mapping_reason: item.mapping_reason,
         provenance_type: "SOURCE_SUBMITTED",
-      }))).filter((item) => scalarMetricValue(item) !== null).slice(0, 4);
+      }))).slice(0, 4);
   const scalar = (item: Record<string, unknown>, keys: string[]) => {
     for (const key of keys) {
       const value = item[key];
@@ -1224,14 +1223,18 @@ function PTLPillarSourcePeriodExplorer({
   const rows = useMemo<PTLPillarSourcePeriodRow[]>(() => {
     const evidenceRows = evidenceItems.map((item, index): PTLPillarSourcePeriodRow => {
       const sourceTime = String(
+        item.source_event_time ?? item.source_observed_at ??
+        item.evidence_period_start ?? item.evidence_period_end ?? "",
+      );
+      const sortTime = String(
         item.source_event_time_utc ?? item.source_event_time ??
         item.source_observed_at_utc ?? item.source_observed_at ??
-        item.evidence_period_start_utc ?? item.evidence_period_start ?? "",
+        item.evidence_period_start_utc ?? item.evidence_period_start ??
+        item.evidence_period_end_utc ?? item.evidence_period_end ?? "",
       );
-      const sourceBasis = item.source_event_time_utc || item.source_event_time ? "Source event time"
-        : item.source_observed_at_utc || item.source_observed_at ? "Source observation time"
-          : item.evidence_period_start_utc || item.evidence_period_start || item.evidence_period_end_utc || item.evidence_period_end
-            ? "Evidence period" : "Source time not supplied";
+      const sourceBasis = item.source_event_time ? "Source event time"
+        : item.source_observed_at ? "Source observation time"
+          : item.evidence_period_start || item.evidence_period_end ? "Evidence period" : "Source time not supplied";
       const title = String(item.title ?? item.evidence_type ?? "Evidence record");
       const rawSummary = item.display_summary ?? item.summary ?? item.text ?? item.status;
       const summary = typeof rawSummary === "string" && rawSummary.trim()
@@ -1246,7 +1249,7 @@ function PTLPillarSourcePeriodExplorer({
         sourceTime,
         sourceBasis,
         relation: classifyTimelineItem(item, window, timeZone),
-        sortKey: sourceChronologySortKey(sourceTime),
+        sortKey: sourceChronologySortKey(sortTime),
         searchText: [
           title, summary, item.source_system_id, item.source_schema_version,
           item.evidence_type, item.status, item.event_kind, item.qualification,
