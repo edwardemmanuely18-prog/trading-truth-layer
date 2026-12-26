@@ -385,6 +385,15 @@ class AgentTransportClient:
 
                     if str(heartbeat.get("connector_id") or "") != str(paired_identity.connector_id):
                         raise AgentTransportError("Provider connector heartbeat identity did not match the paired enrollment.")
+
+                    # MT5 is the only provider with a bounded native executor
+                    # wired in this release. Other providers remain paired and
+                    # heartbeat-only; never claim their queued work.
+                    if provider_key == "mt5":
+                        await self._process_provider_connector_commands(
+                            enrollment_id=enrollment_id,
+                            provider_key=provider_key,
+                        )
                 paired_count += 1
                 self.logger.info(
                     "Provider connector paired and heartbeat verified; provider_key=%s",
@@ -399,6 +408,94 @@ class AgentTransportClient:
                     type(exc).__name__,
                 )
         return paired_count > 0
+
+    async def _process_provider_connector_commands(
+        self,
+        *,
+        enrollment_id: str,
+        provider_key: str,
+        limit: int = 5,
+    ) -> int:
+        """Claim, execute and acknowledge only an explicitly supported provider queue."""
+        if provider_key != "mt5":
+            return 0
+        if self.provider_connector_command_client is None:
+            return 0
+
+        batch = await self.provider_connector_command_client.claim_commands(
+            enrollment_id=enrollment_id,
+            limit=max(1, min(int(limit), 5)),
+        )
+        commands = batch.get("commands", [])
+        if not isinstance(commands, list):
+            raise AgentTransportError("Provider connector command batch is invalid.")
+
+        completed = 0
+        for command in commands:
+            if not isinstance(command, dict):
+                continue
+            command_id = command.get("command_id")
+            command_type = str(command.get("command_type") or "")
+            try:
+                result = await asyncio.to_thread(
+                    self._execute_provider_connector_command,
+                    command,
+                    provider_key,
+                    self.state_store,
+                )
+                failed = result.get("success") is not True
+            except Exception as exc:
+                # Never send local paths, native account IDs, stack traces or
+                # raw exception text back to TTL. The bounded failure code is
+                # sufficient for an operator to diagnose the acquisition.
+                error_code = str(getattr(exc, "code", None) or "provider_connector_execution_failed")[:96]
+                result = {"success": False, "verified": False, "error_code": error_code}
+                failed = True
+
+            try:
+                await self.provider_connector_command_client.complete_command(
+                    enrollment_id=enrollment_id,
+                    command_id=str(command_id),
+                    response=result,
+                    failed=failed,
+                )
+                completed += 1
+                self.logger.info(
+                    "Provider connector command acknowledged; provider_key=%s command_type=%s success=%s",
+                    provider_key[:48],
+                    command_type[:48],
+                    not failed,
+                )
+            except Exception as exc:
+                self.logger.warning(
+                    "Provider connector command acknowledgement unavailable; provider_key=%s command_type=%s error_type=%s",
+                    provider_key[:48],
+                    command_type[:48],
+                    type(exc).__name__,
+                )
+                # A failed acknowledgement leaves the server's claim lease to
+                # expire; do not repeatedly execute the same result in-process.
+        return completed
+
+    @staticmethod
+    def _execute_provider_connector_command(
+        command: dict[str, Any],
+        provider_key: str,
+        state_store: AgentStateStore,
+    ) -> dict[str, Any]:
+        """Execute the strict provider-specific native read-only allowlist."""
+        if provider_key != "mt5":
+            raise AgentTransportError("No native executor is registered for this provider.")
+        try:
+            from .mt5_acquisition import MT5AcquisitionError, execute_mt5_connector_command
+
+            result = execute_mt5_connector_command(command, state_store)
+            if not isinstance(result, dict):
+                raise MT5AcquisitionError("mt5_connector_result_invalid", "The MT5 connector returned an invalid result.")
+            return result
+        except Exception as exc:
+            code = str(getattr(exc, "code", None) or "mt5_connector_execution_failed")[:96]
+            return {"success": False, "verified": False, "error_code": code}
 
     @staticmethod
     def _agent_workspace_id(enrollment: dict[str, Any]) -> int:
