@@ -16,13 +16,16 @@ def read_frontend(path: str) -> str:
     return (FRONTEND / path).read_text(encoding="utf-8")
 
 
-def test_member_invitation_contract_supports_published_profile_and_overrides():
+def test_member_invitation_contract_requires_published_profile_without_overrides():
     schema = read_backend("app/schemas/administration_v2_members.py")
     invite_route = read_backend("app/api/routes/invites.py")
     assert "profile_version_id: int | None" in schema
+    # Compatibility fields remain in the request schema; the route rejects them.
     assert "profile_overrides: list[DomainAccessInput]" in schema
     assert "create_invitation_profile_assignment(" in invite_route
-    assert "Choose either a published access profile" in invite_route
+    assert "A published access profile is required for new member invitations" in invite_route
+    assert "Member-specific access overrides are disabled" in invite_route
+    assert "Manual domain matrices are not accepted" in invite_route
 
 
 def test_profile_invitation_service_requires_published_active_workspace_eligible_version():
@@ -163,13 +166,15 @@ def test_elevated_decision_schema_is_additive_and_security_scope_is_unchanged():
         assert "iean" not in statements
 
 
-def test_members_page_profile_picker_uses_published_versions_and_calculates_explicit_overrides():
+def test_members_page_profile_picker_requires_profile_and_shows_read_only_matrix():
     page = read_frontend("src/app/workspace/[workspaceId]/members/page.tsx")
     assert "api.listWorkspaceAccessProfilesV2(workspaceId)" in page
     assert 'version.status === "published"' in page
     assert "profile_version_id: selectedInviteProfileVersion?.version.id" in page
-    assert "profile_overrides: profileOverrides" in page
-    assert "selectedInviteProfileVersion.version.domain_access" in page
+    assert "profile_overrides: []" in page
+    assert "domain_access: []" in page
+    assert "selectedInviteProfileVersion?.version.domain_access" in page
+    assert "profileOverrides" not in page
 
 
 def test_profile_assignment_is_not_misrepresented_as_the_authorization_verdict():
