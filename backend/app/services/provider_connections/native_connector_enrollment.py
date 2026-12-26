@@ -880,6 +880,62 @@ class NativeConnectorEnrollmentAdapter:
             )
 
         response = dict(command.response_json or {})
+        accepted_sync_window: dict[str, str] | None = None
+        if str(enrollment.provider_key).strip().lower() in {"mt5", "metatrader_5"}:
+            raw_sync_window = response.get("sync_window")
+            if not isinstance(raw_sync_window, Mapping):
+                raise ProviderEnrollmentError(
+                    "mt5_sync_window_missing",
+                    "The MT5 connector did not return the synchronization time window required for safe incremental acquisition.",
+                    http_status=422,
+                )
+            try:
+                window_start = datetime.fromisoformat(
+                    str(raw_sync_window.get("start_at") or "").strip().replace("Z", "+00:00")
+                )
+                window_end = datetime.fromisoformat(
+                    str(raw_sync_window.get("end_at") or "").strip().replace("Z", "+00:00")
+                )
+                if (
+                    window_start.tzinfo is None or window_start.utcoffset() is None
+                    or window_end.tzinfo is None or window_end.utcoffset() is None
+                ):
+                    raise ValueError("timezone required")
+                window_start = window_start.astimezone(timezone.utc)
+                window_end = window_end.astimezone(timezone.utc)
+                if window_end <= window_start or window_end > datetime.now(timezone.utc) + timedelta(minutes=5):
+                    raise ValueError("invalid window bounds")
+            except (TypeError, ValueError):
+                raise ProviderEnrollmentError(
+                    "mt5_sync_window_invalid",
+                    "The MT5 synchronization time window is malformed or outside the valid range.",
+                    http_status=422,
+                ) from None
+            if command.command_type == "synchronize_incremental":
+                requested_since = dict(command.payload_json or {}).get("history_since")
+                try:
+                    requested_since_dt = datetime.fromisoformat(
+                        str(requested_since or "").strip().replace("Z", "+00:00")
+                    )
+                    if requested_since_dt.tzinfo is None or requested_since_dt.utcoffset() is None:
+                        raise ValueError("timezone required")
+                    requested_since_dt = requested_since_dt.astimezone(timezone.utc)
+                except (TypeError, ValueError):
+                    raise ProviderEnrollmentError(
+                        "mt5_incremental_checkpoint_invalid",
+                        "The server-authorized MT5 incremental checkpoint is missing or invalid.",
+                        http_status=409,
+                    ) from None
+                if window_start != requested_since_dt:
+                    raise ProviderEnrollmentError(
+                        "mt5_incremental_window_mismatch",
+                        "The MT5 connector did not start incremental acquisition at the server-authorized checkpoint.",
+                        http_status=409,
+                    )
+            accepted_sync_window = {
+                "start_at": window_start.isoformat().replace("+00:00", "Z"),
+                "end_at": window_end.isoformat().replace("+00:00", "Z"),
+            }
         binding = (
             db.query(ProviderConnectionAccountBindingModel)
             .filter(
@@ -1055,6 +1111,7 @@ class NativeConnectorEnrollmentAdapter:
                 "registry_receipt_count": 0,
                 "provider_source_context_id": provider_source_context_id,
                 "processed_at": datetime.now(timezone.utc).isoformat(),
+                **({"sync_window": accepted_sync_window} if accepted_sync_window is not None else {}),
             }
         else:
             uea = synchronizer or desktop_trading_engine.uea
@@ -1094,6 +1151,7 @@ class NativeConnectorEnrollmentAdapter:
                 "registry_receipt_count": receipts_count,
                 "provider_source_context_id": provider_source_context_id,
                 "processed_at": datetime.now(timezone.utc).isoformat(),
+                **({"sync_window": accepted_sync_window} if accepted_sync_window is not None else {}),
             }
             if complete:
                 # The canonical connection only becomes healthy after every
