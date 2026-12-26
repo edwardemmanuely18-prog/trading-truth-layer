@@ -357,27 +357,27 @@ function WorkspaceRolesV2PageContent() {
         domain_access: domainAccess,
         change_reason: versionReason,
       }),
-      "A new Draft profile version was created. Existing member assignments were not changed."
+      "Profile update saved as a draft. Existing member assignments were not changed."
     );
     if (saved) setShowVersion(false);
   };
 
   const publishVersion = async (version: AdministrationV2ProfileVersion) => {
     if (!selectedProfile) return;
-    if (!window.confirm(`Publish ${selectedProfile.name} version ${version.version_number}? This makes the immutable snapshot available for new member assignments.`)) return;
+    if (!window.confirm(`Publish the updated ${selectedProfile.name} profile? This makes the saved profile available for new assignments.`)) return;
     await runMutation(
       () => api.publishWorkspaceAccessProfileVersionV2(workspaceId, selectedProfile.id, version.id),
-      `Version ${version.version_number} published. Existing assignments remain unchanged.`
+      "Profile update published. Existing assignments remain unchanged."
     );
   };
 
   const retireVersion = async (version: AdministrationV2ProfileVersion) => {
     if (!selectedProfile) return;
-    const reason = window.prompt("Enter the reason for retiring this version (at least 10 characters):");
+    const reason = window.prompt("Enter the reason for disabling this profile update for new assignments (at least 10 characters):");
     if (!reason) return;
     await runMutation(
       () => api.retireWorkspaceAccessProfileVersionV2(workspaceId, selectedProfile.id, version.id, reason),
-      `Version ${version.version_number} retired. Existing assignments remain historically linked to it.`
+      "Profile update disabled for new assignments. Existing member access remains unchanged."
     );
   };
 
@@ -404,7 +404,7 @@ function WorkspaceRolesV2PageContent() {
 
   const applyProfile = async () => {
     if (!assignUserId || !assignVersionId) {
-      setError("Select an active member and a published profile version.");
+      setError("Select an active member and an access profile.");
       return;
     }
     const assigned = await runMutation(
@@ -853,7 +853,7 @@ function WorkspaceRolesV2PageContent() {
                       <details className="border-t border-slate-100 px-5 py-4">
                         <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2 text-sm font-semibold text-slate-700">
                           <span>Assignment history</span>
-                          <span className="text-xs font-normal text-slate-500">{item.assignment_history.length} retained {item.assignment_history.length === 1 ? "version" : "versions"}</span>
+                          <span className="text-xs font-normal text-slate-500">{item.assignment_history.length} historical {item.assignment_history.length === 1 ? "record" : "records"}</span>
                         </summary>
                         <div className="mt-4 grid grid-cols-1 gap-3 lg:grid-cols-2 2xl:grid-cols-3">
                           {item.assignment_history.map((entry) => (
@@ -883,7 +883,7 @@ function WorkspaceRolesV2PageContent() {
                 })}
 
                 {assignments.length === 0 ? <div className="rounded-xl border border-slate-200 bg-white px-6 py-12 text-center text-sm text-slate-500">No member access assignments found.</div> : null}
-                <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs leading-5 text-slate-600">Enforcement boundary: this view shows persisted assignment configuration and retained versions, not a standalone authorization verdict. The existing Authorization policy bridge still governs protected operations; profile, domain and elevated-assignment state do not override plan entitlements, resource scope, canonical domain workflows or mandatory review controls. Detailed audit-event history remains part of the security acceptance stage.</div>
+                <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs leading-5 text-slate-600">Enforcement boundary: this view shows persisted assignment configuration and retained access history, not a standalone authorization verdict. The existing Authorization policy bridge still governs protected operations; profile, domain and elevated-assignment state do not override plan entitlements, resource scope, canonical domain workflows or mandatory review controls. Detailed audit-event history remains part of the security acceptance stage.</div>
               </section>
             )}
           </>
@@ -931,7 +931,7 @@ function WorkspaceRolesV2PageContent() {
             </div>
             <div>
               <h3 className="text-sm font-semibold text-slate-900">Nine-domain base access</h3>
-              <p className="mt-1 text-xs text-slate-500">The prior version is preloaded. Change only the domains that should differ; omitted permissions remain No Access.</p>
+              <p className="mt-1 text-xs text-slate-500">The current profile matrix is preloaded. Change only the domains that should differ; omitted permissions remain No Access.</p>
               <div className="mt-3 grid gap-2 sm:grid-cols-2">
                 {DOMAIN_KEYS.map((domain) => (
                   <Field key={domain} label={formatDomain(domain)}>
@@ -966,7 +966,10 @@ function WorkspaceRolesV2PageContent() {
             <Field label="Access profile">
               <select value={assignVersionId} onChange={(event) => setAssignVersionId(event.target.value)} className="form-input">
                 <option value="">Select an access profile</option>
-                {profiles.filter((profile) => profile.status === "active").flatMap((profile) => profile.versions.filter((version) => version.status === "published").map((version) => <option key={`${profile.id}-${version.id}`} value={version.id}>{profile.name}</option>))}
+                {profiles.filter((profile) => profile.status === "active").map((profile) => {
+                  const published = profile.versions.find((version) => version.status === "published");
+                  return published ? <option key={profile.id} value={published.id}>{profile.name}</option> : null;
+                })}
               </select>
             </Field>
             <p className="text-xs text-slate-500">The selected profile supplies the complete nine-domain access matrix. Member-specific overrides are not available.</p>
@@ -1039,7 +1042,7 @@ function PermissionArchitecture({ architecture }: { architecture: Administration
       </section>
       <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
         <h2 className="text-lg font-semibold text-slate-950">Elevated permission rules</h2>
-        <p className="mt-1 text-sm text-slate-500">These actions are separately granted and are never included in a profile version.</p>
+        <p className="mt-1 text-sm text-slate-500">These actions are separately granted and are never included in an access profile.</p>
         <div className="mt-3 space-y-3">{architecture.elevated_permissions.map((item) => <div key={item.key} className="border-b border-slate-100 pb-3 last:border-0"><div className="flex items-center justify-between gap-2"><span className="text-sm font-semibold text-slate-800">{item.label}</span><StatusPill value="separate grant" /></div><p className="mt-1 text-xs text-slate-600">{item.description}</p></div>)}</div>
       </section>
     </div>
