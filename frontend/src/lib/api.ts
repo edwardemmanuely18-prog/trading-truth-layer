@@ -11863,12 +11863,6 @@ export const api = {
     );
   },
 
-  getWorkspaceMemberElevatedPermissionsV2: async (workspaceId: number, userId: number) => {
-    return apiFetch<{ workspace_id: number; user_id: number; assignment_id: number | null; assignment_version: number | null; elevated_permissions: AdministrationV2MemberAccess["elevated_permissions"] }>(
-      withDevUser(`/workspaces/${workspaceId}/members/${userId}/elevated-permissions`),
-      { cache: "no-store" }
-    );
-  },
   requestWorkspaceMemberElevatedPermissionV2: async (
     workspaceId: number,
     userId: number,
