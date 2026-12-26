@@ -882,7 +882,6 @@ class NativeConnectorEnrollmentAdapter:
         response = dict(command.response_json or {})
         accepted_sync_window: dict[str, str] | None = None
         if str(enrollment.provider_key).strip().lower() in {"mt5", "metatrader_5", "ninjatrader"}:
-            provider_label_key = str(enrollment.provider_key).strip().lower()
             raw_sync_window = response.get("sync_window")
             if not isinstance(raw_sync_window, Mapping):
                 raise ProviderEnrollmentError(

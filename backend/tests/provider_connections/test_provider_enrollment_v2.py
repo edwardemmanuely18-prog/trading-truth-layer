@@ -222,7 +222,7 @@ def _prepare_ninjatrader_native_connector_for_sync(service, db, monkeypatch):
         provider_key="ninjatrader",
         idempotency_key="ninjatrader-sync-setup-0001",
         connection_name="NinjaTrader native test",
-        metadata={"provider_region": "test", "environment": "demo"},
+        metadata={"provider_region": "test"},
     )
     enrollment = (
         db.query(ProviderEnrollmentModel)
@@ -851,7 +851,7 @@ def test_ninjatrader_snapshot_account_reference_is_scoped_by_installation(enroll
         provider_key="ninjatrader",
         idempotency_key="ninjatrader-snapshot-scope-0001",
         connection_name="NinjaTrader multi-install test",
-        metadata={"provider_region": "test", "environment": "demo"},
+        metadata={"provider_region": "test"},
     )
     private_key = Ed25519PrivateKey.generate()
     public_key_pem = private_key.public_key().public_bytes(
