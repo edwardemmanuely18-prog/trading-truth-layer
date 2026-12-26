@@ -141,6 +141,14 @@ class CTraderEnrollmentAccountSelectionRequest(BaseModel):
     account_ref: str = Field(min_length=64, max_length=64, pattern=r"^[0-9a-f]{64}$")
 
 
+class ProviderEnrollmentAccountSelectionRequest(BaseModel):
+    """Human selection from a current direct-provider or native-connector snapshot."""
+
+    snapshot_id: str = Field(min_length=36, max_length=36)
+    revision: str = Field(min_length=64, max_length=64, pattern=r"^[0-9a-f]{64}$")
+    account_ref: str = Field(min_length=64, max_length=64, pattern=r"^[0-9a-f]{64}$")
+
+
 class ProviderEnrollmentCreateRequest(BaseModel):
     """Credential-free request to begin a temporary workspace enrollment."""
 
@@ -1119,6 +1127,51 @@ def select_ctrader_enrollment_account(
     except ProviderEnrollmentError as exc:
         db.rollback()
         raise _provider_enrollment_error(exc) from None
+
+
+@router.post(
+    "/enrollments/{enrollment_id}/accounts/select",
+    dependencies=[Depends(_require_workspace_operator), Depends(_DESKTOP_ENGINE_MANAGE)],
+    summary="Select an account from a direct or native Provider Enrollment snapshot",
+)
+@with_workspace_rls_context
+def select_provider_enrollment_account(
+    workspace_id: int,
+    enrollment_id: str,
+    selection: ProviderEnrollmentAccountSelectionRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.verify.manage")),
+):
+    _require_provider_enrollment_enabled()
+    try:
+        ensure_acquisition_engine_entitlement(
+            db,
+            workspace_id=int(workspace_id),
+            engine_key="desktop_trading",
+            provider_code=provider_enrollment_service.get_enrollment(
+                db,
+                workspace_id=int(workspace_id),
+                enrollment_id=str(enrollment_id),
+            ).get("provider_key"),
+        )
+        result = provider_enrollment_service.select_account(
+            db,
+            workspace_id=int(workspace_id),
+            enrollment_id=str(enrollment_id),
+            user_id=int(current_user.id),
+            snapshot_id=selection.snapshot_id,
+            revision=selection.revision,
+            account_ref=selection.account_ref,
+        )
+        db.commit()
+        return result
+    except ProviderEnrollmentError as exc:
+        db.rollback()
+        raise _provider_enrollment_error(exc) from None
+    except EntitlementError as exc:
+        db.rollback()
+        raise HTTPException(status_code=403, detail=str(exc)) from None
 
 
 @router.post(
