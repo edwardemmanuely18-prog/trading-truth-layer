@@ -193,7 +193,8 @@ def test_transport_repairs_only_expired_connector_credentials_and_retries_heartb
     assert pairing_client.calls[1]["force_repair"] is True
     assert pairing_client.calls[1]["workspace_id"] == 41
     assert pairing_client.calls[1]["enrollment_id"] == enrollment_id
-    assert command_client.claims == 0
+    assert command_client.claims == 1
+    assert command_client.completions == []
 
 
 def test_transport_does_not_repair_for_non_expiry_connector_authorization_failure(tmp_path: Path) -> None:

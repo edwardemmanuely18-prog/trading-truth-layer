@@ -28,6 +28,21 @@ def _opaque(salt: bytes, *parts: str) -> str:
     return hmac.new(salt, "\0".join(parts).encode("utf-8"), hashlib.sha256).hexdigest()
 
 
+def _acknowledge_inventory(state: FakeStateStore, projection: dict) -> str:
+    encoded = json.dumps(
+        projection,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    ).encode("utf-8")
+    digest = hashlib.sha256(encoded).hexdigest()
+    state.update(
+        last_inventory_projection=projection,
+        last_inventory_sha256=digest,
+    )
+    return digest
+
+
 def test_selection_payload_is_strict_and_bounded():
     payload = {
         "provider_key": "mt5",
@@ -135,7 +150,13 @@ def test_selected_account_must_belong_to_selected_installation(monkeypatch):
         "mt5_read_only_session_discovery_enabled": True,
         "inventory_id_salt": salt_hex,
     })
-    selection = {"installation_id": install_b_ref, "account_ref": account_b_ref, "environment": "live"}
+    inventory_sha256 = _acknowledge_inventory(state, projection)
+    selection = {
+        "installation_id": install_b_ref,
+        "account_ref": account_b_ref,
+        "inventory_sha256": inventory_sha256,
+        "environment": "live",
+    }
     monkeypatch.setattr(mt5_acquisition, "configure_mt5_local_session_discovery", lambda enabled: None)
     monkeypatch.setattr(mt5_acquisition, "collect_host_inventory", lambda: SimpleNamespace(
         platform_supported=True, platform_name="Windows", running_processes=()
@@ -174,14 +195,25 @@ def test_selected_account_is_rejected_if_bound_to_another_installation(monkeypat
         readiness={"status": "native_session_attached"}, provider_accounts=(account_a,),
         running_instances=(SimpleNamespace(process_id=11, executable_path=exe_a),),
     )
+    projection = {
+        "providers": [{
+            "provider_key": "mt5",
+            "installations": [{"installation_id": install_b_ref}],
+            "accounts": [],
+        }]
+    }
     state = FakeStateStore({"mt5_read_only_session_discovery_enabled": True, "inventory_id_salt": salt.hex()})
+    inventory_sha256 = _acknowledge_inventory(state, projection)
     monkeypatch.setattr(mt5_acquisition, "configure_mt5_local_session_discovery", lambda enabled: None)
     monkeypatch.setattr(mt5_acquisition, "collect_host_inventory", lambda: SimpleNamespace(platform_supported=True, platform_name="Windows"))
     monkeypatch.setattr(mt5_acquisition, "discover_local_providers", lambda host: SimpleNamespace(providers=[provider]))
-    monkeypatch.setattr(mt5_acquisition, "build_inventory_projection", lambda report, store: {
-        "providers": [{"provider_key": "mt5", "installations": [{"installation_id": install_b_ref}], "accounts": []}]
-    })
-    selection = {"installation_id": install_b_ref, "account_ref": account_a_ref, "environment": "demo"}
+    monkeypatch.setattr(mt5_acquisition, "build_inventory_projection", lambda report, store: projection)
+    selection = {
+        "installation_id": install_b_ref,
+        "account_ref": account_a_ref,
+        "inventory_sha256": inventory_sha256,
+        "environment": "demo",
+    }
     with pytest.raises(mt5_acquisition.MT5AcquisitionError, match="no longer associated"):
         mt5_acquisition._discover_selected_terminal(selection=selection, state_store=state)
 
