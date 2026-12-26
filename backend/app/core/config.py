@@ -39,6 +39,38 @@ class Settings(BaseSettings):
     # Set per process: api, market_environment_worker, iec_dispatcher, billing_processor, notifications_dispatcher, notifications_source_projector, or trust_intelligence_projection_worker.
     TTL_DATABASE_SERVICE: str = "api"
 
+    # Feedback Centre V1 routes remain closed until the acceptance database,
+    # RLS contracts and FC-P02 release gate have been verified.
+    TTL_FEEDBACK_CENTRE_V1_ENABLED: bool = False
+
+    # Customer attachment upload is independently closed until private bucket,
+    # malware scanner and an approved configurable retention policy pass preflight.
+    TTL_FEEDBACK_ATTACHMENT_UPLOAD_ENABLED: bool = False
+    TTL_FEEDBACK_ATTACHMENT_STORAGE_PROVIDER: Literal["BACKBLAZE_B2", "AWS_S3"] = "BACKBLAZE_B2"
+
+    # Dedicated, deletable attachment bucket. Never reuse the immutable artifact bucket/key.
+    TTL_FEEDBACK_ATTACHMENT_B2_BUCKET: str | None = None
+    TTL_FEEDBACK_ATTACHMENT_B2_REGION: str | None = None
+    TTL_FEEDBACK_ATTACHMENT_B2_ENDPOINT_URL: str | None = None
+    TTL_FEEDBACK_ATTACHMENT_B2_APPLICATION_KEY_ID: str | None = None
+    TTL_FEEDBACK_ATTACHMENT_B2_APPLICATION_KEY: SecretStr | None = None
+    TTL_FEEDBACK_ATTACHMENT_B2_KEY_BUCKET: str | None = None
+    TTL_FEEDBACK_ATTACHMENT_B2_KEY_NAME_PREFIX: str | None = None
+
+    # Optional AWS S3 provider for deployments that explicitly select AWS_S3.
+    TTL_FEEDBACK_ATTACHMENT_STORAGE_BUCKET: str | None = None
+    TTL_FEEDBACK_ATTACHMENT_STORAGE_REGION: str | None = None
+    TTL_FEEDBACK_ATTACHMENT_EXPECTED_BUCKET_OWNER: str | None = None
+
+    # Retention clock begins only when governed feedback closure is recorded.
+    TTL_FEEDBACK_ATTACHMENT_RETENTION_POLICY_CODE: str | None = None
+    TTL_FEEDBACK_ATTACHMENT_RETENTION_DAYS: int | None = None
+
+    # ClamAV daemon must be reachable over a private network connection.
+    TTL_FEEDBACK_ATTACHMENT_CLAMAV_HOST: str | None = None
+    TTL_FEEDBACK_ATTACHMENT_CLAMAV_PORT: int = 3310
+    TTL_FEEDBACK_ATTACHMENT_CLAMAV_TIMEOUT_SECONDS: float = 15.0
+
     # Dedicated Notifications V2 dispatcher. Disabled until the worker role and secret are provisioned.
     TTL_NOTIFICATIONS_DISPATCHER_ENABLED: bool = False
     TTL_NOTIFICATIONS_DISPATCHER_POLL_SECONDS: float = 5.0
