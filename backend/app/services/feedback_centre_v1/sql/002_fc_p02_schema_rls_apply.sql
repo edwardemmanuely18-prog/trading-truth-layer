@@ -701,6 +701,7 @@ BEGIN
           AND (
             (
               COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true'
+              AND COALESCE(NULLIF(current_setting('ttl.feedback_record_manage',true),''),'false')='true'
               AND (
                 i.feedback_type_code <> 'security_privacy'
                 OR COALESCE(NULLIF(current_setting('ttl.feedback_security_access',true),''),'false')='true'
@@ -848,7 +849,6 @@ BEGIN
     );
 
   DROP POLICY IF EXISTS ttl_feedback_assignment_platform_v1 ON public.ttl_feedback_assignments_v1;
-  DROP POLICY IF EXISTS ttl_feedback_assignment_platform_v1 ON public.ttl_feedback_assignments_v1;
   CREATE POLICY ttl_feedback_assignment_platform_v1 ON public.ttl_feedback_assignments_v1
     FOR ALL TO ttl_app_runtime
     USING (
@@ -872,7 +872,8 @@ BEGIN
           AND (i.feedback_type_code <> 'security_privacy'
             OR COALESCE(NULLIF(current_setting('ttl.feedback_security_access',true),''),'false')='true')
       )
-    );  DROP POLICY IF EXISTS ttl_feedback_decision_platform_v1 ON public.ttl_feedback_decisions_v1;
+    );
+  DROP POLICY IF EXISTS ttl_feedback_decision_platform_v1 ON public.ttl_feedback_decisions_v1;
   CREATE POLICY ttl_feedback_decision_platform_v1 ON public.ttl_feedback_decisions_v1
     FOR ALL TO ttl_app_runtime
     USING (
@@ -896,7 +897,8 @@ BEGIN
           AND (i.feedback_type_code <> 'security_privacy'
             OR COALESCE(NULLIF(current_setting('ttl.feedback_security_access',true),''),'false')='true')
       )
-    );  DROP POLICY IF EXISTS ttl_feedback_links_platform_v1 ON public.ttl_feedback_links_v1;
+    );
+  DROP POLICY IF EXISTS ttl_feedback_links_platform_v1 ON public.ttl_feedback_links_v1;
   CREATE POLICY ttl_feedback_links_platform_v1 ON public.ttl_feedback_links_v1
     FOR ALL TO ttl_app_runtime
     USING (
@@ -1088,16 +1090,17 @@ FROM PUBLIC, ttl_app_runtime;
 REVOKE ALL PRIVILEGES ON SEQUENCE public.ttl_feedback_reference_seq_v1
 FROM PUBLIC, ttl_app_runtime;
 
--- FC-P02 runtime surface: customer intake/read/reply, immutable receipt ledger,
--- active-category lookup and self-scoped active-grant verification only.
+-- Runtime surface includes customer intake/read/reply and FC-P04 operational
+-- assignment, workflow, decision, and product-link records under forced RLS.
 GRANT SELECT ON public.ttl_feedback_categories_v1 TO ttl_app_runtime;
 GRANT SELECT,INSERT ON public.ttl_feedback_items_v1 TO ttl_app_runtime;
 GRANT SELECT,INSERT ON public.ttl_feedback_messages_v1 TO ttl_app_runtime;
 GRANT SELECT,INSERT ON public.ttl_feedback_events_v1 TO ttl_app_runtime;
 GRANT SELECT ON public.ttl_feedback_platform_access_grants_v1 TO ttl_app_runtime;
-
--- Assignment, decision, product-link, security-payload and AI writers remain
--- unavailable until their dedicated FC-P04 / FC-P05 acceptance.
+GRANT UPDATE ON public.ttl_feedback_items_v1 TO ttl_app_runtime;
+GRANT SELECT,INSERT,UPDATE ON public.ttl_feedback_assignments_v1 TO ttl_app_runtime;
+GRANT SELECT,INSERT,UPDATE ON public.ttl_feedback_decisions_v1 TO ttl_app_runtime;
+GRANT SELECT,INSERT,UPDATE ON public.ttl_feedback_links_v1 TO ttl_app_runtime;
 GRANT SELECT,INSERT,UPDATE ON public.ttl_feedback_attachments_v1 TO ttl_app_runtime;
 GRANT USAGE,SELECT ON SEQUENCE public.ttl_feedback_reference_seq_v1 TO ttl_app_runtime;
 

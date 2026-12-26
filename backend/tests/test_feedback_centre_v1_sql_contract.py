@@ -482,3 +482,44 @@ def test_fc_p04_assignment_decision_and_link_rls_requires_record_manage_and_secu
         assert "feedback_security_access" in block
         assert "FROM public.ttl_feedback_items_v1 i" in block
         assert table in block
+
+
+def test_fc_p04_upgrade_preflight_apply_and_postcheck_cover_related_record_policies_and_privileges():
+    preflight = _sql("016_fc_p04_operations_rls_preflight_read_only.sql")
+    apply = _sql("017_fc_p04_operations_rls_apply.sql")
+    postcheck = _sql("018_fc_p04_operations_rls_postcheck_read_only.sql")
+    for table in (
+        "ttl_feedback_items_v1",
+        "ttl_feedback_assignments_v1",
+        "ttl_feedback_decisions_v1",
+        "ttl_feedback_links_v1",
+    ):
+        assert table in preflight
+        assert table in apply
+        assert table in postcheck
+    assert "FC_P04_OPS_PREFLIGHT=PASS" in preflight
+    assert "feedback_record_manage" in apply
+    assert "feedback_security_access" in apply
+    assert "GRANT UPDATE ON public.ttl_feedback_items_v1" in apply
+    assert "GRANT SELECT,INSERT,UPDATE ON public.ttl_feedback_assignments_v1" in apply
+    assert "GRANT SELECT,INSERT,UPDATE ON public.ttl_feedback_decisions_v1" in apply
+    assert "GRANT SELECT,INSERT,UPDATE ON public.ttl_feedback_links_v1" in apply
+    assert "REVOKE DELETE" in apply
+    assert "COMMIT;" in apply
+    assert "FC_P04_OPS_POSTCHECK=PASS" in postcheck
+
+
+def test_fc_p04_platform_message_read_policy_requires_record_manage():
+    canonical = _sql("002_fc_p02_schema_rls_apply.sql")
+    preflight = _sql("013_fc_p04_internal_note_preflight_read_only.sql")
+    apply = _sql("014_fc_p04_internal_note_apply.sql")
+    postcheck = _sql("015_fc_p04_internal_note_postcheck_read_only.sql")
+    select_policy = canonical.split(
+        "CREATE POLICY ttl_feedback_messages_select_v1", 1
+    )[1].split("DROP POLICY IF EXISTS ttl_feedback_messages_insert_v1", 1)[0]
+    assert "feedback_platform_access" in select_policy
+    assert "feedback_record_manage" in select_policy
+    assert "feedback_security_access" in select_policy
+    assert "feedback_record_manage" in apply
+    assert "feedback_record_manage" in preflight
+    assert "feedback_record_manage" in postcheck

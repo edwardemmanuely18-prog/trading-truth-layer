@@ -55,6 +55,7 @@ BEGIN
       AND policyname='ttl_feedback_messages_select_v1'
       AND cmd='SELECT'
       AND qual ILIKE '%visibility_class%'
+      AND qual NOT ILIKE '%feedback_record_manage%'
   ) THEN
     RAISE EXCEPTION 'FC_P04_INTERNAL_NOTE_PREFLIGHT_FAIL: message read policy missing';
   END IF;

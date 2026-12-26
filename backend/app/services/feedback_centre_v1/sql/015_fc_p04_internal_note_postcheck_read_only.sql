@@ -31,6 +31,17 @@ BEGIN
     RAISE EXCEPTION 'FC_P04_INTERNAL_NOTE_POSTCHECK_FAIL: internal note, response or customer RLS branches are missing';
   END IF;
 
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies
+    WHERE schemaname='public'
+      AND tablename='ttl_feedback_messages_v1'
+      AND policyname='ttl_feedback_messages_select_v1'
+      AND cmd='SELECT'
+      AND qual ILIKE '%feedback_record_manage%'
+  ) THEN
+    RAISE EXCEPTION 'FC_P04_INTERNAL_NOTE_POSTCHECK_FAIL: platform message reads must require record_manage';
+  END IF;
+
   IF (SELECT count(*) FROM pg_policies WHERE schemaname='public' AND tablename='ttl_feedback_messages_v1') <> 2 THEN
     RAISE EXCEPTION 'FC_P04_INTERNAL_NOTE_POSTCHECK_FAIL: unexpected message policy count';
   END IF;
