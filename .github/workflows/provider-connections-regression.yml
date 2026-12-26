@@ -10,6 +10,7 @@ on:
       - "frontend/src/app/workspace/**/provider-connections/**"
       - "frontend/src/components/provider-connections/**"
       - "frontend/src/lib/providerConnectionRoute.ts"
+      - "frontend/tests/providerConnectionDetailUi.regression.mjs"
       - "frontend/tests/providerConnectionRoute.regression.ts"
       - "frontend/package.json"
       - "frontend/src/lib/providerConnectionRoute.ts"
@@ -107,6 +108,9 @@ jobs:
 
       - name: Provider connection route-ID regression
         run: npm run test:provider-connection-route
+
+      - name: Provider connection detail Agent UI regression
+        run: npm run test:provider-connection-detail-ui
 
       - name: cTrader OAuth callback-context regression
         run: npm run test:ctrader-oauth-context
