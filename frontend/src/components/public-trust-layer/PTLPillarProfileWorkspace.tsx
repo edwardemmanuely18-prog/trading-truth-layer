@@ -1452,6 +1452,7 @@ function PTLCEISummaryPanel({
     "",
   );
   const categories = [
+    { key: "requirement_assessments", title: "Requirement assessment", fallback: "No requirement assessment detail was returned.", root: true },
     { key: "key_findings", title: "Key findings", fallback: "No finding record was materialized for this assessment." },
     { key: "strengths", title: "Supporting findings", fallback: "No supporting finding passed the current evidence and requirement support gate." },
     { key: "weaknesses_limitations", title: "Weaknesses and limitations", fallback: "No structured limitation was emitted by this projection." },
@@ -1616,14 +1617,7 @@ function PTLEventsTimelineSection({
   const questions = detailRecord(cei.questions);
   const requirementSummary = detailRecord(cei.requirement_summary);
   const evidenceTimeline = detailRecord(sections.evidence_timeline);
-  const decisionIntelligence = detailRecord(sections.decision_intelligence);
-  const evidenceQuality = detailRecord(sections.evidence_quality);
   const evidenceItems = summaryItems(evidenceTimeline.items) as TimelineEventRecord[];
-  const keyFindings = summaryItems(detailRecord(decisionIntelligence.key_findings).items);
-  const supportingFindings = summaryItems(detailRecord(decisionIntelligence.strengths).items);
-  const observedControls = summaryItems(detailRecord(evidenceQuality.observed_controls).items);
-  const observedRisks = summaryItems(detailRecord(evidenceQuality.observed_risks).items);
-  const visiblePoints = [...keyFindings, ...supportingFindings, ...observedRisks, ...observedControls].slice(0, 4);
   const assessedCount = summaryCount(requirementSummary.evaluated_requirement_count);
   const totalCount = summaryCount(requirementSummary.profile_requirement_count);
 
@@ -1639,7 +1633,7 @@ function PTLEventsTimelineSection({
       {claims.length ? (
         <div className="mt-4 grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
           <label className="block min-w-0">
-            <span className="mb-1 block text-[9px] font-bold uppercase tracking-wide text-slate-500">Canonical claim version</span>
+            <span className="mb-1 block text-[9px] font-bold uppercase tracking-wide text-slate-500">Select claim</span>
             <select value={selectedClaimVersionKey} onChange={(event) => onSelectionChange(event.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 outline-none focus:border-slate-500">
               {claims.map((claim) => {
                 const value = String(claim.claim_id) + ":" + String(claim.version_number);
@@ -1676,22 +1670,12 @@ function PTLEventsTimelineSection({
               <div className="mt-1 text-[9px] text-slate-500">Temporal Trust ledger</div>
             </div>
           </div>
-          {decisionSummary.summary ? <p className="mt-3 rounded-lg bg-slate-50 p-3 text-xs leading-5 text-slate-700">{String(decisionSummary.summary)}</p> : null}
-          {visiblePoints.length ? (
-            <div className="mt-3 rounded-lg border border-slate-200 p-3">
-              <div className="text-xs font-semibold text-slate-900">CEI findings & evidence points</div>
-              <ul className="mt-2 space-y-2">
-                {visiblePoints.map((point, index) => {
-                  const headline = point.display_title ?? point.title ?? point.finding_type ?? point.control_name ?? point.risk_name ?? "Evidence point";
-                  const summary = point.display_summary ?? point.summary ?? point.observation ?? point.text ?? point.meaning;
-                  return <li key={String(point.finding_id ?? point.item_id ?? headline) + ":" + index} className="border-l-2 border-slate-200 pl-3">
-                    <div className="text-[10px] font-semibold text-slate-800">{displayLabel(headline)}</div>
-                    {summary ? <p className="mt-0.5 text-[10px] leading-4 text-slate-600">{displayText(summary)}</p> : null}
-                  </li>;
-                })}
-              </ul>
-            </div>
-          ) : null}
+          {decisionSummary.summary ? <p className="mt-3 rounded-lg bg-slate-50 p-3 text-xs leading-5 text-slate-700">{displayText(decisionSummary.summary)}</p> : null}
+          <PTLCEISummaryPanel
+            cei={cei}
+            claimQuestion={readState?.claimQuestion ?? null}
+            decisionSummary={decisionSummary}
+          />
           {selectedClaim && readState?.claimEvidenceIntelligenceError ? <p className="mt-2 text-[10px] text-amber-900">{readState.claimEvidenceIntelligenceError.message}</p> : null}
           <PTLPillarSourcePeriodExplorer
             evidenceItems={evidenceItems}
@@ -2001,6 +1985,8 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
           claimEvidenceIntelligenceError: null,
           claimAnalyticsIntelligence: null,
           claimAnalyticsState: null,
+          claimGovernanceHistory: null,
+          claimQuestion: null,
         }
     : null;
 
@@ -2166,10 +2152,15 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
         ) : (
           <div className="mt-4 rounded-xl border border-dashed border-slate-200 bg-slate-50 p-4 text-xs leading-5 text-slate-600">
             {pillarClaims?.mapped_claim_count === 0
-              ? "No matching canonical claim versions were returned for this subject and pillar."
+              ? "No matching canonical claims were returned for this subject and pillar."
               : "The canonical claim projection did not return a claim list for this pillar."}
           </div>
         )}
+        <PTLClaimGovernanceHistorySection
+          claim={selectedClaim}
+          history={profileReadState?.claimGovernanceHistory ?? null}
+          loading={profileReadState?.loading ?? false}
+        />
       </section>
 
       <div className="flex flex-wrap items-start gap-2 rounded-xl border border-blue-200 bg-blue-50/70 p-3 text-[10px] leading-5 text-blue-950">
