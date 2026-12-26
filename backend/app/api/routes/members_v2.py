@@ -20,7 +20,6 @@ from app.api.authorization_v2_deps import (
     require_v2_optional_mapped_entitlement,
     get_v2_workspace_authorization,
     require_v2_elevated_permission,
-    require_v2_operating_domain_access,
 )
 from app.core.db import get_db
 from app.services.notifications_v2.administration_membership_publisher import (
@@ -39,7 +38,7 @@ from app.schemas.administration_v2_members import (
     WorkspaceMemberIdentityUpdate,
     WorkspaceMemberLifecycleUpdate,
     FounderAuthorityBootstrapInput,
-    WorkspaceSelfPtlApprovalRequest,
+    WorkspaceMemberElevatedPermissionRequest,
 )
 from app.services.administration_v2.membership_lifecycle import (
     create_access_assignment,
@@ -54,7 +53,7 @@ from app.services.authorization_v2.capabilities import MEMBERSHIP_MANAGE, MEMBER
 from app.services.authorization_v2.member_access_resolver import founder_bootstrap_schema_ready
 from app.services.administration_v2.access_catalog import (
     CUSTOMER_PRE_SUBSCRIPTION_BASELINE_CODE,
-    ELEVATED_PERMISSION_DOMAIN_ACTIONS,
+    require_valid_elevated_permission,
     SYSTEM_ACCESS_BASELINE_CODES,
     WORKSPACE_OWNER_BASELINE_CODE,
     WORKSPACE_OWNER_BASELINE_CODES,
@@ -773,139 +772,47 @@ def replace_workspace_member_access_v2(
     return serialize_member(db, membership, user)
 
 
-@router.get("/workspaces/{workspace_id}/members/me/elevated-permissions")
-def get_self_ptl_approval_status_v2(
+@router.post("/workspaces/{workspace_id}/members/{user_id}/elevated-permissions", status_code=201)
+def request_workspace_member_elevated_permission_v2(
     workspace_id: int,
+    user_id: int,
+    payload: WorkspaceMemberElevatedPermissionRequest,
     db: Session = Depends(get_db),
     access: V2WorkspaceAuthorization = Depends(
-        require_v2_operating_domain_access("public_trust_layer")
+        require_v2_capability_and_optional_mapped_entitlement(
+            MEMBERSHIP_MANAGE,
+            "feature.administration.page.members.access",
+            "subdomain",
+            "administration:members",
+        )
     ),
+    _administer: V2WorkspaceAuthorization = Depends(_ADMINISTER_MEMBERS),
+    _commercial_operation: V2WorkspaceAuthorization = Depends(_MEMBERS_MANAGE_ENTITLEMENT),
 ):
-    """Read the authenticated member's PTL Approve request state within PTL Operating scope."""
-    _match_workspace(workspace_id, access)
-    actor_id = int(access.user_id)
-    membership, _user = _get_member_or_404(db, workspace_id, actor_id)
-    ensure_membership_active(membership)
-
-    assignment = get_active_assignment(db, membership.id)
-    if assignment is None or assignment.workspace_id != workspace_id or assignment.status != "active":
-        raise HTTPException(status_code=409, detail="An active workspace access assignment is required.")
-
-    operating_grants = (
-        db.query(WorkspaceDomainAccessGrant)
-        .filter(
-            WorkspaceDomainAccessGrant.assignment_id == assignment.id,
-            WorkspaceDomainAccessGrant.workspace_id == workspace_id,
-            WorkspaceDomainAccessGrant.domain_key == "public_trust_layer",
-            WorkspaceDomainAccessGrant.access_level == "operating",
-            WorkspaceDomainAccessGrant.status == "active",
-        )
-        .all()
-    )
-    if len(operating_grants) != 1:
-        raise HTTPException(status_code=409, detail="PTL Operating access must resolve to exactly one active domain grant.")
-
-    base_grant = operating_grants[0]
-    scope = (
-        db.query(WorkspaceAccessScopeAssignment)
-        .filter(
-            WorkspaceAccessScopeAssignment.id == base_grant.scope_assignment_id,
-            WorkspaceAccessScopeAssignment.assignment_id == assignment.id,
-            WorkspaceAccessScopeAssignment.workspace_id == workspace_id,
-        )
-        .one_or_none()
-    )
-    if (
-        scope is None
-        or scope.scope_kind != "workspace"
-        or scope.resource_kind is not None
-        or scope.resource_id is not None
-        or scope.domain_key not in (None, "public_trust_layer")
-    ):
-        raise HTTPException(status_code=409, detail="PTL Operating does not have one valid workspace-wide scope.")
-
-    now = db.execute(text("SELECT transaction_timestamp()")).scalar_one()
-    if base_grant.expires_at is not None and base_grant.expires_at <= now:
-        raise HTTPException(status_code=409, detail="PTL Operating access has expired.")
-    if scope.expires_at is not None and scope.expires_at <= now:
-        raise HTTPException(status_code=409, detail="The PTL workspace scope has expired.")
-
-    grants = (
-        db.query(WorkspaceElevatedPermissionGrant)
-        .filter(
-            WorkspaceElevatedPermissionGrant.assignment_id == assignment.id,
-            WorkspaceElevatedPermissionGrant.workspace_id == workspace_id,
-            WorkspaceElevatedPermissionGrant.scope_assignment_id == scope.id,
-            WorkspaceElevatedPermissionGrant.domain_key == "public_trust_layer",
-            WorkspaceElevatedPermissionGrant.action_key == "approve",
-        )
-        .order_by(WorkspaceElevatedPermissionGrant.created_at.desc(), WorkspaceElevatedPermissionGrant.id.desc())
-        .all()
-    )
-    live = [
-        row for row in grants
-        if row.status in ("pending_approval", "active")
-        and (row.expires_at is None or row.expires_at > now)
-    ]
-    if len(live) > 1:
-        raise HTTPException(status_code=409, detail="Multiple live PTL Approve grants exist for this assignment and scope; review is required.")
-    latest = live[0] if live else (grants[0] if grants else None)
-    latest_status = latest.status if latest is not None else None
-    if latest is not None and latest.expires_at is not None and latest.expires_at <= now and latest_status in ("pending_approval", "active"):
-        latest_status = "expired"
-
-    return {
-        "eligible": True,
-        "can_request": latest_status not in ("pending_approval", "active"),
-        "workspace_id": workspace_id,
-        "membership_id": int(membership.id),
-        "requester_user_id": actor_id,
-        "assignment_id": int(assignment.id),
-        "assignment_version": int(assignment.assignment_version),
-        "domain": "public_trust_layer",
-        "action": "approve",
-        "grant_id": int(latest.id) if latest is not None else None,
-        "requested_by_user_id": int(latest.requested_by_user_id) if latest is not None else None,
-        "status": latest_status,
-        "expires_at": latest.expires_at.isoformat() if latest is not None and latest.expires_at is not None else None,
-    }
-
-@router.post("/workspaces/{workspace_id}/members/me/elevated-permissions")
-def request_self_ptl_approval_v2(
-    workspace_id: int,
-    payload: WorkspaceSelfPtlApprovalRequest,
-    db: Session = Depends(get_db),
-    access: V2WorkspaceAuthorization = Depends(
-        require_v2_operating_domain_access("public_trust_layer")
-    ),
-):
-    """Request PTL Approve for the authenticated member without replacing access."""
+    """Create one pending elevated grant without replacing the member assignment."""
     _match_workspace(workspace_id, access)
     reason = payload.reason.strip()
     if len(reason) < 10:
-        raise HTTPException(status_code=422, detail="Provide a non-blank justification of at least 10 characters.")
-    if "approve" not in ELEVATED_PERMISSION_DOMAIN_ACTIONS.get("public_trust_layer", frozenset()):
-        raise HTTPException(status_code=500, detail="PTL Approve is not enabled in the Administration V2 permission catalogue.")
-    actor_id = int(access.user_id)
+        raise HTTPException(status_code=422, detail="Elevated permission requests require a reason of at least 10 non-whitespace characters.")
     try:
-        membership, _user = _get_member_or_404(db, workspace_id, actor_id)
-        membership = (
-            db.query(WorkspaceMembership)
-            .filter(
-                WorkspaceMembership.id == membership.id,
-                WorkspaceMembership.workspace_id == workspace_id,
-                WorkspaceMembership.user_id == actor_id,
-            )
-            .with_for_update()
-            .one_or_none()
+        domain, action = require_valid_elevated_permission(payload.domain, payload.action)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    # IIS permissions are governed by its case-level reviewer/approver assignment
+    # model; the generic member editor must never create or change IIS grants.
+    if domain == "iis":
+        raise HTTPException(
+            status_code=409,
+            detail="IIS permissions are managed through investigation-specific authority and case assignments.",
         )
-        if membership is None:
-            raise HTTPException(status_code=404, detail="Authenticated workspace membership was not found.")
+
+    try:
+        membership, _user = _get_member_or_404(db, workspace_id, user_id)
         ensure_membership_active(membership)
 
         active_assignment = get_active_assignment(db, membership.id)
         if active_assignment is None:
-            raise HTTPException(status_code=409, detail="An active access assignment is required before requesting PTL Approve.")
+            raise HTTPException(status_code=409, detail="An active access assignment is required before requesting an elevated permission.")
         assignment = (
             db.query(WorkspaceMemberAccessAssignment)
             .filter(
@@ -921,52 +828,72 @@ def request_self_ptl_approval_v2(
             raise HTTPException(status_code=409, detail="The member's active assignment changed. Refresh and retry.")
 
         now = db.execute(text("SELECT transaction_timestamp()")).scalar_one()
-        if getattr(assignment, "effective_at", None) is not None and assignment.effective_at > now:
-            raise HTTPException(status_code=409, detail="The active assignment is not yet effective.")
-        if getattr(assignment, "expires_at", None) is not None and assignment.expires_at <= now:
-            raise HTTPException(status_code=409, detail="The active assignment has expired.")
 
-        operating_grants = (
+        def as_utc(value):
+            if value is not None and value.tzinfo is None:
+                return value.replace(tzinfo=timezone.utc)
+            return value
+
+        now = as_utc(now)
+        assignment_starts = as_utc(getattr(assignment, "starts_at", None))
+        assignment_expires = as_utc(getattr(assignment, "expires_at", None))
+        if assignment_starts is not None and assignment_starts > now:
+            raise HTTPException(status_code=409, detail="The active access assignment is not yet effective.")
+        if assignment_expires is not None and assignment_expires <= now:
+            raise HTTPException(status_code=409, detail="The active access assignment has expired.")
+
+        scope = (
+            db.query(WorkspaceAccessScopeAssignment)
+            .filter(
+                WorkspaceAccessScopeAssignment.id == payload.scope_assignment_id,
+                WorkspaceAccessScopeAssignment.assignment_id == assignment.id,
+                WorkspaceAccessScopeAssignment.workspace_id == workspace_id,
+                WorkspaceAccessScopeAssignment.domain_key == domain,
+            )
+            .with_for_update()
+            .one_or_none()
+        )
+        if scope is None:
+            raise HTTPException(status_code=409, detail="Select a resource scope belonging to this member's active grant in the selected domain.")
+
+        scope_starts = as_utc(getattr(scope, "effective_at", None))
+        scope_expires = as_utc(getattr(scope, "expires_at", None))
+        if scope_starts is not None and scope_starts > now:
+            raise HTTPException(status_code=409, detail="The selected domain scope is not yet effective.")
+        if scope_expires is not None and scope_expires <= now:
+            raise HTTPException(status_code=409, detail="The selected domain scope has expired.")
+
+        base_grants = (
             db.query(WorkspaceDomainAccessGrant)
             .filter(
                 WorkspaceDomainAccessGrant.assignment_id == assignment.id,
                 WorkspaceDomainAccessGrant.workspace_id == workspace_id,
-                WorkspaceDomainAccessGrant.domain_key == "public_trust_layer",
+                WorkspaceDomainAccessGrant.domain_key == domain,
+                WorkspaceDomainAccessGrant.scope_assignment_id == scope.id,
                 WorkspaceDomainAccessGrant.access_level == "operating",
                 WorkspaceDomainAccessGrant.status == "active",
             )
             .with_for_update()
             .all()
         )
-        if len(operating_grants) != 1:
-            raise HTTPException(status_code=409, detail="PTL Operating access must resolve to exactly one active domain grant.")
-        base_grant = operating_grants[0]
-        scope = (
-            db.query(WorkspaceAccessScopeAssignment)
-            .filter(
-                WorkspaceAccessScopeAssignment.id == base_grant.scope_assignment_id,
-                WorkspaceAccessScopeAssignment.assignment_id == assignment.id,
-                WorkspaceAccessScopeAssignment.workspace_id == workspace_id,
-            )
-            .with_for_update()
-            .one_or_none()
-        )
-        if (
-            scope is None
-            or scope.scope_kind != "workspace"
-            or scope.resource_kind is not None
-            or scope.resource_id is not None
-            or scope.domain_key not in (None, "public_trust_layer")
-        ):
-            raise HTTPException(status_code=409, detail="PTL Operating does not have one valid workspace-wide scope; no request was created.")
+        if len(base_grants) != 1:
+            raise HTTPException(status_code=409, detail="A matching active Operating grant is required for the selected domain and scope.")
+        base_grant = base_grants[0]
+        base_expires = as_utc(getattr(base_grant, "expires_at", None))
+        if base_expires is not None and base_expires <= now:
+            raise HTTPException(status_code=409, detail="The matching base domain grant has expired.")
 
-        for temporal_row, label in ((base_grant, "PTL Operating grant"), (scope, "PTL scope")):
-            effective_at = getattr(temporal_row, "effective_at", None)
-            expires_at = getattr(temporal_row, "expires_at", None)
-            if effective_at is not None and effective_at > now:
-                raise HTTPException(status_code=409, detail=f"The {label} is not yet effective.")
-            if expires_at is not None and expires_at <= now:
-                raise HTTPException(status_code=409, detail=f"The {label} has expired.")
+        requested_expiry = as_utc(payload.expires_at)
+        expiry_bounds = [
+            value for value in (assignment_expires, scope_expires, base_expires)
+            if value is not None
+        ]
+        maximum_expiry = min(expiry_bounds) if expiry_bounds else None
+        if requested_expiry is not None and requested_expiry <= now:
+            raise HTTPException(status_code=422, detail="The requested elevated permission expiry must be in the future.")
+        if requested_expiry is not None and maximum_expiry is not None and requested_expiry > maximum_expiry:
+            raise HTTPException(status_code=422, detail="The elevated permission cannot outlive its member assignment, domain grant or selected scope.")
+        bounded_expiry = requested_expiry or maximum_expiry
 
         existing = (
             db.query(WorkspaceElevatedPermissionGrant)
@@ -974,38 +901,30 @@ def request_self_ptl_approval_v2(
                 WorkspaceElevatedPermissionGrant.assignment_id == assignment.id,
                 WorkspaceElevatedPermissionGrant.workspace_id == workspace_id,
                 WorkspaceElevatedPermissionGrant.scope_assignment_id == scope.id,
-                WorkspaceElevatedPermissionGrant.domain_key == "public_trust_layer",
-                WorkspaceElevatedPermissionGrant.action_key == "approve",
-                WorkspaceElevatedPermissionGrant.status.in_(["pending_approval", "active"]),
+                WorkspaceElevatedPermissionGrant.domain_key == domain,
+                WorkspaceElevatedPermissionGrant.action_key == action,
+                WorkspaceElevatedPermissionGrant.status.in_(["pending_approval", "active", "suspended"]),
             )
             .with_for_update()
             .all()
         )
         live_existing = [
             row for row in existing
-            if row.expires_at is None or row.expires_at > now
+            if row.expires_at is None or as_utc(row.expires_at) > now
         ]
         if live_existing:
-            raise HTTPException(status_code=409, detail="A PTL Approve request or active grant already exists for this assignment and scope.")
+            raise HTTPException(status_code=409, detail="A pending request or live elevated grant already exists for this domain, action and scope.")
 
-        expiries = [
-            value for value in (
-                getattr(assignment, "expires_at", None),
-                getattr(base_grant, "expires_at", None),
-                getattr(scope, "expires_at", None),
-            ) if value is not None
-        ]
-        bounded_expiry = min(expiries) if expiries else None
         grant = WorkspaceElevatedPermissionGrant(
             grant_key=token_hex(24),
             assignment_id=assignment.id,
             workspace_id=workspace_id,
-            domain_key="public_trust_layer",
-            action_key="approve",
+            domain_key=domain,
+            action_key=action,
             scope_assignment_id=scope.id,
             founder_bootstrap_id=None,
             status="pending_approval",
-            requested_by_user_id=actor_id,
+            requested_by_user_id=int(access.user_id),
             granted_by_user_id=None,
             approved_by_user_id=None,
             decided_by_user_id=None,
@@ -1022,7 +941,7 @@ def request_self_ptl_approval_v2(
             event_type="workspace_elevated_permission_requested",
             entity_type="workspace_elevated_permission_grant",
             entity_id=str(grant.id),
-            actor_id=str(actor_id),
+            actor_id=str(access.user_id),
             workspace_id=str(workspace_id),
             provenance_scope="WORKSPACE",
             old_state={"status": None},
@@ -1030,27 +949,30 @@ def request_self_ptl_approval_v2(
                 "grant_id": int(grant.id),
                 "workspace_id": workspace_id,
                 "membership_id": int(membership.id),
-                "requester_user_id": actor_id,
+                "member_user_id": user_id,
+                "requester_user_id": int(access.user_id),
                 "assignment_id": int(assignment.id),
                 "assignment_version": int(assignment.assignment_version),
-                "domain": "public_trust_layer",
-                "action": "approve",
+                "domain": domain,
+                "action": action,
                 "scope_assignment_id": int(scope.id),
                 "status": "pending_approval",
                 "expires_at": bounded_expiry.isoformat() if bounded_expiry else None,
             },
-            metadata={"source": "members_v2_self_service_request", "assignment_replaced": False},
+            metadata={"source": "members_v2_edit_identity_access", "assignment_preserved": True},
             commit=False,
         )
         db.commit()
         return {
             "grant_id": int(grant.id),
             "workspace_id": workspace_id,
-            "requester_user_id": actor_id,
+            "member_user_id": user_id,
+            "requested_by_user_id": int(access.user_id),
             "assignment_id": int(assignment.id),
             "assignment_version": int(assignment.assignment_version),
-            "domain": "public_trust_layer",
-            "action": "approve",
+            "domain": domain,
+            "action": action,
+            "scope_assignment_id": int(scope.id),
             "status": "pending_approval",
             "expires_at": bounded_expiry.isoformat() if bounded_expiry else None,
             "assignment_preserved": True,
@@ -1059,12 +981,13 @@ def request_self_ptl_approval_v2(
     except HTTPException:
         db.rollback()
         raise
-    except IntegrityError:
+    except IntegrityError as exc:
         db.rollback()
-        raise HTTPException(status_code=409, detail="The PTL Approve request conflicted with a concurrent change. Refresh and retry.")
+        raise HTTPException(status_code=409, detail="The elevated permission request conflicted with another change. Refresh and retry.") from exc
     except Exception:
         db.rollback()
         raise
+
 
 @router.get("/workspaces/{workspace_id}/members/{user_id}/history")
 def get_workspace_member_access_history_v2(

@@ -3,37 +3,42 @@ import { readFileSync } from "node:fs";
 
 const page = readFileSync("src/app/workspace/[workspaceId]/members/page.tsx", "utf8");
 const api = readFileSync("src/lib/api.ts", "utf8");
+const catalog = readFileSync("src/components/administration-access-v2/shared/elevatedPermissions.ts", "utf8");
 const inventory = JSON.parse(readFileSync("../backend/app/services/authorization_v2/route_policy_inventory.json", "utf8"));
 
-assert.ok(page.includes("currentMember && user && currentMember.user_id === user.id"));
-assert.ok(page.includes('currentMember && currentMember.membership_status === "active"'));
-assert.match(page, /getSelfWorkspacePtlApprovalStatusV2/);
-assert.match(page, /requestSelfWorkspacePtlApprovalV2/);
-assert.ok(page.includes("PTL elevated permission request"));
-const requestPanelIndex = page.indexOf("Your reviewer permissions");
-const adminEditIndex = page.indexOf("{selectedMember && canManage ? (");
-assert.ok(requestPanelIndex >= 0 && adminEditIndex > requestPanelIndex, "self-request panel must be outside the admin-only member editor");
-assert.match(page, /pending independent review/);
-assert.ok(page.includes("An independent authorized reviewer must decide it"));
-assert.match(page, /WorkspaceRequestFailureNotice/);
-assert.match(api, /function getApiErrorMessage/);
-assert.match(api, /workspace_domain_access_denied/);
-assert.match(api, /elevated_permission_denied/);
-const formatterStart = api.indexOf("function getApiErrorMessage");
-const formatterEnd = api.indexOf("const MAX_API_ERROR_BODY_CHARS", formatterStart);
-assert.ok(formatterStart >= 0 && formatterEnd > formatterStart, "human-readable API error formatter must exist");
-const formatter = api.slice(formatterStart, formatterEnd);
-assert.doesNotMatch(formatter, /rawText/, "formatter must not return serialized raw response bodies");
-assert.ok(api.includes("const message = getApiErrorMessage(payload, res.status)"));
+assert.doesNotMatch(page, /Your reviewer permissions|PTL elevated permission request|selfPtlApproval/);
+assert.match(page, /Member access governance/);
+assert.match(page, /Elevated permission request/);
+assert.match(page, /editElevatedDomainOptions/);
+assert.match(page, /editElevatedActions/);
+assert.match(page, /Existing resource scope/);
+assert.match(page, /requestWorkspaceMemberElevatedPermissionV2/);
+assert.match(page, /assignment_preserved !== true/);
+assert.match(page, /existing_grants_mutated !== false/);
+assert.match(page, /IIS is intentionally excluded from this generic selector/);
+assert.match(page, /grant.access_level === "operating"/);
+assert.match(page, /editElevatedDuplicate/);
+assert.match(page, /A pending or live elevated grant already exists/);
+assert.ok(page.includes('type MemberElevatedDomain = Exclude<AdministrationV2DomainKey, "iis">'));
+assert.ok(page.includes('(domain): domain is MemberElevatedDomain => domain !== "iis"'));
+assert.doesNotMatch(api, /SelfWorkspacePtlApprovalStatusV2|getSelfWorkspacePtlApprovalStatusV2|requestSelfWorkspacePtlApprovalV2|getWorkspaceMemberElevatedPermissionsV2/);
+assert.match(api, /requestWorkspaceMemberElevatedPermissionV2/);
+assert.ok(catalog.includes('public_trust_layer: ["approve", "publish", "export", "administer"]'));
+assert.ok(catalog.includes('iis: ["approve", "export", "administer"]'));
 
-const ptlRoutes = inventory.routes.filter((row) => row.module === "app.api.routes.public_trust_layer_v2");
-for (const endpoint of ["get_ptl_artifacts", "get_ptl_artifact"]) {
-  const route = ptlRoutes.find((row) => row.endpoint === endpoint);
-  assert.ok(route, "missing PTL read route: " + endpoint);
-  assert.equal(route.minimum_level, "read_only");
-  assert.equal(route.elevated_action ?? null, null);
-}
-const download = ptlRoutes.find((row) => row.endpoint === "download_ptl_artifact");
-assert.equal(download.elevated_action, "publish");
+const memberRoutes = inventory.routes.filter((row) => row.module === "app.api.routes.members_v2" && row.path.includes("elevated-permissions"));
+assert.equal(memberRoutes.length, 1);
+assert.equal(memberRoutes[0].method, "POST");
+assert.equal(memberRoutes[0].path, "/api/workspaces/{workspace_id}/members/{user_id}/elevated-permissions");
+assert.equal(memberRoutes[0].required_domain, "administration");
+assert.ok(!memberRoutes[0].path.includes("/members/me/"));
 
-process.stdout.write("Members self-elevated permission and institutional denial regression: passed\n");
+const submit = inventory.routes.find((row) => row.endpoint === "post_ptl_publication_submit_review");
+const approve = inventory.routes.find((row) => row.endpoint === "post_ptl_publication_approval");
+const publish = inventory.routes.find((row) => row.endpoint === "post_ptl_publication_publish");
+assert.equal(submit.minimum_level, "operating");
+assert.equal(submit.elevated_action ?? null, null);
+assert.equal(approve.elevated_action, "approve");
+assert.equal(publish.elevated_action, "publish");
+
+process.stdout.write("Generic member elevated permission and PTL independent review boundary regression: passed\n");

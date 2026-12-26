@@ -1149,21 +1149,6 @@ export type AdministrationV2ElevatedRequest = {
   expires_at?: string | null;
 };
 
-export type SelfWorkspacePtlApprovalStatusV2 = {
-  eligible: boolean;
-  can_request: boolean;
-  workspace_id: number;
-  membership_id: number;
-  requester_user_id: number;
-  assignment_id: number;
-  assignment_version: number;
-  domain: "public_trust_layer";
-  action: "approve";
-  grant_id: number | null;
-  requested_by_user_id: number | null;
-  status: "pending_approval" | "active" | "rejected" | "revoked" | "expired" | "suspended" | null;
-  expires_at: string | null;
-};
 export type AdministrationV2MemberAccess = {
   assignment_id: number | null;
   assignment_version: number | null;
@@ -11878,15 +11863,33 @@ export const api = {
     );
   },
 
-  getSelfWorkspacePtlApprovalStatusV2: async (workspaceId: number): Promise<SelfWorkspacePtlApprovalStatusV2> => {
-    return apiFetch<SelfWorkspacePtlApprovalStatusV2>(
-      withDevUser(`/workspaces/${workspaceId}/members/me/elevated-permissions`),
-      { method: "GET" }
-    );
-  },
-  requestSelfWorkspacePtlApprovalV2: async (workspaceId: number, payload: { reason: string }) => {
-    return apiFetch<{ grant_id: number; status: string; assignment_id: number; assignment_version: number; assignment_preserved: boolean; existing_grants_mutated: boolean }>(
-      withDevUser(`/workspaces/${workspaceId}/members/me/elevated-permissions`),
+  requestWorkspaceMemberElevatedPermissionV2: async (
+    workspaceId: number,
+    userId: number,
+    payload: {
+      domain: AdministrationV2DomainKey;
+      action: AdministrationV2ElevatedAction;
+      scope_assignment_id: number;
+      reason: string;
+      expires_at?: string | null;
+    },
+  ) => {
+    return apiFetch<{
+      grant_id: number;
+      workspace_id: number;
+      member_user_id: number;
+      requested_by_user_id: number;
+      assignment_id: number;
+      assignment_version: number;
+      domain: AdministrationV2DomainKey;
+      action: AdministrationV2ElevatedAction;
+      scope_assignment_id: number;
+      status: string;
+      expires_at: string | null;
+      assignment_preserved: boolean;
+      existing_grants_mutated: boolean;
+    }>(
+      withDevUser(`/workspaces/${workspaceId}/members/${userId}/elevated-permissions`),
       { method: "POST", body: JSON.stringify(payload) }
     );
   },

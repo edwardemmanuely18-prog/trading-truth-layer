@@ -52,9 +52,15 @@ class ElevatedPermissionInput(BaseModel):
     scope: AccessScopeInput = Field(default_factory=AccessScopeInput)
     reason: str = Field(min_length=10, max_length=2000)
     expires_at: datetime | None = None
-class WorkspaceSelfPtlApprovalRequest(BaseModel):
-    """Authenticated member's request for workspace-scoped PTL Approve only."""
+
+
+class WorkspaceMemberElevatedPermissionRequest(BaseModel):
+    """Administration request for one catalogued domain/action on an existing scope."""
+    domain: DomainKey
+    action: ElevatedAction
+    scope_assignment_id: int = Field(gt=0)
     reason: str = Field(min_length=10, max_length=2000)
+    expires_at: datetime | None = None
 
 
 class WorkspaceMemberInviteV2(BaseModel):

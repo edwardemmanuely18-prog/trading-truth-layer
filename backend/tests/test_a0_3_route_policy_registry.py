@@ -173,7 +173,7 @@ def test_registry_inventory_covers_every_registered_endpoint_and_records_securit
         assert len(observed_bindings) == 1, (
             row["route_id"], policy_id, sorted(dependencies), sorted(accepted_bindings)
         )
-    assert sum(row["coverage_status"] == "existing_v2_dependency_review" for row in ROUTE_INVENTORY) == 121
+    assert sum(row["coverage_status"] == "existing_v2_dependency_review" for row in ROUTE_INVENTORY) == 119
     assert sum(row["coverage_status"] == "v2_dependency_alias_resolved_review_required" for row in ROUTE_INVENTORY) == 171
     assert sum(row.get("lifecycle_class") == "legacy_compatibility" for row in ROUTE_INVENTORY) == 7
     inventory_payload = json.loads(
@@ -207,7 +207,7 @@ def test_registry_inventory_covers_every_registered_endpoint_and_records_securit
             "public_bearer_contract_verified",
         }
         for row in ROUTE_INVENTORY
-    ) == 423  # Includes unresolved Agent bearer-token and device-code contract reviews; one unused dashboard alias was retired.
+    ) == 424  # Includes unresolved Agent bearer-token and device-code contract reviews; current route debt is counted from the reconciled inventory.
 
 
 def test_workspace_settings_routes_are_accounted_for_without_rewriting_their_current_rollout_status():
@@ -424,7 +424,7 @@ def test_live_fastapi_route_graph_matches_the_source_controlled_inventory():
     # overview entitlement gate. IIS Action Oversight retains _IIS_READ and the
     # purpose-bound case authorization service. Neither adds a new route-policy grant.
     # WLC lifecycle routes remain policy-registry coverage, not dependency-alias guards.
-    assert report.existing_v2_guard_route_count == 292
+    assert report.existing_v2_guard_route_count == 290
     assert report.v2_dependency_alias_route_count == 171
     assert report.dependency_alias_bindings_missing == ()
     assert report.account_session_guard_route_count == 8
@@ -434,7 +434,7 @@ def test_live_fastapi_route_graph_matches_the_source_controlled_inventory():
     assert report.resource_scope_review_required_count == 0
     assert report.policy_bindings_missing == ()
     assert report.legacy_compatibility_route_count == 7
-    assert report.security_review_required_count == 419
+    assert report.security_review_required_count == 420
     assert report.platform_owner_guard_route_count == 1
     assert report.platform_owner_guard_bindings_missing == ()
     assert report.public_verification_access_gate_route_count == 2
@@ -451,12 +451,12 @@ def test_reconciled_inventory_preserves_retired_v1_routes_and_adds_live_routes()
     assert payload["schema_version"] == 2
     assert payload["route_registration_count"] == len(payload["routes"])
     assert payload["unique_method_path_count"] == len({(row["method"], row["path"]) for row in payload["routes"]})
-    assert payload["retired_route_count"] == 19
-    assert len(payload["retired_routes"]) == 19
+    assert payload["retired_route_count"] == 21
+    assert len(payload["retired_routes"]) == 21
     active_ids = {row["route_id"] for row in payload["routes"]}
     retired_ids = {row["route_id"] for row in payload["retired_routes"]}
     assert len(active_ids) == len(payload["routes"])
-    assert len(retired_ids) == 19
+    assert len(retired_ids) == 21
     assert not (active_ids & retired_ids)
     assert sum(row["module"] == "app.api.routes.billing" for row in payload["retired_routes"]) == 15
     import_center_v1_ids = {
@@ -489,51 +489,57 @@ def test_reconciled_inventory_preserves_retired_v1_routes_and_adds_live_routes()
 
 
 
-def test_members_v2_ptl_self_elevated_permission_routes_are_inventoried_under_existing_workspace_guard():
+def test_members_v2_generic_elevated_permission_request_is_inventoried_under_administration_guard():
     import json
     inventory_path = BACKEND_ROOT / "app/services/authorization_v2/route_policy_inventory.json"
     payload = json.loads(inventory_path.read_text(encoding="utf-8"))
     rows = [
         row for row in payload["routes"]
         if row.get("module") == "app.api.routes.members_v2"
-        and row.get("endpoint") in {
-            "get_self_ptl_approval_status_v2",
-            "request_self_ptl_approval_v2",
-        }
+        and row.get("endpoint") == "request_workspace_member_elevated_permission_v2"
     ]
-    assert len(rows) == 2
-    expected = {
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["method"] == "POST"
+    assert row["path"] == "/api/workspaces/{workspace_id}/members/{user_id}/elevated-permissions"
+    assert row["policy_id"] is None
+    assert row["required_domain"] == "administration"
+    assert row["minimum_level"] == "operating"
+    assert row["security_class"] == "workspace_user"
+    assert row["coverage_status"] == "administration_commercial_entitlement_integration_pending_acceptance"
+    required_dependencies = {
+        "get_db",
+        "require_v2_capability_membership_manage_and_optional_mapped_entitlement_feature_administration_page_members_access",
+        "require_v2_elevated_permission_administration_administer",
+        "require_v2_optional_mapped_entitlement_feature_administration_members_manage",
+    }
+    assert required_dependencies.issubset(set(row["dependencies"]))
+    assert row["route_id"] == "POST|/api/workspaces/{workspace_id}/members/{user_id}/elevated-permissions|app.api.routes.members_v2.request_workspace_member_elevated_permission_v2"
+
+    retired = [
+        item for item in payload["retired_routes"]
+        if item.get("module") == "app.api.routes.members_v2"
+        and item.get("path") == "/api/workspaces/{workspace_id}/members/me/elevated-permissions"
+    ]
+    assert {(item["method"], item["endpoint"]) for item in retired} == {
         ("GET", "get_self_ptl_approval_status_v2"),
         ("POST", "request_self_ptl_approval_v2"),
     }
-    assert {(row["method"], row["endpoint"]) for row in rows} == expected
-    required_dependencies = {
-        "get_current_user",
-        "get_db",
-        "get_v2_workspace_authorization",
-        "require_v2_domain_public_trust_layer_operating",
-    }
-    for row in rows:
-        assert row["path"] == "/api/workspaces/{workspace_id}/members/me/elevated-permissions"
-        assert row["policy_id"] is None
-        assert row["required_domain"] == "public_trust_layer"
-        assert row["minimum_level"] == "operating"
-        assert row["security_class"] == "workspace_user"
-        assert row["coverage_status"] == "existing_v2_dependency_review"
-        assert required_dependencies.issubset(set(row["dependencies"]))
-        assert row["route_id"] in {"GET|/api/workspaces/{workspace_id}/members/me/elevated-permissions|app.api.routes.members_v2.get_self_ptl_approval_status_v2", "POST|/api/workspaces/{workspace_id}/members/me/elevated-permissions|app.api.routes.members_v2.request_self_ptl_approval_v2"}
+    assert all(item["retirement_status"] == "replaced_by_generic_admin_managed_member_elevated_permission" for item in retired)
+
     assert payload["router_registration_count"] == 64
     assert payload["route_registration_count"] == len(payload["routes"])
-    assert payload["unique_method_path_count"] == len({(row["method"], row["path"]) for row in payload["routes"]})
+    assert payload["unique_method_path_count"] == len({(item["method"], item["path"]) for item in payload["routes"]})
     event = next(
         item for item in reversed(payload["reconciliation_history"])
-        if item.get("change") == "members_v2_ptl_self_elevated_permission_route_inventory_reconciliation"
+        if item.get("change") == "members_v2_generic_elevated_permission_route_reconciliation"
     )
-    assert event["change"] == "members_v2_ptl_self_elevated_permission_route_inventory_reconciliation"
-    assert set(event["added_active_routes"]) == {"GET|/api/workspaces/{workspace_id}/members/me/elevated-permissions|app.api.routes.members_v2.get_self_ptl_approval_status_v2", "POST|/api/workspaces/{workspace_id}/members/me/elevated-permissions|app.api.routes.members_v2.request_self_ptl_approval_v2"}
-    assert event["policy_bindings"]["formal_route_policy_added"] is False
-
-
+    assert set(event["added_active_routes"]) == {row["route_id"]}
+    assert set(event["retired_active_routes"]) == {
+        "GET|/api/workspaces/{workspace_id}/members/me/elevated-permissions|app.api.routes.members_v2.get_self_ptl_approval_status_v2",
+        "POST|/api/workspaces/{workspace_id}/members/me/elevated-permissions|app.api.routes.members_v2.request_self_ptl_approval_v2",
+    }
+    assert event["policy_bindings"]["generic_member_elevated_permission"]["formal_route_policy_added"] is False
 def test_iis_handlers_attach_the_predeclared_operation_capability_aliases():
     import ast
     inventory_path = BACKEND_ROOT / "app/services/authorization_v2/route_policy_inventory.json"
@@ -682,7 +688,7 @@ def test_reconciled_route_registry_remains_covered_but_not_authorization_ready()
     assert report.stale_inventory_entries == ()
     assert report.dependency_alias_bindings_missing == ()
     assert report.policy_bindings_missing == ()
-    assert report.security_review_required_count == 419
+    assert report.security_review_required_count == 420
     assert report.authorization_ready is False
 
 
@@ -834,7 +840,7 @@ def test_batch_d_live_route_graph_reconciliation_preserves_agent_and_entitlement
     assert desktop_binding["minimum_level"] == "operating"
     assert len(payload["routes"]) == payload["route_registration_count"]
     assert payload["unique_method_path_count"] == len({(row["method"], row["path"]) for row in payload["routes"]})
-    assert payload["retired_route_count"] == 19
+    assert payload["retired_route_count"] == 21
 
 
 def test_main_py_uses_only_the_canonical_api_dashboard_summary_route():
