@@ -153,19 +153,10 @@ def _workspace_administrator_has_decision_authority(
     if baseline_grant is None:
         return False
 
-    # An ambiguous legacy Administration override must never be treated as
-    # delegated approval authority, even when an underlying Operating grant
-    # is also present.
-    administration_overrides = db.query(WorkspaceDomainAccessGrant.id).filter(
-        WorkspaceDomainAccessGrant.assignment_id == assignment.id,
-        WorkspaceDomainAccessGrant.workspace_id == workspace_id,
-        WorkspaceDomainAccessGrant.domain_key == "administration",
-        WorkspaceDomainAccessGrant.grant_source == "override",
-        WorkspaceDomainAccessGrant.status.in_(["active", "suspended"]),
-    ).first()
-    if administration_overrides is not None:
-        return False
-
+    # Eligibility is determined by the canonical profile baseline and the
+    # member's currently effective workspace-wide Operating grant below.
+    # Do not reject solely because a legacy grant is labelled "override":
+    # equivalent Operating grants can be present on older profile assignments.
     # Require the member's currently effective grant to remain workspace-wide
     # Administration: Operating. A restricted, expired, suspended or changed
     # assignment cannot retain delegated decision authority.
