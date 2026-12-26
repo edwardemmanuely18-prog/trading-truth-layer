@@ -1,0 +1,134 @@
+import { apiFetch } from "./api";
+
+export type FeedbackOption = { code: string; display_name: string };
+export type FeedbackField = {
+  key: string;
+  label: string;
+  field_type: string;
+  required: boolean;
+  max_length?: number;
+  help_text?: string;
+  default?: string | boolean;
+  visible_for?: string[];
+  options?: Array<string | FeedbackOption>;
+};
+export type FeedbackForm = { type_code: string; display_name: string; description: string; fields: FeedbackField[] };
+export type FeedbackCatalogue = {
+  version: string;
+  common_fields: FeedbackField[];
+  forms: FeedbackForm[];
+  categories: { TYPE: FeedbackOption[]; SENTIMENT: FeedbackOption[]; PRODUCT_AREA: FeedbackOption[]; FREQUENCY: FeedbackOption[] };
+  attachments: { enabled: boolean; state: string; instruction?: string };
+  security_privacy?: { ordinary_intake_available: boolean; instruction: string };
+};
+export type FeedbackMessage = {
+  message_id: string;
+  author_kind: "CUSTOMER" | "TTL_STAFF" | "SYSTEM";
+  body_text: string;
+  created_at: string;
+};
+export type FeedbackTimelineEvent = {
+  event_id: string;
+  event_code: "SUBMITTED" | "WITHDRAWAL_REQUESTED";
+  occurred_at: string;
+};
+export type FeedbackAttachment = {
+  attachment_id: string;
+  filename: string;
+  media_type: string;
+  byte_length: number;
+  scan_status: "CLEAN";
+  scanned_at: string;
+  retention_expires_at: string | null;
+  download_path: string;
+};
+export type FeedbackItem = {
+  feedback_id: string;
+  workspace_id: number;
+  public_reference: string;
+  feedback_type_code: string;
+  sentiment_code: string;
+  product_area_code: string;
+  title: string;
+  description: string;
+  expected_outcome: string | null;
+  actual_outcome: string | null;
+  reproduction_steps: string | null;
+  frequency_code: string | null;
+  user_impact: string | null;
+  form_version: string;
+  form_answers: Record<string, string>;
+  visibility: "PRIVATE" | "WORKSPACE_SHARED";
+  customer_status_label: string;
+  customer_status_summary: string | null;
+  customer_reply_allowed: boolean;
+  customer_decision_code: string | null;
+  customer_decision_rationale: string | null;
+  created_at: string;
+  updated_at: string;
+  row_version: number;
+  messages: FeedbackMessage[];
+  timeline_events: FeedbackTimelineEvent[];
+  attachments: FeedbackAttachment[];
+};
+export type FeedbackList = { items: FeedbackItem[]; limit: number; next_cursor: string | null };
+export type FeedbackPayload = {
+  feedback_type_code: string;
+  sentiment_code: string;
+  product_area_code: string;
+  title: string;
+  description: string;
+  expected_outcome: string | null;
+  actual_outcome: string | null;
+  reproduction_steps: string | null;
+  frequency_code: string | null;
+  user_reported_impact: string | null;
+  user_impact: string | null;
+  visibility: "PRIVATE" | "WORKSPACE_SHARED";
+  allow_contact: boolean;
+  contact_channel: "IN_APP";
+  route_key: "feedback.centre";
+  form_answers: Record<string, string>;
+};
+function feedbackBase(workspaceId: number) {
+  if (!Number.isSafeInteger(workspaceId) || workspaceId < 1) throw new Error("A valid workspace ID is required.");
+  return "/workspaces/" + workspaceId + "/feedback/v1";
+}
+export function getFeedbackCatalogue(workspaceId: number) {
+  return apiFetch<FeedbackCatalogue>(feedbackBase(workspaceId) + "/forms", { method: "GET", cache: "no-store" });
+}
+export function listFeedback(workspaceId: number, cursor?: string | null, limit = 25) {
+  const query = new URLSearchParams({ limit: String(limit) });
+  if (cursor) query.set("cursor", cursor);
+  return apiFetch<FeedbackList>(feedbackBase(workspaceId) + "/items?" + query.toString(), { method: "GET", cache: "no-store" });
+}
+export function getFeedback(workspaceId: number, feedbackId: string) {
+  return apiFetch<FeedbackItem>(feedbackBase(workspaceId) + "/items/" + encodeURIComponent(feedbackId), { method: "GET", cache: "no-store" });
+}
+export function submitFeedback(workspaceId: number, payload: FeedbackPayload, version: string, idempotencyKey: string) {
+  return apiFetch<{ feedback_id: string; public_reference: string; workflow_status: string; duplicate_request: boolean }>(
+    feedbackBase(workspaceId) + "/items",
+    { method: "POST", headers: { "Idempotency-Key": idempotencyKey, "Feedback-Form-Version": version }, body: JSON.stringify(payload) },
+  );
+}
+export function replyToFeedback(workspaceId: number, feedbackId: string, bodyText: string) {
+  return apiFetch<{ message_id: string }>(
+    feedbackBase(workspaceId) + "/items/" + encodeURIComponent(feedbackId) + "/messages",
+    { method: "POST", body: JSON.stringify({ body_text: bodyText }) },
+  );
+}
+export type FeedbackWithdrawalResponse = {
+  feedback_id: string;
+  event_id: string;
+  workflow_status: string;
+  withdrawal_requested: boolean;
+  duplicate_request: boolean;
+  requested_at: string;
+};
+
+export function withdrawFeedback(workspaceId: number, feedbackId: string) {
+  return apiFetch<FeedbackWithdrawalResponse>(
+    feedbackBase(workspaceId) + "/items/" + encodeURIComponent(feedbackId) + "/withdraw",
+    { method: "POST" },
+  );
+}

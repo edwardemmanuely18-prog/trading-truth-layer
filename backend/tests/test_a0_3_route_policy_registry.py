@@ -84,7 +84,7 @@ def test_shared_route_policy_rejects_inconsistent_access_contracts(monkeypatch):
         registry_module._build_registry()
 
 def test_registry_inventory_covers_every_registered_endpoint_and_records_security_debt():
-    assert ROUTE_INVENTORY_SUMMARY["router_registration_count"] == 64
+    assert ROUTE_INVENTORY_SUMMARY["router_registration_count"] == 65
     assert ROUTE_INVENTORY_SUMMARY["route_registration_count"] == len(ROUTE_INVENTORY)
     assert ROUTE_INVENTORY_SUMMARY["unique_method_path_count"] == len({(row["method"], row["path"]) for row in ROUTE_INVENTORY})
     b3_routes = [
@@ -527,7 +527,7 @@ def test_members_v2_generic_elevated_permission_request_is_inventoried_under_adm
     }
     assert all(item["retirement_status"] == "replaced_by_generic_admin_managed_member_elevated_permission" for item in retired)
 
-    assert payload["router_registration_count"] == 64
+    assert payload["router_registration_count"] == 65
     assert payload["route_registration_count"] == len(payload["routes"])
     assert payload["unique_method_path_count"] == len({(item["method"], item["path"]) for item in payload["routes"]})
     event = next(
@@ -779,7 +779,7 @@ def test_operational_health_control_posture_route_reuses_dashboard_read_policy()
     payload = json.loads(payload_path.read_text(encoding="utf-8"))
     assert payload["route_registration_count"] == len(payload["routes"])
     assert payload["unique_method_path_count"] == len({(row["method"], row["path"]) for row in payload["routes"]})
-    assert payload["router_registration_count"] == 64
+    assert payload["router_registration_count"] == 65
     event = next(
         item for item in reversed(payload["reconciliation_history"])
         if item.get("change") == "dashboard_v2_operational_health_control_posture_route_reconciliation"
@@ -861,7 +861,7 @@ def test_main_py_uses_only_the_canonical_api_dashboard_summary_route():
     assert canonical[0]["path"] == "/api/dashboard-summary/{workspace_id}"
     assert len(retired) == 1
     assert retired[0]["retirement_status"] == "redundant_non_api_alias_removed_from_active_route_graph"
-    assert payload["router_registration_count"] == 64
+    assert payload["router_registration_count"] == 65
 
 
 
@@ -900,3 +900,24 @@ def test_ptl_artifact_read_routes_do_not_require_workspace_publish_elevation():
     assert publication["policy_id"] == "ptl.governance.publications.publish"
     assert publication["elevated_action"] == "publish"
     assert get_route_policy("ptl.governance.publications.publish").elevated_action.value == "publish"
+
+
+def test_feedback_centre_routes_are_feature_gated_and_inventoried():
+    inventory = json.loads(
+        (BACKEND_ROOT / "app/services/authorization_v2/route_policy_inventory.json").read_text(encoding="utf-8")
+    )
+    feedback = [
+        row for row in inventory["routes"]
+        if row.get("module") == "app.api.routes.feedback_centre_v1"
+    ]
+    assert len(feedback) == 12
+
+    customer = [row for row in feedback if row["security_class"] == "workspace_user"]
+    platform = [row for row in feedback if row["authorization_scope"] == "platform_feedback_manage_grant"]
+    assert len(customer) == 10
+    assert len(platform) == 2
+    assert all(row["coverage_status"] == "existing_v2_dependency_review" for row in customer)
+    assert all(row["resolved_dependency_names"] == ["require_v2_workspace_access"] for row in customer)
+    assert all(row["coverage_status"] == "auth_route_contract_review_required" for row in platform)
+    assert inventory["route_registration_count"] == 738
+    assert inventory["unique_method_path_count"] == 734

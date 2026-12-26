@@ -77,6 +77,14 @@ _CONTEXT_KEYS = (
     "iean_session_id",
     "iean_request_id",
     "iean_participant_id",
+    "feedback_platform_access",
+    "feedback_record_manage",
+    "feedback_respond_access",
+    "feedback_security_access",
+    "feedback_access_manage",
+    "feedback_shared_read",
+    "feedback_attachment_scan_access",
+    "feedback_attachment_purge_access",
 )
 
 _SET_CONTEXT_SQL = text(
@@ -107,7 +115,15 @@ _SET_CONTEXT_SQL = text(
         set_config('ttl.iean_invitation_id', :iean_invitation_id, true),
         set_config('ttl.iean_session_id', :iean_session_id, true),
         set_config('ttl.iean_request_id', :iean_request_id, true),
-        set_config('ttl.iean_participant_id', :iean_participant_id, true)
+        set_config('ttl.iean_participant_id', :iean_participant_id, true),
+        set_config('ttl.feedback_platform_access', :feedback_platform_access, true),
+        set_config('ttl.feedback_record_manage', :feedback_record_manage, true),
+        set_config('ttl.feedback_respond_access', :feedback_respond_access, true),
+        set_config('ttl.feedback_security_access', :feedback_security_access, true),
+        set_config('ttl.feedback_access_manage', :feedback_access_manage, true),
+        set_config('ttl.feedback_shared_read', :feedback_shared_read, true),
+        set_config('ttl.feedback_attachment_scan_access', :feedback_attachment_scan_access, true),
+        set_config('ttl.feedback_attachment_purge_access', :feedback_attachment_purge_access, true)
     """
 )
 
@@ -504,6 +520,14 @@ def set_rls_context(
     iean_session_id: Any = _UNSET,
     iean_request_id: Any = _UNSET,
     iean_participant_id: Any = _UNSET,
+    feedback_platform_access: Any = _UNSET,
+    feedback_record_manage: Any = _UNSET,
+    feedback_respond_access: Any = _UNSET,
+    feedback_security_access: Any = _UNSET,
+    feedback_access_manage: Any = _UNSET,
+    feedback_shared_read: Any = _UNSET,
+    feedback_attachment_scan_access: Any = _UNSET,
+    feedback_attachment_purge_access: Any = _UNSET,
 ) -> dict[str, str]:
     """Merge validated context values and apply them to the active transaction.
 
@@ -538,6 +562,14 @@ def set_rls_context(
         "iean_session_id": lambda v: _scope_id(v, "iean_session_id"),
         "iean_request_id": lambda v: _scope_id(v, "iean_request_id"),
         "iean_participant_id": lambda v: _scope_id(v, "iean_participant_id"),
+        "feedback_platform_access": lambda v: "true" if bool(v) else "",
+        "feedback_record_manage": lambda v: "true" if bool(v) else "",
+        "feedback_respond_access": lambda v: "true" if bool(v) else "",
+        "feedback_security_access": lambda v: "true" if bool(v) else "",
+        "feedback_access_manage": lambda v: "true" if bool(v) else "",
+        "feedback_shared_read": lambda v: "true" if bool(v) else "",
+        "feedback_attachment_scan_access": lambda v: "true" if bool(v) else "",
+        "feedback_attachment_purge_access": lambda v: "true" if bool(v) else "",
     }
     supplied = {
         "user_id": user_id,
@@ -566,6 +598,14 @@ def set_rls_context(
         "iean_session_id": iean_session_id,
         "iean_request_id": iean_request_id,
         "iean_participant_id": iean_participant_id,
+        "feedback_platform_access": feedback_platform_access,
+        "feedback_record_manage": feedback_record_manage,
+        "feedback_respond_access": feedback_respond_access,
+        "feedback_security_access": feedback_security_access,
+        "feedback_access_manage": feedback_access_manage,
+        "feedback_shared_read": feedback_shared_read,
+        "feedback_attachment_scan_access": feedback_attachment_scan_access,
+        "feedback_attachment_purge_access": feedback_attachment_purge_access,
     }
     for key, value in supplied.items():
         if value is _UNSET:
@@ -801,6 +841,61 @@ def set_rls_auth_throttle_context(session: Session, key_hashes: Iterable[str]) -
         **_clear_iean_context_kwargs(),
     )
 
+
+
+def set_rls_feedback_context(
+    session: Session,
+    *,
+    platform_access: bool = False,
+    record_manage: bool = False,
+    respond_access: bool = False,
+    security_access: bool = False,
+    access_manage: bool = False,
+    shared_read: bool = False,
+    attachment_scan_access: bool = False,
+    attachment_purge_access: bool = False,
+) -> dict[str, str]:
+    """Set request-local Feedback Centre RLS context after server authorization.
+
+    This helper does not authenticate or authorize. Callers must first resolve
+    an authenticated user and, for platform flags, verify the matching active
+    ttl_feedback_platform_access_grants_v1 row. It must never be driven by
+    request-body/query values. PostgreSQL receives the values with
+    transaction-local set_config(..., true); the session hook reapplies them
+    only for this request-bound SQLAlchemy Session.
+    """
+    values = context_values(session)
+    if not values.get("user_id"):
+        raise RuntimeError("FEEDBACK_RLS_CONTEXT_REQUIRES_VERIFIED_USER")
+    if values.get("api_client_id"):
+        raise RuntimeError("FEEDBACK_RLS_CONTEXT_REQUIRES_INTERNAL_USER")
+    if record_manage and not platform_access:
+        raise RuntimeError("FEEDBACK_RECORD_MANAGE_REQUIRES_PLATFORM_CONTEXT")
+    if respond_access and not platform_access:
+        raise RuntimeError("FEEDBACK_RESPOND_ACCESS_REQUIRES_PLATFORM_CONTEXT")
+    if security_access and not platform_access:
+        raise RuntimeError("FEEDBACK_SECURITY_CONTEXT_REQUIRES_PLATFORM_CONTEXT")
+    if access_manage and not platform_access:
+        raise RuntimeError("FEEDBACK_ACCESS_MANAGE_REQUIRES_PLATFORM_CONTEXT")
+    if shared_read and not values.get("workspace_id"):
+        raise RuntimeError("FEEDBACK_SHARED_READ_REQUIRES_VERIFIED_WORKSPACE")
+    if attachment_scan_access and not values.get("workspace_id"):
+        raise RuntimeError("FEEDBACK_ATTACHMENT_SCAN_REQUIRES_VERIFIED_WORKSPACE")
+    if attachment_purge_access and not (platform_access and record_manage):
+        raise RuntimeError("FEEDBACK_ATTACHMENT_PURGE_REQUIRES_PLATFORM_MANAGE_CONTEXT")
+    if attachment_purge_access and attachment_scan_access:
+        raise RuntimeError("FEEDBACK_ATTACHMENT_PURGE_AND_SCAN_SCOPES_ARE_MUTUALLY_EXCLUSIVE")
+    return set_rls_context(
+        session,
+        feedback_platform_access=platform_access,
+        feedback_record_manage=record_manage,
+        feedback_respond_access=respond_access,
+        feedback_security_access=security_access,
+        feedback_access_manage=access_manage,
+        feedback_shared_read=shared_read,
+        feedback_attachment_scan_access=attachment_scan_access,
+        feedback_attachment_purge_access=attachment_purge_access,
+    )
 
 def set_rls_platform_user_directory_context(session: Session) -> dict[str, str]:
     """Enable the platform user-directory scope after platform-owner authorization."""
