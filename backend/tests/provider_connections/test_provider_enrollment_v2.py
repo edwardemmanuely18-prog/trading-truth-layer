@@ -569,6 +569,117 @@ def test_agent_connector_discovery_keeps_finalized_live_connector_and_excludes_e
     ) == []
 
 
+def test_finalized_connector_expired_credential_can_repair_same_key_without_reopening_enrollment(enrollment_context):
+    service, db = enrollment_context
+
+    private_key = Ed25519PrivateKey.generate()
+    public_key_pem = private_key.public_key().public_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PublicFormat.SubjectPublicKeyInfo,
+    ).decode("ascii")
+    created = _create(
+        service,
+        db,
+        provider_key="test_native",
+        idempotency_key="finalized-connector-renewal-0001",
+    )
+    attached = service.attach_connector(
+        db,
+        workspace_id=41,
+        enrollment_id=created["enrollment_id"],
+        user_id=72,
+        public_key=public_key_pem,
+        software_name="TTL Windows Agent",
+        software_version="1.0.0",
+        device_label="Customer workstation",
+    )
+    proof_message = base64.urlsafe_b64decode(
+        attached["proof_message"] + "=" * (-len(attached["proof_message"]) % 4)
+    )
+    signature = base64.urlsafe_b64encode(private_key.sign(proof_message)).decode("ascii").rstrip("=")
+    original_pair = service.pair_connector(
+        db,
+        workspace_id=41,
+        connector_id=attached["connector_id"],
+        challenge=attached["challenge"],
+        signature=signature,
+    )
+    connector = db.query(ProviderConnectorModel).filter_by(id=attached["connector_id"]).one()
+    enrollment = db.query(ProviderEnrollmentModel).filter_by(id=created["enrollment_id"]).one()
+
+    selected_account_ref = "b" * 64
+    binding = ProviderConnectionAccountBindingModel(
+        id="binding-finalized-renewal-0001",
+        workspace_id=41,
+        provider_connection_id="41:TestNative:renewal-connection",
+        enrollment_id=created["enrollment_id"],
+        connector_id=attached["connector_id"],
+        snapshot_id="snapshot-finalized-renewal-0001",
+        account_ref=selected_account_ref,
+        account_identity_ciphertext="encrypted-renewal-account-identity",
+        account_projection_json={"account_name": "Demo Main", "currency": "USD"},
+        approved_by_user_id=72,
+        approved_at=datetime.now(timezone.utc),
+    )
+    db.add(binding)
+    enrollment.status = "completed"
+    enrollment.selected_account_ref = selected_account_ref
+    enrollment.expires_at = datetime.now(timezone.utc) - timedelta(days=1)
+    connector.credential_expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+    db.flush()
+
+    with pytest.raises(ProviderEnrollmentError) as expired:
+        service.heartbeat_connector(
+            db,
+            workspace_id=41,
+            connector_id=attached["connector_id"],
+            credential_token=original_pair["credential_token"],
+        )
+    assert expired.value.code == "connector_credential_expired"
+    assert connector.status == "reauth_required"
+
+    # Same public key gets a fresh one-time challenge and token. Re-pairing
+    # must not change the selected account or reopen the completed enrollment.
+    renewed_challenge = service.attach_connector(
+        db,
+        workspace_id=41,
+        enrollment_id=created["enrollment_id"],
+        user_id=72,
+        public_key=public_key_pem,
+        software_name="TTL Windows Agent",
+        software_version="1.0.1",
+        device_label="Customer workstation",
+    )
+    assert renewed_challenge["connector_id"] == attached["connector_id"]
+    assert connector.status == "pending"
+    renewed_message = base64.urlsafe_b64decode(
+        renewed_challenge["proof_message"] + "=" * (-len(renewed_challenge["proof_message"]) % 4)
+    )
+    renewed_signature = base64.urlsafe_b64encode(private_key.sign(renewed_message)).decode("ascii").rstrip("=")
+    renewed_pair = service.pair_connector(
+        db,
+        workspace_id=41,
+        connector_id=attached["connector_id"],
+        challenge=renewed_challenge["challenge"],
+        signature=renewed_signature,
+    )
+
+    assert renewed_pair["credential_token"] != original_pair["credential_token"]
+    assert enrollment.status == "completed"
+    assert enrollment.selected_account_ref == selected_account_ref
+    assert binding.account_ref == selected_account_ref
+    assert binding.connector_id == attached["connector_id"]
+    assert binding.provider_connection_id == "41:TestNative:renewal-connection"
+
+    heartbeat = service.heartbeat_connector(
+        db,
+        workspace_id=41,
+        connector_id=attached["connector_id"],
+        credential_token=renewed_pair["credential_token"],
+    )
+    assert heartbeat["status"] == "connected"
+
+
 def test_native_connector_enrollment_revokes_connector_on_cancel(enrollment_context):
     service, db = enrollment_context
     private_key = Ed25519PrivateKey.generate()
