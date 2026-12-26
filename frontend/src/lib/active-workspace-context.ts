@@ -158,7 +158,7 @@ export function resolveWorkspaceLandingPath(
   if (safeRequestedPath) {
     try {
       const parsed = new URL(safeRequestedPath, "https://ttl.invalid");
-      const normalizedPath = parsed.pathname.replace(/\\/+$/, "");
+      const normalizedPath = parsed.pathname.replace(/\/+$/, "");
       const requestedCandidate = WORKSPACE_LANDING_CANDIDATES.find(
         (candidate) => normalizedPath === `/workspace/${workspaceId}/${candidate.path}`,
       );
