@@ -71,7 +71,7 @@ export default function FeedbackIntelligenceDashboard() {
   const [overview, setOverview] = useState<FeedbackIntelligenceOverview | null>(null);
   const [areas, setAreas] = useState<FeedbackIntelligenceProductAreas | null>(null);
   const [recurring, setRecurring] = useState<FeedbackIntelligenceRecurring | null>(null);
-  const [pending, setPending] = useState<FeedbackIntelligenceAssessment[]>([]);
+  const [pending, setPending] = useState<FeedbackIntelligenceAssessment[] | null>(null);
   const [analyticsError, setAnalyticsError] = useState<string | null>(null);
   const [investigatorError, setInvestigatorError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -102,24 +102,26 @@ export default function FeedbackIntelligenceDashboard() {
       ? "Recurring detection requires the separate feedback.investigate grant."
       : getErrorMessage(recurringResult.reason));
     if (pendingResult.status === "fulfilled") setPending(pendingResult.value.assessments);
-    else setInvestigatorError((current) => current || (isForbidden(pendingResult.reason)
-      ? "Assessment review requires the separate feedback.investigate grant."
-      : getErrorMessage(pendingResult.reason)));
+    else {
+      setPending(null);
+      setInvestigatorError((current) => current || (isForbidden(pendingResult.reason)
+        ? "Assessment review requires the separate feedback.investigate grant."
+        : getErrorMessage(pendingResult.reason)));
+    }
   }, [period]);
 
   const refresh = useCallback(async () => {
     setLoading(true);
     setNotice(null);
-    try {
-      await loadAnalytics();
-      await loadInvestigatorViews();
-    } catch (error) {
+    const analyticsTask = loadAnalytics().catch((error: unknown) => {
+      setOverview(null);
+      setAreas(null);
       setAnalyticsError(isForbidden(error)
         ? "Aggregate reporting requires the feedback.analytics.read grant."
         : getErrorMessage(error));
-    } finally {
-      setLoading(false);
-    }
+    });
+    await Promise.all([analyticsTask, loadInvestigatorViews()]);
+    setLoading(false);
   }, [loadAnalytics, loadInvestigatorViews]);
 
   useEffect(() => { void refresh(); }, [refresh]);
@@ -155,7 +157,7 @@ export default function FeedbackIntelligenceDashboard() {
     setNotice(null);
     try {
       await reviewFeedbackIntelligenceAssessment(id, state);
-      setPending((current) => current.filter((entry) => entry.assessment_id !== id));
+      setPending((current) => (current || []).filter((entry) => entry.assessment_id !== id));
       setNotice("Assessment " + state.toLowerCase() + ". Customer-reported sentiment was not changed.");
     } catch (error) {
       setInvestigatorError(isForbidden(error)
@@ -178,6 +180,7 @@ export default function FeedbackIntelligenceDashboard() {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <a href="/internal/feedback-operations" className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-800">Feedback Operations</a>
             <label className="text-xs font-semibold text-slate-600">
               Reporting period
               <select aria-label="Reporting period" className="ml-2 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm" value={period} onChange={(event) => setPeriod(Number(event.target.value))}>
@@ -198,7 +201,7 @@ export default function FeedbackIntelligenceDashboard() {
           <Metric label="Feedback received" value={overview?.total_feedback ?? null} note="Security/privacy submissions excluded." />
           <Metric label="Unresolved" value={overview?.unresolved_feedback ?? null} note="Small cohorts are suppressed." />
           <Metric label="Recurring themes" value={recurring ? recurring.clusters.length : null} note="Requires investigator access; minimum 3 matching items." />
-          <Metric label="Pending human review" value={pending.length} note="Machine suggestions never overwrite reported sentiment." />
+          <Metric label="Pending human review" value={pending === null ? null : pending.length} note="Machine suggestions never overwrite reported sentiment." />
         </section>
 
         <div className="mt-6 grid gap-5 xl:grid-cols-2">
@@ -265,7 +268,7 @@ export default function FeedbackIntelligenceDashboard() {
               <button type="button" onClick={() => void runAssessments()} disabled={running} className="rounded-xl bg-slate-950 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">{running ? "Generating…" : "Generate suggestions"}</button>
             </div>
             <div className="mt-4 space-y-3">
-              {pending.map((entry) => (
+              {(pending || []).map((entry) => (
                 <div key={entry.assessment_id} className="rounded-xl border border-slate-200 p-3">
                   <div className="flex flex-wrap items-center justify-between gap-2"><strong className="text-sm">{entry.public_reference}</strong><span className="rounded-full bg-amber-50 px-2 py-1 text-[10px] font-semibold text-amber-800">Pending human review</span></div>
                   <div className="mt-2 text-xs text-slate-600">{readable(entry.feedback_type_code)} · {readable(entry.product_area_code)}</div>
@@ -276,7 +279,8 @@ export default function FeedbackIntelligenceDashboard() {
                   </div>
                 </div>
               ))}
-              {!pending.length ? <p className="rounded-xl border border-dashed border-slate-300 px-4 py-7 text-center text-sm text-slate-500">No pending assessment suggestions.</p> : null}
+              {pending !== null && !pending.length ? <p className="rounded-xl border border-dashed border-slate-300 px-4 py-7 text-center text-sm text-slate-500">No pending assessment suggestions.</p> : null}
+              {pending === null ? <p className="rounded-xl border border-dashed border-slate-300 px-4 py-7 text-center text-sm text-slate-500">Assessment list unavailable without investigator access.</p> : null}
             </div>
             <p className="mt-4 text-[11px] leading-5 text-slate-500">Review actions require the separate investigation and record-management capabilities. No suggestion modifies customer-reported sentiment.</p>
           </section>
