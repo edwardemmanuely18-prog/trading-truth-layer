@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, Suspense, useEffect, useMemo, useState } from "react";
+import { FormEvent, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { api, getStoredActiveWorkspaceId, setStoredActiveWorkspaceId } from "../../lib/api";
@@ -40,6 +40,7 @@ function LoginPageInner() {
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
+  const postAuthNavigationStarted = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [showResendVerification, setShowResendVerification] = useState(false);
   const [resendMessage, setResendMessage] = useState("");
@@ -63,7 +64,7 @@ function LoginPageInner() {
   useEffect(() => {
     // The submit handler performs the post-login redirect while loading.
     // Avoid starting a second navigation from the authenticated-session effect.
-    if (authLoading || loading || !isAuthenticated || !user) return;
+    if (authLoading || loading || postAuthNavigationStarted.current || !isAuthenticated || !user) return;
     let active = true;
     void (async () => {
       const pendingInvite = window.sessionStorage.getItem(PENDING_INVITE_SESSION_KEY);
@@ -100,6 +101,7 @@ function LoginPageInner() {
       if (billingInterval) window.sessionStorage.setItem("ttl_billing_onboarding_interval", billingInterval);
       const result = await api.login({ email: email.trim(), password });
       if (result.challenge_token) {
+        postAuthNavigationStarted.current = true;
         storePostAuthRedirect(window.sessionStorage, safeRedirect);
         window.sessionStorage.setItem(MFA_CHALLENGE_KEY, result.challenge_token);
         window.sessionStorage.setItem(MFA_SETUP_KEY, result.mfa_setup_required ? "true" : "false");
@@ -119,6 +121,7 @@ function LoginPageInner() {
         redirect: safeRedirect,
       });
       clearPostAuthRedirect(window.sessionStorage);
+      postAuthNavigationStarted.current = true;
       if (destination.workspaceId !== null) {
         setStoredActiveWorkspaceId(destination.workspaceId);
       }
@@ -129,6 +132,7 @@ function LoginPageInner() {
       }
       router.push(destination.href);
     } catch (err) {
+      postAuthNavigationStarted.current = false;
       clearPostAuthRedirect(window.sessionStorage);
       const message = err instanceof Error ? err.message : "Login failed";
       setError(message);
