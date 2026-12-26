@@ -40,7 +40,7 @@ SELECT 'exact_hash_and_reauth_state_required',
        coalesce(bool_and(
            position('credential_token_hash = p_credential_token_hash' in definition) > 0
            AND position('reauth_required' in definition) > 0
-           AND position('revoked' in definition) = 0
+           AND position('revoked_at IS NULL' in definition) > 0
        ), false)
 FROM function_info
 ORDER BY check_name;
