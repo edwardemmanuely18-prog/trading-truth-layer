@@ -208,7 +208,13 @@ check(workspace.includes("replace(/\\bV\\d+\\b/gi, \"\")"), "standalone V-number
 check(workspace.includes("replace(/\\b[A-Z0-9]+(?:_[A-Z0-9]+)+\\b/g, (token) => displayLabel(token))"), "all-caps underscore phrases are converted to readable labels");
 check(workspace.includes("replace(/\\s*[,·]\\s*\\bV\\d+\\b/gi, \"\")"), "version suffix cleanup does not leave dangling punctuation");
 check(workspace.includes("text-[11px] leading-5 text-slate-600") && workspace.includes("text-[10px] leading-5 text-slate-600"), "CEI summary detail typography is slightly larger and more readable");
-check(workspace.includes("formatPresentationText(detail)") && workspace.includes("formatPresentationText(item.limitation)") && workspace.includes("formatPresentationText(item.recommended_next_step)"), "all CEI detail, limitation and next-step prose is humanized");
+check(workspace.includes("formatCeiText(detail)") && workspace.includes("formatCeiText(item.limitation)") && workspace.includes("formatCeiText(item.recommended_next_step)"), "all CEI detail, limitation and next-step prose uses workspace-local timestamp formatting and readable labels");
+check(workspace.includes("formatClaimOperationsText(value, regionalTime)") && workspace.includes("useClaimOperationsRegionalTime()"), "CEI embedded timestamps use the existing workspace timezone and date preferences");
+check(workspace.includes("formatCeiText(decision.summary)") && workspace.includes("formatCeiText(question)") && workspace.includes("formatCeiText(revalidation.boundary)"), "CEI assessment summaries, questions and revalidation boundaries format embedded timestamps");
+check(workspace.includes("formatCeiText(section.empty_state_explanation ?? section.notice ?? fallback)") && workspace.includes("formatCeiText(summary.assurance.notice)"), "CEI empty states and assurance notices format embedded timestamps");
+check(workspace.includes("formatCeiText(readState.claimEvidenceSummaryError.message)") && workspace.includes("formatCeiText(cei.notice)"), "CEI retrieval and availability notices format embedded timestamps");
+check(workspace.includes("formatCeiText(displayLabel(headline))"), "CEI item titles also pass through the timestamp-aware presentation formatter");
+check(workspace.includes("sourceTime: effectiveEventTime") && workspace.includes("source_observed_at: observedEventTime"), "timestamp formatting remains presentation-only and preserves canonical source-time fields");
 check(workspace.includes(">Coverage areas</div>") && !workspace.includes("Canonical examples / coverage areas"), "pillar overview uses the Coverage areas heading only");
 check(workspace.includes("Open full CEI evidence timeline & assessment"), "full CEI detail routes to the exact Claim Internal View");
 check(!workspace.includes("ClaimEvidenceIntelligencePanel"), "the complete CEI panel is not embedded inside the pillar workspace");
