@@ -42,7 +42,7 @@ const ptlOnly = navigation(
 
 check(
   resolveWorkspaceLandingPath(1, ptlOnly, baseAuthorization),
-  "/workspace/1/public-trust-layer/fund-institution-strategy-profile",
+  "/workspace/1/public-trust-layer",
   "A member with PTL but no Dashboard access opens the PTL module",
 );
 
@@ -53,7 +53,7 @@ check(
     baseAuthorization,
     "/workspace/1/dashboard",
   ),
-  "/workspace/1/public-trust-layer/fund-institution-strategy-profile",
+  "/workspace/1/public-trust-layer",
   "A blocked Dashboard preference cannot override effective PTL access",
 );
 
@@ -62,7 +62,7 @@ check(
     1,
     ptlOnly,
     baseAuthorization,
-    "/workspace/1/public-trust-layer/fund-institution-strategy-profile?tab=overview",
+    "/workspace/1/public-trust-layer?tab=overview",
   ),
   "/workspace/1/public-trust-layer/fund-institution-strategy-profile?tab=overview",
   "A requested authorized module landing preserves its query string",
@@ -109,7 +109,7 @@ const disabledRollout = navigation(
 );
 check(
   resolveWorkspaceLandingPath(1, disabledRollout, baseAuthorization),
-  "/workspace/1/public-trust-layer/fund-institution-strategy-profile",
+  "/workspace/1/public-trust-layer",
   "An explicitly disabled entitlement rollout uses the existing domain and capability authorization",
 );
 
@@ -154,7 +154,7 @@ check(
     baseAuthorization,
     "https://evil.example/redirect",
   ),
-  "/workspace/1/public-trust-layer/fund-institution-strategy-profile",
+  "/workspace/1/public-trust-layer",
   "External redirect targets are ignored",
 );
 
