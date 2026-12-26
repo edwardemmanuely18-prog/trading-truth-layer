@@ -183,6 +183,20 @@ function WorkspaceMembersPageContent() {
     return [...byId.values()];
   }, [selectedMember, editElevatedDomain]);
 
+  useEffect(() => {
+    if (!editElevatedDomainOptions.includes(editElevatedDomain)) {
+      const nextDomain = editElevatedDomainOptions[0] || "claim_operations";
+      setEditElevatedDomain(nextDomain);
+      setEditElevatedAction(ELEVATED_PERMISSION_DOMAIN_ACTIONS[nextDomain][0]);
+    }
+  }, [editElevatedDomainOptions, editElevatedDomain]);
+
+  useEffect(() => {
+    if (!editElevatedScopes.some((scope) => String(scope.id) === editElevatedScopeId)) {
+      setEditElevatedScopeId(String(editElevatedScopes[0]?.id ?? ""));
+    }
+  }, [editElevatedScopes, editElevatedScopeId]);
+
   const selectedInviteProfileVersion = useMemo(() => {
     const versionId = Number(inviteProfileVersionId);
     if (!Number.isSafeInteger(versionId) || versionId <= 0) return null;
@@ -722,6 +736,13 @@ function WorkspaceMembersPageContent() {
                         placeholder="Explain why this member needs the selected elevated action in this domain and scope."
                       />
                     </label>
+                    {TTL_DOMAINS.some((domain) =>
+                      (selectedMember.access?.domain_access?.[domain.key] || "no_access") !== editAccess[domain.key]
+                    ) ? (
+                      <p className="mt-3 rounded-lg bg-amber-50 p-3 text-xs text-amber-800">
+                        Save the base-access changes first, then reopen this member to request an elevated action against the resulting active scope.
+                      </p>
+                    ) : null}
                     {editElevatedError ? (
                       <div className="mt-3">
                         <WorkspaceRequestFailureNotice
@@ -734,7 +755,14 @@ function WorkspaceMembersPageContent() {
                     <button
                       type="button"
                       onClick={() => void handleRequestMemberElevatedPermission()}
-                      disabled={editElevatedSubmitting || editElevatedReason.trim().length < 10 || !editElevatedScopeId}
+                      disabled={
+                        editElevatedSubmitting ||
+                        editElevatedReason.trim().length < 10 ||
+                        !editElevatedScopeId ||
+                        TTL_DOMAINS.some((domain) =>
+                          (selectedMember.access?.domain_access?.[domain.key] || "no_access") !== editAccess[domain.key]
+                        )
+                      }
                       className="mt-3 rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40"
                     >
                       {editElevatedSubmitting ? "Submitting request…" : "Request elevated permission"}
