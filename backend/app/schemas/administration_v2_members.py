@@ -52,6 +52,8 @@ class ElevatedPermissionInput(BaseModel):
     scope: AccessScopeInput = Field(default_factory=AccessScopeInput)
     reason: str = Field(min_length=10, max_length=2000)
     expires_at: datetime | None = None
+
+
 class WorkspaceMemberElevatedPermissionRequest(BaseModel):
     """Administration request for one catalogued domain/action on an existing scope."""
     domain: DomainKey
