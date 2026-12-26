@@ -7,8 +7,8 @@ import {
   clearPostAuthRedirect,
   PENDING_INVITE_SESSION_KEY,
   readPostAuthRedirect,
-  resolvePostAuthenticationDestination,
 } from "../../lib/active-workspace-context";
+import { resolvePostAuthenticationDestinationWithAccess } from "../../lib/active-workspace-api";
 import { useAuth } from "../../components/AuthProvider";
 import { getPasskeyAssertion } from "../../lib/webauthn";
 
@@ -143,7 +143,7 @@ export default function MFAAuthenticationPage() {
     try {
       const me = await api.getMe();
       const billingOnboarding = window.sessionStorage.getItem("ttl_billing_onboarding_pending") === "true";
-      const destination = resolvePostAuthenticationDestination(me.workspaces || [], {
+      const destination = await resolvePostAuthenticationDestinationWithAccess(me.workspaces || [], {
         billingOnboarding,
         billingPlan: window.sessionStorage.getItem("ttl_billing_onboarding_plan"),
         billingInterval: window.sessionStorage.getItem("ttl_billing_onboarding_interval"),
