@@ -344,7 +344,7 @@ function PTLPillarMappedClaimIntelligenceSection({
         loading: false,
         loaded: true,
         failure: boundedClaims.length < validClaims.length || mayHaveMore
-          ? "The source read is bounded to 50 returned versions. Additional mapped claims may be available in Claim Operations."
+          ? "The source read is bounded to 50 mapped claim records. Additional claims may be available in Claim Operations."
           : "",
       });
     }
@@ -371,14 +371,14 @@ function PTLPillarMappedClaimIntelligenceSection({
         </button>
       </div>
       <div className="mt-3 flex flex-wrap gap-2">
-        <StatusPill>{claims.length} mapped versions</StatusPill>
+        <StatusPill>{claims.length} mapped claims</StatusPill>
         {loaded ? <StatusPill>{summary.analytics} analytics projections</StatusPill> : null}
         {loaded ? <StatusPill>{summary.registry} Registry objects observed</StatusPill> : null}
         {loaded ? <StatusPill>{summary.market} market contexts available</StatusPill> : null}
         {loaded ? <StatusPill>{summary.events} Temporal Trust events</StatusPill> : null}
       </div>
       {failure ? <p className="mt-2 text-xs leading-5 text-amber-900">{failure}</p> : null}
-      {loading && !rows.length ? <p role="status" className="mt-3 text-xs text-slate-500">Reading bounded, exact-version summaries…</p> : null}
+      {loading && !rows.length ? <p role="status" className="mt-3 text-xs text-slate-500">Reading bounded claim summaries…</p> : null}
       {rows.length ? (
         <div className="mt-3 grid gap-3 lg:grid-cols-2">
           {rows.map((row) => {
@@ -529,7 +529,7 @@ function PTLAnalyticsSection({
     return (
       <section id="analytics" aria-labelledby="analytics-heading" className="scroll-mt-28 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
         <h2 id="analytics-heading" className="text-sm font-semibold text-slate-950">Claim Analytics</h2>
-        <p role="status" className="mt-3 text-xs text-slate-500"><LoaderCircle className="mr-2 inline h-4 w-4 animate-spin" aria-hidden="true" /> Loading exact-version claim analytics…</p>
+        <p role="status" className="mt-3 text-xs text-slate-500"><LoaderCircle className="mr-2 inline h-4 w-4 animate-spin" aria-hidden="true" /> Loading selected-claim analytics…</p>
       </section>
     );
   }
@@ -704,7 +704,7 @@ function PTLAnalyticsSection({
         <StatusPill tone={analytics?.availability === "AVAILABLE" ? "green" : analytics ? "slate" : "amber"}>{summaryValue(analytics?.availability ?? projection?.availability, readState?.claimEvidenceIntelligence ? "CEI analytics snapshot available" : "Analytics not available")}</StatusPill>
       </div>
       {!analytics && !displayedEngineRows.length && !displayedSourceRows.length ? (
-        <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">{readState?.nativeAnalyticsError?.message ?? "No exact, current claim analytics or classified metric observations were returned for this version."}</p>
+        <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">{readState?.nativeAnalyticsError?.message ?? "No exact, current claim analytics or classified metric observations were returned for this claim."}</p>
       ) : (
         <>
           <div className="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
@@ -782,7 +782,7 @@ function PTLEvidenceMarketDependenciesSection({
       {!selectedClaim ? (
         <p className="mt-3 text-xs text-slate-600">No exact subject-linked claim is available.</p>
       ) : readState?.loading ? (
-        <p role="status" className="mt-3 text-xs text-slate-500">Loading exact-version evidence and context…</p>
+        <p role="status" className="mt-3 text-xs text-slate-500">Loading selected-claim evidence and context…</p>
       ) : (
         <>
           <div className="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
@@ -894,16 +894,16 @@ function PTLHistoricalIntelligenceSection({
       : !eligible ? <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">Historical source access currently requires a LOCKED / PUBLIC claim. The claim remains available in Claim Governance.</p>
       : readState?.loading ? <p role="status" className="mt-3 text-xs text-slate-500">Loading historical summary…</p>
       : readState?.historicalError ? <p role="status" className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">{readState.historicalError.message}</p>
-      : !historical || !tracks ? <p className="mt-3 text-xs text-slate-600">No historical projection was returned for this exact version.</p>
+      : !historical || !tracks ? <p className="mt-3 text-xs text-slate-600">No historical projection was returned for this claim.</p>
       : (
         <>
           <div className="mt-3 flex flex-wrap gap-2">
             <StatusPill tone={historical.canonical_snapshot.provenance_status === "CURRENT_HASH_MATCH" ? "green" : "slate"}>{displayLabel(historical.canonical_snapshot.provenance_status, "Provenance not reported")}</StatusPill>
-            <StatusPill>Claim {historical.claim.claim_id} · v{historical.claim.version_number}</StatusPill>
+            <StatusPill>Claim {historical.claim.claim_id}</StatusPill>
             <StatusPill>{displayLabel(historical.time_axis.chronology_precision)}</StatusPill>
           </div>
           <div className="mt-3 rounded-lg bg-slate-50 p-3 text-[10px] leading-5 text-slate-700">
-            <span className="font-semibold">Claim period:</span> {historical.time_axis.claim_period_start ?? "Start not supplied"} – {historical.time_axis.claim_period_end ?? "End not supplied"}.
+            <span className="font-semibold">Claim period:</span> {summaryPeriod({ start: historical.time_axis.claim_period_start, end: historical.time_axis.claim_period_end }, regionalTime)}.
             <p className="mt-1 text-[9px] leading-4 text-slate-500">{historical.time_axis.mixed_timestamp_qualification_notice}</p>
           </div>
           <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-5">
@@ -1007,7 +1007,7 @@ function PTLInvestigationsSection({
           if (value.workspace_id === workspaceId && value.subject_id === subjectId &&
               value.claim_id === claimId && value.version_number === version &&
               value.pillar_number === claim.pillar_number) temporal = value;
-          else temporalError = "Returned temporal detail did not match this exact subject, claim, version and pillar.";
+          else temporalError = "Returned temporal detail did not match this exact subject, claim and pillar.";
         } else {
           temporalError = temporalResult.reason instanceof Error
             ? temporalResult.reason.message : "The separately authorized temporal projection is unavailable.";
@@ -1063,7 +1063,7 @@ function PTLInvestigationsSection({
             </div>
           </div>
           {failure ? <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-[10px] leading-5 text-amber-950">{failure}</div> : null}
-          {truncated ? <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-[10px] leading-5 text-amber-950">The mapped claim scan is bounded. This request reads at most 50 returned versions; additional candidates may remain in Claim Operations.</div> : null}
+          {truncated ? <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-[10px] leading-5 text-amber-950">The mapped claim scan is bounded. This request reads at most 50 mapped records; additional candidates may remain in Claim Operations.</div> : null}
           {loading && !rows.length ? <div role="status" className="text-xs text-slate-500"><LoaderCircle className="mr-2 inline h-4 w-4 animate-spin" aria-hidden="true" /> Rechecking IIS READ and READ_TEMPORAL for mapped claims…</div> : null}
           {loaded ? (
             <div className="grid gap-2 grid-cols-2 sm:grid-cols-4">
@@ -2188,7 +2188,7 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
             </div>
             {claimsProjection?.claim_scan.may_have_more ? (
               <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[10px] leading-5 text-amber-950">
-                The canonical claim projection is bounded and may contain additional matching versions. The displayed list is not represented as exhaustive.
+                The canonical claim projection is bounded and may contain additional matching claims. The displayed list is not represented as exhaustive.
               </div>
             ) : null}
             {mappedClaims.map((claim) => <ClaimCard key={`${claim.claim_id ?? "unassigned"}-${claim.version_number}`} claim={claim} workspaceId={workspaceId} />)}
