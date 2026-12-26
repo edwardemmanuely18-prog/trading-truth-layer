@@ -245,6 +245,8 @@ def feedback_route_client(monkeypatch):
 
     def require_any_active_platform_feedback_grant(_db, *, user_id, capability_codes):
         state.grant_checks.append(tuple(capability_codes))
+        if state.platform_grant_denied:
+            raise FeedbackAccessDenied("FEEDBACK_PLATFORM_CAPABILITY_REQUIRED")
         for capability in capability_codes:
             if capability in state.platform_grants:
                 return capability
