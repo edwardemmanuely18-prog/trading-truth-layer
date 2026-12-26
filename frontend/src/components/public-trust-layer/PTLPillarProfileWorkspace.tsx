@@ -682,9 +682,9 @@ function PTLAnalyticsSection({
             {item.methodology ? " · Method · " + displayLabel(item.methodology) : ""}
           </div>
         ) : null}
-        {presentationValue.detail ? <p className="mt-1 text-[9px] leading-4 text-slate-500">{formatPresentationText(presentationValue.detail)}</p> : null}
-        {item.interpretation ? <p className="mt-1 text-[9px] leading-4 text-slate-600">{formatPresentationText(item.interpretation).slice(0, 180)}</p> : null}
-        {item.calculation_basis ? <p className="mt-1 text-[9px] leading-4 text-slate-500">Basis · {formatPresentationText(item.calculation_basis).slice(0, 140)}</p> : null}
+        {presentationValue.detail ? <p className="mt-1 text-[10px] leading-4 text-slate-500">{formatPresentationText(presentationValue.detail)}</p> : null}
+        {item.interpretation ? <p className="mt-1 text-[10px] leading-5 text-slate-600">{formatPresentationText(item.interpretation).slice(0, 240)}</p> : null}
+        {item.calculation_basis ? <p className="mt-1 text-[9px] leading-4 text-slate-500">Basis · {formatPresentationText(item.calculation_basis).slice(0, 180)}</p> : null}
         {sourceReported ? (
           <div className="mt-2 space-y-1 text-[9px] leading-4 text-amber-900">
             <p>Source-reported observation. Its presentation here does not convert it into a TTL calculation.</p>
@@ -1077,7 +1077,7 @@ function PTLInvestigationsSection({
               </button>
             </div>
           </div>
-          {failure ? <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-[10px] leading-5 text-amber-950">{failure}</div> : null}
+          {failure ? <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-[10px] leading-5 text-amber-950">{formatPresentationText(failure)}</div> : null}
           {truncated ? <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-[10px] leading-5 text-amber-950">The mapped claim scan is bounded. This request reads at most 50 mapped records; additional candidates may remain in Claim Operations.</div> : null}
           {loading && !rows.length ? <div role="status" className="text-xs text-slate-500"><LoaderCircle className="mr-2 inline h-4 w-4 animate-spin" aria-hidden="true" /> Rechecking IIS READ and READ_TEMPORAL for mapped claims…</div> : null}
           {loaded ? (
