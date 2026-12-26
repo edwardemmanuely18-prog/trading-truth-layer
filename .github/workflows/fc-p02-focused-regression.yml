@@ -1,0 +1,83 @@
+name: FC-P02 focused regression
+
+on:
+  push:
+    branches:
+      - feat/fc-p03-current-main-20261226
+    paths:
+      - "backend/app/core/rls_context.py"
+      - "backend/app/core/config.py"
+      - "backend/app/main.py"
+      - "backend/app/api/routes/feedback_centre_v1.py"
+      - "backend/app/schemas/feedback_centre_v1.py"
+      - "backend/app/services/feedback_centre_v1/**"
+      - "backend/tests/test_feedback_centre_v1_rls_context.py"
+      - "backend/tests/test_feedback_centre_v1_sql_contract.py"
+      - "backend/tests/test_feedback_centre_v1_forms.py"
+      - "backend/tests/test_feedback_centre_v1_attachments.py"
+      - "backend/tests/test_feedback_centre_v1_routes.py"
+      - "backend/tests/test_feedback_centre_v1_customer_projection.py"
+      - "backend/tests/test_g0_p0_c2_rls_context.py"
+      - "backend/tests/test_workspace_rls_session_context_visibility.py"
+      - ".github/workflows/fc-p02-focused-regression.yml"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "backend/app/core/rls_context.py"
+      - "backend/app/core/config.py"
+      - "backend/app/main.py"
+      - "backend/app/api/routes/feedback_centre_v1.py"
+      - "backend/app/schemas/feedback_centre_v1.py"
+      - "backend/app/services/feedback_centre_v1/**"
+      - "backend/tests/test_feedback_centre_v1_rls_context.py"
+      - "backend/tests/test_feedback_centre_v1_sql_contract.py"
+      - "backend/tests/test_feedback_centre_v1_forms.py"
+      - "backend/tests/test_feedback_centre_v1_attachments.py"
+      - "backend/tests/test_feedback_centre_v1_routes.py"
+      - "backend/tests/test_feedback_centre_v1_customer_projection.py"
+      - "backend/tests/test_g0_p0_c2_rls_context.py"
+      - "backend/tests/test_workspace_rls_session_context_visibility.py"
+      - ".github/workflows/fc-p02-focused-regression.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  focused-backend-regression:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      DATABASE_URL: sqlite:///./fc_p02_ci.db
+      TTL_DATABASE_SERVICE: api
+      APP_ENV: test
+      SECRET_KEY: ttl-fc-p02-ci-only
+      PYTHONPATH: .
+    steps:
+      - name: Check out feature branch
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+
+      - name: Install focused test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "pytest>=8,<10" "SQLAlchemy==2.0.48" "pydantic==2.12.5" "fastapi==0.135.1" "httpx==0.28.1"
+
+      - name: Run FC-P02 and RLS isolation regressions
+        run: |
+          python -m pytest \
+            tests/test_feedback_centre_v1_rls_context.py \
+            tests/test_feedback_centre_v1_sql_contract.py \
+            tests/test_feedback_centre_v1_forms.py \
+            tests/test_feedback_centre_v1_attachments.py \
+            tests/test_feedback_centre_v1_routes.py \
+            tests/test_feedback_centre_v1_customer_projection.py \
+            tests/test_g0_p0_c2_rls_context.py \
+            tests/test_workspace_rls_session_context_visibility.py \
+            -q

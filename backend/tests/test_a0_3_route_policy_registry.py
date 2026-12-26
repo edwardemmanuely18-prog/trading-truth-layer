@@ -84,7 +84,7 @@ def test_shared_route_policy_rejects_inconsistent_access_contracts(monkeypatch):
         registry_module._build_registry()
 
 def test_registry_inventory_covers_every_registered_endpoint_and_records_security_debt():
-    assert ROUTE_INVENTORY_SUMMARY["router_registration_count"] == 64
+    assert ROUTE_INVENTORY_SUMMARY["router_registration_count"] == 65
     assert ROUTE_INVENTORY_SUMMARY["route_registration_count"] == len(ROUTE_INVENTORY)
     assert ROUTE_INVENTORY_SUMMARY["unique_method_path_count"] == len({(row["method"], row["path"]) for row in ROUTE_INVENTORY})
     b3_routes = [
@@ -173,7 +173,7 @@ def test_registry_inventory_covers_every_registered_endpoint_and_records_securit
         assert len(observed_bindings) == 1, (
             row["route_id"], policy_id, sorted(dependencies), sorted(accepted_bindings)
         )
-    assert sum(row["coverage_status"] == "existing_v2_dependency_review" for row in ROUTE_INVENTORY) == 121
+    assert sum(row["coverage_status"] == "existing_v2_dependency_review" for row in ROUTE_INVENTORY) == 131
     assert sum(row["coverage_status"] == "v2_dependency_alias_resolved_review_required" for row in ROUTE_INVENTORY) == 171
     assert sum(row.get("lifecycle_class") == "legacy_compatibility" for row in ROUTE_INVENTORY) == 7
     inventory_payload = json.loads(
@@ -424,7 +424,7 @@ def test_live_fastapi_route_graph_matches_the_source_controlled_inventory():
     # overview entitlement gate. IIS Action Oversight retains _IIS_READ and the
     # purpose-bound case authorization service. Neither adds a new route-policy grant.
     # WLC lifecycle routes remain policy-registry coverage, not dependency-alias guards.
-    assert report.existing_v2_guard_route_count == 292
+    assert report.existing_v2_guard_route_count == 302
     assert report.v2_dependency_alias_route_count == 171
     assert report.dependency_alias_bindings_missing == ()
     assert report.account_session_guard_route_count == 8
@@ -434,7 +434,7 @@ def test_live_fastapi_route_graph_matches_the_source_controlled_inventory():
     assert report.resource_scope_review_required_count == 0
     assert report.policy_bindings_missing == ()
     assert report.legacy_compatibility_route_count == 7
-    assert report.security_review_required_count == 419
+    assert report.security_review_required_count == 421
     assert report.platform_owner_guard_route_count == 1
     assert report.platform_owner_guard_bindings_missing == ()
     assert report.public_verification_access_gate_route_count == 2
@@ -522,7 +522,7 @@ def test_members_v2_ptl_self_elevated_permission_routes_are_inventoried_under_ex
         assert row["coverage_status"] == "existing_v2_dependency_review"
         assert required_dependencies.issubset(set(row["dependencies"]))
         assert row["route_id"] in {"GET|/api/workspaces/{workspace_id}/members/me/elevated-permissions|app.api.routes.members_v2.get_self_ptl_approval_status_v2", "POST|/api/workspaces/{workspace_id}/members/me/elevated-permissions|app.api.routes.members_v2.request_self_ptl_approval_v2"}
-    assert payload["router_registration_count"] == 64
+    assert payload["router_registration_count"] == 65
     assert payload["route_registration_count"] == len(payload["routes"])
     assert payload["unique_method_path_count"] == len({(row["method"], row["path"]) for row in payload["routes"]})
     event = next(
@@ -682,7 +682,7 @@ def test_reconciled_route_registry_remains_covered_but_not_authorization_ready()
     assert report.stale_inventory_entries == ()
     assert report.dependency_alias_bindings_missing == ()
     assert report.policy_bindings_missing == ()
-    assert report.security_review_required_count == 419
+    assert report.security_review_required_count == 421
     assert report.authorization_ready is False
 
 
@@ -773,7 +773,7 @@ def test_operational_health_control_posture_route_reuses_dashboard_read_policy()
     payload = json.loads(payload_path.read_text(encoding="utf-8"))
     assert payload["route_registration_count"] == len(payload["routes"])
     assert payload["unique_method_path_count"] == len({(row["method"], row["path"]) for row in payload["routes"]})
-    assert payload["router_registration_count"] == 64
+    assert payload["router_registration_count"] == 65
     event = next(
         item for item in reversed(payload["reconciliation_history"])
         if item.get("change") == "dashboard_v2_operational_health_control_posture_route_reconciliation"
@@ -855,7 +855,7 @@ def test_main_py_uses_only_the_canonical_api_dashboard_summary_route():
     assert canonical[0]["path"] == "/api/dashboard-summary/{workspace_id}"
     assert len(retired) == 1
     assert retired[0]["retirement_status"] == "redundant_non_api_alias_removed_from_active_route_graph"
-    assert payload["router_registration_count"] == 64
+    assert payload["router_registration_count"] == 65
 
 
 
@@ -894,3 +894,24 @@ def test_ptl_artifact_read_routes_do_not_require_workspace_publish_elevation():
     assert publication["policy_id"] == "ptl.governance.publications.publish"
     assert publication["elevated_action"] == "publish"
     assert get_route_policy("ptl.governance.publications.publish").elevated_action.value == "publish"
+
+
+def test_feedback_centre_routes_are_feature_gated_and_inventoried():
+    inventory = json.loads(
+        (BACKEND_ROOT / "app/services/authorization_v2/route_policy_inventory.json").read_text(encoding="utf-8")
+    )
+    feedback = [
+        row for row in inventory["routes"]
+        if row.get("module") == "app.api.routes.feedback_centre_v1"
+    ]
+    assert len(feedback) == 12
+
+    customer = [row for row in feedback if row["security_class"] == "workspace_user"]
+    platform = [row for row in feedback if row["authorization_scope"] == "platform_feedback_manage_grant"]
+    assert len(customer) == 10
+    assert len(platform) == 2
+    assert all(row["coverage_status"] == "existing_v2_dependency_review" for row in customer)
+    assert all(row["resolved_dependency_names"] == ["require_v2_workspace_access"] for row in customer)
+    assert all(row["coverage_status"] == "auth_route_contract_review_required" for row in platform)
+    assert inventory["route_registration_count"] == 738
+    assert inventory["unique_method_path_count"] == 734

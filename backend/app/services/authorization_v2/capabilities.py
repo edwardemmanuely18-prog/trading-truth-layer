@@ -65,6 +65,9 @@ VERIFICATION_READ: Final[str] = "verification.read"
 VERIFICATION_EXECUTE: Final[str] = "verification.execute"
 INTELLIGENCE_READ: Final[str] = "intelligence.read"
 
+# Feedback Centre shared visibility is a workspace capability; no profile receives it by default.
+FEEDBACK_SHARED_READ: Final[str] = "feedback.shared.read"
+
 # Billing V2 workspace capabilities. Actor grants remain Administration V2-owned.
 BILLING_READ: Final[str] = "billing.read"
 BILLING_CHECKOUT_CREATE: Final[str] = "billing.checkout.create"
@@ -167,6 +170,7 @@ ALL_CAPABILITIES: Final[frozenset[str]] = frozenset(
         VERIFICATION_READ,
         VERIFICATION_EXECUTE,
         INTELLIGENCE_READ,
+        FEEDBACK_SHARED_READ,
         BILLING_READ,
         BILLING_CHECKOUT_CREATE,
         BILLING_SUBSCRIPTION_CANCEL,

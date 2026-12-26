@@ -1,0 +1,58 @@
+name: FC-P03 Customer Feedback Centre
+
+on:
+  push:
+    branches:
+      - feat/fc-p03-current-main-20261226
+    paths:
+      - "frontend/src/app/workspace/[workspaceId]/feedback/**"
+      - "frontend/src/components/feedback-centre/**"
+      - "frontend/src/components/Navbar.tsx"
+      - "frontend/src/lib/feedback-centre-api.ts"
+      - "frontend/tests/feedbackCentreWorkspace.source.regression.mjs"
+      - ".github/workflows/fc-p03-customer-feedback-centre.yml"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "frontend/src/app/workspace/[workspaceId]/feedback/**"
+      - "frontend/src/components/feedback-centre/**"
+      - "frontend/src/components/Navbar.tsx"
+      - "frontend/src/lib/feedback-centre-api.ts"
+      - "frontend/tests/feedbackCentreWorkspace.source.regression.mjs"
+      - ".github/workflows/fc-p03-customer-feedback-centre.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  customer-feedback-centre:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Check out acceptance branch
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install frontend dependencies
+        run: npm ci
+      - name: ESLint feedback workspace changes
+        run: >-
+          npx eslint
+          src/components/Navbar.tsx
+          src/components/feedback-centre/FeedbackCentreWorkspace.tsx
+          src/lib/feedback-centre-api.ts
+          "src/app/workspace/[workspaceId]/feedback/page.tsx"
+          "src/app/workspace/[workspaceId]/feedback/mine/page.tsx"
+          "src/app/workspace/[workspaceId]/feedback/new/page.tsx"
+          "src/app/workspace/[workspaceId]/feedback/[feedbackId]/page.tsx"
+      - name: TypeScript validation
+        run: npx tsc --noEmit --incremental false
+      - name: FC-P03 source-contract regression
+        run: node tests/feedbackCentreWorkspace.source.regression.mjs
