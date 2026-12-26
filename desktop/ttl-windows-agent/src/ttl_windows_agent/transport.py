@@ -389,10 +389,13 @@ class AgentTransportClient:
                     # MT5 is the only provider with a bounded native executor
                     # wired in this release. Other providers remain paired and
                     # heartbeat-only; never claim their queued work.
-                    if provider_key == "mt5":
+                    provider_runtime_key = {
+                        "metatrader_5": "mt5",
+                    }.get(provider_key, provider_key)
+                    if provider_runtime_key == "mt5":
                         await self._process_provider_connector_commands(
                             enrollment_id=enrollment_id,
-                            provider_key=provider_key,
+                            provider_key=provider_runtime_key,
                         )
                 paired_count += 1
                 self.logger.info(
