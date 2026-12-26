@@ -61,3 +61,35 @@ def test_decision_visibility_requires_customer_rationale():
         customer_visibility="HIDDEN",
     )
     assert hidden.customer_rationale is None
+
+
+def test_fc_p04_route_inventory_counts_and_capabilities_are_source_controlled():
+    import json
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    inventory = json.loads(
+        (root / "app/services/authorization_v2/route_policy_inventory.json").read_text(encoding="utf-8")
+    )
+    routes = [
+        row for row in inventory["routes"]
+        if row.get("module") == "app.api.routes.feedback_centre_v1"
+    ]
+    assert len(routes) == 19
+    assert inventory["router_registration_count"] == 65
+    assert inventory["route_registration_count"] == 746
+    assert inventory["unique_method_path_count"] == 742
+
+    expected = {
+        "read_platform_feedback_item": "feedback.triage|feedback.assign|feedback.investigate|feedback.decide|feedback.respond",
+        "assign_platform_feedback": "feedback.assign",
+        "update_platform_feedback_status": "feedback.triage",
+        "add_platform_feedback_internal_note": "feedback.investigate",
+        "send_platform_feedback_response": "feedback.respond",
+        "decide_platform_feedback": "feedback.decide",
+        "add_platform_feedback_link": "feedback.investigate",
+    }
+    for endpoint, grant in expected.items():
+        row = next(item for item in routes if item["endpoint"] == endpoint)
+        assert row["authorization_scope"] == "platform_feedback_grant:" + grant
+        assert row["coverage_status"] == "auth_route_contract_review_required"
