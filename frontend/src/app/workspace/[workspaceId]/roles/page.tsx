@@ -160,8 +160,9 @@ function WorkspaceRolesV2PageContent() {
     commercialRoleModel === "institutional_governance"
   );
   const canApproveElevated = Boolean(
-    hasAdministrationManage &&
-    workspaceAuthorization?.elevated_actions?.some(([domain, action]) => domain === "administration" && action === "approve")
+    !loading &&
+    workspaceAuthorization?.membership_status === "active" &&
+    architecture?.can_approve_elevated_permissions
   );
   const administrationAccess = normalizeAccessLevelForDisplay(workspaceAuthorization?.domain_access?.administration);
   const accessStatusUnavailable = Boolean(authorizationStatusError || authorizationAccessFailure);
@@ -193,9 +194,6 @@ function WorkspaceRolesV2PageContent() {
   const [assignUserId, setAssignUserId] = useState("");
   const [assignVersionId, setAssignVersionId] = useState("");
   const [assignReason, setAssignReason] = useState("");
-  const [assignOverrides, setAssignOverrides] = useState<Record<AdministrationV2DomainKey, AdministrationV2AccessLevel | "inherit">>(
-    Object.fromEntries(DOMAIN_KEYS.map((domain) => [domain, "inherit"])) as Record<AdministrationV2DomainKey, AdministrationV2AccessLevel | "inherit">
-  );
 
   const selectedProfile = useMemo(
     () => profiles.find((item) => item.id === selectedProfileId) ?? null,
@@ -359,27 +357,27 @@ function WorkspaceRolesV2PageContent() {
         domain_access: domainAccess,
         change_reason: versionReason,
       }),
-      "A new Draft profile version was created. Existing member assignments were not changed."
+      "Profile update saved as a draft. Existing member assignments were not changed."
     );
     if (saved) setShowVersion(false);
   };
 
   const publishVersion = async (version: AdministrationV2ProfileVersion) => {
     if (!selectedProfile) return;
-    if (!window.confirm(`Publish ${selectedProfile.name} version ${version.version_number}? This makes the immutable snapshot available for new member assignments.`)) return;
+    if (!window.confirm(`Publish the updated ${selectedProfile.name} profile? This makes the saved profile available for new assignments.`)) return;
     await runMutation(
       () => api.publishWorkspaceAccessProfileVersionV2(workspaceId, selectedProfile.id, version.id),
-      `Version ${version.version_number} published. Existing assignments remain unchanged.`
+      "Profile update published. Existing assignments remain unchanged."
     );
   };
 
   const retireVersion = async (version: AdministrationV2ProfileVersion) => {
     if (!selectedProfile) return;
-    const reason = window.prompt("Enter the reason for retiring this version (at least 10 characters):");
+    const reason = window.prompt("Enter the reason for disabling this profile update for new assignments (at least 10 characters):");
     if (!reason) return;
     await runMutation(
       () => api.retireWorkspaceAccessProfileVersionV2(workspaceId, selectedProfile.id, version.id, reason),
-      `Version ${version.version_number} retired. Existing assignments remain historically linked to it.`
+      "Profile update disabled for new assignments. Existing member access remains unchanged."
     );
   };
 
@@ -397,30 +395,26 @@ function WorkspaceRolesV2PageContent() {
   const beginAssign = (profile?: AdministrationV2AccessProfile, defaultUserId?: number) => {
     if (profile) setSelectedProfileId(profile.id);
     const target = profile ?? selectedProfile;
-    const published = target?.versions.find((version) => version.status === "published");
+    const published = [...(target?.versions ?? [])].filter((version) => version.status === "published").sort((a, b) => b.version_number - a.version_number)[0];
     setAssignUserId(defaultUserId ? String(defaultUserId) : "");
     setAssignVersionId(published ? String(published.id) : "");
     setAssignReason("");
-    setAssignOverrides(Object.fromEntries(DOMAIN_KEYS.map((domain) => [domain, "inherit"])) as Record<AdministrationV2DomainKey, AdministrationV2AccessLevel | "inherit">);
     setShowAssign(true);
   };
 
   const applyProfile = async () => {
     if (!assignUserId || !assignVersionId) {
-      setError("Select an active member and a published profile version.");
+      setError("Select an active member and an access profile.");
       return;
     }
-    const overrides = DOMAIN_KEYS
-      .filter((domain) => assignOverrides[domain] !== "inherit")
-      .map((domain) => ({ domain, access_level: assignOverrides[domain] as AdministrationV2AccessLevel }));
     const assigned = await runMutation(
       () => api.assignWorkspaceAccessProfileV2(workspaceId, Number(assignUserId), {
         profile_version_id: Number(assignVersionId),
         reason: assignReason,
-        overrides,
+        overrides: [],
         scopes: [{ scope_kind: "workspace" }],
       }),
-      "Published profile applied as a new member assignment version. Review the resulting assignment matrix."
+      "Access profile assigned. Review the resulting nine-domain permission matrix."
     );
     if (!assigned) return;
     setShowAssign(false);
@@ -605,8 +599,7 @@ function WorkspaceRolesV2PageContent() {
                           </div>
                           <p className="mt-2 flex-1 text-sm leading-5 text-slate-600">{cleanDisplayText(profile.description) || "No description supplied."}</p>
                           <div className="mt-4 flex flex-wrap gap-2 text-xs text-slate-500">
-                            <span className="rounded-md bg-slate-100 px-2 py-1">{profile.versions.length} saved {profile.versions.length === 1 ? "version" : "versions"}</span>
-                            <span className="rounded-md bg-slate-100 px-2 py-1">Current release · {humanizeToken(profile.latest_version?.status ?? "not seeded")}</span>
+                            <span className="rounded-md bg-slate-100 px-2 py-1">Profile status · {humanizeToken(profile.latest_version?.status ?? "not seeded")}</span>
                           </div>
                         </button>
                       ))}
@@ -624,13 +617,12 @@ function WorkspaceRolesV2PageContent() {
                           <div className="mt-2 flex flex-wrap gap-2">
                             <StatusPill value={selectedProfile.profile_type === "system" ? "System template" : "Custom profile"} />
                             <StatusPill value={selectedProfile.status} />
-                            <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs text-slate-600">{selectedProfile.versions.length} saved {selectedProfile.versions.length === 1 ? "version" : "versions"}</span>
                           </div>
                         </div>
                         <div className="flex flex-wrap gap-2">
                           {canManageCustomRoles && selectedProfile.profile_type === "custom" && selectedProfile.status === "active" ? (
                             <>
-                              <button onClick={() => beginCreateVersion()} disabled={saving} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">Create version</button>
+                              <button onClick={() => beginCreateVersion()} disabled={saving} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">Revise profile</button>
                               <button onClick={() => void archiveProfile()} disabled={saving} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">Archive profile</button>
                             </>
                           ) : null}
@@ -645,10 +637,9 @@ function WorkspaceRolesV2PageContent() {
                       <div className="mt-6">
                         <div className="flex flex-wrap items-end justify-between gap-2">
                           <div>
-                            <h3 className="text-lg font-semibold text-slate-900">Version history</h3>
-                            <p className="mt-1 text-xs text-slate-500">Each release is an immutable snapshot. Existing member assignments do not change when a new release is created.</p>
+                            <h3 className="text-lg font-semibold text-slate-900">Profile change history</h3>
+                            <p className="mt-1 text-xs text-slate-500">Published profile snapshots are retained for audit. Existing member assignments do not change when a profile is revised.</p>
                           </div>
-                          <span className="text-xs text-slate-500">{selectedProfile.versions.length} retained {selectedProfile.versions.length === 1 ? "version" : "versions"}</span>
                         </div>
                         <div className={`mt-4 grid grid-cols-1 gap-4 ${
                           selectedProfile.versions.length > 2
@@ -660,7 +651,7 @@ function WorkspaceRolesV2PageContent() {
                           {selectedProfile.versions.map((version) => (
                             <article key={version.id} className="min-w-0 rounded-xl border border-slate-200 bg-white p-4">
                               <div className="flex flex-wrap items-center justify-between gap-2">
-                                <div className="font-semibold text-slate-900">Version {version.version_number}</div>
+                                <div className="font-semibold text-slate-900">Profile snapshot</div>
                                 <StatusPill value={version.status} />
                               </div>
                               <p className="mt-2 text-xs text-slate-500">Created {formatDate(version.created_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)} · {version.domain_grant_count}/9 domain entries</p>
@@ -685,8 +676,8 @@ function WorkspaceRolesV2PageContent() {
                               </div>
                               {canManageCustomRoles && selectedProfile.profile_type === "custom" && selectedProfile.status === "active" ? (
                                 <div className="mt-4 flex flex-wrap gap-2 border-t border-slate-100 pt-3">
-                                  {version.status === "draft" ? <button onClick={() => void publishVersion(version)} disabled={saving || version.domain_grant_count !== 9} className="rounded-md bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-40">Publish version</button> : null}
-                                  {version.status === "published" ? <button onClick={() => void retireVersion(version)} disabled={saving} className="rounded-md border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">Retire for new assignments</button> : null}
+                                  {version.status === "draft" ? <button onClick={() => void publishVersion(version)} disabled={saving || version.domain_grant_count !== 9} className="rounded-md bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-40">Publish profile update</button> : null}
+                                  {version.status === "published" ? <button onClick={() => void retireVersion(version)} disabled={saving} className="rounded-md border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">Disable for new assignments</button> : null}
                                 </div>
                               ) : null}
                               {version.content_hash ? (
@@ -697,14 +688,14 @@ function WorkspaceRolesV2PageContent() {
                               ) : null}
                             </article>
                           ))}
-                          {selectedProfile.versions.length === 0 ? <p className="rounded-lg bg-slate-50 p-4 text-sm text-slate-500">No profile versions found.</p> : null}
+                          {selectedProfile.versions.length === 0 ? <p className="rounded-lg bg-slate-50 p-4 text-sm text-slate-500">No profile history is available.</p> : null}
                         </div>
                       </div>
                     </>
                   ) : (
                     <div className="py-10 text-center">
                       <h3 className="text-base font-semibold text-slate-900">Select a profile</h3>
-                      <p className="mt-1 text-sm text-slate-500">Choose a profile above to inspect its saved versions and nine-domain access matrix.</p>
+                      <p className="mt-1 text-sm text-slate-500">Choose a profile above to inspect its nine-domain access matrix and retained change history.</p>
                     </div>
                   )}
                 </section>
@@ -750,14 +741,14 @@ function WorkspaceRolesV2PageContent() {
                           {item.profile ? (
                             <div className="rounded-lg bg-slate-50 px-3 py-2">
                               <div className="text-xs font-medium text-slate-900">{item.profile.profile_name}</div>
-                              <div className="mt-0.5 text-[11px] text-slate-500">Profile version {item.profile.version_number}</div>
+                              <div className="mt-0.5 text-[11px] text-slate-500">Published profile</div>
                             </div>
                           ) : (
                             <div className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">Manual / unassigned</div>
                           )}
                           <div className="rounded-lg bg-slate-50 px-3 py-2">
                             <div className="text-xs font-medium text-slate-900">{humanizeToken(item.assignment_status || "No assignment")}</div>
-                            <div className="mt-0.5 text-[11px] text-slate-500">{item.assignment_version ? `Assignment version ${item.assignment_version}` : "No active version"} · {humanizeToken(item.assignment_source || "—")}</div>
+                            <div className="mt-0.5 text-[11px] text-slate-500">{humanizeToken(item.assignment_source || "—")}</div>
                           </div>
                           {canManageCustomRoles && item.membership_status === "active" ? (
                             <button onClick={() => { setAssignUserId(String(item.user_id)); setSection("profiles"); beginAssign(undefined, item.user_id); }} className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">Change profile</button>
@@ -862,16 +853,16 @@ function WorkspaceRolesV2PageContent() {
                       <details className="border-t border-slate-100 px-5 py-4">
                         <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2 text-sm font-semibold text-slate-700">
                           <span>Assignment history</span>
-                          <span className="text-xs font-normal text-slate-500">{item.assignment_history.length} retained {item.assignment_history.length === 1 ? "version" : "versions"}</span>
+                          <span className="text-xs font-normal text-slate-500">{item.assignment_history.length} historical {item.assignment_history.length === 1 ? "record" : "records"}</span>
                         </summary>
                         <div className="mt-4 grid grid-cols-1 gap-3 lg:grid-cols-2 2xl:grid-cols-3">
                           {item.assignment_history.map((entry) => (
                             <div key={entry.assignment_id} className="min-w-0 rounded-xl border border-slate-200 p-3">
                               <div className="flex flex-wrap items-center justify-between gap-2">
-                                <span className="font-semibold text-slate-900">Assignment version {entry.assignment_version}</span>
+                                <span className="font-semibold text-slate-900">Access assignment</span>
                                 <StatusPill value={entry.assignment_status} />
                               </div>
-                              <p className="mt-1 text-xs text-slate-600">{entry.profile ? `${entry.profile.profile_name} · Profile version ${entry.profile.version_number}` : "Manual / unprofiled assignment"}</p>
+                              <p className="mt-1 text-xs text-slate-600">{entry.profile ? `${entry.profile.profile_name}` : "Manual / unprofiled assignment"}</p>
                               <p className="mt-2 break-words text-xs leading-5 text-slate-500">Created {formatDate(entry.created_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)} · Created by {actorLabel(entry.created_by_user_id)}{entry.approved_by_user_id ? ` · Approved by ${actorLabel(entry.approved_by_user_id)}` : ""}</p>
                               {entry.reason ? <p className="mt-2 break-words text-xs leading-5 text-slate-600">{cleanDisplayText(entry.reason)}</p> : null}
                               <div className="mt-3 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
@@ -884,7 +875,7 @@ function WorkspaceRolesV2PageContent() {
                               </div>
                             </div>
                           ))}
-                          {item.assignment_history.length === 0 ? <p className="text-sm text-slate-500">No retained assignment records.</p> : null}
+                          {item.assignment_history.length === 0 ? <p className="text-sm text-slate-500">No access assignment records are available.</p> : null}
                         </div>
                       </details>
                     </article>
@@ -892,7 +883,7 @@ function WorkspaceRolesV2PageContent() {
                 })}
 
                 {assignments.length === 0 ? <div className="rounded-xl border border-slate-200 bg-white px-6 py-12 text-center text-sm text-slate-500">No member access assignments found.</div> : null}
-                <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs leading-5 text-slate-600">Enforcement boundary: this view shows persisted assignment configuration and retained versions, not a standalone authorization verdict. The existing Authorization policy bridge still governs protected operations; profile, domain and elevated-assignment state do not override plan entitlements, resource scope, canonical domain workflows or mandatory review controls. Detailed audit-event history remains part of the security acceptance stage.</div>
+                <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs leading-5 text-slate-600">Enforcement boundary: this view shows persisted assignment configuration and retained access history, not a standalone authorization verdict. A profile assignment will not independently authorize domain operations; the separate security stage and existing Authorization policy bridge still govern protected operations. Profile, domain and elevated-assignment state do not override plan entitlements, resource scope, canonical domain workflows or mandatory review controls. Detailed audit-event history remains part of the security acceptance stage.</div>
               </section>
             )}
           </>
@@ -933,14 +924,14 @@ function WorkspaceRolesV2PageContent() {
       )}
 
       {showVersion && canManageCustomRoles && selectedProfile && (
-        <Modal title={`Create a new ${selectedProfile.name} version`} onClose={() => setShowVersion(false)}>
+        <Modal title={`Revise ${selectedProfile.name}`} onClose={() => setShowVersion(false)}>
           <div className="space-y-4">
             <div className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-xs text-blue-900">
-              This creates a new immutable Draft snapshot. Existing members remain linked to their previously assigned profile version until an authorized administrator explicitly assigns a published version.
+              This saves a profile update as a draft. Existing members keep their current permissions until the updated profile is published and assigned.
             </div>
             <div>
               <h3 className="text-sm font-semibold text-slate-900">Nine-domain base access</h3>
-              <p className="mt-1 text-xs text-slate-500">The prior version is preloaded. Change only the domains that should differ; omitted permissions remain No Access.</p>
+              <p className="mt-1 text-xs text-slate-500">The current profile matrix is preloaded. Change only the domains that should differ; omitted permissions remain No Access.</p>
               <div className="mt-3 grid gap-2 sm:grid-cols-2">
                 {DOMAIN_KEYS.map((domain) => (
                   <Field key={domain} label={formatDomain(domain)}>
@@ -954,17 +945,17 @@ function WorkspaceRolesV2PageContent() {
             <Field label="Change reason"><textarea value={versionReason} onChange={(event) => setVersionReason(event.target.value)} rows={2} className="form-input" placeholder="At least 10 characters; describe the permission changes and rationale." /></Field>
             <div className="flex justify-end gap-2 border-t border-slate-200 pt-4">
               <button onClick={() => setShowVersion(false)} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold">Cancel</button>
-              <button onClick={() => void saveProfileVersion()} disabled={saving || versionReason.trim().length < 10} className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white disabled:opacity-40">{saving ? "Saving…" : "Save Draft Version"}</button>
+              <button onClick={() => void saveProfileVersion()} disabled={saving || versionReason.trim().length < 10} className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white disabled:opacity-40">{saving ? "Saving…" : "Save profile update"}</button>
             </div>
           </div>
         </Modal>
       )}
 
       {showAssign && (
-        <Modal title="Assign published profile to member" onClose={() => setShowAssign(false)}>
+        <Modal title="Assign access profile to member" onClose={() => setShowAssign(false)}>
           <div className="space-y-4">
             <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-              Applying a profile creates a new versioned member assignment and retires the prior assignment. Existing elevated grants attached to the prior assignment are revoked; elevated permissions are not inherited and must be requested and governed separately in Members.
+              Applying a profile replaces the member&apos;s base-access assignment only when existing grants can be safely retained or reconciled. Active legacy overrides or pending/live elevated grants block replacement; no access is silently revoked or inherited.
             </div>
             <Field label="Active workspace member">
               <select value={assignUserId} onChange={(event) => setAssignUserId(event.target.value)} className="form-input">
@@ -972,26 +963,16 @@ function WorkspaceRolesV2PageContent() {
                 {activeMembers.map((member) => <option key={member.user_id} value={member.user_id}>{member.name} · {member.email}</option>)}
               </select>
             </Field>
-            <Field label="Published profile version">
+            <Field label="Access profile">
               <select value={assignVersionId} onChange={(event) => setAssignVersionId(event.target.value)} className="form-input">
-                <option value="">Select published version</option>
-                {profiles.filter((profile) => profile.status === "active").flatMap((profile) => profile.versions.filter((version) => version.status === "published").map((version) => <option key={`${profile.id}-${version.id}`} value={version.id}>{profile.name} · Version {version.version_number}</option>))}
+                <option value="">Select an access profile</option>
+                {profiles.filter((profile) => profile.status === "active").map((profile) => {
+                  const published = [...profile.versions].filter((version) => version.status === "published").sort((a, b) => b.version_number - a.version_number)[0];
+                  return published ? <option key={profile.id} value={published.id}>{profile.name}</option> : null;
+                })}
               </select>
             </Field>
-            <div>
-              <h3 className="text-sm font-semibold text-slate-900">Optional member-specific overrides</h3>
-              <p className="mt-1 text-xs text-slate-500">Overrides affect only this assignment and are stored as explicit override grants.</p>
-              <div className="mt-2 grid gap-2 sm:grid-cols-2">
-                {DOMAIN_KEYS.map((domain) => (
-                  <Field key={domain} label={formatDomain(domain)}>
-                    <select value={assignOverrides[domain]} onChange={(event) => setAssignOverrides((current) => ({ ...current, [domain]: event.target.value as AdministrationV2AccessLevel | "inherit" }))} className="form-input">
-                      <option value="inherit">Use profile level</option>
-                      {ACCESS_LEVELS.map((level) => <option key={level} value={level}>{ACCESS_LABELS[level]}</option>)}
-                    </select>
-                  </Field>
-                ))}
-              </div>
-            </div>
+            <p className="text-xs text-slate-500">The selected profile supplies the complete nine-domain access matrix. Member-specific overrides are not available.</p>
             <Field label="Assignment reason"><textarea value={assignReason} onChange={(event) => setAssignReason(event.target.value)} rows={2} className="form-input" placeholder="At least 10 characters." /></Field>
             <div className="flex justify-end gap-2 border-t border-slate-200 pt-4">
               <button onClick={() => setShowAssign(false)} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold">Cancel</button>
@@ -1061,7 +1042,7 @@ function PermissionArchitecture({ architecture }: { architecture: Administration
       </section>
       <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
         <h2 className="text-lg font-semibold text-slate-950">Elevated permission rules</h2>
-        <p className="mt-1 text-sm text-slate-500">These actions are separately granted and are never included in a profile version.</p>
+        <p className="mt-1 text-sm text-slate-500">These actions are separately granted and are never included in an access profile.</p>
         <div className="mt-3 space-y-3">{architecture.elevated_permissions.map((item) => <div key={item.key} className="border-b border-slate-100 pb-3 last:border-0"><div className="flex items-center justify-between gap-2"><span className="text-sm font-semibold text-slate-800">{item.label}</span><StatusPill value="separate grant" /></div><p className="mt-1 text-xs text-slate-600">{item.description}</p></div>)}</div>
       </section>
     </div>

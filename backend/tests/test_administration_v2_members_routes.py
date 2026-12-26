@@ -19,6 +19,15 @@ def test_members_v2_routes_cover_registry_lifecycle_access_and_history():
     assert all("user_id" in inspect.signature(route.endpoint).parameters for route in elevated_routes)
 
 
+def test_direct_manual_access_replacement_is_disabled_in_favor_of_profiles():
+    from app.api.routes.members_v2 import replace_workspace_member_access_v2
+
+    source = inspect.getsource(replace_workspace_member_access_v2)
+    assert "Direct manual access-matrix replacement is disabled" in source
+    assert "Existing access assignments and grants remain unchanged" in source
+    assert "retire_assignment(db, previous" not in source
+
+
 def test_invite_acceptance_and_workspace_invite_routes_are_split():
     assert {route.path for route in invite_accept_router.routes} == {"/invites/accept"}
     paths = {route.path for route in workspace_invites_router.routes}
