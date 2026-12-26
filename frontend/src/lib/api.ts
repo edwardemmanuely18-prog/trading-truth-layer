@@ -7702,6 +7702,58 @@ function parseApiErrorPayload(rawText: string): ApiErrorPayload | null {
   return null;
 }
 
+
+function getApiErrorMessage(
+  payload: ApiErrorPayload | null,
+  status: number,
+): string {
+  const safeText = (value: unknown): string | null => {
+    if (typeof value !== "string") return null;
+    const candidate = value.trim();
+    if (
+      !candidate ||
+      candidate.startsWith("{") ||
+      candidate.startsWith("[") ||
+      /"code"\\s*:/.test(candidate)
+    ) return null;
+    return candidate;
+  };
+
+  const code = String(payload?.code ?? "").trim().toLowerCase();
+  const suppliedMessage = safeText(payload?.message);
+  if (suppliedMessage) return suppliedMessage;
+
+  const detail = safeText(payload?.detail);
+  if (detail) return detail;
+
+  const domain = String(payload?.domain ?? "workspace").replace(/[_-]+/g, " ");
+  const requiredLevel = String(payload?.required_level ?? "higher").replace(/[_-]+/g, " ");
+  const actualLevel = String(payload?.actual_level ?? "not granted").replace(/[_-]+/g, " ");
+
+  if (code === "workspace_domain_access_denied" || code === "workspace_resource_domain_access_denied") {
+    return `Access to ${domain} is restricted. This operation requires ${requiredLevel} access; your current access is ${actualLevel}. Contact the workspace administrator to review your access.`;
+  }
+  if (code === "elevated_permission_denied") {
+    const action = String(payload?.required_action ?? payload?.action ?? "elevated").replace(/[_-]+/g, " ");
+    return `This action requires separately approved ${domain} ${action} authority. Your current account does not hold that authority. Ask an authorized workspace administrator to review the request; this denial did not grant or change permissions.`;
+  }
+  if (
+    code === "missing_workspace_capability" ||
+    code === "missing_v2_capability" ||
+    code === "actor_capability_denied" ||
+    code === "missing_investigation_capability"
+  ) {
+    return "Your current workspace access does not include the permission required for this operation. Contact the workspace administrator to review the assigned access.";
+  }
+  if (code === "page_locked" || code === "feature_locked" || code === "billing_required") {
+    return "This workspace feature is not available under the current plan. Contact the workspace administrator to review the workspace subscription.";
+  }
+  if (status >= 500) {
+    return "TTL could not complete this request because the service is temporarily unavailable. Refresh the page and retry; contact the workspace administrator if the issue continues.";
+  }
+  return "TTL could not complete this request. Your access or the requested resource may be unavailable. Contact the workspace administrator if you believe you should have access.";
+}
+
 const MAX_API_ERROR_BODY_CHARS = 8192;
 
 function responseRequestDiagnostics(response: Response): Pick<ApiErrorPayload, "request_id" | "cf_ray_id"> {
@@ -8995,11 +9047,7 @@ export async function apiFetch<T>(path: string, options?: RequestInit): Promise<
           : Object.keys(responseDiagnostics).length ? responseDiagnostics : null
       );
 
-      const message =
-          payload?.message ||
-          payload?.detail ||
-          rawText ||
-          `API request failed with status ${res.status}`;
+      const message = getApiErrorMessage(payload, res.status);
 
       if (
 

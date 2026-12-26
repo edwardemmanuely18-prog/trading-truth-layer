@@ -8,6 +8,11 @@ on:
       - "backend/app/services/public_report_verification_v2/report_publication_approval.py"
       - "backend/app/services/public_trust_layer_v2/services/artifact_service.py"
       - "backend/tests/test_ptl_report_publication_review_v2.py"
+      - "backend/app/services/authorization_v2/route_policy_inventory.json"
+      - "backend/tests/test_a0_3_route_policy_registry.py"
+      - "frontend/src/app/workspace/[workspaceId]/members/page.tsx"
+      - "frontend/src/lib/api.ts"
+      - "frontend/tests/membersElevatedPermission.regression.mjs"
       - "frontend/src/components/public-trust-layer/PublicationGovernanceWorkspace.tsx"
       - "frontend/src/components/public-trust-layer/PTLReportPublicationWorkspace.tsx"
       - "frontend/src/lib/public-trust-layer-api.ts"
@@ -21,6 +26,11 @@ on:
       - "backend/app/services/public_report_verification_v2/report_publication_approval.py"
       - "backend/app/services/public_trust_layer_v2/services/artifact_service.py"
       - "backend/tests/test_ptl_report_publication_review_v2.py"
+      - "backend/app/services/authorization_v2/route_policy_inventory.json"
+      - "backend/tests/test_a0_3_route_policy_registry.py"
+      - "frontend/src/app/workspace/[workspaceId]/members/page.tsx"
+      - "frontend/src/lib/api.ts"
+      - "frontend/tests/membersElevatedPermission.regression.mjs"
       - "frontend/src/components/public-trust-layer/PublicationGovernanceWorkspace.tsx"
       - "frontend/src/components/public-trust-layer/PTLReportPublicationWorkspace.tsx"
       - "frontend/src/lib/public-trust-layer-api.ts"
@@ -51,7 +61,7 @@ jobs:
 
       - name: Run PTL report-publication backend tests
         working-directory: backend
-        run: python -m pytest -q tests/test_ptl_report_publication_review_v2.py
+        run: python -m pytest -q tests/test_ptl_report_publication_review_v2.py tests/test_a0_3_route_policy_registry.py
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -64,13 +74,17 @@ jobs:
         working-directory: frontend
         run: npm ci
 
+      - name: Run Members self-elevated permission regression
+        working-directory: frontend
+        run: node tests/membersElevatedPermission.regression.mjs
+
       - name: Run PTL governance workspace regression
         working-directory: frontend
         run: npm run test:ptl-publication-governance
 
       - name: Lint changed PTL components and API
         working-directory: frontend
-        run: npx eslint src/components/public-trust-layer/PublicationGovernanceWorkspace.tsx src/components/public-trust-layer/PTLReportPublicationWorkspace.tsx src/lib/public-trust-layer-api.ts
+        run: npx eslint src/components/public-trust-layer/PublicationGovernanceWorkspace.tsx src/components/public-trust-layer/PTLReportPublicationWorkspace.tsx src/lib/public-trust-layer-api.ts "src/app/workspace/[workspaceId]/members/page.tsx" src/lib/api.ts
 
       - name: Build frontend
         working-directory: frontend

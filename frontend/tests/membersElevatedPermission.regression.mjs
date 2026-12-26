@@ -1,0 +1,30 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const page = readFileSync("src/app/workspace/[workspaceId]/members/page.tsx", "utf8");
+const api = readFileSync("src/lib/api.ts", "utf8");
+const inventory = JSON.parse(readFileSync("../backend/app/services/authorization_v2/route_policy_inventory.json", "utf8"));
+
+assert.match(page, /selectedMember\.user_id === user\.id/);
+assert.match(page, /getSelfWorkspacePtlApprovalStatusV2/);
+assert.match(page, /requestSelfWorkspacePtlApprovalV2/);
+assert.match(page, /Your PTL elevated permission request/);
+assert.match(page, /pending independent review/);
+assert.match(page, /An independent approver must then decide it/);
+assert.match(page, /WorkspaceRequestFailureNotice/);
+assert.match(api, /function getApiErrorMessage/);
+assert.match(api, /workspace_domain_access_denied/);
+assert.match(api, /elevated_permission_denied/);
+assert.doesNotMatch(api, /payload\?\.detail \|\|\s*rawText/);
+
+const ptlRoutes = inventory.routes.filter((row) => row.module === "app.api.routes.public_trust_layer_v2");
+for (const endpoint of ["get_ptl_artifacts", "get_ptl_artifact"]) {
+  const route = ptlRoutes.find((row) => row.endpoint === endpoint);
+  assert.ok(route, "missing PTL read route: " + endpoint);
+  assert.equal(route.minimum_level, "read_only");
+  assert.equal(route.elevated_action ?? null, null);
+}
+const download = ptlRoutes.find((row) => row.endpoint === "download_ptl_artifact");
+assert.equal(download.elevated_action, "publish");
+
+process.stdout.write("Members self-elevated permission and institutional denial regression: passed\n");
