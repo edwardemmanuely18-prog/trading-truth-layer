@@ -119,7 +119,7 @@ export default function DesktopProviderConnectionPage() {
           engineLabel="Desktop Trading Engine"
           provider="cTrader"
           title="Create cTrader connection"
-          description="Connect directly through Spotware OAuth. This production workflow does not use a Windows Agent, local desktop runtime or terminal bridge."
+          description="Connect directly through Spotware OAuth. No local desktop runtime or terminal bridge is required."
           backHref={backHref}
           steps={[
             { title: "Connection details", instruction: "Name the connection and choose Demo or Live." },
