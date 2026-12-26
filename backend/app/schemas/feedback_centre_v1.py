@@ -328,6 +328,94 @@ class FeedbackOperationsResponseMessage(BaseModel):
     row_version: int
 
 
+# FC-P06 Product Improvement Integration contracts ---------------------------
+
+class FeedbackProductImprovementLinkCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_row_version: int = Field(ge=1)
+    link_kind: Literal["ENGINEERING", "INCIDENT", "ROADMAP", "RELEASE", "PULL_REQUEST", "DEPLOYMENT", "DOCUMENTATION"]
+    target_system: Literal["github", "linear", "jira", "azure_devops", "internal", "other"]
+    target_reference: str = Field(min_length=1, max_length=256)
+    target_uri: str | None = Field(default=None, max_length=2048)
+
+    @field_validator("target_reference", mode="before")
+    @classmethod
+    def normalize_target_reference(cls, value):
+        if not isinstance(value, str):
+            return value
+        normalized = value.replace("\\x00", "").strip()
+        if any(ord(char) < 32 for char in normalized):
+            raise ValueError("Target references cannot contain control characters.")
+        return normalized
+
+    @field_validator("target_uri")
+    @classmethod
+    def require_https_uri(cls, value):
+        if value is not None and value.strip() and not value.strip().lower().startswith("https://"):
+            raise ValueError("External work links must use HTTPS.")
+        return value.strip() if isinstance(value, str) else value
+
+
+class FeedbackProductImprovementLinkResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    link_id: UUID
+    feedback_id: UUID
+    link_kind: str
+    target_system: str
+    target_reference: str
+    target_uri: str | None
+    link_status: Literal["ACTIVE", "RETIRED"]
+    created_at: datetime
+    retired_at: datetime | None
+
+
+class FeedbackProductImprovementLinkListResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    feedback_id: UUID
+    links: list[FeedbackProductImprovementLinkResponse]
+
+
+class FeedbackSatisfactionCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    rating: int = Field(strict=True, ge=1, le=5)
+    is_helpful: bool | None = None
+    comment: str | None = Field(default=None, max_length=2000)
+
+    @field_validator("comment", mode="before")
+    @classmethod
+    def normalize_satisfaction_comment(cls, value):
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            return value
+        normalized = value.replace("\\x00", "").strip()
+        return normalized or None
+
+
+class FeedbackSatisfactionResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    feedback_id: UUID
+    eligible: bool
+    submitted: bool
+    rating: int | None
+    is_helpful: bool | None
+    comment: str | None
+    submitted_at: datetime | None
+
+
+class FeedbackSatisfactionSummaryResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    period_days: int
+    minimum_bucket_size: int
+    suppressed: bool
+    response_count: int | None
+    average_rating: float | None
+    helpful_count: int | None
+    helpful_rate: float | None
+    rating_distribution: dict[str, int]
+    excludes_security_privacy: Literal[True]
+
+
 # FC-P05 Feedback Intelligence contracts --------------------------------------
 
 class FeedbackIntelligenceOverviewResponse(BaseModel):

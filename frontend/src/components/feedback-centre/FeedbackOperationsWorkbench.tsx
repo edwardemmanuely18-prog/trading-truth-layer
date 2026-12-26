@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react
 import {
   addFeedbackOperationsInternalNote,
   assignFeedbackOperationsItem,
+  createFeedbackImprovementLink,
+  retireFeedbackImprovementLink,
   getFeedbackOperationsItem,
   getFeedbackOperationsOverview,
   listFeedbackOperationsQueue,
@@ -86,6 +88,11 @@ export default function FeedbackOperationsWorkbench() {
   const [publishStatus, setPublishStatus] = useState(true);
   const [customerSummary, setCustomerSummary] = useState("");
   const [transitionReason, setTransitionReason] = useState("");
+  const [linkKind, setLinkKind] = useState("ENGINEERING");
+  const [linkSystem, setLinkSystem] = useState("github");
+  const [linkReference, setLinkReference] = useState("");
+  const [linkUri, setLinkUri] = useState("");
+
 
   const allowedTransitions = useMemo(
     () => selected ? TRANSITIONS[selected.workflow_status] || [] : [],
@@ -243,6 +250,49 @@ export default function FeedbackOperationsWorkbench() {
     }
   }
 
+  async function submitProductLink(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selected || !linkReference.trim()) return;
+    setSaving("Product link");
+    setError(null);
+    setNotice(null);
+    try {
+      await createFeedbackImprovementLink(selected.feedback_id, {
+        expected_row_version: selected.row_version,
+        link_kind: linkKind,
+        target_system: linkSystem,
+        target_reference: linkReference.trim(),
+        target_uri: linkUri.trim() || null,
+      });
+      await loadDetail(selected.feedback_id);
+      await Promise.all([loadOverview(), loadQueue()]);
+      setLinkReference("");
+      setLinkUri("");
+      setNotice("Product improvement link saved.");
+    } catch (cause) {
+      setError(messageOf(cause));
+    } finally {
+      setSaving(null);
+    }
+  }
+
+  async function retireProductLink(linkId: string) {
+    if (!selected) return;
+    setSaving("Retire product link");
+    setError(null);
+    setNotice(null);
+    try {
+      await retireFeedbackImprovementLink(selected.feedback_id, linkId, selected.row_version);
+      await loadDetail(selected.feedback_id);
+      await Promise.all([loadOverview(), loadQueue()]);
+      setNotice("Product improvement link retired.");
+    } catch (cause) {
+      setError(messageOf(cause));
+    } finally {
+      setSaving(null);
+    }
+  }
+
   const queueTitle = QUEUES.find((entry) => entry.key === queueKey)?.label || queueKey;
 
   return (
@@ -366,6 +416,50 @@ export default function FeedbackOperationsWorkbench() {
                   <button className={PRIMARY + " mt-3"} disabled={saving !== null || !newStatus}>Apply transition</button>
                 </form>
               </div>
+
+              <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                <div>
+                  <h3 className="font-semibold">Product improvement integrations</h3>
+                  <p className="mt-1 text-xs text-slate-500">Connect this feedback item to engineering work, incident follow-up, roadmap decisions, pull requests, deployments and releases. Link creation and retirement require investigator and management grants.</p>
+                </div>
+                {selected.can_manage_improvement_links ? <form onSubmit={submitProductLink} className="mt-4 grid gap-3 md:grid-cols-2">
+                  <label className="text-xs font-semibold text-slate-600">Relationship
+                    <select className={INPUT + " mt-1"} value={linkKind} onChange={(event) => setLinkKind(event.target.value)}>
+                      {["ENGINEERING","INCIDENT","ROADMAP","RELEASE","PULL_REQUEST","DEPLOYMENT","DOCUMENTATION"].map((kind) => <option key={kind}>{kind}</option>)}
+                    </select>
+                  </label>
+                  <label className="text-xs font-semibold text-slate-600">Tracking system
+                    <select className={INPUT + " mt-1"} value={linkSystem} onChange={(event) => setLinkSystem(event.target.value)}>
+                      {["github","linear","jira","azure_devops","internal","other"].map((system) => <option key={system}>{system}</option>)}
+                    </select>
+                  </label>
+                  <label className="text-xs font-semibold text-slate-600">Work item / release reference
+                    <input required maxLength={256} className={INPUT + " mt-1"} value={linkReference} onChange={(event) => setLinkReference(event.target.value)} placeholder="e.g. TTL-431 or v2.8.0" />
+                  </label>
+                  <label className="text-xs font-semibold text-slate-600">HTTPS URL (optional)
+                    <input type="url" maxLength={2048} className={INPUT + " mt-1"} value={linkUri} onChange={(event) => setLinkUri(event.target.value)} placeholder="https://…" />
+                  </label>
+                  <div className="md:col-span-2"><button className={PRIMARY} disabled={saving !== null || !linkReference.trim()}>Add product link</button></div>
+                </form> : <p className="mt-3 text-xs text-slate-500">{selected.can_read_improvement_links ? "Your grant allows link review but not link management." : "Viewing and managing these relationships requires separate investigator and manager grants."}</p>}
+                <div className="mt-4 space-y-2">
+                  {(selected.can_read_improvement_links ? selected.improvement_links || [] : []).map((link) => (
+                    <div key={link.link_id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 p-3">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                          <strong>{titleCase(link.link_kind)}</strong>
+                          <span className="rounded-full bg-slate-100 px-2 py-0.5">{link.link_status}</span>
+                          <span className="text-slate-500">{link.target_system}</span>
+                        </div>
+                        <div className="mt-1 break-all text-sm text-slate-800">{link.target_reference}</div>
+                        {link.target_uri ? <a href={link.target_uri} target="_blank" rel="noopener noreferrer nofollow" className="mt-1 inline-block break-all text-xs font-semibold underline underline-offset-2">{link.target_uri}</a> : null}
+                        <div className="mt-1 text-[11px] text-slate-500">Added {dateLabel(link.created_at)}{link.retired_at ? " · Retired " + dateLabel(link.retired_at) : ""}</div>
+                      </div>
+                      {link.link_status === "ACTIVE" && selected.can_manage_improvement_links ? <button type="button" className={SECONDARY} disabled={saving !== null} onClick={() => void retireProductLink(link.link_id)}>Retire link</button> : null}
+                    </div>
+                  ))}
+                  {selected.can_read_improvement_links && !selected.improvement_links?.length ? <p className="text-sm text-slate-500">No engineering, roadmap or release links have been recorded.</p> : null}
+                </div>
+              </section>
 
               <div className="grid gap-5 lg:grid-cols-2">
                 <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"><h3 className="font-semibold">Assignment history</h3><div className="mt-3 space-y-2">{selected.assignments.map((entry) => <div key={entry.assignment_id} className="rounded-xl bg-slate-50 p-3 text-sm"><div className="font-semibold">{entry.assigned_team_code || (entry.assigned_user_id ? "User #" + entry.assigned_user_id : "Unassigned")}</div><div className="mt-1 text-xs text-slate-500">{entry.assignment_reason} · {dateLabel(entry.effective_from)}{entry.effective_to ? " – " + dateLabel(entry.effective_to) : " · Current"}</div></div>)}{!selected.assignments.length ? <p className="text-sm text-slate-500">No assignment history.</p> : null}</div></section>

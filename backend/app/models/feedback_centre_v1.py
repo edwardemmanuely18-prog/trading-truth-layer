@@ -183,10 +183,41 @@ class FeedbackDecisionV1(Base):
 class FeedbackLinkV1(Base):
     __tablename__ = "ttl_feedback_links_v1"
     __table_args__ = (
-        ForeignKeyConstraint(["feedback_id", "workspace_id"], ["ttl_feedback_items_v1.feedback_id", "ttl_feedback_items_v1.workspace_id"], name="fk_ttl_feedback_link_item_v1"),
-        CheckConstraint("link_kind IN ('ENGINEERING','INCIDENT','ROADMAP','RELEASE','PULL_REQUEST','DEPLOYMENT','DOCUMENTATION')", name="ck_ttl_feedback_link_kind_v1"),
-        CheckConstraint("link_status IN ('ACTIVE','RETIRED')", name="ck_ttl_feedback_link_status_v1"),
-        CheckConstraint("(link_status='ACTIVE' AND retired_at IS NULL) OR (link_status='RETIRED' AND retired_at IS NOT NULL)", name="ck_ttl_feedback_link_retired_v1"),
+        ForeignKeyConstraint(
+            ["feedback_id", "workspace_id"],
+            ["ttl_feedback_items_v1.feedback_id", "ttl_feedback_items_v1.workspace_id"],
+            name="fk_ttl_feedback_link_item_v1",
+        ),
+        CheckConstraint(
+            "link_kind IN ('ENGINEERING','INCIDENT','ROADMAP','RELEASE','PULL_REQUEST','DEPLOYMENT','DOCUMENTATION')",
+            name="ck_ttl_feedback_link_kind_v1",
+        ),
+        CheckConstraint(
+            "link_status IN ('ACTIVE','RETIRED')",
+            name="ck_ttl_feedback_link_status_v1",
+        ),
+        CheckConstraint(
+            "(link_status='ACTIVE' AND retired_at IS NULL) OR (link_status='RETIRED' AND retired_at IS NOT NULL)",
+            name="ck_ttl_feedback_link_retired_v1",
+        ),
+        CheckConstraint(
+            "target_system IN ('github','linear','jira','azure_devops','internal','other')",
+            name="ck_ttl_feedback_link_target_system_v1",
+        ),
+        CheckConstraint(
+            "length(btrim(target_reference)) BETWEEN 1 AND 256",
+            name="ck_ttl_feedback_link_target_reference_v1",
+        ),
+        CheckConstraint(
+            "target_uri IS NULL OR (left(target_uri,8)='https://' AND target_uri !~ '[[:space:]]')",
+            name="ck_ttl_feedback_link_target_uri_v1",
+        ),
+        Index(
+            "uq_ttl_feedback_link_active_target_v1",
+            "feedback_id", "workspace_id", "link_kind", "target_system", "target_reference",
+            unique=True,
+            postgresql_where=text("link_status='ACTIVE'"),
+        ),
     )
     link_id = Column(UUID(as_uuid=True), primary_key=True, default=uuid4, server_default=text("gen_random_uuid()"))
     feedback_id = Column(UUID(as_uuid=True), nullable=False)
@@ -309,6 +340,46 @@ class FeedbackSecurityPayloadV1(Base):
     created_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
     updated_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class FeedbackSatisfactionV1(Base):
+    """Immutable customer satisfaction response for a resolved feedback item."""
+
+    __tablename__ = "ttl_feedback_satisfaction_v1"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["feedback_id", "workspace_id"],
+            ["ttl_feedback_items_v1.feedback_id", "ttl_feedback_items_v1.workspace_id"],
+            name="fk_ttl_feedback_satisfaction_item_v1",
+        ),
+        CheckConstraint("rating BETWEEN 1 AND 5", name="ck_ttl_feedback_satisfaction_rating_v1"),
+        CheckConstraint(
+            "comment IS NULL OR length(btrim(comment)) BETWEEN 1 AND 2000",
+            name="ck_ttl_feedback_satisfaction_comment_v1",
+        ),
+        CheckConstraint(
+            "length(idempotency_key) BETWEEN 16 AND 128 AND idempotency_key !~ '[^A-Za-z0-9._:-]'",
+            name="ck_ttl_feedback_satisfaction_idempotency_v1",
+        ),
+        UniqueConstraint("feedback_id", name="uq_ttl_feedback_satisfaction_item_v1"),
+        UniqueConstraint(
+            "workspace_id", "submitter_user_id", "idempotency_key",
+            name="uq_ttl_feedback_satisfaction_idempotency_v1",
+        ),
+        Index(
+            "ix_ttl_feedback_satisfaction_workspace_submitted_v1",
+            "workspace_id", "submitted_at",
+        ),
+    )
+    satisfaction_id = Column(UUID(as_uuid=True), primary_key=True, default=uuid4, server_default=text("gen_random_uuid()"))
+    feedback_id = Column(UUID(as_uuid=True), nullable=False)
+    workspace_id = Column(Integer, nullable=False)
+    submitter_user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    rating = Column(Integer, nullable=False)
+    is_helpful = Column(Boolean, nullable=True)
+    comment = Column(Text, nullable=True)
+    idempotency_key = Column(String(128), nullable=False)
+    submitted_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
 
 class FeedbackAIAssessmentV1(Base):

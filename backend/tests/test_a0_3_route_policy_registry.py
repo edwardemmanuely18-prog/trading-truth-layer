@@ -837,8 +837,8 @@ def test_live_route_graph_excludes_windows_agent_and_native_connector_control_pl
     assert "require_v2_domain_claim_operations_read_only" in ti_market["dependencies"]
     assert "require_market_environment_claim_context_read_only" in ti_market["dependencies"]
     assert payload["router_registration_count"] == 64
-    assert payload["route_registration_count"] == len(rows) == 746
-    assert payload["unique_method_path_count"] == len({(row["method"], row["path"]) for row in rows}) == 742
+    assert payload["route_registration_count"] == len(rows) == 751
+    assert payload["unique_method_path_count"] == len({(row["method"], row["path"]) for row in rows}) == 747
     assert payload["retired_route_count"] == 21
 
 def test_main_py_uses_only_the_canonical_api_dashboard_summary_route():
@@ -908,11 +908,11 @@ def test_feedback_centre_routes_are_feature_gated_and_inventoried():
         row for row in inventory["routes"]
         if row.get("module") == "app.api.routes.feedback_centre_v1"
     ]
-    assert len(feedback) == 26
+    assert len(feedback) == 31
 
     customer = [row for row in feedback if row["security_class"] == "workspace_user"]
     platform = [row for row in feedback if row["authorization_scope"] == "platform_feedback_manage_grant"]
-    assert len(customer) == 10
+    assert len(customer) == 12
     assert len(platform) == 10
     assert all(row["coverage_status"] == "existing_v2_dependency_review" for row in customer)
     assert all(row["resolved_dependency_names"] == ["require_v2_workspace_access"] for row in customer)
@@ -942,5 +942,25 @@ def test_feedback_centre_routes_are_feature_gated_and_inventoried():
     }
     actual_operations = {(row["method"], row["path"]) for row in platform}
     assert expected_operations.issubset(actual_operations)
-    assert inventory["route_registration_count"] == 746
-    assert inventory["unique_method_path_count"] == 742
+    assert inventory["route_registration_count"] == 751
+    assert inventory["unique_method_path_count"] == 747
+
+
+def test_fc_p06_product_improvement_routes_are_submitter_or_grant_scoped():
+    inventory = json.loads(
+        (BACKEND_ROOT / "app/services/authorization_v2/route_policy_inventory.json").read_text(encoding="utf-8")
+    )
+    feedback = [row for row in inventory["routes"] if row.get("module") == "app.api.routes.feedback_centre_v1"]
+    p06 = [row for row in feedback if "/satisfaction" in row["path"] or "/improvement-links" in row["path"]]
+    assert len(p06) == 5
+    by_operation = {(row["method"], row["path"]): row for row in p06}
+    customer = [row for row in p06 if row["security_class"] == "workspace_user"]
+    staff = [row for row in p06 if row["security_class"] == "authenticated_user"]
+    assert len(customer) == 2 and len(staff) == 3
+    assert all(row["resolved_dependency_names"] == ["require_v2_workspace_access"] for row in customer)
+    assert all(row["coverage_status"] == "auth_route_contract_review_required" for row in staff)
+    assert next(row for row in staff if row["method"] == "GET")["authorization_scope"] == "platform_feedback_investigate_grant"
+    assert all(row["authorization_scope"] == "platform_feedback_investigate_grant+platform_feedback_manage_grant"
+               for row in staff if row["method"] == "POST")
+    assert inventory["route_registration_count"] == 751
+    assert inventory["unique_method_path_count"] == 747
