@@ -49,6 +49,14 @@ from app.schemas.feedback_centre_v1 import (
     FeedbackOperationsOverviewResponse,
     FeedbackOperationsItemResponse,
     FeedbackOperationsResponseMessage,
+    FeedbackIntelligenceOverviewResponse,
+    FeedbackIntelligenceProductAreasResponse,
+    FeedbackIntelligenceRecurringResponse,
+    FeedbackIntelligenceAssessmentRunRequest,
+    FeedbackIntelligenceAssessmentRunResponse,
+    FeedbackIntelligenceAssessmentListResponse,
+    FeedbackIntelligenceAssessmentReviewRequest,
+    FeedbackIntelligenceAssessmentReviewResponse,
 )
 from app.services.authorization_v2.capabilities import FEEDBACK_SHARED_READ
 from app.services.feedback_centre_v1.forms import validate_form_version
@@ -90,6 +98,12 @@ from app.services.feedback_centre_v1.service import (
     transition_platform_feedback_item,
     require_active_platform_feedback_grant,
     request_customer_feedback_withdrawal,
+    get_feedback_intelligence_overview,
+    get_feedback_intelligence_product_areas,
+    get_feedback_recurring_clusters,
+    run_feedback_sentiment_assessments,
+    list_pending_feedback_assessments,
+    review_feedback_intelligence_assessment,
 )
 
 def _require_feedback_centre_enabled() -> None:
@@ -112,8 +126,12 @@ def _require_matching_workspace(workspace_id: int, access: V2WorkspaceAuthorizat
         raise HTTPException(status_code=403, detail={"code": "FEEDBACK_WORKSPACE_CONTEXT_MISMATCH"})
 
 
-def _require_feedback_platform_context(db: Session, *, user_id: int, capability_code: str, record_manage: bool = False, investigate_access: bool = False, respond_access: bool = False) -> None:
+def _require_feedback_platform_context(db: Session, *, user_id: int, capability_code: str, record_manage: bool = False, investigate_access: bool = False, respond_access: bool = False, manage_access: bool = False) -> None:
     require_active_platform_feedback_grant(db, user_id=user_id, capability_code=capability_code)
+    if manage_access:
+        require_active_platform_feedback_grant(
+            db, user_id=user_id, capability_code="feedback.manage"
+        )
     security_access = False
     security_capability = "feedback.security.manage" if record_manage else "feedback.security.read"
     try:
@@ -708,6 +726,139 @@ def transition_platform_feedback_item_route(
             expected_row_version=payload.expected_row_version, to_status=payload.to_status,
             customer_visible=payload.customer_visible, customer_summary=payload.customer_summary,
             internal_reason=payload.internal_reason
+        )
+    except (FeedbackAccessDenied, FeedbackNotFound, FeedbackConflict, ValueError) as exc:
+        raise _platform_feedback_http_error(exc) from exc
+
+
+# FC-P05 — Feedback Intelligence ----------------------------------------------
+
+@router.get(
+    "/platform/feedback/v1/intelligence/overview",
+    response_model=FeedbackIntelligenceOverviewResponse,
+)
+def read_feedback_intelligence_overview(
+    days: int = Query(90, ge=7, le=365),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    try:
+        _require_feedback_platform_context(
+            db, user_id=current_user.id, capability_code="feedback.analytics.read"
+        )
+        return get_feedback_intelligence_overview(db, days=days)
+    except (FeedbackAccessDenied, FeedbackNotFound, FeedbackConflict, ValueError) as exc:
+        raise _platform_feedback_http_error(exc) from exc
+
+
+@router.get(
+    "/platform/feedback/v1/intelligence/product-areas",
+    response_model=FeedbackIntelligenceProductAreasResponse,
+)
+def read_feedback_intelligence_product_areas(
+    days: int = Query(90, ge=7, le=365),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    try:
+        _require_feedback_platform_context(
+            db, user_id=current_user.id, capability_code="feedback.analytics.read"
+        )
+        return get_feedback_intelligence_product_areas(db, days=days)
+    except (FeedbackAccessDenied, FeedbackNotFound, FeedbackConflict, ValueError) as exc:
+        raise _platform_feedback_http_error(exc) from exc
+
+
+@router.get(
+    "/platform/feedback/v1/intelligence/recurring",
+    response_model=FeedbackIntelligenceRecurringResponse,
+)
+def read_feedback_intelligence_recurring(
+    days: int = Query(90, ge=7, le=365),
+    min_cluster_size: int = Query(3, ge=3, le=10),
+    limit: int = Query(20, ge=1, le=50),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    try:
+        _require_feedback_platform_context(
+            db, user_id=current_user.id, capability_code="feedback.investigate", investigate_access=True
+        )
+        return get_feedback_recurring_clusters(
+            db, days=days, min_cluster_size=min_cluster_size, limit=limit
+        )
+    except (FeedbackAccessDenied, FeedbackNotFound, FeedbackConflict, ValueError) as exc:
+        raise _platform_feedback_http_error(exc) from exc
+
+
+@router.post(
+    "/platform/feedback/v1/intelligence/assessments/run",
+    response_model=FeedbackIntelligenceAssessmentRunResponse,
+)
+def run_feedback_intelligence_assessments_route(
+    payload: FeedbackIntelligenceAssessmentRunRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    try:
+        _require_feedback_platform_context(
+            db,
+            user_id=current_user.id,
+            capability_code="feedback.investigate",
+            investigate_access=True,
+        )
+        return run_feedback_sentiment_assessments(
+            db, actor_user_id=current_user.id, days=payload.period_days, limit=payload.limit
+        )
+    except (FeedbackAccessDenied, FeedbackNotFound, FeedbackConflict, ValueError) as exc:
+        raise _platform_feedback_http_error(exc) from exc
+
+
+@router.get(
+    "/platform/feedback/v1/intelligence/assessments/pending",
+    response_model=FeedbackIntelligenceAssessmentListResponse,
+)
+def list_feedback_intelligence_assessments_route(
+    limit: int = Query(50, ge=1, le=100),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    try:
+        _require_feedback_platform_context(
+            db,
+            user_id=current_user.id,
+            capability_code="feedback.investigate",
+            investigate_access=True,
+        )
+        return {"assessments": list_pending_feedback_assessments(db, limit=limit)}
+    except (FeedbackAccessDenied, FeedbackNotFound, FeedbackConflict, ValueError) as exc:
+        raise _platform_feedback_http_error(exc) from exc
+
+
+@router.post(
+    "/platform/feedback/v1/intelligence/assessments/{assessment_id}/review",
+    response_model=FeedbackIntelligenceAssessmentReviewResponse,
+)
+def review_feedback_intelligence_assessment_route(
+    assessment_id: UUID,
+    payload: FeedbackIntelligenceAssessmentReviewRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    try:
+        _require_feedback_platform_context(
+            db,
+            user_id=current_user.id,
+            capability_code="feedback.investigate",
+            record_manage=True,
+            investigate_access=True,
+            manage_access=True,
+        )
+        return review_feedback_intelligence_assessment(
+            db,
+            assessment_id=assessment_id,
+            actor_user_id=current_user.id,
+            review_state=payload.review_state,
         )
     except (FeedbackAccessDenied, FeedbackNotFound, FeedbackConflict, ValueError) as exc:
         raise _platform_feedback_http_error(exc) from exc

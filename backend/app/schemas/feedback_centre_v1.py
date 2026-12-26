@@ -326,3 +326,114 @@ class FeedbackOperationsResponseMessage(BaseModel):
     body_text: str
     created_at: datetime
     row_version: int
+
+
+# FC-P05 Feedback Intelligence contracts --------------------------------------
+
+class FeedbackIntelligenceOverviewResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    period_days: int
+    total_feedback: int | None
+    unresolved_feedback: int | None
+    by_status: dict[str, int]
+    by_type: dict[str, int]
+    reported_sentiment: dict[str, int]
+    daily_trend: list[dict[str, Any]]
+    minimum_bucket_size: int
+    small_buckets_suppressed: bool
+    excludes_security_privacy: Literal[True]
+
+
+class FeedbackIntelligenceProductAreaItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    product_area_code: str
+    product_area_label: str
+    feedback_count: int
+    unresolved_count: int | None
+    reported_sentiment: dict[str, int]
+
+
+class FeedbackIntelligenceProductAreasResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    period_days: int
+    minimum_bucket_size: int
+    small_areas_suppressed: bool
+    small_sentiment_buckets_suppressed: bool
+    areas: list[FeedbackIntelligenceProductAreaItem]
+    excludes_security_privacy: Literal[True]
+
+
+class FeedbackIntelligenceRecurringCluster(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    cluster_reference: str
+    product_area_code: str
+    feedback_type_code: str
+    item_count: int
+    first_seen: datetime
+    last_seen: datetime
+    reported_sentiment: dict[str, int]
+    similarity_score: float
+
+
+class FeedbackIntelligenceRecurringResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    period_days: int
+    minimum_cluster_size: int
+    candidate_limit: int
+    scanned_items: int | None
+    small_sample_suppressed: bool
+    minimum_bucket_size: int
+    truncated: bool
+    clusters: list[FeedbackIntelligenceRecurringCluster]
+    excludes_security_privacy: Literal[True]
+    returns_item_text_or_ids: Literal[False]
+
+
+class FeedbackIntelligenceAssessmentRunRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    period_days: int = Field(default=90, ge=7, le=365)
+    limit: int = Field(default=50, ge=1, le=100)
+
+
+class FeedbackIntelligenceAssessmentRunResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    created_count: int
+    skipped_existing_count: int
+    model_identifier: str
+    prompt_version: str
+    review_state: Literal["PENDING_HUMAN"]
+    reported_sentiment_overwritten: Literal[False]
+    assessments: list[dict[str, Any]]
+
+
+class FeedbackIntelligenceAssessmentItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    assessment_id: UUID
+    feedback_id: UUID
+    public_reference: str
+    feedback_type_code: str
+    product_area_code: str
+    suggested_sentiment_code: str | None
+    confidence: float | None
+    review_state: Literal["PENDING_HUMAN"]
+    created_at: datetime
+
+
+class FeedbackIntelligenceAssessmentListResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    assessments: list[FeedbackIntelligenceAssessmentItem]
+
+
+class FeedbackIntelligenceAssessmentReviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    review_state: Literal["CONFIRMED", "REJECTED"]
+
+
+class FeedbackIntelligenceAssessmentReviewResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    assessment_id: UUID
+    feedback_id: UUID
+    review_state: Literal["CONFIRMED", "REJECTED"]
+    reviewed_by_user_id: int
+    reviewed_at: datetime
+    reported_sentiment_overwritten: Literal[False]
