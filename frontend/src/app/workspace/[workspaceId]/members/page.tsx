@@ -130,7 +130,6 @@ function WorkspaceMembersPageContent() {
   const [description, setDescription] = useState("");
   const [expiresInDays, setExpiresInDays] = useState(7);
   const [inviteProfileVersionId, setInviteProfileVersionId] = useState("");
-  const [inviteAccess, setInviteAccess] = useState(DEFAULT_DOMAIN_ACCESS);
   const [inviteScopeKind, setInviteScopeKind] = useState<AdministrationV2ScopeKind>("workspace");
   const [inviteResourceKind, setInviteResourceKind] = useState("");
   const [inviteResourceId, setInviteResourceId] = useState("");
@@ -138,7 +137,6 @@ function WorkspaceMembersPageContent() {
   const [elevatedAction, setElevatedAction] = useState<AdministrationV2ElevatedAction>("approve");
   const [elevatedReason, setElevatedReason] = useState("");
 
-  const [editAccess, setEditAccess] = useState(DEFAULT_DOMAIN_ACCESS);
   const [editDesignation, setEditDesignation] = useState("");
   const [editDepartment, setEditDepartment] = useState("");
   const [editDescription, setEditDescription] = useState("");
@@ -257,7 +255,6 @@ function WorkspaceMembersPageContent() {
       setHistoryError(null);
       return;
     }
-    setEditAccess({ ...DEFAULT_DOMAIN_ACCESS, ...(selectedMember.access?.domain_access || {}) });
     setEditDesignation(selectedMember.organizational_designation || "");
     setEditDepartment(selectedMember.department || "");
     setEditDescription(selectedMember.membership_description || "");
@@ -364,11 +361,6 @@ function WorkspaceMembersPageContent() {
             reason: elevatedReason.trim(),
           }]
         : [];
-      const profileOverrides = selectedInviteProfileVersion
-        ? TTL_DOMAINS
-            .filter((domain) => inviteAccess[domain.key] !== selectedInviteProfileVersion.version.domain_access[domain.key])
-            .map((domain) => ({ domain: domain.key, access_level: inviteAccess[domain.key] }))
-        : [];
       const result = await api.createWorkspaceInviteV2(workspaceId, {
         email: email.trim(),
         role: "member",
@@ -378,10 +370,8 @@ function WorkspaceMembersPageContent() {
         membership_description: description.trim() || null,
         expires_in_days: expiresInDays,
         profile_version_id: selectedInviteProfileVersion?.version.id ?? null,
-        profile_overrides: profileOverrides,
-        domain_access: selectedInviteProfileVersion
-          ? []
-          : TTL_DOMAINS.map((item) => ({ domain: item.key, access_level: inviteAccess[item.key] })),
+        profile_overrides: [],
+        domain_access: [],
         scopes,
         elevated_permissions,
       });
@@ -395,7 +385,6 @@ function WorkspaceMembersPageContent() {
       setDescription("");
       setElevatedReason("");
       setInviteProfileVersionId("");
-      setInviteAccess(DEFAULT_DOMAIN_ACCESS);
       await loadPage();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to create the invitation.");
@@ -471,52 +460,14 @@ function WorkspaceMembersPageContent() {
     setError(null);
     setNotice(null);
     try {
-      const accessChanged = TTL_DOMAINS.some(
-        (domain) => (selectedMember.access?.domain_access?.[domain.key] || "no_access") !== editAccess[domain.key],
-      );
-      const liveElevatedGrants = ((selectedMember.access as any)?.elevated_permissions || []).filter(
-        (grant: any) => ["pending_approval", "active", "suspended"].includes(grant.status),
-      );
       await api.updateWorkspaceMemberIdentityV2(workspaceId, selectedMember.user_id, {
         organizational_designation: editDesignation.trim() || null,
         department: editDepartment.trim() || null,
         membership_description: editDescription.trim() || null,
       });
-      if (selectedMember.access?.baseline_code) {
-        setNotice(
-      
-    `Member identity updated. Canonical system baseline '${selectedMember.access.baseline_code}' was preserved and not replaced.`,
-        );
-        await loadPage();
-        return;
-      }
-
-      if (!accessChanged) {
-      
-  setNotice("Member identity updated. The existing access assignment and elevated grant history were left unchanged.");
-        await loadPage();
-        return;
-      }
-      if (liveElevatedGrants.length > 0) {
-        setNotice("Member identity updated. Base-access changes were not applied because this assignment has pending, active or suspended elevated grants. Resolve those grants through the Roles review workflow first; no assignment or grant history was replaced.");
-        await loadPage();
-        return;
-      }
-      const scopes = (selectedMember.access?.scopes || []).map((scope: any) => ({
-        scope_kind: scope.scope_kind,
-        resource_kind: scope.resource_kind,
-        resource_id: scope.resource_id,
-        domain: scope.domain,
-        effective_at: scope.effective_at,
-        expires_at: scope.expires_at,
-      }));
-      await api.replaceWorkspaceMemberAccessV2(workspaceId, selectedMember.user_id, {
-        domain_access: TTL_DOMAINS.map((item) => ({ domain: item.key, access_level: editAccess[item.key] })),
-        scopes: scopes.length ? scopes : [{ scope_kind: "workspace" }],
-        elevated_permissions: [],
-        reason: editReason.trim(),
-      });
-      setNotice("Member identity and base-access assignment updated. No elevated permissions were requested or copied to the new assignment.");
+      setNotice(
+        "Member identity updated. The existing access profile, assignment and all permission grants were left unchanged. To change base access, use Roles & Permissions.",
+      );
       await loadPage();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Member update failed.");
@@ -623,7 +574,6 @@ function WorkspaceMembersPageContent() {
                     const numericId = Number(nextId);
                     const found = accessProfiles.flatMap((profile) => profile.versions.map((version) => ({ profile, version })))
                       .find((item) => item.version.id === numericId && item.profile.status === "active" && item.version.status === "published");
-                    setInviteAccess(found ? { ...DEFAULT_DOMAIN_ACCESS, ...found.version.domain_access } : DEFAULT_DOMAIN_ACCESS);
                   }}
                   className="mt-2 w-full rounded-lg border border-slate-300 px-3 py-2"
                 >
