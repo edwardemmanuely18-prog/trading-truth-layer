@@ -25,6 +25,7 @@ import psutil
 
 from .catalogue import DESKTOP_PROVIDER_SPECS
 from .models import RunningProcess
+from .ninjatrader_bridge import bridge_port_for_installation, normalize_installation_path, load_bridge_token
 
 _MT5_LOCAL_SESSION_DISCOVERY_ENABLED = False
 
@@ -477,27 +478,123 @@ def _probe_multicharts() -> ProviderProbeResult:
     return ProviderProbeResult("local_bridge_healthy", "multicharts_handshake_and_heartbeat_confirmed", accounts)
 
 
-def _probe_ninjatrader() -> ProviderProbeResult:
-    base = "http://127.0.0.1:17843"
-    token = str(os.environ.get("NINJATRADER_BRIDGE_API_KEY") or "").strip()
+def _ninjatrader_installation_root(executable_path: str) -> str:
+    executable = Path(executable_path)
+    parent = executable.parent
+    if parent.name.casefold() == "bin":
+        parent = parent.parent
+    return str(parent)
+
+
+def _probe_ninjatrader(
+    running: tuple[RunningProcess, ...] | None = None,
+) -> ProviderProbeResult:
+    try:
+        token = load_bridge_token()
+    except Exception:
+        return ProviderProbeResult(
+            "local_bridge_auth_required",
+            "ninjatrader_addon_identity_unreadable",
+        )
     headers = {"Authorization": f"Bearer {token}"} if token else None
-    health = _http_json(f"{base}/health", headers=headers)
-    if health.status_code in {401, 403}:
-        return ProviderProbeResult("local_bridge_auth_required", "ninjatrader_addon_authentication_required")
-    if not isinstance(health.payload, dict) or health.payload.get("ok") is not True:
-        return _http_auth_or_unavailable(health)
-    accounts_response = _http_json(f"{base}/accounts", headers=headers)
-    if accounts_response.status_code in {401, 403}:
-        return ProviderProbeResult("local_bridge_auth_required", "ninjatrader_account_endpoint_authentication_required")
-    if not isinstance(accounts_response.payload, list):
-        return ProviderProbeResult("local_bridge_healthy", "ninjatrader_health_confirmed_account_scope_unavailable")
-    accounts = tuple(
-        item for item in (
-            _account_snapshot(record, source="NinjaTrader.AddOn.accounts")
-            for record in accounts_response.payload
-        ) if item is not None
+
+    installation_paths: list[str | None] = []
+    if running is None:
+        # Keep the no-inventory entry point for diagnostics and focused unit tests.
+        installation_paths.append(None)
+    else:
+        seen: set[str] = set()
+        for process in running:
+            executable = str(process.executable_path or "").strip()
+            if not executable:
+                continue
+            path = _ninjatrader_installation_root(executable)
+            try:
+                normalized = normalize_installation_path(path)
+            except ValueError:
+                continue
+            if normalized not in seen:
+                seen.add(normalized)
+                installation_paths.append(path)
+
+    if not installation_paths:
+        return ProviderProbeResult(
+            "local_bridge_unavailable",
+            "ninjatrader_installation_path_unavailable",
+        )
+
+    discovered: list[ProviderAccountSnapshot] = []
+    ready_count = 0
+    for installation_path in installation_paths:
+        if installation_path is None:
+            base = "http://127.0.0.1:17843"
+        else:
+            try:
+                base = f"http://127.0.0.1:{bridge_port_for_installation(installation_path)}"
+            except ValueError:
+                continue
+
+        health = _http_json(f"{base}/health", headers=headers)
+        if health.status_code in {401, 403}:
+            return ProviderProbeResult(
+                "local_bridge_auth_required",
+                "ninjatrader_addon_authentication_required",
+            )
+        if not isinstance(health.payload, dict) or health.payload.get("ok") is not True:
+            continue
+        if installation_path is not None:
+            reported_path = health.payload.get("installation_path")
+            try:
+                if (
+                    not reported_path
+                    or normalize_installation_path(str(reported_path))
+                    != normalize_installation_path(installation_path)
+                ):
+                    continue
+            except ValueError:
+                continue
+
+        accounts_response = _http_json(f"{base}/accounts", headers=headers)
+        if accounts_response.status_code in {401, 403}:
+            return ProviderProbeResult(
+                "local_bridge_auth_required",
+                "ninjatrader_account_endpoint_authentication_required",
+            )
+        if not isinstance(accounts_response.payload, list):
+            continue
+
+        ready_count += 1
+        for record in accounts_response.payload:
+            if not isinstance(record, dict):
+                continue
+            row = dict(record)
+            if installation_path is not None:
+                reported_path = row.get("installation_path")
+                if reported_path:
+                    try:
+                        if (
+                            normalize_installation_path(str(reported_path))
+                            != normalize_installation_path(installation_path)
+                        ):
+                            continue
+                    except ValueError:
+                        continue
+                row["installation_path"] = installation_path
+
+            snapshot = _account_snapshot(row, source="NinjaTrader.AddOn.accounts")
+            if snapshot is not None:
+                discovered.append(snapshot)
+
+    if ready_count == 0:
+        return ProviderProbeResult(
+            "local_bridge_unavailable",
+            "ninjatrader_authenticated_addon_not_ready",
+        )
+    return ProviderProbeResult(
+        "local_bridge_healthy",
+        "ninjatrader_installation_scoped_addons_confirmed",
+        tuple(discovered),
     )
-    return ProviderProbeResult("local_bridge_healthy", "ninjatrader_health_and_account_endpoint_confirmed", accounts)
 
 
 def _probe_quantower() -> ProviderProbeResult:
@@ -679,7 +776,7 @@ class NinjaTraderPlugin(DesktopProviderPlugin):
     provider_key = "ninjatrader"
 
     def probe_running(self, running: tuple[RunningProcess, ...]) -> ProviderProbeResult:
-        return _scope_accounts_to_single_running_installation(_probe_ninjatrader(), running)
+        return _probe_ninjatrader(running)
 
 
 class QuantowerPlugin(DesktopProviderPlugin):
