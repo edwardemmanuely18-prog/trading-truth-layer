@@ -5,7 +5,6 @@ import hmac
 import json
 import os
 import platform
-import secrets
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -38,7 +37,7 @@ def _bridge_headers() -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"} if token else {}
 
 
-def _bridge_get_json(path: str, *, query: dict[str, str] | None = None) -> dict[str, Any]:
+def _bridge_get_json(path: str, *, query: dict[str, str] | None = None) -> dict[str, Any] | list[Any]:
     if not path.startswith("/") or "://" in path or ".." in path:
         raise NinjaTraderAcquisitionError("ninjatrader_bridge_path_invalid", "The local NinjaTrader bridge path is invalid.")
     query_string = urllib.parse.urlencode(query or {})
@@ -48,7 +47,11 @@ def _bridge_get_json(path: str, *, query: dict[str, str] | None = None) -> dict[
         headers={"Accept": "application/json", **_bridge_headers()},
         method="GET",
     )
-    opener = urllib.request.build_opener(_NoRedirect, urllib.request.HTTPHandler)
+    opener = urllib.request.build_opener(
+        _NoRedirect,
+        urllib.request.ProxyHandler({}),
+        urllib.request.HTTPHandler,
+    )
     try:
         with opener.open(request, timeout=_BRIDGE_TIMEOUT_SECONDS) as response:
             status = int(getattr(response, "status", 200))
@@ -81,10 +84,10 @@ def _bridge_get_json(path: str, *, query: dict[str, str] | None = None) -> dict[
             "ninjatrader_bridge_response_invalid",
             "The local NinjaTrader bridge returned invalid JSON.",
         ) from None
-    if not isinstance(result, dict):
+    if not isinstance(result, (dict, list)):
         raise NinjaTraderAcquisitionError(
             "ninjatrader_bridge_response_invalid",
-            "The local NinjaTrader bridge response must be a JSON object.",
+            "The local NinjaTrader bridge response must be a JSON object or array.",
         )
     return result
 
@@ -110,9 +113,12 @@ def _get(value: Any, *names: str, default: Any = None) -> Any:
 
 
 def _account_rows(payload: dict[str, Any]) -> list[dict[str, Any]]:
-    rows = payload.get("accounts")
-    if rows is None:
-        rows = payload.get("data")
+    if isinstance(payload, list):
+        rows = payload
+    else:
+        rows = payload.get("accounts")
+        if rows is None:
+            rows = payload.get("data")
     if not isinstance(rows, list) or len(rows) > 200:
         raise NinjaTraderAcquisitionError(
             "ninjatrader_accounts_invalid",
@@ -154,7 +160,8 @@ def _account_projection(
         (item for item in projection.get("providers", []) if item.get("provider_key") == "ninjatrader"),
         None,
     )
-    if not isinstance(current_provider, dict) or current_provider.get("status") != "local_bridge_healthy":
+    readiness = current_provider.get("readiness") if isinstance(current_provider, dict) else None
+    if not isinstance(current_provider, dict) or not isinstance(readiness, dict) or readiness.get("status") != "local_bridge_healthy":
         raise NinjaTraderAcquisitionError(
             "ninjatrader_bridge_not_ready",
             "NinjaTrader is not ready for enrollment. The local read-only bridge must report healthy.",
@@ -240,7 +247,7 @@ def _account_projection(
         "installed_applications",
         [],
     ):
-        path = str(getattr(application, "install_path", None) or getattr(application, "path", None) or "").casefold().replace("/", "\\").rstrip("\\")
+        path = str(getattr(application, "install_location", None) or "").casefold().replace("/", "\\").rstrip("\\")
         material = "\0".join((
             "ninjatrader",
             str(getattr(application, "display_name", "") or "").casefold(),
@@ -321,10 +328,16 @@ def discover_ninjatrader_accounts(
         live = live_by_id.get(account["account_id"])
         if live is None:
             continue
-        bridge_environment = str(_get(live, "environment", default=normalized_environment) or normalized_environment).lower()
-        status = str(_get(live, "connection_state", "status", default=account["status"]) or "unknown").lower()
-        account_environment = str(account["environment"]).lower()
-        environment_matches = bridge_environment == normalized_environment and account_environment == normalized_environment
+        raw_bridge_environment = _get(live, "environment", "account_environment", "mode")
+        bridge_environment = str(raw_bridge_environment or "").strip().lower()
+        account_environment = str(account["environment"] or "unknown").strip().lower()
+        if bridge_environment not in {"demo", "live"}:
+            bridge_environment = account_environment
+        status = str(_get(live, "connection_state", "connection_status", "status", default=account["status"]) or "unknown").lower()
+        environment_matches = (
+            bridge_environment == normalized_environment
+            and account_environment in {normalized_environment, "unknown"}
+        )
         eligible = environment_matches and status in {"connected", "active", "ready", "logged_in"}
         discovered.append({
             "account_ref": account["account_ref"],
@@ -332,9 +345,9 @@ def discover_ninjatrader_accounts(
             "agent_installation_ref": account["installation_ref"],
             "agent_inventory_sha256": inventory_sha256,
             "account_id": account["account_id"],
-            "account_name": str(_get(live, "account_name", "name", default=account["account_name"])),
-            "account_type": account["account_type"],
-            "currency": str(_get(live, "currency", default=account["currency"]) or account["currency"]),
+            "account_name": str(_get(live, "account_name", "name", default=account["account_name"]))[:96],
+            "account_type": str(account["account_type"])[:64],
+            "currency": str(_get(live, "currency", default=account["currency"]) or account["currency"])[:8],
             "status": status,
             "environment": bridge_environment,
             "eligible": bool(eligible),
