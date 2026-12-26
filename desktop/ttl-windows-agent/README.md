@@ -53,6 +53,19 @@ No PowerShell, command-line arguments, or pasted bearer tokens are required for 
 
 The activation code is for device enrollment only. It does not authenticate a broker account or create/verify a Provider Connection. Those remain explicit operations in TTL's existing provider workflows.
 
+
+### NinjaTrader 8 local AddOn (read-only acceptance stage)
+
+The source AddOn is in `desktop/ninjatrader-addon/TTLNinjaTraderReadOnlyBridge.cs`. Compile it inside the target NinjaTrader 8 installation using **New → NinjaScript Editor** and NinjaTrader's own compiler. The GitHub CI runner does not have the vendor assemblies, so CI does not replace this workstation compilation check.
+
+The AddOn binds only to `127.0.0.1` using a raw loopback TCP listener (no administrator HTTP URL reservation). Each installation gets a deterministic port derived from its normalized install directory. Its random local bearer token is stored only as a DPAPI-current-user ciphertext envelope at `%LOCALAPPDATA%\Trading Truth Layer\NinjaTrader\bridge-token.dpapi.json`; the Windows Agent reads the same envelope and routes to the exact installation endpoint.
+
+Assign Demo or Live explicitly per account in `account-environments-{port}.json` next to the token. Unmapped accounts remain `unknown`; the Agent must not infer the environment from a display name or broker label.
+
+**History limitation:** the AddOn exposes account and current-session collection snapshots only. It reports `historical_complete=false`, `incremental_complete=false`, and `checkpoint_eligible=false`. The Agent checks those capabilities before requesting event collections and rejects any event response without an explicit complete-history envelope. Current-session snapshots are diagnostics only and must never advance an ingestion checkpoint.
+
+This AddOn is source code for controlled validation, not a signed installer or a customer-ready distribution. It has not yet been compiled against the customer's NinjaTrader version or exercised against an actual terminal/broker session.
+
 ## Desktop provider family boundary
 
 Exactly ten Desktop providers are included in discovery: MetaTrader 4, MetaTrader 5, cTrader, MotiveWave, MultiCharts, NinjaTrader, Quantower, Sierra Chart, TradeStation and Trading Technologies.
