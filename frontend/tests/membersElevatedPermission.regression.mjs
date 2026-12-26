@@ -32,10 +32,9 @@ assert.equal(memberRoutes[0].path, "/api/workspaces/{workspace_id}/members/{user
 assert.equal(memberRoutes[0].required_domain, "administration");
 assert.ok(!memberRoutes[0].path.includes("/members/me/"));
 
-const ptlRoutes = inventory.routes.filter((row) => row.module === "app.api.routes.public_trust_layer_v2");
-const submit = ptlRoutes.find((row) => row.endpoint === "post_ptl_publication_submit_review");
-const approve = ptlRoutes.find((row) => row.endpoint === "post_ptl_publication_approval");
-const publish = ptlRoutes.find((row) => row.endpoint === "post_ptl_publication_publish");
+const submit = inventory.routes.find((row) => row.endpoint === "post_ptl_publication_submit_review");
+const approve = inventory.routes.find((row) => row.endpoint === "post_ptl_publication_approval");
+const publish = inventory.routes.find((row) => row.endpoint === "post_ptl_publication_publish");
 assert.equal(submit.minimum_level, "operating");
 assert.equal(submit.elevated_action ?? null, null);
 assert.equal(approve.elevated_action, "approve");
