@@ -38,7 +38,10 @@ const SCOPE_KINDS: AdministrationV2ScopeKind[] = [
 ];
 
 const ELEVATED_DOMAINS = Object.keys(ELEVATED_PERMISSION_DOMAIN_ACTIONS) as AdministrationV2DomainKey[];
-const MEMBER_ELEVATED_DOMAINS = ELEVATED_DOMAINS.filter((domain) => domain !== "iis");
+type MemberElevatedDomain = Exclude<AdministrationV2DomainKey, "iis">;
+const MEMBER_ELEVATED_DOMAINS = ELEVATED_DOMAINS.filter(
+  (domain): domain is MemberElevatedDomain => domain !== "iis",
+);
 
 function statusClass(status: string) {
   switch (status) {
@@ -140,7 +143,7 @@ function WorkspaceMembersPageContent() {
   const [editDepartment, setEditDepartment] = useState("");
   const [editDescription, setEditDescription] = useState("");
   const [editReason, setEditReason] = useState("Administrative access review and reassignment.");
-  const [editElevatedDomain, setEditElevatedDomain] = useState<AdministrationV2DomainKey>("claim_operations");
+  const [editElevatedDomain, setEditElevatedDomain] = useState<MemberElevatedDomain>("claim_operations");
   const [editElevatedAction, setEditElevatedAction] = useState<AdministrationV2ElevatedAction>("approve");
   const [editElevatedScopeId, setEditElevatedScopeId] = useState("");
   const [editElevatedReason, setEditElevatedReason] = useState("");
@@ -174,7 +177,7 @@ function WorkspaceMembersPageContent() {
       if (
         grant.domain !== editElevatedDomain ||
         grant.status !== "active" ||
-        !grant.access_level === "operating" ||
+        grant.access_level !== "operating" ||
         !Number.isSafeInteger(Number(grant.scope?.id)) ||
         Number(grant.scope?.id) <= 0
       ) continue;
@@ -653,7 +656,7 @@ function WorkspaceMembersPageContent() {
                 <div className="rounded-2xl border border-slate-200 p-4">
                   <h3 className="font-semibold">Elevated permission request <span className="text-xs font-normal text-slate-500">(optional)</span></h3>
                   <p className="mt-1 text-xs text-slate-500">Every request is created as Pending Approval. This invitation cannot approve its own request.</p>
-                  <div className="mt-3 grid gap-3 sm:grid-cols-2"><label className="text-sm"><span className="mb-1 block">Domain</span><select value={elevatedDomain} onChange={(event) => { const nextDomain = event.target.value as AdministrationV2DomainKey; setElevatedDomain(nextDomain); setElevatedAction(ELEVATED_PERMISSION_DOMAIN_ACTIONS[nextDomain][0]); }} className="w-full rounded-lg border border-slate-300 px-3 py-2">{ELEVATED_DOMAINS.map((key) => <option key={key} value={key}>{TTL_DOMAINS.find((item) => item.key === key)?.label || key}</option>)}</select></label><label className="text-sm"><span className="mb-1 block">Action</span><select value={elevatedAction} onChange={(event) => setElevatedAction(event.target.value as AdministrationV2ElevatedAction)} className="w-full rounded-lg border border-slate-300 px-3 py-2">{inviteElevatedActions.map((action) => <option key={action} value={action}>{ELEVATED_PERMISSION_LABELS[action]}</option>)}</select></label></div>
+                  <div className="mt-3 grid gap-3 sm:grid-cols-2"><label className="text-sm"><span className="mb-1 block">Domain</span><select value={elevatedDomain} onChange={(event) => { const nextDomain = event.target.value as MemberElevatedDomain; setElevatedDomain(nextDomain); setElevatedAction(ELEVATED_PERMISSION_DOMAIN_ACTIONS[nextDomain][0]); }} className="w-full rounded-lg border border-slate-300 px-3 py-2">{ELEVATED_DOMAINS.map((key) => <option key={key} value={key}>{TTL_DOMAINS.find((item) => item.key === key)?.label || key}</option>)}</select></label><label className="text-sm"><span className="mb-1 block">Action</span><select value={elevatedAction} onChange={(event) => setElevatedAction(event.target.value as AdministrationV2ElevatedAction)} className="w-full rounded-lg border border-slate-300 px-3 py-2">{inviteElevatedActions.map((action) => <option key={action} value={action}>{ELEVATED_PERMISSION_LABELS[action]}</option>)}</select></label></div>
                   <label className="mt-3 block text-sm"><span className="mb-1 block">Justification</span><textarea value={elevatedReason} onChange={(event) => setElevatedReason(event.target.value)} maxLength={2000} rows={2} className="w-full rounded-lg border border-slate-300 px-3 py-2" placeholder="At least 10 characters when requesting an elevated action" /></label>
                 </div>
               </div>
