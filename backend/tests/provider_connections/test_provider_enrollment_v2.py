@@ -326,7 +326,36 @@ def test_mt5_incremental_command_requires_and_uses_registry_accepted_checkpoint(
         "start_at": "2026-12-01T10:00:00Z",
         "end_at": "2026-12-02T10:00:00Z",
     }
+
+    # Agent completion is not Evidence Registry acceptance. A partial batch
+    # must block both another history run and incremental checkpoint creation.
     history_row.status = "completed"
+    history_row.response_json = {
+        "success": True,
+        "records": [],
+        "sync_window": accepted_window,
+        "ingestion": {
+            "status": "partial",
+            "sync_window": accepted_window,
+            "uea_status": "PARTIAL",
+            "registry_receipt_count": 0,
+        },
+    }
+    db.flush()
+    with pytest.raises(ProviderEnrollmentError) as partial_ingestion:
+        service.enqueue_connector_command(
+            db,
+            workspace_id=41,
+            enrollment_id=enrollment_id,
+            connector_id=connector_id,
+            user_id=72,
+            command_type="synchronize_incremental",
+            idempotency_key="mt5-incremental-after-partial-0001",
+            payload={"evidence_categories": ["trades", "deals"], "history_days": 14},
+            account_ref=account_ref,
+        )
+    assert partial_ingestion.value.code == "connector_sync_ingestion_pending"
+
     history_row.response_json = {
         "success": True,
         "records": [],
