@@ -392,7 +392,7 @@ class AgentTransportClient:
                     provider_runtime_key = {
                         "metatrader_5": "mt5",
                     }.get(provider_key, provider_key)
-                    if provider_runtime_key == "mt5":
+                    if provider_runtime_key in {"mt5", "ninjatrader"}:
                         await self._process_provider_connector_commands(
                             enrollment_id=enrollment_id,
                             provider_key=provider_runtime_key,
@@ -420,7 +420,7 @@ class AgentTransportClient:
         limit: int = 5,
     ) -> int:
         """Claim, execute and acknowledge only an explicitly supported provider queue."""
-        if provider_key != "mt5":
+        if provider_key not in {"mt5", "ninjatrader"}:
             return 0
         if self.provider_connector_command_client is None:
             return 0
@@ -487,18 +487,35 @@ class AgentTransportClient:
         state_store: AgentStateStore,
     ) -> dict[str, Any]:
         """Execute the strict provider-specific native read-only allowlist."""
-        if provider_key != "mt5":
-            raise AgentTransportError("No native executor is registered for this provider.")
-        try:
-            from .mt5_acquisition import MT5AcquisitionError, execute_mt5_connector_command
+        if provider_key == "mt5":
+            try:
+                from .mt5_acquisition import MT5AcquisitionError, execute_mt5_connector_command
 
-            result = execute_mt5_connector_command(command, state_store)
-            if not isinstance(result, dict):
-                raise MT5AcquisitionError("mt5_connector_result_invalid", "The MT5 connector returned an invalid result.")
-            return result
-        except Exception as exc:
-            code = str(getattr(exc, "code", None) or "mt5_connector_execution_failed")[:96]
-            return {"success": False, "verified": False, "error_code": code}
+                result = execute_mt5_connector_command(command, state_store)
+                if not isinstance(result, dict):
+                    raise MT5AcquisitionError("mt5_connector_result_invalid", "The MT5 connector returned an invalid result.")
+                return result
+            except Exception as exc:
+                code = str(getattr(exc, "code", None) or "mt5_connector_execution_failed")[:96]
+                return {"success": False, "verified": False, "error_code": code}
+        if provider_key == "ninjatrader":
+            try:
+                from .ninjatrader_acquisition import (
+                    execute_ninjatrader_connector_command,
+                    NinjaTraderAcquisitionError,
+                )
+
+                result = execute_ninjatrader_connector_command(command, state_store=state_store)
+                if not isinstance(result, dict):
+                    raise NinjaTraderAcquisitionError(
+                        "ninjatrader_connector_result_invalid",
+                        "The NinjaTrader connector returned an invalid result.",
+                    )
+                return result
+            except Exception as exc:
+                code = str(getattr(exc, "code", None) or "ninjatrader_connector_execution_failed")[:96]
+                return {"success": False, "verified": False, "error_code": code}
+        raise AgentTransportError("No native executor is registered for this provider.")
 
     @staticmethod
     def _agent_workspace_id(enrollment: dict[str, Any]) -> int:

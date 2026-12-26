@@ -112,7 +112,7 @@ def _get(value: Any, *names: str, default: Any = None) -> Any:
     return default
 
 
-def _account_rows(payload: dict[str, Any]) -> list[dict[str, Any]]:
+def _account_rows(payload: dict[str, Any] | list[Any]) -> list[dict[str, Any]]:
     if isinstance(payload, list):
         rows = payload
     else:
@@ -131,7 +131,17 @@ def _raw_account_id(row: Any) -> str:
     value = _get(row, "account_id", "accountId", "id")
     if value is None:
         return ""
-    return str(value).strip()
+    normalized = str(value).strip()
+    if not normalized or len(normalized) > 128 or any(ord(char) < 32 for char in normalized):
+        return ""
+    return normalized
+
+
+def _bounded_display(value: Any, *, limit: int, fallback: str = "") -> str:
+    text = " ".join(str(value or "").split())
+    if not text or len(text) > limit:
+        return fallback
+    return text
 
 
 def _account_projection(
@@ -247,11 +257,11 @@ def _account_projection(
         "installed_applications",
         [],
     ):
-        path = str(getattr(application, "install_location", None) or "").casefold().replace("/", "\\").rstrip("\\")
+        path = str(getattr(application, "install_location", None) or "").strip().casefold().replace("/", "\\").rstrip("\\")
         material = "\0".join((
             "ninjatrader",
-            str(getattr(application, "display_name", "") or "").casefold(),
-            str(getattr(application, "publisher", "") or "").casefold(),
+            str(getattr(application, "display_name", "") or "").strip().casefold(),
+            str(getattr(application, "publisher", "") or "").strip().casefold(),
             path,
         )).encode("utf-8")
         installation_id = hmac.new(salt, material, hashlib.sha256).hexdigest()
@@ -281,9 +291,17 @@ def _account_projection(
             "account_ref": account_ref,
             "installation_ref": installation_ref,
             "account_id": raw_id,
-            "account_name": str(_get(account, "account_name", "account_label", "display_name", default="NinjaTrader account")),
-            "account_type": str(_get(account, "account_type", "broker", default="NinjaTrader")),
-            "currency": str(_get(account, "currency", default="") or ""),
+            "account_name": _bounded_display(
+                _get(account, "account_name", "account_label", "display_name", default="NinjaTrader account"),
+                limit=96,
+                fallback="NinjaTrader account",
+            ),
+            "account_type": _bounded_display(
+                _get(account, "account_type", "broker", default="NinjaTrader"),
+                limit=64,
+                fallback="NinjaTrader",
+            ),
+            "currency": _bounded_display(_get(account, "currency", default=""), limit=8),
             "status": str(_get(account, "connection_state", "status", default="connected") or "connected"),
             "environment": str(_get(account, "environment", default=environment) or environment).lower(),
             "eligible": True,
@@ -345,9 +363,16 @@ def discover_ninjatrader_accounts(
             "agent_installation_ref": account["installation_ref"],
             "agent_inventory_sha256": inventory_sha256,
             "account_id": account["account_id"],
-            "account_name": str(_get(live, "account_name", "name", default=account["account_name"]))[:96],
-            "account_type": str(account["account_type"])[:64],
-            "currency": str(_get(live, "currency", default=account["currency"]) or account["currency"])[:8],
+            "account_name": _bounded_display(
+                _get(live, "account_name", "name", default=account["account_name"]),
+                limit=96,
+                fallback=account["account_name"],
+            ),
+            "account_type": account["account_type"],
+            "currency": _bounded_display(
+                _get(live, "currency", default=account["currency"]) or account["currency"],
+                limit=8,
+            ),
             "status": status,
             "environment": bridge_environment,
             "eligible": bool(eligible),

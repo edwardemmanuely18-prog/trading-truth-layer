@@ -295,6 +295,96 @@ def test_transport_claims_and_completes_only_bounded_mt5_connector_commands(tmp_
     }]
 
 
+def test_transport_claims_and_completes_ninjatrader_account_discovery_only(tmp_path: Path, monkeypatch) -> None:
+    enrollment_id = str(uuid.uuid4())
+    command_id = str(uuid.uuid4())
+    discovery_result = {
+        "success": True,
+        "verified": True,
+        "provider_key": "ninjatrader",
+        "snapshot_id": "snapshot-nt-001",
+        "revision": "revision-nt-001",
+        "accounts": [{
+            "account_ref": "a" * 64,
+            "agent_account_ref": "a" * 64,
+            "agent_installation_ref": "b" * 64,
+            "agent_inventory_sha256": "c" * 64,
+            "account_id": "NT-0001",
+            "account_name": "Demo account",
+            "environment": "demo",
+            "eligible": True,
+        }],
+    }
+    command_client = FakeCommandClient(
+        str(uuid.uuid4()),
+        commands=[{
+            "command_id": command_id,
+            "command_type": "discover_accounts",
+            "payload": {"environment": "demo"},
+        }],
+    )
+    transport = AgentTransportClient(
+        identity=_device_identity(),
+        state_store=AgentStateStore(tmp_path / "agent-state.json"),
+        logger=logging.getLogger("ttl_windows_agent.tests"),
+        provider_connector_pairing_client=FakePairingClient(command_client.connector_id),
+        provider_connector_command_client=command_client,
+    )
+    execution_calls: list[dict[str, Any]] = []
+
+    def fake_executor(command, provider_key, state_store):
+        execution_calls.append({
+            "command": command,
+            "provider_key": provider_key,
+            "state_store": state_store,
+        })
+        return discovery_result
+
+    monkeypatch.setattr(
+        AgentTransportClient,
+        "_execute_provider_connector_command",
+        staticmethod(fake_executor),
+    )
+    count = asyncio.run(transport._process_provider_connector_commands(
+        enrollment_id=enrollment_id,
+        provider_key="ninjatrader",
+        limit=5,
+    ))
+
+    assert count == 1
+    assert command_client.claims == 1
+    assert execution_calls[0]["provider_key"] == "ninjatrader"
+    assert command_client.completions == [{
+        "enrollment_id": enrollment_id,
+        "command_id": command_id,
+        "response": discovery_result,
+        "failed": False,
+    }]
+
+
+def test_transport_dispatches_ninjatrader_to_its_read_only_executor(tmp_path: Path, monkeypatch) -> None:
+    from ttl_windows_agent import ninjatrader_acquisition
+
+    state_store = AgentStateStore(tmp_path / "agent-state.json")
+    expected = {"success": True, "verified": True, "provider_key": "ninjatrader", "accounts": []}
+    calls = []
+
+    def fake_execute(command, *, state_store):
+        calls.append((command, state_store))
+        return expected
+
+    monkeypatch.setattr(ninjatrader_acquisition, "execute_ninjatrader_connector_command", fake_execute)
+    actual = AgentTransportClient._execute_provider_connector_command(
+        {"command_type": "discover_accounts", "payload": {"environment": "demo"}},
+        "ninjatrader",
+        state_store,
+    )
+
+    assert actual == expected
+    assert len(calls) == 1
+    assert calls[0][1] is state_store
+
+
 def test_transport_never_claims_commands_for_unsupported_provider(tmp_path: Path) -> None:
     command_client = FakeCommandClient(str(uuid.uuid4()), commands=[{
         "command_id": str(uuid.uuid4()),
