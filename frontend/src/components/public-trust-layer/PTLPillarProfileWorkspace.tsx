@@ -105,7 +105,7 @@ function formatPresentationText(value: unknown, fallback = ""): string {
   if (value === null || value === undefined) return fallback;
   const raw = String(value).trim();
   if (!raw) return fallback;
-  const humanized = raw.replace(/\b[A-Za-z0-9]+(?:_[A-Za-z0-9]+)+\b/g, (token) => displayLabel(token));
+  const humanized = raw.replace(/_/g, " ");
   return humanized
     .replace(/\bV\d+\b/gi, "")
     .replace(/\bversion\s+\d+\b/gi, "")
@@ -733,7 +733,7 @@ function PTLAnalyticsSection({
               <h3 className="text-xs font-semibold text-slate-900">Claim metric register</h3>
               <span className="text-[9px] text-slate-500">TTL-computed outputs first · source-reported values remain distinct</span>
             </div>
-            <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4" data-testid="ptl-analytics-metric-grid">
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4" data-testid="ptl-analytics-metric-grid">
               {visibleMetricRows.map((row) => metricCard(row.item, row.index, row.sourceReported))}
             </div>
             {!metricRows.length ? <p className="mt-3 rounded-lg border border-dashed border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">No classified metric values were returned for this claim. Inventory counts do not imply that individual values were supplied.</p> : null}
