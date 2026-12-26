@@ -80,6 +80,8 @@ jobs:
         run: npm ci
       - name: Type-check frontend
         run: npx tsc --noEmit --pretty false
+      - name: Test archived access profiles are hidden from the active catalogue
+        run: node tests/rolesArchivedProfiles.regression.mjs
       - name: Lint updated access governance screens and API
         run: |
           npx eslint \
