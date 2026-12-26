@@ -984,7 +984,7 @@ function PTLInvestigationsSection({
     failure: string;
   } | null>(null);
   const sequenceRef = useRef(0);
-  const claimKey = [workspaceId, subjectId, claims.map((item) => `${item.claim_id}:${item.version_number}`).join(",")].join("|");
+  const claimKey = [workspaceId, subjectId, claims.map((item) => String(item.claim_id) + ":" + String(item.version_number)).join(",")].join("|");
   const activeState = loadState?.key === claimKey
     ? loadState
     : { key: claimKey, rows: [], loading: false, loaded: false, truncated: false, failure: "" };
@@ -996,24 +996,13 @@ function PTLInvestigationsSection({
 
   const readAllClaims = async () => {
     if (purpose.trim().length < 8 || loading || loaded) return;
-    const validClaims = claims.filter((claim) =>
-      claim.claim_id !== null && claim.claim_id > 0 && claim.version_number > 0,
-    );
-    const batchLimit = 50;
-    const boundedClaims = validClaims.slice(0, batchLimit);
+    const validClaims = claims.filter((claim) => claim.claim_id !== null && claim.claim_id > 0 && claim.version_number > 0);
+    const boundedClaims = validClaims.slice(0, 50);
     const sequence = sequenceRef.current + 1;
     sequenceRef.current = sequence;
     const activeKey = claimKey;
-    setLoadState({
-      key: activeKey,
-      rows: [],
-      loading: true,
-      loaded: false,
-      truncated: validClaims.length > boundedClaims.length || mayHaveMore,
-      failure: "",
-    });
+    setLoadState({ key: activeKey, rows: [], loading: true, loaded: false, truncated: validClaims.length > boundedClaims.length || mayHaveMore, failure: "" });
     const collected: PTLPillarIISClaimRead[] = [];
-
     for (let offset = 0; offset < boundedClaims.length; offset += 3) {
       if (sequenceRef.current !== sequence) return;
       const batch = boundedClaims.slice(offset, offset + 3);
@@ -1034,10 +1023,8 @@ function PTLInvestigationsSection({
           else investigationsError = "Returned investigation detail did not match this exact subject and claim version.";
         } else {
           investigationsError = ordinaryResult.reason instanceof Error
-            ? ordinaryResult.reason.message
-            : "Authorized IIS case detail is unavailable.";
+            ? ordinaryResult.reason.message : "Authorized IIS case detail is unavailable.";
         }
-
         let temporal: PTLInstitutionalClaimVersionInvestigationTimeline | null = null;
         let temporalError: string | null = null;
         if (temporalResult.status === "fulfilled") {
@@ -1048,16 +1035,13 @@ function PTLInvestigationsSection({
           else temporalError = "Returned temporal detail did not match this exact subject, claim, version and pillar.";
         } else {
           temporalError = temporalResult.reason instanceof Error
-            ? temporalResult.reason.message
-            : "The separately authorized temporal projection is unavailable.";
+            ? temporalResult.reason.message : "The separately authorized temporal projection is unavailable.";
         }
         return { claim, investigations, investigationsError, temporal, temporalError };
       }));
       collected.push(...results);
       if (sequenceRef.current === sequence) {
-        setLoadState((previous) => previous?.key === activeKey
-          ? { ...previous, rows: [...collected] }
-          : previous);
+        setLoadState((previous) => previous?.key === activeKey ? { ...previous, rows: [...collected] } : previous);
       }
     }
     if (sequenceRef.current === sequence) {
@@ -1068,24 +1052,22 @@ function PTLInvestigationsSection({
         loaded: true,
         truncated: validClaims.length > boundedClaims.length || mayHaveMore,
         failure: boundedClaims.length < validClaims.length || mayHaveMore
-          ? `The projection returned ${boundedClaims.length} mapped versions for this batch. Additional source claim versions may exist in the bounded canonical claim scan.`
+          ? "The IIS read is bounded to 50 mapped claim versions; additional candidates may remain in Claim Operations."
           : "",
       });
     }
   };
 
-  const phases = [
-    { type: "PRE_EVENT", title: "Pre-event baseline", description: "Recorded state and evidence before the event." },
-    { type: "DURING_EVENT", title: "During-event conditions", description: "Recorded state and evidence inside the event window." },
-    { type: "POST_EVENT", title: "Post-event outcome", description: "Recorded state and evidence after the event." },
-  ] as const;
+  const caseCount = rows.reduce((sum, row) => sum + (row.investigations?.investigation_count ?? 0), 0);
+  const temporalRecordCount = rows.reduce((sum, row) => sum + (row.temporal?.investigations ?? []).reduce((count, item) => count + item.temporal_records.length, 0), 0);
+  const windowCount = rows.reduce((sum, row) => sum + (row.temporal?.investigations ?? []).reduce((count, item) => count + item.episode_windows.length, 0), 0);
 
   return (
     <section id="investigations" aria-labelledby="investigations-heading" className="scroll-mt-28 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 id="investigations-heading" className="text-sm font-semibold text-slate-950">Investigations & Event Episodes</h2>
-          <p className="mt-1 text-xs leading-5 text-slate-600">One purpose-bound read across the mapped claim versions for this pillar. Ordinary IIS case access and READ_TEMPORAL are rechecked separately for every exact claim version.</p>
+          <h2 id="investigations-heading" className="text-sm font-semibold text-slate-950">Investigations</h2>
+          <p className="mt-1 text-xs leading-5 text-slate-600">Summary of authorized IIS case and pre/during/post-event context. Full findings and temporal records remain in their canonical claim and investigation views.</p>
         </div>
         <StatusPill>IIS · purpose-bound read</StatusPill>
       </div>
@@ -1101,88 +1083,87 @@ function PTLInvestigationsSection({
             <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
               <span className="text-[9px] text-slate-500">{claims.length} mapped claim versions · each access check is independent</span>
               <button type="button" onClick={() => void readAllClaims()} disabled={loading || loaded || purpose.trim().length < 8} className="rounded-lg bg-slate-950 px-3 py-2 text-[10px] font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50">
-                {loading ? `Checking ${rows.length} / ${Math.min(claims.length, 50)} claim versions…` : loaded ? "Mapped IIS reads completed" : "Load authorized investigations and event windows"}
+                {loading ? "Checking " + rows.length + " / " + Math.min(claims.length, 50) + " claim versions…" : loaded ? "IIS summaries loaded" : "Load authorized investigation summaries"}
               </button>
             </div>
           </div>
           {failure ? <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-[10px] leading-5 text-amber-950">{failure}</div> : null}
-          {truncated ? <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-[10px] leading-5 text-amber-950">The mapped claim scan is bounded. This request loads at most 50 returned claim versions; additional candidates may remain in Claim Operations.</div> : null}
+          {truncated ? <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-[10px] leading-5 text-amber-950">The mapped claim scan is bounded. This request reads at most 50 returned versions; additional candidates may remain in Claim Operations.</div> : null}
           {loading && !rows.length ? <div role="status" className="text-xs text-slate-500"><LoaderCircle className="mr-2 inline h-4 w-4 animate-spin" aria-hidden="true" /> Rechecking IIS READ and READ_TEMPORAL for mapped claim versions…</div> : null}
-          {rows.map((row) => (
-            <article key={`${row.claim.claim_id}:${row.claim.version_number}`} className="rounded-xl border border-slate-200 p-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h3 className="text-xs font-semibold text-slate-900">{row.claim.name}</h3>
-                  <p className="mt-0.5 text-[9px] text-slate-500">Claim {row.claim.claim_number ?? row.claim.claim_id} · v{row.claim.version_number}</p>
-                </div>
-                <div className="flex flex-wrap gap-1">
-                  <StatusPill tone={row.investigations?.investigation_count ? "green" : "slate"}>{row.investigations?.availability ?? "READ unavailable"}</StatusPill>
-                  <StatusPill tone={row.temporal?.investigation_count ? "green" : "amber"}>{row.temporal?.availability ?? "READ_TEMPORAL unavailable"}</StatusPill>
-                </div>
-              </div>
-              {row.investigationsError ? <p className="mt-2 text-[9px] leading-4 text-amber-900">Case read: {row.investigationsError}</p> : null}
-              {row.temporalError ? <p className="mt-1 text-[9px] leading-4 text-amber-900">Temporal read: {row.temporalError}</p> : null}
-              {row.investigations?.investigations.map((item) => (
-                <div key={String(item.case.investigation_id)} className="mt-3 rounded-lg bg-slate-50 p-3">
-                  <div className="flex flex-wrap items-center gap-2"><h4 className="text-[10px] font-semibold">{detailText(item.case.title)}</h4><StatusPill>{detailText(item.case.status)}</StatusPill><StatusPill>{detailText(item.case.case_classification)}</StatusPill></div>
-                  <div className="mt-2 grid gap-2 sm:grid-cols-2">
-                    <DetailItems title="Authorized findings" items={item.findings} />
-                    <DetailItems title="Remediations" items={item.remediations} />
-                    <DetailItems title="Authorized case events" items={item.events} />
-                  </div>
+          {loaded ? (
+            <div className="grid gap-2 grid-cols-2 sm:grid-cols-4">
+              {([
+                ["Authorized cases", caseCount],
+                ["Claim versions checked", rows.length],
+                ["Temporal windows", windowCount],
+                ["Temporal records", temporalRecordCount],
+              ] as const).map(([label, count]) => (
+                <div key={label} className="rounded-lg border border-slate-200 p-3">
+                  <div className="text-[9px] font-semibold uppercase tracking-wide text-slate-500">{label}</div>
+                  <div className="mt-1 text-base font-semibold tabular-nums text-slate-950">{count}</div>
                 </div>
               ))}
-              {row.temporal?.investigations.map((caseItem) => (
-                <div key={caseItem.case.investigation_id} className="mt-3 rounded-lg border border-slate-200 p-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h4 className="text-[10px] font-semibold">{caseItem.case.title} · {caseItem.case.investigation_id}</h4>
-                    <StatusPill tone={caseItem.temporal_availability === "AVAILABLE" ? "green" : "amber"}>{caseItem.temporal_availability.replaceAll("_", " ")}</StatusPill>
+            </div>
+          ) : null}
+          {rows.map((row) => {
+            const href = exactClaimInternalHref(workspaceId, row.claim);
+            const cases = row.investigations?.investigations ?? [];
+            const temporalCases = row.temporal?.investigations ?? [];
+            const findings = cases.reduce((sum, item) => sum + item.findings.length, 0);
+            const remediations = cases.reduce((sum, item) => sum + item.remediations.length, 0);
+            const events = cases.reduce((sum, item) => sum + item.events.length, 0);
+            const records = temporalCases.reduce((sum, item) => sum + item.temporal_records.length, 0);
+            const windows = temporalCases.reduce((sum, item) => sum + item.episode_windows.length, 0);
+            return (
+              <article key={String(row.claim.claim_id) + ":" + String(row.claim.version_number)} className="rounded-xl border border-slate-200 p-3">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <h3 className="text-xs font-semibold text-slate-900">{row.claim.name}</h3>
+                    <p className="mt-0.5 text-[9px] text-slate-500">Claim {row.claim.claim_number ?? row.claim.claim_id} · v{row.claim.version_number}</p>
                   </div>
-                  <div className="mt-3 grid gap-2 md:grid-cols-3">
-                    {phases.map((phase) => {
-                      const window = caseItem.episode_windows.find((item) => item.window_type === phase.type);
-                      return (
-                        <div key={phase.type} className="rounded-lg bg-slate-50 p-3">
-                          <div className="text-[10px] font-semibold">{phase.title}</div>
-                          <p className="mt-1 text-[9px] leading-4 text-slate-500">{phase.description}</p>
-                          {window ? (
-                            <>
-                              <div className="mt-2 text-[10px] font-semibold">{formatTimelineTimestamp(window.starts_at)} – {formatTimelineTimestamp(window.ends_at)}</div>
-                              <div className="mt-1 text-[9px] text-slate-500">{window.timezone} · {window.calendar_code}</div>
-                              <div className="mt-1 text-[9px] text-slate-500">{window.methodology_name} · v{window.methodology_version}</div>
-                              <div className="mt-1 text-[9px] text-slate-500">{window.boundary_semantics ?? "Boundary convention not supplied"}</div>
-                            </>
-                          ) : <div className="mt-2 text-[10px] font-medium text-amber-800">Not established in the authorized IIS episode record.</div>}
-                        </div>
-                      );
-                    })}
+                  <div className="flex flex-wrap gap-1">
+                    <StatusPill tone={row.investigations?.investigation_count ? "green" : "slate"}>{displayLabel(row.investigations?.availability ?? "READ_UNAVAILABLE")}</StatusPill>
+                    <StatusPill tone={row.temporal?.investigation_count ? "green" : "amber"}>{displayLabel(row.temporal?.availability ?? "READ_TEMPORAL_UNAVAILABLE")}</StatusPill>
                   </div>
-                  {caseItem.temporal_records.length ? (
-                    <div className="mt-3 rounded-lg border border-slate-200 p-3">
-                      <div className="text-[10px] font-semibold">Source-recorded temporal activity</div>
-                      {caseItem.temporal_records.map((record, index) => (
-                        <div key={record.record_type + ":" + record.title + ":" + index} className="mt-2 border-l-2 border-slate-200 pl-2">
-                          <div className="text-[10px] font-semibold">{record.title}</div>
-                          <div className="text-[9px] text-slate-600">{record.description ?? "No narrative description supplied."}</div>
-                          <div className="text-[9px] text-slate-500">{record.source_domain} · {record.record_type.replaceAll("_", " ")} · {record.epistemic_support.replaceAll("_", " ")}</div>
-                          <div className="text-[9px] text-slate-500">Event/effective time: {formatTimelineTimestamp(record.event_occurred_at ?? record.effective_from ?? null)} · Acquired: {formatTimelineTimestamp(record.acquired_at ?? null)} · Registered: {formatTimelineTimestamp(record.registered_at ?? null)}</div>
-                          {record.safe_context && Object.keys(record.safe_context).length ? <div className="text-[9px] text-slate-500">{detailText(record.safe_context)}</div> : null}
-                        </div>
-                      ))}
+                </div>
+                {row.investigationsError ? <p className="mt-2 text-[9px] leading-4 text-amber-900">Case read: {row.investigationsError}</p> : null}
+                {row.temporalError ? <p className="mt-1 text-[9px] leading-4 text-amber-900">Temporal read: {row.temporalError}</p> : null}
+                {cases.length || temporalCases.length ? (
+                  <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+                    <div className="rounded-lg bg-slate-50 p-2"><div className="text-[9px] text-slate-500">Cases</div><div className="text-sm font-semibold">{cases.length}</div></div>
+                    <div className="rounded-lg bg-slate-50 p-2"><div className="text-[9px] text-slate-500">Findings</div><div className="text-sm font-semibold">{findings}</div></div>
+                    <div className="rounded-lg bg-slate-50 p-2"><div className="text-[9px] text-slate-500">Remediation items</div><div className="text-sm font-semibold">{remediations}</div></div>
+                    <div className="rounded-lg bg-slate-50 p-2"><div className="text-[9px] text-slate-500">Event / temporal records</div><div className="text-sm font-semibold">{events + records}</div></div>
+                  </div>
+                ) : <p className="mt-2 text-[10px] text-slate-600">No authorized IIS cases or temporal records were returned for this exact claim version.</p>}
+                {cases.slice(0, 3).map((item) => (
+                  <div key={item.case.investigation_id} className="mt-2 rounded-lg bg-slate-50 px-3 py-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[10px] font-semibold text-slate-800">{item.case.title}</span>
+                      <StatusPill>{displayLabel(item.case.status)}</StatusPill>
                     </div>
-                  ) : <p className="mt-2 text-[9px] text-slate-500">No temporal source records returned for this authorized case.</p>}
-                  <p className="mt-2 text-[9px] text-slate-500">{caseItem.notice}</p>
-                </div>
-              ))}
-              {!row.investigations?.investigation_count && !row.temporal?.investigation_count ? <p className="mt-2 text-[9px] text-slate-600">No authorized IIS case or temporal records were returned for this exact claim version.</p> : null}
-            </article>
-          ))}
+                    <div className="mt-1 text-[9px] text-slate-500">{displayLabel(item.case.materiality)} · {displayLabel(item.case.case_classification)}</div>
+                  </div>
+                ))}
+                {temporalCases.slice(0, 3).map((item) => (
+                  <div key={item.case.investigation_id} className="mt-2 rounded-lg border border-slate-200 px-3 py-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[10px] font-semibold text-slate-800">{item.case.title}</span>
+                      <StatusPill tone={item.temporal_availability === "AVAILABLE" ? "green" : "amber"}>{displayLabel(item.temporal_availability)}</StatusPill>
+                    </div>
+                    <div className="mt-1 text-[9px] text-slate-500">{item.episode_windows.length} recorded pre/during/post windows · {item.temporal_records.length} source temporal records</div>
+                  </div>
+                ))}
+                <div className="mt-3 flex justify-end">{href ? <Link href={href} className="inline-flex rounded-lg bg-slate-950 px-3 py-2 text-[10px] font-semibold text-white">Open claim internal view</Link> : null}</div>
+              </article>
+            );
+          })}
+          {!rows.length && loaded ? <p className="text-xs text-slate-600">No mapped claim versions were returned by the authorized IIS read.</p> : null}
         </div>
       )}
     </section>
   );
 }
-
 
 type PTLPillarSourcePeriodExplorerProps = {
   evidenceItems: TimelineEventRecord[];
