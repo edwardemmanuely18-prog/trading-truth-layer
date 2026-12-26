@@ -32,6 +32,7 @@ def feedback_route_client(monkeypatch):
         reply_not_found=False,
         reply_conflict=False,
         platform_grant_denied=False,
+        platform_grant_denied_capabilities=set(),
         platform_grant_calls=[],
         withdrawal_not_found=False,
         withdrawal_conflict=False,
@@ -227,7 +228,7 @@ def feedback_route_client(monkeypatch):
 
     def require_active_platform_feedback_grant(*_args, **_kwargs):
         state.platform_grant_calls.append(_kwargs.get("capability_code"))
-        if state.platform_grant_denied:
+        if state.platform_grant_denied or _kwargs.get("capability_code") in state.platform_grant_denied_capabilities:
             raise FeedbackAccessDenied("FEEDBACK_PLATFORM_CAPABILITY_REQUIRED")
 
     def request_customer_feedback_withdrawal(_db, **kwargs):
@@ -803,6 +804,7 @@ def test_feedback_intelligence_review_requires_investigator_and_record_manage_co
     assert response.json()["review_state"] == "CONFIRMED"
     assert response.json()["reported_sentiment_overwritten"] is False
     assert "feedback.investigate" in feedback_route_client.state.platform_grant_calls
+    assert "feedback.manage" in feedback_route_client.state.platform_grant_calls
     assert feedback_route_client.state.rls_context_args[-1]["platform_access"] is True
     assert feedback_route_client.state.rls_context_args[-1]["investigate_access"] is True
     assert feedback_route_client.state.rls_context_args[-1]["record_manage"] is True
@@ -814,3 +816,16 @@ def test_feedback_intelligence_analytics_cannot_use_investigator_only_route(feed
     )
     assert response.status_code == 422
     assert feedback_route_client.state.platform_grant_calls == []
+
+
+def test_feedback_intelligence_review_fails_without_separate_manage_grant(feedback_route_client):
+    feedback_route_client.state.platform_grant_denied_capabilities.add("feedback.manage")
+    response = feedback_route_client.client.post(
+        "/api/platform/feedback/v1/intelligence/assessments/00000000-0000-4000-8000-000000000005/review",
+        json={"review_state": "CONFIRMED"},
+    )
+
+    assert response.status_code == 403
+    assert "feedback.investigate" in feedback_route_client.state.platform_grant_calls
+    assert "feedback.manage" in feedback_route_client.state.platform_grant_calls
+    assert feedback_route_client.state.rls_context_calls == []
