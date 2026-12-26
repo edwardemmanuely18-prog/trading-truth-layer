@@ -341,3 +341,48 @@ def test_connector_command_client_rejects_oversized_completion_and_invalid_comma
             command_id=str(uuid.uuid4()),
             response={"blob": "x" * 260_000},
         ))
+
+
+def test_pair_client_force_repair_rotates_bearer_without_rotating_ed25519_identity(tmp_path: Path) -> None:
+    enrollment_id = str(uuid.uuid4())
+    old_identity = _connector_identity(enrollment_id)
+    old_private_key = old_identity.private_key
+    old_connector_id = old_identity.connector_id
+    old_token = old_identity.credential_token
+    proof = base64.urlsafe_b64encode(b"renewed-server-proof").decode("ascii").rstrip("=")
+    new_token = "ttl_provider_connector_" + "e" * 64
+    responses = deque([
+        FakeResponse({
+            "connector_id": old_connector_id,
+            "challenge": "renewal-challenge",
+            "proof_message": proof,
+        }),
+        FakeResponse({"credential_token": new_token}),
+    ])
+    calls: list[dict[str, Any]] = []
+    store = ProviderConnectorIdentityStore(tmp_path, protector=FakeProtector())
+    store.save(old_identity)
+    client = ProviderConnectorPairingClient(
+        identity_store=store,
+        client_factory=lambda **kwargs: FakeClient(responses, calls),
+    )
+
+    renewed = asyncio.run(client.pair_enrollment(
+        device_identity=_device_identity(),
+        workspace_id=41,
+        enrollment_id=enrollment_id,
+        provider_key="mt5",
+        force_repair=True,
+    ))
+
+    assert renewed.private_key == old_private_key
+    assert renewed.connector_id == old_connector_id
+    assert renewed.credential_token == new_token
+    assert renewed.credential_token != old_token
+    assert renewed.pairing_challenge is None
+    assert store.load(enrollment_id) == renewed
+    assert len(calls) == 2
+    assert calls[0]["url"].endswith(
+        f"/provider-enrollments/{enrollment_id}/connector"
+    )
+    assert calls[1]["url"].endswith(f"/provider-connectors/{old_connector_id}/pair")
