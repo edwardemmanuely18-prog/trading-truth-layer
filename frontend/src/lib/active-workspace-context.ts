@@ -42,10 +42,10 @@ const WORKSPACE_LANDING_CANDIDATES: readonly WorkspaceLandingCandidate[] = [
   {
     path: "dashboard",
     domain: "dashboard",
-    pageKeys: ["feature.dashboard.access", "feature.dashboard.analytics.core"],
+    pageKeys: ["feature.dashboard.access"],
   },
   {
-    path: "public-trust-layer",
+    path: "public-trust-layer/fund-institution-strategy-profile",
     domain: "public_trust_layer",
     pageKeys: ["feature.public_trust.page.fund_institution_strategy_profile.access"],
     requiredCapabilities: ["verification.read"],
