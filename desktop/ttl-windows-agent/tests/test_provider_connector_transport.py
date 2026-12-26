@@ -146,6 +146,7 @@ def test_transport_discovers_pairs_and_heartbeats_without_claiming_provider_comm
     # The canonical catalog provider key is mapped to the local MT5 executor.
     # An empty queue is still claimed only for the supported provider.
     assert command_client.claims == 1
+    assert command_client.completions == []
 
 
 
