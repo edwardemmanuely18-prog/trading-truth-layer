@@ -76,7 +76,7 @@ const WORKSPACE_LANDING_CANDIDATES: readonly WorkspaceLandingCandidate[] = [
   {
     path: "market-environment",
     domain: "market_environment",
-    pageKeys: [],
+    pageKeys: ["feature.market_environment.page.overview.access"],
   },
   {
     path: "trust-intelligence",
