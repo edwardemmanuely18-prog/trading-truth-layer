@@ -167,7 +167,6 @@ def _workspace_administrator_has_decision_authority(
             WorkspaceDomainAccessGrant.assignment_id == assignment.id,
             WorkspaceDomainAccessGrant.workspace_id == workspace_id,
             WorkspaceDomainAccessGrant.domain_key == "administration",
-            WorkspaceDomainAccessGrant.access_level == "operating",
             WorkspaceDomainAccessGrant.status == "active",
             WorkspaceAccessScopeAssignment.assignment_id == assignment.id,
             WorkspaceAccessScopeAssignment.workspace_id == workspace_id,
@@ -176,6 +175,7 @@ def _workspace_administrator_has_decision_authority(
         )
         .all()
     )
+    effective_levels: set[str] = set()
     for grant, scope in effective_rows:
         grant_expiry = _normalize_datetime(grant.expires_at)
         scope_start = _normalize_datetime(scope.effective_at)
@@ -186,8 +186,13 @@ def _workspace_administrator_has_decision_authority(
             continue
         if scope_expiry and scope_expiry <= now:
             continue
-        return True
-    return False
+        level = str(grant.access_level or "").strip().lower()
+        if level in {"no_access", "read_only", "operating"}:
+            effective_levels.add(level)
+
+    # Match the canonical resolver: conflicting workspace-wide levels fail
+    # closed instead of allowing an Operating grant to win by precedence.
+    return effective_levels == {"operating"}
 
 
 def _require_workspace_administrator_decision_authority(
