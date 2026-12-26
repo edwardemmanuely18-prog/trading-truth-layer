@@ -750,6 +750,21 @@ BEGIN
             AND i.feedback_type_code <> 'security_privacy'
             AND i.workflow_status NOT IN ('RESOLVED','CLOSED'))
       )
+      OR (
+        COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true'
+        AND COALESCE(NULLIF(current_setting('ttl.feedback_record_manage',true),''),'false')='true'
+        AND author_user_id=NULLIF(current_setting('ttl.user_id',true),'')::integer
+        AND author_kind='TTL_STAFF'
+        AND visibility_class='INTERNAL_ONLY'
+        AND EXISTS (SELECT 1 FROM public.ttl_feedback_items_v1 i
+          WHERE i.feedback_id=ttl_feedback_messages_v1.feedback_id
+            AND i.workspace_id=ttl_feedback_messages_v1.workspace_id
+            AND (
+              i.feedback_type_code <> 'security_privacy'
+              OR COALESCE(NULLIF(current_setting('ttl.feedback_security_access',true),''),'false')='true'
+            )
+        )
+      )
     );
 
   DROP POLICY IF EXISTS ttl_feedback_events_select_v1 ON public.ttl_feedback_events_v1;

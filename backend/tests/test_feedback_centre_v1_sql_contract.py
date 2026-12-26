@@ -427,3 +427,42 @@ def test_fc_p02_attachment_canonical_and_upgrade_guard_functions_are_aligned():
     ):
         assert required in trigger_body(canonical)
         assert required in trigger_body(apply)
+
+
+def test_fc_p04_internal_note_rls_is_platform_record_manage_only_and_preserves_customer_response():
+    canonical = _sql("002_fc_p02_schema_rls_apply.sql")
+    preflight = _sql("013_fc_p04_internal_note_preflight_read_only.sql")
+    apply = _sql("014_fc_p04_internal_note_apply.sql")
+    postcheck = _sql("015_fc_p04_internal_note_postcheck_read_only.sql")
+
+    insert_policy = canonical.split(
+        "CREATE POLICY ttl_feedback_messages_insert_v1", 1
+    )[1].split("DROP POLICY IF EXISTS ttl_feedback_events_select_v1", 1)[0]
+    assert "feedback_record_manage" in insert_policy
+    assert "feedback_platform_access" in insert_policy
+    assert "author_kind='TTL_STAFF'" in insert_policy
+    assert "visibility_class='INTERNAL_ONLY'" in insert_policy
+    assert "feedback_security_access" in insert_policy
+    assert "feedback_respond_access" in insert_policy
+    assert "author_kind='CUSTOMER' AND visibility_class='CUSTOMER_VISIBLE'" in insert_policy
+    assert "feedback.workspace_id" not in insert_policy
+    assert "FC_P04_INTERNAL_NOTE_PREFLIGHT=PASS" in preflight
+    assert "DROP POLICY IF EXISTS ttl_feedback_messages_insert_v1" in apply
+    assert "FC_P04_INTERNAL_NOTE_POSTCHECK=PASS" in postcheck
+    assert "BEGIN;" in apply and "COMMIT;" in apply
+    assert "GRANT DELETE" not in apply
+
+
+def test_fc_p04_operations_routes_are_platform_grant_gated():
+    route = ROUTE_PATH.read_text(encoding="utf-8")
+    for capability in (
+        "feedback.triage",
+        "feedback.assign",
+        "feedback.investigate",
+        "feedback.decide",
+        "feedback.respond",
+    ):
+        assert f'capability_code="{capability}"' in route
+    assert "record_manage=True" in route
+    assert "respond_access=True" in route
+    assert "security_write=True" in route
