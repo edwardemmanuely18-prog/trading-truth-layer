@@ -546,7 +546,7 @@ function WorkspaceRolesV2PageContent() {
           </section>
           <div className="mt-5 grid gap-3 sm:grid-cols-3">
             <Metric label="Permission domains" value={architecture?.domains.length ?? 9} />
-            <Metric label="Access profiles" value={profiles.length} />
+            <Metric label="Access profiles" value={activeProfiles.length} />
             <Metric label="Member assignments" value={assignments.length} />
           </div>
         </header>
