@@ -641,16 +641,27 @@ def _project_source_evidence_events(
         ):
             continue
         temporal_basis = _text(event.get("temporal_basis"), limit=80) or "NOT_ESTABLISHED"
+        source_category = _text(event.get("category"), limit=80) or "SOURCE_EVIDENCE_OBSERVATION"
+        is_source_metric = source_category == "SOURCE_METRIC_REPORT"
         support_kind = (
-            "OBSERVED_IN_SOURCE"
-            if str(event.get("temporal_confidence") or "").upper() == "SOURCE_DECLARED"
-            else "SOURCE_REPORTED_PERIOD"
+            "SOURCE_REPORTED_METRIC"
+            if is_source_metric
+            else (
+                "OBSERVED_IN_SOURCE"
+                if str(event.get("temporal_confidence") or "").upper() == "SOURCE_DECLARED"
+                else "SOURCE_REPORTED_PERIOD"
+            )
         )
         projected.append({
-            "record_type": "SOURCE_EVIDENCE_OBSERVATION",
+            "record_type": "SOURCE_METRIC_REPORT" if is_source_metric else "SOURCE_EVIDENCE_OBSERVATION",
             "title": _text(event.get("title") or event.get("event_kind") or "Source evidence observation", limit=160),
-            "event_kind": _text(event.get("event_kind"), limit=80),
+            "event_kind": _text(event.get("event_kind") or source_category, limit=80),
+            "source_category": source_category,
             "evidence_type": _text(event.get("evidence_type"), limit=80),
+            "source_metric_key": _text(event.get("source_metric_key"), limit=120) if is_source_metric else None,
+            "source_metric_value": _number(event.get("source_metric_value")) if is_source_metric else None,
+            "source_metric_unit": _text(event.get("source_metric_unit"), limit=80) if is_source_metric else None,
+            "source_metric_dimension": _text(event.get("source_metric_dimension"), limit=120) if is_source_metric else None,
             "source_attribution": "SOURCE_SYSTEM_RECORDED_BUT_IDENTIFIER_WITHHELD",
             "occurred_at": event_time,
             "source_observed_at": source_observed,
@@ -668,7 +679,8 @@ def _project_source_evidence_events(
             "causal_attribution": "NOT_ESTABLISHED",
             "source_authority": "UCS_OBSERVED_SCOPE_AND_EVIDENCE_REGISTRY",
             "limitations": [
-                "This is a source evidence timeline observation, not proof that the described activity caused a performance outcome.",
+                "This is a source observation linked to the claim scope, not proof that the reported activity caused a performance outcome.",
+                "Source-reported metrics are displayed as reported; PTL does not recalculate or independently verify them.",
                 "Registry registration time is shown separately from source event and observation time.",
             ],
         })
@@ -769,6 +781,7 @@ def get_public_claim_historical_profile_intelligence(
     normalized_search = str(search or "").strip()[:100].casefold() or None
     allowed_register_types = {
         "SOURCE_EVIDENCE_OBSERVATION",
+        "SOURCE_METRIC_REPORT",
         "MARKET_OBSERVATION",
         "ANALYTICAL_OUTPUT_CHANGE_OBSERVED",
     }
@@ -1065,7 +1078,7 @@ def get_public_claim_historical_profile_intelligence(
     else:
         filtered_records = list(register_records)
     if normalized_search:
-        searchable_fields = ("title", "record_type", "event_kind", "evidence_type", "metric_key", "dimension", "provider", "dataset")
+        searchable_fields = ("title", "record_type", "event_kind", "source_category", "source_metric_key", "evidence_type", "metric_key", "dimension", "provider", "dataset")
         filtered_records = [
             item for item in filtered_records
             if any(normalized_search in str(item.get(field) or "").casefold() for field in searchable_fields)
@@ -1126,12 +1139,16 @@ def get_public_claim_historical_profile_intelligence(
         "authority": "MARKET_ENVIRONMENT",
     }
 
+    source_metric_report_count = sum(item.get("record_type") == "SOURCE_METRIC_REPORT" for item in source_evidence_records)
+    source_evidence_observation_count = len(source_evidence_records) - source_metric_report_count
     material_events_track = {
         "status": "PARTIALLY_AVAILABLE" if (source_evidence_records or temporal_records) else "NO_CANONICAL_EVENTS_IN_SCOPE",
-        "source_evidence_observation_count": len(source_evidence_records),
+        "source_observation_count": len(source_evidence_records),
+        "source_evidence_observation_count": source_evidence_observation_count,
+        "source_metric_report_count": source_metric_report_count,
         "analytical_output_change_count": len(temporal_records),
         "account_strategy_event_records_available": False,
-        "notice": "This increment displays claim-linked source evidence observations and canonical analytical output change observations. It does not invent account/strategy transactions or imply that every source observation is an account event.",
+        "notice": "This increment distinguishes claim-linked institutional source-record observations, source-reported metric reports and canonical analytical output change observations. Source metrics are not recalculated or independently verified by PTL. No account/strategy transaction events are inferred.",
         "authority": "UCS_OBSERVED_SCOPE_AND_TEMPORAL_TRUST",
     }
 
