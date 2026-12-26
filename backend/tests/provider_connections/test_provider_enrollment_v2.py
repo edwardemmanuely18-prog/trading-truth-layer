@@ -292,6 +292,36 @@ def test_mt5_incremental_command_requires_and_uses_registry_accepted_checkpoint(
         .filter_by(id=history["command_id"], workspace_id=41)
         .one()
     )
+
+    # Repeating the exact historical request is idempotent, but a different
+    # historical request cannot overlap the first batch before ingestion.
+    repeated_history = service.enqueue_connector_command(
+        db,
+        workspace_id=41,
+        enrollment_id=enrollment_id,
+        connector_id=connector_id,
+        user_id=72,
+        command_type="synchronize_history",
+        idempotency_key="mt5-history-accepted-batch-0001",
+        payload={"evidence_categories": ["trades", "deals"], "history_days": 14},
+        account_ref=account_ref,
+    )
+    assert repeated_history["command_id"] == history["command_id"]
+
+    with pytest.raises(ProviderEnrollmentError) as overlapping_history:
+        service.enqueue_connector_command(
+            db,
+            workspace_id=41,
+            enrollment_id=enrollment_id,
+            connector_id=connector_id,
+            user_id=72,
+            command_type="synchronize_history",
+            idempotency_key="mt5-history-overlap-batch-0001",
+            payload={"evidence_categories": ["trades", "deals"], "history_days": 14},
+            account_ref=account_ref,
+        )
+    assert overlapping_history.value.code == "connector_sync_ingestion_pending"
+
     accepted_window = {
         "start_at": "2026-12-01T10:00:00Z",
         "end_at": "2026-12-02T10:00:00Z",

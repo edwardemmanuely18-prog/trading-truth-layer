@@ -1712,8 +1712,10 @@ class ProviderEnrollmentService:
                     "history_days": history_days,
                 })
 
-                if kind == "synchronize_incremental":
-                    existing_incremental = (
+                if kind in {"synchronize_history", "synchronize_incremental"}:
+                    # Preserve idempotency before checking outstanding work. A retry
+                    # of the same request must return its original command/cursor.
+                    existing_sync = (
                         db.query(ProviderConnectorCommandModel)
                         .filter(
                             ProviderConnectorCommandModel.workspace_id == int(workspace_id),
@@ -1723,16 +1725,16 @@ class ProviderEnrollmentService:
                         .with_for_update()
                         .first()
                     )
-                    if existing_incremental is not None:
-                        stored_payload = dict(existing_incremental.payload_json or {})
+                    if existing_sync is not None:
+                        stored_payload = dict(existing_sync.payload_json or {})
                         stored_payload.pop("history_since", None)
                         same_request = (
-                            existing_incremental.command_type == kind
-                            and existing_incremental.account_ref == str(account_ref)
+                            existing_sync.command_type == kind
+                            and existing_sync.account_ref == str(account_ref)
                             and stored_payload == safe_payload
                         )
                         if same_request:
-                            return self._serialize_connector_command(existing_incremental)
+                            return self._serialize_connector_command(existing_sync)
                         raise ProviderEnrollmentError(
                             "connector_command_idempotency_conflict",
                             "This command key is already bound to a different command.",
@@ -1769,48 +1771,50 @@ class ProviderEnrollmentService:
                         ):
                             raise ProviderEnrollmentError(
                                 "connector_sync_ingestion_pending",
-                                "A prior MT5 synchronization is still queued, claimed, or awaiting complete Evidence Registry ingestion. Finish that batch before starting another incremental sync.",
+                                "A prior MT5 synchronization is still queued, claimed, or awaiting complete Evidence Registry ingestion. Finish that batch before starting another synchronization.",
                                 http_status=409,
                             )
 
-                    checkpoint = None
-                    for prior in sync_commands:
-                        if prior.status != "completed":
-                            continue
-                        prior_response = dict(prior.response_json or {})
-                        prior_ingestion = prior_response.get("ingestion")
-                        if not isinstance(prior_ingestion, Mapping) or prior_ingestion.get("status") not in accepted_statuses:
-                            continue
-                        prior_window = prior_ingestion.get("sync_window")
-                        if not isinstance(prior_window, Mapping):
+                    if kind == "synchronize_incremental":
+                        checkpoint = None
+                        for prior in sync_commands:
+                            if prior.status != "completed":
+                                continue
+                            prior_response = dict(prior.response_json or {})
+                            prior_ingestion = prior_response.get("ingestion")
+                            if not isinstance(prior_ingestion, Mapping) or prior_ingestion.get("status") not in accepted_statuses:
+                                continue
+                            prior_window = prior_ingestion.get("sync_window")
+                            if not isinstance(prior_window, Mapping):
+                                raise ProviderEnrollmentError(
+                                    "connector_incremental_checkpoint_unavailable",
+                                    "The last accepted MT5 synchronization has no validated time window. Run a fresh historical synchronization before incremental acquisition.",
+                                    http_status=409,
+                                )
+                            raw_checkpoint = prior_window.get("end_at")
+                            try:
+                                checkpoint = datetime.fromisoformat(
+                                    str(raw_checkpoint or "").strip().replace("Z", "+00:00")
+                                )
+                                if checkpoint.tzinfo is None or checkpoint.utcoffset() is None:
+                                    raise ValueError("timezone required")
+                                checkpoint = checkpoint.astimezone(timezone.utc)
+                            except (TypeError, ValueError):
+                                raise ProviderEnrollmentError(
+                                    "connector_incremental_checkpoint_invalid",
+                                    "The last accepted MT5 synchronization checkpoint is invalid. Run a fresh historical synchronization.",
+                                    http_status=409,
+                                ) from None
+                            break
+
+                        if checkpoint is None:
                             raise ProviderEnrollmentError(
                                 "connector_incremental_checkpoint_unavailable",
-                                "The last accepted MT5 synchronization has no validated time window. Run a fresh historical synchronization before incremental acquisition.",
+                                "MT5 incremental synchronization requires a completed historical or incremental batch that has already passed UEA and Evidence Registry acceptance.",
                                 http_status=409,
                             )
-                        raw_checkpoint = prior_window.get("end_at")
-                        try:
-                            checkpoint = datetime.fromisoformat(
-                                str(raw_checkpoint or "").strip().replace("Z", "+00:00")
-                            )
-                            if checkpoint.tzinfo is None or checkpoint.utcoffset() is None:
-                                raise ValueError("timezone required")
-                            checkpoint = checkpoint.astimezone(timezone.utc)
-                        except (TypeError, ValueError):
-                            raise ProviderEnrollmentError(
-                                "connector_incremental_checkpoint_invalid",
-                                "The last accepted MT5 synchronization checkpoint is invalid. Run a fresh historical synchronization.",
-                                http_status=409,
-                            ) from None
-                        break
+                        safe_payload["history_since"] = checkpoint.isoformat().replace("+00:00", "Z")
 
-                    if checkpoint is None:
-                        raise ProviderEnrollmentError(
-                            "connector_incremental_checkpoint_unavailable",
-                            "MT5 incremental synchronization requires a completed historical or incremental batch that has already passed UEA and Evidence Registry acceptance.",
-                            http_status=409,
-                        )
-                    safe_payload["history_since"] = checkpoint.isoformat().replace("+00:00", "Z")
         elif account_ref is not None:
             ref = str(account_ref).strip()
             snapshot = (
