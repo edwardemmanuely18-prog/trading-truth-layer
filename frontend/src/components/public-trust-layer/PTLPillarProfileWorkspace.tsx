@@ -107,8 +107,8 @@ function formatPresentationText(value: unknown, fallback = ""): string {
   if (!raw) return fallback;
   const humanized = raw.replace(/\b[A-Za-z0-9]+(?:_[A-Za-z0-9]+)+\b/g, (token) => displayLabel(token));
   return humanized
-    .replace(/,\s*V\d+\b/gi, "")
-    .replace(/\bversion\s+V\d+\b/gi, "")
+    .replace(/\bV\d+\b/gi, "")
+    .replace(/\bversion\s+\d+\b/gi, "")
     .replace(/\s{2,}/g, " ")
     .replace(/\s+([,.;:!?])/g, "$1")
     .trim();
@@ -423,7 +423,7 @@ function PTLPillarMappedClaimIntelligenceSection({
               <article key={String(row.claim.claim_id) + ":" + String(row.claim.version_number)} className="rounded-xl border border-slate-200 p-3">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="text-sm font-semibold text-slate-950">{row.claim.name}</div>
+                    <div className="text-sm font-semibold text-slate-950">{formatPresentationText(row.claim.name)}</div>
                     <div className="mt-1 text-[10px] text-slate-500">Claim {row.claim.claim_number ?? row.claim.claim_id} · P{String(row.claim.pillar_number).padStart(2, "0")} · {displayLabel(row.claim.lifecycle)} / {displayLabel(row.claim.visibility)}</div>
                   </div>
                   <StatusPill tone={row.analytics ? "green" : "amber"}>{statusLabel}</StatusPill>
@@ -1106,7 +1106,7 @@ function PTLInvestigationsSection({
               <article key={String(row.claim.claim_id) + ":" + String(row.claim.version_number)} className="rounded-xl border border-slate-200 p-3">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <h3 className="text-xs font-semibold text-slate-900">{row.claim.name}</h3>
+                    <h3 className="text-xs font-semibold text-slate-900">{formatPresentationText(row.claim.name)}</h3>
                     <p className="mt-0.5 text-[9px] text-slate-500">Claim {row.claim.claim_number ?? row.claim.claim_id}</p>
                   </div>
                   <div className="flex flex-wrap gap-1">
@@ -1114,8 +1114,8 @@ function PTLInvestigationsSection({
                     <StatusPill tone={row.temporal?.investigation_count ? "green" : "amber"}>{displayLabel(row.temporal?.availability ?? "READ_TEMPORAL_UNAVAILABLE")}</StatusPill>
                   </div>
                 </div>
-                {row.investigationsError ? <p className="mt-2 text-[9px] leading-4 text-amber-900">Case read: {row.investigationsError}</p> : null}
-                {row.temporalError ? <p className="mt-1 text-[9px] leading-4 text-amber-900">Temporal read: {row.temporalError}</p> : null}
+                {row.investigationsError ? <p className="mt-2 text-[9px] leading-4 text-amber-900">Case read: {formatPresentationText(row.investigationsError)}</p> : null}
+                {row.temporalError ? <p className="mt-1 text-[9px] leading-4 text-amber-900">Temporal read: {formatPresentationText(row.temporalError)}</p> : null}
                 {cases.length || temporalCases.length ? (
                   <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
                     <div className="rounded-lg bg-slate-50 p-2"><div className="text-[9px] text-slate-500">Cases</div><div className="text-sm font-semibold">{cases.length}</div></div>
@@ -1258,7 +1258,7 @@ function PTLPillarSourcePeriodExplorer({
       const sourceBasis = item.source_event_time ? "Source event time"
         : item.source_observed_at ? "Source observation time"
           : item.evidence_period_start || item.evidence_period_end ? "Evidence period" : "Source time not supplied";
-      const title = String(item.title ?? item.evidence_type ?? "Evidence record");
+      const title = formatPresentationText(item.title ?? item.evidence_type ?? "Evidence record", "Evidence record");
       const rawSummary = item.display_summary ?? item.summary ?? item.text ?? item.status;
       const summary = typeof rawSummary === "string" && rawSummary.trim()
         ? formatPresentationText(rawSummary).slice(0, 240)
@@ -1315,7 +1315,7 @@ function PTLPillarSourcePeriodExplorer({
         key: "ME:" + String(observation.observation_id ?? observation.id ?? index),
         track: "MARKET_ENVIRONMENT",
         timelineItem,
-        title: String(observation.series_name ?? observation.series_code ?? "Market observation"),
+        title: formatPresentationText(observation.series_name ?? observation.series_code ?? "Market observation", "Market observation"),
         summary: formatPresentationText([
           observation.provider_name ?? observation.provider_code,
           observation.value == null ? null : String(observation.value) + (observation.unit ? " " + String(observation.unit) : ""),
@@ -1433,7 +1433,7 @@ function PTLPillarSourcePeriodExplorer({
             {row.market ? (
               <div className="mt-2 text-[10px] text-slate-500">
                 {row.market.release_published_at ? "Published " + displayTime(String(row.market.release_published_at)) : "Publication time not supplied"}
-                {row.market.release_vintage_date ? " · Vintage " + String(row.market.release_vintage_date) : ""}
+                {row.market.release_vintage_date ? " · Vintage " + formatPresentationText(row.market.release_vintage_date) : ""}
               </div>
             ) : null}
           </article>
