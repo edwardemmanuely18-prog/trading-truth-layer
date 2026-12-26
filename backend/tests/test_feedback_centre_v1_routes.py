@@ -31,6 +31,18 @@ def feedback_route_client(monkeypatch):
         reply_not_found=False,
         reply_conflict=False,
         platform_grant_denied=False,
+        platform_grants={
+            "feedback.triage",
+            "feedback.assign",
+            "feedback.investigate",
+            "feedback.decide",
+            "feedback.respond",
+            "feedback.manage",
+        },
+        grant_checks=[],
+        rls_context_details=[],
+        operations_calls=[],
+        operations_item=None,
         withdrawal_not_found=False,
         withdrawal_conflict=False,
         withdrawal_result=None,
@@ -67,8 +79,9 @@ def feedback_route_client(monkeypatch):
     def get_current_user():
         return SimpleNamespace(id=state.user_id)
 
-    def set_rls_feedback_context(db, *, shared_read=False, **_kwargs):
+    def set_rls_feedback_context(db, *, shared_read=False, **kwargs):
         state.rls_context_calls.append((db is state.db, shared_read))
+        state.rls_context_details.append(dict(kwargs))
 
     class FeedbackAccessDenied(PermissionError):
         pass
@@ -222,9 +235,117 @@ def feedback_route_client(monkeypatch):
             "created_at": datetime(2026, 12, 24, tzinfo=timezone.utc),
         }
 
-    def require_active_platform_feedback_grant(*_args, **_kwargs):
-        if state.platform_grant_denied:
+    def require_active_platform_feedback_grant(_db, *, user_id, capability_code):
+        state.grant_checks.append(capability_code)
+        if state.platform_grant_denied or capability_code not in state.platform_grants:
             raise FeedbackAccessDenied("FEEDBACK_PLATFORM_CAPABILITY_REQUIRED")
+
+    def has_active_platform_feedback_grant(_db, *, user_id, capability_code):
+        return capability_code in state.platform_grants
+
+    def require_any_active_platform_feedback_grant(_db, *, user_id, capability_codes):
+        state.grant_checks.append(tuple(capability_codes))
+        for capability in capability_codes:
+            if capability in state.platform_grants:
+                return capability
+        raise FeedbackAccessDenied("FEEDBACK_PLATFORM_CAPABILITY_REQUIRED")
+
+    def get_platform_feedback_item(_db, *, feedback_id):
+        state.operations_calls.append(("detail", feedback_id))
+        if state.operations_item is not None:
+            return dict(state.operations_item)
+        return {
+            "item": {
+                "feedback_id": feedback_id,
+                "workspace_id": 7,
+                "submitter_user_id": 22,
+                "public_reference": "TTL-FB-2026-000001",
+                "feedback_type_code": "positive_feedback",
+                "sentiment_code": "positive",
+                "product_area_code": "dashboard",
+                "title": "Helpful dashboard",
+                "description": "The dashboard summary is clear.",
+                "expected_outcome": None,
+                "actual_outcome": None,
+                "reproduction_steps": None,
+                "frequency_code": None,
+                "user_impact": None,
+                "form_answers": {"what_worked_well": "Clear status."},
+                "visibility": "PRIVATE",
+                "workflow_status": "RECEIVED",
+                "user_reported_impact": "LOW",
+                "internal_severity": None,
+                "internal_priority": None,
+                "assigned_team_code": None,
+                "customer_status_label": "Received",
+                "customer_status_summary": None,
+                "customer_decision_code": None,
+                "customer_decision_rationale": None,
+                "decision_visibility": "HIDDEN",
+                "route_key": "dashboard.overview",
+                "release_identifier": "2.4.0",
+                "row_version": 1,
+                "created_at": datetime(2026, 12, 24, tzinfo=timezone.utc),
+                "updated_at": datetime(2026, 12, 24, tzinfo=timezone.utc),
+                "resolved_at": None,
+                "closed_at": None,
+            },
+            "messages": [],
+            "events": [],
+            "assignments": [],
+            "decisions": [],
+            "links": [],
+        }
+
+    def assign_platform_feedback_item(_db, **kwargs):
+        state.operations_calls.append(("assign", kwargs))
+        return {"assignment_id": UUID("00000000-0000-4000-8000-000000000010"), "row_version": kwargs["expected_row_version"] + 1}
+
+    def update_platform_feedback_workflow(_db, **kwargs):
+        state.operations_calls.append(("workflow", kwargs))
+        return {
+            "feedback_id": kwargs["feedback_id"],
+            "workflow_status": kwargs["workflow_status"],
+            "customer_status_label": "Investigating",
+            "customer_status_summary": "The TTL team is investigating your feedback.",
+            "row_version": kwargs["expected_row_version"] + 1,
+        }
+
+    def add_platform_feedback_message(_db, **kwargs):
+        state.operations_calls.append(("message", kwargs))
+        return {
+            "message_id": UUID("00000000-0000-4000-8000-000000000011"),
+            "author_kind": "TTL_STAFF",
+            "visibility_class": kwargs["visibility_class"],
+            "body_text": kwargs["body_text"],
+            "created_at": datetime(2026, 12, 24, tzinfo=timezone.utc),
+        }
+
+    def create_platform_feedback_decision(_db, **kwargs):
+        state.operations_calls.append(("decision", kwargs))
+        return {
+            "decision_id": UUID("00000000-0000-4000-8000-000000000012"),
+            "feedback_id": kwargs["feedback_id"],
+            "decision_code": kwargs["decision_code"],
+            "decision_version": 1,
+            "customer_visible": kwargs["customer_visibility"] != "HIDDEN",
+            "decision_visibility": kwargs["customer_visibility"],
+            "row_version": kwargs["expected_row_version"] + 1,
+        }
+
+    def create_platform_feedback_link(_db, **kwargs):
+        state.operations_calls.append(("link", kwargs))
+        return {
+            "link_id": UUID("00000000-0000-4000-8000-000000000013"),
+            "feedback_id": kwargs["feedback_id"],
+            "link_kind": kwargs["link_kind"],
+            "target_system": kwargs["target_system"],
+            "target_reference": kwargs["target_reference"],
+            "target_uri": kwargs["target_uri"],
+            "link_status": "ACTIVE",
+            "created_at": datetime(2026, 12, 24, tzinfo=timezone.utc),
+            "row_version": kwargs["expected_row_version"] + 1,
+        }
 
     def request_customer_feedback_withdrawal(_db, **kwargs):
         if state.withdrawal_not_found:
@@ -257,6 +378,14 @@ def feedback_route_client(monkeypatch):
         ),
         list_platform_feedback_queue=lambda *_args, **_kwargs: [],
         require_active_platform_feedback_grant=require_active_platform_feedback_grant,
+        has_active_platform_feedback_grant=has_active_platform_feedback_grant,
+        require_any_active_platform_feedback_grant=require_any_active_platform_feedback_grant,
+        get_platform_feedback_item=get_platform_feedback_item,
+        assign_platform_feedback_item=assign_platform_feedback_item,
+        update_platform_feedback_workflow=update_platform_feedback_workflow,
+        add_platform_feedback_message=add_platform_feedback_message,
+        create_platform_feedback_decision=create_platform_feedback_decision,
+        create_platform_feedback_link=create_platform_feedback_link,
         request_customer_feedback_withdrawal=request_customer_feedback_withdrawal,
     )
 
@@ -685,3 +814,140 @@ def test_attachment_runtime_preflight_sets_platform_rls_audits_and_never_enables
     assert audit["event_type"] == "FEEDBACK_ATTACHMENT_RUNTIME_PREFLIGHT_EXECUTED"
     assert audit["provenance_scope"] == "PLATFORM"
     assert "application_key" not in str(response.json()).lower()
+
+
+def test_fc_p04_operations_detail_requires_an_operator_grant_and_sets_record_read_context(feedback_route_client):
+    feedback_route_client.state.platform_grants = {"feedback.triage"}
+    response = feedback_route_client.client.get(
+        "/api/platform/feedback/v1/items/00000000-0000-4000-8000-000000000001"
+    )
+    assert response.status_code == 200
+    assert feedback_route_client.state.operations_calls[0][0] == "detail"
+    context = feedback_route_client.state.rls_context_details[-1]
+    assert context["platform_access"] is True
+    assert context["record_manage"] is True
+    assert context["security_access"] is False
+
+
+@pytest.mark.parametrize(
+    ("path", "method", "body", "required_capability"),
+    [
+        ("/assign", "post", {"expected_row_version": 1, "assigned_team_code": "product", "assignment_reason": "Initial triage assignment."}, "feedback.assign"),
+        ("/workflow", "post", {"expected_row_version": 1, "workflow_status": "INVESTIGATION"}, "feedback.triage"),
+        ("/internal-notes", "post", {"body_text": "Reproduced against the current release."}, "feedback.investigate"),
+        ("/responses", "post", {"body_text": "We are investigating this report."}, "feedback.respond"),
+        ("/decisions", "post", {"expected_row_version": 1, "decision_code": "PLANNED", "internal_rationale": "The impact and evidence support planned work."}, "feedback.decide"),
+        ("/links", "post", {"expected_row_version": 1, "link_kind": "PULL_REQUEST", "target_system": "github", "target_reference": "PR-42", "target_uri": "https://github.com/example/repo/pull/42"}, "feedback.investigate"),
+    ],
+)
+def test_fc_p04_operations_routes_require_the_specific_capability_before_rls(
+    feedback_route_client, path, method, body, required_capability
+):
+    feedback_route_client.state.platform_grants = {"feedback.triage"}
+    if required_capability == "feedback.triage":
+        feedback_route_client.state.platform_grants = set()
+    response = getattr(feedback_route_client.client, method)(
+        "/api/platform/feedback/v1/items/00000000-0000-4000-8000-000000000001" + path,
+        json=body,
+    )
+    assert response.status_code == 403
+    assert feedback_route_client.state.rls_context_calls == []
+    assert feedback_route_client.state.operations_calls == []
+    assert required_capability in feedback_route_client.state.grant_checks
+
+
+def test_fc_p04_assignment_sets_record_manage_only_after_assign_grant(feedback_route_client):
+    feedback_route_client.state.platform_grants = {"feedback.assign"}
+    response = feedback_route_client.client.post(
+        "/api/platform/feedback/v1/items/00000000-0000-4000-8000-000000000001/assign",
+        json={"expected_row_version": 1, "assigned_team_code": "product", "assignment_reason": "Initial triage assignment."},
+    )
+    assert response.status_code == 200
+    assert feedback_route_client.state.operations_calls[-1][0] == "assign"
+    context = feedback_route_client.state.rls_context_details[-1]
+    assert context["platform_access"] is True
+    assert context["record_manage"] is True
+    assert context["security_access"] is False
+
+
+def test_fc_p04_internal_notes_are_internal_only_and_response_requires_response_scope(feedback_route_client):
+    feedback_route_client.state.platform_grants = {"feedback.investigate"}
+    note = feedback_route_client.client.post(
+        "/api/platform/feedback/v1/items/00000000-0000-4000-8000-000000000001/internal-notes",
+        json={"body_text": "Internal reproduction notes."},
+    )
+    assert note.status_code == 200
+    assert note.json()["visibility_class"] == "INTERNAL_ONLY"
+    assert feedback_route_client.state.operations_calls[-1][1]["visibility_class"] == "INTERNAL_ONLY"
+    feedback_route_client.state.platform_grants = {"feedback.investigate"}
+    denied = feedback_route_client.client.post(
+        "/api/platform/feedback/v1/items/00000000-0000-4000-8000-000000000001/responses",
+        json={"body_text": "Customer-visible response."},
+    )
+    assert denied.status_code == 403
+
+
+def test_fc_p04_response_sets_respond_scope_and_customer_visible_class(feedback_route_client):
+    feedback_route_client.state.platform_grants = {"feedback.respond"}
+    response = feedback_route_client.client.post(
+        "/api/platform/feedback/v1/items/00000000-0000-4000-8000-000000000001/responses",
+        json={"body_text": "We are investigating this report."},
+    )
+    assert response.status_code == 200
+    assert response.json()["visibility_class"] == "CUSTOMER_VISIBLE"
+    assert feedback_route_client.state.operations_calls[-1][1]["visibility_class"] == "CUSTOMER_VISIBLE"
+    context = feedback_route_client.state.rls_context_details[-1]
+    assert context["respond_access"] is True
+    assert context["record_manage"] is True
+
+
+def test_fc_p04_visible_decisions_require_response_scope_and_fully_approved_requires_manage(feedback_route_client):
+    feedback_route_client.state.platform_grants = {"feedback.decide"}
+    body = {"expected_row_version": 1, "decision_code": "PLANNED", "internal_rationale": "Work is planned.", "customer_visibility": "SUMMARY_ONLY", "customer_rationale": "This work is planned."}
+    denied_summary = feedback_route_client.client.post(
+        "/api/platform/feedback/v1/items/00000000-0000-4000-8000-000000000001/decisions",
+        json=body,
+    )
+    assert denied_summary.status_code == 403
+    feedback_route_client.state.platform_grants = {"feedback.decide", "feedback.respond"}
+    body["customer_visibility"] = "FULL_APPROVED"
+    denied_full = feedback_route_client.client.post(
+        "/api/platform/feedback/v1/items/00000000-0000-4000-8000-000000000001/decisions",
+        json=body,
+    )
+    assert denied_full.status_code == 403
+    feedback_route_client.state.platform_grants = {"feedback.decide", "feedback.respond", "feedback.manage"}
+    accepted = feedback_route_client.client.post(
+        "/api/platform/feedback/v1/items/00000000-0000-4000-8000-000000000001/decisions",
+        json=body,
+    )
+    assert accepted.status_code == 200
+    assert accepted.json()["decision_visibility"] == "FULL_APPROVED"
+
+
+def test_fc_p04_sensitive_operations_set_security_scope_only_with_security_manage_grant(feedback_route_client):
+    feedback_route_client.state.platform_grants = {"feedback.assign"}
+    denied_sensitive = feedback_route_client.client.post(
+        "/api/platform/feedback/v1/items/00000000-0000-4000-8000-000000000001/assign",
+        json={"expected_row_version": 1, "assigned_team_code": "product", "assignment_reason": "Sensitive assignment."},
+    )
+    assert denied_sensitive.status_code == 200
+    assert feedback_route_client.state.rls_context_details[-1]["security_access"] is False
+    feedback_route_client.state.platform_grants.add("feedback.security.manage")
+    allowed_sensitive = feedback_route_client.client.post(
+        "/api/platform/feedback/v1/items/00000000-0000-4000-8000-000000000001/assign",
+        json={"expected_row_version": 2, "assigned_team_code": "security", "assignment_reason": "Sensitive assignment."},
+    )
+    assert allowed_sensitive.status_code == 200
+    assert feedback_route_client.state.rls_context_details[-1]["security_access"] is True
+
+
+def test_fc_p04_router_exposes_seven_internal_operations_routes(feedback_route_client):
+    paths = {route.path for route in feedback_route_client.router.routes}
+    assert any(path.endswith("/items/{feedback_id}") and "/platform/" in path for path in paths)
+    assert any(path.endswith("/assign") for path in paths)
+    assert any(path.endswith("/workflow") for path in paths)
+    assert any(path.endswith("/internal-notes") for path in paths)
+    assert any(path.endswith("/responses") for path in paths)
+    assert any(path.endswith("/decisions") for path in paths)
+    assert any(path.endswith("/links") for path in paths)
