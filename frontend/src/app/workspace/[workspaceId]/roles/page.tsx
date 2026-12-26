@@ -395,7 +395,7 @@ function WorkspaceRolesV2PageContent() {
   const beginAssign = (profile?: AdministrationV2AccessProfile, defaultUserId?: number) => {
     if (profile) setSelectedProfileId(profile.id);
     const target = profile ?? selectedProfile;
-    const published = target?.versions.find((version) => version.status === "published");
+    const published = [...(target?.versions ?? [])].filter((version) => version.status === "published").sort((a, b) => b.version_number - a.version_number)[0];
     setAssignUserId(defaultUserId ? String(defaultUserId) : "");
     setAssignVersionId(published ? String(published.id) : "");
     setAssignReason("");
@@ -688,7 +688,7 @@ function WorkspaceRolesV2PageContent() {
                               ) : null}
                             </article>
                           ))}
-                          {selectedProfile.versions.length === 0 ? <p className="rounded-lg bg-slate-50 p-4 text-sm text-slate-500">No profile versions found.</p> : null}
+                          {selectedProfile.versions.length === 0 ? <p className="rounded-lg bg-slate-50 p-4 text-sm text-slate-500">No profile history is available.</p> : null}
                         </div>
                       </div>
                     </>
@@ -875,7 +875,7 @@ function WorkspaceRolesV2PageContent() {
                               </div>
                             </div>
                           ))}
-                          {item.assignment_history.length === 0 ? <p className="text-sm text-slate-500">No retained assignment records.</p> : null}
+                          {item.assignment_history.length === 0 ? <p className="text-sm text-slate-500">No access assignment records are available.</p> : null}
                         </div>
                       </details>
                     </article>
@@ -952,7 +952,7 @@ function WorkspaceRolesV2PageContent() {
       )}
 
       {showAssign && (
-        <Modal title="Assign published profile to member" onClose={() => setShowAssign(false)}>
+        <Modal title="Assign access profile to member" onClose={() => setShowAssign(false)}>
           <div className="space-y-4">
             <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
               Applying a profile replaces the member's base-access assignment only when existing grants can be safely retained or reconciled. Active legacy overrides or pending/live elevated grants block replacement; no access is silently revoked or inherited.
@@ -967,7 +967,7 @@ function WorkspaceRolesV2PageContent() {
               <select value={assignVersionId} onChange={(event) => setAssignVersionId(event.target.value)} className="form-input">
                 <option value="">Select an access profile</option>
                 {profiles.filter((profile) => profile.status === "active").map((profile) => {
-                  const published = profile.versions.find((version) => version.status === "published");
+                  const published = [...profile.versions].filter((version) => version.status === "published").sort((a, b) => b.version_number - a.version_number)[0];
                   return published ? <option key={profile.id} value={published.id}>{profile.name}</option> : null;
                 })}
               </select>
