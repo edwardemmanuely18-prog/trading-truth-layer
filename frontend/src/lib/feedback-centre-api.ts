@@ -132,3 +132,30 @@ export function withdrawFeedback(workspaceId: number, feedbackId: string) {
     { method: "POST" },
   );
 }
+
+export type FeedbackSatisfaction = {
+  feedback_id: string;
+  eligible: boolean;
+  submitted: boolean;
+  rating: number | null;
+  is_helpful: boolean | null;
+  comment: string | null;
+  submitted_at: string | null;
+};
+export function getFeedbackSatisfaction(workspaceId: number, feedbackId: string) {
+  return apiFetch<FeedbackSatisfaction>(
+    feedbackBase(workspaceId) + "/items/" + encodeURIComponent(feedbackId) + "/satisfaction",
+    { method: "GET", cache: "no-store" },
+  );
+}
+export function submitFeedbackSatisfaction(
+  workspaceId: number,
+  feedbackId: string,
+  payload: { rating: number; is_helpful: boolean | null; comment: string | null },
+  idempotencyKey: string,
+) {
+  return apiFetch<FeedbackSatisfaction>(
+    feedbackBase(workspaceId) + "/items/" + encodeURIComponent(feedbackId) + "/satisfaction",
+    { method: "POST", headers: { "Idempotency-Key": idempotencyKey }, body: JSON.stringify(payload) },
+  );
+}
