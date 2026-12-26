@@ -16,11 +16,11 @@ assert.match(page, /requestWorkspaceMemberElevatedPermissionV2/);
 assert.match(page, /assignment_preserved !== true/);
 assert.match(page, /existing_grants_mutated !== false/);
 assert.match(page, /IIS is intentionally excluded from this generic selector/);
-assert.match(page, /MEMBER_ELEVATED_DOMAINS = ELEVATED_DOMAINS.filter\\(\\(domain\\) => domain !== "iis"\\)/);
+assert.ok(page.includes('const MEMBER_ELEVATED_DOMAINS = ELEVATED_DOMAINS.filter((domain) => domain !== "iis")'));
 assert.doesNotMatch(api, /SelfWorkspacePtlApprovalStatusV2|getSelfWorkspacePtlApprovalStatusV2|requestSelfWorkspacePtlApprovalV2|getWorkspaceMemberElevatedPermissionsV2/);
 assert.match(api, /requestWorkspaceMemberElevatedPermissionV2/);
-assert.match(catalog, /public_trust_layer: \\["approve", "publish", "export", "administer"\\]/);
-assert.match(catalog, /iis: \\["approve", "export", "administer"\\]/);
+assert.ok(catalog.includes('public_trust_layer: ["approve", "publish", "export", "administer"]'));
+assert.ok(catalog.includes('iis: ["approve", "export", "administer"]'));
 
 const memberRoutes = inventory.routes.filter((row) => row.module === "app.api.routes.members_v2" && row.path.includes("elevated-permissions"));
 assert.equal(memberRoutes.length, 1);
