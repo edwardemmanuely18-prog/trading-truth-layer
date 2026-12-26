@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feat/fc-p03-current-main-20261226
+      - feat/fc-p04-internal-operations-20261226
     paths:
       - "backend/app/core/rls_context.py"
       - "backend/app/core/config.py"
@@ -17,6 +18,7 @@ on:
       - "backend/tests/test_feedback_centre_v1_attachments.py"
       - "backend/tests/test_feedback_centre_v1_routes.py"
       - "backend/tests/test_feedback_centre_v1_customer_projection.py"
+      - "backend/tests/test_feedback_centre_v1_operations.py"
       - "backend/tests/test_g0_p0_c2_rls_context.py"
       - "backend/tests/test_workspace_rls_session_context_visibility.py"
       - ".github/workflows/fc-p02-focused-regression.yml"
@@ -36,6 +38,7 @@ on:
       - "backend/tests/test_feedback_centre_v1_attachments.py"
       - "backend/tests/test_feedback_centre_v1_routes.py"
       - "backend/tests/test_feedback_centre_v1_customer_projection.py"
+      - "backend/tests/test_feedback_centre_v1_operations.py"
       - "backend/tests/test_g0_p0_c2_rls_context.py"
       - "backend/tests/test_workspace_rls_session_context_visibility.py"
       - ".github/workflows/fc-p02-focused-regression.yml"
@@ -78,6 +81,7 @@ jobs:
             tests/test_feedback_centre_v1_attachments.py \
             tests/test_feedback_centre_v1_routes.py \
             tests/test_feedback_centre_v1_customer_projection.py \
+            tests/test_feedback_centre_v1_operations.py \
             tests/test_g0_p0_c2_rls_context.py \
             tests/test_workspace_rls_session_context_visibility.py \
             -q

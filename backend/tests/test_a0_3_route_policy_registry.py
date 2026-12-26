@@ -207,7 +207,7 @@ def test_registry_inventory_covers_every_registered_endpoint_and_records_securit
             "public_bearer_contract_verified",
         }
         for row in ROUTE_INVENTORY
-    ) == 425  # Includes unresolved Agent bearer-token, device-code and platform Feedback Centre contract reviews; one unused dashboard alias was retired.
+    ) == 432  # Includes unresolved Agent bearer-token, device-code and FC-P04 platform-operation contract reviews; one unused dashboard alias was retired.
 
 
 def test_workspace_settings_routes_are_accounted_for_without_rewriting_their_current_rollout_status():
@@ -904,14 +904,48 @@ def test_feedback_centre_routes_are_feature_gated_and_inventoried():
         row for row in inventory["routes"]
         if row.get("module") == "app.api.routes.feedback_centre_v1"
     ]
-    assert len(feedback) == 12
+    assert len(feedback) == 19
 
     customer = [row for row in feedback if row["security_class"] == "workspace_user"]
     platform = [row for row in feedback if row["authorization_scope"] == "platform_feedback_manage_grant"]
     assert len(customer) == 10
-    assert len(platform) == 2
+    assert len(platform) == 9
     assert all(row["coverage_status"] == "existing_v2_dependency_review" for row in customer)
     assert all(row["resolved_dependency_names"] == ["require_v2_workspace_access"] for row in customer)
     assert all(row["coverage_status"] == "auth_route_contract_review_required" for row in platform)
-    assert inventory["route_registration_count"] == 739
-    assert inventory["unique_method_path_count"] == 735
+    assert inventory["route_registration_count"] == 746
+    assert inventory["unique_method_path_count"] == 742
+
+
+def test_fc_p04_internal_operations_routes_are_inventoried_with_specific_platform_grants():
+    payload = json.loads(
+        (BACKEND_ROOT / "app/services/authorization_v2/route_policy_inventory.json").read_text(encoding="utf-8")
+    )
+    rows = [
+        row for row in payload["routes"]
+        if row.get("module") == "app.api.routes.feedback_centre_v1"
+        and row.get("endpoint") in {
+            "read_platform_feedback_item",
+            "assign_platform_feedback",
+            "update_platform_feedback_status",
+            "add_platform_feedback_internal_note",
+            "send_platform_feedback_response",
+            "decide_platform_feedback",
+            "add_platform_feedback_link",
+        }
+    ]
+    assert len(rows) == 7
+    expected_grants = {
+        "read_platform_feedback_item": "feedback.triage|feedback.assign|feedback.investigate|feedback.decide|feedback.respond",
+        "assign_platform_feedback": "feedback.assign",
+        "update_platform_feedback_status": "feedback.triage",
+        "add_platform_feedback_internal_note": "feedback.investigate",
+        "send_platform_feedback_response": "feedback.respond",
+        "decide_platform_feedback": "feedback.decide",
+        "add_platform_feedback_link": "feedback.investigate",
+    }
+    for row in rows:
+        endpoint = row["endpoint"]
+        assert row["coverage_status"] == "auth_route_contract_review_required"
+        assert row["authorization_scope"] == "platform_feedback_grant:" + expected_grants[endpoint]
+        assert "_require_feedback_centre_enabled" in row["dependencies"]
