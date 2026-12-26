@@ -82,6 +82,7 @@ _CONTEXT_KEYS = (
     "iean_participant_id",
     "feedback_platform_access",
     "feedback_record_manage",
+    "feedback_investigate_access",
     "feedback_respond_access",
     "feedback_security_access",
     "feedback_access_manage",
@@ -124,6 +125,7 @@ _SET_CONTEXT_SQL = text(
         set_config('ttl.iean_participant_id', :iean_participant_id, true),
         set_config('ttl.feedback_platform_access', :feedback_platform_access, true),
         set_config('ttl.feedback_record_manage', :feedback_record_manage, true),
+        set_config('ttl.feedback_investigate_access', :feedback_investigate_access, true),
         set_config('ttl.feedback_respond_access', :feedback_respond_access, true),
         set_config('ttl.feedback_security_access', :feedback_security_access, true),
         set_config('ttl.feedback_access_manage', :feedback_access_manage, true),
@@ -531,6 +533,7 @@ def set_rls_context(
     iean_participant_id: Any = _UNSET,
     feedback_platform_access: Any = _UNSET,
     feedback_record_manage: Any = _UNSET,
+    feedback_investigate_access: Any = _UNSET,
     feedback_respond_access: Any = _UNSET,
     feedback_security_access: Any = _UNSET,
     feedback_access_manage: Any = _UNSET,
@@ -578,6 +581,7 @@ def set_rls_context(
         "iean_participant_id": lambda v: _scope_id(v, "iean_participant_id"),
         "feedback_platform_access": lambda v: "true" if bool(v) else "",
         "feedback_record_manage": lambda v: "true" if bool(v) else "",
+        "feedback_investigate_access": lambda v: "true" if bool(v) else "",
         "feedback_respond_access": lambda v: "true" if bool(v) else "",
         "feedback_security_access": lambda v: "true" if bool(v) else "",
         "feedback_access_manage": lambda v: "true" if bool(v) else "",
@@ -617,6 +621,7 @@ def set_rls_context(
         "iean_participant_id": iean_participant_id,
         "feedback_platform_access": feedback_platform_access,
         "feedback_record_manage": feedback_record_manage,
+        "feedback_investigate_access": feedback_investigate_access,
         "feedback_respond_access": feedback_respond_access,
         "feedback_security_access": feedback_security_access,
         "feedback_access_manage": feedback_access_manage,
@@ -868,6 +873,7 @@ def set_rls_feedback_context(
     *,
     platform_access: bool = False,
     record_manage: bool = False,
+    investigate_access: bool = False,
     respond_access: bool = False,
     security_access: bool = False,
     access_manage: bool = False,
@@ -891,6 +897,8 @@ def set_rls_feedback_context(
         raise RuntimeError("FEEDBACK_RLS_CONTEXT_REQUIRES_INTERNAL_USER")
     if record_manage and not platform_access:
         raise RuntimeError("FEEDBACK_RECORD_MANAGE_REQUIRES_PLATFORM_CONTEXT")
+    if investigate_access and not platform_access:
+        raise RuntimeError("FEEDBACK_INVESTIGATE_ACCESS_REQUIRES_PLATFORM_CONTEXT")
     if respond_access and not platform_access:
         raise RuntimeError("FEEDBACK_RESPOND_ACCESS_REQUIRES_PLATFORM_CONTEXT")
     if security_access and not platform_access:
@@ -909,6 +917,7 @@ def set_rls_feedback_context(
         session,
         feedback_platform_access=platform_access,
         feedback_record_manage=record_manage,
+        feedback_investigate_access=investigate_access,
         feedback_respond_access=respond_access,
         feedback_security_access=security_access,
         feedback_access_manage=access_manage,

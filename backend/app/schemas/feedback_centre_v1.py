@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -141,7 +141,7 @@ class FeedbackMessageCustomerResponse(BaseModel):
 
 class FeedbackTimelineEventResponse(BaseModel):
     event_id: UUID
-    event_code: Literal["SUBMITTED", "WITHDRAWAL_REQUESTED"]
+    event_code: Literal["SUBMITTED", "WITHDRAWAL_REQUESTED", "STATUS_UPDATED", "RESOLVED", "CLOSED", "DECISION_PUBLISHED"]
     occurred_at: datetime
 
 
@@ -227,6 +227,102 @@ class FeedbackQueueItemResponse(BaseModel):
     internal_priority: str | None
     created_at: datetime
     updated_at: datetime
+    assigned_user_id: int | None = None
+    assigned_team_code: str | None = None
+    row_version: int | None = None
+
+
+
+class FeedbackOperationsTriageUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_row_version: int = Field(ge=1)
+    internal_priority: Literal["P0", "P1", "P2", "P3"] | None = None
+    internal_severity: Literal["P0", "P1", "P2", "P3"] | None = None
+
+
+class FeedbackOperationsAssignmentCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_row_version: int = Field(ge=1)
+    assigned_user_id: int | None = Field(default=None, ge=1)
+    assigned_team_code: str | None = Field(default=None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+    assignment_reason: str = Field(min_length=1, max_length=1000)
+
+    @model_validator(mode="after")
+    def require_owner(self):
+        if self.assigned_user_id is None and not (self.assigned_team_code or "").strip():
+            raise ValueError("An assignee or team is required.")
+        return self
+
+
+class FeedbackOperationsInternalNoteCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_row_version: int = Field(ge=1)
+    note: str = Field(min_length=1, max_length=3000)
+
+
+class FeedbackOperationsDecisionCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_row_version: int = Field(ge=1)
+    decision_code: Literal["UNDECIDED", "ACCEPTED", "PLANNED", "DEFERRED", "DECLINED", "CANNOT_REPRODUCE", "OUT_OF_SCOPE", "DUPLICATE"]
+    internal_rationale: str = Field(min_length=1, max_length=10000)
+    customer_visible: bool = False
+    customer_rationale: str | None = Field(default=None, max_length=1000)
+
+    @model_validator(mode="after")
+    def require_customer_rationale(self):
+        if self.customer_visible and not (self.customer_rationale or "").strip():
+            raise ValueError("Customer-visible decisions require an approved customer rationale.")
+        return self
+
+
+class FeedbackOperationsCustomerResponseCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_row_version: int = Field(ge=1)
+    body_text: str = Field(min_length=1, max_length=10000)
+
+
+class FeedbackOperationsTransitionCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_row_version: int = Field(ge=1)
+    to_status: Literal["TRIAGE", "UNDER_REVIEW", "INVESTIGATION", "AWAITING_SUBMITTER", "ACTION_TRACKING", "RESOLVED", "DUPLICATE", "CLOSED"]
+    customer_visible: bool = True
+    customer_summary: str | None = Field(default=None, max_length=500)
+    internal_reason: str = Field(min_length=3, max_length=1000)
 
 
 FeedbackItemCustomerResponse.model_rebuild()
+
+
+class FeedbackOperationsOverviewResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    total: int
+    by_status: dict[str, int]
+    unassigned: int
+    priority_open: int
+
+
+class FeedbackOperationsItemResponse(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    feedback_id: UUID
+    workspace_id: int
+    public_reference: str
+    submitter_user_id: int
+    feedback_type_code: str
+    title: str
+    description: str
+    workflow_status: str
+    row_version: int
+    assignments: list[dict[str, Any]] = Field(default_factory=list)
+    decisions: list[dict[str, Any]] = Field(default_factory=list)
+    messages: list[dict[str, Any]] = Field(default_factory=list)
+    events: list[dict[str, Any]] = Field(default_factory=list)
+    attachments: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class FeedbackOperationsResponseMessage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    message_id: UUID
+    author_kind: Literal["TTL_STAFF"]
+    body_text: str
+    created_at: datetime
+    row_version: int
