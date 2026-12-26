@@ -66,9 +66,9 @@ function readStoredContext(
 ): CTraderOAuthCallbackContext | null {
   try {
     const parsed = JSON.parse(raw) as Record<string, unknown>;
-    if (parsed.version !== 1) return null;
     const kind = parsed.kind;
     if (kind === "legacy" || kind === "enrollment") {
+      if (parsed.version !== 1) return null;
       const expiresAt = Number(parsed.expires_at);
       if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) return null;
       if (!isValidContext(kind, parsed.context, expectedState)) return null;
