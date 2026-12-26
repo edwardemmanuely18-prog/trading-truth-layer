@@ -462,7 +462,7 @@ def build_feedback_attachment_runtime(settings):
     """Build and preflight isolated private storage plus ClamAV; fail closed."""
     if not bool(getattr(settings, "TTL_FEEDBACK_ATTACHMENT_UPLOAD_ENABLED", False)):
         raise FeedbackAttachmentUnavailable("FEEDBACK_ATTACHMENT_UPLOAD_DISABLED")
-    storage = _build_feedback_attachment_storage(settings)
+    policy_code, retention_days = _retention_configuration(settings)
     scanner_host = str(getattr(settings, "TTL_FEEDBACK_ATTACHMENT_CLAMAV_HOST", "") or "").strip()
     if not scanner_host:
         raise FeedbackAttachmentUnavailable("FEEDBACK_ATTACHMENT_SCANNER_CONFIGURATION_INCOMPLETE")
@@ -471,5 +471,5 @@ def build_feedback_attachment_runtime(settings):
         getattr(settings, "TTL_FEEDBACK_ATTACHMENT_CLAMAV_PORT", 3310),
         getattr(settings, "TTL_FEEDBACK_ATTACHMENT_CLAMAV_TIMEOUT_SECONDS", 15.0),
     )
-    policy_code, retention_days = _retention_configuration(settings)
+    storage = _build_feedback_attachment_storage(settings)
     return storage, scanner, policy_code, retention_days
