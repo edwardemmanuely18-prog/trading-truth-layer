@@ -796,7 +796,7 @@ function PTLEvidenceMarketDependenciesSection({
       {!selectedClaim ? (
         <p className="mt-3 text-xs text-slate-600">No exact subject-linked claim version is available.</p>
       ) : readState?.loading ? (
-        <p role="status" className="mt-3 text-xs text-slate-500">Loading exact-version evidence and context…</p>
+        <p role="status" className="mt-3 text-xs text-slate-500">Loading evidence and context for the selected claim…</p>
       ) : (
         <>
           <div className="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
@@ -900,7 +900,7 @@ function PTLHistoricalIntelligenceSection({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 id="historical-profile-intelligence-heading" className="text-sm font-semibold text-slate-950">Historical context</h2>
-          <p className="mt-1 text-xs leading-5 text-slate-600">A compact view of the historical tracks available for this exact claim version. Detailed observations and the complete activity register remain in Claim Internal View.</p>
+          <p className="mt-1 text-xs leading-5 text-slate-600">A compact view of the historical tracks available for the selected claim. Detailed observations and the complete activity register remain in Claim Internal View.</p>
         </div>
         <StatusPill>PTL historical read</StatusPill>
       </div>
@@ -1072,7 +1072,7 @@ function PTLInvestigationsSection({
             <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
               <span className="text-[9px] text-slate-500">{claims.length} mapped claims · each access check is independent</span>
               <button type="button" onClick={() => void readAllClaims()} disabled={loading || loaded || purpose.trim().length < 8} className="rounded-lg bg-slate-950 px-3 py-2 text-[10px] font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50">
-                {loading ? "Checking " + rows.length + " / " + Math.min(claims.length, 50) + " claim versions…" : loaded ? "IIS summaries loaded" : "Load authorized investigation summaries"}
+                {loading ? "Checking " + rows.length + " / " + Math.min(claims.length, 50) + " claims…" : loaded ? "IIS summaries loaded" : "Load authorized investigation summaries"}
               </button>
             </div>
           </div>
@@ -1263,7 +1263,7 @@ function PTLPillarSourcePeriodExplorer({
       const rawSummary = item.display_summary ?? item.summary ?? item.text ?? item.status;
       const summary = typeof rawSummary === "string" && rawSummary.trim()
         ? rawSummary.trim().slice(0, 240)
-        : "Evidence record linked to this exact claim version.";
+        : "Evidence record linked to the selected claim.";
       return {
         key: "CEI:" + String(item.item_id ?? item.event_id ?? index),
         track: "CEI_EVIDENCE",
@@ -1366,7 +1366,7 @@ function PTLPillarSourcePeriodExplorer({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h3 className="text-sm font-semibold text-slate-950">Unified evidence & events timeline</h3>
-          <p className="mt-1 max-w-4xl text-xs leading-5 text-slate-600">One source chronology combining CEI evidence observations, Temporal Trust events and Market Environment observations for this exact claim version.</p>
+          <p className="mt-1 max-w-4xl text-xs leading-5 text-slate-600">One source chronology combining CEI evidence observations, Temporal Trust events and Market Environment observations for the selected claim.</p>
         </div>
         <div className="flex flex-wrap gap-1.5">
           <StatusPill>{evidenceItems.length} evidence records</StatusPill>
@@ -1386,7 +1386,7 @@ function PTLPillarSourcePeriodExplorer({
           </label>
         </div>
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-          <p className="text-[9px] leading-4 text-slate-500">Empty boundaries use this exact claim version&apos;s Market Environment claim period. Workspace timezone: {timeZone}. Inclusive boundaries; chronology does not establish causation.</p>
+          <p className="text-[9px] leading-4 text-slate-500">Empty boundaries use the selected claim's Market Environment period. Workspace timezone: {timeZone}. Inclusive boundaries; chronology does not establish causation.</p>
           {hasCustomWindow ? <button type="button" onClick={reset} className="rounded-md border border-slate-300 px-2.5 py-1.5 text-[9px] font-semibold text-slate-700 hover:bg-slate-50">Reset to claim period</button> : null}
         </div>
         {!window.valid ? <p role="status" className="mt-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-[10px] leading-4 text-amber-900">{window.issue ?? "The selected source period is not valid."} Period classification is unclassified until both boundaries can be established.</p> : null}
@@ -1644,7 +1644,7 @@ function PTLEventsTimelineSection({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 id="events-timeline-heading" className="text-sm font-semibold text-slate-950">Events & Evidence Timeline</h2>
-          <p className="mt-1 text-xs leading-5 text-slate-600">One source chronology and a short CEI assessment summary for the selected, exact claim version.</p>
+          <p className="mt-1 text-xs leading-5 text-slate-600">One source chronology and a short CEI assessment summary for the selected claim.</p>
         </div>
         <StatusPill>Claim-scoped · Read only</StatusPill>
       </div>
@@ -1952,7 +1952,7 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
           historicalError: historicalResult.status === "rejected"
             ? historicalResult.reason instanceof Error
               ? historicalResult.reason
-              : new Error("Historical Profile Intelligence is unavailable for this exact claim version.")
+              : new Error("Historical Profile Intelligence is unavailable for the selected claim.")
             : null,
           claimEvidenceIntelligence: canonicalCei && typeof canonicalCei === "object" && !Array.isArray(canonicalCei)
             ? canonicalCei as Record<string, unknown>
@@ -2146,7 +2146,7 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
               <h2 id="claim-governance-heading" className="text-sm font-semibold text-slate-950">Claim Governance</h2>
               <StatusPill tone="green">Canonical projection available</StatusPill>
             </div>
-            <p className="mt-1 text-xs leading-5 text-slate-600">Claim Operations is authoritative for claims and versions; TVS owns verification and CEI owns exact-version evidence intelligence. This view does not edit claims or change their lifecycle.</p>
+            <p className="mt-1 text-xs leading-5 text-slate-600">Claim Operations is authoritative for claim records; TVS owns verification and CEI owns claim evidence intelligence. This view does not edit claims or change their lifecycle.</p>
           </div>
           <ClipboardList className="h-4 w-4 text-slate-400" aria-hidden="true" />
         </div>
