@@ -47,9 +47,14 @@ BEGIN
 
   IF NOT has_table_privilege('ttl_app_runtime','public.ttl_feedback_ai_assessments_v1','SELECT')
      OR NOT has_table_privilege('ttl_app_runtime','public.ttl_feedback_ai_assessments_v1','INSERT')
-     OR NOT has_table_privilege('ttl_app_runtime','public.ttl_feedback_ai_assessments_v1','UPDATE')
-     OR has_table_privilege('ttl_app_runtime','public.ttl_feedback_ai_assessments_v1','DELETE') THEN
-    RAISE EXCEPTION 'FC_P05_AI_POSTCHECK_FAIL: AI assessment runtime privilege set is invalid';
+     OR has_table_privilege('ttl_app_runtime','public.ttl_feedback_ai_assessments_v1','DELETE')
+     OR NOT has_column_privilege('ttl_app_runtime','public.ttl_feedback_ai_assessments_v1','review_state','UPDATE')
+     OR NOT has_column_privilege('ttl_app_runtime','public.ttl_feedback_ai_assessments_v1','reviewed_by_user_id','UPDATE')
+     OR NOT has_column_privilege('ttl_app_runtime','public.ttl_feedback_ai_assessments_v1','reviewed_at','UPDATE')
+     OR has_column_privilege('ttl_app_runtime','public.ttl_feedback_ai_assessments_v1','assessment_payload_json','UPDATE')
+     OR has_column_privilege('ttl_app_runtime','public.ttl_feedback_ai_assessments_v1','similar_feedback_ids','UPDATE')
+     OR has_column_privilege('ttl_app_runtime','public.ttl_feedback_ai_assessments_v1','created_by_user_id','UPDATE') THEN
+    RAISE EXCEPTION 'FC_P05_AI_POSTCHECK_FAIL: AI assessment runtime column privileges are invalid';
   END IF;
 
   IF EXISTS (
