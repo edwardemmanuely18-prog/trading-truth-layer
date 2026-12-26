@@ -245,6 +245,7 @@ BEGIN
      WHERE c.id = p_connector_id
        AND c.pairing_challenge_hash = p_challenge_hash
        AND c.status = 'pending'
+       AND c.revoked_at IS NULL
        AND c.pairing_expires_at IS NOT NULL
        AND c.pairing_expires_at > clock_timestamp()
      LIMIT 1;
@@ -271,6 +272,7 @@ BEGIN
       FROM public.provider_connectors AS c
      WHERE c.id = p_connector_id
        AND c.credential_token_hash = p_credential_token_hash
+       AND c.revoked_at IS NULL
        AND c.status IN ('paired', 'connected', 'degraded', 'disconnected', 'reauth_required')
      LIMIT 1;
 END;
@@ -388,6 +390,7 @@ CREATE POLICY provider_connectors_workspace_select
         OR (
             NULLIF(current_setting('ttl.provider_connector_credential_token_hash', true), '') IS NOT NULL
             AND credential_token_hash = NULLIF(current_setting('ttl.provider_connector_credential_token_hash', true), '')
+            AND revoked_at IS NULL
             AND status IN ('paired', 'connected', 'degraded', 'disconnected')
             AND credential_expires_at > now()
         )
