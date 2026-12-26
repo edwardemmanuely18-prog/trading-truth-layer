@@ -95,7 +95,7 @@ export async function resolvePostAuthenticationDestinationWithAccess(
 
   if (destination.reason === "explicit_redirect") {
     requestedPath = normalizeSafeInternalRedirect(destination.href);
-    const match = requestedPath?.match(/^\\/workspace\\/(\\d+)(?:\\/|$)/);
+    const match = requestedPath?.match(/^\/workspace\/(\d+)(?:\/|$)/);
     const redirectedWorkspaceId = match ? Number(match[1]) : null;
     if (
       redirectedWorkspaceId &&
