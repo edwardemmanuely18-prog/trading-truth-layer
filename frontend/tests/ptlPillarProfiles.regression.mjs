@@ -132,7 +132,7 @@ check(apiSource.includes("Number.isSafeInteger(claimId)") && apiSource.includes(
 // Claim Internal View remains the destination for complete claim-level detail.
 check(workspace.includes("function PTLAnalyticsSection"), "pillar Analytics is a dedicated claim-analytics section");
 check(workspace.includes(">Claim Analytics</h2>"), "the user-facing heading is Claim Analytics, not DAS domain outputs");
-check(workspace.includes("TTL-computed metrics") && workspace.includes("Source-reported metrics"), "Claim Analytics keeps calculated and source-reported metrics separate");
+check(workspace.includes("TTL-computed outputs") && workspace.includes("Source-reported records"), "Claim Analytics keeps calculated and source-reported metrics separate");
 check(workspace.includes("analytics_intelligence") && workspace.includes("engine_outputs"), "computed metrics come from the canonical CIL engine-output collection");
 check(workspace.includes("source_submitted_observations"), "source metrics come from the canonical CIL source-submitted collection");
 check(workspace.includes("source_metric_inventory"), "analytics summary includes the canonical source metric inventory");
@@ -144,6 +144,25 @@ check(!workspace.includes("DAS domain outputs"), "raw DAS domain output section 
 check(!workspace.includes("Object.entries(dasOutputs)"), "Pillar Analytics does not turn arbitrary DAS payload fields into metric cards");
 check(!workspace.includes("serialized.slice(0, 480)"), "the pillar profile no longer serializes nested technical payloads into the page");
 
+check(workspace.includes("getPTLInstitutionalClaimEvidenceAssuranceDetail("), "the selected claim reads the canonical grouped CEI detail endpoint");
+check(workspace.includes("evidenceSummaryMatches") && workspace.includes("subject_linkage.validated === true") && workspace.includes('read_mode === "EXACT_CLAIM_VERSION_BOUNDED_READ_ONLY"') && workspace.includes("claimEvidenceSummaryResult.value.claim.claim_id === selectedClaimId"), "CEI response is checked against workspace, validated subject linkage, bounded read mode, exact claim, version and pillar");
+check(workspace.includes("api.getUcsV2ClaimGovernanceHistory("), "the selected claim reads its Claim Operations governance history");
+check(workspace.includes("governanceHistoryMatches") && workspace.includes("record.version_number) === selectedClaimVersion"), "governance history is rejected if any row escapes the exact selected claim record");
+check(workspace.includes('data-testid="ptl-selected-claim-governance"'), "claim governance has a selected-claim regression anchor");
+for (const [label, field] of [
+  ["Approvals", "approvals"],
+  ["Disputes", "disputes"],
+  ["Challenges", "challenges"],
+  ["Reviews", "reviews"],
+]) {
+  check(workspace.includes(`["${label}", profileReadState.governanceHistory.${field}]`), `selected-claim governance displays ${field}`);
+}
+check(catalog.match(/example_claim_question:\s*"/g)?.length === 12, "all twelve pillars have a tailored example institutional claim question");
+check(workspace.includes("{pillar.example_claim_question}"), "the selected pillar overview displays its tailored example question");
+check(!directory.includes("Profile version") && !presentation.includes("Profile version"), "pillar and institutional headers do not expose profile-version badges");
+check(!presentation.includes("Mapped Financial claim versions") && !presentation.includes("Mapped Trading claim versions") && !presentation.includes("Mapped Risk claim versions"), "institutional claim summaries use claim-entry language rather than version labels");
+check(workspace.includes('return raw.replace(/[_-]+/g, " ")') || workspace.includes('replace(/[_-]+/g, " ")'), "machine labels are normalized before they appear in the pillar UI");
+check(workspace.includes("const regionalTime = useClaimOperationsRegionalTime()"), "Claim Analytics dates use the configured regional time context");
 check(workspace.includes("api.getUcsV2Claim("), "the selected claim uses the canonical Claim Internal View snapshot read");
 check(workspace.includes("canonicalSnapshotMatches"), "the canonical claim snapshot is accepted only after exact identity validation");
 check(workspace.includes("metadata.workspace_id === workspaceId"), "canonical analytics and CEI are workspace-bound");
@@ -165,13 +184,22 @@ check(workspace.includes('event.timestamp_basis === "EFFECTIVE_AT" ? event.effec
 check(workspace.includes('event.timestamp_basis === "OBSERVED_AT" ? event.observed_at : null'), "Temporal Trust observed time is used only when its source basis declares OBSERVED_AT");
 check(workspace.includes('sourceBasis = sourceTime') && workspace.includes('"Source time not supplied"'), "Temporal Trust rows disclose missing source time without substituting another timestamp");
 check(workspace.includes("source_event_time: effectiveEventTime") && workspace.includes("source_observed_at: observedEventTime"), "shared chronology classification receives only the timestamp declared by Temporal Trust");
-check(workspace.includes("sections.decision_intelligence") && workspace.includes("sections.evidence_quality"), "CEI point summaries follow the canonical grouped section contract");
-check(workspace.includes("decisionIntelligence.key_findings") && workspace.includes("decisionIntelligence.strengths"), "decision points are read from canonical Decision Intelligence subsections");
-check(workspace.includes("evidenceQuality.observed_controls") && workspace.includes("evidenceQuality.observed_risks"), "control and risk points are read from canonical Evidence Quality subsections");
+check(workspace.includes("claimEvidenceSummary?.claim_evidence_intelligence") && workspace.includes("groups.decision_intelligence") && workspace.includes("groups.evidence_quality"), "CEI summary reads the exact-claim four-group canonical projection");
+check(workspace.includes('key: "key-findings"') && workspace.includes('key: "supporting-findings"'), "Decision Intelligence exposes key and supporting findings");
+check(workspace.includes('key: "weaknesses-limitations"') && workspace.includes('key: "observed-controls"') && workspace.includes('key: "observed-risks"'), "Evidence Quality exposes limitations, observed controls and risks");
+check(workspace.includes('key: "revalidation-impacts"') && workspace.includes('key: "next-actions"') && workspace.includes('key: "trust-drivers"') && workspace.includes('key: "revalidation-triggers"'), "Continuous Assurance exposes impacts, actions, trust drivers and triggers");
+check(workspace.includes('data-testid="ptl-cei-summary-groups"') && workspace.includes("ptl-cei-summary-unavailable"), "grouped CEI has stable available and unavailable presentation states");
 check(!workspace.includes("<ClaimEvidenceIntelligencePanel"), "full CEI detail remains outside the concise pillar workspace");
 check(workspace.includes("classifyTimelineItem") && workspace.includes("countTimelinePeriodRelations"), "timeline reuses canonical before/during/after period classification");
 check(workspace.includes("Source date/time from") && workspace.includes("Source date/time to"), "the unified timeline retains user-selected source-period boundaries");
-check(workspace.includes("CEI assessment") && workspace.includes("CEI findings & evidence points"), "the timeline section surfaces concise CEI decision points above the feed");
+check(workspace.includes("CEI assessment") && workspace.includes("<PTLPillarCEISummaryLists readState={readState} />"), "the timeline section surfaces compact grouped CEI summaries");
+check(workspace.includes("const pageSize = 50;"), "the unified event timeline paginates 50 records per page");
+check(workspace.includes('grid gap-2 sm:grid-cols-2'), "timeline event cards use a two-column layout");
+check(workspace.includes('>Previous</button>') && workspace.includes('>Next</button>'), "timeline navigation retains Previous and Next controls");
+check(/getPTLInstitutionalClaimVersionEventsTimeline\(\s*workspaceId,\s*subjectId,\s*selectedClaimId,\s*selectedClaimVersion,\s*100,?\s*\)/.test(workspace), "selected-claim event read requests up to 100 source events for a 50-row page and safe look-ahead");
+check(workspace.includes("summaryPeriod(value: unknown, regionalTime?: ClaimOperationsRegionalTime)") && workspace.includes("formatClaimOperationsDateTime(text, regionalTime)"), "analytics source periods use workspace regional date formatting");
+check(workspace.includes("const metricPageSize = 4"), "Claim Analytics keeps compact four-metric pages");
+check(workspace.includes("metricPageCount - 1") && workspace.includes('data-testid="ptl-analytics-pagination"'), "Claim Analytics retains Previous and Next paging");
 check(workspace.includes("Open full CEI evidence timeline & assessment"), "full CEI detail routes to the exact Claim Internal View");
 check(!workspace.includes("ClaimEvidenceIntelligencePanel"), "the complete CEI panel is not embedded inside the pillar workspace");
 check(!workspace.includes("QUESTION-TO-EVIDENCE ASSESSMENT"), "the full Claim Internal View CEI assessment is not duplicated inside PTL");

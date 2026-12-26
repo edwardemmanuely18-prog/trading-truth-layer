@@ -12,6 +12,7 @@ export type PTLPillarDefinition = {
   title: string;
   layer: PTLPillarLayer;
   purpose: string;
+  example_claim_question: string;
   canonical_examples: readonly string[];
   analytics_owners: readonly string[];
   role: "DOMAIN_PILLAR" | "CROSS_PILLAR_SYNTHESIS";
@@ -43,6 +44,7 @@ export const PTL_PILLAR_PROFILES: readonly PTLPillarDefinition[] = [
     title: "Identity",
     layer: "LAYER_I_FOUNDATIONAL",
     purpose: "Establish the identity of the trading participant.",
+    example_claim_question: "Can the participant’s legal identity, beneficial ownership and linked trading accounts be established from current, authoritative records?",
     canonical_examples: ["Identity Verified", "Organization Verified", "Broker Account Verified", "Ownership Verified", "Provider Identity Verified"],
     analytics_owners: ["DAS"],
     role: "DOMAIN_PILLAR",
@@ -55,6 +57,7 @@ export const PTL_PILLAR_PROFILES: readonly PTLPillarDefinition[] = [
     title: "Infrastructure",
     layer: "LAYER_I_FOUNDATIONAL",
     purpose: "Establish trust in the operating environment.",
+    example_claim_question: "Did the declared trading environment, platform, connectivity and authentication controls operate as represented during the relevant period?",
     canonical_examples: ["Desktop Environment Verified", "Gateway Connectivity Verified", "Trading Environment Verified", "Platform Integrity Verified", "Authentication Verified", "Provider Synchronization Verified"],
     analytics_owners: ["DAS"],
     role: "DOMAIN_PILLAR",
@@ -67,6 +70,7 @@ export const PTL_PILLAR_PROFILES: readonly PTLPillarDefinition[] = [
     title: "Financial",
     layer: "LAYER_I_FOUNDATIONAL",
     purpose: "Establish financial legitimacy.",
+    example_claim_question: "Can the stated capital, funding, custody, settlement and cash movements be reconciled to authoritative source records for the declared period?",
     canonical_examples: ["Capital Verified", "Funding Verified", "Settlement Verified", "Custody Verified", "Cash Flow Verified", "Collateral Verified", "Payment Verification"],
     analytics_owners: ["DAS"],
     role: "DOMAIN_PILLAR",
@@ -79,6 +83,7 @@ export const PTL_PILLAR_PROFILES: readonly PTLPillarDefinition[] = [
     title: "Trading",
     layer: "LAYER_II_OPERATIONAL",
     purpose: "Measure trading operations.",
+    example_claim_question: "Does the recorded trading activity support the stated performance, execution quality and strategy activity for the declared period and methodology?",
     canonical_examples: ["Trading Performance", "Execution Quality", "Position Management", "Portfolio Performance", "Trade History", "Strategy Statistics"],
     analytics_owners: ["TPS", "DAS"],
     role: "DOMAIN_PILLAR",
@@ -91,6 +96,7 @@ export const PTL_PILLAR_PROFILES: readonly PTLPillarDefinition[] = [
     title: "Risk",
     layer: "LAYER_II_OPERATIONAL",
     purpose: "Measure institutional risk discipline.",
+    example_claim_question: "Did the strategy remain within its declared limits for exposure, leverage, drawdown, position sizing and concentration during the reviewed period?",
     canonical_examples: ["Risk Management", "Drawdown Control", "Exposure Control", "Position Sizing", "Margin Discipline", "Leverage Management", "Concentration Risk"],
     analytics_owners: ["TPS", "DAS"],
     role: "DOMAIN_PILLAR",
@@ -103,6 +109,7 @@ export const PTL_PILLAR_PROFILES: readonly PTLPillarDefinition[] = [
     title: "Governance",
     layer: "LAYER_II_OPERATIONAL",
     purpose: "Measure operational governance.",
+    example_claim_question: "Were material decisions, delegated responsibilities, policy exceptions and operational controls recorded and followed as represented?",
     canonical_examples: ["Governance Framework", "Policy Compliance", "Operational Governance", "Decision Governance", "Workflow Governance", "Control Framework"],
     analytics_owners: ["DAS"],
     role: "DOMAIN_PILLAR",
@@ -115,6 +122,7 @@ export const PTL_PILLAR_PROFILES: readonly PTLPillarDefinition[] = [
     title: "Due Diligence",
     layer: "LAYER_III_VERIFICATION",
     purpose: "Establish institutional review readiness.",
+    example_claim_question: "Is the current evidence package sufficiently complete, traceable and scoped to support institutional diligence and independent review?",
     canonical_examples: ["Due Diligence Ready", "Allocator Ready", "Institutional Review Ready", "Investment Committee Ready", "Operational Review Ready"],
     analytics_owners: ["DAS"],
     role: "DOMAIN_PILLAR",
@@ -127,6 +135,7 @@ export const PTL_PILLAR_PROFILES: readonly PTLPillarDefinition[] = [
     title: "Transparency",
     layer: "LAYER_III_VERIFICATION",
     purpose: "Establish evidence visibility.",
+    example_claim_question: "Can an authorized reviewer trace each material institutional representation to appropriately disclosed evidence, source provenance and known limitations?",
     canonical_examples: ["Evidence Transparency", "Disclosure Completeness", "Traceability", "Audit Trail", "Evidence Availability"],
     analytics_owners: ["DAS"],
     role: "DOMAIN_PILLAR",
@@ -139,6 +148,7 @@ export const PTL_PILLAR_PROFILES: readonly PTLPillarDefinition[] = [
     title: "Integrity",
     layer: "LAYER_III_VERIFICATION",
     purpose: "Establish evidence authenticity.",
+    example_claim_question: "Are the records supporting the claim authentic, internally consistent, and traceable to their authoritative sources?",
     canonical_examples: ["Evidence Integrity", "Provenance Verified", "Manipulation Detection", "Data Consistency", "Evidence Authenticity"],
     analytics_owners: ["DAS"],
     role: "DOMAIN_PILLAR",
@@ -151,6 +161,7 @@ export const PTL_PILLAR_PROFILES: readonly PTLPillarDefinition[] = [
     title: "Compliance",
     layer: "LAYER_IV_MARKET",
     purpose: "Establish regulatory trust.",
+    example_claim_question: "Do available records support that applicable regulatory obligations, access controls and compliance procedures were met for the declared entity and period, and what remains unverified?",
     canonical_examples: ["Account & Identity Evidence", "Authentication & Access", "Broker / Provider Verification", "Operational Activity Monitoring", "Account Controls", "System Controls", "Compliance Evidence Completeness"],
     analytics_owners: ["DAS"],
     role: "DOMAIN_PILLAR",
@@ -163,6 +174,7 @@ export const PTL_PILLAR_PROFILES: readonly PTLPillarDefinition[] = [
     title: "Reputation",
     layer: "LAYER_IV_MARKET",
     purpose: "Establish market confidence.",
+    example_claim_question: "Do relevant independent references, counterparty history and external reviews support the institution’s stated reputation and operating conduct?",
     canonical_examples: ["Independent Reviews", "Institutional References", "Counterparty Reputation", "Professional Reputation", "External Validation"],
     analytics_owners: ["DAS"],
     role: "DOMAIN_PILLAR",
@@ -175,6 +187,7 @@ export const PTL_PILLAR_PROFILES: readonly PTLPillarDefinition[] = [
     title: "Trust Intelligence",
     layer: "LAYER_IV_MARKET",
     purpose: "Synthesize institutional trust across the eleven lower pillars.",
+    example_claim_question: "Taken together, what do the current pillar assessments support about institutional trust, confidence, readiness and trajectory, and which limitations or changes could alter that assessment?",
     canonical_examples: ["Institutional Trust Score", "Capital Allocation Readiness", "Trust Stability", "Trust Trend", "Confidence Rating", "Institutional Confidence Index"],
     analytics_owners: ["TRUST_INTELLIGENCE"],
     role: "CROSS_PILLAR_SYNTHESIS",
