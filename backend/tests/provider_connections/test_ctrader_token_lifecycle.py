@@ -221,6 +221,70 @@ def _service_and_connection():
     return service, persistence, connection
 
 
+def test_enrollment_encrypted_account_identity_satisfies_selected_account_guard(monkeypatch, encryption_key: str) -> None:
+    from app.services.provider_connections import service as service_module
+    from app.services.provider_connections.credential_references import seal_provider_account_identity
+
+    service, persistence, connection = _service_and_connection()
+    account_identity = seal_provider_account_identity("12345678")
+    connection.configuration = {
+        # The ID is absent from the safe projection and ordinary credentials.
+        # Enrollment V2 retains it only as server-side ciphertext.
+        "credentials": {"expires_in": 30},
+        service_module.CTRADER_OAUTH_VAULT_KEY: seal_token_bundle(
+            encryption_key=encryption_key,
+            workspace_id=7,
+            connection_id=connection.id,
+            access_token="enrollment-access",
+            refresh_token="enrollment-refresh",
+            expires_in=30,
+        ),
+        "ctrader_oauth_authorization": {"status": "ACTIVE"},
+        "ctrader_account": {
+            "account_ref": "a" * 64,
+            "account_name": "Primary demo",
+            "environment": "demo",
+        },
+        "ctrader_account_identity_ciphertext": account_identity,
+        "ctrader_account_ref": "a" * 64,
+        "ctrader_enrollment_id": "enrollment-123",
+    }
+    persistence.update(connection)
+    monkeypatch.setattr(service_module.settings, "CTRADER_TOKEN_ENCRYPTION_KEY", SecretStr(encryption_key))
+    monkeypatch.setattr(service_module.os, "getenv", lambda name: {
+        "CTRADER_CLIENT_ID": "app-id",
+        "CTRADER_CLIENT_SECRET": "app-secret",
+    }.get(name))
+
+    refresh_calls = []
+
+    def fake_refresh(**kwargs):
+        refresh_calls.append(kwargs["refresh_token"])
+        now = datetime.now(UTC)
+        return {
+            "access_token": "rotated-enrollment-access",
+            "refresh_token": "rotated-enrollment-refresh",
+            "expires_in": 2_628_000,
+            "expires_at": (now + timedelta(seconds=2_628_000)).isoformat(),
+        }
+
+    monkeypatch.setattr(service_module, "refresh_ctrader_token_bundle", fake_refresh)
+
+    _updated, bundle, rotated = service._ensure_ctrader_oauth_fresh(
+        connection,
+        require_selected_account=True,
+    )
+
+    assert refresh_calls == ["enrollment-refresh"]
+    assert rotated is True
+    assert bundle["access_token"] == "rotated-enrollment-access"
+    assert bundle["refresh_token"] == "rotated-enrollment-refresh"
+    persisted = persistence.get(connection.id).configuration
+    assert persisted["ctrader_account_identity_ciphertext"] == account_identity
+    assert "12345678" not in str(persisted)
+    assert "enrollment-access" not in str(persisted)
+    assert "enrollment-refresh" not in str(persisted)
+
 def test_service_migrates_legacy_pair_and_rotates_before_use(monkeypatch, encryption_key: str) -> None:
     from app.services.provider_connections import service as service_module
 

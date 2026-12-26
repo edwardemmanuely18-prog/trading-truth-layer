@@ -2533,6 +2533,52 @@ class ProviderConnectionsService:
         )
         return updated_connection
 
+    @staticmethod
+    def _selected_ctrader_account_id(configuration: Mapping[str, Any]) -> str | None:
+        """Resolve selected cTrader ID, including enrollment's encrypted identity.
+
+        Enrollment V2 deliberately omits the raw cTrader account ID from the
+        customer-visible projection and stores it in ciphertext. The
+        verification/token guard runs before runtime hydration, so it must
+        decrypt that server-side identity instead of treating the safe
+        projection as an unselected account.
+        """
+        selected = configuration.get("ctrader_account")
+        selected_id = (
+            (selected.get("ctid_trader_account_id") or selected.get("account_id"))
+            if isinstance(selected, Mapping) else None
+        ) or configuration.get("ctid_trader_account_id") or configuration.get("account_id")
+
+        credentials = configuration.get("credentials")
+        if not selected_id and isinstance(credentials, Mapping):
+            selected_id = (
+                credentials.get("ctid_trader_account_id")
+                or credentials.get("ctidTraderAccountId")
+                or credentials.get("account_id")
+            )
+
+        if not selected_id and configuration.get("credential_reference"):
+            try:
+                referenced_credentials = resolve_connection_credentials(configuration)
+                selected_id = (
+                    referenced_credentials.get("ctid_trader_account_id")
+                    or referenced_credentials.get("ctidTraderAccountId")
+                    or referenced_credentials.get("account_id")
+                )
+            except CredentialReferenceError:
+                selected_id = None
+
+        if not selected_id:
+            encrypted_identity = configuration.get("ctrader_account_identity_ciphertext")
+            if encrypted_identity:
+                try:
+                    selected_id = open_provider_account_identity(str(encrypted_identity))
+                except CredentialReferenceError:
+                    selected_id = None
+
+        normalized = str(selected_id).strip() if selected_id not in (None, "") else ""
+        return normalized or None
+
     def _ensure_ctrader_oauth_fresh(
         self,
         connection: ProviderConnection,
@@ -2563,29 +2609,7 @@ class ProviderConnectionsService:
                 "The cTrader authorization is not active. Complete customer authorization again before using this connection."
             )
         if require_selected_account:
-            selected = configuration.get("ctrader_account")
-            selected_id = (
-                (selected.get("ctid_trader_account_id") or selected.get("account_id"))
-                if isinstance(selected, Mapping) else None
-            )
-            selected_id = selected_id or configuration.get("ctid_trader_account_id") or configuration.get("account_id")
-            persisted_credentials = configuration.get("credentials")
-            if not selected_id and isinstance(persisted_credentials, Mapping):
-                selected_id = (
-                    persisted_credentials.get("ctid_trader_account_id")
-                    or persisted_credentials.get("ctidTraderAccountId")
-                    or persisted_credentials.get("account_id")
-                )
-            if not selected_id and configuration.get("credential_reference"):
-                try:
-                    referenced_credentials = resolve_connection_credentials(configuration)
-                    selected_id = (
-                        referenced_credentials.get("ctid_trader_account_id")
-                        or referenced_credentials.get("ctidTraderAccountId")
-                        or referenced_credentials.get("account_id")
-                    )
-                except CredentialReferenceError:
-                    selected_id = None
+            selected_id = self._selected_ctrader_account_id(configuration)
             if not selected_id or authorization_status == "ACCOUNT_SELECTION_REQUIRED":
                 raise CTraderReauthorizationRequired(
                     "Select an authorized cTrader trading account before verification or synchronization."
@@ -2611,21 +2635,7 @@ class ProviderConnectionsService:
             if latest_status and latest_status not in {"ACTIVE", "ACCOUNT_SELECTION_REQUIRED"}:
                 return updated, {"error": "reauthorization", "message": "The cTrader authorization is no longer active."}
             if require_selected_account:
-                latest_selected = updated.get("ctrader_account")
-                latest_selected_id = (
-                    (latest_selected.get("ctid_trader_account_id") or latest_selected.get("account_id"))
-                    if isinstance(latest_selected, Mapping) else None
-                ) or updated.get("ctid_trader_account_id") or updated.get("account_id")
-                if not latest_selected_id and updated.get("credential_reference"):
-                    try:
-                        latest_referenced_credentials = resolve_connection_credentials(updated)
-                        latest_selected_id = (
-                            latest_referenced_credentials.get("ctid_trader_account_id")
-                            or latest_referenced_credentials.get("ctidTraderAccountId")
-                            or latest_referenced_credentials.get("account_id")
-                        )
-                    except CredentialReferenceError as exc:
-                        return updated, {"error": "configuration", "message": str(exc)}
+                latest_selected_id = self._selected_ctrader_account_id(updated)
                 if not latest_selected_id or latest_status == "ACCOUNT_SELECTION_REQUIRED":
                     return updated, {"error": "reauthorization", "message": "Select an authorized cTrader trading account before using this connection."}
             envelope = updated.get(CTRADER_OAUTH_VAULT_KEY)
@@ -4412,11 +4422,7 @@ class ProviderConnectionsService:
 
         configuration = connection.configuration or {}
         credentials = configuration.get("credentials", {}) or {}
-        selected_ctrader_account = configuration.get("ctrader_account")
-        selected_ctrader_account_id = (
-            selected_ctrader_account.get("ctid_trader_account_id") or selected_ctrader_account.get("account_id")
-            if isinstance(selected_ctrader_account, Mapping) else None
-        )
+        selected_ctrader_account_id = self._selected_ctrader_account_id(configuration)
         expected_account_id = (
             selected_ctrader_account_id
             or credentials.get("account_id")
