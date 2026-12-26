@@ -1822,6 +1822,8 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
         const evidenceSummaryMatches = claimEvidenceSummaryResult.status === "fulfilled" &&
           claimEvidenceSummaryResult.value.workspace_id === workspaceId &&
           claimEvidenceSummaryResult.value.subject_id === subjectId &&
+          claimEvidenceSummaryResult.value.subject_linkage.validated === true &&
+          claimEvidenceSummaryResult.value.read_mode === "EXACT_CLAIM_VERSION_BOUNDED_READ_ONLY" &&
           claimEvidenceSummaryResult.value.claim.claim_id === selectedClaimId &&
           claimEvidenceSummaryResult.value.claim.version_number === selectedClaimVersion &&
           claimEvidenceSummaryResult.value.claim.pillar_number === pillar?.pillar_number;
