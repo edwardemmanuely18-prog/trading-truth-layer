@@ -124,7 +124,8 @@ def test_elevated_approval_checks_active_membership_scope_expiry_base_access_and
     assert "An elevated permission cannot be approved without a matching active Read-only or Operating base grant" in routes
     assert "def _decision_reason(value: str) -> str" in routes
     assert "at least 10 non-whitespace characters" in routes
-    assert "Separation of duties prohibits approving your own elevated permission request." in routes
+    assert "request you submitted" in routes
+    assert "request for your own membership" in routes
     assert 'grant.status = "pending_approval"' not in routes
 
 
