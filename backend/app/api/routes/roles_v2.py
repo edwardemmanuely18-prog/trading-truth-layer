@@ -109,7 +109,6 @@ def _workspace_administrator_has_decision_authority(
             WorkspaceMembership.membership_status == "active",
             WorkspaceMemberAccessAssignment.workspace_id == workspace_id,
             WorkspaceMemberAccessAssignment.status == "active",
-            WorkspaceMemberAccessAssignment.profile_version_id.isnot(None),
         )
         .order_by(WorkspaceMemberAccessAssignment.assignment_version.desc(), WorkspaceMemberAccessAssignment.id.desc())
         .all()
@@ -118,6 +117,10 @@ def _workspace_administrator_has_decision_authority(
     if len(rows) != 1:
         return False
     membership, assignment = rows[0]
+    # The sole active assignment must be a published-profile assignment.
+    # A parallel legacy/manual assignment makes the identity ambiguous.
+    if assignment.profile_version_id is None:
+        return False
 
     assignment_start = _normalize_datetime(assignment.starts_at)
     assignment_expiry = _normalize_datetime(assignment.expires_at)
