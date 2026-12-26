@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - ptl-p02-twelve-pillar-profiles
+      - ptl/pillar-presentation-refinement
   pull_request:
     branches:
       - main
