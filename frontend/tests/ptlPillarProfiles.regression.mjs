@@ -184,8 +184,8 @@ check(workspace.includes("Structured value (expand in canonical source)"), "Deep
 check(workspace.includes("function PTLPillarMappedClaimIntelligenceSection"), "The profile supports a pillar-wide mapped-claim source roll-up");
 check(workspace.includes("Load all mapped claim versions"), "The mapped-claim source roll-up is explicitly user-triggered");
 check(workspace.includes("boundedClaims = validClaims.slice(0, batchLimit)"), "The mapped source read uses an explicit bounded candidate set");
-check(workspace.includes("analyticsResult.value.claim.claim_id === claimId"), "DAS/TPS data is checked against the exact nested claim identity");
-check(workspace.includes("analyticsResult.value.claim_id === claimId"), "P12 TI data is checked against its exact synthesis claim identity");
+check(workspace.includes("(analyticsResult.value as PTLInstitutionalClaimVersionAnalyticsProjection).claim.claim_id === claimId"), "DAS/TPS data is checked against the exact nested claim identity");
+check(workspace.includes("(analyticsResult.value as PTLInstitutionalClaimVersionTIAnalyticsProjection).claim_id === claimId"), "P12 TI data is checked against its exact synthesis claim identity");
 check(workspace.includes("Market Environment") && workspace.includes("Evidence Registry") && workspace.includes("Temporal Trust"), "Mapped source roll-up displays canonical analytics, evidence, market and event sources");
 check(workspace.includes("type PTLPillarIISClaimRead"), "IIS mapped-claim reads are grouped per exact claim version");
 check(workspace.includes("claims={availableClaimsForPillar}"), "IIS investigation and event-phase reader receives all mapped claim versions");
