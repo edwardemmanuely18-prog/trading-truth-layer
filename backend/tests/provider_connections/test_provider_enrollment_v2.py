@@ -207,6 +207,86 @@ def _prepare_mt5_native_connector_for_sync(service, db, monkeypatch):
     return created["enrollment_id"], attached["connector_id"], paired["credential_token"], account_ref
 
 
+def _prepare_ninjatrader_native_connector_for_sync(service, db, monkeypatch):
+    descriptor = dict(PROVIDER_ENROLLMENT_CATALOG["ninjatrader"])
+    descriptor.update({
+        "label": "NinjaTrader",
+        "authorization_method": "native_connector",
+        "availability": "available",
+        "connector_required": True,
+    })
+    monkeypatch.setitem(PROVIDER_ENROLLMENT_CATALOG, "ninjatrader", descriptor)
+    created = _create(
+        service,
+        db,
+        provider_key="ninjatrader",
+        idempotency_key="ninjatrader-sync-setup-0001",
+        connection_name="NinjaTrader native test",
+        metadata={"provider_region": "test", "environment": "demo"},
+    )
+    enrollment = (
+        db.query(ProviderEnrollmentModel)
+        .filter_by(workspace_id=41, id=created["enrollment_id"])
+        .one()
+    )
+    account_ref = "e" * 64
+    enrollment.status = "completed"
+    enrollment.selected_account_ref = account_ref
+    enrollment.selected_snapshot_id = "ninjatrader-test-snapshot"
+    enrollment.selected_snapshot_revision = "ninjatrader-test-revision"
+
+    private_key = Ed25519PrivateKey.generate()
+    public_key_pem = private_key.public_key().public_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PublicFormat.SubjectPublicKeyInfo,
+    ).decode("ascii")
+    attached = service.attach_connector(
+        db,
+        workspace_id=41,
+        enrollment_id=created["enrollment_id"],
+        user_id=72,
+        public_key=public_key_pem,
+        software_name="TTL NinjaTrader Connector",
+        software_version="1.0.0",
+        device_label="NinjaTrader incremental test",
+    )
+    proof_message = base64.urlsafe_b64decode(
+        attached["proof_message"] + "=" * (-len(attached["proof_message"]) % 4)
+    )
+    signature = base64.urlsafe_b64encode(private_key.sign(proof_message)).decode("ascii").rstrip("=")
+    paired = service.pair_connector(
+        db,
+        workspace_id=41,
+        connector_id=attached["connector_id"],
+        challenge=attached["challenge"],
+        signature=signature,
+    )
+    db.add(ProviderConnectionAccountBindingModel(
+        id=str(uuid4()),
+        workspace_id=41,
+        provider_connection_id="41:NinjaTrader:NinjaTrader native test",
+        enrollment_id=created["enrollment_id"],
+        connector_id=attached["connector_id"],
+        snapshot_id="ninjatrader-test-snapshot",
+        account_ref=account_ref,
+        account_identity_ciphertext="encrypted-ninjatrader-account-identity-test-value",
+        account_projection_json={
+            "agent_account_ref": "a" * 64,
+            "agent_installation_ref": "b" * 64,
+            "agent_inventory_sha256": "c" * 64,
+            "account_name": "NinjaTrader Demo",
+            "account_type": "Futures",
+            "currency": "USD",
+            "status": "connected",
+            "environment": "demo",
+        },
+        approved_by_user_id=72,
+        approved_at=datetime.now(timezone.utc),
+    ))
+    db.flush()
+    return created["enrollment_id"], attached["connector_id"], paired["credential_token"], account_ref
+
+
 def test_enrollment_creation_is_idempotent_and_workspace_scoped(enrollment_context):
     service, db = enrollment_context
 
@@ -638,6 +718,209 @@ def test_mt5_incremental_command_requires_and_uses_registry_accepted_checkpoint(
     )
     assert repeated["command_id"] == incremental["command_id"]
     assert repeated["payload"]["history_since"] == accepted_window["end_at"]
+
+
+def test_ninjatrader_incremental_command_requires_registry_accepted_checkpoint(enrollment_context, monkeypatch):
+    service, db = enrollment_context
+    enrollment_id, connector_id, _token, account_ref = _prepare_ninjatrader_native_connector_for_sync(
+        service, db, monkeypatch
+    )
+
+    with pytest.raises(ProviderEnrollmentError) as no_history:
+        service.enqueue_connector_command(
+            db,
+            workspace_id=41,
+            enrollment_id=enrollment_id,
+            connector_id=connector_id,
+            user_id=72,
+            command_type="synchronize_incremental",
+            idempotency_key="ninjatrader-incremental-before-history-0001",
+            payload={
+                "evidence_categories": ["orders", "executions"],
+                "history_since": "2000-01-01T00:00:00Z",
+            },
+            account_ref=account_ref,
+        )
+    assert no_history.value.code == "connector_incremental_checkpoint_unavailable"
+
+    history = service.enqueue_connector_command(
+        db,
+        workspace_id=41,
+        enrollment_id=enrollment_id,
+        connector_id=connector_id,
+        user_id=72,
+        command_type="synchronize_history",
+        idempotency_key="ninjatrader-history-accepted-batch-0001",
+        payload={"evidence_categories": ["orders", "executions"], "history_days": 14},
+        account_ref=account_ref,
+    )
+    history_row = (
+        db.query(ProviderConnectorCommandModel)
+        .filter_by(id=history["command_id"], workspace_id=41)
+        .one()
+    )
+    accepted_window = {
+        "start_at": "2026-12-01T10:00:00Z",
+        "end_at": "2026-12-02T10:00:00Z",
+    }
+    history_row.status = "completed"
+    history_row.response_json = {
+        "success": True,
+        "records": [],
+        "sync_window": accepted_window,
+        "ingestion": {
+            "status": "completed",
+            "sync_window": accepted_window,
+            "uea_status": "SUCCESS",
+            "registry_receipt_count": 1,
+        },
+    }
+    db.flush()
+
+    untrusted_payload = {
+        "evidence_categories": ["orders", "executions"],
+        "history_days": 14,
+        "history_since": "2000-01-01T00:00:00Z",
+        "installation_id": "f" * 64,
+        "account_ref": "f" * 64,
+        "inventory_sha256": "f" * 64,
+    }
+    incremental = service.enqueue_connector_command(
+        db,
+        workspace_id=41,
+        enrollment_id=enrollment_id,
+        connector_id=connector_id,
+        user_id=72,
+        command_type="synchronize_incremental",
+        idempotency_key="ninjatrader-incremental-after-history-0001",
+        payload=untrusted_payload,
+        account_ref=account_ref,
+    )
+    incremental_row = (
+        db.query(ProviderConnectorCommandModel)
+        .filter_by(id=incremental["command_id"], workspace_id=41)
+        .one()
+    )
+    assert incremental_row.payload_json["provider_key"] == "ninjatrader"
+    assert incremental_row.payload_json["account_ref"] == "a" * 64
+    assert incremental_row.payload_json["installation_id"] == "b" * 64
+    assert incremental_row.payload_json["inventory_sha256"] == "c" * 64
+    assert incremental_row.payload_json["history_since"] == accepted_window["end_at"]
+    assert incremental_row.payload_json["history_since"] != untrusted_payload["history_since"]
+
+    # A same-key retry must keep its original cursor after the accepted window advances.
+    history_row.response_json = {
+        **dict(history_row.response_json),
+        "ingestion": {
+            **dict(history_row.response_json["ingestion"]),
+            "sync_window": {
+                "start_at": "2026-12-02T10:00:00Z",
+                "end_at": "2026-12-03T10:00:00Z",
+            },
+        },
+    }
+    db.flush()
+    repeated = service.enqueue_connector_command(
+        db,
+        workspace_id=41,
+        enrollment_id=enrollment_id,
+        connector_id=connector_id,
+        user_id=72,
+        command_type="synchronize_incremental",
+        idempotency_key="ninjatrader-incremental-after-history-0001",
+        payload=untrusted_payload,
+        account_ref=account_ref,
+    )
+    assert repeated["command_id"] == incremental["command_id"]
+    assert repeated["payload"]["history_since"] == accepted_window["end_at"]
+
+
+def test_ninjatrader_snapshot_account_reference_is_scoped_by_installation(enrollment_context, monkeypatch):
+    service, db = enrollment_context
+    descriptor = dict(PROVIDER_ENROLLMENT_CATALOG["ninjatrader"])
+    descriptor.update({
+        "label": "NinjaTrader",
+        "authorization_method": "native_connector",
+        "availability": "available",
+        "connector_required": True,
+    })
+    monkeypatch.setitem(PROVIDER_ENROLLMENT_CATALOG, "ninjatrader", descriptor)
+    created = _create(
+        service,
+        db,
+        provider_key="ninjatrader",
+        idempotency_key="ninjatrader-snapshot-scope-0001",
+        connection_name="NinjaTrader multi-install test",
+        metadata={"provider_region": "test", "environment": "demo"},
+    )
+    private_key = Ed25519PrivateKey.generate()
+    public_key_pem = private_key.public_key().public_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PublicFormat.SubjectPublicKeyInfo,
+    ).decode("ascii")
+    attached = service.attach_connector(
+        db,
+        workspace_id=41,
+        enrollment_id=created["enrollment_id"],
+        user_id=72,
+        public_key=public_key_pem,
+        software_name="TTL NinjaTrader Connector",
+        software_version="1.0.0",
+        device_label="NinjaTrader multi-install test",
+    )
+    proof_message = base64.urlsafe_b64decode(
+        attached["proof_message"] + "=" * (-len(attached["proof_message"]) % 4)
+    )
+    signature = base64.urlsafe_b64encode(private_key.sign(proof_message)).decode("ascii").rstrip("=")
+    service.pair_connector(
+        db,
+        workspace_id=41,
+        connector_id=attached["connector_id"],
+        challenge=attached["challenge"],
+        signature=signature,
+    )
+
+    snapshot = service.persist_discovery_snapshot(
+        db,
+        workspace_id=41,
+        enrollment_id=created["enrollment_id"],
+        connector_id=attached["connector_id"],
+        accounts=[
+            {
+                "account_id": "SAME-BROKER-ACCOUNT",
+                "account_name": "Demo account at install A",
+                "environment": "demo",
+                "eligible": True,
+                "agent_account_ref": "a" * 64,
+                "agent_installation_ref": "b" * 64,
+                "agent_inventory_sha256": "c" * 64,
+            },
+            {
+                "account_id": "SAME-BROKER-ACCOUNT",
+                "account_name": "Demo account at install B",
+                "environment": "demo",
+                "eligible": True,
+                "agent_account_ref": "d" * 64,
+                "agent_installation_ref": "e" * 64,
+                "agent_inventory_sha256": "f" * 64,
+            },
+        ],
+    )
+
+    assert len(snapshot["accounts"]) == 2
+    account_refs = {item["account_ref"] for item in snapshot["accounts"]}
+    installation_refs = {item["agent_installation_ref"] for item in snapshot["accounts"]}
+    assert len(account_refs) == 2
+    assert installation_refs == {"b" * 64, "e" * 64}
+    assert "SAME-BROKER-ACCOUNT" not in str(snapshot)
+    stored = (
+        db.query(ProviderAccountDiscoverySnapshotModel)
+        .filter_by(workspace_id=41, enrollment_id=created["enrollment_id"])
+        .one()
+    )
+    assert len(stored.accounts_json) == 2
+    assert all(item.get("account_identity_ciphertext") for item in stored.accounts_json)
+    assert all(item["account_ref"] in account_refs for item in stored.accounts_json)
 
 
 def test_enrollment_enables_ctrader_but_rejects_unapproved_adapters(enrollment_context):
