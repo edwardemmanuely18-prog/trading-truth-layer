@@ -51,14 +51,14 @@ jobs:
           python -m pip install pytest
       - name: Run access governance regressions
         run: |
-          python -m pytest -q \\
-            tests/test_administration_v2_roles.py \\
-            tests/test_administration_v2_roles_routes.py \\
-            tests/test_administration_v2_members.py \\
-            tests/test_administration_v2_members_routes.py \\
-            tests/test_administration_v2_batch4_integration.py \\
-            tests/test_administration_v2_delegated_approval_contract.py \\
-            tests/test_administration_v2_profile_orm_alignment.py \\
+          python -m pytest -q \
+            tests/test_administration_v2_roles.py \
+            tests/test_administration_v2_roles_routes.py \
+            tests/test_administration_v2_members.py \
+            tests/test_administration_v2_members_routes.py \
+            tests/test_administration_v2_batch4_integration.py \
+            tests/test_administration_v2_delegated_approval_contract.py \
+            tests/test_administration_v2_profile_orm_alignment.py \
             tests/test_administration_v2_foundation_contracts.py
 
   frontend-access-governance:
@@ -82,7 +82,7 @@ jobs:
         run: npx tsc --noEmit --pretty false
       - name: Lint updated access governance screens and API
         run: |
-          npx eslint \\
-            'src/app/workspace/[workspaceId]/members/page.tsx' \\
-            'src/app/workspace/[workspaceId]/roles/page.tsx' \\
+          npx eslint \
+            'src/app/workspace/[workspaceId]/members/page.tsx' \
+            'src/app/workspace/[workspaceId]/roles/page.tsx' \
             src/lib/api.ts
