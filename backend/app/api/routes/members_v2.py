@@ -726,79 +726,13 @@ def replace_workspace_member_access_v2(
     _commercial_operation: V2WorkspaceAuthorization = Depends(_MEMBERS_MANAGE_ENTITLEMENT),
 ):
     _match_workspace(workspace_id, access)
-    membership, user = _get_member_or_404(db, workspace_id, user_id)
-    ensure_membership_active(membership)
-    previous = get_active_assignment(db, membership.id)
-    # Retain the explicit Workspace Owner V2 identity check required by the
-    # founder-authority contract, while the shared guard protects every
-    # registered immutable system baseline, including customer onboarding.
-    replacement_operation = "access replacement through the ordinary Members endpoint"
-    if (
-        previous is not None
-        and str(getattr(previous, "baseline_code", "") or "").strip().lower()
-        == WORKSPACE_OWNER_BASELINE_CODE
-    ):
-        replacement_operation = (
-            "access replacement of the canonical Workspace Owner V2 baseline "
-            "through the ordinary Members endpoint"
-        )
-    _reject_system_access_baseline_replacement(
-        previous,
-        operation=replacement_operation,
+    raise HTTPException(
+        status_code=409,
+        detail=(
+            "Direct manual access-matrix replacement is disabled. Assign one of the published access profiles "
+            "through Roles & Permissions. Existing access assignments and grants remain unchanged."
+        ),
     )
-    if previous is not None:
-        live_override_domains = active_assignment_override_domains(db, previous)
-        if live_override_domains:
-            raise HTTPException(
-                status_code=409,
-                detail=(
-                    "This member has active legacy override grants that must be reconciled before the access assignment can be replaced. "
-                    f"Affected domains: {', '.join(live_override_domains)}. "
-                    "The existing assignment and grants have been preserved."
-                ),
-            )
-        live_elevated = db.query(WorkspaceElevatedPermissionGrant.id).filter(
-            WorkspaceElevatedPermissionGrant.assignment_id == previous.id,
-            WorkspaceElevatedPermissionGrant.status.in_(["pending_approval", "active", "suspended"]),
-        ).count()
-        if live_elevated:
-            raise HTTPException(
-                status_code=409,
-                detail="Resolve pending or active elevated permissions before replacing this assignment. The existing assignment and grants have been preserved.",
-            )
-    if len(payload.domain_access) != 9 or {item.domain for item in payload.domain_access} != {
-        "dashboard", "evidence_acquisition", "evidence_registry", "claim_operations",
-        "market_environment", "trust_intelligence", "iis", "public_trust_layer", "administration",
-    }:
-        raise HTTPException(
-            status_code=422,
-            detail="Access replacement requires one explicit permission for each of the nine registered domains. Use a complete access profile for future assignments.",
-        )
-    versions = (
-        db.query(WorkspaceMemberAccessAssignment)
-        .filter(WorkspaceMemberAccessAssignment.membership_id == membership.id)
-        .all()
-    )
-    next_version = max([row.assignment_version for row in versions] or [0]) + 1
-    if previous is not None:
-        retire_assignment(db, previous, reason=payload.reason)
-    assignment = create_access_assignment(
-        db,
-        workspace_id=workspace_id,
-        actor_user_id=access.user_id,
-        membership_id=membership.id,
-        status="active",
-        assignment_version=next_version,
-        domain_access=payload.domain_access,
-        scopes=payload.scopes,
-        elevated_permissions=payload.elevated_permissions,
-        reason=payload.reason,
-    )
-    membership.membership_version = max(1, int(membership.membership_version or 1)) + 1
-    membership.updated_by_user_id = access.user_id
-    db.commit()
-    db.refresh(membership)
-    return serialize_member(db, membership, user)
 
 
 @router.post("/workspaces/{workspace_id}/members/{user_id}/elevated-permissions", status_code=201)
