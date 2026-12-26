@@ -1238,8 +1238,8 @@ export type WorkspaceMemberInviteV2Input = {
   department?: string | null;
   membership_description?: string | null;
   expires_in_days?: number;
-  // Select either a published profile version with optional explicit overrides,
-  // or a manual nine-domain matrix. The server rejects ambiguous combinations.
+  // New invitations require one published access profile. Legacy matrix fields
+  // remain in the transport type for compatibility but are rejected by the V2 route.
   profile_version_id?: number | null;
   profile_overrides?: Array<{ domain: AdministrationV2DomainKey; access_level: AdministrationV2AccessLevel }>;
   domain_access?: Array<{ domain: AdministrationV2DomainKey; access_level: AdministrationV2AccessLevel }>;
