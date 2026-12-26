@@ -196,10 +196,10 @@ check(workspace.includes("CEI assessment") && workspace.includes("<PTLPillarCEIS
 check(workspace.includes("const pageSize = 50;"), "the unified event timeline paginates 50 records per page");
 check(workspace.includes('grid gap-2 sm:grid-cols-2'), "timeline event cards use a two-column layout");
 check(workspace.includes('>Previous</button>') && workspace.includes('>Next</button>'), "timeline navigation retains Previous and Next controls");
-check(/getPTLInstitutionalClaimVersionEventsTimeline\(\s*workspaceId,\s*subjectId,\s*selectedClaimId,\s*selectedClaimVersion,\s*100\s*\)/.test(workspace), "selected-claim event read requests up to 100 source events for a 50-row page and safe look-ahead");
+check(/getPTLInstitutionalClaimVersionEventsTimeline\(\s*workspaceId,\s*subjectId,\s*selectedClaimId,\s*selectedClaimVersion,\s*100,?\s*\)/.test(workspace), "selected-claim event read requests up to 100 source events for a 50-row page and safe look-ahead");
 check(workspace.includes("summaryPeriod(value: unknown, regionalTime?: ClaimOperationsRegionalTime)") && workspace.includes("formatClaimOperationsDateTime(text, regionalTime)"), "analytics source periods use workspace regional date formatting");
 check(workspace.includes("const metricPageSize = 4"), "Claim Analytics keeps compact four-metric pages");
-check(workspace.includes("metricPageSize - 1") && workspace.includes('data-testid="ptl-analytics-pagination"'), "Claim Analytics retains Previous and Next paging");
+check(workspace.includes("metricPageCount - 1") && workspace.includes('data-testid="ptl-analytics-pagination"'), "Claim Analytics retains Previous and Next paging");
 check(workspace.includes("Open full CEI evidence timeline & assessment"), "full CEI detail routes to the exact Claim Internal View");
 check(!workspace.includes("ClaimEvidenceIntelligencePanel"), "the complete CEI panel is not embedded inside the pillar workspace");
 check(!workspace.includes("QUESTION-TO-EVIDENCE ASSESSMENT"), "the full Claim Internal View CEI assessment is not duplicated inside PTL");
