@@ -90,6 +90,7 @@ CREATE POLICY ttl_feedback_events_insert_v1
       AND actor_user_id=NULLIF(current_setting('ttl.user_id',true),'')::integer
       AND actor_kind='TTL_STAFF'
       AND visibility_class='INTERNAL_ONLY'
+      AND (event_code <> 'INTERNAL_NOTE_ADDED' OR COALESCE(NULLIF(current_setting('ttl.feedback_investigate_access',true),''),'false')='true')
       AND EXISTS (
         SELECT 1 FROM public.ttl_feedback_items_v1 i
         WHERE i.feedback_id=ttl_feedback_events_v1.feedback_id
@@ -188,57 +189,50 @@ CREATE POLICY ttl_feedback_events_insert_v1
     )
   );
 
--- Assignment and decision records are writable only from the platform
--- record-management context and only where the parent item is in scope.
--- Security/privacy feedback additionally requires its dedicated grant.
-DROP POLICY IF EXISTS ttl_feedback_assignment_platform_v1
-  ON public.ttl_feedback_assignments_v1;
-CREATE POLICY ttl_feedback_assignment_platform_v1
-  ON public.ttl_feedback_assignments_v1
-  FOR ALL TO ttl_app_runtime
+-- Assignment reads are needed by queue/detail projections. Writes require the narrower record-manage context.
+DROP POLICY IF EXISTS ttl_feedback_assignment_platform_v1 ON public.ttl_feedback_assignments_v1;
+DROP POLICY IF EXISTS ttl_feedback_assignment_select_v1 ON public.ttl_feedback_assignments_v1;
+DROP POLICY IF EXISTS ttl_feedback_assignment_insert_v1 ON public.ttl_feedback_assignments_v1;
+DROP POLICY IF EXISTS ttl_feedback_assignment_update_v1 ON public.ttl_feedback_assignments_v1;
+
+CREATE POLICY ttl_feedback_assignment_select_v1
+  ON public.ttl_feedback_assignments_v1 FOR SELECT TO ttl_app_runtime
   USING (
     COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true'
-    AND COALESCE(NULLIF(current_setting('ttl.feedback_record_manage',true),''),'false')='true'
     AND EXISTS (
       SELECT 1 FROM public.ttl_feedback_items_v1 i
       WHERE i.feedback_id=ttl_feedback_assignments_v1.feedback_id
         AND i.workspace_id=ttl_feedback_assignments_v1.workspace_id
-        AND (
-          i.feedback_type_code <> 'security_privacy'
-          OR COALESCE(NULLIF(current_setting('ttl.feedback_security_access',true),''),'false')='true'
-        )
-    )
-  )
-  WITH CHECK (
-    COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true'
-    AND COALESCE(NULLIF(current_setting('ttl.feedback_record_manage',true),''),'false')='true'
-    AND EXISTS (
-      SELECT 1 FROM public.ttl_feedback_items_v1 i
-      WHERE i.feedback_id=ttl_feedback_assignments_v1.feedback_id
-        AND i.workspace_id=ttl_feedback_assignments_v1.workspace_id
-        AND (
-          i.feedback_type_code <> 'security_privacy'
-          OR COALESCE(NULLIF(current_setting('ttl.feedback_security_access',true),''),'false')='true'
-        )
+        AND (i.feedback_type_code <> 'security_privacy'
+          OR COALESCE(NULLIF(current_setting('ttl.feedback_security_access',true),''),'false')='true')
     )
   );
 
-DROP POLICY IF EXISTS ttl_feedback_decision_platform_v1
-  ON public.ttl_feedback_decisions_v1;
-CREATE POLICY ttl_feedback_decision_platform_v1
-  ON public.ttl_feedback_decisions_v1
-  FOR ALL TO ttl_app_runtime
+CREATE POLICY ttl_feedback_assignment_insert_v1
+  ON public.ttl_feedback_assignments_v1 FOR INSERT TO ttl_app_runtime
+  WITH CHECK (
+    COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true'
+    AND COALESCE(NULLIF(current_setting('ttl.feedback_record_manage',true),''),'false')='true'
+    AND EXISTS (
+      SELECT 1 FROM public.ttl_feedback_items_v1 i
+      WHERE i.feedback_id=ttl_feedback_assignments_v1.feedback_id
+        AND i.workspace_id=ttl_feedback_assignments_v1.workspace_id
+        AND (i.feedback_type_code <> 'security_privacy'
+          OR COALESCE(NULLIF(current_setting('ttl.feedback_security_access',true),''),'false')='true')
+    )
+  );
+
+CREATE POLICY ttl_feedback_assignment_update_v1
+  ON public.ttl_feedback_assignments_v1 FOR UPDATE TO ttl_app_runtime
   USING (
     COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true'
     AND COALESCE(NULLIF(current_setting('ttl.feedback_record_manage',true),''),'false')='true'
     AND EXISTS (
       SELECT 1 FROM public.ttl_feedback_items_v1 i
-      WHERE i.feedback_id=ttl_feedback_decisions_v1.feedback_id
-        AND i.workspace_id=ttl_feedback_decisions_v1.workspace_id
-        AND (
-          i.feedback_type_code <> 'security_privacy'
-          OR COALESCE(NULLIF(current_setting('ttl.feedback_security_access',true),''),'false')='true'
-        )
+      WHERE i.feedback_id=ttl_feedback_assignments_v1.feedback_id
+        AND i.workspace_id=ttl_feedback_assignments_v1.workspace_id
+        AND (i.feedback_type_code <> 'security_privacy'
+          OR COALESCE(NULLIF(current_setting('ttl.feedback_security_access',true),''),'false')='true')
     )
   )
   WITH CHECK (
@@ -246,11 +240,79 @@ CREATE POLICY ttl_feedback_decision_platform_v1
     AND COALESCE(NULLIF(current_setting('ttl.feedback_record_manage',true),''),'false')='true'
     AND EXISTS (
       SELECT 1 FROM public.ttl_feedback_items_v1 i
+      WHERE i.feedback_id=ttl_feedback_assignments_v1.feedback_id
+        AND i.workspace_id=ttl_feedback_assignments_v1.workspace_id
+        AND (i.feedback_type_code <> 'security_privacy'
+          OR COALESCE(NULLIF(current_setting('ttl.feedback_security_access',true),''),'false')='true')
+    )
+  );
+
+DROP POLICY IF EXISTS ttl_feedback_decision_platform_v1 ON public.ttl_feedback_decisions_v1;
+DROP POLICY IF EXISTS ttl_feedback_decision_select_v1 ON public.ttl_feedback_decisions_v1;
+DROP POLICY IF EXISTS ttl_feedback_decision_insert_v1 ON public.ttl_feedback_decisions_v1;
+
+-- Internal decision rationale is private to investigators; the item-level
+-- approved customer decision summary remains readable via the item projection.
+CREATE POLICY ttl_feedback_decision_select_v1
+  ON public.ttl_feedback_decisions_v1 FOR SELECT TO ttl_app_runtime
+  USING (
+    COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true'
+    AND COALESCE(NULLIF(current_setting('ttl.feedback_investigate_access',true),''),'false')='true'
+    AND EXISTS (
+      SELECT 1 FROM public.ttl_feedback_items_v1 i
       WHERE i.feedback_id=ttl_feedback_decisions_v1.feedback_id
         AND i.workspace_id=ttl_feedback_decisions_v1.workspace_id
+        AND (i.feedback_type_code <> 'security_privacy'
+          OR COALESCE(NULLIF(current_setting('ttl.feedback_security_access',true),''),'false')='true')
+    )
+  );
+
+CREATE POLICY ttl_feedback_decision_insert_v1
+  ON public.ttl_feedback_decisions_v1 FOR INSERT TO ttl_app_runtime
+  WITH CHECK (
+    COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true'
+    AND COALESCE(NULLIF(current_setting('ttl.feedback_record_manage',true),''),'false')='true'
+    AND EXISTS (
+      SELECT 1 FROM public.ttl_feedback_items_v1 i
+      WHERE i.feedback_id=ttl_feedback_decisions_v1.feedback_id
+        AND i.workspace_id=ttl_feedback_decisions_v1.workspace_id
+        AND (i.feedback_type_code <> 'security_privacy'
+          OR COALESCE(NULLIF(current_setting('ttl.feedback_security_access',true),''),'false')='true')
+    )
+  );
+
+-- Private messages are readable only by an investigator; customer-visible
+-- communication stays available to authenticated platform/customer readers.
+DROP POLICY IF EXISTS ttl_feedback_messages_select_v1 ON public.ttl_feedback_messages_v1;
+CREATE POLICY ttl_feedback_messages_select_v1
+  ON public.ttl_feedback_messages_v1 FOR SELECT TO ttl_app_runtime
+  USING (
+    EXISTS (
+      SELECT 1 FROM public.ttl_feedback_items_v1 i
+      WHERE i.feedback_id=ttl_feedback_messages_v1.feedback_id
+        AND i.workspace_id=ttl_feedback_messages_v1.workspace_id
         AND (
-          i.feedback_type_code <> 'security_privacy'
-          OR COALESCE(NULLIF(current_setting('ttl.feedback_security_access',true),''),'false')='true'
+          (
+            COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true'
+            AND (
+              visibility_class='CUSTOMER_VISIBLE'
+              OR COALESCE(NULLIF(current_setting('ttl.feedback_investigate_access',true),''),'false')='true'
+            )
+            AND (i.feedback_type_code <> 'security_privacy'
+              OR COALESCE(NULLIF(current_setting('ttl.feedback_security_access',true),''),'false')='true')
+          )
+          OR (
+            visibility_class='CUSTOMER_VISIBLE'
+            AND workspace_id=NULLIF(current_setting('ttl.workspace_id',true),'')::integer
+            AND i.feedback_type_code <> 'security_privacy'
+            AND (
+              i.submitter_user_id=NULLIF(current_setting('ttl.user_id',true),'')::integer
+              OR (
+                i.visibility='WORKSPACE_SHARED'
+                AND COALESCE(NULLIF(current_setting('ttl.feedback_shared_read',true),''),'false')='true'
+              )
+            )
+          )
         )
     )
   );
