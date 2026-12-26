@@ -214,7 +214,7 @@ function ClaimCard({
         </div>
       </div>
       <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-        <span className="text-[9px] text-slate-500">Canonical owner: Claim Operations · Exact claim version</span>
+        <span className="text-[9px] text-slate-500">Canonical owner: Claim Operations</span>
         {claimHref ? (
           <Link href={claimHref} className="inline-flex items-center gap-1.5 rounded-lg bg-slate-950 px-3 py-2 text-[10px] font-semibold text-white hover:bg-slate-800">
             Open claim internal view <ArrowRight className="h-3 w-3" aria-hidden="true" />
@@ -794,7 +794,7 @@ function PTLEvidenceMarketDependenciesSection({
         <StatusPill>Canonical source summaries</StatusPill>
       </div>
       {!selectedClaim ? (
-        <p className="mt-3 text-xs text-slate-600">No exact subject-linked claim version is available.</p>
+        <p className="mt-3 text-xs text-slate-600">No claim is currently mapped to this pillar for the selected subject.</p>
       ) : readState?.loading ? (
         <p role="status" className="mt-3 text-xs text-slate-500">Loading evidence and context for the selected claim…</p>
       ) : (
@@ -1464,7 +1464,7 @@ function PTLCEISummaryPanel({
   const sections = detailRecord(cei.sections);
   const questions = detailRecord(cei.questions);
   const question = summaryValue(
-    decisionSummary.effective_question ?? questions.effective_question ?? questions.canonical_question ?? claimQuestion,
+    decisionSummary.effective_question ?? questions.effective_decision_question ?? questions.canonical_question ?? claimQuestion,
     "",
   );
   const categories = [
