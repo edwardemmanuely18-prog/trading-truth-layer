@@ -1849,7 +1849,7 @@ function PTLEventsTimelineSection({
                     <div className="text-xs font-semibold text-slate-900">Detailed Claim Evidence Intelligence</div>
                     <p className="mt-1 text-[10px] leading-4 text-slate-600">Full exact-version CEI assessment, source-time evidence timeline, selected-record provenance and relationship lineage from the canonical Claim Internal View projection.</p>
                   </div>
-                  <StatusPill tone="green">Claim {readState.claimEvidenceIntelligence.claim_id ?? selectedClaim?.claim_id} · v{readState.claimEvidenceIntelligence.version_number ?? selectedClaim?.version_number}</StatusPill>
+                  <StatusPill tone="green">Claim {detailText(readState.claimEvidenceIntelligence.claim_id ?? selectedClaim?.claim_id)} · v{detailText(readState.claimEvidenceIntelligence.version_number ?? selectedClaim?.version_number)}</StatusPill>
                 </div>
               </summary>
               <div className="border-t border-slate-200 p-2 sm:p-3">
