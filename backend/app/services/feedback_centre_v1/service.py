@@ -1520,8 +1520,10 @@ def update_platform_feedback_workflow(
         "customer_status_label": item.customer_status_label,
     }
     item.workflow_status = workflow_status
-    item.internal_severity = internal_severity
-    item.internal_priority = internal_priority
+    if internal_severity is not None:
+        item.internal_severity = internal_severity
+    if internal_priority is not None:
+        item.internal_priority = internal_priority
     item.customer_status_label = label
     item.customer_status_summary = customer_status_summary if customer_status_summary is not None else default_summary
     item.resolved_at = now if workflow_status == "RESOLVED" else None
@@ -1582,6 +1584,8 @@ def add_platform_feedback_message(
         visibility_class=visibility_class,
         body_text=body_text,
     )
+    item.row_version += 1
+    item.updated_at = _utcnow()
     db.add(message)
     db.flush()
     _add_platform_feedback_event(
