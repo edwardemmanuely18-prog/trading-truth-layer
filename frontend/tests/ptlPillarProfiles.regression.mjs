@@ -214,7 +214,7 @@ check(workspace.includes("formatCeiText(decision.summary)") && workspace.include
 check(workspace.includes("formatCeiText(section.empty_state_explanation ?? section.notice ?? fallback)") && workspace.includes("formatCeiText(summary.assurance.notice)"), "CEI empty states and assurance notices format embedded timestamps");
 check(workspace.includes("formatCeiText(readState.claimEvidenceSummaryError.message)") && workspace.includes("formatCeiText(cei.notice)"), "CEI retrieval and availability notices format embedded timestamps");
 check(workspace.includes("formatCeiText(displayLabel(headline))"), "CEI item titles also pass through the timestamp-aware presentation formatter");
-check(workspace.includes("sourceTime: effectiveEventTime") && workspace.includes("source_observed_at: observedEventTime"), "timestamp formatting remains presentation-only and preserves canonical source-time fields");
+check(workspace.includes("source_event_time: effectiveEventTime") && workspace.includes("source_observed_at: observedEventTime"), "timestamp formatting remains presentation-only and preserves canonical source-time fields");
 check(workspace.includes(">Coverage areas</div>") && !workspace.includes("Canonical examples / coverage areas"), "pillar overview uses the Coverage areas heading only");
 check(workspace.includes("Open full CEI evidence timeline & assessment"), "full CEI detail routes to the exact Claim Internal View");
 check(!workspace.includes("ClaimEvidenceIntelligencePanel"), "the complete CEI panel is not embedded inside the pillar workspace");
