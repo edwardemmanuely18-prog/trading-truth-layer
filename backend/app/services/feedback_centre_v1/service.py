@@ -2091,8 +2091,15 @@ def get_feedback_recurring_clusters(
         for members in components.values():
             if len(members) < min_cluster_size:
                 continue
-            member_ids = sorted(str(records[idx]["id"]) for idx in members)
-            digest = hashlib.sha256((area + "|" + type_code + "|" + "|".join(member_ids)).encode("utf-8")).hexdigest()[:12].upper()
+            # Stable, opaque cluster reference derived from shared normalized terms and
+            # aggregate dimensions. Do not encode feedback identifiers in the reference.
+            token_sets = [records[idx]["tokens"] for idx in members]
+            common_tokens = set.intersection(*token_sets) if token_sets else set()
+            signature_tokens = common_tokens or set.union(*token_sets)
+            signature = "|".join(sorted(signature_tokens))
+            digest = hashlib.sha256(
+                (area + "|" + type_code + "|" + str(len(members)) + "|" + signature).encode("utf-8")
+            ).hexdigest()[:12].upper()
             member_rows = [records[idx] for idx in members]
             raw_sentiment_counts: dict[str, int] = {}
             for member in member_rows:
