@@ -267,6 +267,28 @@ def test_ninjatrader_probe_uses_configured_bridge_authentication(monkeypatch):
     ]
 
 
+def test_ninjatrader_account_snapshot_keeps_install_path_local_only(monkeypatch):
+    install_path = r"C:\Program Files\NinjaTrader 8"
+
+    def fake_http(url: str, **_kwargs):
+        if url.endswith("/health"):
+            return plugins._HttpResult(200, {"ok": True, "runtime_ready": True})
+        return plugins._HttpResult(200, [{
+            "account_id": "987654321",
+            "account_name": "Primary",
+            "connection_status": "connected",
+            "environment": "demo",
+            "installation_path": install_path,
+        }])
+
+    monkeypatch.setattr(plugins, "_http_json", fake_http)
+    result = plugins._probe_ninjatrader()
+
+    assert result.accounts[0].installation_identity == install_path
+    assert "installation_path" not in result.accounts[0].to_safe_dict()
+    assert install_path not in str(result.accounts[0].to_safe_dict())
+
+
 def test_ninjatrader_requires_addon_health_before_accounts(monkeypatch):
     calls: list[str] = []
 

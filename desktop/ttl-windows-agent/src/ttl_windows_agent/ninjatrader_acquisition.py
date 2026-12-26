@@ -150,7 +150,7 @@ def _account_projection(
     *,
     state_store: AgentStateStore,
     environment: str,
-) -> tuple[list[dict[str, Any]], str]:
+) -> tuple[list[dict[str, Any]], str, list[tuple[str, str]]]:
     state = state_store.read() or {}
     salt_hex = state.get("inventory_id_salt")
     if not isinstance(salt_hex, str) or len(salt_hex) != 64:
@@ -312,7 +312,38 @@ def _account_projection(
             "ninjatrader_no_acknowledged_accounts",
             "No NinjaTrader accounts matched the acknowledged installation inventory. Refresh inventory and check the local bridge account list.",
         )
-    return list(accounts_by_ref.values()), acknowledged_sha
+    return list(accounts_by_ref.values()), acknowledged_sha, install_identities
+
+
+def _bridge_installation_ref(
+    row: Mapping[str, Any],
+    installation_identities: list[tuple[str, str]],
+    visible_installations: set[str],
+) -> str:
+    """Resolve a bridge row only to an installation explicitly named by the bridge."""
+    explicit_ref = _get(row, "agent_installation_ref", "installation_ref", "installation_id")
+    if isinstance(explicit_ref, str) and explicit_ref in visible_installations:
+        return explicit_ref
+
+    raw_path = _get(
+        row,
+        "installation_identity",
+        "installation_path",
+        "install_location",
+        "terminal_path",
+        "executable_path",
+        "application_path",
+    )
+    path = str(raw_path or "").strip().casefold().replace("/", "\\").rstrip("\\")
+    if not path:
+        return ""
+    matches = [
+        (len(root), installation_ref)
+        for root, installation_ref in installation_identities
+        if path == root or path.startswith(root + "\\")
+    ]
+    match = max(matches, default=(0, ""))
+    return match[1] if match[1] in visible_installations else ""
 
 
 def discover_ninjatrader_accounts(
@@ -334,17 +365,31 @@ def discover_ninjatrader_accounts(
 
     host_inventory = collect_host_inventory()
     provider_report = discover_local_providers(host_inventory)
-    accounts, inventory_sha256 = _account_projection(
+    accounts, inventory_sha256, installation_identities = _account_projection(
         provider_report,
         state_store=state_store,
         environment=normalized_environment,
     )
     live_payload = _bridge_get_json("/accounts")
     live_accounts = _account_rows(live_payload)
-    live_by_id = {_raw_account_id(row): row for row in live_accounts if _raw_account_id(row)}
+    live_by_id: dict[str, list[dict[str, Any]]] = {}
+    for live_account in live_accounts:
+        live_id = _raw_account_id(live_account)
+        if live_id:
+            live_by_id.setdefault(live_id, []).append(live_account)
+    visible_installations = {installation_ref for _path, installation_ref in installation_identities}
     discovered: list[dict[str, Any]] = []
     for account in accounts:
-        live = live_by_id.get(account["account_id"])
+        candidates = live_by_id.get(account["account_id"], [])
+        if len(visible_installations) == 1 and len(candidates) == 1:
+            live = candidates[0]
+        else:
+            matching = [
+                row for row in candidates
+                if _bridge_installation_ref(row, installation_identities, visible_installations)
+                == account["installation_ref"]
+            ]
+            live = matching[0] if len(matching) == 1 else None
         if live is None:
             continue
         raw_bridge_environment = _get(live, "environment", "account_environment", "mode")
@@ -352,7 +397,8 @@ def discover_ninjatrader_accounts(
         account_environment = str(account["environment"] or "unknown").strip().lower()
         if bridge_environment not in {"demo", "live"}:
             bridge_environment = account_environment
-        status = str(_get(live, "connection_state", "connection_status", "status", default=account["status"]) or "unknown").lower()
+        raw_status = str(_get(live, "connection_state", "connection_status", "status", default=account["status"]) or "unknown").strip().lower()
+        status = raw_status if raw_status in {"connected", "active", "ready", "logged_in", "disconnected", "unknown"} else "unknown"
         environment_matches = (
             bridge_environment == normalized_environment
             and account_environment in {normalized_environment, "unknown"}

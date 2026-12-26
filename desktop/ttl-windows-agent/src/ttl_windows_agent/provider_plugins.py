@@ -144,6 +144,18 @@ def _first(record: dict[str, Any], *keys: str) -> Any:
     return None
 
 
+def _safe_local_identity(value: Any) -> str | None:
+    """Retain a bounded local-only installation hint; callers never serialize it."""
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text or len(text) > 1024 or "\n" in text or "\r" in text:
+        return None
+    if any(ord(character) < 32 for character in text):
+        return None
+    return text
+
+
 def _account_snapshot(
     record: Any,
     *,
@@ -177,6 +189,15 @@ def _account_snapshot(
             connected=values.get("connected"),
         ),
         source=source,
+        installation_identity=_safe_local_identity(_first(
+            values,
+            "installation_identity",
+            "installation_path",
+            "install_location",
+            "terminal_path",
+            "executable_path",
+            "application_path",
+        )),
     )
 
 

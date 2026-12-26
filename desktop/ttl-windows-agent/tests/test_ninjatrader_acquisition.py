@@ -177,6 +177,129 @@ def test_ninjatrader_discovery_never_guesses_demo_or_live_environment(tmp_path, 
     assert result["accounts"][0]["environment"] == "unknown"
 
 
+def _report_with_duplicate_ninjatrader_accounts(first_path: str, second_path: str):
+    first_account = ProviderAccountSnapshot(
+        account_id="NT-DUPLICATE-0001",
+        account_label="Account ••••0001",
+        broker_name="Broker A",
+        environment="demo",
+        currency="USD",
+        connection_state="connected",
+        installation_identity=first_path + r"\bin\NinjaTrader.exe",
+    )
+    second_account = ProviderAccountSnapshot(
+        account_id="NT-DUPLICATE-0001",
+        account_label="Account ••••0001",
+        broker_name="Broker B",
+        environment="live",
+        currency="EUR",
+        connection_state="connected",
+        installation_identity=second_path + r"\bin\NinjaTrader.exe",
+    )
+    providers = []
+    for spec in DESKTOP_PROVIDER_SPECS:
+        apps = ()
+        accounts = ()
+        readiness = None
+        status = DiscoveryStatus.NOT_DETECTED
+        if spec.key == "ninjatrader":
+            apps = (
+                InstalledApplication("NinjaTrader A", "NinjaTrader Group, LLC", "8.1.2", first_path),
+                InstalledApplication("NinjaTrader B", "NinjaTrader Group, LLC", "8.1.2", second_path),
+            )
+            accounts = (first_account, second_account)
+            readiness = {"status": "local_bridge_healthy"}
+            status = DiscoveryStatus.RUNNING
+        providers.append(ProviderDiscoveryResult(
+            provider_key=spec.key,
+            display_name=spec.display_name,
+            family=spec.family,
+            integration_kind=spec.integration_kind,
+            status=status,
+            installed_applications=apps,
+            readiness=readiness,
+            provider_accounts=accounts,
+        ))
+    return AgentDiscoveryReport(
+        agent_version="0.4.0",
+        platform_name="Windows",
+        architecture="AMD64",
+        platform_supported=True,
+        discovered_at=datetime.now(timezone.utc),
+        providers=tuple(providers),
+    )
+
+
+def test_ninjatrader_discovery_matches_duplicate_native_ids_to_exact_installations(tmp_path, monkeypatch):
+    state = AgentStateStore(tmp_path / "state.json")
+    first_path = r"C:\Program Files\NinjaTrader 8"
+    second_path = r"D:\NinjaTrader 8"
+    state.update(inventory_id_salt=bytes(range(32)).hex())
+    report = _report_with_duplicate_ninjatrader_accounts(first_path, second_path)
+    projection, digest = _acknowledge_inventory(state, report)
+    monkeypatch.setattr(nt.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(nt, "collect_host_inventory", lambda: SimpleNamespace(platform_supported=True, platform_name="Windows"))
+    monkeypatch.setattr(nt, "discover_local_providers", lambda _host: report)
+    monkeypatch.setattr(nt, "_bridge_get_json", lambda _path: [
+        {
+            "account_id": "NT-DUPLICATE-0001",
+            "account_name": "Broker A",
+            "connection_status": "connected",
+            "environment": "demo",
+            "installation_path": first_path,
+        },
+        {
+            "account_id": "NT-DUPLICATE-0001",
+            "account_name": "Broker B",
+            "connection_status": "connected",
+            "environment": "live",
+            "installation_path": second_path,
+        },
+    ])
+
+    result = nt.discover_ninjatrader_accounts(state_store=state, environment="demo")
+
+    expected = next(p for p in projection["providers"] if p["provider_key"] == "ninjatrader")["accounts"]
+    assert len(expected) == 2
+    assert len(result["accounts"]) == 2
+    by_name = {item["account_name"]: item for item in result["accounts"]}
+    assert by_name["Broker A"]["agent_account_ref"] != by_name["Broker B"]["agent_account_ref"]
+    assert by_name["Broker A"]["agent_inventory_sha256"] == digest
+    assert by_name["Broker B"]["agent_inventory_sha256"] == digest
+    assert by_name["Broker A"]["eligible"] is True
+    assert by_name["Broker B"]["eligible"] is False
+
+
+def test_ninjatrader_discovery_rejects_duplicate_account_without_installation_evidence(tmp_path, monkeypatch):
+    state = AgentStateStore(tmp_path / "state.json")
+    first_path = r"C:\Program Files\NinjaTrader 8"
+    second_path = r"D:\NinjaTrader 8"
+    state.update(inventory_id_salt=bytes(range(32)).hex())
+    report = _report_with_duplicate_ninjatrader_accounts(first_path, second_path)
+    _acknowledge_inventory(state, report)
+    monkeypatch.setattr(nt.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(nt, "collect_host_inventory", lambda: SimpleNamespace(platform_supported=True, platform_name="Windows"))
+    monkeypatch.setattr(nt, "discover_local_providers", lambda _host: report)
+    monkeypatch.setattr(nt, "_bridge_get_json", lambda _path: [
+        {
+            "account_id": "NT-DUPLICATE-0001",
+            "account_name": "Broker A",
+            "connection_status": "connected",
+            "environment": "demo",
+        },
+        {
+            "account_id": "NT-DUPLICATE-0001",
+            "account_name": "Broker B",
+            "connection_status": "connected",
+            "environment": "live",
+        },
+    ])
+
+    with pytest.raises(nt.NinjaTraderAcquisitionError) as error:
+        nt.discover_ninjatrader_accounts(state_store=state, environment="demo")
+    assert error.value.code == "ninjatrader_live_accounts_mismatch"
+
+
 def test_ninjatrader_discovery_rejects_non_windows_runtime(tmp_path, monkeypatch):
     state = AgentStateStore(tmp_path / "state.json")
     monkeypatch.setattr(nt.platform, "system", lambda: "Linux")
