@@ -3,8 +3,19 @@ name: Provider Connections regression
 on:
   push:
     branches:
+      - main
       - feat/provider-runtime-parity-desktop-gateway-20261212
       - feat/provider-connections-secure-workflow-upgrade-20261213
+    paths:
+      - "frontend/src/app/workspace/**/provider-connections/**"
+      - "frontend/src/components/provider-connections/**"
+      - "frontend/src/lib/providerConnectionRoute.ts"
+      - "frontend/tests/providerConnectionRoute.regression.ts"
+      - "frontend/package.json"
+      - "frontend/src/lib/providerConnectionRoute.ts"
+      - "frontend/tests/providerConnectionRoute.regression.ts"
+      - "frontend/package.json"
+      - ".github/workflows/provider-connections-regression.yml"
   pull_request:
     branches:
       - main
@@ -93,6 +104,9 @@ jobs:
 
       - name: Install frontend dependencies
         run: npm ci
+
+      - name: Provider connection route-ID regression
+        run: npm run test:provider-connection-route
 
       - name: cTrader OAuth callback-context regression
         run: npm run test:ctrader-oauth-context
