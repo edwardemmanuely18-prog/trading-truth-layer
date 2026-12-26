@@ -2127,6 +2127,64 @@ def test_native_command_response_redaction_removes_nested_account_ids_but_keeps_
     assert "987654321" not in str(sanitized)
 
 
+def test_native_connector_discovery_summary_exposes_only_opaque_account_projection():
+    row = ProviderConnectorCommandModel(
+        id="command-discovery-0001",
+        connector_id="connector-native-0001",
+        provider_key="metatrader_5",
+        account_ref=None,
+        command_type="discover_accounts",
+        idempotency_key="native-discovery-summary-0001",
+        payload_json={},
+        response_json={
+            "snapshot_id": "snapshot-safe-0001",
+            "revision": "revision-safe-0001",
+            "observed_at": "2026-12-26T06:00:00Z",
+            "expires_at": "2026-12-26T06:15:00Z",
+            "accounts": [{
+                "account_ref": "a" * 64,
+                "account_name": "Demo account",
+                "account_type": "MetaTrader 5",
+                "currency": "USD",
+                "status": "connected",
+                "environment": "demo",
+                "eligible": True,
+                "account_identity_ciphertext": "encrypted-identity-must-not-be-exposed",
+                "agent_account_ref": "b" * 64,
+                "agent_installation_ref": "c" * 64,
+                "agent_inventory_sha256": "d" * 64,
+                "account_id": "987654321",
+                "access_token": "must-not-be-exposed",
+            }],
+            "private_key": "must-not-be-exposed",
+        },
+        status="completed",
+        expires_at=None,
+        claimed_at=None,
+        completed_at=None,
+    )
+
+    summary = ProviderEnrollmentService._serialize_connector_command_summary(row)
+    response = summary["response_summary"]
+    assert response["snapshot_id"] == "snapshot-safe-0001"
+    assert response["revision"] == "revision-safe-0001"
+    assert response["accounts"] == [{
+        "account_ref": "a" * 64,
+        "account_name": "Demo account",
+        "account_type": "MetaTrader 5",
+        "currency": "USD",
+        "status": "connected",
+        "environment": "demo",
+        "eligible": True,
+    }]
+    serialized = str(summary)
+    assert "encrypted-identity-must-not-be-exposed" not in serialized
+    assert "987654321" not in serialized
+    assert "access_token" not in serialized
+    assert "private_key" not in serialized
+    assert "agent_account_ref" not in serialized
+
+
 def test_native_connector_command_summary_exposes_ingestion_receipt_only():
     row = ProviderConnectorCommandModel(
         id="command-native-0001",
