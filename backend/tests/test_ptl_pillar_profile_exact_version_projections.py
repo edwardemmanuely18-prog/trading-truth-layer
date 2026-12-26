@@ -437,3 +437,28 @@ def test_claim_bound_iis_temporal_projection_preserves_missing_authority_state(m
     assert case["temporal_availability"] == "TEMPORAL_AUTHORITY_NOT_ESTABLISHED"
     assert case["episode_windows"] == []
     assert case["temporal_records"] == []
+
+
+
+def test_profile_safe_relationship_edge_projection_preserves_the_complete_bounded_graph():
+    from app.api.routes import institutional_profile_intelligence_v2 as route
+
+    edges = [
+        {
+            "relationship": "SOURCE_METRIC_LINEAGE",
+            "relationship_group": "SOURCE_METRIC_LINEAGE",
+            "relationship_label": "Declares source evidence reference",
+            "state": "OBSERVED",
+            "source_label": f"Source {index}",
+            "target_label": f"Metric {index}",
+        }
+        for index in range(106)
+    ]
+
+    default_projection = route._profile_safe_value(edges)
+    complete_projection = route._profile_safe_value(edges, max_list_items=160)
+
+    assert len(default_projection) == 40
+    assert len(complete_projection) == 106
+    assert complete_projection[0]["target_label"] == "Metric 0"
+    assert complete_projection[-1]["target_label"] == "Metric 105"
