@@ -41,6 +41,7 @@ from app.schemas.administration_v2_members import (
     WorkspaceMemberElevatedPermissionRequest,
 )
 from app.services.administration_v2.membership_lifecycle import (
+    active_assignment_override_domains,
     create_access_assignment,
     ensure_membership_active,
     get_active_assignment,
@@ -745,6 +746,34 @@ def replace_workspace_member_access_v2(
         previous,
         operation=replacement_operation,
     )
+    if previous is not None:
+        live_override_domains = active_assignment_override_domains(db, previous)
+        if live_override_domains:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "This member has active legacy override grants that must be reconciled before the access assignment can be replaced. "
+                    f"Affected domains: {', '.join(live_override_domains)}. "
+                    "The existing assignment and grants have been preserved."
+                ),
+            )
+        live_elevated = db.query(WorkspaceElevatedPermissionGrant.id).filter(
+            WorkspaceElevatedPermissionGrant.assignment_id == previous.id,
+            WorkspaceElevatedPermissionGrant.status.in_(["pending_approval", "active", "suspended"]),
+        ).count()
+        if live_elevated:
+            raise HTTPException(
+                status_code=409,
+                detail="Resolve pending or active elevated permissions before replacing this assignment. The existing assignment and grants have been preserved.",
+            )
+    if len(payload.domain_access) != 9 or {item.domain for item in payload.domain_access} != {
+        "dashboard", "evidence_acquisition", "evidence_registry", "claim_operations",
+        "market_environment", "trust_intelligence", "iis", "public_trust_layer", "administration",
+    }:
+        raise HTTPException(
+            status_code=422,
+            detail="Access replacement requires one explicit permission for each of the nine registered domains. Use a complete access profile for future assignments.",
+        )
     versions = (
         db.query(WorkspaceMemberAccessAssignment)
         .filter(WorkspaceMemberAccessAssignment.membership_id == membership.id)
