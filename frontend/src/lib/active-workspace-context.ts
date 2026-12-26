@@ -42,7 +42,7 @@ const WORKSPACE_LANDING_CANDIDATES: readonly WorkspaceLandingCandidate[] = [
   {
     path: "dashboard",
     domain: "dashboard",
-    pageKeys: ["feature.dashboard.access"],
+    pageKeys: ["feature.dashboard.analytics.core"],
   },
   {
     path: "public-trust-layer/fund-institution-strategy-profile",
@@ -53,30 +53,30 @@ const WORKSPACE_LANDING_CANDIDATES: readonly WorkspaceLandingCandidate[] = [
   {
     path: "claim-operations",
     domain: "claim_operations",
-    pageKeys: ["feature.claim_operations.access", "feature.claim_operations.page.overview.access"],
+    pageKeys: ["feature.claim_operations.page.overview.access"],
     requiredCapabilities: ["claims.read"],
   },
   {
     path: "evidence-acquisition",
     domain: "evidence_acquisition",
-    pageKeys: ["feature.evidence.acquisition.access"],
+    pageKeys: [],
     requiredCapabilities: ["evidence.acquisition.read"],
   },
   {
     path: "evidence-explorer",
     domain: "evidence_registry",
-    pageKeys: ["feature.evidence.registry.page.evidence_explorer.access"],
+    pageKeys: [],
   },
   {
     path: "institutional-investigation-v2",
     domain: "iis",
-    pageKeys: ["feature.iis.access", "feature.iis.page.case_portfolio.access"],
+    pageKeys: [],
     requiredCapabilities: ["investigation.read"],
   },
   {
     path: "market-environment",
     domain: "market_environment",
-    pageKeys: ["feature.market_environment.page.overview.access"],
+    pageKeys: [],
   },
   {
     path: "trust-intelligence",
