@@ -2,7 +2,6 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { api } from "@/lib/api";
 import { useClaimOperationsRegionalTime, formatClaimOperationsDateTime } from "@/components/claim-operations/claimOperationsRegionalTime";
 import { buildTimelineWindow, classifyTimelineItem, countTimelinePeriodRelations } from "@/components/claim-operations/timelineTemporalWindow";
 import type { TimelineEventRecord } from "@/components/claim-operations/claimEvidenceIntelligenceContracts";
@@ -17,7 +16,6 @@ import {
 import WorkspaceRequestFailureNotice from "@/components/WorkspaceRequestFailureNotice";
 import {
   getPTLInstitutionalClaims,
-  getPTLInstitutionalClaimEvidenceAssuranceDetail,
   getPTLInstitutionalClaimVersionTrustIntelligenceAnalytics,
   getPTLInstitutionalClaimVersionEventsTimeline,
   getPTLInstitutionalClaimVersionAnalytics,
@@ -28,7 +26,6 @@ import {
   getPTLClaimHistoricalProfileIntelligence,
   getPTLSubject,
   type PTLInstitutionalClaim,
-  type PTLInstitutionalClaimEvidenceAssuranceDetail,
   type PTLInstitutionalClaimPillar,
   type PTLInstitutionalClaimsProjection,
   type PTLInstitutionalClaimVersionTIAnalyticsProjection,
@@ -283,296 +280,54 @@ function RelationshipEdgeGroups({ edges, total, truncated }: { edges: unknown[];
 function ClaimCard({
   claim,
   workspaceId,
-  subjectId,
 }: {
   claim: PTLInstitutionalClaim;
   workspaceId: number;
-  subjectId: string;
 }) {
-  const claimHref = claim.claim_id === null
-    ? null
-    : `/workspace/${workspaceId}/ucs/${claim.claim_id}?version_number=${claim.version_number}`;
   const tvs = claim.tvs_verification;
   const cei = claim.claim_evidence_intelligence;
-  const [detailOpen, setDetailOpen] = useState(false);
-  const [detailLoading, setDetailLoading] = useState(false);
-  const [detail, setDetail] = useState<PTLInstitutionalClaimEvidenceAssuranceDetail | null>(null);
-  const [detailError, setDetailError] = useState<Error | null>(null);
-
-  const loadDetail = async () => {
-    const exactClaimId = claim.claim_id;
-    if (detail || detailLoading || exactClaimId === null) return;
-    setDetailLoading(true);
-    setDetailError(null);
-    try {
-      const loaded = await getPTLInstitutionalClaimEvidenceAssuranceDetail(
-        workspaceId,
-        subjectId,
-        exactClaimId,
-        claim.version_number,
-      );
-      if (
-        loaded.workspace_id !== workspaceId ||
-        loaded.subject_id !== subjectId ||
-        loaded.claim.claim_id !== exactClaimId ||
-        loaded.claim.version_number !== claim.version_number ||
-        loaded.subject_linkage.validated !== true
-      ) {
-        throw new Error("The returned detail does not match this exact subject, claim and version.");
-      }
-      setDetail(loaded);
-    } catch (failure) {
-      setDetailError(failure instanceof Error ? failure : new Error("Canonical CEI and TVS detail is unavailable."));
-    } finally {
-      setDetailLoading(false);
-    }
-  };
-
-  const toggleDetail = () => {
-    if (detailOpen) {
-      setDetailOpen(false);
-      return;
-    }
-    setDetailOpen(true);
-    void loadDetail();
-  };
-
-  const ceiDetail = detail?.claim_evidence_intelligence;
-  const ceiGroups = ceiDetail?.groups ?? {};
-  const assessment = detailRecord(ceiGroups.assessment);
-  const decision = detailRecord(assessment.decision_summary);
-  const decisionIntelligence = detailRecord(ceiGroups.decision_intelligence);
-  const evidenceQuality = detailRecord(ceiGroups.evidence_quality);
-  const assurance = detailRecord(detail?.assurance.continuous_assurance);
-  const revalidation = detailRecord(assurance.revalidation);
-  const actions = detailRecord(assurance.follow_up_actions);
-  const timeline = detailRecord(assurance.evidence_timeline);
-  const graph = detailRecord(assurance.relationship_dependencies);
-  const graphSummary = detailRecord(graph.graph_summary);
-  const verification = detail?.tvs_verification.verification;
-  const requirementAssessments = Array.isArray(assessment.requirement_assessments)
-    ? assessment.requirement_assessments.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object" && !Array.isArray(item))
-    : [];
-  const supportingFindings = Array.isArray(detailRecord(decisionIntelligence.supporting_findings).items)
-    ? detailRecord(decisionIntelligence.supporting_findings).items as Array<Record<string, unknown>>
-    : [];
-  const observedControls = Array.isArray(detailRecord(evidenceQuality.observed_controls).items)
-    ? detailRecord(evidenceQuality.observed_controls).items as Array<Record<string, unknown>>
-    : [];
-  const observedRisks = Array.isArray(detailRecord(evidenceQuality.observed_risks).items)
-    ? detailRecord(evidenceQuality.observed_risks).items as Array<Record<string, unknown>>
-    : [];
-  const revalidationImpacts = Array.isArray(detailRecord(assurance.revalidation_impact).items)
-    ? detailRecord(assurance.revalidation_impact).items as Array<Record<string, unknown>>
-    : [];
-  const trustDrivers = Array.isArray(detailRecord(assurance.trust_drivers).items)
-    ? detailRecord(assurance.trust_drivers).items as Array<Record<string, unknown>>
-    : [];
-  const revalidationTriggers = Array.isArray(detailRecord(assurance.revalidation_triggers).items)
-    ? detailRecord(assurance.revalidation_triggers).items as Array<Record<string, unknown>>
-    : [];
-  const ceiTimelineItems = Array.isArray(timeline.items)
-    ? timeline.items as Array<Record<string, unknown>>
-    : [];
-  const relationshipSection = detailRecord(graph.section);
-  const relationshipItems = Array.isArray(relationshipSection.items)
-    ? relationshipSection.items as Array<Record<string, unknown>>
-    : [];
-  const evidenceBackedEdges = Array.isArray(graph.evidence_backed_edges)
-    ? graph.evidence_backed_edges as Array<Record<string, unknown>>
-    : [];
-
+  const claimHref = exactClaimInternalHref(workspaceId, claim);
+  const ceiLabel = cei?.availability === "CURRENT_HASH_MATCH"
+    ? "Current snapshot match"
+    : displayLabel(cei?.availability, "CEI not returned");
+  const verificationLabel = tvs?.availability === "CANONICAL_VERIFICATION_AVAILABLE"
+    ? "Canonical verification available"
+    : tvs?.availability === "NOT_IN_LOCKED_PUBLIC_SCOPE"
+      ? "Outside locked / public scope"
+      : "Verification not available";
   return (
     <article className="rounded-xl border border-slate-200 bg-white p-3.5">
-      <div className="flex flex-wrap items-center gap-1.5">
-        <StatusPill>{claim.lifecycle}</StatusPill>
-        <StatusPill>{claim.visibility}</StatusPill>
-        <span className="text-[9px] text-slate-500">Claim {claim.claim_number ?? claim.claim_id ?? "—"} · v{claim.version_number}</span>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <StatusPill>{displayLabel(claim.lifecycle)}</StatusPill>
+          <StatusPill>{displayLabel(claim.visibility)}</StatusPill>
+          <span className="text-[9px] text-slate-500">Claim {claim.claim_number ?? claim.claim_id ?? "—"} · v{claim.version_number}</span>
+        </div>
+        <span className="text-[9px] text-slate-500">P{String(claim.pillar_number).padStart(2, "0")}</span>
       </div>
-      <h3 className="mt-2 text-xs font-semibold text-slate-950">{claim.name}</h3>
-      <div className="mt-2 grid gap-2 sm:grid-cols-3">
-        <div className="rounded-lg bg-slate-50 p-2">
-          <div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">TVS verification</div>
-          <div className="mt-1 text-[10px] font-semibold text-slate-800">{tvs?.availability === "CANONICAL_VERIFICATION_AVAILABLE" ? "Canonical verification available" : tvs?.availability === "NOT_IN_LOCKED_PUBLIC_SCOPE" ? "Outside locked/public scope" : "Unavailable"}</div>
+      <h3 className="mt-2 text-sm font-semibold text-slate-950">{claim.name}</h3>
+      <div className="mt-3 grid gap-2 sm:grid-cols-3">
+        <div className="rounded-lg bg-slate-50 p-2.5">
+          <div className="text-[9px] font-semibold uppercase tracking-wide text-slate-500">TVS verification</div>
+          <div className="mt-1 text-[10px] font-semibold text-slate-800">{verificationLabel}</div>
         </div>
-        <div className="rounded-lg bg-slate-50 p-2">
-          <div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">CEI projection</div>
-          <div className="mt-1 text-[10px] font-semibold text-slate-800">{cei?.availability === "CURRENT_HASH_MATCH" ? "Current hash match" : cei?.availability ? cei.availability.replaceAll("_", " ").toLowerCase() : "Not returned"}</div>
+        <div className="rounded-lg bg-slate-50 p-2.5">
+          <div className="text-[9px] font-semibold uppercase tracking-wide text-slate-500">CEI snapshot</div>
+          <div className="mt-1 text-[10px] font-semibold text-slate-800">{ceiLabel}</div>
         </div>
-        <div className="rounded-lg bg-slate-50 p-2">
-          <div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Mapped connections</div>
+        <div className="rounded-lg bg-slate-50 p-2.5">
+          <div className="text-[9px] font-semibold uppercase tracking-wide text-slate-500">Mapped connections</div>
           <div className="mt-1 text-[10px] font-semibold text-slate-800">{claim.mapped_connection_count.toLocaleString()}</div>
         </div>
       </div>
       <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
         <span className="text-[9px] text-slate-500">Canonical owner: Claim Operations · Exact claim version</span>
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={toggleDetail}
-            disabled={claim.claim_id === null || detailLoading}
-            aria-expanded={detailOpen}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-[10px] font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {detailOpen ? "Hide detail" : "View CEI, TVS & assurance"}
-          </button>
-          {claimHref ? (
-            <Link href={claimHref} className="inline-flex items-center gap-1.5 rounded-lg bg-slate-950 px-3 py-2 text-[10px] font-semibold text-white hover:bg-slate-800">
-              Open canonical claim <ArrowRight className="h-3 w-3" aria-hidden="true" />
-            </Link>
-          ) : <StatusPill>Canonical claim identifier unavailable</StatusPill>}
-        </div>
+        {claimHref ? (
+          <Link href={claimHref} className="inline-flex items-center gap-1.5 rounded-lg bg-slate-950 px-3 py-2 text-[10px] font-semibold text-white hover:bg-slate-800">
+            Open claim internal view <ArrowRight className="h-3 w-3" aria-hidden="true" />
+          </Link>
+        ) : <StatusPill>Canonical claim ID unavailable</StatusPill>}
       </div>
-      {detailOpen ? (
-        <div className="mt-4 space-y-3 border-t border-slate-100 pt-3">
-          {detailLoading ? (
-            <div role="status" className="text-xs text-slate-500"><LoaderCircle className="mr-2 inline h-4 w-4 animate-spin" aria-hidden="true" /> Loading exact-version CEI, TVS and assurance detail…</div>
-          ) : null}
-          {detailError ? (
-            <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-950">
-              {detailError.message}
-              <button type="button" onClick={() => void loadDetail()} className="ml-2 font-semibold underline">Retry</button>
-            </div>
-          ) : null}
-          {detail ? (
-            <>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="text-[10px] font-semibold text-slate-900">Claim Evidence Intelligence</div>
-                <StatusPill tone={ceiDetail?.availability === "AVAILABLE" ? "green" : "amber"}>{ceiDetail?.availability ?? "NOT_AVAILABLE"}</StatusPill>
-              </div>
-              <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
-                <div className="rounded-lg bg-slate-50 p-2"><div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Decision</div><div className="mt-1 text-[10px] font-semibold text-slate-900">{detailText(decision.state ?? "Not established")}</div><div className="mt-1 text-[10px] text-slate-600">{detailText(decision.title)}</div></div>
-                <div className="rounded-lg bg-slate-50 p-2"><div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Question alignment</div><div className="mt-1 text-[10px] font-semibold text-slate-900">{detailText(detailRecord(assessment.questions).alignment_state)}</div></div>
-                <div className="rounded-lg bg-slate-50 p-2"><div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Evaluated requirements</div><div className="mt-1 text-[10px] font-semibold text-slate-900">{detailText(detailRecord(assessment.requirement_summary).evaluated_requirement_count)}</div></div>
-                <div className="rounded-lg bg-slate-50 p-2"><div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Snapshot provenance</div><div className="mt-1 text-[10px] font-semibold text-slate-900">{detailText(ceiDetail?.snapshot?.provenance_status)}</div><div className="mt-1 text-[9px] text-slate-500">{detailText(ceiDetail?.snapshot?.generated_at)}</div></div>
-              </div>
-              {decision.summary ? <p className="rounded-lg border border-slate-200 p-3 text-[10px] leading-5 text-slate-700">{detailText(decision.summary)}</p> : null}
-              <div className="rounded-lg border border-slate-200 p-3">
-                <div className="text-[10px] font-semibold text-slate-900">Canonical decision question and scope</div>
-                <div className="mt-2 space-y-2">
-                  {([
-                    ["Canonical question", detailRecord(assessment.questions).canonical_question],
-                    ["Submitted question", detailRecord(assessment.questions).submitted_question],
-                    ["Effective decision question", detailRecord(assessment.questions).effective_decision_question],
-                    ["Alignment limitation", detailRecord(assessment.questions).alignment_limitation],
-                  ] as Array<[string, unknown]>).map(([label, value]) => (
-                    <div key={String(label)} className="rounded-lg bg-slate-50 p-2">
-                      <div className="text-[9px] text-slate-500">{label}</div>
-                      <div className="mt-1 text-[10px] leading-4 text-slate-800">{detailText(value)}</div>
-                    </div>
-                  ))}
-                  <div className="text-[9px] text-slate-500">
-                    Declared period: {detailText(detailRecord(assessment.declared_period).start)} – {detailText(detailRecord(assessment.declared_period).end)} ·
-                    Observed evidence period: {detailText(detailRecord(assessment.observed_evidence_period).start)} – {detailText(detailRecord(assessment.observed_evidence_period).end)}
-                  </div>
-                </div>
-              </div>
-              <div className="rounded-lg border border-slate-200 p-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h4 className="text-[10px] font-semibold text-slate-900">Requirement-by-requirement assessment</h4>
-                  <StatusPill>{requirementAssessments.length} returned</StatusPill>
-                </div>
-                <div className="mt-1 grid gap-1 text-[9px] text-slate-500 sm:grid-cols-3">
-                  <span>Profile requirements: {detailText(detailRecord(assessment.requirement_summary).profile_requirement_count)}</span>
-                  <span>Evaluated: {detailText(detailRecord(assessment.requirement_summary).evaluated_requirement_count)}</span>
-                  <span>Not evaluated: {detailText(detailRecord(assessment.requirement_summary).not_evaluated_requirement_count)}</span>
-                </div>
-                {requirementAssessments.length ? (
-                  <div className="mt-3 space-y-2">
-                    {requirementAssessments.map((item, index) => {
-                      const coverage = detailRecord(item.evidence_coverage);
-                      const missing = Array.isArray(coverage.missing_expected_classes) ? coverage.missing_expected_classes : [];
-                      return (
-                        <div key={String(item.requirement_id ?? item.requirement_code ?? index)} className="rounded-lg bg-slate-50 p-2.5">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="text-[10px] font-semibold text-slate-900">{detailText(item.requirement_title ?? item.title ?? item.requirement_code ?? item.requirement_id)}</div>
-                            <StatusPill>{detailText(item.outcome ?? item.assessment_state ?? item.state ?? "Not supplied")}</StatusPill>
-                          </div>
-                          <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[9px] text-slate-600">
-                            <span>Applicability: {detailText(item.applicability_state ?? item.applicability)}</span>
-                            <span>Epistemic support: {detailText(item.epistemic_support)}</span>
-                            <span>Evidence condition: {detailText(item.evidence_condition)}</span>
-                          </div>
-                          {coverage.expected_class_count !== undefined ? (
-                            <div className="mt-1 text-[9px] text-slate-600">
-                              Evidence classes: {detailText(coverage.eligible_class_count)} eligible / {detailText(coverage.observed_class_count)} observed / {detailText(coverage.expected_class_count)} expected
-                              {coverage.eligibility_state ? ` · ${String(coverage.eligibility_state)}` : ""}
-                            </div>
-                          ) : null}
-                          {missing.length ? <div className="mt-1 text-[9px] leading-4 text-amber-900">Missing expected classes: {missing.map(detailText).join(" · ")}</div> : null}
-                          {item.next_step ? <div className="mt-1 text-[9px] leading-4 text-slate-600">Next step: {detailText(item.next_step)}</div> : null}
-                        </div>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <p className="mt-2 text-[10px] leading-4 text-slate-600">No requirement-level assessment records were supplied by this CEI projection. The profile does not infer requirement outcomes from Registry volume.</p>
-                )}
-                {assessment.requirement_assessments_truncated ? <p className="mt-2 text-[9px] text-slate-500">The canonical requirement assessment list is bounded; additional assessments remain in the CEI source.</p> : null}
-                {decision.boundary ? <p className="mt-2 text-[9px] leading-4 text-slate-500">{String(decision.boundary)}</p> : null}
-              </div>
-              <div className="grid gap-2 lg:grid-cols-2">
-                <DetailItems title="Key findings" items={Array.isArray(detailRecord(decisionIntelligence.key_findings).items) ? detailRecord(decisionIntelligence.key_findings).items as Array<Record<string, unknown>> : []} />
-                <DetailItems title="Supporting findings" items={supportingFindings} />
-                <DetailItems title="Observed controls" items={observedControls} />
-                <DetailItems title="Observed risks" items={observedRisks} />
-                <DetailItems title="Evidence limitations" items={Array.isArray(detailRecord(evidenceQuality.weaknesses_limitations).items) ? detailRecord(evidenceQuality.weaknesses_limitations).items as Array<Record<string, unknown>> : []} />
-                <DetailItems title="Revalidation impact" items={revalidationImpacts} />
-                <DetailItems title="Trust drivers" items={trustDrivers} />
-                <DetailItems title="Revalidation triggers" items={revalidationTriggers} />
-              </div>
-              {ceiTimelineItems.length ? (
-                <div className="rounded-lg border border-slate-200 p-3">
-                  <div className="text-[10px] font-semibold text-slate-900">CEI evidence timeline</div>
-                  <div className="mt-2 space-y-2">
-                    {ceiTimelineItems.map((item, index) => (
-                      <div key={String(item.item_id ?? item.event_type ?? index)} className="border-l-2 border-slate-200 pl-2">
-                        <div className="text-[10px] font-semibold text-slate-800">{detailText(item.event_type ?? item.title ?? item.source_label)}</div>
-                        <div className="mt-0.5 text-[9px] leading-4 text-slate-600">{detailText(item.statement ?? item.display_summary ?? item.meaning)}</div>
-                        <div className="mt-0.5 text-[9px] text-slate-500">{detailText(item.source_system ?? item.source_type)} · {detailText(item.timing_basis ?? item.source_event_time ?? item.source_observed_at)}</div>
-                      </div>
-                    ))}
-                  </div>
-                  <p className="mt-2 text-[9px] text-slate-500">CEI evidence timeline is a source-evidence chronology; it is distinct from Temporal Trust ledger events below. Chronological proximity does not establish causation.</p>
-                </div>
-              ) : null}
-              <div className="grid gap-2 lg:grid-cols-2">
-                <DetailItems title="Relationship dependencies" items={relationshipItems} />
-                <DetailItems title="Evidence-backed relationship edges" items={evidenceBackedEdges} />
-              </div>
-              <div className="rounded-lg border border-slate-200 p-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="text-[10px] font-semibold text-slate-900">TVS Verification</div>
-                  <StatusPill tone={detail.tvs_verification.availability === "CANONICAL_VERIFICATION_AVAILABLE" ? "green" : "amber"}>{detail.tvs_verification.availability}</StatusPill>
-                </div>
-                <div className="mt-2 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
-                  <div><div className="text-[9px] text-slate-500">Verification state</div><div className="text-xs font-semibold text-slate-900">{detailText(verification?.state)}</div></div>
-                  <div><div className="text-[9px] text-slate-500">Verification band</div><div className="text-xs font-semibold text-slate-900">{detailText(verification?.band)}</div></div>
-                  <div><div className="text-[9px] text-slate-500">Canonical score</div><div className="text-xs font-semibold text-slate-900">{verification?.score === null || verification?.score === undefined ? "Not supplied" : `${verification.score} / ${verification.maximum ?? "—"}`}</div></div>
-                  <div><div className="text-[9px] text-slate-500">Method / generated</div><div className="text-xs font-semibold text-slate-900">{detailText(verification?.version)}</div><div className="text-[9px] text-slate-500">{detailText(verification?.generated_at)}</div></div>
-                </div>
-                {verification?.limitations?.length ? <p className="mt-2 text-[10px] leading-5 text-amber-900">Limitations: {verification.limitations.join(" · ")}</p> : null}
-                {verification?.notes?.length ? <p className="mt-1 text-[10px] leading-5 text-slate-600">Notes: {verification.notes.join(" · ")}</p> : null}
-                {detail.tvs_verification.verification_path ? <a href={detail.tvs_verification.verification_path} target="_blank" rel="noreferrer" className="mt-2 inline-flex text-[10px] font-semibold text-blue-700 underline">Open canonical verification record</a> : null}
-                <p className="mt-2 text-[9px] leading-4 text-slate-500">{detail.tvs_verification.notice}</p>
-              </div>
-              <div className="rounded-lg border border-slate-200 p-3">
-                <div className="text-[10px] font-semibold text-slate-900">Continuous Assurance</div>
-                <div className="mt-2 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
-                  <div><div className="text-[9px] text-slate-500">Temporal state</div><div className="text-xs font-semibold text-slate-900">{detailText(revalidation.temporal_state)}</div></div>
-                  <div><div className="text-[9px] text-slate-500">Revalidation required</div><div className="text-xs font-semibold text-slate-900">{detailText(revalidation.revalidation_required)}</div></div>
-                  <div><div className="text-[9px] text-slate-500">Follow-up actions</div><div className="text-xs font-semibold text-slate-900">{detailText(actions.item_count)}</div></div>
-                  <div><div className="text-[9px] text-slate-500">Timeline events</div><div className="text-xs font-semibold text-slate-900">{detailText(timeline.item_count)}</div></div>
-                </div>
-                <div className="mt-2 text-[9px] leading-4 text-slate-500">Relationship graph: {detailText(graphSummary.node_count)} nodes · {detailText(graphSummary.edge_count)} edges. CEI does not treat unresolved relationship candidates as established facts.</div>
-                <DetailItems title="Governed follow-up actions" items={Array.isArray(actions.items) ? actions.items as Array<Record<string, unknown>> : []} />
-                <p className="mt-2 text-[9px] leading-4 text-slate-500">{detail.assurance.notice}</p>
-              </div>
-              {ceiDetail?.notice ? <p className="text-[9px] leading-4 text-slate-500">{ceiDetail.notice}</p> : null}
-            </>
-          ) : null}
-        </div>
-      ) : null}
     </article>
   );
 }
@@ -2256,7 +2011,7 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
                 The canonical claim projection is bounded and may contain additional matching versions. The displayed list is not represented as exhaustive.
               </div>
             ) : null}
-            {mappedClaims.map((claim) => <ClaimCard key={`${claim.claim_id ?? "unassigned"}-${claim.version_number}`} claim={claim} workspaceId={workspaceId} subjectId={subjectId} />)}
+            {mappedClaims.map((claim) => <ClaimCard key={`${claim.claim_id ?? "unassigned"}-${claim.version_number}`} claim={claim} workspaceId={workspaceId} />)}
           </div>
         ) : (
           <div className="mt-4 rounded-xl border border-dashed border-slate-200 bg-slate-50 p-4 text-xs leading-5 text-slate-600">
