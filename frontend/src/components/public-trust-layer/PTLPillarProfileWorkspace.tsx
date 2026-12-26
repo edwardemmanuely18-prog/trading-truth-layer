@@ -569,6 +569,19 @@ function PTLPillarMappedClaimIntelligenceSection({
   );
 }
 
+function scalarMetricValue(item: Record<string, unknown>): string | number | boolean | null {
+  const value = item.value ?? item.display_value ?? item.numeric_value ??
+    item.source_reported_value ?? item.result;
+  if (value === null || value === undefined) return null;
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (typeof value === "boolean") return value;
+  if (typeof value === "string") {
+    const clean = value.trim();
+    return clean && clean.length <= 120 ? clean : null;
+  }
+  return null;
+}
+
 function PTLAnalyticsSection({
   workspaceId,
   pillarNumber,
@@ -663,38 +676,48 @@ function PTLAnalyticsSection({
   const inventorySummary = detailRecord(inventory.summary);
   const inventoryItems = summaryItems(inventory.items);
   const das = detailRecord(analytics?.das);
-  const tps = detailRecord(analytics?.tps);
-  const dasOutputs = detailRecord(das.outputs);
-  const dasStates = detailRecord(das.output_states);
-  const dasMeta = detailRecord(das.output_metadata);
-  const computedFallback = Object.entries(dasOutputs)
-    .filter(([, value]) => value === null || ["string", "number", "boolean"].includes(typeof value))
-    .map(([key, value]) => ({
-      title: displayLabel(detailRecord(dasMeta[key]).label ?? key),
-      metric: key,
-      value,
-      unit: detailRecord(dasMeta[key]).unit,
-      state: dasStates[key] ?? detailRecord(dasMeta[key]).state,
-      owner_system: "DAS",
-    }));
-  const tpsFallback = summaryItems(tps.metrics).filter((item) => item.value === null || ["string", "number", "boolean"].includes(typeof item.value));
-  const performance = detailRecord(tps.performance ?? analytics?.performance);
-  const performanceRows = Object.entries(performance)
-    .filter(([, value]) => value !== null && value !== undefined && ["string", "number", "boolean"].includes(typeof value))
-    .map(([key, value]) => ({ title: displayLabel(key), value, owner_system: "TPS" }));
-  const displayedEngineRows = engineRows.length ? engineRows : [...computedFallback, ...tpsFallback, ...performanceRows];
-  const displayedSourceRows = sourceRows.length ? sourceRows : inventoryItems
-    .filter((item) => item.source_reported_value !== null && item.source_reported_value !== undefined)
-    .map((item) => ({
-      title: item.label ?? item.native_key ?? "Source metric",
-      value: item.source_reported_value,
-      unit: item.source_reported_unit,
-      source: item.source_system_id,
-      measurement_period: item.source_reported_period,
-      methodology: item.methodology_name,
-      scope_eligible: item.scope_eligible,
-      independently_verified: item.source_reported_not_independently_verified === false ? null : false,
-    }));
+  // Only provenance-classified canonical CEI rows are presented as metrics.
+  // Structured DAS/TPS output objects, graphs, arrays and fallback payloads
+  // are intentionally not promoted into user-facing metric cards.
+  const displayedEngineRows = engineRows
+    .filter((item) => {
+      const provenance = String(item.provenance_type ?? "").toUpperCase();
+      const owner = String(item.owner_system ?? item.source ?? "").toUpperCase();
+      return provenance === "ENGINE_OUTPUT" ||
+        ["DAS", "TPS", "TRUST_INTELLIGENCE_CLAIM_ENGINE"].includes(owner);
+    })
+    .filter((item) => scalarMetricValue(item) !== null)
+    .slice(0, 4);
+  const approvedInventoryRows = inventoryItems.filter((item) =>
+    item.eligible_for_claim === true &&
+    item.value_disclosed === true &&
+    item.claim_disposition === "ELIGIBLE_SUPPORTING" &&
+    String(item.mapping_status ?? "").toUpperCase() === "APPROVED" &&
+    item.quantity_dimension_conflict !== true &&
+    item.scope_eligible === true &&
+    item.source_reported_value !== null &&
+    item.source_reported_value !== undefined &&
+    ["string", "number", "boolean"].includes(typeof item.source_reported_value),
+  );
+  const displayedSourceRows = (sourceRows.length
+    ? sourceRows.filter((item) => {
+        const provenance = String(item.provenance_type ?? "").toUpperCase();
+        return provenance === "SOURCE_SUBMITTED" ||
+          String(item.source ?? item.owner_system ?? "").toUpperCase() === "IEC_SOURCE_REPORTED";
+      })
+    : approvedInventoryRows.map((item) => ({
+        title: item.label ?? item.native_key ?? "Source metric",
+        value: item.source_reported_value,
+        unit: item.source_reported_unit,
+        source: item.source_system_id,
+        measurement_period: item.source_reported_period ?? {
+          start: item.period_start,
+          end: item.period_end,
+        },
+        methodology: item.methodology_name,
+        independently_verified: item.source_reported_not_independently_verified === false ? null : false,
+        provenance_type: "SOURCE_SUBMITTED",
+      }))).filter((item) => scalarMetricValue(item) !== null).slice(0, 4);
   const scalar = (item: Record<string, unknown>, keys: string[]) => {
     for (const key of keys) {
       const value = item[key];
@@ -704,7 +727,7 @@ function PTLAnalyticsSection({
   };
   const metricCard = (item: Record<string, unknown>, index: number, sourceReported: boolean) => {
     const title = displayLabel(item.title ?? item.label ?? item.metric ?? item.name ?? item.key, sourceReported ? "Source metric" : "Calculated metric");
-    const value = scalar(item, ["value", "display_value", "numeric_value", "source_reported_value", "result"]);
+    const value = scalarMetricValue(item);
     const unit = scalar(item, ["unit", "display_unit", "source_reported_unit", "currency"]);
     const owner = displayLabel(item.owner_system ?? item.source ?? item.source_system ?? (sourceReported ? "External source" : "DAS / TPS"));
     const status = displayLabel(item.state ?? item.output_state ?? (sourceReported ? "SOURCE_REPORTED" : "COMPUTED"));
@@ -730,8 +753,8 @@ function PTLAnalyticsSection({
     );
   };
 
-  const computedCount = summaryCount(counts.engine_computed_interpretations ?? das.computed_count ?? das.computed_outputs) ?? displayedEngineRows.length;
-  const sourceMetricCount = summaryCount(counts.source_metric_records ?? inventorySummary.source_metric_records) ?? displayedSourceRows.length;
+  const computedCount = summaryCount(counts.engine_computed_interpretations ?? das.computed_count) ?? displayedEngineRows.filter((item) => String(item.state ?? item.output_state ?? "").toUpperCase() === "COMPUTED").length;
+  const sourceMetricCount = summaryCount(counts.source_metric_records ?? inventorySummary.source_metric_records) ?? inventoryItems.length;
   const eligibleSourceCount = summaryCount(counts.source_metric_eligible_supporting ?? inventorySummary.eligible_supporting);
   const excludedSourceCount = summaryCount(counts.source_metric_mapped_but_excluded ?? inventorySummary.mapped_but_excluded);
   return (
