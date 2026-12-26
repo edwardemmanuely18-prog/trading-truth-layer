@@ -1459,7 +1459,7 @@ function PTLPillarSourcePeriodExplorer({
 function PTLPillarCEISummaryLists({ readState }: { readState: PTLPillarProfileReadState | null }) {
   const summary = readState?.claimEvidenceSummary ?? null;
   if (readState?.claimEvidenceSummaryError && !summary) {
-    return <div role="status" className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-950" data-testid="ptl-cei-summary-unavailable">{readState.claimEvidenceSummaryError.message}</div>;
+    return <div role="status" className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-950" data-testid="ptl-cei-summary-unavailable">{formatPresentationText(readState.claimEvidenceSummaryError.message)}</div>;
   }
   if (!summary) {
     return <div className="mt-4 rounded-lg border border-dashed border-slate-200 bg-slate-50 p-3 text-xs leading-5 text-slate-600" data-testid="ptl-cei-summary-unavailable">Canonical grouped CEI summaries have not been returned for this selected claim.</div>;
@@ -1616,7 +1616,7 @@ function PTLEventsTimelineSection({
             <select value={selectedClaimVersionKey} onChange={(event) => onSelectionChange(event.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 outline-none focus:border-slate-500">
               {claims.map((claim) => {
                 const value = String(claim.claim_id) + ":" + String(claim.version_number);
-                return <option key={value} value={value}>Claim {claim.claim_number ?? claim.claim_id} · {claim.name}</option>;
+                return <option key={value} value={value}>Claim {claim.claim_number ?? claim.claim_id} · {formatPresentationText(claim.name)}</option>;
               })}
             </select>
           </label>
