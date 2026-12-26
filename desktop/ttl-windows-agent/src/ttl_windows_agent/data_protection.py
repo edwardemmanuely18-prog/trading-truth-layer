@@ -26,7 +26,10 @@ class WindowsDPAPIProtector:
     class _DataBlob(ctypes.Structure):
         _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_ubyte))]
 
-    def __init__(self) -> None:
+    def __init__(self, *, entropy: bytes | None = None) -> None:
+        self._entropy = entropy if entropy is not None else self._ENTROPY
+        if not isinstance(self._entropy, bytes) or not self._entropy:
+            raise DataProtectionError("DPAPI entropy must be non-empty bytes.")
         if os.name != "nt":
             raise DataProtectionError("Windows DPAPI is available only on Windows.")
         self._crypt32 = ctypes.WinDLL("Crypt32", use_last_error=True)
@@ -56,7 +59,7 @@ class WindowsDPAPIProtector:
         if not isinstance(value, bytes) or not value:
             raise DataProtectionError("DPAPI input must be a non-empty byte string.")
         _source_buffer, source = self._blob(value)
-        _entropy_buffer, entropy = self._blob(self._ENTROPY)
+        _entropy_buffer, entropy = self._blob(self._entropy)
         output = self._DataBlob()
         description = wintypes.LPWSTR()
         flags = self._CRYPTPROTECT_UI_FORBIDDEN
