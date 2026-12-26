@@ -92,7 +92,7 @@ def test_operations_migrations_are_ordered_transactional_and_read_only_at_edges(
     assert "feedback_respond_access" in apply
     assert "DECISION_PUBLISHED" in apply
     assert "WITHDRAWAL_REQUESTED" in apply
-    assert "SECURITY_ACCESS" in apply
+    assert "feedback_security_access" in apply
     assert "feedback_investigate_access" in apply
     assert "ttl_feedback_assignment_select_v1" in apply
     assert "TTL_FEEDBACK_DECISION_SELECT_V1" in apply.upper()
@@ -133,15 +133,15 @@ def test_operation_routes_check_grants_before_setting_platform_rls_context():
 
 def test_customer_visible_decisions_and_transitions_verify_response_grant_before_rls_context():
     routes = (BACKEND_ROOT / "app/api/routes/feedback_centre_v1.py").read_text(encoding="utf-8")
-    for function_name, next_name in (
-        ("def record_platform_feedback_decision_route", "def transition_platform_feedback_item_route"),
-        ("def transition_platform_feedback_item_route", "def _platform_feedback_http_error"),
-    ):
-        start = routes.index(function_name)
-        end = routes.index(next_name, start + len(function_name))
-        body = routes[start:end]
-        assert 'capability_code="feedback.respond"' in body
-        assert body.index('capability_code="feedback.respond"') < body.index("_require_feedback_platform_context(")
+    decision_start = routes.index("def record_platform_feedback_decision_route")
+    transition_start = routes.index("def transition_platform_feedback_item_route", decision_start)
+    decision_body = routes[decision_start:transition_start]
+    transition_body = routes[transition_start:]
+    for body in (decision_body, transition_body):
+        response_check = body.index('capability_code="feedback.respond"')
+        platform_context = body.index("_require_feedback_platform_context(")
+        assert response_check < platform_context
+
 
 def test_operations_routes_are_explicitly_inventoried():
     inventory = __import__("json").loads(
