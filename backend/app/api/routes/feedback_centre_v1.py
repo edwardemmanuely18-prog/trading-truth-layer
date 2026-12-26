@@ -527,8 +527,16 @@ def read_platform_feedback_queue(
         "investigation": "INVESTIGATION",
     }
     try:
-        require_active_platform_feedback_grant(
-            db, user_id=current_user.id, capability_code="feedback.triage"
+        require_any_active_platform_feedback_grant(
+            db,
+            user_id=current_user.id,
+            capability_codes=(
+                "feedback.triage",
+                "feedback.assign",
+                "feedback.investigate",
+                "feedback.decide",
+                "feedback.respond",
+            ),
         )
         set_rls_feedback_context(
             db,

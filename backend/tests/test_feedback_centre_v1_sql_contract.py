@@ -59,6 +59,17 @@ def test_fc_p02_runtime_privileges_start_from_deny_all_and_allowlist_customer_in
         "ttl_feedback_assignments_v1",
         "ttl_feedback_decisions_v1",
         "ttl_feedback_links_v1",
+    ):
+        assert re.search(
+            rf"GRANT SELECT,INSERT,UPDATE ON public\.{table} TO ttl_app_runtime",
+            schema,
+        )
+        assert not re.search(
+            rf"GRANT [A-Z, ]*DELETE[A-Z, ]* ON public\.{table} TO ttl_app_runtime",
+            schema,
+        )
+
+    for table in (
         "ttl_feedback_security_payloads_v1",
         "ttl_feedback_ai_assessments_v1",
     ):
@@ -66,6 +77,12 @@ def test_fc_p02_runtime_privileges_start_from_deny_all_and_allowlist_customer_in
             rf"GRANT [A-Z, ]+ ON public\.{table} TO ttl_app_runtime",
             schema,
         )
+
+    assert re.search(
+        r"GRANT UPDATE ON public\.ttl_feedback_items_v1 TO ttl_app_runtime",
+        schema,
+    )
+
 
     assert re.search(
         r"GRANT SELECT,INSERT,UPDATE ON public\.ttl_feedback_attachments_v1 TO ttl_app_runtime",

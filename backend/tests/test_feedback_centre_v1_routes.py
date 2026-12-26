@@ -680,6 +680,21 @@ def test_platform_feedback_queue_requires_an_active_grant(feedback_route_client)
     assert response.json()["detail"]["code"] == "FEEDBACK_PLATFORM_GRANT_REQUIRED"
 
 
+def test_platform_feedback_queue_accepts_any_active_operations_grant(feedback_route_client):
+    feedback_route_client.state.platform_grants = {"feedback.investigate"}
+    response = feedback_route_client.client.get("/api/platform/feedback/v1/queues/all")
+
+    assert response.status_code == 200
+    assert feedback_route_client.state.grant_checks[-1] == (
+        "feedback.triage",
+        "feedback.assign",
+        "feedback.investigate",
+        "feedback.decide",
+        "feedback.respond",
+    )
+    assert feedback_route_client.state.rls_context_calls == [(True, False)]
+
+
 def test_platform_feedback_queue_sets_platform_rls_only_after_grant(feedback_route_client):
     response = feedback_route_client.client.get("/api/platform/feedback/v1/queues/new")
 
