@@ -670,12 +670,12 @@ def record_platform_feedback_decision_route(
     db: Session = Depends(get_db), current_user: User = Depends(get_current_user)
 ):
     try:
+        if payload.customer_visible:
+            require_active_platform_feedback_grant(db, user_id=current_user.id, capability_code="feedback.respond")
         _require_feedback_platform_context(
             db, user_id=current_user.id, capability_code="feedback.decide",
             record_manage=True, respond_access=payload.customer_visible
         )
-        if payload.customer_visible:
-            require_active_platform_feedback_grant(db, user_id=current_user.id, capability_code="feedback.respond")
         return record_platform_feedback_decision(
             db, feedback_id=feedback_id, actor_user_id=current_user.id,
             expected_row_version=payload.expected_row_version, decision_code=payload.decision_code,
@@ -697,12 +697,12 @@ def transition_platform_feedback_item_route(
         else "feedback.investigate"
     )
     try:
+        if payload.customer_visible:
+            require_active_platform_feedback_grant(db, user_id=current_user.id, capability_code="feedback.respond")
         _require_feedback_platform_context(
             db, user_id=current_user.id, capability_code=required_grant,
             record_manage=True, respond_access=payload.customer_visible
         )
-        if payload.customer_visible:
-            require_active_platform_feedback_grant(db, user_id=current_user.id, capability_code="feedback.respond")
         return transition_platform_feedback_item(
             db, feedback_id=feedback_id, actor_user_id=current_user.id,
             expected_row_version=payload.expected_row_version, to_status=payload.to_status,
