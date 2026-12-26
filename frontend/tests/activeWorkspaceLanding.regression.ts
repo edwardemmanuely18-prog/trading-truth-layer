@@ -1,4 +1,4 @@
-import assert = require("node:assert/strict");
+import * as assert from "node:assert/strict";
 import {
   resolveWorkspaceLandingPath,
   type WorkspaceLandingAuthorizationSnapshot,
@@ -8,7 +8,7 @@ import {
 const baseAuthorization: WorkspaceLandingAuthorizationSnapshot = {
   workspace_id: 1,
   membership_status: "active",
-  capabilities: ["verification.read"],
+  capabilities: ["verification.read", "claims.read"],
 };
 
 function navigation(
@@ -65,14 +65,13 @@ check(
     baseAuthorization,
     "/workspace/1/public-trust-layer?tab=overview",
   ),
-  "/workspace/1/public-trust-layer/fund-institution-strategy-profile?tab=overview",
-  "A requested authorized module landing preserves its query string",
+  "/workspace/1/public-trust-layer?tab=overview",
+  "The aggregate PTL landing preserves its query string",
 );
 
 const dashboardAndPtl = navigation(
   { dashboard: "read_only", public_trust_layer: "operating" },
   {
-    "feature.dashboard.access": true,
     "feature.dashboard.analytics.core": true,
     "feature.public_trust.page.fund_institution_strategy_profile.access": true,
   },
@@ -83,14 +82,35 @@ check(
   "Dashboard remains first preference when it is actually authorized",
 );
 
+const ptlClaimsOnly = navigation(
+  { public_trust_layer: "operating" },
+  {
+    "feature.public_trust.page.fund_institution_strategy_profile.access": false,
+    "feature.public_trust.page.public_claims_verification_records.access": true,
+    "feature.public_trust.page.evidence_transparency_provenance.access": false,
+  },
+);
+check(
+  resolveWorkspaceLandingPath(1, ptlClaimsOnly, baseAuthorization),
+  "/workspace/1/public-trust-layer",
+  "Any eligible PTL subsection makes the aggregate PTL landing available",
+);
+
 const pageEntitlementDenied = navigation(
   { public_trust_layer: "operating" },
-  { "feature.public_trust.page.fund_institution_strategy_profile.access": false },
+  {
+    "feature.public_trust.page.fund_institution_strategy_profile.access": false,
+    "feature.public_trust.page.public_claims_verification_records.access": false,
+    "feature.public_trust.page.evidence_transparency_provenance.access": false,
+    "feature.public_trust.page.trust_intelligence_disclosure.access": false,
+    "feature.public_trust.page.institutional_reports_certificates_evidence_packages.access": false,
+    "feature.public_trust.page.publication_sharing_disclosure_governance.access": false,
+  },
 );
 check(
   resolveWorkspaceLandingPath(1, pageEntitlementDenied, baseAuthorization),
   "/workspace/1/access",
-  "A domain grant alone cannot bypass a denied commercial page entitlement",
+  "A domain grant alone cannot bypass all denied commercial PTL page entitlements",
 );
 
 const pageEntitlementUnknown = navigation(
@@ -116,8 +136,8 @@ check(
 );
 
 const wrongCapability = navigation(
-  { public_trust_layer: "operating" },
-  { "feature.public_trust.page.fund_institution_strategy_profile.access": true },
+  { trust_intelligence: "operating" },
+  { "feature.trust_intelligence.page.overview.access": true },
 );
 check(
   resolveWorkspaceLandingPath(
@@ -127,6 +147,26 @@ check(
   ),
   "/workspace/1/access",
   "A page decision does not replace its required actor capability",
+);
+
+const claimOperationsOnly = navigation(
+  { claim_operations: "operating" },
+  { "feature.claim_operations.page.overview.access": true },
+);
+check(
+  resolveWorkspaceLandingPath(1, claimOperationsOnly, baseAuthorization),
+  "/workspace/1/claim-operations",
+  "Claim Operations uses the exact overview page decision",
+);
+
+const administrationOnly = navigation(
+  { administration: "read_only" },
+  { "feature.administration.iean.access": true },
+);
+check(
+  resolveWorkspaceLandingPath(1, administrationOnly, baseAuthorization),
+  "/workspace/1/administration",
+  "Administration uses its own IEAN landing gate",
 );
 
 check(
@@ -160,4 +200,4 @@ check(
   "External redirect targets are ignored",
 );
 
-console.log("TTL permission-aware workspace landing regression: PASS (10 scenarios)");
+console.log("TTL permission-aware workspace landing regression: PASS (13 scenarios)");
