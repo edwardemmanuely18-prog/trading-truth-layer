@@ -39,6 +39,14 @@ def feedback_route_client(monkeypatch):
         attachment_intent=None,
         attachment_confirm=None,
         attachment_download=None,
+        attachment_preflight_result={
+            "runtime_ready": "BLOCKED",
+            "upload_feature_flag": "DISABLED",
+            "storage": "NOT_CONFIGURED",
+            "scanner": "NOT_CONFIGURED",
+            "retention_policy": "NOT_CONFIGURED",
+        },
+        attachment_audit_events=[],
         shared_list={"items": [], "limit": 25, "next_cursor": None},
     )
 
@@ -267,6 +275,10 @@ def feedback_route_client(monkeypatch):
             settings=SimpleNamespace(TTL_FEEDBACK_ATTACHMENT_UPLOAD_ENABLED=state.attachment_runtime_enabled),
         ),
         "app.core.db": _module("app.core.db", get_db=get_db),
+        "app.services.audit_service": _module(
+            "app.services.audit_service",
+            log_audit_event=lambda _db, **kwargs: state.attachment_audit_events.append(kwargs),
+        ),
         "app.core.rls_context": _module(
             "app.core.rls_context",
             set_rls_feedback_context=set_rls_feedback_context,
@@ -292,6 +304,7 @@ def feedback_route_client(monkeypatch):
             "app.services.feedback_centre_v1.attachment_storage",
             build_feedback_attachment_runtime=build_attachment_runtime,
             build_feedback_attachment_storage=build_attachment_storage,
+            preflight_feedback_attachment_runtime=lambda _settings: dict(state.attachment_preflight_result),
         ),
     }
 
@@ -627,3 +640,34 @@ def test_clean_attachment_download_remains_available_when_new_uploads_are_disabl
     assert response.headers["cache-control"] == "private, no-store"
     assert response.headers["x-content-type-options"] == "nosniff"
     assert feedback_route_client.state.attachment_downloads == [True]
+
+
+
+def test_attachment_runtime_preflight_requires_active_platform_manage_grant(feedback_route_client):
+    feedback_route_client.state.platform_grant_denied = True
+    response = feedback_route_client.client.get(
+        "/api/platform/feedback/v1/attachments/runtime-preflight"
+    )
+
+    assert response.status_code == 403
+    assert response.json()["detail"]["capability"] == "feedback.manage"
+    assert feedback_route_client.state.rls_context_calls == []
+    assert feedback_route_client.state.attachment_audit_events == []
+
+
+def test_attachment_runtime_preflight_sets_platform_rls_audits_and_never_enables_uploads(feedback_route_client):
+    response = feedback_route_client.client.get(
+        "/api/platform/feedback/v1/attachments/runtime-preflight"
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["runtime_ready"] == "BLOCKED"
+    assert body["upload_feature_flag"] == "DISABLED"
+    assert body["uploads_enabled"] is False
+    assert feedback_route_client.state.rls_context_calls == [(True, False)]
+    assert len(feedback_route_client.state.attachment_audit_events) == 1
+    audit = feedback_route_client.state.attachment_audit_events[0]
+    assert audit["event_type"] == "FEEDBACK_ATTACHMENT_RUNTIME_PREFLIGHT_EXECUTED"
+    assert audit["provenance_scope"] == "PLATFORM"
+    assert "application_key" not in str(response.json()).lower()
