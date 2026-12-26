@@ -79,13 +79,6 @@ type PTLPillarProfileReadState = {
   claimAnalyticsState: Record<string, unknown> | null;
 };
 
-function formatTimelineTimestamp(value: string | null): string {
-  if (!value) return "Timestamp not supplied";
-  const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime()) ? "Timestamp unavailable" : parsed.toLocaleString();
-}
-
-
 function StatusPill({ children, tone = "slate" }: { children: ReactNode; tone?: "slate" | "green" | "amber" | "violet" }) {
   const styles = {
     slate: "border-slate-200 bg-slate-50 text-slate-700",
@@ -100,34 +93,6 @@ function detailRecord(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value)
     ? value as Record<string, unknown>
     : {};
-}
-
-function detailText(value: unknown, depth = 0): string {
-  if (value === null || value === undefined || value === "") return "Not supplied";
-  if (typeof value === "boolean") return value ? "Yes" : "No";
-  if (typeof value === "string" || typeof value === "number") return String(value);
-  if (Array.isArray(value)) {
-    const items = value.slice(0, 12).map((item) => detailText(item, depth + 1));
-    return items.join(" · ") + (value.length > 12 ? ` · +${value.length - 12} more` : "");
-  }
-  if (typeof value === "object") {
-    const entries = Object.entries(value as Record<string, unknown>)
-      .filter(([, item]) => item !== null && item !== undefined && item !== "")
-      .slice(0, 16);
-    if (!entries.length) return "No populated fields";
-    if (depth >= 5) {
-      try {
-        const serialized = JSON.stringify(value);
-        return serialized ? serialized.slice(0, 480) : "Structured value";
-      } catch {
-        return "Nested source object could not be serialized for display";
-      }
-    }
-    return entries
-      .map(([key, item]) => `${key.replaceAll("_", " ")}: ${detailText(item, depth + 1)}`)
-      .join(" · ");
-  }
-  return String(value);
 }
 
 function summaryValue(value: unknown, fallback = "Not reported"): string {
@@ -166,116 +131,6 @@ function exactClaimInternalHref(workspaceId: number, claim: PTLInstitutionalClai
   return claim?.claim_id && claim.version_number > 0
     ? `/workspace/${workspaceId}/ucs/${claim.claim_id}?version_number=${claim.version_number}`
     : null;
-}
-
-function uniqueDetailItems(items: Array<Record<string, unknown>>): Array<Record<string, unknown>> {
-  const seen = new Set<string>();
-  return items.filter((item) => {
-    const identity = String(
-      item.item_id ?? item.finding_id ?? item.action_id ??
-      JSON.stringify([item.title, item.summary, item.description, item.limitation, item.rationale]),
-    );
-    if (seen.has(identity)) return false;
-    seen.add(identity);
-    return true;
-  });
-}
-
-function DetailItems({ title, items }: { title: string; items: Array<Record<string, unknown>> }) {
-  const uniqueItems = uniqueDetailItems(items);
-  if (!uniqueItems.length) return null;
-  return (
-    <div className="rounded-lg border border-slate-200 p-3">
-      <div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">{title}</div>
-      <div className="mt-2 space-y-2">
-        {uniqueItems.map((item, index) => (
-          <div key={String(item.item_id ?? item.finding_id ?? item.action_id ?? index)} className="border-l-2 border-slate-200 pl-2">
-            <div className="text-[10px] font-semibold text-slate-900">
-              {detailText(item.title ?? item.label ?? item.event_type ?? item.action_category ?? item.finding_kind ?? item.status)}
-            </div>
-            <p className="mt-0.5 text-[10px] leading-4 text-slate-600">
-              {detailText(item.summary ?? item.description ?? item.rationale ?? item.consequence ?? item.limitation)}
-            </p>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function RelationshipItems({ title, items }: { title: string; items: unknown[] }) {
-  return (
-    <div className="rounded-lg border border-slate-200 p-3">
-      <div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">{title}</div>
-      {items.length ? <div className="mt-2 grid gap-2 sm:grid-cols-2">
-        {items.map((item, index) => {
-          const record = detailRecord(item);
-          const primary = record.output ?? record.label ?? record.title ?? record.type ?? record.role ?? item;
-          const secondary = record.source ?? record.relationship ?? record.state;
-          return <div key={title + "-" + index} className="rounded-lg bg-slate-50 p-2">
-            <div className="flex flex-wrap items-center gap-2 text-[10px] font-semibold text-slate-900">
-              <span>{detailText(primary)}</span>
-              {record.role ? <StatusPill>{String(record.role)}</StatusPill> : null}
-              {typeof record.required === "boolean" ? <StatusPill>{record.required ? "Required" : "Supporting"}</StatusPill> : null}
-            </div>
-            {secondary ? <p className="mt-1 text-[9px] text-slate-600">{detailText(secondary)}</p> : null}
-          </div>;
-        })}
-      </div> : <p className="mt-2 text-[10px] text-slate-500">No relationships reported.</p>}
-    </div>
-  );
-}
-
-function RelationshipEdgeGroups({ edges, total, truncated }: { edges: unknown[]; total: number; truncated: boolean }) {
-  const groups = new Map<string, Array<Record<string, unknown>>>();
-  for (const raw of edges) {
-    if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
-    const edge = raw as Record<string, unknown>;
-    const key = String(edge.relationship_group ?? edge.relationship ?? "OTHER");
-    groups.set(key, [...(groups.get(key) ?? []), edge]);
-  }
-  return <div className="rounded-lg border border-slate-200 p-3">
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <h4 className="text-[10px] font-semibold text-slate-900">Canonical relationship graph</h4>
-      <StatusPill>{total} source edges</StatusPill>
-    </div>
-    <p className="mt-1 text-[9px] leading-4 text-slate-500">Grouped by relationship class. Expand a class to inspect its individual source-to-target edges, state, evidence basis and recommended action.</p>
-    {truncated ? <p className="mt-2 text-[9px] text-amber-800">Some canonical edges are outside the projection bound.</p> : null}
-    <div className="mt-3 space-y-2">
-      {Array.from(groups.entries()).sort(([a], [b]) => a.localeCompare(b)).map(([group, items]) =>
-        <details key={group} className="rounded-lg border border-slate-200 bg-slate-50">
-          <summary className="cursor-pointer px-3 py-2 text-[10px] font-semibold text-slate-800">
-            {group.replaceAll("_", " ")} · {items.length} edges
-          </summary>
-          <div className="space-y-2 border-t border-slate-200 p-2">
-            {items.map((edge, index) =>
-              <article key={group + "-" + index} className="rounded-lg border border-slate-200 bg-white p-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="text-[10px] font-semibold text-slate-900">{String(edge.source_label ?? "Source not labelled")} <span className="font-normal text-slate-400">→</span> {String(edge.target_label ?? "Target not labelled")}</div>
-                  <StatusPill>{String(edge.state ?? "State not supplied").replaceAll("_", " ")}</StatusPill>
-                </div>
-                <div className="mt-1 text-[9px] text-slate-500">{detailText(edge.relationship_label ?? edge.relationship)} · {detailText(edge.basis_kind ?? edge.basis)} · {detailText(edge.materiality)}</div>
-                {edge.what_it_establishes ? <p className="mt-2 text-[10px] leading-4 text-slate-700"><span className="font-semibold">Establishes:</span> {detailText(edge.what_it_establishes)}</p> : null}
-                {Array.isArray(edge.expected_evidence_basis) || Array.isArray(edge.observed_evidence_basis) || Array.isArray(edge.missing_evidence_classes) ?
-                  <div className="mt-2 grid gap-2 sm:grid-cols-3">
-                    {[
-                      ["Expected", edge.expected_evidence_basis],
-                      ["Observed", edge.observed_evidence_basis],
-                      ["Missing", edge.missing_evidence_classes],
-                    ].map(([label, value]) => <div key={String(label)} className="rounded-lg bg-slate-50 p-2">
-                      <div className="text-[9px] font-semibold text-slate-500">{String(label)} evidence</div>
-                      <div className="mt-1 text-[9px] text-slate-700">{Array.isArray(value) && value.length ? value.map(v => String(v).replaceAll("_", " ")).join(" · ") : "None reported"}</div>
-                    </div>)}
-                  </div> : null}
-                {edge.recommended_action ? <p className="mt-2 text-[10px] leading-4 text-slate-700"><span className="font-semibold">Recommended action:</span> {detailText(edge.recommended_action)}</p> : null}
-                {edge.what_it_does_not_establish ? <p className="mt-2 text-[9px] leading-4 text-slate-500"><span className="font-semibold">Qualification:</span> {detailText(edge.what_it_does_not_establish)}</p> : null}
-              </article>
-            )}
-          </div>
-        </details>
-      )}
-    </div>
-  </div>;
 }
 
 function ClaimCard({
@@ -907,6 +762,14 @@ function PTLEvidenceMarketDependenciesSection({
             </article>
           </div>
           {evidence?.notice ? <p className="mt-2 text-[9px] leading-4 text-slate-500">{evidence.notice}</p> : null}
+          <details className="mt-3 rounded-xl border border-slate-200 bg-slate-50/60">
+            <summary className="cursor-pointer px-3 py-3 text-xs font-semibold text-slate-800">
+              Historical context · five synchronized tracks
+            </summary>
+            <div className="border-t border-slate-200 p-2">
+              <PTLHistoricalIntelligenceSection workspaceId={workspaceId} selectedClaim={selectedClaim} readState={readState} />
+            </div>
+          </details>
           {href ? <div className="mt-4 flex justify-end"><Link href={href} className="inline-flex rounded-lg bg-slate-950 px-3 py-2 text-[10px] font-semibold text-white">Open evidence, market context & dependencies</Link></div> : null}
         </>
       )}
@@ -1996,7 +1859,6 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
         readState={profileReadState}
         workspaceId={workspaceId}
       />
-      <PTLHistoricalIntelligenceSection workspaceId={workspaceId} selectedClaim={selectedClaim} readState={profileReadState} />
       <PTLEvidenceMarketDependenciesSection
         workspaceId={workspaceId}
         selectedClaim={selectedClaim}
