@@ -492,7 +492,7 @@ def add_customer_feedback_message(
     ).with_for_update().first()
     if item is None:
         raise FeedbackNotFound("FEEDBACK_NOT_FOUND")
-    if item.workflow_status in {"RESOLVED", "CLOSED"}:
+    if item.workflow_status in {"RESOLVED", "CLOSED", "DUPLICATE"}:
         raise FeedbackConflict("FEEDBACK_REPLY_WINDOW_CLOSED")
     message = FeedbackMessageV1(
         feedback_id=feedback_id,
@@ -1526,8 +1526,10 @@ def update_platform_feedback_workflow(
         item.internal_priority = internal_priority
     item.customer_status_label = label
     item.customer_status_summary = customer_status_summary if customer_status_summary is not None else default_summary
-    item.resolved_at = now if workflow_status == "RESOLVED" else None
-    item.closed_at = now if workflow_status == "CLOSED" else None
+    item.resolved_at = now if workflow_status == "RESOLVED" else (
+        None if previous == "RESOLVED" and workflow_status not in {"CLOSED", "DUPLICATE"} else item.resolved_at
+    )
+    item.closed_at = now if workflow_status in {"CLOSED", "DUPLICATE"} else None
     item.row_version += 1
     item.updated_at = now
     _add_platform_feedback_event(

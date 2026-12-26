@@ -43,6 +43,7 @@ CREATE POLICY ttl_feedback_messages_insert_v1
       AND author_user_id=NULLIF(current_setting('ttl.user_id',true),'')::integer
       AND author_kind='TTL_STAFF'
       AND visibility_class='CUSTOMER_VISIBLE'
+      AND COALESCE(NULLIF(current_setting('ttl.feedback_record_manage',true),''),'false')='true'
       AND EXISTS (
         SELECT 1 FROM public.ttl_feedback_items_v1 i
         WHERE i.feedback_id=ttl_feedback_messages_v1.feedback_id
@@ -65,7 +66,7 @@ CREATE POLICY ttl_feedback_messages_insert_v1
           AND i.workspace_id=ttl_feedback_messages_v1.workspace_id
           AND i.submitter_user_id=author_user_id
           AND i.feedback_type_code <> 'security_privacy'
-          AND i.workflow_status NOT IN ('RESOLVED','CLOSED')
+          AND i.workflow_status NOT IN ('RESOLVED','CLOSED','DUPLICATE')
       )
     )
     OR (

@@ -48,7 +48,7 @@ def _customer_item(
         "customer_status_label": item.customer_status_label,
         "customer_status_summary": item.customer_status_summary,
         # Expose only the permitted customer action, never the internal workflow status.
-        "customer_reply_allowed": item.workflow_status not in {"RESOLVED", "CLOSED"},
+        "customer_reply_allowed": item.workflow_status not in {"RESOLVED", "CLOSED", "DUPLICATE"},
         "customer_decision_code": item.customer_decision_code if item.decision_visibility != "HIDDEN" else None,
         "customer_decision_rationale": item.customer_decision_rationale if item.decision_visibility in {"SUMMARY_ONLY", "FULL_APPROVED"} else None,
         "created_at": item.created_at,

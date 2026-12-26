@@ -157,7 +157,7 @@ def test_fc_p02_customer_reply_after_resolution_is_a_conflict_not_an_unhandled_s
     service = SERVICE_PATH.read_text(encoding="utf-8")
     route = ROUTE_PATH.read_text(encoding="utf-8")
 
-    assert 'item.workflow_status in {"RESOLVED", "CLOSED"}' in service
+    assert 'item.workflow_status in {"RESOLVED", "CLOSED", "DUPLICATE"}' in service
     assert 'FeedbackConflict("FEEDBACK_REPLY_WINDOW_CLOSED")' in service
     assert 'status_code=409, detail={"code": str(exc)}' in route
 
@@ -187,7 +187,7 @@ def test_fc_p02_customer_reply_serialization_and_staff_terminal_state_guard():
     staff_insert = schema.split(
         "CREATE POLICY ttl_feedback_messages_insert_v1", 1
     )[1].split("DROP POLICY IF EXISTS ttl_feedback_events_select_v1", 1)[0]
-    assert "i.workflow_status NOT IN ('RESOLVED','CLOSED')" in staff_insert
+    assert "i.workflow_status NOT IN ('RESOLVED','CLOSED','DUPLICATE')" in staff_insert
 
 
 def test_fc_p02_idempotency_header_is_normalized_and_validated():
@@ -466,3 +466,19 @@ def test_fc_p04_operations_routes_are_platform_grant_gated():
     assert "record_manage=True" in route
     assert "respond_access=True" in route
     assert "security_write=True" in route
+
+
+def test_fc_p04_assignment_decision_and_link_rls_requires_record_manage_and_security_scope():
+    canonical = _sql("002_fc_p02_schema_rls_apply.sql")
+    for policy, table in (
+        ("ttl_feedback_assignment_platform_v1", "ttl_feedback_assignments_v1"),
+        ("ttl_feedback_decision_platform_v1", "ttl_feedback_decisions_v1"),
+        ("ttl_feedback_links_platform_v1", "ttl_feedback_links_v1"),
+    ):
+        block = canonical.split(f"CREATE POLICY {policy}", 1)[1]
+        block = block.split("DROP POLICY IF EXISTS", 1)[0]
+        assert "feedback_platform_access" in block
+        assert "feedback_record_manage" in block
+        assert "feedback_security_access" in block
+        assert "FROM public.ttl_feedback_items_v1 i" in block
+        assert table in block
