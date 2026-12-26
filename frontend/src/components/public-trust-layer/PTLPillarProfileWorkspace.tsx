@@ -706,8 +706,6 @@ function PTLAnalyticsSection({
   const metricPageCount = Math.max(1, Math.ceil(metricRows.length / metricPageSize));
   const safeMetricPage = Math.min(metricPage, metricPageCount - 1);
   const visibleMetricRows = metricRows.slice(safeMetricPage * metricPageSize, (safeMetricPage + 1) * metricPageSize);
-  const visibleComputedRows = visibleMetricRows.filter((row) => !row.sourceReported);
-  const visibleSourceRows = visibleMetricRows.filter((row) => row.sourceReported);
   return (
     <section id="analytics" aria-labelledby="analytics-heading" className="scroll-mt-28 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
