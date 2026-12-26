@@ -333,12 +333,14 @@ class FeedbackOperationsResponseMessage(BaseModel):
 class FeedbackIntelligenceOverviewResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
     period_days: int
-    total_feedback: int
-    unresolved_feedback: int
+    total_feedback: int | None
+    unresolved_feedback: int | None
     by_status: dict[str, int]
     by_type: dict[str, int]
     reported_sentiment: dict[str, int]
     daily_trend: list[dict[str, Any]]
+    minimum_bucket_size: int
+    small_buckets_suppressed: bool
     excludes_security_privacy: Literal[True]
 
 
@@ -354,6 +356,9 @@ class FeedbackIntelligenceProductAreaItem(BaseModel):
 class FeedbackIntelligenceProductAreasResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
     period_days: int
+    minimum_bucket_size: int
+    small_areas_suppressed: bool
+    small_sentiment_buckets_suppressed: bool
     areas: list[FeedbackIntelligenceProductAreaItem]
     excludes_security_privacy: Literal[True]
 
@@ -375,7 +380,9 @@ class FeedbackIntelligenceRecurringResponse(BaseModel):
     period_days: int
     minimum_cluster_size: int
     candidate_limit: int
-    scanned_items: int
+    scanned_items: int | None
+    small_sample_suppressed: bool
+    minimum_bucket_size: int
     truncated: bool
     clusters: list[FeedbackIntelligenceRecurringCluster]
     excludes_security_privacy: Literal[True]
