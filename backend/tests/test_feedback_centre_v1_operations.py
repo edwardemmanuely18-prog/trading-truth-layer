@@ -131,6 +131,18 @@ def test_operation_routes_check_grants_before_setting_platform_rls_context():
     assert "investigate_access=True" in routes
 
 
+def test_customer_visible_decisions_and_transitions_verify_response_grant_before_rls_context():
+    routes = (BACKEND_ROOT / "app/api/routes/feedback_centre_v1.py").read_text(encoding="utf-8")
+    for function_name, next_name in (
+        ("def record_platform_feedback_decision_route", "def transition_platform_feedback_item_route"),
+        ("def transition_platform_feedback_item_route", "def _platform_feedback_http_error"),
+    ):
+        start = routes.index(function_name)
+        end = routes.index(next_name, start + len(function_name))
+        body = routes[start:end]
+        assert 'capability_code="feedback.respond"' in body
+        assert body.index('capability_code="feedback.respond"') < body.index("_require_feedback_platform_context(")
+
 def test_operations_routes_are_explicitly_inventoried():
     inventory = __import__("json").loads(
         (BACKEND_ROOT / "app/services/authorization_v2/route_policy_inventory.json").read_text(encoding="utf-8")
