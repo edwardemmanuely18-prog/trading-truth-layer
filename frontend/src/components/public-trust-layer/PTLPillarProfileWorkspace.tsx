@@ -120,7 +120,7 @@ function uniqueMessages(values: Array<string | null | undefined>): string[] {
   const seen = new Set<string>();
   return values.flatMap((value) => {
     if (!value || !value.trim()) return [];
-    const key = value.trim().replace(/\\s+/g, " ").toLocaleLowerCase();
+    const key = value.trim().replaceAll("_", " ").split(" ").filter(Boolean).join(" ").toLocaleLowerCase();
     if (seen.has(key)) return [];
     seen.add(key);
     return [displayText(value)];
