@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { getMyWorkspaceAuthorizationV2, type MyWorkspaceAuthorizationV2 } from "@/lib/active-workspace-api";
+import { resolveWorkspaceLandingPath } from "@/lib/active-workspace-context";
 import { getWorkspaceNavigationEntitlementsV2 } from "@/lib/billing-v2-api";
 import type { WorkspaceNavigationEntitlementsV2 } from "@/lib/billing-v2-contracts";
 
@@ -81,9 +82,11 @@ export default function WorkspaceAccessOverviewPage() {
     .sort((a, b) => a.label.localeCompare(b.label)), [authorization]);
 
   const hasAnyModuleAccess = domains.some((item) => item.level === "read_only" || item.level === "operating");
-  const hasAvailableLandingPage = navigation?.enabled === true
-    ? Object.values(navigation.pages ?? {}).some((granted) => granted === true)
-    : hasAnyModuleAccess;
+  const hasAvailableLandingPage = Boolean(
+    authorization &&
+    navigation &&
+    resolveWorkspaceLandingPath(workspaceId, navigation, authorization) !== `/workspace/${workspaceId}/access`
+  );
 
   return (
     <main className="min-h-screen bg-slate-50 px-5 py-12 text-slate-950">
@@ -107,8 +110,14 @@ export default function WorkspaceAccessOverviewPage() {
             </div>
             {hasAvailableLandingPage ? (
               <div className="mt-5 rounded-xl border border-blue-200 bg-blue-50 p-4">
-                <h2 className="font-semibold text-blue-950">Your access is being checked</h2>
-                <p className="mt-1 text-sm leading-6 text-blue-900">At least one page is available in the workspace navigation projection. If you were redirected here, the required module access may have changed; retry the check or ask your workspace administrator to review your access.</p>
+                <h2 className="font-semibold text-blue-950">An authorized module is available</h2>
+                <p className="mt-1 text-sm leading-6 text-blue-900">Your permissions currently identify at least one module you can open. Use the workspace entry link or retry the landing-page check. Direct access to other modules remains separately protected.</p>
+                <Link href={`/workspace/${workspaceId}`} className="mt-3 inline-flex rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white">Open available module</Link>
+              </div>
+            ) : hasAnyModuleAccess ? (
+              <div className="mt-5 rounded-xl border border-amber-200 bg-amber-50 p-4">
+                <h2 className="font-semibold text-amber-950">No module page is currently available</h2>
+                <p className="mt-1 text-sm leading-6 text-amber-900">Your assignment includes domain access, but no eligible module landing page is currently available. Ask the workspace administrator to review your page access and the workspace plan.</p>
               </div>
             ) : (
               <div className="mt-5 rounded-xl border border-amber-200 bg-amber-50 p-4">
