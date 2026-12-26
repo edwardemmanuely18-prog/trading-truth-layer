@@ -173,7 +173,7 @@ def test_registry_inventory_covers_every_registered_endpoint_and_records_securit
         assert len(observed_bindings) == 1, (
             row["route_id"], policy_id, sorted(dependencies), sorted(accepted_bindings)
         )
-    assert sum(row["coverage_status"] == "existing_v2_dependency_review" for row in ROUTE_INVENTORY) == 119
+    assert sum(row["coverage_status"] == "existing_v2_dependency_review" for row in ROUTE_INVENTORY) == 129
     assert sum(row["coverage_status"] == "v2_dependency_alias_resolved_review_required" for row in ROUTE_INVENTORY) == 171
     assert sum(row.get("lifecycle_class") == "legacy_compatibility" for row in ROUTE_INVENTORY) == 7
     inventory_payload = json.loads(
@@ -424,7 +424,7 @@ def test_live_fastapi_route_graph_matches_the_source_controlled_inventory():
     # overview entitlement gate. IIS Action Oversight retains _IIS_READ and the
     # purpose-bound case authorization service. Neither adds a new route-policy grant.
     # WLC lifecycle routes remain policy-registry coverage, not dependency-alias guards.
-    assert report.existing_v2_guard_route_count == 290
+    assert report.existing_v2_guard_route_count == 300
     assert report.v2_dependency_alias_route_count == 171
     assert report.dependency_alias_bindings_missing == ()
     assert report.account_session_guard_route_count == 8
@@ -434,7 +434,7 @@ def test_live_fastapi_route_graph_matches_the_source_controlled_inventory():
     assert report.resource_scope_review_required_count == 0
     assert report.policy_bindings_missing == ()
     assert report.legacy_compatibility_route_count == 7
-    assert report.security_review_required_count == 420
+    assert report.security_review_required_count == 422
     assert report.platform_owner_guard_route_count == 1
     assert report.platform_owner_guard_bindings_missing == ()
     assert report.public_verification_access_gate_route_count == 2
@@ -688,7 +688,7 @@ def test_reconciled_route_registry_remains_covered_but_not_authorization_ready()
     assert report.stale_inventory_entries == ()
     assert report.dependency_alias_bindings_missing == ()
     assert report.policy_bindings_missing == ()
-    assert report.security_review_required_count == 420
+    assert report.security_review_required_count == 422
     assert report.authorization_ready is False
 
 
