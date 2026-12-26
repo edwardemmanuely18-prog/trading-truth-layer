@@ -4,6 +4,8 @@ import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { getMyWorkspaceAuthorizationV2, type MyWorkspaceAuthorizationV2 } from "@/lib/active-workspace-api";
+import { getWorkspaceNavigationEntitlementsV2 } from "@/lib/billing-v2-api";
+import type { WorkspaceNavigationEntitlementsV2 } from "@/lib/billing-v2-contracts";
 
 const DOMAIN_LABELS: Record<string, string> = {
   dashboard: "Dashboard",
@@ -30,6 +32,7 @@ export default function WorkspaceAccessOverviewPage() {
   const workspaceId = Number(params.workspaceId);
   const verificationUnavailable = searchParams.get("verification") === "unavailable";
   const [authorization, setAuthorization] = useState<MyWorkspaceAuthorizationV2 | null>(null);
+  const [navigation, setNavigation] = useState<WorkspaceNavigationEntitlementsV2 | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -42,13 +45,21 @@ export default function WorkspaceAccessOverviewPage() {
     setLoading(true);
     setError(null);
     try {
-      const current = await getMyWorkspaceAuthorizationV2(workspaceId);
+      const [current, currentNavigation] = await Promise.all([
+        getMyWorkspaceAuthorizationV2(workspaceId),
+        getWorkspaceNavigationEntitlementsV2(workspaceId),
+      ]);
+      if (currentNavigation.workspace_id !== workspaceId) {
+        throw new Error("TTL returned navigation permissions for a different workspace.");
+      }
       setAuthorization(current);
+      setNavigation(currentNavigation);
       if (verificationUnavailable) {
         router.replace(`/workspace/${workspaceId}/access`);
       }
     } catch (reason) {
       setAuthorization(null);
+      setNavigation(null);
       setError(reason instanceof Error
         ? reason.message
         : "TTL could not verify your current workspace permissions.");
@@ -70,6 +81,9 @@ export default function WorkspaceAccessOverviewPage() {
     .sort((a, b) => a.label.localeCompare(b.label)), [authorization]);
 
   const hasAnyModuleAccess = domains.some((item) => item.level === "read_only" || item.level === "operating");
+  const hasAvailableLandingPage = navigation?.enabled === true
+    ? Object.values(navigation.pages ?? {}).some((granted) => granted === true)
+    : hasAnyModuleAccess;
 
   return (
     <main className="min-h-screen bg-slate-50 px-5 py-12 text-slate-950">
@@ -88,13 +102,13 @@ export default function WorkspaceAccessOverviewPage() {
           <>
             <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4">
               <p className="text-sm leading-6 text-slate-700">
-                You are an active member of this workspace, but none of the available module landing pages can currently be opened with your effective access. This page is an access overview; it does not grant or change permissions.
+                You are an active member of this workspace. The module list below is based on your current access assignment and workspace page entitlements. This page does not grant or change permissions.
               </p>
             </div>
-            {hasAnyModuleAccess ? (
+            {hasAvailableLandingPage ? (
               <div className="mt-5 rounded-xl border border-blue-200 bg-blue-50 p-4">
                 <h2 className="font-semibold text-blue-950">Your access is being checked</h2>
-                <p className="mt-1 text-sm leading-6 text-blue-900">At least one domain has base access, but its module page may not have a matching commercial page entitlement or additional capability. Ask your workspace administrator to review both access and the workspace plan.</p>
+                <p className="mt-1 text-sm leading-6 text-blue-900">At least one page is available in the workspace navigation projection. If you were redirected here, the required module access may have changed; retry the check or ask your workspace administrator to review your access.</p>
               </div>
             ) : (
               <div className="mt-5 rounded-xl border border-amber-200 bg-amber-50 p-4">
