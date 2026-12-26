@@ -1105,6 +1105,7 @@ type PTLPillarSourcePeriodRow = {
   relation: "BEFORE" | "DURING" | "AFTER" | "UNCLASSIFIED";
   sortKey: number | null;
   searchText: string;
+  evidence?: TimelineEventRecord;
   event?: PTLInstitutionalClaimVersionTimelineEvent;
   market?: Record<string, unknown>;
 };
@@ -1680,7 +1681,11 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
           claimEvidenceResult.value.definition.identity.claim_id === selectedClaimId &&
           claimEvidenceResult.value.definition.identity.version_number === selectedClaimVersion;
         const canonicalState = canonicalSnapshotMatches ? claimEvidenceResult.value.state : null;
-        const canonicalClaimIntelligence = canonicalState?.claim_intelligence as (typeof canonicalState.claim_intelligence & Record<string, unknown>) | undefined;
+        const canonicalClaimCandidate = canonicalState?.claim_intelligence;
+        const canonicalClaimIntelligence = canonicalClaimCandidate !== null &&
+          typeof canonicalClaimCandidate === "object" && !Array.isArray(canonicalClaimCandidate)
+          ? canonicalClaimCandidate as Record<string, unknown>
+          : null;
         const canonicalCei = canonicalClaimIntelligence?.claim_evidence_intelligence;
         const analyticsIntelligence = canonicalClaimIntelligence && typeof canonicalClaimIntelligence === "object"
           ? canonicalClaimIntelligence as Record<string, unknown>
