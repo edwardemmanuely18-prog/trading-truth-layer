@@ -316,11 +316,6 @@ def _setting_secret(value: Any) -> str:
 
 def _build_feedback_attachment_storage(settings):
     provider = str(getattr(settings, "TTL_FEEDBACK_ATTACHMENT_STORAGE_PROVIDER", "BACKBLAZE_B2") or "").strip().upper()
-    try:
-        import boto3
-        from botocore.config import Config
-    except Exception:
-        raise FeedbackAttachmentUnavailable("FEEDBACK_ATTACHMENT_STORAGE_PROVIDER_UNAVAILABLE") from None
 
     if provider == "BACKBLAZE_B2":
         bucket = str(getattr(settings, "TTL_FEEDBACK_ATTACHMENT_B2_BUCKET", "") or "").strip()
@@ -354,6 +349,8 @@ def _build_feedback_attachment_storage(settings):
             raise FeedbackAttachmentUnavailable("FEEDBACK_ATTACHMENT_B2_KEY_MUST_BE_SEPARATE_FROM_IMMUTABLE_ARTIFACT_KEY")
 
         try:
+            import boto3
+            from botocore.config import Config
             session = boto3.session.Session()
             client = session.client(
                 "s3",
@@ -380,6 +377,7 @@ def _build_feedback_attachment_storage(settings):
         if not bucket or not region or not expected_owner:
             raise FeedbackAttachmentUnavailable("FEEDBACK_ATTACHMENT_AWS_S3_CONFIGURATION_INCOMPLETE")
         try:
+            import boto3
             client = boto3.client("s3", region_name=region)
         except Exception:
             raise FeedbackAttachmentUnavailable("FEEDBACK_ATTACHMENT_STORAGE_PROVIDER_UNAVAILABLE") from None
