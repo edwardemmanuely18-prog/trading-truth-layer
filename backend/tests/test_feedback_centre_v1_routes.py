@@ -741,6 +741,8 @@ def test_feedback_intelligence_analytics_requires_analytics_grant_and_suppresses
     assert response.json()["excludes_security_privacy"] is True
     assert "feedback.analytics.read" in feedback_route_client.state.platform_grant_calls
     assert feedback_route_client.state.rls_context_calls == [(True, False)]
+    assert feedback_route_client.state.rls_context_args[-1]["platform_access"] is True
+    assert feedback_route_client.state.rls_context_args[-1]["investigate_access"] is False
 
 
 def test_feedback_intelligence_analytics_fails_before_rls_context_without_grant(feedback_route_client):
@@ -776,6 +778,7 @@ def test_feedback_intelligence_assessment_endpoints_require_investigate_grant(fe
     assert response.json()["reported_sentiment_overwritten"] is False
     assert "feedback.investigate" in feedback_route_client.state.platform_grant_calls
     assert feedback_route_client.state.rls_context_calls == [(True, False)]
+    assert feedback_route_client.state.rls_context_args[-1]["platform_access"] is True
     assert feedback_route_client.state.rls_context_args[-1]["investigate_access"] is True
 
 
@@ -787,3 +790,27 @@ def test_feedback_intelligence_pending_review_is_separate_from_analytics_permiss
 
     assert response.status_code == 403
     assert feedback_route_client.state.rls_context_calls == []
+
+
+
+def test_feedback_intelligence_review_requires_investigator_and_record_manage_context(feedback_route_client):
+    response = feedback_route_client.client.post(
+        "/api/platform/feedback/v1/intelligence/assessments/00000000-0000-4000-8000-000000000005/review",
+        json={"review_state": "CONFIRMED"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["review_state"] == "CONFIRMED"
+    assert response.json()["reported_sentiment_overwritten"] is False
+    assert "feedback.investigate" in feedback_route_client.state.platform_grant_calls
+    assert feedback_route_client.state.rls_context_args[-1]["platform_access"] is True
+    assert feedback_route_client.state.rls_context_args[-1]["investigate_access"] is True
+    assert feedback_route_client.state.rls_context_args[-1]["record_manage"] is True
+
+
+def test_feedback_intelligence_analytics_cannot_use_investigator_only_route(feedback_route_client):
+    response = feedback_route_client.client.get(
+        "/api/platform/feedback/v1/intelligence/recurring?min_cluster_size=2"
+    )
+    assert response.status_code == 422
+    assert feedback_route_client.state.platform_grant_calls == []
