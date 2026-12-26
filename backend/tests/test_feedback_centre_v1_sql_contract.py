@@ -447,7 +447,8 @@ def test_fc_p05_intelligence_apply_replaces_broad_policy_and_limits_reviewer_upd
     assert "feedback_platform_access" in apply
     assert "feedback_investigate_access" in apply
     assert "feedback_record_manage" in apply
-    assert "feedback_security_access" in apply
+    assert "feedback_type_code <> 'security_privacy'" in apply
+    assert "feedback_security_access" not in apply
     assert "CREATE UNIQUE INDEX IF NOT EXISTS uq_ttl_feedback_ai_item_model_prompt_v1" in apply
     assert "created_by_user_id" in apply
     assert "GRANT SELECT,INSERT ON TABLE public.ttl_feedback_ai_assessments_v1" in apply
@@ -465,6 +466,7 @@ def test_fc_p05_intelligence_postcheck_is_read_only_and_verifies_column_level_pr
     assert "uq_ttl_feedback_ai_item_model_prompt_v1" in postcheck
     assert "has_column_privilege" in postcheck
     assert "assessment_payload_json','UPDATE'" in postcheck
+    assert "security_privacy" in postcheck
     assert "similar_feedback_ids','UPDATE'" in postcheck
     assert "has_table_privilege('ttl_app_runtime','public.ttl_feedback_ai_assessments_v1','DELETE')" in postcheck
 
@@ -485,4 +487,11 @@ def test_fc_p05_sentiment_and_recurring_services_are_bounded_and_fail_closed():
     assert "created_by_user_id=actor_user_id" in service
     assert "reported_sentiment_overwritten" in service
     assert "returns_item_text_or_ids" in service
+    assert "member_ids = sorted" not in service
+
+
+def test_fc_p05_cluster_references_are_not_derived_from_text_hashes_or_item_ids():
+    service = SERVICE_PATH.read_text(encoding="utf-8")
+    assert "FC-THEME-" in service
+    assert "hashlib" not in service
     assert "member_ids = sorted" not in service
