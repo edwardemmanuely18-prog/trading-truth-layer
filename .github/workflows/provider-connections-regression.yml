@@ -5,7 +5,6 @@ on:
     branches:
       - feat/provider-runtime-parity-desktop-gateway-20261212
       - feat/provider-connections-secure-workflow-upgrade-20261213
-      - feat/provider-enrollment-v2-mainline-reconcile-20261223
   pull_request:
     branches:
       - main
