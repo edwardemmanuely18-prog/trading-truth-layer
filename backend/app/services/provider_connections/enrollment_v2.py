@@ -696,9 +696,22 @@ class ProviderEnrollmentService:
             account_id = str(source.get("account_id") or "").strip()
             if not account_id or len(account_id) > 256:
                 continue
+            identity_scope = f"{workspace_id}:{row.id}:{account_id}"
+            installation_hint = str(source.get("agent_installation_ref") or "").strip()
+            if connector is not None and row.provider_key in {"mt5", "metatrader_5", "ninjatrader"}:
+                if (
+                    len(installation_hint) != 64
+                    or any(character not in "0123456789abcdef" for character in installation_hint)
+                ):
+                    raise ProviderEnrollmentError(
+                        "agent_inventory_reference_invalid",
+                        "Native desktop account discovery must include a valid opaque installation reference.",
+                        http_status=422,
+                    )
+                identity_scope = f"{identity_scope}:{installation_hint}"
             reference = hmac.new(
                 secret,
-                f"{workspace_id}:{row.id}:{account_id}".encode("utf-8"),
+                identity_scope.encode("utf-8"),
                 hashlib.sha256,
             ).hexdigest()
             if reference in seen:
@@ -726,7 +739,7 @@ class ProviderEnrollmentService:
                     )
                 agent_projection[stored_key] = candidate
 
-            if connector is not None and row.provider_key in {"mt5", "metatrader_5"} and (
+            if connector is not None and row.provider_key in {"mt5", "metatrader_5", "ninjatrader"} and (
                 set(agent_projection) != {
                     "agent_account_ref", "agent_installation_ref", "agent_inventory_sha256"
                 }
@@ -1650,7 +1663,9 @@ class ProviderEnrollmentService:
                     http_status=403,
                 )
 
-            if connector.provider_key in {"mt5", "metatrader_5"}:
+            if connector.provider_key in {"mt5", "metatrader_5", "ninjatrader"}:
+                is_ninjatrader = connector.provider_key == "ninjatrader"
+                runtime_provider_key = "ninjatrader" if is_ninjatrader else "mt5"
                 projection = dict(binding.account_projection_json or {})
                 local_account_ref = str(projection.get("agent_account_ref") or "")
                 local_installation_ref = str(projection.get("agent_installation_ref") or "")
@@ -1665,37 +1680,45 @@ class ProviderEnrollmentService:
                         or any(character not in "0123456789abcdef" for character in value)
                     ):
                         raise ProviderEnrollmentError(
-                            "agent_mt5_inventory_binding_unavailable",
-                            f"The finalized MT5 connection is missing its approved opaque {name.lower()} reference. Refresh Agent discovery and finalize again.",
+                            "agent_native_inventory_binding_unavailable",
+                            f"The finalized native desktop connection is missing its approved opaque {name.lower()} reference. Refresh Agent discovery and finalize again.",
                             http_status=409,
                         )
 
-                allowed_categories = {
-                    "trades", "orders", "deals", "positions", "account", "balance",
-                    "equity", "margin", "buying_power", "broker", "server",
-                    "terminal", "symbols", "prices", "history",
-                }
+                allowed_categories = (
+                    {"orders", "executions", "account"}
+                    if is_ninjatrader
+                    else {
+                        "trades", "orders", "deals", "positions", "account", "balance",
+                        "equity", "margin", "buying_power", "broker", "server",
+                        "terminal", "symbols", "prices", "history",
+                    }
+                )
                 categories = safe_payload.get("evidence_categories")
                 if categories is None:
-                    categories = [
-                        "trades", "orders", "deals", "positions", "account",
-                        "balance", "equity", "margin", "buying_power", "prices",
-                    ]
+                    categories = (
+                        ["orders", "executions"]
+                        if is_ninjatrader
+                        else [
+                            "trades", "orders", "deals", "positions", "account",
+                            "balance", "equity", "margin", "buying_power", "prices",
+                        ]
+                    )
                 if (
                     not isinstance(categories, list)
                     or not categories
                     or any(not isinstance(item, str) or item not in allowed_categories for item in categories)
                 ):
                     raise ProviderEnrollmentError(
-                        "mt5_evidence_scope_invalid",
-                        "The requested MT5 evidence scope is invalid.",
+                        "native_evidence_scope_invalid",
+                        "The requested native provider evidence scope is invalid.",
                         http_status=422,
                     )
                 history_days = safe_payload.get("history_days", 30)
                 if isinstance(history_days, bool) or not isinstance(history_days, int) or not 1 <= history_days <= 90:
                     raise ProviderEnrollmentError(
-                        "mt5_history_window_invalid",
-                        "The MT5 history window must be between 1 and 90 days.",
+                        "native_history_window_invalid",
+                        "The native provider history window must be between 1 and 90 days.",
                         http_status=422,
                     )
                 # Replace all provider/installation/account selectors with
@@ -1703,7 +1726,7 @@ class ProviderEnrollmentService:
                 # the human-approved account binding. The browser cannot
                 # supply or switch the local MT5 account identity.
                 safe_payload.update({
-                    "provider_key": "mt5",
+                    "provider_key": runtime_provider_key,
                     "installation_id": local_installation_ref,
                     "account_ref": local_account_ref,
                     "inventory_sha256": inventory_sha256,
@@ -1771,7 +1794,7 @@ class ProviderEnrollmentService:
                         ):
                             raise ProviderEnrollmentError(
                                 "connector_sync_ingestion_pending",
-                                "A prior MT5 synchronization is still queued, claimed, or awaiting complete Evidence Registry ingestion. Finish that batch before starting another synchronization.",
+                                "A prior native desktop synchronization is still queued, claimed, or awaiting complete Evidence Registry ingestion. Finish that batch before starting another synchronization.",
                                 http_status=409,
                             )
 
@@ -1788,7 +1811,7 @@ class ProviderEnrollmentService:
                             if not isinstance(prior_window, Mapping):
                                 raise ProviderEnrollmentError(
                                     "connector_incremental_checkpoint_unavailable",
-                                    "The last accepted MT5 synchronization has no validated time window. Run a fresh historical synchronization before incremental acquisition.",
+                                    "The last accepted native synchronization has no validated time window. Run a fresh historical synchronization before incremental acquisition.",
                                     http_status=409,
                                 )
                             raw_checkpoint = prior_window.get("end_at")
@@ -1802,7 +1825,7 @@ class ProviderEnrollmentService:
                             except (TypeError, ValueError):
                                 raise ProviderEnrollmentError(
                                     "connector_incremental_checkpoint_invalid",
-                                    "The last accepted MT5 synchronization checkpoint is invalid. Run a fresh historical synchronization.",
+                                    "The last accepted native synchronization checkpoint is invalid. Run a fresh historical synchronization.",
                                     http_status=409,
                                 ) from None
                             break
@@ -1810,7 +1833,7 @@ class ProviderEnrollmentService:
                         if checkpoint is None:
                             raise ProviderEnrollmentError(
                                 "connector_incremental_checkpoint_unavailable",
-                                "MT5 incremental synchronization requires a completed historical or incremental batch that has already passed UEA and Evidence Registry acceptance.",
+                                "Native incremental synchronization requires a completed historical or incremental batch that has already passed UEA and Evidence Registry acceptance.",
                                 http_status=409,
                             )
                         safe_payload["history_since"] = checkpoint.isoformat().replace("+00:00", "Z")

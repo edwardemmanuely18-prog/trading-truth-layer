@@ -711,7 +711,7 @@ class NativeConnectorEnrollmentAdapter:
                 if key in selected
             },
         }
-        if enrollment.provider_key in {"mt5", "metatrader_5"} and {
+        if enrollment.provider_key in {"mt5", "metatrader_5", "ninjatrader"} and {
             "agent_account_ref", "agent_installation_ref", "agent_inventory_sha256"
         } != {
             key for key in projection
@@ -720,8 +720,8 @@ class NativeConnectorEnrollmentAdapter:
             }
         }:
             raise ProviderEnrollmentError(
-                "agent_mt5_inventory_binding_missing",
-                "The selected MT5 account has no complete approved Agent inventory binding. Refresh discovery and select the account again.",
+                "agent_native_inventory_binding_missing",
+                "The selected native desktop account has no complete approved Agent inventory binding. Refresh discovery and select the account again.",
                 http_status=409,
             )
         # Never materialize raw account IDs or credentials in this payload.
@@ -881,12 +881,13 @@ class NativeConnectorEnrollmentAdapter:
 
         response = dict(command.response_json or {})
         accepted_sync_window: dict[str, str] | None = None
-        if str(enrollment.provider_key).strip().lower() in {"mt5", "metatrader_5"}:
+        if str(enrollment.provider_key).strip().lower() in {"mt5", "metatrader_5", "ninjatrader"}:
+            provider_label_key = str(enrollment.provider_key).strip().lower()
             raw_sync_window = response.get("sync_window")
             if not isinstance(raw_sync_window, Mapping):
                 raise ProviderEnrollmentError(
-                    "mt5_sync_window_missing",
-                    "The MT5 connector did not return the synchronization time window required for safe incremental acquisition.",
+                    "native_sync_window_missing",
+                    "The native connector did not return the synchronization time window required for safe incremental acquisition.",
                     http_status=422,
                 )
             try:
@@ -907,8 +908,8 @@ class NativeConnectorEnrollmentAdapter:
                     raise ValueError("invalid window bounds")
             except (TypeError, ValueError):
                 raise ProviderEnrollmentError(
-                    "mt5_sync_window_invalid",
-                    "The MT5 synchronization time window is malformed or outside the valid range.",
+                    "native_sync_window_invalid",
+                    "The native provider synchronization time window is malformed or outside the valid range.",
                     http_status=422,
                 ) from None
             if command.command_type == "synchronize_incremental":
@@ -922,14 +923,14 @@ class NativeConnectorEnrollmentAdapter:
                     requested_since_dt = requested_since_dt.astimezone(timezone.utc)
                 except (TypeError, ValueError):
                     raise ProviderEnrollmentError(
-                        "mt5_incremental_checkpoint_invalid",
-                        "The server-authorized MT5 incremental checkpoint is missing or invalid.",
+                        "native_incremental_checkpoint_invalid",
+                        "The server-authorized native incremental checkpoint is missing or invalid.",
                         http_status=409,
                     ) from None
                 if window_start != requested_since_dt:
                     raise ProviderEnrollmentError(
-                        "mt5_incremental_window_mismatch",
-                        "The MT5 connector did not start incremental acquisition at the server-authorized checkpoint.",
+                        "native_incremental_window_mismatch",
+                        "The native connector did not start incremental acquisition at the server-authorized checkpoint.",
                         http_status=409,
                     )
             accepted_sync_window = {
