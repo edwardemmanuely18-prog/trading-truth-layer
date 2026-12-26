@@ -24,6 +24,7 @@ on:
       - "frontend/tests/ptlPillarProfiles.regression.mjs"
       - ".github/workflows/ptl-p03-domain-integration-validation.yml"
 
+# PTL publication-governance CI is defined on main and validated separately; keep its workflow out of this feature branch.
 permissions:
   contents: read
 
