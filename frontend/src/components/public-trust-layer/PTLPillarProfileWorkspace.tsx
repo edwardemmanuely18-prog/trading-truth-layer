@@ -194,7 +194,7 @@ function ClaimCard({
         </div>
       </div>
       <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-        <span className="text-[9px] text-slate-500">Canonical owner: Claim Operations · Exact claim version</span>
+        <span className="text-[9px] text-slate-500">Canonical owner: Claim Operations · Selected claim</span>
         {claimHref ? (
           <Link href={claimHref} className="inline-flex items-center gap-1.5 rounded-lg bg-slate-950 px-3 py-2 text-[10px] font-semibold text-white hover:bg-slate-800">
             Open claim internal view <ArrowRight className="h-3 w-3" aria-hidden="true" />
@@ -534,7 +534,7 @@ function PTLAnalyticsSection({
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 id="analytics-heading" className="text-sm font-semibold text-slate-950">Claim Analytics</h2>
-            <p className="mt-1 text-xs leading-5 text-slate-600">Trust Intelligence synthesis for the selected claim version. Canonical pillar states and metrics are presented as returned by their owning domain.</p>
+            <p className="mt-1 text-xs leading-5 text-slate-600">Trust Intelligence synthesis for the selected claim. Canonical pillar states and metrics are presented as returned by their owning domain.</p>
           </div>
           <StatusPill tone="violet">Trust Intelligence · P12</StatusPill>
         </div>
@@ -877,12 +877,12 @@ function PTLHistoricalIntelligenceSection({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 id="historical-profile-intelligence-heading" className="text-sm font-semibold text-slate-950">Historical context</h2>
-          <p className="mt-1 text-xs leading-5 text-slate-600">A compact view of the historical tracks available for this exact claim version. Detailed observations and the complete activity register remain in Claim Internal View.</p>
+          <p className="mt-1 text-xs leading-5 text-slate-600">A compact view of the historical tracks available for this selected claim. Detailed observations and the complete activity register remain in Claim Internal View.</p>
         </div>
         <StatusPill>PTL historical read</StatusPill>
       </div>
       {!selectedClaim ? <p className="mt-3 text-xs text-slate-600">No exact subject-linked claim version is selected.</p>
-      : !eligible ? <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">Historical source access currently requires a LOCKED / PUBLIC claim version. The claim remains available in Claim Governance.</p>
+      : !eligible ? <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">Historical source access currently requires a LOCKED / PUBLIC claim. The claim remains available in Claim Governance.</p>
       : readState?.loading ? <p role="status" className="mt-3 text-xs text-slate-500">Loading historical summary…</p>
       : readState?.historicalError ? <p role="status" className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">{readState.historicalError.message}</p>
       : !historical || !tracks ? <p className="mt-3 text-xs text-slate-600">No historical projection was returned for this exact version.</p>
@@ -986,7 +986,7 @@ function PTLInvestigationsSection({
           if (value.workspace_id === workspaceId && value.subject_id === subjectId &&
               value.claim_id === claimId && value.version_number === version &&
               value.pillar_number === claim.pillar_number) investigations = value;
-          else investigationsError = "Returned investigation detail did not match this exact subject and claim version.";
+          else investigationsError = "Returned investigation detail did not match this exact subject and claim.";
         } else {
           investigationsError = ordinaryResult.reason instanceof Error
             ? ordinaryResult.reason.message : "Authorized IIS case detail is unavailable.";
@@ -1101,7 +1101,7 @@ function PTLInvestigationsSection({
                     <div className="rounded-lg bg-slate-50 p-2"><div className="text-[9px] text-slate-500">Remediation items</div><div className="text-sm font-semibold">{remediations}</div></div>
                     <div className="rounded-lg bg-slate-50 p-2"><div className="text-[9px] text-slate-500">Event / temporal records</div><div className="text-sm font-semibold">{events + records}</div></div>
                   </div>
-                ) : <p className="mt-2 text-[10px] text-slate-600">No authorized IIS cases or temporal records were returned for this exact claim version.</p>}
+                ) : <p className="mt-2 text-[10px] text-slate-600">No authorized IIS cases or temporal records were returned for this claim.</p>}
                 {(cases.length || temporalCases.length) ? (
                   <p className="mt-2 text-[9px] leading-4 text-slate-500">
                     Case titles, findings, evidence records and pre/during/post chronology remain in the canonical investigation and claim views. This pillar profile shows only authorized availability and aggregate counts.
@@ -1363,7 +1363,7 @@ function PTLPillarSourcePeriodExplorer({
           </label>
         </div>
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-          <p className="text-[9px] leading-4 text-slate-500">Empty boundaries use this exact claim version&apos;s Market Environment claim period. Workspace timezone: {timeZone}. Inclusive boundaries; chronology does not establish causation.</p>
+          <p className="text-[9px] leading-4 text-slate-500">Empty boundaries use this selected claim&apos;s Market Environment period. Workspace timezone: {timeZone}. Inclusive boundaries; chronology does not establish causation.</p>
           {hasCustomWindow ? <button type="button" onClick={reset} className="rounded-md border border-slate-300 px-2.5 py-1.5 text-[9px] font-semibold text-slate-700 hover:bg-slate-50">Reset to claim period</button> : null}
         </div>
         {!window.valid ? <p role="status" className="mt-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-[10px] leading-4 text-amber-900">{window.issue ?? "The selected source period is not valid."} Period classification is unclassified until both boundaries can be established.</p> : null}
@@ -1896,7 +1896,7 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
           historicalError: historicalResult.status === "rejected"
             ? historicalResult.reason instanceof Error
               ? historicalResult.reason
-              : new Error("Historical Profile Intelligence is unavailable for this exact claim version.")
+              : new Error("Historical Profile Intelligence is unavailable for this claim.")
             : null,
           claimEvidenceIntelligence: canonicalCei && typeof canonicalCei === "object" && !Array.isArray(canonicalCei)
             ? canonicalCei as Record<string, unknown>
