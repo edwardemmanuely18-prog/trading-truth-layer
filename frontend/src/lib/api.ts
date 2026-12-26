@@ -1293,6 +1293,7 @@ export type AdministrationV2AccessProfile = {
 
 export type AdministrationV2PermissionArchitecture = {
   workspace_id: number;
+  can_approve_elevated_permissions?: boolean;
   commercial_role_model?: "owner_only" | "standard_profiles" | "governed_roles" | "institutional_governance" | null;
   domains: Array<{
     key: AdministrationV2DomainKey;
