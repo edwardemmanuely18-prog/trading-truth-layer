@@ -735,7 +735,7 @@ export default function InstitutionalProfilePresentation({
 
   // Trust Intelligence is requested only through the exact mapped P12 claim and
   // version. Market contexts are likewise queried for exact mapped P03/P04/P05
-  // claim versions; raw context payloads are intentionally not retained in UI state.
+  // claim identities; raw context payloads are intentionally not retained in UI state.
   useEffect(() => {
     let current = true;
     setTrustIntelligence(null);
@@ -765,7 +765,7 @@ export default function InstitutionalProfilePresentation({
       if (tiResult.status === "fulfilled") {
         const value = tiResult.value;
         if (value.workspace_id === workspaceId && value.claim_id === tiClaim?.claim_id && value.version_number === tiClaim?.version_number) setTrustIntelligence(value);
-        else setTrustIntelligenceError(new Error("Trust Intelligence response did not match the exact mapped claim version."));
+        else setTrustIntelligenceError(new Error("Trust Intelligence response did not match the selected mapped claim."));
       } else setTrustIntelligenceError(tiResult.reason);
     }).finally(() => {
       if (current) setTrustIntelligenceLoading(false);
@@ -793,7 +793,7 @@ export default function InstitutionalProfilePresentation({
               snapshot_hash: value.snapshot_hash,
               created_at: value.created_at,
             });
-          } else errors[target.pillarNumber] = new Error("Market Environment response did not match the exact mapped claim version.");
+          } else errors[target.pillarNumber] = new Error("Market Environment response did not match the selected mapped claim.");
         } else errors[target.pillarNumber] = result.reason;
       });
       setMarketContexts(contexts);
@@ -971,7 +971,7 @@ export default function InstitutionalProfilePresentation({
             <h1 className="mt-3 break-words text-2xl font-semibold tracking-tight sm:text-4xl [overflow-wrap:anywhere]">{subject.display_name}</h1>
             <p className="mt-2 max-w-3xl text-sm leading-6 text-blue-100">Canonical account identity presentation from Institutional Source Topology. This profile does not infer parent institution, account ownership, trading performance, financial position, risk outcomes or verification status beyond explicitly materialized source fields.</p>
             <div className="mt-4 flex flex-wrap gap-2">
-              <span className="rounded-full border border-white/20 bg-white/10 px-3 py-1.5 text-[10px] font-semibold"></span>
+              
               <span className="rounded-full border border-white/20 bg-white/10 px-3 py-1.5 text-[10px] font-semibold">{formatPtlDisplayLabel(account?.identity_state ?? "NOT AVAILABLE")}</span>
               <span className="rounded-full border border-white/20 bg-white/10 px-3 py-1.5 text-[10px] font-semibold">BrokerAccount link not reconciled</span>
             </div>
@@ -1064,7 +1064,7 @@ export default function InstitutionalProfilePresentation({
             <p className="mt-2 max-w-2xl text-sm leading-6 text-blue-100">{subject.description?.trim() || "Institutional profile consolidated from the subject's explicitly connected TTL domain records."}</p>
             <div className="mt-4 flex flex-wrap gap-2">
               <span className="rounded-full border border-white/20 bg-white/10 px-3 py-1.5 text-[10px] font-semibold">{subject.subject_code}</span>
-              <span className="rounded-full border border-white/20 bg-white/10 px-3 py-1.5 text-[10px] font-semibold">Profile version {subject.version}</span>
+              
               <span className="rounded-full border border-white/20 bg-white/10 px-3 py-1.5 text-[10px] font-semibold">{subject.iec_institutional_profile_id ? "IEC identity linked" : "No IEC identity link"}</span>
             </div>
           </div>
@@ -1260,7 +1260,7 @@ export default function InstitutionalProfilePresentation({
           hasTrustAssessment={Boolean(trustIntelligence)}
           ownershipContent={includedSections.some((section) => String(section).toLowerCase() === "ownership_and_structure") ? <PTLOwnershipStructureReadOnly workspaceId={workspaceId} subjectId={subject.subject_id} /> : null}
         /> : null}
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3"><span className="text-[9px] text-slate-500">Configuration version {configuration?.version ?? "Not loaded"}</span><Link href={foundationHref} className="inline-flex items-center gap-1 text-[10px] font-semibold text-blue-700 hover:underline">Manage profile sections <ArrowRight className="h-3 w-3" /></Link></div>
+        <div className="mt-4 flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-3"><Link href={foundationHref} className="inline-flex items-center gap-1 text-[10px] font-semibold text-blue-700 hover:underline">Manage profile sections <ArrowRight className="h-3 w-3" /></Link></div>
       </section>
 
       {isInstitution ? <>
@@ -1279,7 +1279,7 @@ export default function InstitutionalProfilePresentation({
           <article className="rounded-xl border border-slate-200 bg-slate-50 p-4"><div className="flex items-center justify-between gap-2"><h3 className="text-xs font-semibold text-slate-900">Canonical risk assessment</h3><DomainStatus status={riskPillar?.analytics?.available ? "AVAILABLE" : trustIntelligenceError ? domainErrorLabel(trustIntelligenceError) : trustIntelligenceLoading ? "LOADING" : "NOT ESTABLISHED"} /></div><div className="mt-2 text-sm font-semibold text-slate-950">{riskPillar ? pillarState(riskPillar) : "Not established"}</div><PillarSignals pillar={riskPillar} emptyLabel="No institution-specific risk analytical signals are available in the mapped Trust Intelligence projection." /></article>
           <article className="rounded-xl border border-slate-200 bg-slate-50 p-4"><div className="flex items-center justify-between gap-2"><h3 className="text-xs font-semibold text-slate-900">Market Environment claim contexts</h3><DomainStatus status={marketContextLoading ? "LOADING" : marketContexts.length ? "AVAILABLE" : Object.keys(marketContextErrors).length ? "PARTIAL" : "NOT AVAILABLE"} /></div>
             <div className="mt-3 space-y-2">
-              {marketContexts.map((context) => { const isGlobalContext = context.market_scope_code.trim().toUpperCase() === "GLOBAL"; return <div key={`${context.claim_id}-${context.version_number}`} className="rounded-lg border border-slate-200 bg-white p-3"><div className="flex items-center justify-between gap-2"><span className="text-[10px] font-semibold text-slate-900">{marketClaimLabels.get([3, 4, 5].find((pillar) => latestMappedClaim(institutionalClaims, pillar)?.claim_id === context.claim_id) ?? 0) ?? "Mapped claim"}</span><DomainStatus status={marketContextStatusLabel(context)} /></div><div className="mt-1 text-[9px] text-slate-500">Claim {context.claim_id}</div><div className="mt-1 text-[9px] text-slate-500">Scope: {context.market_scope_code} · Dimensions: {context.dimension_codes.length}</div>{isGlobalContext ? <p className="mt-1 text-[9px] leading-4 text-amber-800">Global market context only. This snapshot is not an institution-specific market observation or risk assessment.</p> : null}<div className="mt-1 text-[9px] text-slate-500">Period: {context.scope_period_start ?? "Unspecified"} to {context.scope_period_end ?? "Unspecified"}</div><div className="mt-1 font-mono text-[9px] text-slate-500">Snapshot SHA-256: {abbreviatedHash(context.snapshot_hash)}</div></div>; })}
+              {marketContexts.map((context) => { const isGlobalContext = context.market_scope_code.trim().toUpperCase() === "GLOBAL"; return <div key={`${context.claim_id}-${context.version_number}`} className="rounded-lg border border-slate-200 bg-white p-3"><div className="flex items-center justify-between gap-2"><span className="text-[10px] font-semibold text-slate-900">{marketClaimLabels.get([3, 4, 5].find((pillar) => latestMappedClaim(institutionalClaims, pillar)?.claim_id === context.claim_id) ?? 0) ?? "Mapped claim"}</span><DomainStatus status={marketContextStatusLabel(context)} /></div><div className="mt-1 text-[9px] text-slate-500">Claim {context.claim_id}</div><div className="mt-1 text-[9px] text-slate-500">Scope: {context.market_scope_code} · Dimensions: {context.dimension_codes.length}</div>{isGlobalContext ? <p className="mt-1 text-[9px] leading-4 text-amber-800">Global market context only. This snapshot is not an institution-specific market observation or risk assessment.</p> : null}<div className="mt-1 text-[9px] text-slate-500">Period: {displayDate(context.scope_period_start)} to {displayDate(context.scope_period_end)}</div><div className="mt-1 font-mono text-[9px] text-slate-500">Snapshot SHA-256: {abbreviatedHash(context.snapshot_hash)}</div></div>; })}
               {!marketContexts.length && !marketContextLoading ? <p className="text-[10px] text-slate-500">No matching P03/P04/P05 claim-context snapshots are available for this institution.</p> : null}
               {Object.entries(marketContextErrors).map(([pillar, failure]) => <p key={pillar} className="text-[9px] text-amber-800">P{pillar}: {domainErrorLabel(failure)}. The other market contexts remain independent.</p>)}
             </div>
@@ -1315,7 +1315,7 @@ export default function InstitutionalProfilePresentation({
         <div className="grid gap-3 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]">
           <article className="rounded-xl bg-gradient-to-br from-slate-950 to-blue-950 p-5 text-white"><div className="flex items-center justify-between gap-2"><h3 className="text-xs font-semibold">Canonical Trust Intelligence state</h3><DomainStatus status={trustIntelligence ? "AVAILABLE" : trustIntelligenceError ? domainErrorLabel(trustIntelligenceError) : trustIntelligenceLoading ? "LOADING" : "NOT AVAILABLE"} /></div><div className="mt-4 text-2xl font-semibold">{trustIntelligence ? formatPtlDisplayLabel(trustState) : "Not established"}</div><p className="mt-1 text-[10px] text-blue-200">No numerical score is inferred by this profile.</p><div className="mt-4 grid grid-cols-2 gap-2">{[{label:"Confidence",value:trustConfidence},{label:"Readiness",value:trustReadiness},{label:"Stability",value:trustStability},{label:"Trend",value:trustTrend}].map((item) => <div key={item.label} className="rounded-lg border border-white/10 bg-white/5 p-3"><div className="text-[8px] font-bold uppercase tracking-wide text-blue-200">{item.label}</div><div className="mt-1 text-[11px] font-semibold">{formatPtlDisplayLabel(item.value)}</div></div>)}</div><div className="mt-3 text-[9px] text-blue-200">{tiClaim ? `Mapped P12 claim ${tiClaim.claim_id}` : "No exact P12 claim is mapped to this institutional identity."}</div><div className="mt-1 text-[9px] text-blue-200">Assessment generated: {displayDate(tiGeneratedAt)}</div></article>
           <article className="rounded-xl border border-slate-200 bg-slate-50 p-4"><div className="flex items-center justify-between gap-2"><h3 className="text-xs font-semibold text-slate-900">Lower-pillar analytical intelligence</h3><span className="text-[9px] text-slate-500">Canonical TI response</span></div>{trustSignalEntries.length ? <div className="mt-3 grid gap-2 sm:grid-cols-2">{trustSignalEntries.map(([key, pillar]) => <div key={key} className="rounded-lg border border-slate-200 bg-white p-3"><div className="flex items-center justify-between gap-2"><div className="text-[10px] font-semibold text-slate-900">{formatPtlDisplayLabel(pillar.pillar || key)}</div><DomainStatus status={pillar.analytics?.available ? "AVAILABLE" : "NOT ESTABLISHED"} /></div><div className="mt-1 text-[9px] text-slate-500">{(() => { const analyticsSummary = (pillar.analytics ?? {}) as NonNullable<TrustIntelligencePillarProfile["analytics"]> & { observation_count?: number; computed_observation_count?: number }; return `${analyticsSummary.computed_observation_count ?? 0} computed · ${analyticsSummary.observation_count ?? 0} observations`; })()}</div><div className="mt-1 text-[9px] text-slate-600">{pillarState(pillar)}</div></div>)}</div> : <p className="mt-3 text-[10px] text-slate-500">{trustIntelligenceError ? "The exact mapped Trust Intelligence assessment could not be retrieved for this user." : trustIntelligenceLoading ? "Loading the exact mapped Trust Intelligence assessment…" : "No canonical lower-pillar assessment has been returned."}</p>}
-            <p className="mt-3 text-[9px] leading-4 text-slate-500">{trustIntelligence?.metadata?.methodology_version ? `Methodology: ${trustIntelligence.metadata.methodology_version}. ` : "Methodology not returned. "}Only source-owned analytical signals and states are displayed. Raw evidence or verification references are not reconstructed here.</p>
+            <p className="mt-3 text-[9px] leading-4 text-slate-500">{trustIntelligence?.metadata?.methodology_version ? "Methodology supplied. " : "Methodology not returned. "}Only source-owned analytical signals and states are displayed. Raw evidence or verification references are not reconstructed here.</p>
           </article>
         </div>
         <div className="mt-4 rounded-xl border border-slate-200 bg-white p-4">
