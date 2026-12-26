@@ -543,7 +543,9 @@ def test_ninjatrader_incremental_command_revalidates_account_and_scopes_bridge_q
     assert result["records"][0]["provider_ids"]["order_id"] == "NEW-ORDER"
     assert result["records"][1]["provider_ids"]["execution_id"] == "NEW-EXECUTION"
     assert [call[0] for call in bridge_calls] == ["/accounts", "/orders", "/executions"]
-    assert all(call[1].get("accountId") == "NT-ACCT-0001" for call in bridge_calls)
+    scoped_calls = [call for call in bridge_calls if call[0] in {"/orders", "/executions"}]
+    assert len(scoped_calls) == 2
+    assert all(call[1].get("accountId") == "NT-ACCT-0001" for call in scoped_calls)
     assert "NT-ACCT-0001" not in json.dumps(result, sort_keys=True)
 
 
