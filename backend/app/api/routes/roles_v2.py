@@ -132,7 +132,7 @@ def _workspace_administrator_has_decision_authority(
         .join(WorkspaceAccessProfile, WorkspaceAccessProfile.id == WorkspaceAccessProfileVersion.profile_id)
         .filter(
             WorkspaceAccessProfileVersion.id == assignment.profile_version_id,
-            WorkspaceAccessProfileVersion.status == "published",
+            WorkspaceAccessProfileVersion.status.in_(["published", "retired"]),
             WorkspaceAccessProfile.profile_type == "system",
             WorkspaceAccessProfile.profile_code == "workspace_administrator",
             WorkspaceAccessProfile.workspace_id.is_(None),
