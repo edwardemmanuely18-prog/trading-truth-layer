@@ -92,11 +92,15 @@ def test_operations_migrations_are_ordered_transactional_and_read_only_at_edges(
     assert "feedback_respond_access" in apply
     assert "DECISION_PUBLISHED" in apply
     assert "WITHDRAWAL_REQUESTED" in apply
-    assert "SECURITY_ACCESS" in apply.upper()
+    assert "SECURITY_ACCESS" in apply
+    assert "feedback_investigate_access" in apply
+    assert "ttl_feedback_assignment_select_v1" in apply
+    assert "ttl_feedback_decision_select_v1" in apply.upper()
     assert "REVOKE UPDATE,DELETE ON public.ttl_feedback_decisions_v1" in apply
     assert "CREATE POLICY" not in postcheck.upper()
     assert "GRANT " not in postcheck.upper()
     assert "has_table_privilege" in postcheck
+    assert "feedback_investigate_access" in postcheck
     assert "attachment_runtime=unchanged" in postcheck
 
 
@@ -124,6 +128,7 @@ def test_operation_routes_check_grants_before_setting_platform_rls_context():
     assert 'capability_code="feedback.respond"' in routes
     assert "record_manage=True" in routes
     assert "respond_access=True" in routes
+    assert "investigate_access=True" in routes
 
 
 def test_internal_operations_migration_does_not_enable_attachment_uploads():
@@ -131,3 +136,6 @@ def test_internal_operations_migration_does_not_enable_attachment_uploads():
     assert "ttl_feedback_attachments_v1" not in apply
     routes = (BACKEND_ROOT / "app/api/routes/feedback_centre_v1.py").read_text()
     assert "TTL_FEEDBACK_ATTACHMENT_UPLOAD_ENABLED" in routes
+    context = (BACKEND_ROOT / "app/core/rls_context.py").read_text()
+    assert "feedback_investigate_access" in context
+    assert "feedback_investigate_access=investigate_access" in context
