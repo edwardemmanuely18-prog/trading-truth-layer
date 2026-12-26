@@ -778,7 +778,7 @@ def read_feedback_intelligence_recurring(
 ):
     try:
         _require_feedback_platform_context(
-            db, user_id=current_user.id, capability_code="feedback.analytics.read"
+            db, user_id=current_user.id, capability_code="feedback.investigate", investigate_access=True
         )
         return get_feedback_recurring_clusters(
             db, days=days, min_cluster_size=min_cluster_size, limit=limit
