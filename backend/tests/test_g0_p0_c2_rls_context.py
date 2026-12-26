@@ -138,3 +138,38 @@ def test_context_is_stored_on_session_not_global_state_and_can_be_cleared():
 
     clear_rls_context(first)
     assert RLS_CONTEXT_INFO_KEY not in first.info
+
+
+def test_user_and_workspace_transitions_clear_native_connector_rls_scope():
+    connector_id = "123e4567-e89b-12d3-a456-426614174000"
+
+    user_session = _FakeSession()
+    set_rls_context(
+        user_session,
+        user_id=None,
+        workspace_id=42,
+        provider_connector_id=connector_id,
+    )
+    user_values = set_rls_user_context(user_session, 17)
+    assert user_values["user_id"] == "17"
+    assert user_values["workspace_id"] == ""
+    assert user_values["provider_connector_id"] == ""
+    assert user_values["provider_connector_pairing_challenge_hash"] == ""
+    assert user_values["provider_connector_credential_token_hash"] == ""
+
+    workspace_session = _FakeSession()
+    set_rls_context(
+        workspace_session,
+        user_id=None,
+        workspace_id=None,
+        provider_connector_id=None,
+        provider_connector_pairing_challenge_hash="a" * 64,
+        provider_connector_credential_token_hash="b" * 64,
+    )
+    workspace_values = set_rls_workspace_context(workspace_session, 17, 42)
+    assert workspace_values["user_id"] == "17"
+    assert workspace_values["workspace_id"] == "42"
+    assert workspace_values["provider_connector_id"] == ""
+    assert workspace_values["provider_connector_pairing_challenge_hash"] == ""
+    assert workspace_values["provider_connector_credential_token_hash"] == ""
+
