@@ -41,6 +41,7 @@ from app.services.provider_connections.ctrader_token_lifecycle import (
 )
 from app.services.evidence_acquisition.desktop_trading_engine.adapters.ctrader_adapter import (
     CTraderAdapter,
+    CTraderSdkUnavailableError,
 )
 from app.services.provider_connections.enrollment_v2 import (
     ProviderEnrollmentError,
@@ -434,6 +435,12 @@ class CTraderEnrollmentAdapter:
                 access_token=tokens["access_token"],
                 environment=environment,
             )
+        except CTraderSdkUnavailableError:
+            raise ProviderEnrollmentError(
+                "provider_sdk_unavailable",
+                "The hosted TTL backend does not have the official cTrader Open API SDK available. Redeploy the backend with the cTrader SDK installed before retrying account discovery.",
+                http_status=503,
+            ) from None
         except Exception:
             raise ProviderEnrollmentError(
                 "account_discovery_failed",
