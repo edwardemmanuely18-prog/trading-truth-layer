@@ -216,4 +216,4 @@ check(workspace.includes("Missing or timezone-unqualified time is not replaced w
 check(workspace.includes("exactClaimInternalHref"), "all detail links preserve exact claim and version identity");
 check(!/\b(createPTLSubject|createPTLAccountSubject|activatePTLSubject|updatePTLSubject|createPTLRelationship|savePTLProfileConfiguration|createPTLPublicationDraft|savePTLOwnershipStructureDraft)\s*\(/.test(workspace), "the pillar presentation remains read-only");
 
-console.log(\`PTL-P03 summary-first twelve-pillar profile regression: PASS (\${assertions} assertions)\`);
+console.log(`PTL-P03 summary-first twelve-pillar profile regression: PASS (${assertions} assertions)`);
