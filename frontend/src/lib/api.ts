@@ -2691,6 +2691,9 @@ export type UCSGovernanceHistoryState = {
   reviews: unknown[];
   challenges: unknown[];
   approvals: unknown[];
+  materialization_status?: string | null;
+  record_count?: number | null;
+  generated_at?: string | null;
 };
 
 export type UCSRequirementStatus = {
@@ -10825,6 +10828,23 @@ export const api = {
       `/workspaces/${workspaceId}/claims/${claimId}/ucs${
         query ? `?${query}` : ""
       }`,
+      {
+        method: "GET",
+        cache: "no-store",
+      },
+    );
+  },
+
+  getUcsV2ClaimGovernanceHistory: async (
+    workspaceId: number,
+    claimId: number,
+    versionNumber: number,
+  ): Promise<UCSGovernanceHistoryState> => {
+    const params = new URLSearchParams({
+      version_number: String(versionNumber),
+    });
+    return apiFetch<UCSGovernanceHistoryState>(
+      `/workspaces/${workspaceId}/claims/${claimId}/ucs/governance/history?${params.toString()}`,
       {
         method: "GET",
         cache: "no-store",

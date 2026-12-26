@@ -2,6 +2,10 @@
 
 import { useState } from "react";
 import { apiFetch } from "@/lib/api";
+import {
+  clearCTraderOAuthCallbackContext,
+  rememberCTraderOAuthCallbackContext,
+} from "./ctraderOAuthCallbackContext";
 
 type Environment = "demo" | "live";
 
@@ -25,7 +29,6 @@ type Props = {
   evidenceCategories: string[];
 };
 
-const ENROLLMENT_CONTEXT_KEY = "ttl_ctrader_enrollment_oauth_context";
 const CTRADER_AUTH_ORIGIN = "https://id.ctrader.com";
 const CTRADER_AUTH_PATH = "/my/settings/openapi/grantingaccess/";
 const CALLBACK_PATH = "/ctrader/oauth/callback";
@@ -66,6 +69,7 @@ export default function CTraderEnrollmentDesktopPanel({
 
     setStarting(true);
     setStatus("Creating a temporary, workspace-scoped enrollment…");
+    let pendingState: string | null = null;
 
     try {
       const workspacePath = `/workspaces/${encodeURIComponent(String(workspaceId))}/provider-connections`;
@@ -135,21 +139,23 @@ export default function CTraderEnrollmentDesktopPanel({
         );
       }
 
-      // Only the opaque one-time state and temporary enrollment reference are
-      // kept in this tab. Provider tokens never enter browser storage.
-      window.sessionStorage.setItem(
-        ENROLLMENT_CONTEXT_KEY,
-        JSON.stringify({
+      // Store only the signed one-time state and temporary enrollment reference.
+      // The callback consumes it by exact state match even if Spotware opens
+      // another tab. Provider access/refresh tokens remain server-side.
+      pendingState = state;
+      rememberCTraderOAuthCallbackContext({
+        kind: "enrollment",
+        context: {
           workspace_id: workspaceId,
           enrollment_id: enrollment.enrollment_id,
           state,
-        }),
-      );
+        },
+      });
 
       setStatus("Redirecting to Spotware. Complete the read-only account authorization there…");
       window.location.assign(authorizationUrl.toString());
     } catch (err) {
-      window.sessionStorage.removeItem(ENROLLMENT_CONTEXT_KEY);
+      if (pendingState) clearCTraderOAuthCallbackContext(pendingState);
       setError(err instanceof Error ? err.message : "Unable to start cTrader enrollment.");
       setStatus("");
       setStarting(false);
