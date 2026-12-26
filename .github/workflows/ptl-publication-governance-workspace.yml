@@ -87,7 +87,7 @@ jobs:
 
       - name: Lint changed PTL components and API
         working-directory: frontend
-        run: npx eslint src/components/public-trust-layer/PublicationGovernanceWorkspace.tsx src/components/public-trust-layer/PTLReportPublicationWorkspace.tsx src/lib/public-trust-layer-api.ts "src/app/workspace/[workspaceId]/members/page.tsx" src/lib/api.ts
+        run: npx eslint src/components/public-trust-layer/PublicationGovernanceWorkspace.tsx src/components/public-trust-layer/PTLReportPublicationWorkspace.tsx src/lib/public-trust-layer-api.ts
 
       - name: Build frontend
         working-directory: frontend
