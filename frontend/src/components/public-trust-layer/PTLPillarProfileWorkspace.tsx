@@ -1028,9 +1028,11 @@ function PTLAnalyticsSection({
 }
 
 function PTLEvidenceMarketDependenciesSection({
+  workspaceId,
   selectedClaim,
   readState,
 }: {
+  workspaceId: number;
   selectedClaim: PTLInstitutionalClaim | null;
   readState: PTLPillarProfileReadState | null;
 }) {
@@ -1039,146 +1041,87 @@ function PTLEvidenceMarketDependenciesSection({
   const marketResponse = readState?.marketContext;
   const market = detailRecord(marketResponse?.market_context);
   const dependencies = projection?.dependencies;
-  const evidenceReferences = evidence?.references ?? [];
+  const href = exactClaimInternalHref(workspaceId, selectedClaim);
+  const dependencyCount = dependencies?.relationship_edges_total ??
+    (dependencies ? (dependencies.depends_on?.length ?? 0) + (dependencies.supports?.length ?? 0) + (dependencies.consumed_by?.length ?? 0) : null);
+  const dependencyTopics = [
+    ...(dependencies?.depends_on ?? []).slice(0, 2).map((item) => "Depends on " + displayLabel(detailRecord(item).target_name ?? detailRecord(item).target ?? detailRecord(item).label)),
+    ...(dependencies?.supports ?? []).slice(0, 2).map((item) => "Supports " + displayLabel(detailRecord(item).target_name ?? detailRecord(item).target ?? detailRecord(item).label)),
+  ].slice(0, 3);
+
   return (
     <section id="evidence-market-dependencies" aria-labelledby="evidence-market-dependencies-heading" className="scroll-mt-28 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 id="evidence-market-dependencies-heading" className="text-sm font-semibold text-slate-950">Evidence, Market & Dependencies</h2>
-          <p className="mt-1 text-xs leading-5 text-slate-600">Exact-version Registry references, Market Environment context and canonical claim dependencies. Full evidence records remain in Evidence Registry.</p>
+          <p className="mt-1 text-xs leading-5 text-slate-600">A decision summary of Registry coverage, market context and the claim&apos;s mapped relationships. Source records, vintages and full relationship lineage remain in Claim Internal View.</p>
         </div>
-        <StatusPill>Evidence Registry · Market Environment · Claim Operations</StatusPill>
+        <StatusPill>Canonical source summaries</StatusPill>
       </div>
       {!selectedClaim ? (
-        <div className="mt-4 rounded-xl border border-dashed border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">No exact subject-linked claim version is available for this pillar.</div>
+        <p className="mt-3 text-xs text-slate-600">No exact subject-linked claim version is available.</p>
       ) : readState?.loading ? (
-        <div role="status" className="mt-4 text-xs text-slate-500"><LoaderCircle className="mr-2 inline h-4 w-4 animate-spin" aria-hidden="true" /> Loading exact-version evidence and dependencies…</div>
-      ) : readState?.evidenceDependenciesError ? (
-        <div role="status" className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-950">{readState.evidenceDependenciesError.message}</div>
-      ) : projection ? (
-        <div className="mt-4 space-y-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <StatusPill tone={projection.availability === "AVAILABLE" ? "green" : "amber"}>{projection.availability.replaceAll("_", " ")}</StatusPill>
-            <StatusPill>Claim {projection.claim_id} · v{projection.version_number}</StatusPill>
-            {projection.provenance ? <StatusPill>{String(projection.provenance.provenance_status ?? "Unknown provenance")}</StatusPill> : null}
-          </div>
-          <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-5">
-            <div className="rounded-xl border border-slate-200 p-3">
-              <div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Observed Registry objects</div>
-              <div className="mt-1 text-sm font-semibold text-slate-950">{evidence?.observed_registry_object_count ?? evidence?.reference_count ?? "Not reported"}</div>
-              <div className="text-[9px] text-slate-500">{evidence?.canonical_reference_id_count ?? evidenceReferences.length} eligible IDs · {evidence?.references_returned ?? 0} displayed</div>
-            </div>
-            <div className="rounded-xl border border-slate-200 p-3">
-              <div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Requirement mapping</div>
-              <div className="mt-1 text-sm font-semibold text-slate-950">{evidence?.mapped_required_requirement_count ?? "—"} / {evidence?.required_requirement_count ?? "—"}</div>
-              <div className="text-[9px] text-slate-500">{evidence?.requirement_mapping_coverage_ratio == null ? "Mapping coverage not reported" : `${(evidence.requirement_mapping_coverage_ratio * 100).toFixed(1)}% mapped`}</div>
-            </div>
-            <div className="rounded-xl border border-slate-200 p-3">
-              <div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Eligible requirement support</div>
-              <div className="mt-1 text-sm font-semibold text-slate-950">{evidence?.matched_required_requirement_count ?? "—"} matched</div>
-              <div className="text-[9px] text-slate-500">{evidence?.missing_required_requirement_count ?? "—"} missing · {evidence?.excluded_reference_count ?? "—"} excluded objects</div>
-            </div>
-            <div className="rounded-xl border border-slate-200 p-3">
-              <div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Registry quality / freshness</div>
-              <div className="mt-1 text-sm font-semibold text-slate-950">{evidence?.evidence_quality ?? "Not reported"}</div>
-              <div className="text-[9px] text-slate-500">{evidence?.freshness_status ?? "Freshness not reported"} · {evidence?.reconciliation_status ?? "Reconciliation not reported"}</div>
-            </div>
-            <div className="rounded-xl border border-slate-200 p-3">
-              <div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Market context</div>
-              <div className="mt-1 text-sm font-semibold text-slate-950">{String(marketResponse?.availability ?? (readState?.marketContextError ? "ACCESS_OR_SERVICE_UNAVAILABLE" : "NOT_MATERIALIZED")).replaceAll("_", " ")}</div>
-              <div className="text-[9px] text-slate-500">MARKET_ENVIRONMENT · separate authorization</div>
-            </div>
-          </div>
-          <div className="grid gap-3 lg:grid-cols-2">
-            <div className="rounded-xl border border-slate-200 p-3">
-              <h3 className="text-xs font-semibold text-slate-900">Canonical evidence-class coverage</h3>
-              <div className="mt-2 grid gap-2 sm:grid-cols-2">
-                {[
-                  ["Observed objects", evidence?.object_coverage_ratio],
-                  ["Eligible objects", evidence?.eligible_object_coverage_ratio],
-                  ["Observed required classes", evidence?.evidence_class_coverage_ratio],
-                  ["Eligible required classes", evidence?.eligible_evidence_class_coverage_ratio],
-                ].map(([label, ratio]) => (
-                  <div key={String(label)} className="rounded-lg bg-slate-50 p-2">
-                    <div className="text-[9px] text-slate-500">{label}</div>
-                    <div className="mt-1 text-xs font-semibold text-slate-900">{ratio == null ? "Not reported" : `${(Number(ratio) * 100).toFixed(1)}%`}</div>
-                  </div>
-                ))}
-              </div>
-              <div className="mt-2 text-[9px] leading-4 text-slate-500">
-                Required classes: {evidence?.observed_required_evidence_class_count ?? "—"} observed / {evidence?.eligible_required_evidence_class_count ?? "—"} eligible / {evidence?.required_evidence_class_count ?? "—"} expected.
-                {evidence?.coverage_basis ? ` Basis: ${evidence.coverage_basis}.` : ""}
-              </div>
-            </div>
-            <div className="rounded-xl border border-slate-200 p-3">
-              <h3 className="text-xs font-semibold text-slate-900">Registry requirement exceptions</h3>
-              <div className="mt-2 text-[10px] text-slate-700">Unmapped / non-eligible: {evidence?.unmapped_count ?? "Not reported"} / {evidence?.non_eligible_or_unmapped_count ?? "Not reported"}</div>
-              {evidence?.missing_required?.length ? (
-                <div className="mt-2 rounded-lg bg-amber-50 p-2">
-                  <div className="text-[9px] font-semibold text-amber-950">Missing required classes / requirements</div>
-                  <div className="mt-1 text-[9px] leading-4 text-amber-900">{evidence.missing_required.join(" · ")}</div>
-                </div>
-              ) : null}
-              {evidence?.conflicts?.length ? (
-                <div className="mt-2 rounded-lg bg-amber-50 p-2">
-                  <div className="text-[9px] font-semibold text-amber-950">Registry conflicts</div>
-                  <div className="mt-1 text-[9px] leading-4 text-amber-900">{evidence.conflicts.join(" · ")}</div>
-                </div>
-              ) : null}
-              <div className="mt-2 text-[9px] text-slate-500">Independent sources: {evidence?.independent_source_count ?? "Not explicitly determined"} · Source state: {evidence?.source_count_state ?? "Not reported"}</div>
-            </div>
-          </div>
-          <div className="grid gap-3 lg:grid-cols-2">
-            <div className="rounded-xl border border-slate-200 p-3">
-              <h3 className="text-xs font-semibold text-slate-900">Canonical Registry references</h3>
-              {evidenceReferences.length ? (
-                <div className="mt-2 space-y-2">
-                  {evidenceReferences.map((item) => (
-                    <div key={item.canonical_evidence_id} className="rounded-lg bg-slate-50 p-2">
-                      <div className="break-all text-[10px] font-semibold text-slate-900">{item.canonical_evidence_id}</div>
-                      <div className="mt-1 flex flex-wrap gap-2 text-[9px] text-slate-600"><span>{item.evidence_type}</span><span>v{item.evidence_version}</span><span>{item.lifecycle}</span><span>Hash {item.evidence_hash.slice(0, 12)}…</span></div>
-                    </div>
-                  ))}
-                </div>
-              ) : <p className="mt-2 text-xs text-slate-600">No exact-version Registry object references were returned. This does not establish that no other Registry objects exist outside the materialized claim scope.</p>}
-              {evidence?.notice ? <p className="mt-2 text-[9px] leading-4 text-slate-500">{evidence.notice}</p> : null}
-            </div>
-            <div className="rounded-xl border border-slate-200 p-3">
-              <h3 className="text-xs font-semibold text-slate-900">Market Environment context</h3>
-              <div className="mt-2 grid gap-2 sm:grid-cols-2">
-                {([
-                  ["Market scope", market.market_scope_code],
-                  ["Context status", market.context_status],
-                  ["Period start", market.period_start],
-                  ["Period end", market.period_end],
-                  ["Observation references", market.observation_reference_count],
-                  ["Environment state references", market.environment_state_reference_count],
-                  ["Materialized at", market.materialized_at],
-                ] as Array<[string, unknown]>).map(([label, value]) => <div key={String(label)} className="rounded-lg bg-slate-50 p-2"><div className="text-[9px] text-slate-500">{label}</div><div className="mt-1 break-words text-[10px] font-semibold text-slate-900">{detailText(value)}</div></div>)}
-              </div>
-              {Array.isArray(market.dimension_codes) && market.dimension_codes.length ? <div className="mt-2 flex flex-wrap gap-1">{market.dimension_codes.map((value) => <StatusPill key={String(value)}>{String(value)}</StatusPill>)}</div> : null}
-              {readState?.marketContextError ? <p className="mt-2 text-[9px] leading-4 text-amber-900">{readState.marketContextError.message}</p> : null}
-              {marketResponse?.notice ? <p className="mt-2 text-[9px] leading-4 text-slate-500">{marketResponse.notice}</p> : null}
-            </div>
-          </div>
-          <div className="rounded-xl border border-slate-200 p-3">
-            <h3 className="text-xs font-semibold text-slate-900">Canonical cross-pillar dependencies</h3>
-            {dependencies?.availability === "AVAILABLE" ? (
-              <div className="mt-3 space-y-3">
-                <div className="grid gap-3 lg:grid-cols-2">
-                  <RelationshipItems title="Depends on" items={dependencies.depends_on} />
-                  <RelationshipItems title="Supports" items={dependencies.supports} />
-                  <RelationshipItems title="Consumed by" items={dependencies.consumed_by} />
-                  <RelationshipItems title="Related claims" items={dependencies.related_claims} />
-                </div>
-                <RelationshipEdgeGroups edges={dependencies.relationship_edges} total={dependencies.relationship_edges_total} truncated={dependencies.relationship_edges_truncated} />
-              </div>
-            ) : <p className="mt-2 text-xs text-slate-600">No canonical dependency relationships were reported for this exact snapshot.</p>}
-              {dependencies?.relationship_summary ? <p className="mt-2 text-[10px] leading-5 text-slate-600">{dependencies.relationship_summary}</p> : null}
-          </div>
-        </div>
+        <p role="status" className="mt-3 text-xs text-slate-500">Loading exact-version evidence and context…</p>
       ) : (
-        <div className="mt-4 rounded-xl border border-dashed border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">Evidence, Market Environment and dependency projections are unavailable.</div>
+        <>
+          <div className="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+            <div className="rounded-xl border border-slate-200 p-3">
+              <div className="text-[9px] font-semibold uppercase tracking-wide text-slate-500">Registry population</div>
+              <div className="mt-1 text-xl font-semibold tabular-nums text-slate-950">{summaryValue(evidence?.observed_registry_object_count ?? evidence?.reference_count)}</div>
+              <div className="mt-1 text-[10px] text-slate-500">Observed objects in this claim snapshot</div>
+            </div>
+            <div className="rounded-xl border border-slate-200 p-3">
+              <div className="text-[9px] font-semibold uppercase tracking-wide text-slate-500">Required support</div>
+              <div className="mt-1 text-xl font-semibold tabular-nums text-slate-950">
+                {evidence?.matched_required_requirement_count == null || evidence?.required_requirement_count == null
+                  ? "Not reported"
+                  : evidence.matched_required_requirement_count + " / " + evidence.required_requirement_count}
+              </div>
+              <div className="mt-1 text-[10px] text-slate-500">{summaryValue(evidence?.missing_required_requirement_count, "Missing count not reported")} missing requirements</div>
+            </div>
+            <div className="rounded-xl border border-slate-200 p-3">
+              <div className="text-[9px] font-semibold uppercase tracking-wide text-slate-500">Evidence eligibility</div>
+              <div className="mt-1 text-sm font-semibold text-slate-950">{displayLabel(evidence?.evidence_quality, "Quality not reported")}</div>
+              <div className="mt-1 text-[10px] text-slate-500">{displayLabel(evidence?.freshness_status, "Freshness not reported")}</div>
+            </div>
+            <div className="rounded-xl border border-slate-200 p-3">
+              <div className="text-[9px] font-semibold uppercase tracking-wide text-slate-500">Canonical dependencies</div>
+              <div className="mt-1 text-xl font-semibold tabular-nums text-slate-950">{summaryValue(dependencyCount)}</div>
+              <div className="mt-1 text-[10px] text-slate-500">Reported relationships for this snapshot</div>
+            </div>
+          </div>
+          <div className="mt-3 grid gap-3 lg:grid-cols-2">
+            <article className="rounded-xl border border-slate-200 bg-slate-50/60 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-xs font-semibold text-slate-900">Market Environment</h3>
+                <StatusPill tone={marketResponse?.availability === "AVAILABLE" ? "green" : "slate"}>{displayLabel(marketResponse?.availability, "Not available")}</StatusPill>
+              </div>
+              <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                <div className="rounded-lg bg-white p-2"><div className="text-[9px] text-slate-500">Scope</div><div className="mt-1 text-xs font-semibold text-slate-900">{displayLabel(market.market_scope_code)}</div></div>
+                <div className="rounded-lg bg-white p-2"><div className="text-[9px] text-slate-500">Claim period</div><div className="mt-1 text-xs font-semibold text-slate-900">{summaryPeriod({start:market.period_start,end:market.period_end})}</div></div>
+                <div className="rounded-lg bg-white p-2"><div className="text-[9px] text-slate-500">Observation references</div><div className="mt-1 text-xs font-semibold text-slate-900">{summaryValue(market.observation_reference_count, "Not reported")}</div></div>
+                <div className="rounded-lg bg-white p-2"><div className="text-[9px] text-slate-500">Environment states</div><div className="mt-1 text-xs font-semibold text-slate-900">{summaryValue(market.environment_state_reference_count, "Not reported")}</div></div>
+              </div>
+              {readState?.marketContextError ? <p className="mt-2 text-[10px] leading-4 text-amber-900">{readState.marketContextError.message}</p> : null}
+              {marketResponse?.notice ? <p className="mt-2 text-[9px] leading-4 text-slate-500">{marketResponse.notice}</p> : null}
+            </article>
+            <article className="rounded-xl border border-slate-200 bg-slate-50/60 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-xs font-semibold text-slate-900">Cross-pillar relationships</h3>
+                <StatusPill>{dependencies?.availability ?? "NOT_REPORTED"}</StatusPill>
+              </div>
+              {dependencies?.relationship_summary ? <p className="mt-2 text-xs leading-5 text-slate-700">{dependencies.relationship_summary}</p> : null}
+              {dependencyTopics.length ? (
+                <ul className="mt-2 space-y-1">
+                  {dependencyTopics.map((topic, index) => <li key={index} className="rounded-lg bg-white px-2.5 py-2 text-[10px] text-slate-700">{topic}</li>)}
+                </ul>
+              ) : <p className="mt-2 text-xs text-slate-600">No relationship summary was returned for this exact snapshot.</p>}
+              {dependencies?.relationship_edges_truncated ? <p className="mt-2 text-[9px] text-amber-900">The canonical relationship projection is bounded.</p> : null}
+            </article>
+          </div>
+          {evidence?.notice ? <p className="mt-2 text-[9px] leading-4 text-slate-500">{evidence.notice}</p> : null}
+          {href ? <div className="mt-4 flex justify-end"><Link href={href} className="inline-flex rounded-lg bg-slate-950 px-3 py-2 text-[10px] font-semibold text-white">Open evidence, market context & dependencies</Link></div> : null}
+        </>
       )}
     </section>
   );
