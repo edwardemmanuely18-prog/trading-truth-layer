@@ -160,14 +160,72 @@ def _discover_mt5_inventory(
     )
     if not isinstance(projected_provider, dict):
         raise MT5AcquisitionError("mt5_inventory_invalid", "The current MT5 Agent inventory could not be validated.")
-    encoded_inventory = json.dumps(
-        projection,
+    # Use the exact inventory snapshot acknowledged by TTL. A new discovery
+    # projection has a new timestamp and must not create a new fingerprint
+    # every time a queued connector command is executed.
+    last_projection = state.get("last_inventory_projection")
+    last_inventory_sha256 = str(state.get("last_inventory_sha256") or "")
+    if not isinstance(last_projection, dict) or (
+        len(last_inventory_sha256) != 64
+        or any(character not in "0123456789abcdef" for character in last_inventory_sha256)
+    ):
+        raise MT5AcquisitionError(
+            "mt5_inventory_snapshot_not_published",
+            "Refresh and acknowledge the Agent inventory before executing MT5 connector commands.",
+        )
+    encoded_last_inventory = json.dumps(
+        last_projection,
         sort_keys=True,
         separators=(",", ":"),
         ensure_ascii=False,
     ).encode("utf-8")
-    inventory_sha256 = hashlib.sha256(encoded_inventory).hexdigest()
-    return projected_provider, provider, report, salt, inventory_sha256
+    computed_last_hash = hashlib.sha256(encoded_last_inventory).hexdigest()
+    if not hmac.compare_digest(computed_last_hash, last_inventory_sha256):
+        raise MT5AcquisitionError(
+            "mt5_inventory_snapshot_invalid",
+            "The acknowledged Agent inventory snapshot failed its integrity check.",
+        )
+    last_provider = next(
+        (
+            item for item in last_projection.get("providers", [])
+            if isinstance(item, dict) and item.get("provider_key") == "mt5"
+        ),
+        None,
+    )
+    if not isinstance(last_provider, dict):
+        raise MT5AcquisitionError(
+            "mt5_inventory_snapshot_invalid",
+            "The acknowledged Agent inventory contains no MT5 provider record.",
+        )
+    current_installations = {
+        str(item.get("installation_id"))
+        for item in projected_provider.get("installations", [])
+        if isinstance(item, dict)
+    }
+    acknowledged_installations = {
+        str(item.get("installation_id"))
+        for item in last_provider.get("installations", [])
+        if isinstance(item, dict)
+    }
+    current_accounts = {
+        (str(item.get("account_ref")), str(item.get("installation_ref")))
+        for item in projected_provider.get("accounts", [])
+        if isinstance(item, dict)
+    }
+    acknowledged_accounts = {
+        (str(item.get("account_ref")), str(item.get("installation_ref")))
+        for item in last_provider.get("accounts", [])
+        if isinstance(item, dict)
+    }
+    if (
+        not current_installations.issubset(acknowledged_installations)
+        or not current_accounts.issubset(acknowledged_accounts)
+    ):
+        raise MT5AcquisitionError(
+            "mt5_inventory_changed",
+            "MT5 installations or accounts changed after the last acknowledged Agent inventory. Refresh and approve the current inventory again.",
+        )
+    return projected_provider, provider, report, salt, last_inventory_sha256
 
 
 def _discover_selected_terminal(
@@ -422,10 +480,23 @@ def _mt5_records_from_evidence_payload(
         for key in keys:
             value = source.get(key)
             if isinstance(value, str) and value.strip():
-                parsed = _utc(datetime.fromisoformat(value.replace("Z", "+00:00"))) if "T" in value else None
-                if parsed:
-                    return parsed
-        return now
+                try:
+                    parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+                except ValueError as exc:
+                    raise MT5AcquisitionError(
+                        "mt5_event_timestamp_invalid",
+                        f"MT5 evidence field '{key}' contains an invalid timestamp.",
+                    ) from exc
+                if parsed.tzinfo is None or parsed.utcoffset() is None:
+                    raise MT5AcquisitionError(
+                        "mt5_event_timestamp_timezone_missing",
+                        f"MT5 evidence field '{key}' must include an explicit timezone.",
+                    )
+                return _utc(parsed)
+        raise MT5AcquisitionError(
+            "mt5_event_timestamp_missing",
+            f"MT5 evidence is missing its provider event timestamp ({', '.join(keys)}).",
+        )
 
     def _append(
         evidence_type: str,
@@ -476,7 +547,6 @@ def _mt5_records_from_evidence_payload(
             instrument={},
             trading=account_trading,
             raw_payload={"account": account, "financial": financial},
-            custom_fields={"account_state": _text(account, "account_state") or environment},
         )
 
     financial_types = (
