@@ -180,7 +180,7 @@ def test_decision_routes_use_workspace_administrator_delegation_not_generic_appr
 
     assert 'WorkspaceAccessProfile.profile_code == "workspace_administrator"' in source
     assert 'WorkspaceAccessProfileDomainGrant.access_level == "operating"' in source
-    assert 'WorkspaceDomainAccessGrant.access_level,' in source
+    assert 'level = str(grant.access_level or "").strip().lower()' in source
     assert 'return effective_levels == {"operating"}' in source
     assert 'WorkspaceAccessScopeAssignment.scope_kind == "workspace"' in source
     assert '"can_approve_elevated_permissions": _workspace_administrator_has_decision_authority' in source
