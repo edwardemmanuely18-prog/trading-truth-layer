@@ -9,7 +9,7 @@ import {
 } from "../lib/api";
 import { formatWorkspaceRelationship } from "../lib/active-workspace-context";
 import { getWorkspaceNavigationEntitlementsV2 } from "@/lib/billing-v2-api";
-import { getMyWorkspaceAuthorizationV2 } from "../lib/active-workspace-api";
+import { getWorkspaceLandingPath } from "../lib/active-workspace-api";
 import { useAuth } from "./AuthProvider";
 import LogoutButton from "./LogoutButton";
 import { Bell, Fingerprint, Lock, MonitorSmartphone } from "lucide-react";
@@ -532,11 +532,12 @@ export default function Navbar({ workspaceId }: Props) {
     setWorkspaceSwitchError(null);
     setWorkspaceSwitchingTo(nextWorkspaceId);
     try {
-      // Preflight the existing read-only workspace-access endpoint. The selector never chooses a role.
-      await getMyWorkspaceAuthorizationV2(nextWorkspaceId);
+      // Resolve the destination from the selected workspace's effective
+      // domain, capability and current page-entitlement decisions.
+      const landingPath = await getWorkspaceLandingPath(nextWorkspaceId);
       setStoredActiveWorkspaceId(nextWorkspaceId);
       setStoredWorkspaceId(nextWorkspaceId);
-      router.push(`/workspace/${nextWorkspaceId}/dashboard`);
+      router.push(landingPath);
     } catch {
       setWorkspaceSwitchError("We could not confirm your access to that workspace, so no switch was made. You remain in your current workspace. Ask the workspace administrator to review your membership and access.");
     } finally {
