@@ -910,14 +910,26 @@ def test_feedback_centre_routes_are_feature_gated_and_inventoried():
         row for row in inventory["routes"]
         if row.get("module") == "app.api.routes.feedback_centre_v1"
     ]
-    assert len(feedback) == 12
+    assert len(feedback) == 20
 
     customer = [row for row in feedback if row["security_class"] == "workspace_user"]
     platform = [row for row in feedback if row["authorization_scope"] == "platform_feedback_manage_grant"]
     assert len(customer) == 10
-    assert len(platform) == 2
+    assert len(platform) == 10
     assert all(row["coverage_status"] == "existing_v2_dependency_review" for row in customer)
     assert all(row["resolved_dependency_names"] == ["require_v2_workspace_access"] for row in customer)
     assert all(row["coverage_status"] == "auth_route_contract_review_required" for row in platform)
-    assert inventory["route_registration_count"] == 738
-    assert inventory["unique_method_path_count"] == 734
+    assert inventory["route_registration_count"] == 746
+    assert inventory["unique_method_path_count"] == 742
+    expected_operations = {
+        ("GET", "/api/platform/feedback/v1/overview"),
+        ("GET", "/api/platform/feedback/v1/items/{feedback_id}"),
+        ("PATCH", "/api/platform/feedback/v1/items/{feedback_id}/triage"),
+        ("PUT", "/api/platform/feedback/v1/items/{feedback_id}/assignment"),
+        ("POST", "/api/platform/feedback/v1/items/{feedback_id}/internal-notes"),
+        ("POST", "/api/platform/feedback/v1/items/{feedback_id}/responses"),
+        ("POST", "/api/platform/feedback/v1/items/{feedback_id}/decisions"),
+        ("POST", "/api/platform/feedback/v1/items/{feedback_id}/transitions"),
+    }
+    actual_operations = {(row["method"], row["path"]) for row in platform}
+    assert expected_operations.issubset(actual_operations)
