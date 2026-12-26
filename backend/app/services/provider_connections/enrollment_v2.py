@@ -1442,12 +1442,16 @@ class ProviderEnrollmentService:
         supplied_hash = hashlib.sha256(token.encode("utf-8")).hexdigest() if token else ""
         stored_hash = str(connector.credential_token_hash or "")
         if (
-            connector.status not in {"paired", "connected", "degraded", "disconnected"}
+            connector.status not in {"paired", "connected", "degraded", "disconnected", "reauth_required"}
             or not stored_hash
             or not hmac.compare_digest(stored_hash, supplied_hash)
         ):
             raise ProviderEnrollmentError("connector_credential_invalid", "The connector credential is invalid or revoked.", http_status=401)
-        if connector.credential_expires_at is None or _is_expired(connector.credential_expires_at):
+        if (
+            connector.status == "reauth_required"
+            or connector.credential_expires_at is None
+            or _is_expired(connector.credential_expires_at)
+        ):
             connector.status = "reauth_required"
             connector.credential_token_hash = None
             connector.updated_at = _utcnow()
