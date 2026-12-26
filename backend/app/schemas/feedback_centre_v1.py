@@ -284,7 +284,7 @@ class FeedbackOperationsCustomerResponseCreate(BaseModel):
 class FeedbackOperationsTransitionCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     expected_row_version: int = Field(ge=1)
-    to_status: Literal["TRIAGE", "UNDER_REVIEW", "INVESTIGATION", "AWAITING_SUBMITTER", "ACTION_TRACKING", "RESOLVED", "CLOSED"]
+    to_status: Literal["TRIAGE", "UNDER_REVIEW", "INVESTIGATION", "AWAITING_SUBMITTER", "ACTION_TRACKING", "RESOLVED", "DUPLICATE", "CLOSED"]
     customer_visible: bool = True
     customer_summary: str | None = Field(default=None, max_length=500)
     internal_reason: str = Field(min_length=3, max_length=1000)

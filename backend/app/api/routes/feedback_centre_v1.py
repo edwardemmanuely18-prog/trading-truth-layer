@@ -40,6 +40,15 @@ from app.schemas.feedback_centre_v1 import (
     FeedbackPageResponse,
     FeedbackQueueItemResponse,
     FeedbackWithdrawalResponse,
+    FeedbackOperationsTriageUpdate,
+    FeedbackOperationsAssignmentCreate,
+    FeedbackOperationsInternalNoteCreate,
+    FeedbackOperationsDecisionCreate,
+    FeedbackOperationsCustomerResponseCreate,
+    FeedbackOperationsTransitionCreate,
+    FeedbackOperationsOverviewResponse,
+    FeedbackOperationsItemResponse,
+    FeedbackOperationsResponseMessage,
 )
 from app.services.authorization_v2.capabilities import FEEDBACK_SHARED_READ
 from app.services.feedback_centre_v1.forms import validate_form_version
@@ -70,6 +79,15 @@ from app.services.feedback_centre_v1.service import (
     get_active_feedback_form_catalogue,
     list_customer_feedback,
     list_platform_feedback_queue,
+    get_platform_feedback_overview,
+    get_platform_feedback_item,
+    list_platform_feedback_operations_queue,
+    update_platform_feedback_triage,
+    assign_platform_feedback_item,
+    add_platform_feedback_internal_note,
+    add_platform_feedback_customer_response,
+    record_platform_feedback_decision,
+    transition_platform_feedback_item,
     require_active_platform_feedback_grant,
     request_customer_feedback_withdrawal,
 )
@@ -92,6 +110,52 @@ router = APIRouter(
 def _require_matching_workspace(workspace_id: int, access: V2WorkspaceAuthorization) -> None:
     if access.workspace_id != workspace_id or access.user_id != access.user.id:
         raise HTTPException(status_code=403, detail={"code": "FEEDBACK_WORKSPACE_CONTEXT_MISMATCH"})
+
+
+def _require_feedback_platform_context(db: Session, *, user_id: int, capability_code: str, record_manage: bool = False, respond_access: bool = False) -> None:
+    require_active_platform_feedback_grant(db, user_id=user_id, capability_code=capability_code)
+    security_access = False
+    security_capability = "feedback.security.manage" if record_manage else "feedback.security.read"
+    try:
+        require_active_platform_feedback_grant(db, user_id=user_id, capability_code=security_capability)
+        security_access = True
+    except FeedbackAccessDenied:
+        pass
+    set_rls_feedback_context(db, platform_access=True, record_manage=record_manage, respond_access=respond_access, security_access=security_access)
+
+
+def _require_feedback_platform_detail_context(db: Session, *, user_id: int) -> None:
+    capabilities = ("feedback.triage", "feedback.assign", "feedback.investigate", "feedback.decide", "feedback.respond", "feedback.security.read")
+    matched = None
+    for capability in capabilities:
+        try:
+            require_active_platform_feedback_grant(db, user_id=user_id, capability_code=capability)
+            matched = capability
+            break
+        except FeedbackAccessDenied:
+            continue
+    if matched is None:
+        raise FeedbackAccessDenied("FEEDBACK_PLATFORM_CAPABILITY_REQUIRED")
+    security_access = matched == "feedback.security.read"
+    if not security_access:
+        try:
+            require_active_platform_feedback_grant(db, user_id=user_id, capability_code="feedback.security.read")
+            security_access = True
+        except FeedbackAccessDenied:
+            pass
+    set_rls_feedback_context(db, platform_access=True, security_access=security_access)
+
+
+def _platform_feedback_http_error(exc: Exception) -> HTTPException:
+    if isinstance(exc, FeedbackNotFound):
+        return HTTPException(status_code=404, detail={"code": "FEEDBACK_NOT_FOUND"})
+    if isinstance(exc, FeedbackConflict):
+        return HTTPException(status_code=409, detail={"code": str(exc)})
+    if isinstance(exc, FeedbackAccessDenied):
+        return HTTPException(status_code=403, detail={"code": "FEEDBACK_PLATFORM_GRANT_REQUIRED"})
+    if isinstance(exc, ValueError):
+        return HTTPException(status_code=422, detail={"code": str(exc)})
+    raise exc
 
 
 def _require_shared_access(access: V2WorkspaceAuthorization) -> None:
@@ -495,28 +559,151 @@ def feedback_attachment_runtime_preflight(
     response_model=list[FeedbackQueueItemResponse],
 )
 def read_platform_feedback_queue(
-    queue_key: Literal["all", "new", "under-review", "investigation"] = "new",
+    queue_key: Literal["all", "new", "triage", "under-review", "investigation", "awaiting-submitter", "action-tracking", "resolved", "unassigned", "priority"] = "new",
     limit: int = Query(50, ge=1, le=100),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    status_by_queue = {
-        "all": None,
-        "new": "RECEIVED",
-        "under-review": "UNDER_REVIEW",
-        "investigation": "INVESTIGATION",
-    }
     try:
-        require_active_platform_feedback_grant(
-            db, user_id=current_user.id, capability_code="feedback.triage"
+        _require_feedback_platform_context(db, user_id=current_user.id, capability_code="feedback.triage")
+        return list_platform_feedback_operations_queue(db, queue_key=queue_key, limit=limit)
+    except (FeedbackAccessDenied, FeedbackNotFound, FeedbackConflict, ValueError) as exc:
+        raise _platform_feedback_http_error(exc) from exc
+
+
+@router.get("/platform/feedback/v1/overview", response_model=FeedbackOperationsOverviewResponse)
+def read_platform_feedback_overview(
+    db: Session = Depends(get_db), current_user: User = Depends(get_current_user)
+):
+    try:
+        _require_feedback_platform_context(db, user_id=current_user.id, capability_code="feedback.triage")
+        return get_platform_feedback_overview(db)
+    except (FeedbackAccessDenied, FeedbackNotFound, FeedbackConflict, ValueError) as exc:
+        raise _platform_feedback_http_error(exc) from exc
+
+
+@router.get("/platform/feedback/v1/items/{feedback_id}", response_model=FeedbackOperationsItemResponse)
+def read_platform_feedback_item(
+    feedback_id: UUID, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)
+):
+    try:
+        _require_feedback_platform_detail_context(db, user_id=current_user.id)
+        item = get_platform_feedback_item(db, feedback_id=feedback_id)
+        if item is None:
+            raise FeedbackNotFound("FEEDBACK_NOT_FOUND")
+        return item
+    except (FeedbackAccessDenied, FeedbackNotFound, FeedbackConflict, ValueError) as exc:
+        raise _platform_feedback_http_error(exc) from exc
+
+
+@router.patch("/platform/feedback/v1/items/{feedback_id}/triage", response_model=FeedbackOperationsItemResponse)
+def update_platform_feedback_triage_route(
+    feedback_id: UUID, payload: FeedbackOperationsTriageUpdate,
+    db: Session = Depends(get_db), current_user: User = Depends(get_current_user)
+):
+    try:
+        _require_feedback_platform_context(db, user_id=current_user.id, capability_code="feedback.triage", record_manage=True)
+        return update_platform_feedback_triage(
+            db, feedback_id=feedback_id, actor_user_id=current_user.id,
+            expected_row_version=payload.expected_row_version,
+            internal_priority=payload.internal_priority, internal_severity=payload.internal_severity
         )
-        set_rls_feedback_context(db, platform_access=True)
-        return list_platform_feedback_queue(
-            db,
-            status_code=status_by_queue[queue_key],
-            limit=limit,
+    except (FeedbackAccessDenied, FeedbackNotFound, FeedbackConflict, ValueError) as exc:
+        raise _platform_feedback_http_error(exc) from exc
+
+
+@router.put("/platform/feedback/v1/items/{feedback_id}/assignment", response_model=FeedbackOperationsItemResponse)
+def assign_platform_feedback_item_route(
+    feedback_id: UUID, payload: FeedbackOperationsAssignmentCreate,
+    db: Session = Depends(get_db), current_user: User = Depends(get_current_user)
+):
+    try:
+        _require_feedback_platform_context(db, user_id=current_user.id, capability_code="feedback.assign", record_manage=True)
+        return assign_platform_feedback_item(
+            db, feedback_id=feedback_id, actor_user_id=current_user.id,
+            expected_row_version=payload.expected_row_version, assigned_user_id=payload.assigned_user_id,
+            assigned_team_code=payload.assigned_team_code, assignment_reason=payload.assignment_reason
         )
-    except FeedbackAccessDenied as exc:
-        raise HTTPException(status_code=403, detail={"code": "FEEDBACK_PLATFORM_GRANT_REQUIRED"}) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail={"code": str(exc)}) from exc
+    except (FeedbackAccessDenied, FeedbackNotFound, FeedbackConflict, ValueError) as exc:
+        raise _platform_feedback_http_error(exc) from exc
+
+
+@router.post("/platform/feedback/v1/items/{feedback_id}/internal-notes", response_model=FeedbackOperationsItemResponse)
+def create_platform_feedback_internal_note_route(
+    feedback_id: UUID, payload: FeedbackOperationsInternalNoteCreate,
+    db: Session = Depends(get_db), current_user: User = Depends(get_current_user)
+):
+    try:
+        _require_feedback_platform_context(db, user_id=current_user.id, capability_code="feedback.investigate", record_manage=True)
+        return add_platform_feedback_internal_note(
+            db, feedback_id=feedback_id, actor_user_id=current_user.id,
+            expected_row_version=payload.expected_row_version, note=payload.note
+        )
+    except (FeedbackAccessDenied, FeedbackNotFound, FeedbackConflict, ValueError) as exc:
+        raise _platform_feedback_http_error(exc) from exc
+
+
+@router.post("/platform/feedback/v1/items/{feedback_id}/responses", response_model=FeedbackOperationsResponseMessage)
+def create_platform_feedback_response_route(
+    feedback_id: UUID, payload: FeedbackOperationsCustomerResponseCreate,
+    db: Session = Depends(get_db), current_user: User = Depends(get_current_user)
+):
+    try:
+        _require_feedback_platform_context(
+            db, user_id=current_user.id, capability_code="feedback.respond", record_manage=True, respond_access=True
+        )
+        return add_platform_feedback_customer_response(
+            db, feedback_id=feedback_id, actor_user_id=current_user.id,
+            expected_row_version=payload.expected_row_version, body_text=payload.body_text
+        )
+    except (FeedbackAccessDenied, FeedbackNotFound, FeedbackConflict, ValueError) as exc:
+        raise _platform_feedback_http_error(exc) from exc
+
+
+@router.post("/platform/feedback/v1/items/{feedback_id}/decisions", response_model=FeedbackOperationsItemResponse)
+def record_platform_feedback_decision_route(
+    feedback_id: UUID, payload: FeedbackOperationsDecisionCreate,
+    db: Session = Depends(get_db), current_user: User = Depends(get_current_user)
+):
+    try:
+        _require_feedback_platform_context(
+            db, user_id=current_user.id, capability_code="feedback.decide",
+            record_manage=True, respond_access=payload.customer_visible
+        )
+        if payload.customer_visible:
+            require_active_platform_feedback_grant(db, user_id=current_user.id, capability_code="feedback.respond")
+        return record_platform_feedback_decision(
+            db, feedback_id=feedback_id, actor_user_id=current_user.id,
+            expected_row_version=payload.expected_row_version, decision_code=payload.decision_code,
+            internal_rationale=payload.internal_rationale, customer_visible=payload.customer_visible,
+            customer_rationale=payload.customer_rationale
+        )
+    except (FeedbackAccessDenied, FeedbackNotFound, FeedbackConflict, ValueError) as exc:
+        raise _platform_feedback_http_error(exc) from exc
+
+
+@router.post("/platform/feedback/v1/items/{feedback_id}/transitions", response_model=FeedbackOperationsItemResponse)
+def transition_platform_feedback_item_route(
+    feedback_id: UUID, payload: FeedbackOperationsTransitionCreate,
+    db: Session = Depends(get_db), current_user: User = Depends(get_current_user)
+):
+    required_grant = (
+        "feedback.triage" if payload.to_status in {"TRIAGE", "UNDER_REVIEW"}
+        else "feedback.decide" if payload.to_status in {"RESOLVED", "DUPLICATE", "CLOSED"}
+        else "feedback.investigate"
+    )
+    try:
+        _require_feedback_platform_context(
+            db, user_id=current_user.id, capability_code=required_grant,
+            record_manage=True, respond_access=payload.customer_visible
+        )
+        if payload.customer_visible:
+            require_active_platform_feedback_grant(db, user_id=current_user.id, capability_code="feedback.respond")
+        return transition_platform_feedback_item(
+            db, feedback_id=feedback_id, actor_user_id=current_user.id,
+            expected_row_version=payload.expected_row_version, to_status=payload.to_status,
+            customer_visible=payload.customer_visible, customer_summary=payload.customer_summary,
+            internal_reason=payload.internal_reason
+        )
+    except (FeedbackAccessDenied, FeedbackNotFound, FeedbackConflict, ValueError) as exc:
+        raise _platform_feedback_http_error(exc) from exc

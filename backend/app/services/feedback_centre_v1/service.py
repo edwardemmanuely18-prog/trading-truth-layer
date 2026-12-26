@@ -18,7 +18,6 @@ from sqlalchemy.orm import Session
 from app.models.feedback_centre_v1 import (
     FeedbackAttachmentV1,
     FeedbackAssignmentV1,
-    FeedbackAttachmentV1,
     FeedbackCategoryV1,
     FeedbackDecisionV1,
     FeedbackEventV1,
@@ -1211,9 +1210,9 @@ def list_platform_feedback_queue(
 
 _FEEDBACK_ALLOWED_TRANSITIONS = {
     "RECEIVED": {"TRIAGE"},
-    "TRIAGE": {"UNDER_REVIEW", "INVESTIGATION", "AWAITING_SUBMITTER", "RESOLVED"},
-    "UNDER_REVIEW": {"INVESTIGATION", "AWAITING_SUBMITTER", "ACTION_TRACKING", "RESOLVED"},
-    "INVESTIGATION": {"UNDER_REVIEW", "AWAITING_SUBMITTER", "ACTION_TRACKING", "RESOLVED"},
+    "TRIAGE": {"UNDER_REVIEW", "INVESTIGATION", "AWAITING_SUBMITTER", "RESOLVED", "DUPLICATE"},
+    "UNDER_REVIEW": {"INVESTIGATION", "AWAITING_SUBMITTER", "ACTION_TRACKING", "RESOLVED", "DUPLICATE"},
+    "INVESTIGATION": {"UNDER_REVIEW", "AWAITING_SUBMITTER", "ACTION_TRACKING", "RESOLVED", "DUPLICATE"},
     "AWAITING_SUBMITTER": {"UNDER_REVIEW", "INVESTIGATION", "ACTION_TRACKING", "RESOLVED"},
     "ACTION_TRACKING": {"INVESTIGATION", "AWAITING_SUBMITTER", "RESOLVED"},
     "RESOLVED": {"INVESTIGATION", "ACTION_TRACKING", "CLOSED"},
@@ -1542,6 +1541,8 @@ def add_platform_feedback_internal_note(
     clean_note = note.strip()
     if not clean_note:
         raise ValueError("FEEDBACK_INTERNAL_NOTE_REQUIRED")
+    if len(clean_note.encode("utf-8")) > 3500:
+        raise ValueError("FEEDBACK_INTERNAL_NOTE_TOO_LARGE")
     item.row_version += 1
     item.updated_at = _utcnow()
     _add_platform_feedback_event(
