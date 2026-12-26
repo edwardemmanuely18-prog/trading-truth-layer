@@ -15,17 +15,10 @@ from sqlalchemy import and_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.models.feedback_centre_v1 import (
-    FeedbackItemV1,
-    FeedbackLinkV1,
-    FeedbackSatisfactionV1,
-)
 from app.services.audit_service import log_audit_event
 from app.services.feedback_centre_v1.service import (
     FeedbackConflict,
     FeedbackNotFound,
-    _add_platform_feedback_event,
-    _audit_platform_feedback_action,
 )
 
 _LINK_KINDS = {
@@ -34,6 +27,18 @@ _LINK_KINDS = {
 }
 _TARGET_SYSTEMS = {"github", "linear", "jira", "azure_devops", "internal", "other"}
 _IDEMPOTENCY_RE = re.compile(r"^[A-Za-z0-9._:-]{16,128}$")
+
+
+def _load_feedback_models():
+    # Keep route-module import safe for tests and runtime paths that substitute
+    # the Feedback Centre service. ORM models are loaded only when a new
+    # product-improvement/satisfaction operation executes.
+    from app.models.feedback_centre_v1 import (
+        FeedbackItemV1,
+        FeedbackLinkV1,
+        FeedbackSatisfactionV1,
+    )
+    return FeedbackItemV1, FeedbackLinkV1, FeedbackSatisfactionV1
 
 
 def _utcnow() -> datetime:
@@ -88,6 +93,7 @@ def validate_feedback_link_target(
 
 
 def _platform_item_locked(db: Session, feedback_id: UUID) -> FeedbackItemV1:
+    FeedbackItemV1, _FeedbackLinkV1, _FeedbackSatisfactionV1 = _load_feedback_models()
     item = (
         db.query(FeedbackItemV1)
         .filter(
@@ -122,6 +128,7 @@ def _link_projection(link: FeedbackLinkV1) -> dict:
 
 
 def list_feedback_improvement_links(db: Session, *, feedback_id: UUID) -> dict:
+    FeedbackItemV1, FeedbackLinkV1, _FeedbackSatisfactionV1 = _load_feedback_models()
     item = (
         db.query(FeedbackItemV1)
         .filter(
@@ -149,6 +156,10 @@ def _record_link_activity(
     db: Session, *, item: FeedbackItemV1, actor_user_id: int,
     link: FeedbackLinkV1, event_code: str, audit_event_type: str,
 ) -> None:
+    from app.services.feedback_centre_v1.service import (
+        _add_platform_feedback_event,
+        _audit_platform_feedback_action,
+    )
     _add_platform_feedback_event(
         db,
         item=item,
@@ -178,6 +189,7 @@ def create_feedback_improvement_link(
     expected_row_version: int, link_kind: str, target_system: str,
     target_reference: str, target_uri: str | None,
 ) -> dict:
+    _FeedbackItemV1, FeedbackLinkV1, _FeedbackSatisfactionV1 = _load_feedback_models()
     item = _platform_item_locked(db, feedback_id)
     _check_version(item, expected_row_version)
     kind, system, reference, uri = validate_feedback_link_target(
@@ -228,6 +240,7 @@ def retire_feedback_improvement_link(
     db: Session, *, feedback_id: UUID, link_id: UUID,
     actor_user_id: int, expected_row_version: int,
 ) -> dict:
+    _FeedbackItemV1, FeedbackLinkV1, _FeedbackSatisfactionV1 = _load_feedback_models()
     item = _platform_item_locked(db, feedback_id)
     _check_version(item, expected_row_version)
     link = (
@@ -261,6 +274,7 @@ def retire_feedback_improvement_link(
 def _customer_item_locked(
     db: Session, *, workspace_id: int, user_id: int, feedback_id: UUID
 ) -> FeedbackItemV1:
+    FeedbackItemV1, _FeedbackLinkV1, _FeedbackSatisfactionV1 = _load_feedback_models()
     item = (
         db.query(FeedbackItemV1)
         .filter(
@@ -292,6 +306,7 @@ def _satisfaction_projection(feedback_id: UUID, item: FeedbackItemV1, response: 
 def get_customer_feedback_satisfaction(
     db: Session, *, workspace_id: int, user_id: int, feedback_id: UUID
 ) -> dict:
+    _FeedbackItemV1, _FeedbackLinkV1, FeedbackSatisfactionV1 = _load_feedback_models()
     item = _customer_item_locked(
         db, workspace_id=workspace_id, user_id=user_id, feedback_id=feedback_id
     )
@@ -323,6 +338,7 @@ def submit_customer_feedback_satisfaction(
     db: Session, *, workspace_id: int, user_id: int, feedback_id: UUID,
     idempotency_key: str, rating: int, is_helpful: bool | None, comment: str | None,
 ) -> dict:
+    _FeedbackItemV1, _FeedbackLinkV1, FeedbackSatisfactionV1 = _load_feedback_models()
     key = str(idempotency_key or "").strip()
     if not _IDEMPOTENCY_RE.fullmatch(key):
         raise ValueError("FEEDBACK_SATISFACTION_IDEMPOTENCY_KEY_INVALID")
