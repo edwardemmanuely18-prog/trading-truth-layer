@@ -26,6 +26,7 @@ def feedback_route_client(monkeypatch):
         capabilities=set(),
         created=[],
         rls_context_calls=[],
+        rls_context_args=[],
         db=object(),
         detail_not_found=False,
         reply_not_found=False,
@@ -68,8 +69,9 @@ def feedback_route_client(monkeypatch):
     def get_current_user():
         return SimpleNamespace(id=state.user_id)
 
-    def set_rls_feedback_context(db, *, shared_read=False, **_kwargs):
+    def set_rls_feedback_context(db, *, shared_read=False, **kwargs):
         state.rls_context_calls.append((db is state.db, shared_read))
+        state.rls_context_args.append(dict(kwargs))
 
     class FeedbackAccessDenied(PermissionError):
         pass
