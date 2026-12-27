@@ -63,6 +63,9 @@ from app.schemas.feedback_centre_v1 import (
     FeedbackProductImprovementLinkResponse,
     FeedbackSatisfactionCreate,
     FeedbackSatisfactionResponse,
+    FeedbackStaffAccessRequestCreate,
+    FeedbackStaffAccessDecision,
+    FeedbackStaffAccessRevocation,
 )
 from app.services.authorization_v2.capabilities import FEEDBACK_SHARED_READ
 from app.services.feedback_centre_v1.forms import validate_form_version
@@ -113,6 +116,15 @@ from app.services.feedback_centre_v1.service import (
     review_feedback_intelligence_assessment,
 )
 
+from app.services.feedback_centre_v1.staff_access import (
+    get_my_staff_access,
+    request_staff_access,
+    prepare_staff_access_review_context,
+    list_staff_access_requests,
+    decide_staff_access_request,
+    revoke_staff_access,
+)
+
 from app.services.feedback_centre_v1.product_improvement import (
     create_feedback_improvement_link,
     get_customer_feedback_satisfaction,
@@ -121,7 +133,12 @@ from app.services.feedback_centre_v1.product_improvement import (
     submit_customer_feedback_satisfaction,
 )
 
-def _require_feedback_centre_enabled() -> None:
+def _require_feedback_centre_enabled(request: Request) -> None:
+    # Platform staff-access onboarding must remain available while the wider
+    # Feedback Centre feature is disabled, so verified users can request the
+    # grants required to open the internal operations workbench.
+    if request.url.path.startswith("/api/platform/feedback/v1/access/"):
+        return
     if not getattr(settings, "TTL_FEEDBACK_CENTRE_V1_ENABLED", False):
         raise HTTPException(
             status_code=404,
@@ -787,6 +804,123 @@ def transition_platform_feedback_item_route(
         )
     except (FeedbackAccessDenied, FeedbackNotFound, FeedbackConflict, ValueError) as exc:
         raise _platform_feedback_http_error(exc) from exc
+
+
+
+# TTL Staff Access Management --------------------------------------------------
+
+@router.get("/platform/feedback/v1/access/me")
+def read_my_ttl_staff_access(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    try:
+        return get_my_staff_access(db, user_id=current_user.id)
+    except (FeedbackAccessDenied, FeedbackConflict, ValueError) as exc:
+        raise HTTPException(status_code=403, detail={"code": str(exc)}) from exc
+
+
+@router.post("/platform/feedback/v1/access/requests", status_code=201)
+def create_ttl_staff_access_request(
+    payload: FeedbackStaffAccessRequestCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    try:
+        return request_staff_access(
+            db,
+            user_id=current_user.id,
+            capability_code=payload.capability_code,
+            reason=payload.reason,
+        )
+    except FeedbackConflict as exc:
+        raise HTTPException(status_code=409, detail={"code": str(exc)}) from exc
+    except (FeedbackAccessDenied, ValueError) as exc:
+        raise HTTPException(status_code=403, detail={"code": str(exc)}) from exc
+
+
+@router.get("/platform/feedback/v1/access/requests")
+def read_ttl_staff_access_requests(
+    status: str = Query(default="PENDING", max_length=16),
+    limit: int = Query(default=100, ge=1, le=200),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    try:
+        review_mode = prepare_staff_access_review_context(db, user_id=current_user.id)
+        if review_mode is None:
+            raise HTTPException(status_code=403, detail={"code": "TTL_STAFF_ACCESS_REVIEW_REQUIRED"})
+        return {
+            "review_mode": review_mode,
+            "requests": list_staff_access_requests(
+                db,
+                reviewer_user_id=current_user.id,
+                review_mode=review_mode,
+                status=status,
+                limit=limit,
+            ),
+        }
+    except HTTPException:
+        raise
+    except (FeedbackAccessDenied, FeedbackConflict, ValueError) as exc:
+        raise HTTPException(status_code=403, detail={"code": str(exc)}) from exc
+
+
+@router.post("/platform/feedback/v1/access/requests/{grant_id}/decision")
+def decide_ttl_staff_access_request(
+    grant_id: UUID,
+    payload: FeedbackStaffAccessDecision,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    try:
+        review_mode = prepare_staff_access_review_context(db, user_id=current_user.id)
+        if review_mode is None:
+            raise HTTPException(status_code=403, detail={"code": "TTL_STAFF_ACCESS_REVIEW_REQUIRED"})
+        return decide_staff_access_request(
+            db,
+            reviewer_user_id=current_user.id,
+            review_mode=review_mode,
+            grant_id=grant_id,
+            decision=payload.decision,
+            decision_reason=payload.decision_reason,
+            expires_in_days=payload.expires_in_days,
+        )
+    except HTTPException:
+        raise
+    except FeedbackNotFound as exc:
+        raise HTTPException(status_code=404, detail={"code": str(exc)}) from exc
+    except FeedbackConflict as exc:
+        raise HTTPException(status_code=409, detail={"code": str(exc)}) from exc
+    except (FeedbackAccessDenied, ValueError) as exc:
+        raise HTTPException(status_code=403, detail={"code": str(exc)}) from exc
+
+
+@router.post("/platform/feedback/v1/access/grants/{grant_id}/revoke")
+def revoke_ttl_staff_access_grant(
+    grant_id: UUID,
+    payload: FeedbackStaffAccessRevocation,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    try:
+        review_mode = prepare_staff_access_review_context(db, user_id=current_user.id)
+        if review_mode != "MANAGER":
+            raise HTTPException(status_code=403, detail={"code": "TTL_STAFF_ACCESS_MANAGER_REQUIRED_FOR_REVOCATION"})
+        return revoke_staff_access(
+            db,
+            reviewer_user_id=current_user.id,
+            grant_id=grant_id,
+            revocation_reason=payload.revocation_reason,
+        )
+    except HTTPException:
+        raise
+    except FeedbackNotFound as exc:
+        raise HTTPException(status_code=404, detail={"code": str(exc)}) from exc
+    except FeedbackConflict as exc:
+        raise HTTPException(status_code=409, detail={"code": str(exc)}) from exc
+    except (FeedbackAccessDenied, ValueError) as exc:
+        raise HTTPException(status_code=403, detail={"code": str(exc)}) from exc
 
 
 # FC-P05 — Feedback Intelligence ----------------------------------------------

@@ -9,6 +9,7 @@ from app.core.rls_context import (
     context_values,
     set_rls_context,
     set_rls_feedback_context,
+    set_rls_feedback_access_audit_context,
 )
 
 
@@ -123,3 +124,29 @@ def test_feedback_context_flags_are_applied_as_transaction_local_sql_parameters(
     assert parameters["feedback_respond_access"] == "true"
     assert parameters == values
     assert RLS_CONTEXT_INFO_KEY in session.info
+
+
+
+def test_feedback_access_audit_context_is_distinct_from_platform_owner_audit_and_feedback_access():
+    session = _verified_platform_session()
+
+    values = set_rls_feedback_access_audit_context(session)
+
+    assert values["feedback_access_audit"] == "true"
+    assert values["platform_audit_access"] == ""
+    assert values["feedback_platform_access"] == ""
+    assert values["feedback_access_manage"] == ""
+
+
+def test_feedback_bootstrap_and_manager_contexts_are_mutually_exclusive():
+    session = _verified_platform_session()
+    with pytest.raises(
+        RuntimeError,
+        match="FEEDBACK_ACCESS_MANAGER_AND_BOOTSTRAP_SCOPES_ARE_MUTUALLY_EXCLUSIVE",
+    ):
+        set_rls_feedback_context(
+            session,
+            platform_access=True,
+            access_manage=True,
+            access_bootstrap=True,
+        )

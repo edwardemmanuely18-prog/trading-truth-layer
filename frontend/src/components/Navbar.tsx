@@ -1276,6 +1276,15 @@ export default function Navbar({ workspaceId }: Props) {
                 <Link href={guidebooksHref} className={utilityNavClass(guidebooksActive)}>
                   Guidebooks
                 </Link>
+                {user ? (
+                  <Link
+                    href="/internal/feedback-operations/access"
+                    aria-current={startsWithPath(currentPath, "/internal/feedback-operations/access") ? "page" : undefined}
+                    className={utilityNavClass(startsWithPath(currentPath, "/internal/feedback-operations/access"))}
+                  >
+                    TTL Staff Access
+                  </Link>
+                ) : null}
                 {resolvedWorkspaceId ? (
                   <Link
                     href={base + "/feedback"}

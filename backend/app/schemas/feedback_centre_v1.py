@@ -536,3 +536,57 @@ class FeedbackIntelligenceAssessmentReviewResponse(BaseModel):
     reviewed_by_user_id: int
     reviewed_at: datetime
     reported_sentiment_overwritten: Literal[False]
+
+
+
+class FeedbackStaffAccessRequestCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    capability_code: Literal[
+        "feedback.triage",
+        "feedback.assign",
+        "feedback.investigate",
+        "feedback.respond",
+        "feedback.decide",
+        "feedback.manage",
+        "feedback.analytics.read",
+        "feedback.security.read",
+        "feedback.security.manage",
+        "feedback.access.manage",
+    ]
+    reason: str = Field(min_length=10, max_length=1000)
+
+    @field_validator("reason")
+    @classmethod
+    def normalize_staff_access_reason(cls, value: str) -> str:
+        normalized = value.replace("\x00", "").strip()
+        if len(normalized) < 10:
+            raise ValueError("A staff access request reason must contain at least 10 characters.")
+        return normalized
+
+
+class FeedbackStaffAccessDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    decision: Literal["APPROVE", "REJECT"]
+    decision_reason: str = Field(min_length=10, max_length=1000)
+    expires_in_days: int | None = Field(default=None, ge=1, le=365)
+
+    @field_validator("decision_reason")
+    @classmethod
+    def normalize_staff_access_decision_reason(cls, value: str) -> str:
+        normalized = value.replace("\x00", "").strip()
+        if len(normalized) < 10:
+            raise ValueError("A staff access decision reason must contain at least 10 characters.")
+        return normalized
+
+
+class FeedbackStaffAccessRevocation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    revocation_reason: str = Field(min_length=10, max_length=1000)
+
+    @field_validator("revocation_reason")
+    @classmethod
+    def normalize_staff_access_revocation_reason(cls, value: str) -> str:
+        normalized = value.replace("\x00", "").strip()
+        if len(normalized) < 10:
+            raise ValueError("A staff access revocation reason must contain at least 10 characters.")
+        return normalized

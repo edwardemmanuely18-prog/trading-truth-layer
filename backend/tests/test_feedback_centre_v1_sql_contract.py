@@ -465,6 +465,8 @@ def test_fc_p05_intelligence_postcheck_is_read_only_and_verifies_column_level_pr
     assert "relrowsecurity" in postcheck and "relforcerowsecurity" in postcheck
     assert "uq_ttl_feedback_ai_item_model_prompt_v1" in postcheck
     assert "has_column_privilege" in postcheck
+    assert "ttl_feedback_staff_access_audit_insert_v1" in postcheck
+    assert "with_check LIKE '%actor_id%'" in postcheck
     assert "assessment_payload_json','UPDATE'" in postcheck
     assert "security_privacy" in postcheck
     assert "similar_feedback_ids','UPDATE'" in postcheck
@@ -495,3 +497,81 @@ def test_fc_p05_cluster_references_are_not_derived_from_text_hashes_or_item_ids(
     assert "FC-THEME-" in service
     assert "hashlib" not in service
     assert "member_ids = sorted" not in service
+
+
+
+def test_fc_p08_staff_access_governance_migration_is_additive_and_fail_closed():
+    preflight = _sql("029_fc_p08_staff_access_preflight_read_only.sql")
+    apply = _sql("030_fc_p08_staff_access_governance_apply.sql")
+    postcheck = _sql("031_fc_p08_staff_access_postcheck_read_only.sql")
+
+    assert "SELECT" in preflight.upper()
+    assert "CREATE POLICY" not in preflight.upper()
+    assert "ALTER TABLE" not in preflight.upper()
+    assert "grant_rows" in preflight
+    assert "IF v_count <> 0" in apply
+    assert "ADD COLUMN IF NOT EXISTS decided_by_user_id" in apply
+    assert "ADD COLUMN IF NOT EXISTS decided_at" in apply
+    assert "ADD COLUMN IF NOT EXISTS decision_reason" in apply
+    assert "ADD COLUMN IF NOT EXISTS revocation_reason" in apply
+    assert "trg_ttl_feedback_platform_access_guard_v2" in apply
+    assert "TTL_STAFF_ACCESS_SELF_APPROVAL_FORBIDDEN" in apply
+    assert "TTL_STAFF_ACCESS_BOOTSTRAP_ALREADY_CONSUMED" in apply
+    assert "TTL_STAFF_ACCESS_MANAGER_APPROVAL_REQUIRED" in apply
+    assert "TTL_STAFF_ACCESS_REVOCATION_AUTHORIZATION_INVALID" in apply
+    assert "GRANT INSERT (user_id,capability_code,requested_by_user_id,reason)" in apply
+    assert "GRANT UPDATE (" in apply
+    assert "GRANT INSERT ON public.ttl_feedback_platform_access_grants_v1 TO ttl_app_runtime" not in apply
+    assert "SECURITY INVOKER" in apply
+    assert "SECURITY DEFINER" not in apply
+    assert "ttl_feedback_staff_access_audit_insert_v1" in apply
+    assert "ttl.feedback_access_audit" in apply
+    assert "TTL_STAFF_ACCESS_EXPIRED" in apply
+    assert "actor_id::text=NULLIF(current_setting('ttl.user_id',true),'')" in apply
+    assert "revoked_at IS NULL" in apply
+    assert "revocation_reason IS NULL" in apply
+    assert "SECURITY DEFINER" not in apply
+    assert "CREATE POLICY ttl_feedback_grants_self_request_v2" in apply
+    assert "CREATE POLICY ttl_feedback_grants_bootstrap_select_v2" in apply
+    assert "CREATE POLICY ttl_feedback_grants_bootstrap_decision_v2" in apply
+    assert "CREATE POLICY" not in postcheck.upper()
+    assert "GRANT " not in postcheck.upper()
+    assert "has_column_privilege" in postcheck
+
+
+def test_fc_p08_staff_access_service_never_self_approves_and_requires_explicit_bootstrap_reviewer():
+    staff = (BACKEND_ROOT / "app/services/feedback_centre_v1/staff_access.py").read_text(encoding="utf-8")
+    config = (BACKEND_ROOT / "app/core/config.py").read_text(encoding="utf-8")
+    rls = (BACKEND_ROOT / "app/core/rls_context.py").read_text(encoding="utf-8")
+    model = (BACKEND_ROOT / "app/models/feedback_centre_v1.py").read_text(encoding="utf-8")
+
+    assert 'TTL_FEEDBACK_ACCESS_BOOTSTRAP_REVIEWER_USER_ID: int | None = None' in config
+    assert 'if user is None or user.email_verified is not True' in staff
+    assert 'requested_by_user_id=user_id' in staff
+    assert 'grant_status == "PENDING"' in staff
+    assert 'TTL_STAFF_ACCESS_SELF_APPROVAL_FORBIDDEN' in staff
+    assert 'if configured_reviewer_id != int(user_id)' in staff
+    assert 'access_bootstrap=True' in staff
+    assert 'feedback_access_bootstrap' in rls
+    assert 'decided_by_user_id' in model
+    assert 'revocation_reason' in model
+
+
+def test_fc_p08_staff_access_api_and_frontend_have_separate_self_service_review_and_revoke_paths():
+    route = (BACKEND_ROOT / "app/api/routes/feedback_centre_v1.py").read_text(encoding="utf-8")
+    api = (BACKEND_ROOT.parent / "frontend/src/lib/platform-ttl-staff-access-api.ts").read_text(encoding="utf-8")
+    component = (BACKEND_ROOT.parent / "frontend/src/components/feedback-centre/TTLStaffAccessManagement.tsx").read_text(encoding="utf-8")
+    navbar = (BACKEND_ROOT.parent / "frontend/src/components/Navbar.tsx").read_text(encoding="utf-8")
+
+    for path in (
+        '/platform/feedback/v1/access/me',
+        '/platform/feedback/v1/access/requests',
+        '/platform/feedback/v1/access/requests/{grant_id}/decision',
+        '/platform/feedback/v1/access/grants/{grant_id}/revoke',
+    ):
+        assert path in route
+    assert "requestTTLStaffAccess" in api
+    assert "decideTTLStaffAccessRequest" in api
+    assert "revokeTTLStaffAccessGrant" in api
+    assert "No access has been activated" in component
+    assert "TTL Staff Access" in navbar
