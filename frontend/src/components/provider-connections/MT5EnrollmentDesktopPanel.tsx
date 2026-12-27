@@ -130,7 +130,12 @@ export default function MT5EnrollmentDesktopPanel({
       const status = await getTTLWindowsAgentMT5CommandStatus(workspaceId, current.agent_id, receipt.command_id);
       if (status.status === "completed") {
         const result = status.result;
-        if (!result?.success || result.verified !== true || result.operation !== operation) {
+        if (
+          !result?.success
+          || result.verified !== true
+          || result.operation !== operation
+          || result.environment !== environment
+        ) {
           throw new Error(status.error_code || "The Windows Agent did not confirm the requested MT5 operation.");
         }
         if (result.account_ref !== current.account_ref) {
