@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from app.models.ptl_recipient_file_access_v2 import (
     PTLArtifactAccessEventV2, PTLArtifactAccessGrantV2, PTLArtifactAccessRequestV2,
 )
-from app.models.ptl_recipient_registry_v2 import PTLWorkspaceRecipientRegistrationV2
+from app.models.ptl_recipient_registry_v2 import PTLRecipientEntityV2, PTLWorkspaceRecipientRegistrationV2
 from app.models.public_trust_layer_v2 import PTLArtifactV2
 from app.services.public_trust_layer_v2.services.publication_governance_service import normalize_recipient_reference
 
@@ -53,12 +53,20 @@ def create_file_access_request(db: Session, *, workspace_id: int, artifact_id: U
         if artifact is None:
             raise PTLFileAccessError("Exact artifact version was not found in this workspace.")
         if artifact.artifact_type not in {"ALLOCATOR_DUE_DILIGENCE_REPORT", "EVIDENCE_BUNDLE"}:
-            raise PTLFileAccessError("Only eligible report PDFs and Evidence Bundles can be requested.")
+            raise PTLFileAccessError("Only eligible due-diligence reports and Evidence Bundles can be requested.")
+        if (artifact.intended_audience != "ALLOCATOR" or artifact.purpose_code != "ALLOCATOR_DUE_DILIGENCE" or artifact.classification not in {"CONFIDENTIAL", "RESTRICTED"} or artifact.publication_authorized is not False or artifact.external_access_enabled is not False or artifact.artifact_status != "GENERATED_INTERNAL_PREVIEW"):
+            raise PTLFileAccessError("The exact artifact version is not classified and scoped for allocator file access.")
+        if artifact.artifact_type == "ALLOCATOR_DUE_DILIGENCE_REPORT" and (artifact.media_type != "application/pdf" or not str(artifact.file_name or "").lower().endswith(".pdf")):
+            raise PTLFileAccessError("The requested due-diligence report is not a PDF artifact.")
+        if artifact.artifact_type == "EVIDENCE_BUNDLE" and (artifact.media_type != "application/zip" or not str(artifact.file_name or "").lower().endswith(".zip")):
+            raise PTLFileAccessError("The requested Evidence Bundle is not a ZIP package.")
         registration = (db.query(PTLWorkspaceRecipientRegistrationV2).filter_by(
             workspace_id=workspace_id, registration_id=registration_id
         ).with_for_update().first())
         if registration is None or registration.lifecycle_state != "VERIFIED" or registration.suspended_at or registration.revoked_at:
             raise PTLFileAccessError("Recipient registration must be currently verified and active.")
+        if registration.audience_class != "ALLOCATOR":
+            raise PTLFileAccessError("File access requests require an ALLOCATOR recipient registration.")
         if registration.identity_assurance_level not in {"DOCUMENTED", "REGISTRY_CONFIRMED"}:
             raise PTLFileAccessError("Recipient identity assurance is insufficient.")
         row = PTLArtifactAccessRequestV2(
@@ -77,6 +85,67 @@ def create_file_access_request(db: Session, *, workspace_id: int, artifact_id: U
     except Exception:
         db.rollback()
         raise
+
+
+
+def list_file_access_requests(
+    db: Session, *, workspace_id: int, request_status: str | None = None, limit: int = 100
+) -> dict[str, Any]:
+    status = str(request_status or "").strip().upper() or None
+    if status is not None and status not in {"PENDING_APPROVAL", "APPROVED", "REJECTED", "CANCELLED"}:
+        raise PTLFileAccessError("Unsupported file-access request status.")
+    bounded_limit = max(1, min(int(limit), 200))
+    query = (
+        db.query(PTLArtifactAccessRequestV2, PTLWorkspaceRecipientRegistrationV2,
+                 PTLRecipientEntityV2, PTLArtifactAccessGrantV2)
+        .join(
+            PTLWorkspaceRecipientRegistrationV2,
+            (PTLWorkspaceRecipientRegistrationV2.workspace_id == PTLArtifactAccessRequestV2.workspace_id)
+            & (PTLWorkspaceRecipientRegistrationV2.registration_id == PTLArtifactAccessRequestV2.recipient_registration_id),
+        )
+        .join(
+            PTLRecipientEntityV2,
+            PTLRecipientEntityV2.recipient_entity_id == PTLWorkspaceRecipientRegistrationV2.recipient_entity_id,
+        )
+        .outerjoin(
+            PTLArtifactAccessGrantV2,
+            (PTLArtifactAccessGrantV2.workspace_id == PTLArtifactAccessRequestV2.workspace_id)
+            & (PTLArtifactAccessGrantV2.request_id == PTLArtifactAccessRequestV2.request_id),
+        )
+        .filter(PTLArtifactAccessRequestV2.workspace_id == workspace_id)
+    )
+    if status:
+        query = query.filter(PTLArtifactAccessRequestV2.request_status == status)
+    rows = query.order_by(PTLArtifactAccessRequestV2.created_at.desc()).limit(bounded_limit).all()
+    items = []
+    for req, registration, entity, grant in rows:
+        items.append({
+            "request_id": str(req.request_id),
+            "workspace_id": int(req.workspace_id),
+            "artifact_id": str(req.artifact_id),
+            "artifact_version": int(req.artifact_version),
+            "artifact_type": req.artifact_type,
+            "recipient_registration_id": str(registration.registration_id),
+            "recipient_reference": entity.recipient_reference,
+            "recipient_legal_name": entity.legal_name,
+            "recipient_audience_class": registration.audience_class,
+            "recipient_lifecycle_state": registration.lifecycle_state,
+            "requester_user_id": int(req.requester_user_id),
+            "request_status": req.request_status,
+            "purpose": req.purpose,
+            "approver_user_id": int(req.approver_user_id) if req.approver_user_id is not None else None,
+            "decision_reason": req.decision_reason,
+            "decided_at": req.decided_at.isoformat() if req.decided_at else None,
+            "created_at": req.created_at.isoformat() if req.created_at else None,
+            "grant": None if grant is None else {
+                "grant_id": str(grant.grant_id),
+                "expires_at": grant.expires_at.isoformat(),
+                "consumed": grant.consumed_at is not None,
+                "revoked": grant.revoked_at is not None,
+            },
+        })
+    return {"items": items, "count": len(items), "workspace_id": int(workspace_id)}
+
 
 
 def decide_file_access_request(db: Session, *, workspace_id: int, request_id: UUID,
@@ -99,6 +168,11 @@ def decide_file_access_request(db: Session, *, workspace_id: int, request_id: UU
         ).with_for_update().first())
         if registration is None or registration.lifecycle_state != "VERIFIED" or registration.suspended_at or registration.revoked_at:
             raise PTLFileAccessError("Recipient registration is no longer verified and active.")
+        if registration.audience_class != "ALLOCATOR" or registration.identity_assurance_level not in {"DOCUMENTED", "REGISTRY_CONFIRMED"}:
+            raise PTLFileAccessError("Recipient is no longer eligible for allocator file access.")
+        entity = db.query(PTLRecipientEntityV2).filter(PTLRecipientEntityV2.recipient_entity_id == registration.recipient_entity_id).first()
+        if entity is None:
+            raise PTLFileAccessError("Canonical recipient identity was not found.")
         row.request_status, row.approver_user_id = decision, approver_user_id
         row.decision_reason, row.decided_at = reason, _now()
         _event(db, workspace_id=workspace_id, request_id=request_id,
@@ -107,7 +181,7 @@ def decide_file_access_request(db: Session, *, workspace_id: int, request_id: UU
         if decision == "APPROVED":
             token = secrets.token_urlsafe(48)
             digest = hashlib.sha256(token.encode()).hexdigest()
-            expires = _now() + timedelta(minutes=15)
+            expires = _now() + timedelta(minutes=14)
             grant = PTLArtifactAccessGrantV2(
                 grant_id=uuid4(), workspace_id=workspace_id, request_id=request_id,
                 token_sha256=digest, expires_at=expires,
@@ -122,8 +196,9 @@ def decide_file_access_request(db: Session, *, workspace_id: int, request_id: UU
         result = {"request_id": str(request_id), "request_status": decision}
         if token:
             result.update({"grant_id": str(grant_id), "recipient_file_token": token,
-                           "token_expires_in_seconds": 900,
-                           "delivery_notice": "Transmit this token and the registered PTLR recipient reference through an approved out-of-band channel. It is shown only once."})
+                           "recipient_reference": entity.recipient_reference,
+                           "token_expires_in_seconds": 840,
+                           "delivery_notice": "Transmit this token and exact recipient reference through an approved out-of-band channel. The token is shown only once."})
         return result
     except Exception:
         db.rollback()
@@ -143,7 +218,7 @@ def revoke_file_access_grant(db: Session, *, workspace_id: int, grant_id: UUID,
             {"workspace_id": workspace_id, "grant_id": str(grant_id),
              "actor_user_id": actor_user_id, "reason": reason},
         ).scalar_one_or_none()
-        if result is None:
+        if result is not True and str(result).lower() not in {"true", "1"}:
             raise PTLFileAccessError("File access grant was not found or is already terminal.")
         db.commit()
         return {"grant_id": str(grant_id), "revoked": True}
@@ -184,3 +259,6 @@ def consume_file_access_token(
     except Exception:
         db.rollback()
         raise
+
+
+__all__ = ["PTLFileAccessError", "create_file_access_request", "list_file_access_requests", "decide_file_access_request", "revoke_file_access_grant", "consume_file_access_token"]
