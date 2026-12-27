@@ -163,12 +163,15 @@ def request_staff_access(
         reason=normalized_reason,
     )
     db.add(row)
-    set_rls_feedback_access_audit_context(db)
     try:
         db.flush()
     except IntegrityError as exc:
         db.rollback()
         raise FeedbackConflict("TTL_STAFF_ACCESS_REQUEST_ALREADY_PENDING") from exc
+    # Flush the grant before opening the narrowly scoped audit INSERT policy.
+    # This keeps the grant transition/row-write path separate from its audit
+    # record and ensures the audit scope is installed only after the row exists.
+    set_rls_feedback_access_audit_context(db)
     log_audit_event(
         db,
         event_type="TTL_STAFF_ACCESS_REQUESTED",
