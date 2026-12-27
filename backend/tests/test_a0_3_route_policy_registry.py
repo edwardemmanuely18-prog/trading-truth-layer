@@ -99,8 +99,8 @@ def test_account_intelligence_routes_reuse_existing_ptl_read_policy_and_page_gat
         assert row["coverage_status"] == "v2_route_policy_registry"
         assert "require_route_policy_ptl_subjects_read" in row["dependencies"]
         assert any("fund_institution_strategy_profile_access" in item for item in row["dependencies"])
-    assert "require_v2_capability_claims_read_and_optional_entitlement_feature_claim_operations_access" in rows["get_account_subject_claims"]["dependencies"]
-    assert "require_v2_capability_claims_read_and_optional_entitlement_feature_claim_operations_access" not in rows["get_account_subject_pillars"]["dependencies"]
+    assert "require_v2_capability_claims_read_and_optional_mapped_entitlement_feature_claim_operations_access" in rows["get_account_subject_claims"]["dependencies"]
+    assert "require_v2_capability_claims_read_and_optional_mapped_entitlement_feature_claim_operations_access" not in rows["get_account_subject_pillars"]["dependencies"]
 
 
 def test_registry_inventory_covers_every_registered_endpoint_and_records_security_debt():
@@ -296,6 +296,7 @@ def test_all_migrated_route_functions_attach_their_registered_policy_dependency(
         "app.api.routes.ptl_governance_v2": BACKEND_ROOT / "app/api/routes/ptl_governance_v2.py",
         "app.api.routes.ptl_report_publication_v2": BACKEND_ROOT / "app/api/routes/ptl_report_publication_v2.py",
         "app.api.routes.institutional_profile_intelligence_v2": BACKEND_ROOT / "app/api/routes/institutional_profile_intelligence_v2.py",
+        "app.api.routes.ptl_account_intelligence_v2": BACKEND_ROOT / "app/api/routes/ptl_account_intelligence_v2.py",
         "app.api.routes.ptl_entity_discovery_v2": BACKEND_ROOT / "app/api/routes/ptl_entity_discovery_v2.py",
         "app.api.routes.artifact_integrity_assurance_v2": BACKEND_ROOT / "app/api/routes/artifact_integrity_assurance_v2.py",
         "app.api.routes.dashboard_v2": BACKEND_ROOT / "app/api/routes/dashboard_v2.py",
@@ -308,6 +309,7 @@ def test_all_migrated_route_functions_attach_their_registered_policy_dependency(
             "app.api.routes.artifact_integrity_assurance_v2",
             "app.api.routes.dashboard_v2",
             "app.api.routes.institutional_profile_intelligence_v2",
+            "app.api.routes.ptl_account_intelligence_v2",
         }:
             for item in tree.body:
                 if not isinstance(item, ast.Assign) or not isinstance(item.value, ast.Call):
@@ -332,6 +334,7 @@ def test_all_migrated_route_functions_attach_their_registered_policy_dependency(
                 "app.api.routes.artifact_integrity_assurance_v2",
                 "app.api.routes.dashboard_v2",
                 "app.api.routes.institutional_profile_intelligence_v2",
+            "app.api.routes.ptl_account_intelligence_v2",
             }:
                 alias = next((name for name, bound_policy in policy_aliases.items() if bound_policy == policy_id), None)
                 assert alias is not None and alias in rendered, (route_key, policy_id, rendered)
