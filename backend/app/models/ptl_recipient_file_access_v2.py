@@ -94,7 +94,7 @@ class PTLArtifactAccessEventV2(Base):
             ["ttl_ptl_artifact_access_grants_v2.workspace_id", "ttl_ptl_artifact_access_grants_v2.grant_id"],
             ondelete="RESTRICT", name="fk_ptl_file_event_grant_v2",
         ),
-        UniqueConstraint("workspace_id", "event_sequence", name="uq_ptl_file_event_sequence_v2"),
+        UniqueConstraint("workspace_id", "request_id", "event_sequence", name="uq_ptl_file_event_sequence_v2"),
         CheckConstraint("event_sequence >= 1", name="ck_ptl_file_event_sequence_v2"),
         CheckConstraint("event_type IN ('REQUESTED','APPROVED','REJECTED','CANCELLED','GRANT_ISSUED','GRANT_REVOKED','DOWNLOAD_CONSUMED')", name="ck_ptl_file_event_type_v2"),
         CheckConstraint("length(event_sha256) = 64", name="ck_ptl_file_event_hash_v2"),
