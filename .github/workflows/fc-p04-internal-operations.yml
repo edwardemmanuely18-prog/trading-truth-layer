@@ -72,6 +72,7 @@ jobs:
           src/lib/feedback-centre-api.ts
           src/lib/platform-ttl-staff-access-api.ts
           src/lib/feedback-centre-presentation.ts
+          src/lib/feedback-centre-time.ts
           src/components/feedback-centre/TTLStaffAccessManagement.tsx
           src/app/internal/feedback-operations/access/page.tsx
           src/app/internal/feedback-operations/page.tsx
@@ -90,5 +91,13 @@ jobs:
         run: node tests/feedbackCentreNavigationPlacement.regression.mjs
       - name: TTL Staff Access source regression
         run: node tests/ttlStaffAccessManagement.source.regression.mjs
+      - name: Feedback Centre UTC timestamp regression
+        run: >-
+          npx tsc --target ES2020 --lib ES2020,DOM --module commonjs --strict --skipLibCheck
+          --outDir node_modules/.cache/ttl-feedback-centre-utc-tests
+          src/lib/feedback-centre-time.ts
+          tests/feedbackCentreUtcTimestamps.regression.ts
+          && node node_modules/.cache/ttl-feedback-centre-utc-tests/tests/feedbackCentreUtcTimestamps.regression.js
+          && node tests/feedbackCentreUtcTimestampSource.regression.mjs
       - name: Production build
         run: npm run build
