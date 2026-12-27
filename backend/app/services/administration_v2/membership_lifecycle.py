@@ -678,8 +678,6 @@ def serialize_assignment(db: Session, assignment: WorkspaceMemberAccessAssignmen
             "expires_at": _iso(grant.expires_at),
             "scope": _serialize_scope(scope) if scope is not None else None,
         })
-        if grant.domain_key in configured_domains and rank.get(grant.access_level, 0) > rank.get(configured_domains[grant.domain_key], 0):
-            configured_domains[grant.domain_key] = grant.access_level
         scope_effective = True
         if scope is not None and scope.effective_at is not None:
             effective_at = scope.effective_at
@@ -700,10 +698,14 @@ def serialize_assignment(db: Session, assignment: WorkspaceMemberAccessAssignmen
             grant_not_expired = grant_expiry > now
         if (
             grant.status == "active" and scope_effective and scope_not_expired and grant_not_expired
-            and grant.domain_key in domains
-            and rank.get(grant.access_level, 0) > rank.get(domains[grant.domain_key], 0)
         ):
-            domains[grant.domain_key] = grant.access_level
+            if grant.domain_key in configured_domains and rank.get(grant.access_level, 0) > rank.get(configured_domains[grant.domain_key], 0):
+                configured_domains[grant.domain_key] = grant.access_level
+            if (
+                grant.domain_key in domains
+                and rank.get(grant.access_level, 0) > rank.get(domains[grant.domain_key], 0)
+            ):
+                domains[grant.domain_key] = grant.access_level
     elevated = db.query(WorkspaceElevatedPermissionGrant).filter(
         WorkspaceElevatedPermissionGrant.assignment_id == assignment.id
     ).order_by(WorkspaceElevatedPermissionGrant.id.asc()).all()

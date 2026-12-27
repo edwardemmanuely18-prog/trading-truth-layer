@@ -274,7 +274,7 @@ function WorkspaceMembersPageContent() {
     setEditDesignation(selectedMember.organizational_designation || "");
     setEditDepartment(selectedMember.department || "");
     setEditDescription(selectedMember.membership_description || "");
-    setEditDomainAccess({ ...selectedMember.access?.domain_access });
+    setEditDomainAccess({ ...(selectedMember.access?.configured_domain_access || selectedMember.access?.domain_access) });
     setEditAccessReason("");
     setEditAccessError(null);
     setEditElevatedReason("");
@@ -294,7 +294,7 @@ function WorkspaceMembersPageContent() {
     if (!workspaceId || !selectedMember || !canManage) return;
     const reason = editAccessReason.trim();
     if (reason.length < 10) { setEditAccessError(new Error("Provide an auditable reason of at least 10 characters.")); return; }
-    const currentMatrix = selectedMember.access?.domain_access || {};
+    const currentMatrix = selectedMember.access?.configured_domain_access || selectedMember.access?.domain_access || {};
     const changed = TTL_DOMAINS.some((domain) => editDomainAccess[domain.key] !== (currentMatrix[domain.key] || "no_access"));
     if (!changed) { setNotice("No domain access changes were detected. The existing assignment remains unchanged."); return; }
     if (!selectedMember.access?.assignment_id || !selectedMember.access?.assignment_version) {
@@ -313,7 +313,7 @@ function WorkspaceMembersPageContent() {
         throw new Error("The server did not confirm a new, versioned member access assignment. Refresh and verify before retrying.");
       }
       const revoked = result.access_change.revoked_elevated_permissions || 0;
-      setEditAccessReason(""); setEditDomainAccess({ ...result.access.domain_access });
+      setEditAccessReason(""); setEditDomainAccess({ ...(result.access.configured_domain_access || result.access.domain_access) });
       setNotice(`Member-specific access revision ${result.access_change.assignment_version} saved. The TTL profile template was not modified. ${revoked} existing elevated request(s)/grant(s) were revoked and require fresh independent approval.`);
       await loadPage();
     } catch (err) { setEditAccessError(err); } finally { setEditAccessSubmitting(false); }

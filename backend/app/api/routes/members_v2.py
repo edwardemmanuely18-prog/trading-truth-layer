@@ -789,7 +789,7 @@ def replace_workspace_member_access_v2(
         )
 
     previous_access = serialize_assignment(db, previous_assignment)
-    previous_matrix = previous_access.get("domain_access") or {}
+    previous_matrix = previous_access.get("configured_domain_access") or previous_access.get("domain_access") or {}
     if all(previous_matrix.get(domain, "no_access") == access_map[domain] for domain in DOMAIN_KEYS):
         return {
             **serialize_member(db, membership, user),
