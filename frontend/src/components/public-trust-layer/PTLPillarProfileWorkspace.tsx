@@ -1715,57 +1715,59 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
   useEffect(() => {
     let active = true;
 
-    void Promise.allSettled([
-      getPTLSubject(workspaceId, subjectId),
-      getPTLInstitutionalClaims(workspaceId, subjectId),
-    ]).then(([subjectResult, claimsResult]) => {
-      if (!active) return;
-      if (subjectResult.status === "rejected") {
-        throw subjectResult.reason instanceof Error ? subjectResult.reason : new Error("The PTL subject could not be loaded.");
-      }
-      const selected = subjectResult.value;
-      if (selected.workspace_id !== workspaceId || selected.subject_id !== subjectId) {
-        throw new Error("The returned PTL subject does not match the requested workspace and subject.");
-      }
-      if (selected.subject_type === "ACCOUNT") {
-        throw new Error("The twelve-pillar institutional profile is available for Institution, Fund and Strategy subjects. Account subjects use their dedicated account presentation.");
-      }
-      if (selected.profile_status !== "ACTIVE") {
-        throw new Error("Pillar profiles are available only for ACTIVE PTL subjects.");
-      }
-
-      let loadedClaims: PTLInstitutionalClaimsProjection | null = null;
-      let loadedClaimsUnavailable = false;
-      if (claimsResult.status === "fulfilled") {
-        const projection = claimsResult.value;
-        if (projection.workspace_id === workspaceId && projection.subject_id === subjectId) {
-          loadedClaims = projection;
-        } else {
-          loadedClaimsUnavailable = true;
+    async function loadPillarProfile() {
+      try {
+        const selected = await getPTLSubject(workspaceId, subjectId);
+        if (!active) return;
+        if (selected.workspace_id !== workspaceId || selected.subject_id !== subjectId) {
+          throw new Error("The returned PTL subject does not match the requested workspace and subject.");
         }
-      } else {
-        loadedClaimsUnavailable = true;
-      }
+        if (selected.profile_status !== "ACTIVE") {
+          throw new Error("Pillar profiles are available only for ACTIVE PTL subjects.");
+        }
 
-      setLoadState({
-        key: loadKey,
-        loading: false,
-        subject: selected,
-        claimsProjection: loadedClaims,
-        claimsSectionUnavailable: loadedClaimsUnavailable,
-        error: null,
-      });
-    }).catch((reason: unknown) => {
-      if (!active) return;
-      setLoadState({
-        key: loadKey,
-        loading: false,
-        subject: null,
-        claimsProjection: null,
-        claimsSectionUnavailable: false,
-        error: reason instanceof Error ? reason : new Error("The pillar profile could not be loaded."),
-      });
-    });
+        let loadedClaims: PTLInstitutionalClaimsProjection | null = null;
+        let loadedClaimsUnavailable = false;
+        if (selected.subject_type === "ACCOUNT") {
+          // The current Claim Operations projection is institution/IEC-bound.
+          // Account pillars load their shared shell without borrowing institution claims.
+          loadedClaimsUnavailable = true;
+        } else {
+          try {
+            const projection = await getPTLInstitutionalClaims(workspaceId, subjectId);
+            if (projection.workspace_id === workspaceId && projection.subject_id === subjectId) {
+              loadedClaims = projection;
+            } else {
+              loadedClaimsUnavailable = true;
+            }
+          } catch {
+            loadedClaimsUnavailable = true;
+          }
+        }
+
+        if (!active) return;
+        setLoadState({
+          key: loadKey,
+          loading: false,
+          subject: selected,
+          claimsProjection: loadedClaims,
+          claimsSectionUnavailable: loadedClaimsUnavailable,
+          error: null,
+        });
+      } catch (reason) {
+        if (!active) return;
+        setLoadState({
+          key: loadKey,
+          loading: false,
+          subject: null,
+          claimsProjection: null,
+          claimsSectionUnavailable: false,
+          error: reason instanceof Error ? reason : new Error("The pillar profile could not be loaded."),
+        });
+      }
+    }
+
+    void loadPillarProfile();
 
     return () => { active = false; };
   }, [workspaceId, subjectId, loadKey]);
@@ -2099,7 +2101,9 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
 
       {subject.subject_type !== "INSTITUTION" ? (
         <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-950">
-          This P03 source integration currently requires an ACTIVE Institution subject linked to IEC. The pillar directory remains available for this subject, but exact Claim Operations, Trust Intelligence and Temporal Trust projections are not inferred for Fund or Strategy subjects until their authoritative relationship mapping is implemented.
+          {subject.subject_type === "ACCOUNT"
+            ? "The Account subject can use the full twelve-pillar navigation and shared profile shell. Account-scoped Claim Operations, CEI, TVS, Trust Intelligence and Temporal Trust integrations are not yet mapped. This profile does not inherit institutional claims or provider data from another subject."
+            : "This P03 source integration currently requires an ACTIVE Institution subject linked to IEC. The pillar directory remains available for Fund and Strategy subjects, but exact Claim Operations, Trust Intelligence and Temporal Trust projections are not inferred until their authoritative relationship mapping is implemented."}
         </div>
       ) : null}
 
