@@ -91,7 +91,7 @@ export default function MT5EnrollmentDesktopPanel({
     if (provider.status !== "running" || provider.readiness?.status !== "native_session_attached" || account.connection_state !== "connected") {
       throw new Error("The selected MT5 terminal is not ready. Open that exact terminal, enable local read-only discovery consent, then refresh the Agent inventory.");
     }
-    if (account.environment !== "unknown" && account.environment !== environment) {
+    if (account.environment !== environment) {
       throw new Error("The selected MT5 account environment does not match the connection's Demo/Live setting.");
     }
     const refreshed: DesktopAgentProviderSelection = {
