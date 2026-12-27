@@ -202,7 +202,7 @@ export default function PTLPillarProfileDirectory({ workspaceId, subjectId }: Pr
           ) : null}
           <div className="mt-4 flex flex-wrap gap-2">
             <Link href={subjectHref} className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-[10px] font-semibold text-slate-700 hover:bg-slate-50">
-              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" /> Institutional profile
+              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" /> {subject.subject_type === "ACCOUNT" ? "Account profile" : "Subject profile"}
             </Link>
             <Link href={accessHref} className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-[10px] font-semibold text-slate-700 hover:bg-slate-50">
               Profile Access
