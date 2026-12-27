@@ -277,12 +277,12 @@ def consume_file_access_token(
         )
     except Exception:
         return None
-    token_digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()
-    reference_digest = hashlib.sha256(normalized_reference.encode("utf-8")).hexdigest()
     try:
+        # The database hashes both raw values inside SECURITY DEFINER code.
+        # The runtime role never submits a stored token hash as a bearer.
         value = db.execute(
-            text("SELECT public.ttl_ptl_consume_recipient_file_grant_v2(:token_sha256,:recipient_reference_sha256)"),
-            {"token_sha256": token_digest, "recipient_reference_sha256": reference_digest},
+            text("SELECT public.ttl_ptl_consume_recipient_file_grant_v2(:recipient_file_token,:recipient_reference)"),
+            {"recipient_file_token": raw, "recipient_reference": normalized_reference},
         ).scalar_one_or_none()
         if value is None:
             db.rollback()
