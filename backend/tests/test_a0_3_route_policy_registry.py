@@ -415,7 +415,7 @@ def test_live_fastapi_route_graph_matches_the_source_controlled_inventory():
     assert len(report.duplicate_method_paths) == 4  # physical legacy collisions remain visible
     assert len(report.legacy_duplicate_exemptions) == 4
     assert report.unresolved_duplicate_method_paths == ()
-    assert report.policy_enforced_route_count == 177
+    assert report.policy_enforced_route_count == 178
     # Four cTrader OAuth operations share their existing policy; the two IIS
     # report operations remain independently measured as capability-alias routes.
     # These coverage counters do not imply authorization readiness.
@@ -424,8 +424,8 @@ def test_live_fastapi_route_graph_matches_the_source_controlled_inventory():
     # overview entitlement gate. IIS Action Oversight retains _IIS_READ and the
     # purpose-bound case authorization service. Neither adds a new route-policy grant.
     # WLC lifecycle routes remain policy-registry coverage, not dependency-alias guards.
-    assert report.existing_v2_guard_route_count == 293
-    assert report.v2_dependency_alias_route_count == 161
+    assert report.existing_v2_guard_route_count == 301
+    assert report.v2_dependency_alias_route_count == 169
     assert report.dependency_alias_bindings_missing == ()
     assert report.account_session_guard_route_count == 8
     assert report.authenticated_user_bootstrap_route_count == 1
@@ -434,7 +434,7 @@ def test_live_fastapi_route_graph_matches_the_source_controlled_inventory():
     assert report.resource_scope_review_required_count == 0
     assert report.policy_bindings_missing == ()
     assert report.legacy_compatibility_route_count == 7
-    assert report.security_review_required_count == 423
+    assert report.security_review_required_count == 429
     assert report.platform_owner_guard_route_count == 1
     assert report.platform_owner_guard_bindings_missing == ()
     assert report.public_verification_access_gate_route_count == 2
@@ -794,19 +794,40 @@ def test_live_route_graph_excludes_windows_agent_and_native_connector_control_pl
     payload = json.loads(inventory_path.read_text(encoding="utf-8"))
     rows = payload["routes"]
 
-    excluded_modules = {
-        "app.api.routes.ttl_windows_agent_v1",
-        "app.api.routes.provider_connector_agent",
+    active_agent_routes = [
+        row for row in rows
+        if row["module"] == "app.api.routes.ttl_windows_agent_v1"
+    ]
+    assert len(active_agent_routes) == 14
+    assert {row["endpoint"] for row in active_agent_routes} == {
+        "begin_device_authorization",
+        "poll_device_authorization",
+        "lookup_device_authorization",
+        "approve_device_authorization",
+        "get_workspace_agent_inventory",
+        "enqueue_workspace_mt5_agent_command",
+        "get_workspace_mt5_agent_command_status",
+        "get_next_agent_command",
+        "submit_agent_command_result",
+        "create_agent_pairing_code",
+        "list_workspace_agents",
+        "revoke_workspace_agent",
+        "redeem_agent_pairing_code",
+        "issue_agent_stream_challenge",
     }
-    assert not [row for row in rows if row["module"] in excluded_modules]
-    assert not [row for row in rows if "/ttl-windows-agent/" in row["path"]]
+    assert not [row for row in rows if row["module"] == "app.api.routes.provider_connector_agent"]
     assert not [row for row in rows if "/provider-connectors/" in row["path"]]
-    assert not [row for row in rows if "/desktop-agent-binding" in row["path"]]
     assert not [
         row for row in rows
         if "/provider-connections/enrollments/" in row["path"]
         and "/connectors" in row["path"]
     ]
+    assert len([
+        row for row in rows
+        if row["path"].endswith("/desktop-agent-binding")
+        and row["module"] == "app.api.routes.provider_connections"
+    ]) == 1
+
 
     ctrader_routes = [
         row for row in rows
