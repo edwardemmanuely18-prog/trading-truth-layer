@@ -180,8 +180,8 @@ def consume_file_access_token(db: Session, *, token: str) -> dict[str, Any] | No
         if row is None:
             db.rollback()
             return None
-        _event(db, workspace_id=int(row["workspace_id"]), request_id=row["request_id"],
-               event_type="DOWNLOAD_CONSUMED", actor_user_id=None, grant_id=row["grant_id"])
+        # The SECURITY DEFINER resolver atomically consumes the grant and
+        # writes the corresponding audit event in the same transaction.
         db.commit()
         return dict(row)
     except Exception:
