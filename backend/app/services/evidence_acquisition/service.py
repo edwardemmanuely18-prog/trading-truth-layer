@@ -57,6 +57,7 @@ from .runtime import (
 from app.services.provider_connections.service import (
     provider_connections_service,
 )
+from .desktop_provider_catalogue import DESKTOP_PROVIDER_NAMES
 
 
 # ============================================================================
@@ -177,14 +178,8 @@ class EvidenceAcquisitionService:
         # Project those identities into the read-only catalogue so Windows-Agent
         # providers remain discoverable on the hosted Linux API. Descriptor
         # presence is registration only; it never conveys adapter certification.
-        try:
-            from .desktop_trading_engine.registry import provider_registry as desktop_provider_registry
-
-            desktop_descriptors = desktop_provider_registry.descriptors()
-        except Exception:
-            desktop_descriptors = ()
-        for descriptor in desktop_descriptors:
-            name = str(getattr(descriptor, "name", "") or "").strip()
+        for provider_name in DESKTOP_PROVIDER_NAMES:
+            name = str(provider_name or "").strip()
             if not name:
                 continue
             provider_registry.setdefault(
