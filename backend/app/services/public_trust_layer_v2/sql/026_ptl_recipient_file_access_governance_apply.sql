@@ -473,6 +473,7 @@ REVOKE ALL PRIVILEGES ON TABLE public.ttl_ptl_artifact_access_grants_v2 FROM PUB
 REVOKE ALL PRIVILEGES ON TABLE public.ttl_ptl_artifact_access_events_v2 FROM PUBLIC;
 GRANT SELECT,INSERT,UPDATE ON public.ttl_ptl_artifact_access_requests_v2 TO ttl_app_runtime;
 GRANT INSERT ON public.ttl_ptl_artifact_access_grants_v2 TO ttl_app_runtime;
+GRANT SELECT (grant_id,workspace_id,request_id,expires_at,created_at,consumed_at,revoked_at) ON public.ttl_ptl_artifact_access_grants_v2 TO ttl_app_runtime;
 GRANT SELECT,INSERT ON public.ttl_ptl_artifact_access_events_v2 TO ttl_app_runtime;
 
 -- Verify the complete per-request append-only event chain without exposing
