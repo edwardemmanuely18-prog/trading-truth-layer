@@ -285,7 +285,6 @@ def post_ptl_subject_activate(
     db: Session = Depends(get_db),
     access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.subjects.activate")),
     commercial_entitlement_access_1: V2WorkspaceAuthorization = Depends(_PTL_PROFILE_PAGE),
-    commercial_entitlement_access_2: V2WorkspaceAuthorization = Depends(_PTL_ACCOUNT_SUBJECT_MANAGE),
 ):
     try:
         return activate_subject(
