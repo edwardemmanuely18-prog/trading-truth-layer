@@ -4,6 +4,7 @@ from fastapi import HTTPException
 
 from app.services.public_trust_layer_v2.commercial_entitlements import (
     PTL_ACCOUNT_SUBJECT_MANAGE_KEY,
+    PTL_PROFILE_PAGE_KEY,
     entitlements_v2_enabled,
     ptl_features_required,
     ptl_operation_entitlement_pending,
@@ -580,7 +581,6 @@ def create_subject(
     return _serialize_subject(row)
 
 
-@ptl_operation_entitlement_pending("PTL-PROF-02 subject update commercial capability not mapped")
 def update_subject(
     db: Session,
     *,
@@ -599,6 +599,28 @@ def update_subject(
     row = query.with_for_update().first()
     if row is None:
         raise PTLNotFound("Profile subject not found.")
+    if entitlements_v2_enabled():
+        if row.subject_type == "ACCOUNT":
+            # Account edits use the same narrow operation grant as linking;
+            # actor authorization is independently enforced by ptl.subjects.update.
+            require_ptl_feature_entitlement(
+                db,
+                workspace_id=int(workspace_id),
+                entitlement_key=PTL_PROFILE_PAGE_KEY,
+            )
+            require_ptl_feature_entitlement(
+                db,
+                workspace_id=int(workspace_id),
+                entitlement_key=PTL_ACCOUNT_SUBJECT_MANAGE_KEY,
+            )
+        else:
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "code": "ptl_operation_entitlement_mapping_pending",
+                    "operation_id": "PTL-PROF-02 subject update commercial capability not mapped",
+                },
+            )
     if int(row.version) != int(expected_version):
         raise PTLConflict("Profile subject changed after it was loaded. Refresh and retry.")
     normalized_name = str(display_name or "").strip()
