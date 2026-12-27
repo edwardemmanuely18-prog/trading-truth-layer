@@ -81,7 +81,7 @@ CREATE TABLE public.ttl_ptl_artifact_access_events_v2 (
     previous_event_sha256 varchar(64),
     event_sha256 varchar(64) NOT NULL CHECK (event_sha256 ~ '^[0-9a-f]{64}$'),
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-    CONSTRAINT uq_ptl_file_event_sequence_v2 UNIQUE (workspace_id, event_sequence),
+    CONSTRAINT uq_ptl_file_event_sequence_v2 UNIQUE (workspace_id, request_id, event_sequence),
     CONSTRAINT fk_ptl_file_event_request_v2
         FOREIGN KEY (workspace_id, request_id)
         REFERENCES public.ttl_ptl_artifact_access_requests_v2(workspace_id, request_id) ON DELETE RESTRICT,
@@ -222,14 +222,16 @@ BEGIN
 
     v_event_id:=gen_random_uuid();
     v_created_at:=statement_timestamp();
-    SELECT coalesce(max(event_sequence),0)+1,
-           (SELECT event_sha256 FROM public.ttl_ptl_artifact_access_events_v2
-             WHERE workspace_id=v_row.workspace_id AND request_id=v_row.request_id
-             ORDER BY event_sequence DESC LIMIT 1)
-      INTO v_row.event_sequence,v_row.previous_event_sha256
-      FROM public.ttl_ptl_artifact_access_events_v2
+    PERFORM 1 FROM public.ttl_ptl_artifact_access_requests_v2
      WHERE workspace_id=v_row.workspace_id AND request_id=v_row.request_id
      FOR UPDATE;
+    SELECT coalesce(max(event_sequence),0)+1 INTO v_row.event_sequence
+      FROM public.ttl_ptl_artifact_access_events_v2
+     WHERE workspace_id=v_row.workspace_id AND request_id=v_row.request_id;
+    SELECT event_sha256 INTO v_row.previous_event_sha256
+      FROM public.ttl_ptl_artifact_access_events_v2
+     WHERE workspace_id=v_row.workspace_id AND request_id=v_row.request_id
+     ORDER BY event_sequence DESC LIMIT 1;
     v_doc:=jsonb_build_object(
         'event_id',v_event_id,'workspace_id',v_row.workspace_id,
         'request_id',v_row.request_id,'grant_id',v_row.grant_id,
