@@ -1065,8 +1065,8 @@ export default function ProfileFoundationWorkspace({ workspaceId }: { workspaceI
                       <div className="sm:col-span-3 text-[10px] text-slate-500">Masked provider reference: {selectedAccountCandidate.provider_account_id_masked} · {formatPtlDisplayLabel(selectedAccountCandidate.environment)} · Identity {formatPtlDisplayLabel(selectedAccountCandidate.identity_state)}</div>
                     </div>
                   ) : null}
-                  <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] leading-5 text-amber-950" role="note">
-                    Account linking is not enabled yet. Its dedicated commercial-operation entitlement mapping is pending approval. You can inspect eligible canonical identities here, but no PTL account subject will be created until that operation is authorized.
+                  <div className="mt-3 rounded-lg border border-violet-200 bg-white px-3 py-2 text-[11px] leading-5 text-slate-700" role="note">
+                    Linking creates a PTL Account subject from this existing verified canonical identity. It does not reconnect the provider, change source grants, reveal credentials, or establish broker-account reconciliation.
                   </div>
                 </div>
               ) : null}
