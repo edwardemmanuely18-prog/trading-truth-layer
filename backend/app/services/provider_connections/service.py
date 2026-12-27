@@ -317,13 +317,17 @@ def _endpoint_hostname(value: Any) -> str | None:
 
 def _mt4_connection_bridge_endpoint(*, workspace_id: int, connection_id: str) -> str:
     """Build the public, connection-scoped MT4 Expert Advisor HTTPS route."""
+    # MT4 Expert Advisors should call the branded frontend origin. Vercel
+    # proxies /api/* to this backend, so the EA does not need the Render host.
+    # Keep the explicit MT4 override first, then the configured public frontend;
+    # backend-only origins are compatibility fallbacks for non-proxied setups.
     base = (
-        os.getenv("PUBLIC_BACKEND_URL")
-        or os.getenv("MT4_BRIDGE_PUBLIC_BASE_URL")
+        os.getenv("MT4_BRIDGE_PUBLIC_BASE_URL")
+        or getattr(settings, "FRONTEND_BASE_URL", None)
+        or os.getenv("PUBLIC_BACKEND_URL")
         or os.getenv("TTL_PUBLIC_API_BASE_URL")
         or os.getenv("TTL_BASE_URL")
         or os.getenv("RENDER_EXTERNAL_URL")
-        or getattr(settings, "FRONTEND_BASE_URL", None)
         or "https://www.tradingtruthlayer.com"
     )
     parsed = urlsplit(str(base).strip())
@@ -1029,10 +1033,10 @@ class ProviderConnectionsService:
         mode = str(bridge.get("mode") or "")
         provider_key = " ".join(str(connection.provider or "").strip().lower().split())
         bridge_endpoint = (
-            str(bridge.get("endpoint") or _mt4_connection_bridge_endpoint(
+            _mt4_connection_bridge_endpoint(
                 workspace_id=int(workspace_id),
                 connection_id=str(connection.id),
-            ))
+            )
             if provider_key in {"metatrader 4", "metatrader4", "mt4"}
             else None
         )
@@ -8561,7 +8565,10 @@ class ProviderConnectionsService:
             definition=definition,
             token=str(token),
             environment=connection.environment.value,
-            endpoint_override=bridge.get("endpoint") or _mt4_connection_bridge_endpoint(
+            # Re-render downloads against the current branded public origin.
+            # Existing connections may have a legacy Render hostname persisted
+            # from an earlier EA download.
+            endpoint_override=_mt4_connection_bridge_endpoint(
                 workspace_id=int(workspace_id),
                 connection_id=str(connection.id),
             ),

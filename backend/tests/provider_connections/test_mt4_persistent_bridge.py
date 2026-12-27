@@ -292,6 +292,9 @@ def test_mt4_client_transport_carries_exact_connection_identity_without_broker_s
 
 
 def test_public_mt4_bridge_url_is_exposed_without_pairing_secret(monkeypatch):
+    from app.services.provider_connections import service as provider_service
+
+    monkeypatch.setattr(provider_service.settings, "FRONTEND_BASE_URL", None)
     monkeypatch.setenv("PUBLIC_BACKEND_URL", "https://api.tradingtruthlayer.com")
     endpoint = _mt4_connection_bridge_endpoint(
         workspace_id=41,
