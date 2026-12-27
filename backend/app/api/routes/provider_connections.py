@@ -2241,7 +2241,7 @@ def _enqueue_mt5_agent_acquisition(
         connection.status = ConnectionStatus.SYNCHRONIZING
         connection.connected = False
         connection.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
-        service.persistence.update(connection)
+        service.persistence.update_in_session(db, connection)
         db.commit()
     except HTTPException:
         db.rollback()
