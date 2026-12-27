@@ -11,6 +11,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any, Dict, Iterable
 import importlib.metadata
+import logging
 import threading
 import time
 from queue import Queue
@@ -19,6 +20,8 @@ from .base_adapter import BaseDesktopAdapter
 from ..normalizer import desktop_evidence_normalizer
 from ..verification import VerificationSnapshot
 
+
+logger = logging.getLogger(__name__)
 
 
 class CTraderAuthorizationError(RuntimeError):
@@ -145,6 +148,7 @@ class _CTraderOpenApiClient:
                 ProtoOAAccountAuthReq,
                 ProtoOAGetAccountListByAccessTokenReq,
                 ProtoOAGetCtidProfileByTokenReq,
+                ProtoOAAssetListReq,
                 ProtoOAReconcileReq,
                 ProtoOATraderReq,
                 ProtoOASymbolsListReq,
@@ -171,6 +175,7 @@ class _CTraderOpenApiClient:
         self.ProtoOAAccountAuthReq = ProtoOAAccountAuthReq
         self.ProtoOAGetAccountListByAccessTokenReq = ProtoOAGetAccountListByAccessTokenReq
         self.ProtoOAGetCtidProfileByTokenReq = ProtoOAGetCtidProfileByTokenReq
+        self.ProtoOAAssetListReq = ProtoOAAssetListReq
         self.ProtoOAReconcileReq = ProtoOAReconcileReq
         self.ProtoOATraderReq = ProtoOATraderReq
         self.ProtoOASymbolsListReq = ProtoOASymbolsListReq
@@ -209,6 +214,9 @@ class _CTraderOpenApiClient:
         self._auth_error: Exception | None = None
         self._selected_account: dict[str, Any] | None = None
         self._account_list: list[dict[str, Any]] = []
+        self._asset_names_by_id: dict[int, str] = {}
+        self._asset_catalog_account_id: str | None = None
+        self._asset_catalog_loaded = False
         self._spot_cache: dict[int, dict[str, Any]] = {}
         self._spot_symbols_by_id: dict[int, str] = {}
         self._spot_lock = threading.RLock()
@@ -282,6 +290,9 @@ class _CTraderOpenApiClient:
             "ctid_trader_account_id": getattr(account, "ctidTraderAccountId", None),
             "is_live": getattr(account, "isLive", None),
             "trader_login": getattr(account, "traderLogin", None),
+            # Keep a genuine account display name only when the provider exposes
+            # one. traderLogin is a numeric login, not an account name.
+            "account_name": getattr(account, "accountName", None),
             "broker_title_short": getattr(account, "brokerTitleShort", None),
             "last_closing_deal_timestamp": getattr(
                 account, "lastClosingDealTimestamp", None
@@ -290,6 +301,58 @@ class _CTraderOpenApiClient:
                 account, "lastBalanceUpdateTimestamp", None
             ),
         }
+
+    def _resolve_deposit_currency(self, deposit_asset_id: Any) -> str | None:
+        """Resolve cTrader's depositAssetId through the account asset catalogue.
+
+        cTrader's trader response contains an asset ID rather than a currency
+        code. Asset-list lookup is account-scoped and cached for this client.
+        A catalogue failure must not discard otherwise valid account evidence.
+        """
+        if deposit_asset_id in (None, "", 0, "0"):
+            return None
+
+        try:
+            normalized_asset_id = int(deposit_asset_id)
+        except (TypeError, ValueError, OverflowError):
+            return None
+
+        account_id = str(self._selected_account["account_id"])
+        if self._asset_catalog_account_id != account_id:
+            # One native client can be rebound after OAuth account selection.
+            # Never reuse another account's asset IDs in that case.
+            self._asset_names_by_id = {}
+            self._asset_catalog_account_id = account_id
+            self._asset_catalog_loaded = False
+
+        if not self._asset_catalog_loaded:
+            request = self.ProtoOAAssetListReq()
+            request.ctidTraderAccountId = int(account_id)
+            try:
+                response = self._send(request)
+            except Exception:
+                logger.warning(
+                    "cTrader account asset catalogue lookup failed; preserving "
+                    "the account record without an inferred currency.",
+                    exc_info=True,
+                )
+                return None
+
+            asset_names: dict[int, str] = {}
+            for asset in getattr(response, "asset", []) or []:
+                try:
+                    asset_id = int(getattr(asset, "assetId"))
+                except (TypeError, ValueError, AttributeError, OverflowError):
+                    continue
+
+                name = str(getattr(asset, "name", "") or "").strip()
+                if name:
+                    asset_names[asset_id] = name
+
+            self._asset_names_by_id = asset_names
+            self._asset_catalog_loaded = True
+
+        return self._asset_names_by_id.get(normalized_asset_id)
 
     @classmethod
     def _scale_money(cls, value: Any, digits: Any) -> float | None:
@@ -808,6 +871,17 @@ class _CTraderOpenApiClient:
 
         money_digits = getattr(trader, "moneyDigits", 0)
         balance = self._scale_money(getattr(trader, "balance", None), money_digits)
+        deposit_asset_id = getattr(trader, "depositAssetId", None)
+        deposit_currency = self._resolve_deposit_currency(deposit_asset_id)
+        selected_account_name = (
+            self._selected_account.get("account_name")
+            if isinstance(self._selected_account, dict)
+            else None
+        )
+        account_name = (
+            selected_account_name
+            or getattr(trader, "accountName", None)
+        )
 
         return {
             # Canonical Desktop Trading Engine identity.
@@ -838,14 +912,16 @@ class _CTraderOpenApiClient:
                 if isinstance(self._selected_account, dict)
                 else None
             ),
+            "account_name": (
+                str(account_name).strip()
+                if account_name not in (None, "")
+                else None
+            ),
 
             "balance": balance,
             "money_digits": money_digits,
-            "deposit_asset_id": getattr(
-                trader,
-                "depositAssetId",
-                None,
-            ),
+            "deposit_asset_id": deposit_asset_id,
+            "currency": deposit_currency,
             "account_type": getattr(
                 trader,
                 "accountType",
@@ -890,6 +966,7 @@ class _CTraderOpenApiClient:
             "margin": None,
             "buying_power": None,
             "unrealized_pnl": unrealized,
+            "currency": account.get("currency"),
         }
 
     def _unrealized_pnl_snapshot(
@@ -2186,6 +2263,7 @@ class CTraderAdapter(BaseDesktopAdapter):
                 "free_margin",
                 "margin_free",
             ),
+            "currency": self._string(value, "currency"),
         }
 
     # ------------------------------------------------------------------

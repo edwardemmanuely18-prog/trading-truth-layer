@@ -436,6 +436,12 @@ def normalize_authorized_accounts(accounts: list[Mapping[str, Any]], *, environm
             "account_id": account_id,
             "ctid_trader_account_id": account_id,
             "trader_login": str(account.get("trader_login") or "") or None,
+            # Preserve a display name only when cTrader explicitly supplies one;
+            # never substitute traderLogin/account_id as a human-readable name.
+            "account_name": (
+                str(account.get("account_name") or account.get("accountName") or "").strip()
+                or None
+            ),
             "broker_title_short": str(account.get("broker_title_short") or "") or None,
             "environment": account_environment,
             "eligible": account_environment == requested_environment,

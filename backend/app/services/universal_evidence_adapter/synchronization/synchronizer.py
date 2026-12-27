@@ -720,6 +720,98 @@ class EvidenceSynchronizer:
 
     # ------------------------------------------------------------------
 
+    def _enrich_existing_provider_account_metadata(
+        self,
+        evidences: Iterable[RawEvidence],
+    ) -> int:
+        """Backfill missing account metadata after a provider refresh.
+
+        Duplicate evidence is not re-registered. Instead, a current
+        authenticated account snapshot can fill missing currency/name metadata
+        on already registered rows for the same workspace and broker account.
+        The persistence method is metadata-only and never changes evidence
+        hashes or lifecycle state. Enrichment failure does not invalidate a
+        successfully committed evidence batch.
+        """
+        from app.services.evidence_registry_v2.persistence.database import (
+            database_evidence_registry_persistence,
+        )
+
+        enricher = getattr(
+            database_evidence_registry_persistence,
+            "enrich_provider_account_metadata",
+            None,
+        )
+        if not callable(enricher):
+            return 0
+
+        account_contexts: dict[tuple[int, str, str], dict[str, Any]] = {}
+        for evidence in evidences:
+            metadata = getattr(evidence, "metadata", None)
+            workspace = getattr(metadata, "workspace", None)
+            provider = getattr(metadata, "provider", None)
+            account = getattr(metadata, "account", None)
+
+            workspace_id = getattr(workspace, "workspace_id", None)
+            provider_name = str(
+                getattr(provider, "provider_name", "") or ""
+            ).strip()
+            broker_account_id = str(
+                getattr(account, "broker_account_id", "") or ""
+            ).strip()
+            account_currency = str(
+                getattr(account, "account_currency", "") or ""
+            ).strip() or None
+            broker_account_name = str(
+                getattr(account, "broker_account_name", "") or ""
+            ).strip() or None
+
+            if (
+                isinstance(workspace_id, bool)
+                or not isinstance(workspace_id, int)
+                or workspace_id <= 0
+                or not provider_name
+                or not broker_account_id
+                or (account_currency is None and broker_account_name is None)
+            ):
+                continue
+
+            key = (workspace_id, provider_name.lower(), broker_account_id)
+            context = account_contexts.setdefault(
+                key,
+                {
+                    "workspace_id": workspace_id,
+                    "provider_name": provider_name,
+                    "broker_account_id": broker_account_id,
+                    "account_currency": None,
+                    "broker_account_name": None,
+                },
+            )
+            # Preserve the first explicit account-level values observed in
+            # this batch; missing/blank values never overwrite supplied data.
+            if context["account_currency"] is None and account_currency:
+                context["account_currency"] = account_currency
+            if context["broker_account_name"] is None and broker_account_name:
+                context["broker_account_name"] = broker_account_name
+
+        updated = 0
+        for context in account_contexts.values():
+            try:
+                updated += int(enricher(**context) or 0)
+            except Exception:
+                logger.warning(
+                    "Provider account metadata enrichment failed for "
+                    "workspace=%s provider=%s account=%s; the committed "
+                    "evidence batch remains valid.",
+                    context["workspace_id"],
+                    context["provider_name"],
+                    context["broker_account_id"],
+                    exc_info=True,
+                )
+        return updated
+
+    # ------------------------------------------------------------------
+
     def _persist_batch_results(
         self,
         results: list[tuple[RawEvidence, SynchronizationResult]],
@@ -1154,6 +1246,12 @@ class EvidenceSynchronizer:
             result.durable_registry_receipts = self._persist_batch_results(
                 item_results
             )
+
+            # The batch may contain only duplicate fingerprints on an
+            # incremental sync. Refreshing account identity metadata is a
+            # separate, metadata-only operation and must still run after the
+            # current broker account snapshot has been validated.
+            self._enrich_existing_provider_account_metadata(evidence_batch)
         except Exception:
             logger.exception(
                 "UEA batch persistence failed | sync_id=%s",

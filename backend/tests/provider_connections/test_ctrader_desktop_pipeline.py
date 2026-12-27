@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 from app.services.evidence_acquisition.desktop_trading_engine.adapters.ctrader_adapter import (
     CTraderAdapter,
+    _CTraderOpenApiClient,
 )
 from app.services.evidence_acquisition.desktop_trading_engine.connectors import (
     ConnectorConfiguration,
@@ -36,7 +37,12 @@ from app.services.provider_connections.service import ProviderConnectionsService
 import app.services.provider_connections.service as provider_connections_service_module
 from app.services.universal_evidence_adapter.synchronization.synchronizer import (
     SynchronizationMetrics,
+    EvidenceSynchronizer,
 )
+from app.services.evidence_registry_v2.persistence.database import (
+    DatabaseEvidenceRegistryPersistence,
+)
+
 
 
 class FakeCTraderClient:
@@ -286,6 +292,8 @@ def test_ctrader_adapter_completes_desktop_to_uea_pipeline_without_persisting():
     assert package.server.server_name == "demo.ctraderapi.com"
     assert package.account is not None
     assert package.account.identity.account_state.value == "demo"
+    assert package.account.account_name == "Primary Demo"
+    assert package.account.currency == "USD"
 
     # The adapter scopes market requests to the instruments actually observed
     # in orders, deals and positions rather than downloading a full catalog.
@@ -334,10 +342,230 @@ def test_ctrader_adapter_completes_desktop_to_uea_pipeline_without_persisting():
     assert all(len(result.provenance_records) == 1 for result in results)
     assert all(len(result.published) == 1 for result in results)
     assert len(consumer.records) == len(raw_evidence)
+    account_canonical = next(
+        item for item in consumer.records
+        if item.evidence_type.value == "ACCOUNT"
+    )
+    assert account_canonical.provider.account_currency == "USD"
+    assert account_canonical.provider.broker_account_name == "Primary Demo"
+    assert account_canonical.metadata.get("account_currency") == "USD"
 
     connector.disconnect()
     assert client.disconnected is True
     assert client.connected is False
+
+
+
+
+
+
+def test_ctrader_asset_catalog_resolves_deposit_currency_once_per_client():
+    class AssetListRequest:
+        ctidTraderAccountId = None
+
+    native = _CTraderOpenApiClient.__new__(_CTraderOpenApiClient)
+    native.ProtoOAAssetListReq = AssetListRequest
+    native._selected_account = {"account_id": "48298956"}
+    native._asset_catalog_account_id = None
+    native._asset_catalog_loaded = False
+    native._asset_names_by_id = {}
+    sent_requests = []
+
+    def send(request):
+        sent_requests.append(request)
+        return SimpleNamespace(
+            asset=[
+                SimpleNamespace(assetId=1, name="USD"),
+                SimpleNamespace(assetId=2, name="EUR"),
+            ]
+        )
+
+    native._send = send
+
+    assert native._resolve_deposit_currency(2) == "EUR"
+    assert native._resolve_deposit_currency("2") == "EUR"
+    assert native._resolve_deposit_currency(None) is None
+    assert len(sent_requests) == 1
+    assert sent_requests[0].ctidTraderAccountId == 48298956
+
+    # Rebinding the same client to another account must refresh the
+    # account-scoped asset catalogue rather than reusing the prior map.
+    native._selected_account = {"account_id": "5882506"}
+    assert native._resolve_deposit_currency(2) == "EUR"
+    assert len(sent_requests) == 2
+    assert sent_requests[1].ctidTraderAccountId == 5882506
+
+
+def test_ctrader_account_name_is_not_fabricated_from_trader_login():
+    class TraderRequest:
+        ctidTraderAccountId = None
+
+    native = _CTraderOpenApiClient.__new__(_CTraderOpenApiClient)
+    native.ProtoOATraderReq = TraderRequest
+    native._selected_account = {
+        "account_id": "48298956",
+        "trader_login": "48298956",
+        "account_name": None,
+    }
+    native._send = lambda _request: SimpleNamespace(
+        trader=SimpleNamespace(
+            ctidTraderAccountId=48298956,
+            moneyDigits=2,
+            balance=12345,
+            depositAssetId=2,
+            accountType="HEDGED",
+        )
+    )
+    native._resolve_deposit_currency = lambda asset_id: (
+        "EUR" if asset_id == 2 else None
+    )
+
+    account = native.account()
+
+    assert account["currency"] == "EUR"
+    assert account["balance"] == 123.45
+    assert account["account_name"] is None
+
+    # When the provider explicitly supplies a name, retain it. The numeric
+    # login remains a separate identity field and is never the display name.
+    native._selected_account["account_name"] = "Provider supplied account name"
+    account_with_name = native.account()
+    assert account_with_name["account_name"] == "Provider supplied account name"
+    assert account_with_name["trader_login"] == "48298956"
+
+
+def test_registry_account_metadata_enrichment_updates_only_missing_values():
+    unchanged_hash = "preserved-evidence-fingerprint"
+    unchanged_registered_at = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    missing_fields = SimpleNamespace(
+        workspace_id=41,
+        provider_name="cTrader",
+        broker_account_id="5882506",
+        account_currency=None,
+        broker_account_name=None,
+        metadata_payload={"origin": "ACQUISITION"},
+        canonical_payload={"provider": {"provider_name": "cTrader"}},
+        provenance_payload={"evidence_hash": unchanged_hash},
+        evidence_hash=unchanged_hash,
+        registered_at=unchanged_registered_at,
+    )
+    existing_values = SimpleNamespace(
+        workspace_id=41,
+        provider_name="cTrader",
+        broker_account_id="5882506",
+        account_currency="GBP",
+        broker_account_name="Existing Name",
+        metadata_payload={},
+        canonical_payload={"provider": {"account_currency": "GBP"}},
+        provenance_payload={},
+        evidence_hash="second-fingerprint",
+        registered_at=unchanged_registered_at,
+    )
+
+    class FakeQuery:
+        def filter(self, *_conditions):
+            return self
+
+        def all(self):
+            return [missing_fields, existing_values]
+
+    class FakeSession:
+        committed = False
+
+        def query(self, _model):
+            return FakeQuery()
+
+        def commit(self):
+            self.committed = True
+
+        def rollback(self):
+            raise AssertionError("unexpected rollback")
+
+        def close(self):
+            pass
+
+    fake_session = FakeSession()
+    persistence = DatabaseEvidenceRegistryPersistence(
+        session_factory=lambda: fake_session
+    )
+
+    updated_count = persistence.enrich_provider_account_metadata(
+        workspace_id=41,
+        provider_name="cTrader",
+        broker_account_id="5882506",
+        account_currency="USD",
+        broker_account_name=None,
+    )
+
+    assert updated_count == 1
+    assert fake_session.committed is True
+    assert missing_fields.account_currency == "USD"
+    assert missing_fields.metadata_payload["currency"] == "USD"
+    assert missing_fields.canonical_payload["provider"]["account_currency"] == "USD"
+    assert missing_fields.provenance_payload["account_currency"] == "USD"
+    assert missing_fields.evidence_hash == unchanged_hash
+    assert missing_fields.registered_at == unchanged_registered_at
+
+    # Existing values are authoritative and are never overwritten by a later
+    # provider snapshot that differs.
+    assert existing_values.account_currency == "GBP"
+    assert existing_values.broker_account_name == "Existing Name"
+
+
+def test_sync_enriches_existing_registry_rows_even_when_batch_is_duplicate(monkeypatch):
+    from app.services.evidence_registry_v2 import persistence as persistence_package
+
+    import app.services.evidence_registry_v2.persistence.database as registry_database
+
+    calls = []
+
+    def enrich(**kwargs):
+        calls.append(kwargs)
+        return 2
+
+    monkeypatch.setattr(
+        registry_database.database_evidence_registry_persistence,
+        "enrich_provider_account_metadata",
+        enrich,
+        raising=False,
+    )
+
+    evidence = SimpleNamespace(
+        metadata=SimpleNamespace(
+            workspace=SimpleNamespace(workspace_id=41),
+            provider=SimpleNamespace(provider_name="cTrader"),
+            account=SimpleNamespace(
+                broker_account_id="5882506",
+                account_currency="USD",
+                broker_account_name=None,
+            ),
+        )
+    )
+    duplicate_evidence = SimpleNamespace(
+        metadata=SimpleNamespace(
+            workspace=SimpleNamespace(workspace_id=41),
+            provider=SimpleNamespace(provider_name="cTrader"),
+            account=SimpleNamespace(
+                broker_account_id="5882506",
+                account_currency="USD",
+                broker_account_name=None,
+            ),
+        )
+    )
+
+    synchronizer = EvidenceSynchronizer.__new__(EvidenceSynchronizer)
+    count = synchronizer._enrich_existing_provider_account_metadata(
+        [evidence, duplicate_evidence]
+    )
+
+    assert count == 2
+    assert calls == [{
+        "workspace_id": 41,
+        "provider_name": "cTrader",
+        "broker_account_id": "5882506",
+        "account_currency": "USD",
+        "broker_account_name": None,
+    }]
 
 
 
