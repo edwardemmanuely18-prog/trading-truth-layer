@@ -33,6 +33,7 @@ import {
   createPTLPublicationDraft,
   createPTLRelationship,
   createPTLSubject,
+  createPTLAccountSubject,
   createPTLLinkedInstitutionSubject,
   endPTLRelationship,
   getPTLProfileConfiguration,
@@ -572,7 +573,24 @@ export default function ProfileFoundationWorkspace({ workspaceId }: { workspaceI
   const submitNewSubject = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (newSubject.subject_type === "ACCOUNT") {
-      setActionError(new Error("Account profile linking is pending its dedicated commercial-operation entitlement. The canonical account inventory remains read-only."));
+      const candidate = accountCandidates.find((item) =>
+        item.workspace_account_id === selectedWorkspaceAccountId
+        && item.available_for_profile
+        && !item.already_linked
+      );
+      if (!candidate) {
+        setActionError(new Error("Select an eligible canonical account with a VERIFIED identity and an active authoritative source binding."));
+        return;
+      }
+      await runAction("link-account-subject", async () => {
+        const created = await createPTLAccountSubject(workspaceId, {
+          workspace_account_id: candidate.workspace_account_id,
+        });
+        setSelectedWorkspaceAccountId("");
+        setNewSubjectOpen(false);
+        setNotice("Canonical account linked as a PTL Account subject in DRAFT status. Provider connectivity, source grants and broker reconciliation were not changed.");
+        await refreshSubjects(created.subject_id);
+      });
       return;
     }
     await runAction("create-subject", async () => {
@@ -599,6 +617,37 @@ export default function ProfileFoundationWorkspace({ workspaceId }: { workspaceI
         ? "Institution profile subject created as an internal draft and linked to the existing IEC institutional identity. IEC connections and grants were not changed."
         : `${subjectTypeLabel(created.subject_type)} profile subject created as an internal draft.`);
       await refreshSubjects(created.subject_id);
+    });
+  };
+
+  const linkAllEligibleAccountSubjects = async () => {
+    if (accountCandidatesHasMore) {
+      setActionError(new Error("Load the remaining canonical account candidates before linking all eligible accounts."));
+      return;
+    }
+    const candidates = accountCandidates.filter((candidate) =>
+      candidate.available_for_profile && !candidate.already_linked
+    );
+    if (candidates.length === 0) return;
+    await runAction("link-all-account-subjects", async () => {
+      let linked = 0;
+      const failed: string[] = [];
+      for (const candidate of candidates) {
+        try {
+          await createPTLAccountSubject(workspaceId, {
+            workspace_account_id: candidate.workspace_account_id,
+          });
+          linked += 1;
+        } catch {
+          failed.push(candidate.account_name || candidate.provider_name + " account");
+        }
+      }
+      await refreshSubjects(null);
+      setNotice(
+        failed.length === 0
+          ? `Linked ${linked} eligible canonical account(s) as PTL Account subjects in DRAFT status. Provider connections and source grants were not changed.`
+          : `Linked ${linked} eligible account(s). ${failed.length} account(s) could not be linked: ${failed.join(", ")}. Refresh the inventory to review their current eligibility.`,
+      );
     });
   };
 
@@ -840,16 +889,32 @@ export default function ProfileFoundationWorkspace({ workspaceId }: { workspaceI
               ? `Showing the account-level detail for ${accountCandidates.length} of ${accountCandidateTotal} canonical records.`
               : `Summary remains visible. ${accountCandidateTotal} canonical account records are available in this workspace.`}
           </p>
-          <button
-            type="button"
-            aria-expanded={accountInventoryExpanded}
-            aria-controls="ptl-canonical-account-inventory-details"
-            onClick={() => setAccountInventoryExpanded((expanded) => !expanded)}
-            className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
-          >
-            {accountInventoryExpanded ? <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" /> : <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />}
-            {accountInventoryExpanded ? "Collapse account inventory" : "Expand account inventory"}
-          </button>
+          <div className="flex flex-wrap gap-2">
+            {eligibleAccountCandidates.length > 0 ? (
+              <EntitlementActionGate workspaceId={workspaceId} entitlementKey="feature.public_trust.account_subject.manage">
+                <button
+                  type="button"
+                  onClick={() => void linkAllEligibleAccountSubjects()}
+                  disabled={busyAction !== null || accountCandidatesLoading || accountCandidatesHasMore}
+                  title={accountCandidatesHasMore ? "Load all canonical candidates before linking the full eligible set" : "Link all VERIFIED accounts with active authoritative bindings"}
+                  className="inline-flex items-center gap-2 rounded-lg bg-violet-700 px-3 py-2 text-[11px] font-semibold text-white hover:bg-violet-800 disabled:opacity-50"
+                >
+                  {busyAction === "link-all-account-subjects" ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Database className="h-3.5 w-3.5" aria-hidden="true" />}
+                  Link all eligible ({eligibleAccountCandidates.length})
+                </button>
+              </EntitlementActionGate>
+            ) : null}
+            <button
+              type="button"
+              aria-expanded={accountInventoryExpanded}
+              aria-controls="ptl-canonical-account-inventory-details"
+              onClick={() => setAccountInventoryExpanded((expanded) => !expanded)}
+              className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              {accountInventoryExpanded ? <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" /> : <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />}
+              {accountInventoryExpanded ? "Collapse account inventory" : "Expand account inventory"}
+            </button>
+          </div>
         </div>
         <div id="ptl-canonical-account-inventory-details" hidden={!accountInventoryExpanded}>
           {accountCandidatesLoading ? (
@@ -911,7 +976,7 @@ export default function ProfileFoundationWorkspace({ workspaceId }: { workspaceI
             </div>
           )}
           <p className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-[11px] leading-5 text-slate-600">
-            This is a read-only inventory. An account profile is created only by linking an eligible canonical account through the separately authorized operation.
+            Account profiles are linked from VERIFIED Institutional Source Topology identities with an active authoritative provider binding. This action never reconnects a provider, changes source grants, exposes credentials or establishes BrokerAccount reconciliation.
           </p>
         </div>
       </SectionCard>
@@ -1074,9 +1139,11 @@ export default function ProfileFoundationWorkspace({ workspaceId }: { workspaceI
               <div className="flex flex-wrap justify-end gap-2 md:col-span-2 xl:col-span-3">
                 <button type="button" onClick={() => setNewSubjectOpen(false)} className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700">Cancel</button>
                 {newSubject.subject_type === "ACCOUNT" ? (
-                  <button type="button" disabled className="inline-flex cursor-not-allowed items-center gap-2 rounded-xl border border-slate-300 bg-slate-100 px-4 py-2 text-xs font-semibold text-slate-500" title="Dedicated account-subject commercial authorization is pending">
-                    <ShieldCheck className="h-3.5 w-3.5" /> Account linking pending authorization
-                  </button>
+                  <EntitlementActionGate workspaceId={workspaceId} entitlementKey="feature.public_trust.account_subject.manage">
+                    <button type="submit" disabled={busyAction !== null || !selectedAccountCandidate} className="inline-flex items-center gap-2 rounded-xl bg-violet-700 px-4 py-2 text-xs font-semibold text-white hover:bg-violet-800 disabled:opacity-50">
+                      {busyAction === "link-account-subject" ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Database className="h-3.5 w-3.5" />} Link Account profile
+                    </button>
+                  </EntitlementActionGate>
                 ) : (
                   <PTLOperationPendingGate workspaceId={workspaceId} entitlementKey="feature.public_trust.page.fund_institution_strategy_profile.access" operationLabel="Profile subject creation">
                     <button type="submit" disabled={busyAction !== null} className="inline-flex items-center gap-2 rounded-xl bg-slate-950 px-4 py-2 text-xs font-semibold text-white disabled:opacity-50">
