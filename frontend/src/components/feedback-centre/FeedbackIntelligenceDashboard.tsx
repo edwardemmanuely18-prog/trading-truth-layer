@@ -178,7 +178,6 @@ export default function FeedbackIntelligenceDashboard() {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <a href="/internal/feedback-operations" className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-800">Feedback Operations</a>
             <label className="text-xs font-semibold text-slate-600">
               Reporting period
               <select aria-label="Reporting period" className="ml-2 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm" value={period} onChange={(event) => setPeriod(Number(event.target.value))}>

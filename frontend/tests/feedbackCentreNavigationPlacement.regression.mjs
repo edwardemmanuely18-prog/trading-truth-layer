@@ -12,6 +12,7 @@ for (const label of ["Home", "How It Works", "Guidebooks", "Feedback Centre"]) {
 }
 assert.ok(utility.includes('href={base + "/feedback"}'), "Feedback Centre must route to the active workspace");
 assert.ok(utility.includes("utilityNavClass(feedbackCentreActive)"), "active route styling must be preserved");
+assert.ok(utility.includes("TTL Staff Workspace"), "verified TTL staff must have a single unified staff workspace entry");
 assert.ok(utility.includes("resolvedWorkspaceId ? ("), "Feedback Centre must be scoped to a resolved workspace");
 
 const institutionalStart = navbar.indexOf('aria-label="Primary institutional domains"');

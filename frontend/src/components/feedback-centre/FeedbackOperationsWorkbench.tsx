@@ -310,8 +310,6 @@ export default function FeedbackOperationsWorkbench() {
             <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-600">One global workspace for incoming customer feedback, case ownership, investigation, decisions and customer communication. Every action is checked against your approved staff capabilities.</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <a href="/internal/feedback-operations/access" className={SECONDARY}>Staff access</a>
-            <a href="/internal/feedback-operations/intelligence" className={SECONDARY}>Feedback Intelligence</a>
             <button type="button" className={SECONDARY} onClick={() => void refresh()} disabled={loading || saving !== null}>{loading ? "Refreshing…" : "Refresh queue"}</button>
           </div>
         </header>

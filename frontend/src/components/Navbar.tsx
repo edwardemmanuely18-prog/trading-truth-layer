@@ -1276,13 +1276,13 @@ export default function Navbar({ workspaceId }: Props) {
                 <Link href={guidebooksHref} className={utilityNavClass(guidebooksActive)}>
                   Guidebooks
                 </Link>
-                {user ? (
+                {user?.email_verified === true ? (
                   <Link
-                    href="/internal/feedback-operations/access"
-                    aria-current={startsWithPath(currentPath, "/internal/feedback-operations/access") ? "page" : undefined}
-                    className={utilityNavClass(startsWithPath(currentPath, "/internal/feedback-operations/access"))}
+                    href="/internal/feedback-operations"
+                    aria-current={startsWithPath(currentPath, "/internal/feedback-operations") ? "page" : undefined}
+                    className={utilityNavClass(startsWithPath(currentPath, "/internal/feedback-operations"))}
                   >
-                    TTL Staff Access
+                    TTL Staff Workspace
                   </Link>
                 ) : null}
                 {resolvedWorkspaceId ? (
