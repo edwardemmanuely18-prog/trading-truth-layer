@@ -278,8 +278,26 @@ def create_account_subject(
     configuration = PTLProfileConfigurationV2(
         workspace_id=workspace_id,
         subject_id=subject_id,
-        included_sections_json=["account_identity"],
-        section_order_json=["account_identity"],
+        included_sections_json=[
+            "account_identity",
+            "account_provider",
+            "account_association",
+            "account_ownership",
+            "account_mandate",
+            "account_connections",
+            "account_documents",
+            "account_access_disclosure",
+        ],
+        section_order_json=[
+            "account_identity",
+            "account_provider",
+            "account_association",
+            "account_ownership",
+            "account_mandate",
+            "account_connections",
+            "account_documents",
+            "account_access_disclosure",
+        ],
         version=1,
         updated_by_user_id=actor_user_id,
     )
