@@ -306,22 +306,31 @@ class FeedbackPlatformAccessGrantV1(Base):
         CheckConstraint("capability_code IN ('feedback.triage','feedback.assign','feedback.investigate','feedback.decide','feedback.respond','feedback.manage','feedback.analytics.read','feedback.security.read','feedback.security.manage','feedback.access.manage')", name="ck_ttl_feedback_platform_capability_v1"),
         CheckConstraint("grant_status IN ('PENDING','ACTIVE','REVOKED','EXPIRED','REJECTED')", name="ck_ttl_feedback_platform_status_v1"),
         CheckConstraint("capability_code NOT IN ('feedback.security.read','feedback.security.manage','feedback.access.manage') OR grant_status <> 'ACTIVE' OR (approved_by_user_id IS NOT NULL AND approved_by_user_id <> requested_by_user_id)", name="ck_ttl_feedback_platform_dual_control_v1"),
+        CheckConstraint("grant_status <> 'ACTIVE' OR (approved_by_user_id IS NOT NULL AND approved_by_user_id <> requested_by_user_id AND decided_by_user_id IS NOT NULL AND decided_by_user_id <> requested_by_user_id AND decided_at IS NOT NULL AND decision_reason IS NOT NULL AND length(btrim(decision_reason)) BETWEEN 10 AND 1000 AND expires_at IS NOT NULL AND revoked_at IS NULL AND revoked_by_user_id IS NULL AND revocation_reason IS NULL)", name="ck_ttl_feedback_platform_active_independent_v2"),
+        CheckConstraint("grant_status <> 'PENDING' OR (approved_by_user_id IS NULL AND decided_by_user_id IS NULL AND decided_at IS NULL AND decision_reason IS NULL AND expires_at IS NULL AND revoked_at IS NULL AND revoked_by_user_id IS NULL AND revocation_reason IS NULL)", name="ck_ttl_feedback_platform_pending_undecided_v2"),
+        CheckConstraint("grant_status <> 'REJECTED' OR (approved_by_user_id IS NULL AND decided_by_user_id IS NOT NULL AND decided_by_user_id <> requested_by_user_id AND decided_at IS NOT NULL AND decision_reason IS NOT NULL AND length(btrim(decision_reason)) BETWEEN 10 AND 1000 AND expires_at IS NULL AND revoked_at IS NULL AND revoked_by_user_id IS NULL AND revocation_reason IS NULL)", name="ck_ttl_feedback_platform_rejected_decided_v2"),
+        CheckConstraint("grant_status <> 'REVOKED' OR (revoked_by_user_id IS NOT NULL AND revoked_by_user_id <> user_id AND revocation_reason IS NOT NULL AND length(btrim(revocation_reason)) BETWEEN 10 AND 1000)", name="ck_ttl_feedback_platform_revoked_reason_v2"),
         CheckConstraint("expires_at IS NULL OR expires_at > effective_from", name="ck_ttl_feedback_platform_expiry_v1"),
         CheckConstraint("(grant_status='REVOKED' AND revoked_at IS NOT NULL AND revoked_by_user_id IS NOT NULL) OR grant_status<>'REVOKED'", name="ck_ttl_feedback_platform_revocation_v1"),
         CheckConstraint("row_version >= 1", name="ck_ttl_feedback_platform_version_v1"),
         Index("uq_ttl_feedback_platform_active_grant_v1", "user_id", "capability_code", unique=True, postgresql_where=text("grant_status='ACTIVE'")),
+        Index("uq_ttl_feedback_platform_pending_grant_v2", "user_id", "capability_code", unique=True, postgresql_where=text("grant_status='PENDING'")),
     )
-    grant_id = Column(UUID(as_uuid=True), primary_key=True, default=uuid4, server_default=text("gen_random_uuid()"))
+    grant_id = Column(UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()"))
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     capability_code = Column(String(64), nullable=False)
     grant_status = Column(String(16), nullable=False, server_default=text("'PENDING'"))
     requested_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
-    approved_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    approved_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True, server_default=text("NULL"))
+    decided_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True, server_default=text("NULL"))
+    decided_at = Column(DateTime(timezone=True), nullable=True, server_default=text("NULL"))
+    decision_reason = Column(String(1000), nullable=True, server_default=text("NULL"))
     reason = Column(String(1000), nullable=False)
     effective_from = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
-    expires_at = Column(DateTime(timezone=True), nullable=True)
-    revoked_at = Column(DateTime(timezone=True), nullable=True)
-    revoked_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    expires_at = Column(DateTime(timezone=True), nullable=True, server_default=text("NULL"))
+    revoked_at = Column(DateTime(timezone=True), nullable=True, server_default=text("NULL"))
+    revoked_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True, server_default=text("NULL"))
+    revocation_reason = Column(String(1000), nullable=True, server_default=text("NULL"))
     row_version = Column(Integer, nullable=False, server_default=text("1"))
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
 

@@ -63,6 +63,13 @@ def feedback_route_client(monkeypatch):
             "closed": 0,
             "status_counts": {"RECEIVED": 1, "UNDER_REVIEW": 1, "INVESTIGATION": 1, "AWAITING_SUBMITTER": 1},
         },
+        staff_access_mode="MANAGER",
+        staff_access_me={"capabilities": [], "grants": []},
+        staff_access_queue=[],
+        staff_access_calls=[],
+        staff_access_denied=False,
+        staff_access_conflict=False,
+        staff_access_not_found=False,
     )
 
     class V2WorkspaceAuthorization:
@@ -269,6 +276,48 @@ def feedback_route_client(monkeypatch):
         state.overview_calls.append(dict(kwargs))
         return dict(state.overview_result)
 
+    def get_my_staff_access(_db, **kwargs):
+        state.staff_access_calls.append(("me", dict(kwargs)))
+        if state.staff_access_denied:
+            raise FeedbackAccessDenied("TTL_STAFF_ACCESS_VERIFIED_ACCOUNT_REQUIRED")
+        return dict(state.staff_access_me)
+
+    def request_staff_access(_db, **kwargs):
+        state.staff_access_calls.append(("request", dict(kwargs)))
+        if state.staff_access_conflict:
+            raise FeedbackConflict("TTL_STAFF_ACCESS_REQUEST_ALREADY_PENDING")
+        if state.staff_access_denied:
+            raise FeedbackAccessDenied("TTL_STAFF_ACCESS_VERIFIED_ACCOUNT_REQUIRED")
+        return {"grant_id": "00000000-0000-4000-8000-000000000010", **kwargs, "grant_status": "PENDING"}
+
+    def prepare_staff_access_review_context(_db, **kwargs):
+        state.staff_access_calls.append(("prepare_review", dict(kwargs)))
+        return None if state.staff_access_denied else state.staff_access_mode
+
+    def list_staff_access_requests(_db, **kwargs):
+        state.staff_access_calls.append(("list_requests", dict(kwargs)))
+        return list(state.staff_access_queue)
+
+    def decide_staff_access_request(_db, **kwargs):
+        state.staff_access_calls.append(("decision", dict(kwargs)))
+        if state.staff_access_not_found:
+            raise FeedbackNotFound("TTL_STAFF_ACCESS_REQUEST_NOT_FOUND")
+        if state.staff_access_conflict:
+            raise FeedbackConflict("TTL_STAFF_ACCESS_REQUEST_NO_LONGER_PENDING")
+        if state.staff_access_denied:
+            raise FeedbackAccessDenied("TTL_STAFF_ACCESS_SELF_APPROVAL_FORBIDDEN")
+        return {"grant_id": str(kwargs["grant_id"]), "grant_status": "ACTIVE", "decided_by_user_id": kwargs["reviewer_user_id"]}
+
+    def revoke_staff_access(_db, **kwargs):
+        state.staff_access_calls.append(("revoke", dict(kwargs)))
+        if state.staff_access_not_found:
+            raise FeedbackNotFound("TTL_STAFF_ACCESS_GRANT_NOT_FOUND")
+        if state.staff_access_conflict:
+            raise FeedbackConflict("TTL_STAFF_ACCESS_GRANT_NOT_ACTIVE")
+        if state.staff_access_denied:
+            raise FeedbackAccessDenied("TTL_STAFF_ACCESS_SELF_REVOCATION_FORBIDDEN")
+        return {"grant_id": str(kwargs["grant_id"]), "grant_status": "REVOKED", "revoked_by_user_id": kwargs["reviewer_user_id"]}
+
     service = _module(
         "app.services.feedback_centre_v1.service",
         FeedbackAccessDenied=FeedbackAccessDenied,
@@ -341,6 +390,7 @@ def feedback_route_client(monkeypatch):
             settings=SimpleNamespace(
                 TTL_FEEDBACK_ATTACHMENT_UPLOAD_ENABLED=state.attachment_runtime_enabled,
                 TTL_FEEDBACK_CENTRE_V1_ENABLED=False,
+                TTL_FEEDBACK_ACCESS_BOOTSTRAP_REVIEWER_USER_ID=None,
             ),
         ),
         "app.core.db": _module("app.core.db", get_db=get_db),
@@ -368,6 +418,15 @@ def feedback_route_client(monkeypatch):
                 "get_customer_feedback_attachment": get_customer_feedback_attachment,
                 "record_customer_feedback_attachment_download": record_customer_feedback_attachment_download,
             },
+        ),
+        "app.services.feedback_centre_v1.staff_access": _module(
+            "app.services.feedback_centre_v1.staff_access",
+            get_my_staff_access=get_my_staff_access,
+            request_staff_access=request_staff_access,
+            prepare_staff_access_review_context=prepare_staff_access_review_context,
+            list_staff_access_requests=list_staff_access_requests,
+            decide_staff_access_request=decide_staff_access_request,
+            revoke_staff_access=revoke_staff_access,
         ),
         "app.services.feedback_centre_v1.attachment_storage": _module(
             "app.services.feedback_centre_v1.attachment_storage",
@@ -903,3 +962,91 @@ def test_customer_feedback_list_route_preserves_shared_read_gate_with_filters(fe
     assert response.status_code == 403
     assert feedback_route_client.state.list_calls == []
     assert feedback_route_client.state.rls_context_calls == []
+
+
+
+def test_ttl_staff_access_self_service_reads_only_authenticated_identity_and_creates_pending_request(feedback_route_client):
+    response = feedback_route_client.client.get("/api/platform/feedback/v1/access/me")
+    assert response.status_code == 200
+    assert response.json() == {"capabilities": [], "grants": []}
+    assert feedback_route_client.state.staff_access_calls[-1] == ("me", {"user_id": 11})
+
+    response = feedback_route_client.client.post(
+        "/api/platform/feedback/v1/access/requests",
+        json={"capability_code": "feedback.triage", "reason": "I will triage new feedback submissions."},
+    )
+    assert response.status_code == 201
+    assert response.json()["grant_status"] == "PENDING"
+    assert feedback_route_client.state.staff_access_calls[-1] == (
+        "request",
+        {"user_id": 11, "capability_code": "feedback.triage", "reason": "I will triage new feedback submissions."},
+    )
+
+
+def test_ttl_staff_access_request_conflicts_and_unverified_identity_fail_closed(feedback_route_client):
+    feedback_route_client.state.staff_access_conflict = True
+    response = feedback_route_client.client.post(
+        "/api/platform/feedback/v1/access/requests",
+        json={"capability_code": "feedback.triage", "reason": "I will triage new feedback submissions."},
+    )
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "TTL_STAFF_ACCESS_REQUEST_ALREADY_PENDING"
+
+    feedback_route_client.state.staff_access_denied = True
+    response = feedback_route_client.client.get("/api/platform/feedback/v1/access/me")
+    assert response.status_code == 403
+    assert response.json()["detail"]["code"] == "TTL_STAFF_ACCESS_VERIFIED_ACCOUNT_REQUIRED"
+
+
+def test_ttl_staff_access_review_route_exposes_server_selected_manager_or_bootstrap_mode(feedback_route_client):
+    feedback_route_client.state.staff_access_mode = "BOOTSTRAP"
+    feedback_route_client.state.staff_access_queue = [{"grant_id": "g1", "capability_code": "feedback.access.manage", "grant_status": "PENDING"}]
+    response = feedback_route_client.client.get("/api/platform/feedback/v1/access/requests")
+    assert response.status_code == 200
+    assert response.json()["review_mode"] == "BOOTSTRAP"
+    assert response.json()["requests"][0]["capability_code"] == "feedback.access.manage"
+    assert feedback_route_client.state.staff_access_calls[-1][0] == "list_requests"
+    assert feedback_route_client.state.staff_access_calls[-1][1]["review_mode"] == "BOOTSTRAP"
+
+    feedback_route_client.state.staff_access_denied = True
+    response = feedback_route_client.client.get("/api/platform/feedback/v1/access/requests")
+    assert response.status_code == 403
+    assert response.json()["detail"]["code"] == "TTL_STAFF_ACCESS_REVIEW_REQUIRED"
+
+
+def test_ttl_staff_access_decision_and_revoke_routes_are_separately_scoped(feedback_route_client):
+    grant_id = "00000000-0000-4000-8000-000000000010"
+    response = feedback_route_client.client.post(
+        f"/api/platform/feedback/v1/access/requests/{grant_id}/decision",
+        json={"decision": "APPROVE", "decision_reason": "Approved for current triage duties.", "expires_in_days": 30},
+    )
+    assert response.status_code == 200
+    assert response.json()["grant_status"] == "ACTIVE"
+    assert feedback_route_client.state.staff_access_calls[-1][0] == "decision"
+
+    feedback_route_client.state.staff_access_mode = "BOOTSTRAP"
+    response = feedback_route_client.client.post(
+        f"/api/platform/feedback/v1/access/grants/{grant_id}/revoke",
+        json={"revocation_reason": "Removing access after role change."},
+    )
+    assert response.status_code == 403
+    assert response.json()["detail"]["code"] == "TTL_STAFF_ACCESS_MANAGER_REQUIRED_FOR_REVOCATION"
+
+    feedback_route_client.state.staff_access_mode = "MANAGER"
+    response = feedback_route_client.client.post(
+        f"/api/platform/feedback/v1/access/grants/{grant_id}/revoke",
+        json={"revocation_reason": "Removing access after role change."},
+    )
+    assert response.status_code == 200
+    assert response.json()["grant_status"] == "REVOKED"
+    assert feedback_route_client.state.staff_access_calls[-1][0] == "revoke"
+
+
+def test_ttl_staff_access_onboarding_remains_available_when_feedback_centre_is_disabled(feedback_route_client):
+    feedback_route_client.settings.TTL_FEEDBACK_CENTRE_V1_ENABLED = False
+    access_response = feedback_route_client.client.get("/api/platform/feedback/v1/access/me")
+    assert access_response.status_code == 200
+    assert access_response.json() == {"capabilities": [], "grants": []}
+    operations_response = feedback_route_client.client.get("/api/platform/feedback/v1/overview")
+    assert operations_response.status_code == 404
+    assert operations_response.json()["detail"]["code"] == "FEEDBACK_CENTRE_UNAVAILABLE"

@@ -86,6 +86,8 @@ _CONTEXT_KEYS = (
     "feedback_respond_access",
     "feedback_security_access",
     "feedback_access_manage",
+    "feedback_access_bootstrap",
+    "feedback_access_audit",
     "feedback_shared_read",
     "feedback_attachment_scan_access",
     "feedback_attachment_purge_access",
@@ -129,6 +131,8 @@ _SET_CONTEXT_SQL = text(
         set_config('ttl.feedback_respond_access', :feedback_respond_access, true),
         set_config('ttl.feedback_security_access', :feedback_security_access, true),
         set_config('ttl.feedback_access_manage', :feedback_access_manage, true),
+        set_config('ttl.feedback_access_bootstrap', :feedback_access_bootstrap, true),
+        set_config('ttl.feedback_access_audit', :feedback_access_audit, true),
         set_config('ttl.feedback_shared_read', :feedback_shared_read, true),
         set_config('ttl.feedback_attachment_scan_access', :feedback_attachment_scan_access, true),
         set_config('ttl.feedback_attachment_purge_access', :feedback_attachment_purge_access, true)
@@ -379,46 +383,6 @@ def attach_verified_public_verification_rls_context(
 
 
 @contextmanager
-def verified_agent_command_workspace_rls_scope(
-    source_session: Session,
-    *,
-    workspace_id: Any,
-) -> Iterator[dict[str, str]]:
-    """Propagate only the workspace returned by a verified Agent command claim.
-
-    Call only after the Agent bearer token and claimed command have been
-    validated by the Windows Agent command-claim database function. Agent
-    results do not impersonate an internal user or API client: the inherited
-    scope contains only ttl.workspace_id for existing workspace RLS policies.
-    """
-    if _ACTIVE_WORKSPACE_RLS_SCOPE.get() is not None:
-        raise RuntimeError("AGENT_COMMAND_RLS_SCOPE_CANNOT_OVERLAP_ANOTHER_WORKSPACE_SCOPE")
-
-    expected_workspace_id = _positive_id(workspace_id, "workspace_id")
-    source = context_values(source_session)
-    if any(value for key, value in source.items() if key != "workspace_id"):
-        raise RuntimeError("AGENT_COMMAND_RLS_SCOPE_REQUIRES_NO_USER_OR_ELEVATED_CONTEXT")
-    if source.get("workspace_id") not in {"", expected_workspace_id}:
-        raise RuntimeError("AGENT_COMMAND_RLS_CONTEXT_WORKSPACE_MISMATCH")
-
-    # This workspace value comes from the database-verified claimed command,
-    # never from the Agent result body or a client-supplied workspace value.
-    set_rls_context(source_session, user_id=None, workspace_id=int(expected_workspace_id))
-    scope = _ActiveWorkspaceRlsScope(
-        user_id="",
-        workspace_id=expected_workspace_id,
-        api_client_id="",
-    )
-    token = _ACTIVE_WORKSPACE_RLS_SCOPE.set(scope)
-    try:
-        yield {"workspace_id": scope.workspace_id, "principal_kind": "agent_command"}
-    finally:
-        scope.active = False
-        _ACTIVE_WORKSPACE_RLS_SCOPE.reset(token)
-        clear_rls_context(source_session)
-
-
-@contextmanager
 def verified_workspace_rls_scope(
     source_session: Session,
     *,
@@ -577,6 +541,8 @@ def set_rls_context(
     feedback_respond_access: Any = _UNSET,
     feedback_security_access: Any = _UNSET,
     feedback_access_manage: Any = _UNSET,
+    feedback_access_bootstrap: Any = _UNSET,
+    feedback_access_audit: Any = _UNSET,
     feedback_shared_read: Any = _UNSET,
     feedback_attachment_scan_access: Any = _UNSET,
     feedback_attachment_purge_access: Any = _UNSET,
@@ -625,6 +591,8 @@ def set_rls_context(
         "feedback_respond_access": lambda v: "true" if bool(v) else "",
         "feedback_security_access": lambda v: "true" if bool(v) else "",
         "feedback_access_manage": lambda v: "true" if bool(v) else "",
+        "feedback_access_bootstrap": lambda v: "true" if bool(v) else "",
+        "feedback_access_audit": lambda v: "true" if bool(v) else "",
         "feedback_shared_read": lambda v: "true" if bool(v) else "",
         "feedback_attachment_scan_access": lambda v: "true" if bool(v) else "",
         "feedback_attachment_purge_access": lambda v: "true" if bool(v) else "",
@@ -665,6 +633,8 @@ def set_rls_context(
         "feedback_respond_access": feedback_respond_access,
         "feedback_security_access": feedback_security_access,
         "feedback_access_manage": feedback_access_manage,
+        "feedback_access_bootstrap": feedback_access_bootstrap,
+        "feedback_access_audit": feedback_access_audit,
         "feedback_shared_read": feedback_shared_read,
         "feedback_attachment_scan_access": feedback_attachment_scan_access,
         "feedback_attachment_purge_access": feedback_attachment_purge_access,
@@ -779,6 +749,7 @@ def set_rls_user_context(session: Session, user_id: int, *, session_token_hash: 
         "workspace_id": None,
         "platform_user_directory": None,
         "platform_audit_access": None,
+        "feedback_access_audit": None,
         **_clear_bootstrap_kwargs(),
         **_clear_iean_context_kwargs(),
     }
@@ -796,6 +767,7 @@ def set_rls_session_token_context(session: Session, token_hash: str) -> dict[str
         session_token_hash=token_hash,
         platform_user_directory=None,
         platform_audit_access=None,
+        feedback_access_audit=None,
         **_clear_bootstrap_kwargs(),
         **_clear_iean_context_kwargs(),
     )
@@ -917,6 +889,7 @@ def set_rls_feedback_context(
     respond_access: bool = False,
     security_access: bool = False,
     access_manage: bool = False,
+    access_bootstrap: bool = False,
     shared_read: bool = False,
     attachment_scan_access: bool = False,
     attachment_purge_access: bool = False,
@@ -945,6 +918,10 @@ def set_rls_feedback_context(
         raise RuntimeError("FEEDBACK_SECURITY_CONTEXT_REQUIRES_PLATFORM_CONTEXT")
     if access_manage and not platform_access:
         raise RuntimeError("FEEDBACK_ACCESS_MANAGE_REQUIRES_PLATFORM_CONTEXT")
+    if access_bootstrap and not platform_access:
+        raise RuntimeError("FEEDBACK_ACCESS_BOOTSTRAP_REQUIRES_PLATFORM_CONTEXT")
+    if access_manage and access_bootstrap:
+        raise RuntimeError("FEEDBACK_ACCESS_MANAGER_AND_BOOTSTRAP_SCOPES_ARE_MUTUALLY_EXCLUSIVE")
     if shared_read and not values.get("workspace_id"):
         raise RuntimeError("FEEDBACK_SHARED_READ_REQUIRES_VERIFIED_WORKSPACE")
     if attachment_scan_access and not values.get("workspace_id"):
@@ -961,10 +938,26 @@ def set_rls_feedback_context(
         feedback_respond_access=respond_access,
         feedback_security_access=security_access,
         feedback_access_manage=access_manage,
+        feedback_access_bootstrap=access_bootstrap,
         feedback_shared_read=shared_read,
         feedback_attachment_scan_access=attachment_scan_access,
         feedback_attachment_purge_access=attachment_purge_access,
     )
+
+def set_rls_feedback_access_audit_context(session: Session) -> dict[str, str]:
+    """Permit only the separately allow-listed TTL staff-access audit events.
+
+    This context does not grant platform feedback reads, manager access, or
+    platform-owner audit access. The database policy binds it to the fixed
+    staff-access event allow-list and PLATFORM provenance.
+    """
+    values = context_values(session)
+    if not values.get("user_id"):
+        raise RuntimeError("FEEDBACK_ACCESS_AUDIT_REQUIRES_VERIFIED_USER")
+    if values.get("api_client_id"):
+        raise RuntimeError("FEEDBACK_ACCESS_AUDIT_REQUIRES_INTERNAL_USER")
+    return set_rls_context(session, feedback_access_audit=True)
+
 
 def set_rls_platform_user_directory_context(session: Session) -> dict[str, str]:
     """Enable the platform user-directory scope after platform-owner authorization."""

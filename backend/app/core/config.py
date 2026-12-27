@@ -43,6 +43,10 @@ class Settings(BaseSettings):
     # RLS contracts and FC-P02 release gate have been verified.
     TTL_FEEDBACK_CENTRE_V1_ENABLED: bool = False
 
+    # Explicit verified reviewer account for the one-time TTL staff-access bootstrap.
+    # This is deliberately not inferred from workspace ownership or legacy User.role.
+    TTL_FEEDBACK_ACCESS_BOOTSTRAP_REVIEWER_USER_ID: int | None = None
+
     # Customer attachment upload is independently closed until private bucket,
     # malware scanner and an approved configurable retention policy pass preflight.
     TTL_FEEDBACK_ATTACHMENT_UPLOAD_ENABLED: bool = False
