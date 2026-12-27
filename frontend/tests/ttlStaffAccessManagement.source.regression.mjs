@@ -9,7 +9,7 @@ const route = readFileSync("src/app/internal/feedback-operations/access/page.tsx
 for (const token of [
   "Request access",
   "Your capability overview",
-  "Your request and grant history",
+  "Request and grant history",
   "Access review queue",
   "No access has been activated",
   "Decision rationale",
