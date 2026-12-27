@@ -1178,7 +1178,14 @@ def submit_agent_command_result(
             return {"accepted": True, "already_completed": True, "status": str(command.command_status)}
         command_payload = dict(command.command_payload)
         expected_operation = "verify" if command.command_type == "mt5.verify" else "acquire"
-        if result.get("operation") != expected_operation or result.get("account_ref") != command_payload.get("account_ref"):
+        if (
+            result.get("operation") != expected_operation
+            or result.get("account_ref") != command_payload.get("account_ref")
+            or (
+                result.get("success") is True
+                and result.get("environment") != command_payload.get("environment")
+            )
+        ):
             db.rollback()
             raise HTTPException(status_code=422, detail={"code": "agent_command_result_contract_mismatch"})
         _reject_sensitive_mt5_result(result, account_ref=str(command_payload.get("account_ref") or ""))
