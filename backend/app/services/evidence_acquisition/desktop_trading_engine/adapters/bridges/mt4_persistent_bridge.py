@@ -87,6 +87,9 @@ def _expected_account(configuration: dict[str, Any]) -> str | None:
         value = configuration.get(key)
         if value not in (None, ""):
             return str(value).strip()
+    binding = configuration.get("mt4_terminal_binding")
+    if isinstance(binding, dict) and binding.get("account"):
+        return str(binding["account"]).strip()
     return None
 
 
@@ -97,6 +100,9 @@ def _expected_server(configuration: dict[str, Any]) -> str | None:
         value = credentials.get(key)
         if value not in (None, ""):
             return str(value).strip()
+    binding = configuration.get("mt4_terminal_binding")
+    if isinstance(binding, dict) and binding.get("server"):
+        return str(binding["server"]).strip()
     return None
 
 
@@ -205,9 +211,13 @@ def _validate_terminal_identity(
     expected_account = _expected_account(configuration)
     expected_server = _expected_server(configuration)
 
-    if not expected_account:
-        return None, None, "MT4_ACCOUNT_SELECTION_REQUIRED: configure the exact MT4 account ID before pairing."
-    if not account or not hmac.compare_digest(account, expected_account):
+    # The first valid terminal heartbeat claims the connection. This avoids
+    # asking customers to type broker credentials/account numbers into TTL,
+    # while the connection-scoped secret and immutable binding prevent another
+    # terminal/account from silently taking over later.
+    if not account or not server:
+        return account, server, "MT4_TERMINAL_IDENTITY_MISSING: the terminal did not report its account and broker server."
+    if expected_account and not hmac.compare_digest(account, expected_account):
         return account, server, "MT4_ACCOUNT_MISMATCH: the running terminal account does not match this Provider Connection."
     if expected_server and server.casefold() != expected_server.casefold():
         return account, server, "MT4_SERVER_MISMATCH: the running terminal server does not match this Provider Connection."
@@ -230,6 +240,17 @@ def _terminal_heartbeat(
         account, server, error = _validate_terminal_identity(payload, configuration, expected_environment)
         if error:
             return (_error(request_id, "heartbeat", error.split(":", 1)[0], error.split(":", 1)[1].strip()), False)
+
+        binding = configuration.get("mt4_terminal_binding")
+        if not isinstance(binding, dict):
+            # Bind the selected terminal account/server on the first successful
+            # heartbeat. Subsequent requests must match this immutable identity.
+            configuration["mt4_terminal_binding"] = {
+                "account": account,
+                "server": server,
+                "environment": expected_environment,
+                "bound_at": time.time(),
+            }
 
         existing = state.get("session")
         if not isinstance(existing, dict):
