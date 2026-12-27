@@ -156,6 +156,7 @@ def safe_account_claim_projection(
         "claim_hash": getattr(lineage, "claim_hash", None),
         "verified_at": getattr(claim, "verified_at", None),
         "published_at": getattr(claim, "published_at", None),
+        "mapped_connection_count": 0,
         "account_scope_attribution": attribution,
         "direct_account_evidence": attribution in {"DIRECT_ACCOUNT_SCOPE", "DIRECT_ACCOUNT_SCOPE_LEGACY_UNIQUE"},
         "mapping_basis": "CANONICAL_CLAIM_TYPE_RELEVANCE_ONLY",
