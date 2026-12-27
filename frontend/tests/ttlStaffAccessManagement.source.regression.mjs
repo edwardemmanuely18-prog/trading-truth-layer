@@ -7,12 +7,12 @@ const navbar = readFileSync("src/components/Navbar.tsx", "utf8");
 const route = readFileSync("src/app/internal/feedback-operations/access/page.tsx", "utf8");
 
 for (const token of [
-  "Request a capability",
-  "Your capability status",
+  "Request access",
+  "Your capability overview",
   "Your request and grant history",
   "Access review queue",
   "No access has been activated",
-  "Decision reason",
+  "Decision rationale",
   "Revocation reason",
   "feedback.access.manage",
 ]) assert.ok(component.includes(token), `missing staff-access UI contract: ${token}`);
