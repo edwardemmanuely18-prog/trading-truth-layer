@@ -6,8 +6,8 @@ const root = path.join(process.cwd(), "src", "components", "public-trust-layer")
 const profile = fs.readFileSync(path.join(root, "InstitutionalProfilePresentation.tsx"), "utf8");
 const coverage = fs.readFileSync(path.join(root, "InstitutionalProfileSectionCoverage.tsx"), "utf8");
 const ownership = fs.readFileSync(path.join(root, "PTLOwnershipStructureReadOnly.tsx"), "utf8");
-const profileNormalized = profile.replace(/\\s+/g, " ");
-const allDisclosureText = [profile, coverage, ownership].join(" ").replace(/\\s+/g, " ");
+const profileNormalized = profile.replace(/\s+/g, " ");
+const allDisclosureText = [profile, coverage, ownership].join(" ").replace(/\s+/g, " ");
 
 const checks = [
   [
@@ -21,7 +21,16 @@ const checks = [
   ],
   [
     "Ownership disclosure is nested in the institutional relationship section",
-    profileNormalized.includes('{subject.subject_type === "INSTITUTION" ? ( <div className="mt-4 rounded-xl border border-slate-200 p-4">'),
+    (() => {
+      const relationshipSectionStart = profile.indexOf('id="entity-relationships"');
+      const businessMandateSectionStart = profile.indexOf('id="business-mandate"');
+      const relationshipSection = relationshipSectionStart >= 0 && businessMandateSectionStart > relationshipSectionStart
+        ? profile.slice(relationshipSectionStart, businessMandateSectionStart)
+        : "";
+      return relationshipSection.includes('subject.subject_type === "INSTITUTION" ? (') &&
+        relationshipSection.includes("Ownership and control declaration") &&
+        relationshipSection.includes('className="mt-4 rounded-xl border border-slate-200 p-4"');
+    })(),
   ],
   [
     "Ownership declaration is explicitly distinguished from independent verification",
