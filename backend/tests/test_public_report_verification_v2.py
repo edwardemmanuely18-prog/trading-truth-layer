@@ -96,19 +96,35 @@ def test_public_contract_rejects_document_access_and_extra_fields():
 
 
 def test_public_verification_is_disabled_by_default(monkeypatch):
+    monkeypatch.delenv("TTL_ARTIFACT_PUBLIC_VERIFICATION_V2_MODE", raising=False)
     monkeypatch.delenv("TTL_PUBLIC_REPORT_VERIFICATION_V2_MODE", raising=False)
     assert service.public_report_verification_enabled() is False
 
 
 def test_public_verification_requires_exact_explicit_enable(monkeypatch):
-    monkeypatch.setenv("TTL_PUBLIC_REPORT_VERIFICATION_V2_MODE", "ENFORCE")
+    monkeypatch.setenv("TTL_ARTIFACT_PUBLIC_VERIFICATION_V2_MODE", "ENFORCE")
     assert service.public_report_verification_enabled() is False
-    monkeypatch.setenv("TTL_PUBLIC_REPORT_VERIFICATION_V2_MODE", "ENABLED")
+    monkeypatch.setenv("TTL_ARTIFACT_PUBLIC_VERIFICATION_V2_MODE", "ENABLED")
     assert service.public_report_verification_enabled() is True
 
 
-def test_disabled_public_resolution_does_not_touch_session(monkeypatch):
+
+
+
+def test_legacy_public_report_mode_is_fallback_only(monkeypatch):
+    monkeypatch.delenv("TTL_ARTIFACT_PUBLIC_VERIFICATION_V2_MODE", raising=False)
+    monkeypatch.setenv("TTL_PUBLIC_REPORT_VERIFICATION_V2_MODE", "ENABLED")
+    assert service.public_report_verification_enabled() is True
+
+    monkeypatch.setenv("TTL_ARTIFACT_PUBLIC_VERIFICATION_V2_MODE", "DISABLED")
+    assert service.public_report_verification_enabled() is False
+
+    monkeypatch.setenv("TTL_ARTIFACT_PUBLIC_VERIFICATION_V2_MODE", "ENABLED")
     monkeypatch.setenv("TTL_PUBLIC_REPORT_VERIFICATION_V2_MODE", "DISABLED")
+    assert service.public_report_verification_enabled() is True
+
+def test_disabled_public_resolution_does_not_touch_session(monkeypatch):
+    monkeypatch.setenv("TTL_ARTIFACT_PUBLIC_VERIFICATION_V2_MODE", "DISABLED")
 
     class NoTouchSession:
         def execute(self, *args, **kwargs):
@@ -181,7 +197,7 @@ def _report_row():
 
 
 def test_public_resolver_returns_safe_projection_and_exact_aiv2_proof(monkeypatch):
-    monkeypatch.setenv("TTL_PUBLIC_REPORT_VERIFICATION_V2_MODE", "ENABLED")
+    monkeypatch.setenv("TTL_ARTIFACT_PUBLIC_VERIFICATION_V2_MODE", "ENABLED")
     row = _report_row()
     fake_session = _Session(row)
     captured = {}
@@ -220,7 +236,7 @@ def test_public_resolver_returns_safe_projection_and_exact_aiv2_proof(monkeypatc
 
 
 def test_aiv2_revocation_overrides_valid_signature(monkeypatch):
-    monkeypatch.setenv("TTL_PUBLIC_REPORT_VERIFICATION_V2_MODE", "ENABLED")
+    monkeypatch.setenv("TTL_ARTIFACT_PUBLIC_VERIFICATION_V2_MODE", "ENABLED")
     row = _report_row()
     fake_session = _Session(row, revoked=True)
     monkeypatch.setattr(service, "verify_registered_artifact", lambda *args, **kwargs: {
@@ -241,7 +257,7 @@ def test_aiv2_revocation_overrides_valid_signature(monkeypatch):
 
 
 def test_report_revocation_during_proof_check_suppresses_public_result(monkeypatch):
-    monkeypatch.setenv("TTL_PUBLIC_REPORT_VERIFICATION_V2_MODE", "ENABLED")
+    monkeypatch.setenv("TTL_ARTIFACT_PUBLIC_VERIFICATION_V2_MODE", "ENABLED")
     row = _report_row()
     fake_session = _Session(row, report_revoked=True)
     monkeypatch.setattr(service, "verify_registered_artifact", lambda *args, **kwargs: {
@@ -260,7 +276,7 @@ def test_report_revocation_during_proof_check_suppresses_public_result(monkeypat
 
 
 def test_unresolved_aiv2_proof_is_not_misreported_as_invalid_signature(monkeypatch):
-    monkeypatch.setenv("TTL_PUBLIC_REPORT_VERIFICATION_V2_MODE", "ENABLED")
+    monkeypatch.setenv("TTL_ARTIFACT_PUBLIC_VERIFICATION_V2_MODE", "ENABLED")
     row = _report_row()
     fake_session = _Session(row)
 

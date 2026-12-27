@@ -10,6 +10,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.services.artifact_integrity_v2.canonical import canonical_json_sha256
+from app.services.artifact_integrity_v2.runtime_configuration import PUBLIC_REPORT_VERIFICATION_MODE_ENV
 from app.services.artifact_integrity_v2.verification import (
     ArtifactIntegrityVerificationError,
     verify_registered_artifact,
@@ -20,7 +21,8 @@ from app.core.rls_context import context_values
 from .contracts import validate_public_report_id
 
 
-_PUBLIC_REPORT_MODE_ENV = "TTL_PUBLIC_REPORT_VERIFICATION_V2_MODE"
+_PUBLIC_REPORT_MODE_ENV = PUBLIC_REPORT_VERIFICATION_MODE_ENV
+_LEGACY_PUBLIC_REPORT_MODE_ENV = "TTL_PUBLIC_REPORT_VERIFICATION_V2_MODE"
 
 _SELECT_PUBLIC_REPORT = text("""
 SELECT r.workspace_id, r.report_id, r.report_series_id, r.report_type,
@@ -149,7 +151,16 @@ class PublicReportVerificationUnavailable(RuntimeError):
 
 
 def public_report_verification_enabled() -> bool:
-    return os.getenv(_PUBLIC_REPORT_MODE_ENV, "DISABLED").strip().upper() == "ENABLED"
+    """Return whether the canonical AIV2 public-verification mode is enabled.
+
+    The canonical flag is shared with durable AIV2 runtime configuration.
+    A legacy alias is accepted only when the canonical key is absent; an
+    explicitly configured canonical DISABLED (or blank) value always wins.
+    """
+    mode = os.getenv(_PUBLIC_REPORT_MODE_ENV)
+    if mode is None:
+        mode = os.getenv(_LEGACY_PUBLIC_REPORT_MODE_ENV, "DISABLED")
+    return str(mode).strip().upper() == "ENABLED"
 
 
 def _iso(value: Any) -> str:
