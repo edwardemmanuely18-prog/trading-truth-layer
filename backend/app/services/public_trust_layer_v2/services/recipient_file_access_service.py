@@ -29,33 +29,14 @@ def _now() -> datetime:
 def _event(db: Session, *, workspace_id: int, request_id: UUID, event_type: str,
            actor_user_id: int | None, grant_id: UUID | None = None,
            payload: dict[str, Any] | None = None) -> None:
-    # Serialize every lifecycle event for a request on its parent row.
-    db.query(PTLArtifactAccessRequestV2).filter_by(
-        workspace_id=workspace_id, request_id=request_id
-    ).with_for_update().one()
-    previous = (db.query(PTLArtifactAccessEventV2)
-        .filter_by(workspace_id=workspace_id, request_id=request_id)
-        .order_by(PTLArtifactAccessEventV2.event_sequence.desc()).with_for_update().first())
-    sequence = int(previous.event_sequence) + 1 if previous else 1
-    previous_hash = previous.event_sha256 if previous else None
-    event_id, created_at = uuid4(), _now()
-    event_payload = payload or {}
-    document = {
-        "event_id": str(event_id), "workspace_id": workspace_id,
-        "request_id": str(request_id), "grant_id": str(grant_id) if grant_id else None,
-        "event_sequence": sequence, "event_type": event_type,
-        "actor_user_id": actor_user_id, "event_payload": event_payload,
-        "previous_event_sha256": previous_hash,
-        "created_at": created_at,
-    }
-    canonical = db.execute(text("SELECT CAST(CAST(:event_json AS jsonb) AS text)"), {"event_json": json.dumps(document, separators=(",", ":"), default=str)}).scalar_one()
-    digest = hashlib.sha256(str(canonical).encode("utf-8")).hexdigest()
+    """Append event; PostgreSQL trigger assigns sequence and canonical hash."""
     db.add(PTLArtifactAccessEventV2(
-        event_id=event_id, workspace_id=workspace_id, request_id=request_id, grant_id=grant_id,
-        event_sequence=sequence, event_type=event_type, actor_user_id=actor_user_id,
-        event_payload=event_payload, previous_event_sha256=previous_hash,
-        event_sha256=digest, created_at=created_at,
+        event_id=uuid4(), workspace_id=workspace_id, request_id=request_id,
+        grant_id=grant_id, event_sequence=1, event_type=event_type,
+        actor_user_id=actor_user_id, event_payload=payload or {},
+        previous_event_sha256=None, event_sha256="0" * 64,
     ))
+    db.flush()
 
 
 def create_file_access_request(db: Session, *, workspace_id: int, artifact_id: UUID,
@@ -135,11 +116,13 @@ def decide_file_access_request(db: Session, *, workspace_id: int, request_id: UU
             _event(db, workspace_id=workspace_id, request_id=request_id,
                    event_type="GRANT_ISSUED", actor_user_id=approver_user_id,
                    grant_id=grant.grant_id, payload={"expires_at": expires.isoformat()})
+        grant_id = grant.grant_id if decision == "APPROVED" else None
         db.commit()
         result = {"request_id": str(request_id), "request_status": decision}
         if token:
-            result.update({"recipient_file_token": token, "token_expires_in_seconds": 900,
-                           "delivery_notice": "Transmit this token to the verified recipient through an approved out-of-band channel. It is shown only once."})
+            result.update({"grant_id": str(grant_id), "recipient_file_token": token,
+                           "token_expires_in_seconds": 900,
+                           "delivery_notice": "Transmit this token and the registered PTLR recipient reference through an approved out-of-band channel. It is shown only once."})
         return result
     except Exception:
         db.rollback()
