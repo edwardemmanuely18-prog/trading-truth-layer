@@ -472,8 +472,46 @@ REVOKE ALL PRIVILEGES ON TABLE public.ttl_ptl_artifact_access_requests_v2 FROM P
 REVOKE ALL PRIVILEGES ON TABLE public.ttl_ptl_artifact_access_grants_v2 FROM PUBLIC;
 REVOKE ALL PRIVILEGES ON TABLE public.ttl_ptl_artifact_access_events_v2 FROM PUBLIC;
 GRANT SELECT,INSERT,UPDATE ON public.ttl_ptl_artifact_access_requests_v2 TO ttl_app_runtime;
-GRANT SELECT,INSERT ON public.ttl_ptl_artifact_access_grants_v2 TO ttl_app_runtime;
+GRANT INSERT ON public.ttl_ptl_artifact_access_grants_v2 TO ttl_app_runtime;
 GRANT SELECT,INSERT ON public.ttl_ptl_artifact_access_events_v2 TO ttl_app_runtime;
+
+-- Safe grant-status projection: callers never read token_sha256.
+CREATE OR REPLACE FUNCTION public.ttl_ptl_get_recipient_file_grant_status_v2(
+    p_workspace_id integer,
+    p_request_id uuid
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path TO 'pg_catalog','public'
+SET statement_timeout TO '3s'
+AS $function$
+DECLARE
+    v_result jsonb;
+BEGIN
+    IF session_user<>'ttl_app_runtime'
+       OR current_user='ttl_app_runtime'
+       OR p_workspace_id IS NULL
+       OR p_request_id IS NULL
+       OR NULLIF(current_setting('ttl.workspace_id',true),'')::integer IS DISTINCT FROM p_workspace_id THEN
+        RETURN NULL;
+    END IF;
+    SELECT jsonb_build_object(
+        'grant_id',g.grant_id,
+        'expires_at',g.expires_at,
+        'consumed',g.consumed_at IS NOT NULL,
+        'revoked',g.revoked_at IS NOT NULL
+    )
+      INTO v_result
+      FROM public.ttl_ptl_artifact_access_grants_v2 g
+     WHERE g.workspace_id=p_workspace_id
+       AND g.request_id=p_request_id
+     LIMIT 1;
+    RETURN v_result;
+END;
+$function$;
+REVOKE ALL PRIVILEGES ON FUNCTION public.ttl_ptl_get_recipient_file_grant_status_v2(integer,uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.ttl_ptl_get_recipient_file_grant_status_v2(integer,uuid) TO ttl_app_runtime;
 
 CREATE OR REPLACE FUNCTION public.ttl_ptl_revoke_recipient_file_grant_v2(
     p_workspace_id integer,p_grant_id uuid,p_actor_user_id integer,p_reason text
