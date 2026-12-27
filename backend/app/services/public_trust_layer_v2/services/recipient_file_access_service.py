@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -54,12 +55,25 @@ def create_file_access_request(db: Session, *, workspace_id: int, artifact_id: U
             raise PTLFileAccessError("Exact artifact version was not found in this workspace.")
         if artifact.artifact_type not in {"ALLOCATOR_DUE_DILIGENCE_REPORT", "EVIDENCE_BUNDLE"}:
             raise PTLFileAccessError("Only eligible due-diligence reports and Evidence Bundles can be requested.")
-        if (artifact.intended_audience != "ALLOCATOR" or artifact.purpose_code != "ALLOCATOR_DUE_DILIGENCE" or artifact.classification not in {"CONFIDENTIAL", "RESTRICTED"} or artifact.publication_authorized is not False or artifact.external_access_enabled is not False or artifact.artifact_status != "GENERATED_INTERNAL_PREVIEW"):
-            raise PTLFileAccessError("The exact artifact version is not classified and scoped for allocator file access.")
+        if (
+            artifact.intended_audience != "ALLOCATOR"
+            or artifact.purpose_code != "ALLOCATOR_DUE_DILIGENCE"
+            or artifact.classification not in {"CONFIDENTIAL", "RESTRICTED"}
+            or artifact.publication_authorized is not False
+            or artifact.external_access_enabled is not False
+            or artifact.artifact_status != "GENERATED_INTERNAL_PREVIEW"
+            or artifact.integrity_artifact_id is None
+            or not re.fullmatch(r"[0-9a-f]{64}", str(artifact.integrity_manifest_sha256 or "").lower())
+        ):
+            raise PTLFileAccessError("The exact artifact version is not allocator-scoped or AIV2-linked.")
         if artifact.artifact_type == "ALLOCATOR_DUE_DILIGENCE_REPORT" and (artifact.media_type != "application/pdf" or not str(artifact.file_name or "").lower().endswith(".pdf")):
             raise PTLFileAccessError("The requested due-diligence report is not a PDF artifact.")
-        if artifact.artifact_type == "EVIDENCE_BUNDLE" and (artifact.media_type != "application/zip" or not str(artifact.file_name or "").lower().endswith(".zip")):
-            raise PTLFileAccessError("The requested Evidence Bundle is not a ZIP package.")
+        if artifact.artifact_type == "EVIDENCE_BUNDLE":
+            metadata = artifact.artifact_metadata_json if isinstance(artifact.artifact_metadata_json, dict) else {}
+            if metadata.get("recipient_access_ready") is not True:
+                raise PTLFileAccessError("This Evidence Bundle was not generated as an allocator recipient-ready package.")
+            if artifact.media_type != "application/zip" or not str(artifact.file_name or "").lower().endswith(".zip"):
+                raise PTLFileAccessError("The requested Evidence Bundle is not a ZIP package.")
         registration = (db.query(PTLWorkspaceRecipientRegistrationV2).filter_by(
             workspace_id=workspace_id, registration_id=registration_id
         ).with_for_update().first())
@@ -67,8 +81,21 @@ def create_file_access_request(db: Session, *, workspace_id: int, artifact_id: U
             raise PTLFileAccessError("Recipient registration must be currently verified and active.")
         if registration.audience_class != "ALLOCATOR":
             raise PTLFileAccessError("File access requests require an ALLOCATOR recipient registration.")
-        if registration.identity_assurance_level not in {"DOCUMENTED", "REGISTRY_CONFIRMED"}:
-            raise PTLFileAccessError("Recipient identity assurance is insufficient.")
+        if (
+            registration.identity_assurance_level not in {"DOCUMENTED", "REGISTRY_CONFIRMED"}
+            or registration.verified_by_user_id is None
+            or registration.verified_by_user_id == registration.created_by_user_id
+            or registration.verified_at is None
+            or not registration.evidence_source_type
+            or not registration.evidence_reference
+            or not re.fullmatch(r"[0-9a-f]{64}", str(registration.evidence_sha256 or "").lower())
+        ):
+            raise PTLFileAccessError("Recipient identity assurance evidence is insufficient.")
+        entity = db.query(PTLRecipientEntityV2).filter(
+            PTLRecipientEntityV2.recipient_entity_id == registration.recipient_entity_id
+        ).first()
+        if entity is None:
+            raise PTLFileAccessError("Canonical recipient identity was not found.")
         row = PTLArtifactAccessRequestV2(
             request_id=uuid4(), workspace_id=workspace_id, artifact_id=artifact_id,
             artifact_version=artifact_version, artifact_type=artifact.artifact_type,
