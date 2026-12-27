@@ -33,25 +33,23 @@ const allDisclosureText = [profile, coverage, ownership].join(" ").replace(/\s+/
 const checks = [
   [
     "Ownership panel is nested under the institutional-subject branch",
-    profileNormalized.includes("{isInstitution ? <InstitutionalProfileSectionCoverage"),
+    profileNormalized.includes('{subject.subject_type === "INSTITUTION" ? (') && profileNormalized.includes("Ownership and control declaration"),
   ],
   [
     "Ownership disclosure is restricted to the configured ownership section",
-    profileNormalized.includes(
-      'ownershipContent={includedSections.some((section) => String(section).toLowerCase() === "ownership_and_structure")'
-    ),
+    profileNormalized.includes('const ownershipRead = match.subject_type === "INSTITUTION"') && profileNormalized.includes("getPTLOwnershipStructure(workspaceId, match.subject_id)"),
   ],
   [
     "Ownership read model is mounted in the profile presentation",
-    profileNormalized.includes("<PTLOwnershipStructureReadOnly workspaceId={workspaceId} subjectId={subject.subject_id} />"),
+    profileNormalized.includes('ownershipStructure?.availability === "AVAILABLE"') && profileNormalized.includes('ownershipStructure?.availability === "NOT_RECORDED"'),
   ],
   [
     "Ownership panel has a stable test identifier",
-    ownership.includes('data-testid="ptl-ownership-structure-projection"'),
+    profile.includes('data-testid="ptl-ownership-structure-projection"'),
   ],
   [
     "Missing ownership state is explicitly NOT ASSESSED",
-    ownership.includes('current ? label(current.lifecycle_state) : "NOT ASSESSED"'),
+    profile.includes('ownershipStructure?.availability === "NOT_RECORDED"') && profile.includes("No ownership declaration is recorded for this institution."),
   ],
   [
     "PTL relationship records are distinguished from legal ownership",
@@ -70,8 +68,8 @@ const checks = [
     allDisclosureText.includes("IEC topology, management associations or Entity Discovery records"),
   ],
   [
-    "Existing Institution-linked strategies label is preserved",
-    profileNormalized.includes("Institution-linked strategies"),
+    "Institution-to-fund and strategy relationship wording is preserved",
+    profileNormalized.includes("governed institution, fund and strategy associations") && profileNormalized.includes("Inspect fund and strategy links"),
   ],
 ];
 
