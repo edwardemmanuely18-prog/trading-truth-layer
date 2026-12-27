@@ -42,9 +42,6 @@ from app.services.universal_evidence_adapter.synchronization.synchronizer import
 from app.services.evidence_registry_v2.persistence.database import (
     DatabaseEvidenceRegistryPersistence,
 )
-from app.services.evidence_registry_v2.persistence.database import (
-    EvidenceRegistryModel,
-)
 
 
 
@@ -369,6 +366,7 @@ def test_ctrader_asset_catalog_resolves_deposit_currency_once_per_client():
     native = _CTraderOpenApiClient.__new__(_CTraderOpenApiClient)
     native.ProtoOAAssetListReq = AssetListRequest
     native._selected_account = {"account_id": "48298956"}
+    native._asset_catalog_account_id = None
     native._asset_catalog_loaded = False
     native._asset_names_by_id = {}
     sent_requests = []
@@ -389,6 +387,13 @@ def test_ctrader_asset_catalog_resolves_deposit_currency_once_per_client():
     assert native._resolve_deposit_currency(None) is None
     assert len(sent_requests) == 1
     assert sent_requests[0].ctidTraderAccountId == 48298956
+
+    # Rebinding the same client to another account must refresh the
+    # account-scoped asset catalogue rather than reusing the prior map.
+    native._selected_account = {"account_id": "5882506"}
+    assert native._resolve_deposit_currency(2) == "EUR"
+    assert len(sent_requests) == 2
+    assert sent_requests[1].ctidTraderAccountId == 5882506
 
 
 def test_ctrader_account_name_is_not_fabricated_from_trader_login():
