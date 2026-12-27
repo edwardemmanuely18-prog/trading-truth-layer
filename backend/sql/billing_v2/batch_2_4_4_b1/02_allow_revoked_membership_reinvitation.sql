@@ -569,8 +569,8 @@ DECLARE
 BEGIN
     -- Remove whitespace and case differences from pg_get_functiondef output
     -- while checking the actual status and seat predicates.
-    v_prepare_compact := regexp_replace(lower(v_prepare), '\\s+', '', 'g');
-    v_accept_compact := regexp_replace(lower(v_accept), '\\s+', '', 'g');
+    v_prepare_compact := regexp_replace(lower(v_prepare), '[[:space:]]+', '', 'g');
+    v_accept_compact := regexp_replace(lower(v_accept), '[[:space:]]+', '', 'g');
     IF position('coalesce(v_membership_status,''active'')=''suspended''' in v_prepare_compact) = 0
        OR position('v_membership_status=''revoked''' in v_prepare_compact) = 0
        OR position('''seat_required'',(notv_membership_existsorv_membership_status=''revoked'')' in v_prepare_compact) = 0 THEN
