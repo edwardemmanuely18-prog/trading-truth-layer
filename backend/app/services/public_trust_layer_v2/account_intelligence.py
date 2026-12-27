@@ -108,8 +108,9 @@ def classify_account_claim_scope(
             or native_values[0] != native_account_id
         ):
             return "UNRESOLVED_ACCOUNT_SCOPE"
-        if native_values and not native_account_id_is_unique:
-            return "UNRESOLVED_NATIVE_IDENTIFIER_COLLISION"
+        # The canonical workspace Account ID is authoritative here. A
+        # duplicated native provider number is disambiguated by the separate
+        # canonical ACCOUNT boundary and the eligibility resolver's identity check.
         return "DIRECT_ACCOUNT_SCOPE"
 
     # Legacy claims predate the canonical workspace-account boundary. They
