@@ -28,6 +28,7 @@ from app.api.acquisition_entitlement import (
 from dataclasses import asdict, is_dataclass
 from sqlalchemy.orm import Session
 from app.core.db import get_db
+from app.core.rls_context import set_rls_context
 from app.api.workspace_rls_scope import with_workspace_rls_context
 from app.services.authorization_v2.capabilities import (
     EVIDENCE_ACQUISITION_READ,
@@ -36,6 +37,9 @@ from app.services.authorization_v2.capabilities import (
 
 from app.services.evidence_acquisition.desktop_trading_engine.adapters.bridges.mt4_bridge import (
     handle_mt4_bridge_message,
+)
+from app.services.evidence_acquisition.desktop_trading_engine.adapters.bridges.mt4_persistent_bridge import (
+    handle_mt4_persistent_bridge_message,
 )
 
 from app.services.evidence_acquisition.desktop_trading_engine.adapters.bridges.motivewave_bridge import (
@@ -399,6 +403,45 @@ def diagnostics(
 ):
 
     return service.diagnostics()
+
+
+@bridge_router.post(
+    "/workspaces/{workspace_id}/provider-connections/{connection_id}/mt4-bridge",
+    summary="Connection-scoped MT4 native Expert Advisor transport",
+)
+def mt4_native_bridge_transport(
+    workspace_id: int,
+    connection_id: str,
+    message: dict,
+    authorization: str | None = Header(default=None, alias="Authorization"),
+    db: Session = Depends(get_db),
+):
+    """Authenticate and route the MT4 EA through durable Provider Connection state.
+
+    The workspace path is a restrictive RLS locator, not an authorization
+    credential. The per-connection bearer is verified against the encrypted
+    pairing token digest in the exact workspace-owned Provider Connection.
+    """
+    if not isinstance(message, dict):
+        return {
+            "protocol_version": "1.0",
+            "request_id": "",
+            "operation": "unknown",
+            "ok": False,
+            "data": None,
+            "error": {"code": "MT4_REQUEST_INVALID", "message": "MT4 bridge request must be a JSON object."},
+        }
+
+    # The untrusted path value can only narrow the database row selected.
+    # Actual authorization is the token digest stored on that exact row.
+    set_rls_context(db, workspace_id=workspace_id)
+    return handle_mt4_persistent_bridge_message(
+        message,
+        authorization=authorization,
+        db=db,
+        workspace_id=workspace_id,
+        connection_id=connection_id,
+    )
 
 
 @bridge_router.post(
