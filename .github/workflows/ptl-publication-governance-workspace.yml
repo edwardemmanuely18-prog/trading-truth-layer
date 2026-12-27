@@ -5,6 +5,9 @@ on:
     branches: [main]
     paths:
       - "backend/app/api/routes/ptl_report_publication_v2.py"
+      - "backend/app/services/public_report_verification_v2/service.py"
+      - "backend/app/services/artifact_integrity_v2/runtime_configuration.py"
+      - "backend/tests/test_public_report_verification_v2.py"
       - "backend/app/services/public_report_verification_v2/report_publication_approval.py"
       - "backend/app/services/public_trust_layer_v2/services/artifact_service.py"
       - "backend/tests/test_ptl_report_publication_review_v2.py"
@@ -23,6 +26,9 @@ on:
     branches: [main]
     paths:
       - "backend/app/api/routes/ptl_report_publication_v2.py"
+      - "backend/app/services/public_report_verification_v2/service.py"
+      - "backend/app/services/artifact_integrity_v2/runtime_configuration.py"
+      - "backend/tests/test_public_report_verification_v2.py"
       - "backend/app/services/public_report_verification_v2/report_publication_approval.py"
       - "backend/app/services/public_trust_layer_v2/services/artifact_service.py"
       - "backend/tests/test_ptl_report_publication_review_v2.py"
@@ -59,12 +65,16 @@ jobs:
           pip install -r backend/requirements.txt
           python -m pip install pytest
 
-      - name: Run PTL report-publication backend tests
+      - name: Run PTL report-publication and public-verification backend tests
         working-directory: backend
         env:
           # Import-time settings require a URL, but these policy tests do not connect to a database.
           DATABASE_URL: postgresql+psycopg://ci:ci@127.0.0.1:5432/ttl_ci_test
-        run: python -m pytest -q tests/test_ptl_report_publication_review_v2.py tests/test_a0_3_route_policy_registry.py
+        run: |
+          python -m pytest -q \\
+            tests/test_ptl_report_publication_review_v2.py \\
+            tests/test_public_report_verification_v2.py \\
+            tests/test_a0_3_route_policy_registry.py
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
