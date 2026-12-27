@@ -475,6 +475,76 @@ GRANT SELECT,INSERT,UPDATE ON public.ttl_ptl_artifact_access_requests_v2 TO ttl_
 GRANT INSERT ON public.ttl_ptl_artifact_access_grants_v2 TO ttl_app_runtime;
 GRANT SELECT,INSERT ON public.ttl_ptl_artifact_access_events_v2 TO ttl_app_runtime;
 
+-- Verify the complete per-request append-only event chain without exposing
+-- mutable grant hashes or accepting caller-supplied digest material.
+CREATE OR REPLACE FUNCTION public.ttl_ptl_verify_recipient_file_access_event_chain_v2(
+    p_workspace_id integer,
+    p_request_id uuid
+)
+RETURNS boolean
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path TO 'pg_catalog','public'
+SET statement_timeout TO '3s'
+AS $function$
+DECLARE
+    v_event record;
+    v_expected_sequence integer := 1;
+    v_previous_hash varchar(64) := NULL;
+    v_document jsonb;
+    v_expected_hash text;
+    v_seen boolean := false;
+BEGIN
+    IF session_user<>'ttl_app_runtime'
+       OR current_user='ttl_app_runtime'
+       OR p_workspace_id IS NULL
+       OR p_request_id IS NULL
+       OR NULLIF(current_setting('ttl.workspace_id',true),'')::integer IS DISTINCT FROM p_workspace_id THEN
+        RETURN false;
+    END IF;
+
+    FOR v_event IN
+        SELECT event_id,workspace_id,request_id,grant_id,event_sequence,event_type,
+               actor_user_id,event_payload,previous_event_sha256,event_sha256,created_at
+          FROM public.ttl_ptl_artifact_access_events_v2
+         WHERE workspace_id=p_workspace_id AND request_id=p_request_id
+         ORDER BY event_sequence
+    LOOP
+        v_seen := true;
+        IF v_event.event_sequence<>v_expected_sequence
+           OR v_event.previous_event_sha256 IS DISTINCT FROM v_previous_hash THEN
+            RETURN false;
+        END IF;
+        IF v_expected_sequence=1 AND v_event.event_type<>'REQUESTED' THEN
+            RETURN false;
+        END IF;
+
+        v_document:=jsonb_build_object(
+            'event_id',v_event.event_id,
+            'workspace_id',v_event.workspace_id,
+            'request_id',v_event.request_id,
+            'grant_id',v_event.grant_id,
+            'event_sequence',v_event.event_sequence,
+            'event_type',v_event.event_type,
+            'actor_user_id',v_event.actor_user_id,
+            'event_payload',v_event.event_payload,
+            'previous_event_sha256',v_event.previous_event_sha256,
+            'created_at',v_event.created_at
+        );
+        v_expected_hash:=encode(sha256(convert_to(v_document::text,'UTF8')),'hex');
+        IF v_expected_hash<>v_event.event_sha256 THEN
+            RETURN false;
+        END IF;
+        v_previous_hash:=v_event.event_sha256;
+        v_expected_sequence:=v_expected_sequence+1;
+    END LOOP;
+
+    RETURN v_seen;
+END;
+$function$;
+REVOKE ALL PRIVILEGES ON FUNCTION public.ttl_ptl_verify_recipient_file_access_event_chain_v2(integer,uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.ttl_ptl_verify_recipient_file_access_event_chain_v2(integer,uuid) TO ttl_app_runtime;
+
 -- Safe grant-status projection: callers never read token_sha256.
 CREATE OR REPLACE FUNCTION public.ttl_ptl_get_recipient_file_grant_status_v2(
     p_workspace_id integer,
