@@ -35,16 +35,23 @@ def _event(db: Session, *, workspace_id: int, request_id: UUID, event_type: str,
     sequence = int(previous.event_sequence) + 1 if previous else 1
     previous_hash = previous.event_sha256 if previous else None
     event_id, created_at = uuid4(), _now()
-    document = {"event_id": str(event_id), "workspace_id": workspace_id,
-                "request_id": str(request_id), "grant_id": str(grant_id) if grant_id else None,
-                "event_sequence": sequence, "event_type": event_type,
-                "actor_user_id": actor_user_id, "event_payload": payload or {},
-                "previous_event_sha256": previous_hash, "created_at": created_at.isoformat()}
-    digest = hashlib.sha256(json.dumps(document, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    event_payload = payload or {}
+    # Canonical serialization mirrors PostgreSQL jsonb::text (spaces after
+    # separators, sorted object keys) for independently reproducible hashes.
+    document = {
+        "event_id": str(event_id), "workspace_id": workspace_id,
+        "request_id": str(request_id), "grant_id": str(grant_id) if grant_id else None,
+        "event_sequence": sequence, "event_type": event_type,
+        "actor_user_id": actor_user_id, "event_payload": event_payload,
+        "previous_event_sha256": previous_hash,
+        "created_at": created_at.isoformat(),
+    }
+    canonical = json.dumps(document, sort_keys=True, separators=(", ", ": "))
+    digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
     db.add(PTLArtifactAccessEventV2(
         event_id=event_id, workspace_id=workspace_id, request_id=request_id, grant_id=grant_id,
         event_sequence=sequence, event_type=event_type, actor_user_id=actor_user_id,
-        event_payload=payload or {}, previous_event_sha256=previous_hash,
+        event_payload=event_payload, previous_event_sha256=previous_hash,
         event_sha256=digest, created_at=created_at,
     ))
 
