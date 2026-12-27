@@ -286,6 +286,7 @@ def build_mql4_artifact(
     template_path: str | Path | None,
     token: str,
     environment: str,
+    endpoint_override: str | None = None,
     filename: str = "TTLBridge.mq4",
 ) -> BridgeArtifact:
     """
@@ -329,9 +330,10 @@ def build_mql4_artifact(
     # Resolve provider bridge endpoint
     # ------------------------------------------------------------------
 
-    endpoint = environment_to_bridge_target(
-        environment,
-        definition,
+    endpoint = (
+        str(endpoint_override).strip()
+        if endpoint_override
+        else environment_to_bridge_target(environment, definition)
     )
 
     if not endpoint:
