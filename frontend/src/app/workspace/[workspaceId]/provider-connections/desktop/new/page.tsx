@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useParams, useSearchParams } from "next/navigation";
 import Navbar from "@/components/Navbar";
 import CTraderEnrollmentDesktopPanel from "@/components/provider-connections/CTraderEnrollmentDesktopPanel";
+import MT5EnrollmentDesktopPanel from "@/components/provider-connections/MT5EnrollmentDesktopPanel";
 import ProviderSetupHeader from "@/components/provider-connections/ProviderSetupHeader";
 import ProviderSetupUnavailable from "@/components/provider-connections/ProviderSetupUnavailable";
 
@@ -67,25 +68,34 @@ export default function DesktopProviderConnectionPage() {
   const searchParams = useSearchParams();
   const workspaceId = Number(params.workspaceId);
   const provider = searchParams.get("provider")?.trim() ?? "";
-  const isCTrader = provider.toLowerCase().replace(/[\s_-]+/g, "") === "ctrader";
+  const providerKey = provider.toLowerCase().replace(/[\\s_-]+/g, "");
+  const isCTrader = providerKey === "ctrader";
+  const isMT5 = providerKey === "metatrader5" || providerKey === "mt5";
 
   const [connectionName, setConnectionName] = useState("");
   const [environment, setEnvironment] = useState<Environment>("demo");
   const [synchronizationProfile, setSynchronizationProfile] =
     useState<SynchronizationProfile>("complete_verification");
   const [evidenceCategories, setEvidenceCategories] =
-    useState<EvidenceCategory[]>([...COMPLETE_VERIFICATION]);
+    useState<EvidenceCategory[]>(COMPLETE_VERIFICATION.filter(
+      (category) => !isMT5 || (category !== "user" && category !== "activity"),
+    ));
 
   const backHref = "/workspace/" + encodeURIComponent(String(workspaceId)) + "/provider-connections";
 
   function changeProfile(value: SynchronizationProfile) {
     setSynchronizationProfile(value);
-    if (value === "complete_verification") setEvidenceCategories([...COMPLETE_VERIFICATION]);
-    if (value === "performance_analytics") setEvidenceCategories([...PERFORMANCE_ANALYTICS]);
+    if (value === "complete_verification") setEvidenceCategories(COMPLETE_VERIFICATION.filter(
+      (category) => !isMT5 || (category !== "user" && category !== "activity"),
+    ));
+    if (value === "performance_analytics") setEvidenceCategories(PERFORMANCE_ANALYTICS.filter(
+      (category) => !isMT5 || (category !== "user" && category !== "activity"),
+    ));
     if (value === "risk_monitoring") setEvidenceCategories([...RISK_MONITORING]);
   }
 
   function toggleEvidence(value: EvidenceCategory) {
+    if (isMT5 && (value === "user" || value === "activity")) return;
     setEvidenceCategories((previous) => {
       const next = previous.includes(value)
         ? previous.filter((item) => item !== value)
@@ -95,7 +105,7 @@ export default function DesktopProviderConnectionPage() {
     setSynchronizationProfile("custom");
   }
 
-  if (!Number.isSafeInteger(workspaceId) || workspaceId < 1 || !isCTrader) {
+  if (!Number.isSafeInteger(workspaceId) || workspaceId < 1 || (!isCTrader && !isMT5)) {
     return (
       <div className="min-h-screen bg-slate-50">
         <Navbar />
@@ -117,15 +127,22 @@ export default function DesktopProviderConnectionPage() {
         <ProviderSetupHeader
           workspaceId={workspaceId}
           engineLabel="Desktop Trading Engine"
-          provider="cTrader"
-          title="Create cTrader connection"
-          description="Connect directly through Spotware OAuth. No local desktop runtime or terminal bridge is required."
+          provider={isCTrader ? "cTrader" : "MetaTrader 5"}
+          title={isCTrader ? "Create cTrader connection" : "Create MetaTrader 5 connection"}
+          description={isCTrader
+            ? "Connect directly through Spotware OAuth. No local desktop runtime or terminal bridge is required."
+            : "Pair an approved Windows Agent, select a running MT5 terminal and account, verify its read-only session, then acquire and register canonical evidence."}
           backHref={backHref}
-          steps={[
+          steps={isCTrader ? [
             { title: "Connection details", instruction: "Name the connection and choose Demo or Live." },
             { title: "Spotware authorization", instruction: "Authorize TTL through the official read-only cTrader OAuth flow." },
             { title: "Account discovery", instruction: "TTL retrieves the trading accounts explicitly granted by Spotware." },
             { title: "Select and finalize", instruction: "Choose the exact account before TTL creates the canonical Provider Connection." },
+          ] : [
+            { title: "Pair the Agent", instruction: "Approve the Windows computer and its current inventory." },
+            { title: "Select MT5 account", instruction: "Choose the exact running terminal installation and account." },
+            { title: "Verify session", instruction: "Confirm explicit local read-only consent and account/environment identity." },
+            { title: "Acquire evidence", instruction: "Queue an Agent command and verify durable UEA registry receipts." },
           ]}
         />
 
@@ -134,15 +151,15 @@ export default function DesktopProviderConnectionPage() {
           <h2 className="mt-1 text-base font-semibold text-slate-950">Name and environment</h2>
           <div className="mt-4 grid gap-4 lg:grid-cols-2">
             <div>
-              <label className="mb-2 block text-xs font-semibold text-slate-700" htmlFor="ctrader-connection-name">
+              <label className="mb-2 block text-xs font-semibold text-slate-700" htmlFor={isCTrader ? "ctrader-connection-name" : "mt5-connection-name"}>
                 Connection name
               </label>
               <input
-                id="ctrader-connection-name"
+                id={isCTrader ? "ctrader-connection-name" : "mt5-connection-name"}
                 type="text"
                 value={connectionName}
                 onChange={(event) => setConnectionName(event.target.value)}
-                placeholder="Example: cTrader Primary Demo"
+                placeholder={isCTrader ? "Example: cTrader Primary Demo" : "Example: MT5 Primary Demo"}
                 maxLength={160}
                 className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
               />
@@ -151,7 +168,7 @@ export default function DesktopProviderConnectionPage() {
               <legend className="mb-2 block text-xs font-semibold text-slate-700">Provider environment</legend>
               <div className="grid grid-cols-2 gap-2">
                 <label className={"cursor-pointer rounded-lg border p-3 text-xs " + (environment === "demo" ? "border-blue-300 bg-blue-50" : "border-slate-200 bg-white")}>
-                  <input type="radio" name="ctrader-environment" checked={environment === "demo"} onChange={() => setEnvironment("demo")} className="mr-2" />
+                  <input type="radio" name={isCTrader ? "ctrader-environment" : "mt5-environment"} checked={environment === "demo"} onChange={() => setEnvironment("demo")} className="mr-2" />
                   <span className="font-semibold text-slate-900">Demo</span>
                   <span className="mt-1 block pl-5 text-[10px] text-slate-500">Test account</span>
                 </label>
@@ -184,7 +201,7 @@ export default function DesktopProviderConnectionPage() {
             </select>
           </div>
           <div className="mt-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-            {EVIDENCE_OPTIONS.map((item) => (
+            {EVIDENCE_OPTIONS.filter((item) => !isMT5 || (item.value !== "user" && item.value !== "activity")).map((item) => (
               <label key={item.value} className="flex items-center gap-2 rounded-lg border border-slate-100 bg-slate-50 px-3 py-2 text-xs text-slate-700">
                 <input
                   type="checkbox"
@@ -200,13 +217,23 @@ export default function DesktopProviderConnectionPage() {
         </section>
 
         <div className="mt-5">
-          <CTraderEnrollmentDesktopPanel
-            workspaceId={workspaceId}
-            connectionName={connectionName}
-            environment={environment}
-            synchronizationProfile={synchronizationProfile}
-            evidenceCategories={evidenceCategories}
-          />
+          {isCTrader ? (
+            <CTraderEnrollmentDesktopPanel
+              workspaceId={workspaceId}
+              connectionName={connectionName}
+              environment={environment}
+              synchronizationProfile={synchronizationProfile}
+              evidenceCategories={evidenceCategories}
+            />
+          ) : (
+            <MT5EnrollmentDesktopPanel
+              workspaceId={workspaceId}
+              connectionName={connectionName}
+              environment={environment}
+              synchronizationProfile={synchronizationProfile}
+              evidenceCategories={evidenceCategories}
+            />
+          )}
         </div>
       </main>
     </div>
