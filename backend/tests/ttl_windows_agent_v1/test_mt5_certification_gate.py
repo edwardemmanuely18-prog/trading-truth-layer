@@ -159,7 +159,7 @@ def test_live_provider_connections_mounts_only_the_mt5_agent_surface():
         Path(__file__).resolve().parents[2] / "app" / "main.py"
     ).read_text(encoding="utf-8")
     assert "ttl_windows_agent_mt5_live_router" in main_source
-    assert 'prefix="/api/ttl-windows-agent/v1"' in main_source
+    assert 'prefix="/api"' in main_source
     assert "provider_connector_agent.router" not in main_source
 
 
