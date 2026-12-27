@@ -103,7 +103,7 @@ class WorkspaceMemberAccessReplace(BaseModel):
 
     expected_assignment_id: int = Field(gt=0)
     expected_assignment_version: int = Field(gt=0)
-    domain_access: list[DomainAccessInput] = Field(min_items=9, max_items=9)
+    domain_access: list[DomainAccessInput] = Field(min_length=9, max_length=9)
     # Scope and elevated-grant changes are deliberately separate workflows.
     # The server preserves current scopes; callers cannot widen them here.
     scopes: list[AccessScopeInput] = Field(default_factory=list)

@@ -119,7 +119,6 @@ def normalize_scopes(
             right = expires_at if expires_at.tzinfo else expires_at.replace(tzinfo=timezone.utc)
             if right <= left:
                 raise HTTPException(status_code=422, detail="Scope expiry must be later than its effective time.")
-        domain_grant_expires_at = _value(item, "domain_grant_expires_at", expires_at)
         record = {
             "scope_kind": scope_kind,
             "resource_kind": str(resource_kind).strip() if resource_kind else None,
@@ -127,12 +126,19 @@ def normalize_scopes(
             "domain": domain,
             "effective_at": effective_at,
             "expires_at": expires_at,
-            "domain_grant_expires_at": domain_grant_expires_at,
         }
+        # The grant expiry is an internal preservation field used only by the
+        # member-specific revision flow. Keep the public/default normalizer
+        # shape backwards-compatible for invitation and provisioning callers.
+        grant_expiry_supplied = (
+            isinstance(item, dict) and "domain_grant_expires_at" in item
+        ) or hasattr(item, "domain_grant_expires_at")
+        if grant_expiry_supplied:
+            record["domain_grant_expires_at"] = _value(item, "domain_grant_expires_at")
         key = (
             record["scope_kind"], record["resource_kind"], record["resource_id"],
             record["domain"], record["effective_at"], record["expires_at"],
-            record["domain_grant_expires_at"],
+            record.get("domain_grant_expires_at"),
         )
         if key not in seen:
             normalized.append(record)
