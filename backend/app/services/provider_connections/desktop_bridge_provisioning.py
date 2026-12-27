@@ -18,6 +18,7 @@ class DesktopConnectionMode(str, Enum):
     DIRECT = "direct"
     LOCAL_BRIDGE = "local_bridge"
     PAIRING_AGENT = "pairing_agent"
+    NATIVE_CONNECTOR = "provider_native_connector"
 
 
 class BridgePairingState(str, Enum):
@@ -51,10 +52,10 @@ DESKTOP_BRIDGE_DEFINITIONS: Final[dict[str, DesktopBridgeDefinition]] = {
         None, None, None, None, None, False, "provider_native",
     ),
     "metatrader 4": DesktopBridgeDefinition(
-        "MetaTrader 4", DesktopConnectionMode.PAIRING_AGENT,
-        "TTL MT4 Bridge", "1.0", _MT4_TEMPLATE,
-        "https://www.tradingtruthlayer.com/api/evidence-acquisition/mt4-bridge",
-        "http://ttl.local/api/evidence-acquisition/mt4-bridge",
+        "MetaTrader 4", DesktopConnectionMode.NATIVE_CONNECTOR,
+        "TTL MT4 Expert Advisor", "1.1", _MT4_TEMPLATE,
+        None,
+        None,
         True, "provider_native",
     ),
     "motivewave": DesktopBridgeDefinition(
