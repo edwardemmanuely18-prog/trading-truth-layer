@@ -124,7 +124,7 @@ def list_file_access_requests(
     bounded_limit = max(1, min(int(limit), 200))
     query = (
         db.query(PTLArtifactAccessRequestV2, PTLWorkspaceRecipientRegistrationV2,
-                 PTLRecipientEntityV2, PTLArtifactAccessGrantV2)
+                 PTLRecipientEntityV2)
         .join(
             PTLWorkspaceRecipientRegistrationV2,
             (PTLWorkspaceRecipientRegistrationV2.workspace_id == PTLArtifactAccessRequestV2.workspace_id)
@@ -134,17 +134,12 @@ def list_file_access_requests(
             PTLRecipientEntityV2,
             PTLRecipientEntityV2.recipient_entity_id == PTLWorkspaceRecipientRegistrationV2.recipient_entity_id,
         )
-        .outerjoin(
-            PTLArtifactAccessGrantV2,
-            (PTLArtifactAccessGrantV2.workspace_id == PTLArtifactAccessRequestV2.workspace_id)
-            & (PTLArtifactAccessGrantV2.request_id == PTLArtifactAccessRequestV2.request_id),
-        )
         .filter(PTLArtifactAccessRequestV2.workspace_id == workspace_id)
     )
     if status:
         query = query.filter(PTLArtifactAccessRequestV2.request_status == status)
     rows = query.order_by(PTLArtifactAccessRequestV2.created_at.desc()).limit(bounded_limit).all()
-    request_ids = [req.request_id for req, _registration, _entity, _grant in rows]
+    request_ids = [req.request_id for req, _registration, _entity in rows]
     event_rows = (
         db.query(PTLArtifactAccessEventV2)
         .filter(
@@ -171,7 +166,15 @@ def list_file_access_requests(
             "created_at": event.created_at.isoformat() if event.created_at else None,
         })
     items = []
-    for req, registration, entity, grant in rows:
+    for req, registration, entity in rows:
+        safe_grant = db.execute(
+            text("SELECT public.ttl_ptl_get_recipient_file_grant_status_v2(:workspace_id,:request_id)"),
+            {"workspace_id": workspace_id, "request_id": str(req.request_id)},
+        ).scalar_one_or_none()
+        if isinstance(safe_grant, str):
+            safe_grant = json.loads(safe_grant)
+        if not isinstance(safe_grant, dict):
+            safe_grant = None
         items.append({
             "request_id": str(req.request_id),
             "workspace_id": int(req.workspace_id),
@@ -190,11 +193,11 @@ def list_file_access_requests(
             "decision_reason": req.decision_reason,
             "decided_at": req.decided_at.isoformat() if req.decided_at else None,
             "created_at": req.created_at.isoformat() if req.created_at else None,
-            "grant": None if grant is None else {
-                "grant_id": str(grant.grant_id),
-                "expires_at": grant.expires_at.isoformat(),
-                "consumed": grant.consumed_at is not None,
-                "revoked": grant.revoked_at is not None,
+            "grant": None if safe_grant is None else {
+                "grant_id": str(safe_grant["grant_id"]),
+                "expires_at": str(safe_grant["expires_at"]),
+                "consumed": bool(safe_grant["consumed"]),
+                "revoked": bool(safe_grant["revoked"]),
             },
             "audit_events": events_by_request.get(req.request_id, []),
         })
