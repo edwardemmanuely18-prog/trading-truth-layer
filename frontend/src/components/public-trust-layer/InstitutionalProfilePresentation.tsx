@@ -803,7 +803,7 @@ export default function InstitutionalProfilePresentation({
               <p className="mt-2 text-[10px] leading-5 text-amber-800">The relationship graph reports a bounded traversal. Additional related records may exist beyond this result.</p>
             ) : null}
             {subject.subject_type === "INSTITUTION" ? (
-              <div className="mt-4 rounded-xl border border-slate-200 p-4">
+              <div data-testid="ptl-ownership-structure-projection" className="mt-4 rounded-xl border border-slate-200 p-4">
                 <div className="flex items-center gap-2 text-xs font-semibold text-slate-900"><GitBranch className="h-4 w-4 text-blue-700" aria-hidden="true" /> Ownership and control declaration</div>
                 <ReadError label="Ownership declaration read unavailable" message={readErrors.ownership} />
                 {ownershipStructure?.availability === "AVAILABLE" && ownershipStructure.current ? (
