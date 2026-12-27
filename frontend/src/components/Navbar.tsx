@@ -1276,7 +1276,7 @@ export default function Navbar({ workspaceId }: Props) {
                 <Link href={guidebooksHref} className={utilityNavClass(guidebooksActive)}>
                   Guidebooks
                 </Link>
-                {user ? (
+                {user?.email_verified === true ? (
                   <Link
                     href="/internal/feedback-operations"
                     aria-current={startsWithPath(currentPath, "/internal/feedback-operations") ? "page" : undefined}
