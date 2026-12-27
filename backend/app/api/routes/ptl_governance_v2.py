@@ -537,3 +537,84 @@ def delete_ptl_artifact_public_verification(
 # routes and their underlying tables/services remain unchanged.
 from app.api.routes.ptl_report_publication_v2 import router as ptl_report_publication_v2_router
 router.include_router(ptl_report_publication_v2_router)
+
+# PTL recipient-specific private artifact file access. This workflow is
+# independent from disclosure grants and binds each request to an exact version.
+from pydantic import BaseModel, ConfigDict, Field
+from app.services.public_trust_layer_v2.services.recipient_file_access_service import (
+    PTLFileAccessError,
+    create_file_access_request,
+    decide_file_access_request,
+    revoke_file_access_grant,
+)
+
+
+class PTLArtifactFileAccessRequestCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    artifact_id: UUID
+    artifact_version: int = Field(ge=1)
+    recipient_registration_id: UUID
+    purpose: str = Field(min_length=1, max_length=1000)
+
+
+class PTLArtifactFileAccessDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    decision: str
+    reason: str = Field(min_length=1, max_length=2000)
+
+
+class PTLArtifactFileAccessGrantRevoke(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason: str = Field(min_length=1, max_length=2000)
+
+
+@router.post("/recipient-file-access/requests", status_code=201)
+def post_ptl_recipient_file_access_request(
+    workspace_id: int,
+    payload: PTLArtifactFileAccessRequestCreate,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.governance.recipient_grants.create")),
+):
+    try:
+        return create_file_access_request(
+            db, workspace_id=workspace_id, artifact_id=payload.artifact_id,
+            artifact_version=payload.artifact_version,
+            registration_id=payload.recipient_registration_id,
+            requester_user_id=access.user_id, purpose=payload.purpose,
+        )
+    except PTLFileAccessError as exc:
+        raise HTTPException(status_code=409, detail={"code": "ptl_file_access_request_conflict", "message": str(exc)}) from exc
+
+
+@router.post("/recipient-file-access/requests/{request_id}/decision")
+def post_ptl_recipient_file_access_decision(
+    workspace_id: int,
+    request_id: UUID,
+    payload: PTLArtifactFileAccessDecision,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.governance.recipient_grants.create")),
+):
+    try:
+        return decide_file_access_request(
+            db, workspace_id=workspace_id, request_id=request_id,
+            approver_user_id=access.user_id, decision=payload.decision, reason=payload.reason,
+        )
+    except PTLFileAccessError as exc:
+        raise HTTPException(status_code=409, detail={"code": "ptl_file_access_decision_conflict", "message": str(exc)}) from exc
+
+
+@router.post("/recipient-file-access/grants/{grant_id}/revoke")
+def post_ptl_recipient_file_access_grant_revoke(
+    workspace_id: int,
+    grant_id: UUID,
+    payload: PTLArtifactFileAccessGrantRevoke,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.governance.recipient_grants.revoke")),
+):
+    try:
+        return revoke_file_access_grant(
+            db, workspace_id=workspace_id, grant_id=grant_id,
+            actor_user_id=access.user_id, reason=payload.reason,
+        )
+    except PTLFileAccessError as exc:
+        raise HTTPException(status_code=409, detail={"code": "ptl_file_access_revoke_conflict", "message": str(exc)}) from exc
