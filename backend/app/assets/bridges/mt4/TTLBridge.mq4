@@ -324,10 +324,10 @@ bool SendHeartbeat()
       "\"role\":\"terminal\","
       "\"workspace_id\":\""
       + JsonEscape(WorkspaceId)
-      + "\","
+      + "\",\""
       "\"connection_id\":\""
       + JsonEscape(ConnectionId)
-      + "\","
+      + "\",\""
       "\"request_id\":\""
       + request_id
       + "\","
@@ -413,10 +413,10 @@ bool SendResponse(
       "\"role\":\"terminal\","
       "\"workspace_id\":\""
       + JsonEscape(WorkspaceId)
-      + "\","
+      + "\",\""
       "\"connection_id\":\""
       + JsonEscape(ConnectionId)
-      + "\","
+      + "\",\""
       "\"request_id\":\""
       + NewRequestId()
       + "\","
@@ -1257,10 +1257,10 @@ void PollBridge()
       "\"role\":\"terminal\","
       "\"workspace_id\":\""
       + JsonEscape(WorkspaceId)
-      + "\","
+      + "\",\""
       "\"connection_id\":\""
       + JsonEscape(ConnectionId)
-      + "\","
+      + "\",\""
       "\"request_id\":\""
       + request_id
       + "\","
