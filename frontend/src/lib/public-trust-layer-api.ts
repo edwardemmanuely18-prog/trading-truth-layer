@@ -2488,6 +2488,7 @@ export type PTLArtifactCreatePayload = {
   subject_id?: string;
   handoff_id?: string;
   included_artifacts?: Array<{ artifact_id: string; artifact_version: number }>;
+  recipient_access_ready?: boolean;
 };
 
 export function listPTLArtifacts(
