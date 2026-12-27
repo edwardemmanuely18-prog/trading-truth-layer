@@ -1033,10 +1033,10 @@ class ProviderConnectionsService:
         mode = str(bridge.get("mode") or "")
         provider_key = " ".join(str(connection.provider or "").strip().lower().split())
         bridge_endpoint = (
-            str(bridge.get("endpoint") or _mt4_connection_bridge_endpoint(
+            _mt4_connection_bridge_endpoint(
                 workspace_id=int(workspace_id),
                 connection_id=str(connection.id),
-            ))
+            )
             if provider_key in {"metatrader 4", "metatrader4", "mt4"}
             else None
         )
@@ -8565,7 +8565,10 @@ class ProviderConnectionsService:
             definition=definition,
             token=str(token),
             environment=connection.environment.value,
-            endpoint_override=bridge.get("endpoint") or _mt4_connection_bridge_endpoint(
+            # Re-render downloads against the current branded public origin.
+            # Existing connections may have a legacy Render hostname persisted
+            # from an earlier EA download.
+            endpoint_override=_mt4_connection_bridge_endpoint(
                 workspace_id=int(workspace_id),
                 connection_id=str(connection.id),
             ),
