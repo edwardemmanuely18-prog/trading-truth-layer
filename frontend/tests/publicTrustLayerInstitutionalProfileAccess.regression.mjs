@@ -44,6 +44,15 @@ for (const invariant of [
 }
 check(foundation.includes("Institutional Profile Access"), "Foundation retains the profile access entry point");
 check(foundation.includes("/institutional-profile-access"), "Foundation links to the profile access workspace");
+const accessCardStart = foundation.indexOf('title="Institutional Profile Access"');
+const accessCard = foundation.slice(accessCardStart);
+check(accessCardStart >= 0, "Foundation renders the Institutional Profile Access summary card");
+check(accessCard.includes("Browse existing institutions, funds, strategies and accounts"), "summary copy explicitly covers all four PTL subject types");
+check(accessCard.includes("{subjectCounts.institution} institutions"), "summary card displays the institution subject count");
+check(accessCard.includes("{subjectCounts.fund} funds"), "summary card displays the fund subject count");
+check(accessCard.includes("{subjectCounts.strategy} strategies"), "summary card displays the strategy subject count");
+check(accessCard.includes("{subjectCounts.account} accounts"), "summary card displays the linked Account subject count");
+check(accessCard.includes('aria-label="Profile subject counts"'), "four subject counts are exposed as a labelled group");
 
 // The subject access workspace continues to use the canonical PTL register.
 for (const invariant of [
