@@ -518,7 +518,8 @@ END;
 $function$;
 
 CREATE OR REPLACE FUNCTION public.ttl_ptl_consume_recipient_file_grant_v2(
-    p_token_sha256 text,p_recipient_reference_sha256 text
+    p_recipient_file_token text,
+    p_recipient_reference text
 )
 RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER
@@ -534,19 +535,31 @@ DECLARE
     v_artifact_version integer;
     v_artifact_type varchar(48);
     v_approver_user_id integer;
+    v_token_sha256 text;
+    v_recipient_reference_sha256 text;
     v_verified boolean;
 BEGIN
+    -- Hash the raw bearer values inside the database. The application role
+    -- cannot redeem a copied token_sha256 value from the grants table.
     IF session_user<>'ttl_app_runtime' OR current_user='ttl_app_runtime'
-       OR p_token_sha256 IS NULL OR p_token_sha256 !~ '^[0-9a-f]{64}$'
-       OR p_recipient_reference_sha256 IS NULL OR p_recipient_reference_sha256 !~ '^[0-9a-f]{64}$' THEN
+       OR p_recipient_file_token IS NULL
+       OR length(p_recipient_file_token) NOT BETWEEN 40 AND 256
+       OR p_recipient_file_token<>btrim(p_recipient_file_token)
+       OR p_recipient_reference IS NULL
+       OR upper(btrim(p_recipient_reference)) !~ '^PTLR-[A-F0-9]{24}$' THEN
         RETURN NULL;
     END IF;
+    v_token_sha256:=encode(sha256(convert_to(p_recipient_file_token,'UTF8')),'hex');
+    v_recipient_reference_sha256:=encode(
+        sha256(convert_to(upper(btrim(p_recipient_reference)),'UTF8')),'hex'
+    );
+
     -- Initial lookup is non-locking. Parent request is locked before the
     -- registration and grant so suspension, revocation and redemption serialize.
     SELECT workspace_id,request_id,grant_id
       INTO v_workspace_id,v_request_id,v_grant_id
       FROM public.ttl_ptl_artifact_access_grants_v2
-     WHERE token_sha256=p_token_sha256
+     WHERE token_sha256=v_token_sha256
        AND consumed_at IS NULL AND revoked_at IS NULL
        AND expires_at>statement_timestamp();
     IF NOT FOUND THEN RETURN NULL; END IF;
@@ -567,7 +580,7 @@ BEGIN
         ON e.recipient_entity_id=rr.recipient_entity_id
      WHERE rr.workspace_id=v_workspace_id AND rr.registration_id=v_registration_id
        AND rr.audience_class='ALLOCATOR'
-       AND encode(sha256(convert_to(e.recipient_reference,'UTF8')),'hex')=p_recipient_reference_sha256
+       AND encode(sha256(convert_to(e.recipient_reference,'UTF8')),'hex')=v_recipient_reference_sha256
        AND rr.lifecycle_state='VERIFIED'
        AND rr.suspended_at IS NULL AND rr.revoked_at IS NULL
        AND rr.identity_assurance_level IN ('DOCUMENTED','REGISTRY_CONFIRMED')
@@ -583,7 +596,7 @@ BEGIN
     UPDATE public.ttl_ptl_artifact_access_grants_v2
        SET consumed_at=statement_timestamp()
      WHERE workspace_id=v_workspace_id AND request_id=v_request_id AND grant_id=v_grant_id
-       AND token_sha256=p_token_sha256
+       AND token_sha256=v_token_sha256
        AND consumed_at IS NULL AND revoked_at IS NULL
        AND expires_at>statement_timestamp();
     IF NOT FOUND THEN RETURN NULL; END IF;
@@ -608,7 +621,6 @@ BEGIN
     );
 END;
 $function$;
-
 REVOKE ALL PRIVILEGES ON FUNCTION public.ttl_ptl_revoke_recipient_file_grant_v2(integer,uuid,integer,text) FROM PUBLIC;
 REVOKE ALL PRIVILEGES ON FUNCTION public.ttl_ptl_consume_recipient_file_grant_v2(text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.ttl_ptl_revoke_recipient_file_grant_v2(integer,uuid,integer,text) TO ttl_app_runtime;
