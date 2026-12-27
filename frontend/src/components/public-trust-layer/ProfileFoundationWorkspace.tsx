@@ -1544,9 +1544,17 @@ export default function ProfileFoundationWorkspace({ workspaceId }: { workspaceI
                   <textarea rows={3} maxLength={2000} value={editSubject.description} onChange={(event) => setEditSubject((old) => ({ ...old, description: event.target.value }))} className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm" />
                 </label>
                 <div className="flex justify-end md:col-span-2">
-                  <button type="submit" disabled={busyAction !== null || detailsLoading} className="inline-flex items-center gap-2 rounded-xl bg-slate-950 px-4 py-2 text-xs font-semibold text-white disabled:opacity-50">
-                    {busyAction === "save-subject" ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />} Save subject details
-                  </button>
+                  {selectedSubject.subject_type === "ACCOUNT" ? (
+                    <EntitlementActionGate workspaceId={workspaceId} entitlementKey="feature.public_trust.account_subject.manage">
+                      <button type="submit" disabled={busyAction !== null || detailsLoading} className="inline-flex items-center gap-2 rounded-xl bg-slate-950 px-4 py-2 text-xs font-semibold text-white disabled:opacity-50">
+                        {busyAction === "save-subject" ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />} Save Account details
+                      </button>
+                    </EntitlementActionGate>
+                  ) : (
+                    <button type="submit" disabled={busyAction !== null || detailsLoading} className="inline-flex items-center gap-2 rounded-xl bg-slate-950 px-4 py-2 text-xs font-semibold text-white disabled:opacity-50">
+                      {busyAction === "save-subject" ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />} Save subject details
+                    </button>
+                  )}
                 </div>
               </form>
               </PTLOperationPendingGate>
