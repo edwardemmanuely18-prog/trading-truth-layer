@@ -81,6 +81,7 @@ def db(monkeypatch: pytest.MonkeyPatch):
     # Exercise PTL profile-domain behavior independently of commercial gating.
     # This SQLite fixture intentionally does not provision Entitlements V2 tables or mappings.
     monkeypatch.setattr(commercial_entitlements, "entitlements_v2_enabled", lambda: False)
+    monkeypatch.setattr(profile_service, "entitlements_v2_enabled", lambda: False)
     factory = sessionmaker(bind=engine, expire_on_commit=False)
     session: Session = factory()
     session.add(Workspace(id=11, name="PTL test workspace"))
