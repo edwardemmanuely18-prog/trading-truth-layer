@@ -419,7 +419,6 @@ def mt4_native_bridge_transport(
     db: Session = Depends(get_db),
 ):
     """Authenticate an MT4 EA before establishing its verified workspace scope."""
-    from app.core.rls_context import set_rls_context
 
     request_id = str(message.get("request_id") or "") if isinstance(message, dict) else ""
     operation = str(message.get("operation") or "") if isinstance(message, dict) else "unknown"
