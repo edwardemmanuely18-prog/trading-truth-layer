@@ -12,6 +12,10 @@ from app.services.artifact_integrity_v2.database import get_artifact_integrity_s
 from app.core.rate_limit import limiter
 from app.services.public_trust_layer_v2.services.publication_governance_service import resolve_recipient_content
 from app.services.public_trust_layer_v2.services.recipient_file_access_service import consume_file_access_token, PTLFileAccessError
+from app.services.public_report_verification_v2.report_publication_approval import (
+    PTLReportReviewConflict,
+    get_published_report_distribution_binding_v2,
+)
 from app.services.public_trust_layer_v2.services.artifact_service import load_recipient_artifact_bytes, PTLArtifactNotFound, PTLArtifactSourceUnavailable, PTLArtifactConflict, PTLArtifactValidationError
 
 
@@ -80,6 +84,24 @@ def get_ptl_recipient_file(
         # AIV2 is stored in its own database. Only after the bearer resolver has
         # authenticated recipient+grant+workspace do we establish that exact
         # workspace as a read-only RLS context in the independent AIV2 session.
+        # Direct published-report distribution grants remain subordinate to
+        # the report-publication lifecycle. Re-resolve the full immutable
+        # review chain and current public registry state on every redemption.
+        if grant.get("publication_review_id"):
+            binding = get_published_report_distribution_binding_v2(
+                db,
+                workspace_id=int(grant["workspace_id"]),
+                review_id=grant["publication_review_id"],
+            )
+            if (
+                str(binding["ptl_artifact_id"]) != str(grant["artifact_id"])
+                or int(binding["ptl_artifact_version"]) != int(grant["artifact_version"])
+                or binding["report_type"] != "ALLOCATOR_DUE_DILIGENCE_REPORT"
+            ):
+                raise PTLFileAccessError(
+                    "The published report no longer authorizes this exact private artifact version."
+                )
+
         integrity_db = get_artifact_integrity_session()
         set_rls_context(
             integrity_db,
