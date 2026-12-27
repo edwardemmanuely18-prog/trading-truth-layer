@@ -1886,6 +1886,7 @@ _MT5_LIVE_AGENT_ENDPOINTS = frozenset({
     "revoke_workspace_agent",
     "redeem_agent_pairing_code",
     "issue_agent_stream_challenge",
+    "agent_stream",
 })
 mt5_live_router = APIRouter(tags=["TTL Windows Agent MT5"])
 mt5_live_router.routes.extend(
