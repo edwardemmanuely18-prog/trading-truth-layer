@@ -160,8 +160,8 @@ ALTER TABLE public.ttl_ptl_artifact_access_events_v2 FORCE ROW LEVEL SECURITY;
 
 CREATE POLICY ttl_ptl_file_requests_workspace_scope_v2
 ON public.ttl_ptl_artifact_access_requests_v2 FOR ALL TO ttl_app_runtime
-USING (workspace_id=NULLIF(current_setting('ttl.workspace_id',true),'')::integer)
-WITH CHECK (workspace_id=NULLIF(current_setting('ttl.workspace_id',true),'')::integer);
+USING (current_setting('ttl.ptl_file_access_definer',true)='true' OR workspace_id=NULLIF(current_setting('ttl.workspace_id',true),'')::integer)
+WITH CHECK (current_setting('ttl.ptl_file_access_definer',true)='true' OR workspace_id=NULLIF(current_setting('ttl.workspace_id',true),'')::integer);
 CREATE POLICY ttl_ptl_file_grants_workspace_scope_v2
 ON public.ttl_ptl_artifact_access_grants_v2 FOR ALL TO ttl_app_runtime
 USING (workspace_id=NULLIF(current_setting('ttl.workspace_id',true),'')::integer)
@@ -199,9 +199,70 @@ BEGIN
     IF session_user <> 'ttl_app_runtime' OR current_user <> (SELECT pg_get_userbyid(proowner) FROM pg_proc WHERE oid='public.ttl_ptl_consume_recipient_file_grant_v2(text)'::regprocedure) THEN
         RETURN NULL;
     END IF;
-    IF p_token_sha256 IS NULL OR p_token_sha256 !~ '^[0-9a-f]{64}$' THEN
+    IF p_token_sha256 IS NULL OR p_token_sha256 !~ '^[0-9a-f]{64}
+       SET consumed_at=statement_timestamp()
+      FROM public.ttl_ptl_artifact_access_requests_v2 r,
+           public.ttl_ptl_workspace_recipient_registrations_v2 rr
+     WHERE g.request_id=r.request_id AND g.workspace_id=r.workspace_id
+       AND rr.registration_id=r.recipient_registration_id AND rr.workspace_id=r.workspace_id
+       AND g.token_sha256=p_token_sha256
+       AND g.consumed_at IS NULL AND g.revoked_at IS NULL
+       AND g.expires_at>statement_timestamp()
+       AND r.request_status='APPROVED'
+       AND rr.lifecycle_state='VERIFIED' AND rr.suspended_at IS NULL AND rr.revoked_at IS NULL
+       AND rr.identity_assurance_level IN ('DOCUMENTED','REGISTRY_CONFIRMED')
+     RETURNING g.workspace_id,g.request_id,g.grant_id,r.artifact_id,
+               r.artifact_version,r.artifact_type,r.recipient_registration_id
+          INTO v_row;
+    IF NOT FOUND THEN PERFORM set_config('ttl.ptl_file_access_definer','',true); RETURN NULL; END IF;
+
+    v_event_id:=gen_random_uuid();
+    v_created_at:=statement_timestamp();
+    PERFORM 1 FROM public.ttl_ptl_artifact_access_requests_v2
+     WHERE workspace_id=v_row.workspace_id AND request_id=v_row.request_id
+     FOR UPDATE;
+    SELECT coalesce(max(event_sequence),0)+1 INTO v_row.event_sequence
+      FROM public.ttl_ptl_artifact_access_events_v2
+     WHERE workspace_id=v_row.workspace_id AND request_id=v_row.request_id;
+    SELECT event_sha256 INTO v_row.previous_event_sha256
+      FROM public.ttl_ptl_artifact_access_events_v2
+     WHERE workspace_id=v_row.workspace_id AND request_id=v_row.request_id
+     ORDER BY event_sequence DESC LIMIT 1;
+    v_doc:=jsonb_build_object(
+        'event_id',v_event_id,'workspace_id',v_row.workspace_id,
+        'request_id',v_row.request_id,'grant_id',v_row.grant_id,
+        'event_sequence',v_row.event_sequence,'event_type','DOWNLOAD_CONSUMED',
+        'actor_user_id',NULL,'event_payload','{}'::jsonb,
+        'previous_event_sha256',v_row.previous_event_sha256,
+        'created_at',v_created_at
+    );
+    v_event_hash:=encode(sha256(convert_to(v_doc::text,'UTF8')),'hex');
+    INSERT INTO public.ttl_ptl_artifact_access_events_v2(
+        event_id,workspace_id,request_id,grant_id,event_sequence,event_type,
+        actor_user_id,event_payload,previous_event_sha256,event_sha256,created_at
+    ) VALUES (
+        v_event_id,v_row.workspace_id,v_row.request_id,v_row.grant_id,
+        v_row.event_sequence,'DOWNLOAD_CONSUMED',NULL,'{}'::jsonb,
+        v_row.previous_event_sha256,v_event_hash,v_created_at
+    );
+    PERFORM set_config('ttl.ptl_file_access_definer','',true);
+    RETURN jsonb_build_object(
+        'workspace_id',v_row.workspace_id,'request_id',v_row.request_id,
+        'grant_id',v_row.grant_id,'artifact_id',v_row.artifact_id,
+        'artifact_version',v_row.artifact_version,'artifact_type',v_row.artifact_type,
+        'recipient_registration_id',v_row.recipient_registration_id
+    );
+END;
+$function$;
+REVOKE ALL PRIVILEGES ON FUNCTION public.ttl_ptl_consume_recipient_file_grant_v2(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.ttl_ptl_consume_recipient_file_grant_v2(text) TO ttl_app_runtime;
+
+COMMIT;
+ THEN
         RETURN NULL;
     END IF;
+    -- The definer may inspect only this narrowly scoped access ledger.
+    PERFORM set_config('ttl.ptl_file_access_definer','true',true);
 
     UPDATE public.ttl_ptl_artifact_access_grants_v2 g
        SET consumed_at=statement_timestamp()
