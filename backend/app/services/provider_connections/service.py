@@ -340,10 +340,7 @@ def _mt4_connection_bridge_endpoint(*, workspace_id: int, connection_id: str) ->
             reason="The hosted MT4 bridge endpoint must use HTTPS.",
         )
     origin = f"{parsed.scheme.lower()}://{parsed.netloc}"
-    return (
-        f"{origin}/api/evidence-acquisition/workspaces/{int(workspace_id)}"
-        f"/provider-connections/{quote(str(connection_id), safe='')}/mt4-bridge"
-    )
+    return f"{origin}/api/evidence-acquisition/mt4-bridge"
 
 
 def _require_hosted_desktop_agent(
@@ -5411,6 +5408,8 @@ class ProviderConnectionsService:
                     connection_id=str(connection.id),
                 )
             )
+            credentials["mt4_workspace_id"] = str(int(connection.workspace_id))
+            credentials["mt4_connection_id"] = str(connection.id)
             state = bridge.get("runtime_state")
             session = state.get("session") if isinstance(state, Mapping) else None
             if isinstance(session, Mapping):
@@ -8334,6 +8333,8 @@ class ProviderConnectionsService:
                     workspace_id=int(workspace_id),
                     connection_id=str(runtime_connection_id),
                 )
+                desktop_credentials["mt4_workspace_id"] = str(int(workspace_id))
+                desktop_credentials["mt4_connection_id"] = str(runtime_connection_id)
 
         if provider_key in {"sierra chart", "sierrachart"}:
             desktop_credentials.setdefault("dtc_host", "127.0.0.1")
@@ -8546,6 +8547,8 @@ class ProviderConnectionsService:
                 workspace_id=int(workspace_id),
                 connection_id=str(connection.id),
             ),
+            workspace_id=int(workspace_id),
+            connection_id=str(connection.id),
             template_path=definition.template_path,
         )
         safe_name = "".join(
