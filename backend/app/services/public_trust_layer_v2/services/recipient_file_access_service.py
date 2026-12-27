@@ -144,6 +144,32 @@ def list_file_access_requests(
     if status:
         query = query.filter(PTLArtifactAccessRequestV2.request_status == status)
     rows = query.order_by(PTLArtifactAccessRequestV2.created_at.desc()).limit(bounded_limit).all()
+    request_ids = [req.request_id for req, _registration, _entity, _grant in rows]
+    event_rows = (
+        db.query(PTLArtifactAccessEventV2)
+        .filter(
+            PTLArtifactAccessEventV2.workspace_id == workspace_id,
+            PTLArtifactAccessEventV2.request_id.in_(request_ids),
+        )
+        .order_by(
+            PTLArtifactAccessEventV2.request_id,
+            PTLArtifactAccessEventV2.event_sequence,
+        )
+        .all()
+    ) if request_ids else []
+    events_by_request: dict[UUID, list[dict[str, Any]]] = {}
+    for event in event_rows:
+        events_by_request.setdefault(event.request_id, []).append({
+            "event_id": str(event.event_id),
+            "event_sequence": int(event.event_sequence),
+            "event_type": event.event_type,
+            "actor_user_id": int(event.actor_user_id) if event.actor_user_id is not None else None,
+            "grant_id": str(event.grant_id) if event.grant_id else None,
+            "event_payload": event.event_payload or {},
+            "previous_event_sha256": event.previous_event_sha256,
+            "event_sha256": event.event_sha256,
+            "created_at": event.created_at.isoformat() if event.created_at else None,
+        })
     items = []
     for req, registration, entity, grant in rows:
         items.append({
@@ -170,6 +196,7 @@ def list_file_access_requests(
                 "consumed": grant.consumed_at is not None,
                 "revoked": grant.revoked_at is not None,
             },
+            "audit_events": events_by_request.get(req.request_id, []),
         })
     return {"items": items, "count": len(items), "workspace_id": int(workspace_id)}
 
