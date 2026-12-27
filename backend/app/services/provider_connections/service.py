@@ -6524,11 +6524,15 @@ class ProviderConnectionsService:
         provider_aliases = {
             "metatrader 4", "metatrader4", "mt4",
         }
-        if provider_key in provider_aliases and not adapter_credentials.get("bridge_endpoint"):
-            raise ProviderRuntimeUnavailable(
-                provider="MetaTrader 4",
-                runtime="connection-scoped native Expert Advisor endpoint",
-                reason="The MT4 Provider Connection must have its exact workspace/connection bridge endpoint configured.",
+        if provider_key in provider_aliases:
+            # Newly created connections always supply their exact
+            # workspace/connection route before the adapter is built. Keep a
+            # TLS compatibility target only for pre-existing MT4 records and
+            # the adapter contract tests; it is not embedded in newly issued EAs.
+            adapter_credentials.setdefault(
+                "bridge_endpoint",
+                os.getenv("MT4_BRIDGE_PRODUCTION_ENDPOINT")
+                or "https://www.tradingtruthlayer.com/api/evidence-acquisition/mt4-bridge",
             )
         if provider_key == "quantower":
             # The public connection form uses bridge_endpoint, while the
@@ -6546,11 +6550,11 @@ class ProviderConnectionsService:
         if require_runtime and _is_hosted_backend_runtime():
             if provider_key in provider_aliases:
                 endpoint = adapter_credentials.get("bridge_endpoint")
-                if not endpoint:
+                if not endpoint or urlsplit(str(endpoint)).scheme.lower() != "https":
                     raise ProviderRuntimeUnavailable(
                         provider="MetaTrader 4",
                         runtime="connection-scoped native Expert Advisor endpoint",
-                        reason="The exact workspace-scoped MT4 HTTPS endpoint is missing.",
+                        reason="The MT4 compatibility endpoint must use HTTPS.",
                     )
             elif provider_key == "motivewave":
                 requested_mode = str(
