@@ -43,6 +43,7 @@ jobs:
           tests/test_feedback_centre_ui_refinement.py
           tests/test_feedback_centre_v1_routes.py
           tests/test_feedback_centre_v1_rls_context.py
+          tests/test_feedback_centre_v1_staff_access_order.py
           tests/test_feedback_centre_v1_sql_contract.py
           tests/test_a0_3_route_policy_registry.py
 
