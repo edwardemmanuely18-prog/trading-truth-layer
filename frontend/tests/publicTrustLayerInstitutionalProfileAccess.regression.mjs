@@ -98,4 +98,24 @@ check(presentation.includes("projection.workspace_id === workspaceId && projecti
 check(presentation.includes("external_access_enabled === false"), "only internal publication drafts are eligible for display");
 check(!/\b(createPTLSubject|activatePTLSubject|updatePTLSubject|createPTLRelationship|savePTLProfileConfiguration|createPTLPublicationDraft|createPTLDraftSnapshot|savePTLOwnershipStructureDraft)\s*\(/.test(presentation), "profile presentation performs no PTL mutations");
 
+// Presentation polish: classifications use human-readable labels; institutional
+// identity omits the technical subject version; account identity retains its version.
+const institutionIdentitySection = presentation.slice(
+  presentation.indexOf('id="identity-registration"'),
+  presentation.indexOf('id="source-connections"'),
+);
+const accountIdentitySection = presentation.slice(
+  presentation.indexOf('id="account-identity"'),
+  presentation.indexOf('id="account-provider"'),
+);
+check(!institutionIdentitySection.includes('label="Subject record version"'), "institution identity does not show the technical subject version card");
+check(accountIdentitySection.includes('label="Subject record version"'), "account identity retains its subject version field");
+check((presentation.match(/formatPtlDisplayLabel\(iecTopology\?\.profile\.institution_type, "Not supplied"\)/g) ?? []).length === 2, "institution classification is humanized in sections 02 and 04");
+check(presentation.includes("const regionalTime = useClaimOperationsRegionalTime();"), "profile resolves the current workspace regional-time preferences");
+check(presentation.includes("return formatClaimOperationsDateTime(value, regionalTime);"), "profile timestamps use the workspace timezone-aware formatter");
+check(!presentation.includes("parsed.toLocaleString()"), "profile timestamps do not use browser-default timezone formatting");
+for (const line of presentation.split("\n").filter((item) => item.includes("displayDate(") && !item.startsWith("function displayDate"))) {
+  check(line.includes(", regionalTime)"), "profile date field receives workspace regional-time preferences: " + line.trim().slice(0, 100));
+}
+
 console.log("Public Trust Layer institution/account profile access regression: PASS (" + assertions + " assertions)");
