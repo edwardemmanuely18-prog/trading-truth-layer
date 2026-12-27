@@ -74,6 +74,10 @@ jobs:
           src/lib/feedback-centre-presentation.ts
           src/lib/feedback-centre-time.ts
           src/components/feedback-centre/TTLStaffAccessManagement.tsx
+          src/components/feedback-centre/FeedbackStaffWorkspaceShell.tsx
+          src/components/feedback-centre/FeedbackStaffWorkspaceHome.tsx
+          src/app/internal/feedback-operations/layout.tsx
+          src/app/internal/feedback-operations/operations/page.tsx
           src/app/internal/feedback-operations/access/page.tsx
           src/app/internal/feedback-operations/page.tsx
           src/app/internal/feedback-operations/intelligence/page.tsx
@@ -91,6 +95,8 @@ jobs:
         run: node tests/feedbackCentreNavigationPlacement.regression.mjs
       - name: TTL Staff Access source regression
         run: node tests/ttlStaffAccessManagement.source.regression.mjs
+      - name: TTL unified staff workspace source regression
+        run: node tests/ttlStaffWorkspace.source.regression.mjs
       - name: Feedback Centre UTC timestamp regression
         run: >-
           npx tsc --target ES2020 --lib ES2020,DOM,ESNext.Intl --module commonjs --strict --skipLibCheck
