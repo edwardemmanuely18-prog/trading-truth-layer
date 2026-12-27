@@ -564,14 +564,21 @@ DO $ttl_reinvite_postflight$
 DECLARE
     v_prepare text := pg_get_functiondef('public.ttl_prepare_workspace_invite_acceptance(text)'::regprocedure);
     v_accept text := pg_get_functiondef('public.ttl_accept_workspace_invite(text,boolean)'::regprocedure);
+    v_prepare_compact text;
+    v_accept_compact text;
 BEGIN
-    IF position('v_membership_status = ''suspended''' in v_prepare) = 0
-       OR position('v_membership_status=''revoked''' in v_prepare) = 0 THEN
+    -- Remove whitespace and case differences from pg_get_functiondef output
+    -- while checking the actual status and seat predicates.
+    v_prepare_compact := regexp_replace(lower(v_prepare), '[[:space:]]+', '', 'g');
+    v_accept_compact := regexp_replace(lower(v_accept), '[[:space:]]+', '', 'g');
+    IF position('coalesce(v_membership_status,''active'')=''suspended''' in v_prepare_compact) = 0
+       OR position('v_membership_status=''revoked''' in v_prepare_compact) = 0
+       OR position('''seat_required'',(notv_membership_existsorv_membership_status=''revoked'')' in v_prepare_compact) = 0 THEN
         RAISE EXCEPTION 'Revoked-member reinvitation migration failed postflight: preparation status rules are incomplete';
     END IF;
-    IF position('workspace_membership_reactivated_from_invite' in v_accept) = 0
-       OR position('membership_status=''active''' in v_accept) = 0
-       OR position('membership_reactivated_from_revoked' in v_accept) = 0 THEN
+    IF position('workspace_membership_reactivated_from_invite' in v_accept_compact) = 0
+       OR position('setmembership_status=''active''' in v_accept_compact) = 0
+       OR position('membership_reactivated_from_revoked' in v_accept_compact) = 0 THEN
         RAISE EXCEPTION 'Revoked-member reinvitation migration failed postflight: acceptance reactivation/audit path is incomplete';
     END IF;
 END
