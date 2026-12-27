@@ -1285,6 +1285,10 @@ def load_recipient_artifact_bytes(
             raise PTLArtifactNotFound("The requested due-diligence artifact is not a PDF.")
     elif row.media_type != "application/zip" or not str(row.file_name or "").lower().endswith(".zip"):
         raise PTLArtifactNotFound("The requested Evidence Bundle is not a ZIP package.")
+    else:
+        bundle_metadata = _mapping(row.artifact_metadata_json)
+        if bundle_metadata.get("recipient_access_ready") is not True:
+            raise PTLArtifactNotFound("This Evidence Bundle was not generated as an allocator recipient-ready package.")
 
     # Revalidate the underlying evidence/source relationships on every request.
     _revalidate_restricted_sources(db, workspace_id=workspace_id, row=row)
