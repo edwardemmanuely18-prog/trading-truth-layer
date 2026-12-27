@@ -986,8 +986,8 @@ def test_feedback_centre_routes_are_feature_gated_and_inventoried():
     }
     actual_operations = {(row["method"], row["path"]) for row in platform}
     assert expected_operations.issubset(actual_operations)
-    assert inventory["route_registration_count"] == 777
-    assert inventory["unique_method_path_count"] == 773
+    assert inventory["route_registration_count"] == 779
+    assert inventory["unique_method_path_count"] == 775
 
 
 def test_fc_p06_product_improvement_routes_are_submitter_or_grant_scoped():
@@ -1006,8 +1006,8 @@ def test_fc_p06_product_improvement_routes_are_submitter_or_grant_scoped():
     assert next(row for row in staff if row["method"] == "GET")["authorization_scope"] == "platform_feedback_investigate_grant"
     assert all(row["authorization_scope"] == "platform_feedback_investigate_grant+platform_feedback_manage_grant"
                for row in staff if row["method"] == "POST")
-    assert inventory["route_registration_count"] == 777
-    assert inventory["unique_method_path_count"] == 773
+    assert inventory["route_registration_count"] == 779
+    assert inventory["unique_method_path_count"] == 775
 
 
 def test_ptl_recipient_file_access_route_inventory_keeps_workspace_and_bearer_boundaries():
@@ -1046,3 +1046,23 @@ def test_ptl_recipient_file_access_route_inventory_keeps_workspace_and_bearer_bo
         "X-PTL-Recipient-Reference",
     ]
     assert bearer[0]["rate_limit"] == "10/minute"
+
+
+def test_account_intelligence_routes_reuse_existing_ptl_read_policy_and_page_gate():
+    rows = {
+        row["endpoint"]: row
+        for row in ROUTE_INVENTORY
+        if row.get("module") == "app.api.routes.ptl_account_intelligence_v2"
+    }
+    assert set(rows) == {"get_account_subject_claims", "get_account_subject_pillars"}
+    for endpoint, row in rows.items():
+        assert row["method"] == "GET"
+        assert row["policy_id"] == "ptl.subjects.read"
+        assert row["required_domain"] == "public_trust_layer"
+        assert row["minimum_level"] == "read_only"
+        assert row["security_class"] == "workspace_user"
+        assert row["coverage_status"] == "v2_route_policy_registry"
+        assert "require_route_policy_ptl_subjects_read" in row["dependencies"]
+        assert any("fund_institution_strategy_profile_access" in item for item in row["dependencies"])
+    assert "require_v2_capability_claims_read_and_optional_mapped_entitlement_feature_claim_operations_access" in rows["get_account_subject_claims"]["dependencies"]
+    assert "require_v2_capability_claims_read_and_optional_mapped_entitlement_feature_claim_operations_access" not in rows["get_account_subject_pillars"]["dependencies"]

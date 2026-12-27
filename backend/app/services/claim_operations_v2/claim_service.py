@@ -1869,6 +1869,19 @@ class ClaimOperationsPersistencePort(Protocol):
         """
         ...
 
+    def list_claims_for_account_scope(
+        self,
+        *,
+        workspace_id: int,
+        workspace_account_id: str,
+        native_account_id: str | None,
+        limit: int = 1000,
+    ) -> tuple[tuple[CanonicalClaim, ...], bool]:
+        """Return bounded UCS claims whose exact canonical Account scope or
+        legacy native account scope names this Account.
+        """
+        ...
+
     def list_claims(
         self,
         *,
@@ -1900,6 +1913,95 @@ class ClaimOperationsPersistencePort(Protocol):
 
         return tuple(result)
 
+    def list_claims_for_account_scope(
+        self,
+        *,
+        workspace_id: int,
+        workspace_account_id: str,
+        native_account_id: str | None,
+        limit: int = 1000,
+    ) -> tuple[tuple[CanonicalClaim, ...], bool]:
+        """Return a bounded candidate set for one canonical workspace Account.
+
+        PostgreSQL JSONB boundaries are applied before canonical claim
+        hydration. Canonical ACCOUNT boundaries are preferred; legacy
+        account_ids are included only as candidates and are uniquely resolved
+        by the PTL projection layer. Empty/all-eligible claims are never read
+        for direct Account attribution.
+        """
+        if workspace_id < 1:
+            raise ValueError("workspace_id must be positive.")
+        canonical_id = str(workspace_account_id or "").strip()
+        if not canonical_id:
+            raise ValueError("workspace_account_id is required.")
+        native_id = str(native_account_id or "").strip()
+        bounded_limit = max(1, min(int(limit), 1000))
+
+        boundaries = UCSClaim.canonical_json["specification"]["scope"]["boundaries"]
+        candidate_filters = [
+            boundaries.contains([
+                {
+                    "boundary_type": "ACCOUNT",
+                    "mode": "INCLUDE",
+                    "values": [canonical_id],
+                }
+            ])
+        ]
+        if native_id:
+            candidate_filters.append(
+                UCSClaim.canonical_json["specification"]["scope"]["account_ids"].contains([native_id])
+            )
+
+        rows = (
+            self.db.query(UCSClaim)
+            .filter(
+                UCSClaim.workspace_id == workspace_id,
+                or_(*candidate_filters),
+            )
+            .order_by(UCSClaim.id.asc(), UCSClaim.version_number.asc())
+            .limit(bounded_limit)
+            .all()
+        )
+
+        result: list[CanonicalClaim] = []
+        for row in rows:
+            payload = row.canonical_json
+            if not isinstance(payload, Mapping):
+                raise ValueError(
+                    f"Persisted UCS claim {row.id} does not contain canonical JSON."
+                )
+            claim = _canonical_from_json(payload)
+            if claim.specification.identity.claim_number != getattr(row, "claim_number", None):
+                claim = replace(
+                    claim,
+                    specification=replace(
+                        claim.specification,
+                        identity=replace(
+                            claim.specification.identity,
+                            claim_number=getattr(row, "claim_number", None),
+                        ),
+                    ),
+                )
+            stored_hash = getattr(row, "claim_hash", None)
+            lineage_hash = getattr(claim.lineage, "claim_hash", None)
+            if stored_hash and lineage_hash != stored_hash:
+                claim = replace(
+                    claim,
+                    lineage=replace(claim.lineage, claim_hash=str(stored_hash)),
+                )
+            elif not lineage_hash:
+                claim = replace(
+                    claim,
+                    lineage=replace(
+                        claim.lineage,
+                        claim_hash=self.engine.compute_claim_hash(claim),
+                    ),
+                )
+            result.append(claim)
+
+        return tuple(result), len(rows) == bounded_limit
+
+
     def list_claim_library_rows(
         self,
         *,
@@ -1917,6 +2019,52 @@ class ClaimOperationsPersistencePort(Protocol):
     ) -> Mapping[str, Any]:
         """Return a bounded Claim Library page with persisted snapshot state."""
         ...
+
+    def list_claims_for_account_scope(
+        self,
+        *,
+        workspace_id: int,
+        workspace_account_id: str,
+        native_account_id: str | None,
+        limit: int = 1000,
+    ) -> tuple[tuple[CanonicalClaim, ...], bool]:
+        """Load bounded claims scoped to an exact canonical workspace Account."""
+        if workspace_id < 1:
+            raise ValueError("workspace_id must be positive.")
+        if self.persistence is None:
+            raise RuntimeError(
+                "ClaimOperationsService requires a persistence port for Account-scoped claim reads."
+            )
+        canonical_id = str(workspace_account_id or "").strip()
+        if not canonical_id:
+            raise ValueError("workspace_account_id is required.")
+        native_id = str(native_account_id or "").strip() or None
+        bounded_limit = max(1, min(int(limit), 1000))
+        loader = getattr(self.persistence, "list_claims_for_account_scope", None)
+        if not callable(loader):
+            raise RuntimeError(
+                "The configured UCS persistence adapter does not support canonical Account-scoped reads."
+            )
+        try:
+            claims, truncated = loader(
+                workspace_id=workspace_id,
+                workspace_account_id=canonical_id,
+                native_account_id=native_id,
+                limit=bounded_limit,
+            )
+            claims = tuple(claims)
+            for claim in claims:
+                identity = claim.specification.identity
+                self.claim_cache.put(
+                    workspace_id=identity.workspace_id,
+                    claim_id=identity.claim_id,
+                    version_number=identity.version_number,
+                    claim=claim,
+                )
+            return claims, bool(truncated)
+        finally:
+            self._release_read_connection()
+
 
     def list_claims_for_types(
         self,
