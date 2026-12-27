@@ -65,8 +65,9 @@ class PTLArtifactAccessGrantV2(Base):
         UniqueConstraint("workspace_id", "request_id", name="uq_ptl_file_grant_request_v2"),
         UniqueConstraint("token_sha256", name="uq_ptl_file_grant_token_hash_v2"),
         CheckConstraint("length(token_sha256) = 64", name="ck_ptl_file_grant_token_hash_v2"),
-        CheckConstraint("expires_at > created_at", name="ck_ptl_file_grant_expiry_v2"),
+        CheckConstraint("expires_at > created_at AND expires_at <= created_at + interval '15 minutes'", name="ck_ptl_file_grant_expiry_v2"),
         CheckConstraint("consumed_at IS NULL OR consumed_at <= expires_at", name="ck_ptl_file_grant_consumption_time_v2"),
+        CheckConstraint("NOT (consumed_at IS NOT NULL AND revoked_at IS NOT NULL)", name="ck_ptl_file_grant_terminal_state_v2"),
         Index("ix_ptl_file_grant_request_v2", "workspace_id", "request_id"),
     )
 
