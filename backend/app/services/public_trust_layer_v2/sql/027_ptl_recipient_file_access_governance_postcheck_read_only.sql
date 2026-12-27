@@ -30,6 +30,34 @@ BEGIN
     END IF;
 
     IF NOT EXISTS (
+        SELECT 1 FROM pg_roles
+         WHERE rolname='ttl_ptl_file_access_definer'
+           AND NOT rolcanlogin AND NOT rolsuper AND NOT rolbypassrls
+           AND NOT rolcreatedb AND NOT rolcreaterole
+    ) THEN
+        RAISE EXCEPTION 'PTL_FILE_ACCESS_POSTCHECK_DEFINER_ROLE_INVALID';
+    END IF;
+    IF pg_has_role('ttl_app_runtime','ttl_ptl_file_access_definer','MEMBER')
+       OR NOT pg_has_role(session_user,'ttl_ptl_file_access_definer','MEMBER') THEN
+        RAISE EXCEPTION 'PTL_FILE_ACCESS_POSTCHECK_DEFINER_ROLE_MEMBERSHIP_INVALID';
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_class c
+        JOIN pg_namespace n ON n.oid=c.relnamespace
+        WHERE n.nspname='public'
+          AND c.relname='ttl_ptl_workspace_recipient_registrations_v2'
+          AND pg_get_userbyid(c.relowner)='ttl_ptl_file_access_definer'
+    ) OR NOT EXISTS (
+        SELECT 1 FROM pg_class c
+        JOIN pg_namespace n ON n.oid=c.relnamespace
+        WHERE n.nspname='public'
+          AND c.relname='ttl_ptl_recipient_entities_v2'
+          AND pg_get_userbyid(c.relowner)='ttl_ptl_file_access_definer'
+    ) THEN
+        RAISE EXCEPTION 'PTL_FILE_ACCESS_POSTCHECK_RECIPIENT_TABLE_OWNER_INVALID';
+    END IF;
+
+    IF NOT EXISTS (
         SELECT 1 FROM pg_proc
          WHERE oid='public.ttl_ptl_consume_recipient_file_grant_v2(text,text)'::regprocedure
            AND prosecdef
