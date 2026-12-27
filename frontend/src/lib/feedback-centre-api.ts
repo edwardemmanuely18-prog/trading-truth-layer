@@ -114,21 +114,6 @@ function feedbackBase(workspaceId: number) {
 export function getFeedbackCatalogue(workspaceId: number) {
   return apiFetch<FeedbackCatalogue>(feedbackBase(workspaceId) + "/forms", { method: "GET", cache: "no-store" });
 }
-export type FeedbackListFilters = {
-  status?: string;
-  feedback_type_code?: string;
-  product_area_code?: string;
-  search?: string;
-  sort_by?: "created_at" | "updated_at";
-};
-export type FeedbackOverview = {
-  total_submissions: number;
-  under_review: number;
-  awaiting_customer: number;
-  resolved: number;
-  closed: number;
-  status_counts: Record<string, number>;
-};
 export function getFeedbackOverview(workspaceId: number) {
   return apiFetch<FeedbackOverview>(feedbackBase(workspaceId) + "/overview", { method: "GET", cache: "no-store" });
 }
