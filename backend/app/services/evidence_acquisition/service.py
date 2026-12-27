@@ -172,6 +172,33 @@ class EvidenceAcquisitionService:
                 ),
             }
 
+        # The Desktop engine's canonical directory describes supported provider
+        # identities independently of the API process' operational runtime.
+        # Project those identities into the read-only catalogue so Windows-Agent
+        # providers remain discoverable on the hosted Linux API. Descriptor
+        # presence is registration only; it never conveys adapter certification.
+        try:
+            from .desktop_trading_engine.registry import provider_registry as desktop_provider_registry
+
+            desktop_descriptors = desktop_provider_registry.descriptors()
+        except Exception:
+            desktop_descriptors = ()
+        for descriptor in desktop_descriptors:
+            name = str(getattr(descriptor, "name", "") or "").strip()
+            if not name:
+                continue
+            provider_registry.setdefault(
+                ("desktop_trading", name.casefold()),
+                {
+                    "name": name,
+                    "engine": "desktop_trading",
+                    "provider_type": "Trading provider",
+                    "registry_registered": True,
+                    "certified": False,
+                    "registry_state": "registered",
+                },
+            )
+
         connection_rows = provider_connections_service.workspace_connection_summary_readonly(
             workspace_id,
             db=db,
