@@ -196,6 +196,8 @@ class MT4Adapter(BaseDesktopAdapter):
             endpoint=values.get("bridge_endpoint"),
             environment=environment,
             pairing_token=values.get("pairing_token"),
+            workspace_id=values.get("mt4_workspace_id"),
+            connection_id=values.get("mt4_connection_id"),
         )
 
     # ------------------------------------------------------------------
