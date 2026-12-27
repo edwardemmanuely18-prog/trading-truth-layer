@@ -594,9 +594,23 @@ export default function ProfileFoundationWorkspace({ workspaceId }: { workspaceI
         const created = await createPTLAccountSubject(workspaceId, {
           workspace_account_id: candidate.workspace_account_id,
         });
+        let activated: Awaited<ReturnType<typeof activatePTLSubject>> | null = null;
+        let activationIssue: string | null = null;
+        try {
+          activated = await activatePTLSubject(workspaceId, created.subject_id, {
+            expected_version: created.version,
+            reason: "Activate the PTL Account subject after rechecking the VERIFIED canonical workspace identity and its active authoritative provider binding.",
+          });
+        } catch (reason) {
+          activationIssue = reason instanceof Error ? reason.message : "The account identity could not be revalidated for activation.";
+        }
         setSelectedWorkspaceAccountId("");
         setNewSubjectOpen(false);
-        setNotice("Canonical account linked as a PTL Account subject in DRAFT status. Provider connectivity, source grants and broker reconciliation were not changed.");
+        setNotice(
+          activated
+            ? `${activated.display_name} is now an ACTIVE PTL Account subject. Its canonical provider connection and source grants were not changed; broker-account reconciliation remains separate.`
+            : `${created.display_name} was linked as a PTL Account draft, but activation was not completed: ${activationIssue}. The draft remains available for review.`,
+        );
         await refreshSubjects(created.subject_id);
       });
       return;
@@ -639,23 +653,39 @@ export default function ProfileFoundationWorkspace({ workspaceId }: { workspaceI
     if (candidates.length === 0) return;
     await runAction("link-all-account-subjects", async () => {
       let linked = 0;
+      let activated = 0;
+      const leftInDraft: string[] = [];
       const failed: string[] = [];
       for (const candidate of candidates) {
+        const label = candidate.account_name || `${candidate.provider_name} account ${candidate.provider_account_id_masked}`;
         try {
-          await createPTLAccountSubject(workspaceId, {
+          const created = await createPTLAccountSubject(workspaceId, {
             workspace_account_id: candidate.workspace_account_id,
           });
           linked += 1;
-        } catch {
-          failed.push(candidate.account_name || candidate.provider_name + " account");
+          try {
+            await activatePTLSubject(workspaceId, created.subject_id, {
+              expected_version: created.version,
+              reason: "Activate the PTL Account subject after rechecking the VERIFIED canonical workspace identity and its active authoritative provider binding.",
+            });
+            activated += 1;
+          } catch (reason) {
+            const detail = reason instanceof Error ? reason.message : "Activation was not completed.";
+            leftInDraft.push(`${label}: ${detail}`);
+          }
+        } catch (reason) {
+          const detail = reason instanceof Error ? reason.message : "Account linking was not completed.";
+          failed.push(`${label}: ${detail}`);
         }
       }
       await refreshSubjects(null);
-      setNotice(
-        failed.length === 0
-          ? `Linked ${linked} eligible canonical account(s) as PTL Account subjects in DRAFT status. Provider connections and source grants were not changed.`
-          : `Linked ${linked} eligible account(s). ${failed.length} account(s) could not be linked: ${failed.join(", ")}. Refresh the inventory to review their current eligibility.`,
-      );
+      const summary = [
+        `Linked ${linked} canonical account(s); activated ${activated}.`,
+        leftInDraft.length ? `${leftInDraft.length} remain DRAFT: ${leftInDraft.join("; ")}.` : "",
+        failed.length ? `${failed.length} could not be linked: ${failed.join("; ")}.` : "",
+        "Provider connections, source grants and broker-account reconciliation were not changed.",
+      ].filter(Boolean).join(" ");
+      setNotice(summary);
     });
   };
 
