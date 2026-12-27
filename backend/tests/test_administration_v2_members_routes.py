@@ -19,13 +19,59 @@ def test_members_v2_routes_cover_registry_lifecycle_access_and_history():
     assert all("user_id" in inspect.signature(route.endpoint).parameters for route in elevated_routes)
 
 
-def test_direct_manual_access_replacement_is_disabled_in_favor_of_profiles():
+def test_member_domain_access_replacement_is_versioned_audited_and_scope_preserving():
     from app.api.routes.members_v2 import replace_workspace_member_access_v2
+    from app.services.administration_v2 import membership_lifecycle
 
     source = inspect.getsource(replace_workspace_member_access_v2)
-    assert "Direct manual access-matrix replacement is disabled" in source
-    assert "Existing access assignments and grants remain unchanged" in source
-    assert "retire_assignment(db, previous" not in source
+    paths = {route.path: route for route in members_router.routes}
+    assert paths["/workspaces/{workspace_id}/members/{user_id}/access"].methods == {"PUT"}
+    assert "payload.expected_assignment_id" in source
+    assert "payload.expected_assignment_version" in source
+    assert "exactly one entry for each of the nine domains" in source
+    assert "preserved_scopes" in source
+    assert "profile_version_id=previous_assignment.profile_version_id" in source
+    assert "_reject_system_access_baseline_replacement" in source
+    assert "retire_assignment(" in source
+    assert "create_access_assignment(" in source
+    assert "log_audit_event(" in source
+    assert "workspace_member_access_matrix_changed" in source
+    assert "elevated_permissions_require_fresh_approval" in source
+    assert "system_access_profile_modified" in source
+    assert "default_missing_domain_scopes=False" in source
+    assert "member_access_scope_missing" in source
+    assert '"domain_grant_expires_at":' in source
+    assert "domain_grant_expires_at" in inspect.getsource(membership_lifecycle.normalize_scopes)
+    assert "profile_version_id=profile_version_id" in inspect.getsource(membership_lifecycle.create_access_assignment)
+    assert 'previous_matrix = previous_access.get("configured_domain_access")' in source
+    serializer_source = inspect.getsource(membership_lifecycle.serialize_assignment)
+    assert 'grant.status == "active"' in serializer_source
+    assert "scope_effective and scope_not_expired and grant_not_expired" in serializer_source
+    assert 'configured_domains[grant.domain_key] = grant.access_level' in serializer_source
+    assert "configured_domain_access" in serializer_source
+
+
+def test_member_domain_access_schema_requires_revision_preconditions_and_complete_matrix():
+    from pydantic import ValidationError
+    from app.schemas.administration_v2_members import WorkspaceMemberAccessReplace
+    from app.services.administration_v2.access_catalog import DOMAIN_KEYS
+
+    full_matrix = [{"domain": domain, "access_level": "read_only"} for domain in DOMAIN_KEYS]
+    payload = WorkspaceMemberAccessReplace(
+        expected_assignment_id=37,
+        expected_assignment_version=1,
+        domain_access=full_matrix,
+        reason="Workspace owner reviewed and adjusted member operational access.",
+    )
+    assert payload.expected_assignment_id == 37
+    assert len(payload.domain_access) == 9
+    with pytest.raises(ValidationError):
+        WorkspaceMemberAccessReplace(
+            expected_assignment_id=37,
+            expected_assignment_version=1,
+            domain_access=full_matrix[:-1],
+            reason="Workspace owner reviewed and adjusted member operational access.",
+        )
 
 
 def test_invite_acceptance_and_workspace_invite_routes_are_split():

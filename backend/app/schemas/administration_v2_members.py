@@ -99,9 +99,13 @@ class FounderAuthorityBootstrapInput(BaseModel):
 
 
 class WorkspaceMemberAccessReplace(BaseModel):
-    """Legacy compatibility payload; direct manual replacement is disabled."""
+    """Versioned member-specific base-access matrix replacement."""
 
-    domain_access: list[DomainAccessInput] = Field(default_factory=list)
+    expected_assignment_id: int = Field(gt=0)
+    expected_assignment_version: int = Field(gt=0)
+    domain_access: list[DomainAccessInput] = Field(min_length=9, max_length=9)
+    # Scope and elevated-grant changes are deliberately separate workflows.
+    # The server preserves current scopes; callers cannot widen them here.
     scopes: list[AccessScopeInput] = Field(default_factory=list)
     elevated_permissions: list[ElevatedPermissionInput] = Field(default_factory=list)
     reason: str = Field(min_length=10, max_length=2000)
