@@ -35,10 +35,14 @@ assert.match(profile, /Link a canonical workspace account/, "account selection m
 assert.match(profile, /eligibleAccountCandidates\.map/, "link selector must use only eligible account candidates");
 assert.match(profile, /candidate\.available_for_profile && !candidate\.already_linked/, "account selector must exclude ineligible or already-linked records");
 assert.match(profile, /selectedWorkspaceAccountId/, "account selector must bind the chosen canonical identity");
-assert.match(profile, /Account linking is not enabled yet/, "account linking must disclose its pending commercial authorization");
-assert.match(profile, /Account linking pending authorization/, "account linking action must remain visibly disabled pending entitlement");
-assert.match(profile, /if \(newSubject\.subject_type === "ACCOUNT"\)/, "form submission must fail closed for ACCOUNT while operation entitlement is pending");
-assert.match(api, /createPTLAccountSubject\(/, "dedicated account-link API contract must remain available for later authorized enablement");
+assert.match(profile, /account_subject\.manage/, "account linking is gated by its dedicated workspace operation entitlement");
+assert.match(profile, /EntitlementActionGate workspaceId=\{workspaceId\} entitlementKey="feature\.public_trust\.account_subject\.manage"/, "single-account linking requires the dedicated operation entitlement");
+assert.match(profile, /createPTLAccountSubject\(/, "single-account linking uses the canonical account-subject API");
+assert.match(profile, /linkAllEligibleAccountSubjects/, "bulk linking is available for the full eligible account inventory");
+assert.match(profile, /Link all eligible/, "bulk linking is explicit in the account inventory");
+assert.match(profile, /activatePTLSubject\(/, "linked account subjects are activated only after the backend revalidates identity and source binding");
+assert.match(profile, /remain DRAFT/, "activation failures leave a visible PTL draft instead of hiding partial results");
+assert.match(profile, /accountCandidatesHasMore/, "bulk linking requires the full candidate inventory before processing");
 assert.match(api, /workspace_account_id: string/, "account link must reference the canonical workspace account ID");
 assert.doesNotMatch(
   inventory,
