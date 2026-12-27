@@ -413,3 +413,15 @@ __all__ += [
     "FeedbackAttachmentV1", "FeedbackPlatformAccessGrantV1",
     "FeedbackSecurityPayloadV1", "FeedbackAIAssessmentV1",
 ]
+
+# PTL recipient-specific immutable artifact file access governance.
+from app.models.ptl_recipient_file_access_v2 import (
+    PTLArtifactAccessRequestV2,
+    PTLArtifactAccessGrantV2,
+    PTLArtifactAccessEventV2,
+)
+__all__ += [
+    "PTLArtifactAccessRequestV2",
+    "PTLArtifactAccessGrantV2",
+    "PTLArtifactAccessEventV2",
+]
