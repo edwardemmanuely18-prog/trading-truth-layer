@@ -1029,10 +1029,10 @@ class ProviderConnectionsService:
         mode = str(bridge.get("mode") or "")
         provider_key = " ".join(str(connection.provider or "").strip().lower().split())
         bridge_endpoint = (
-            _mt4_connection_bridge_endpoint(
+            str(bridge.get("endpoint") or _mt4_connection_bridge_endpoint(
                 workspace_id=int(workspace_id),
                 connection_id=str(connection.id),
-            )
+            ))
             if provider_key in {"metatrader 4", "metatrader4", "mt4"}
             else None
         )
@@ -8516,10 +8516,10 @@ class ProviderConnectionsService:
                 else None
             ),
             bridge_endpoint=(
-                _mt4_connection_bridge_endpoint(
+                str(bridge_configuration.get("endpoint") or _mt4_connection_bridge_endpoint(
                     workspace_id=int(workspace_id),
                     connection_id=str(runtime_connection.id),
-                )
+                ))
                 if provider_key in {"metatrader 4", "metatrader4", "mt4"}
                 else None
             ),
