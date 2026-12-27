@@ -63,6 +63,9 @@ PROVIDER_ALIASES = {
 # The commercial workflow matrix explicitly limits Gateway provider scope.
 GATEWAY_PROVIDER_ALLOWLIST = frozenset({"ibkr", "binance", "kraken"})
 
+# Exact source-attested implementation identity for the native Windows MT5 path.
+MT5_WINDOWS_AGENT_ADAPTER_KEY = "mt5_windows_agent_native"
+
 ENGINE_VALIDATION_SQL = text(
     """
     SELECT engine_key, validation_status
