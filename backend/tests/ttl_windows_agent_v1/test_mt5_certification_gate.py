@@ -144,6 +144,7 @@ def test_live_provider_connections_mounts_only_the_mt5_agent_surface():
         "revoke_workspace_agent",
         "redeem_agent_pairing_code",
         "issue_agent_stream_challenge",
+        "agent_stream",
     } == mounted_agent_names
     assert not any(
         "/provider-connectors/" in route.path
