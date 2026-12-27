@@ -2,81 +2,70 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
-const profilePath = path.join(
-  process.cwd(),
-  "src",
-  "components",
-  "public-trust-layer",
-  "InstitutionalProfilePresentation.tsx"
-);
-const coveragePath = path.join(
-  process.cwd(),
-  "src",
-  "components",
-  "public-trust-layer",
-  "InstitutionalProfileSectionCoverage.tsx"
-);
-const ownershipPath = path.join(
-  process.cwd(),
-  "src",
-  "components",
-  "public-trust-layer",
-  "PTLOwnershipStructureReadOnly.tsx"
-);
-
-const profile = fs.readFileSync(profilePath, "utf8");
-const coverage = fs.readFileSync(coveragePath, "utf8");
-const ownership = fs.readFileSync(ownershipPath, "utf8");
-const profileNormalized = profile.replace(/\s+/g, " ");
-const allDisclosureText = [profile, coverage, ownership].join(" ").replace(/\s+/g, " ");
+const root = path.join(process.cwd(), "src", "components", "public-trust-layer");
+const profile = fs.readFileSync(path.join(root, "InstitutionalProfilePresentation.tsx"), "utf8");
+const coverage = fs.readFileSync(path.join(root, "InstitutionalProfileSectionCoverage.tsx"), "utf8");
+const ownership = fs.readFileSync(path.join(root, "PTLOwnershipStructureReadOnly.tsx"), "utf8");
+const profileNormalized = profile.replace(/\\s+/g, " ");
+const allDisclosureText = [profile, coverage, ownership].join(" ").replace(/\\s+/g, " ");
 
 const checks = [
   [
-    "Ownership panel is nested under the institutional-subject branch",
-    profileNormalized.includes("{isInstitution ? <InstitutionalProfileSectionCoverage"),
+    "Ownership projection is mounted only for an INSTITUTION subject",
+    profile.includes('{subject.subject_type === "INSTITUTION" ? (') &&
+      profile.includes('data-testid="ptl-ownership-structure-projection"'),
   ],
   [
-    "Ownership disclosure is restricted to the configured ownership section",
-    profileNormalized.includes(
-      'ownershipContent={includedSections.some((section) => String(section).toLowerCase() === "ownership_and_structure")'
-    ),
+    "Ownership projection reads the exact workspace and subject",
+    profile.includes("getPTLOwnershipStructure(workspaceId, match.subject_id)") &&
+      ownership.includes("result.workspace_id !== workspaceId || result.subject_id !== subjectId"),
   ],
   [
-    "Ownership read model is mounted in the profile presentation",
-    profileNormalized.includes("<PTLOwnershipStructureReadOnly workspaceId={workspaceId} subjectId={subject.subject_id} />"),
+    "Ownership API response is restricted to INSTITUTION subjects",
+    ownership.includes('result.subject_type !== "INSTITUTION"'),
   ],
   [
-    "Ownership panel has a stable test identifier",
-    ownership.includes('data-testid="ptl-ownership-structure-projection"'),
+    "Ownership panel has a stable regression identifier",
+    ownership.includes('data-testid="ptl-ownership-structure-projection"') &&
+      profile.includes('data-testid="ptl-ownership-structure-projection"'),
   ],
   [
-    "Missing ownership state is explicitly NOT ASSESSED",
-    ownership.includes('current ? label(current.lifecycle_state) : "NOT ASSESSED"'),
+    "Missing ownership declaration is shown as NOT ASSESSED",
+    ownership.includes('current ? label(current.lifecycle_state) : "NOT ASSESSED"') &&
+      ownership.includes("legal ownership and control structure remain not assessed"),
   ],
   [
-    "PTL relationship records are distinguished from legal ownership",
-    allDisclosureText.includes("not shareholders, parent/subsidiary entities, beneficial owners, controlling persons or equity percentages"),
+    "Relationship graph associations are not presented as legal ownership",
+    ownership.includes("not shareholders, parent/subsidiary entities, beneficial owners, controlling persons or equity percentages"),
   ],
   [
-    "Beneficial ownership and controlling persons are not inferred",
-    allDisclosureText.includes("beneficial owners, controlling persons or equity percentages"),
+    "Ownership and control require an authoritative subject-scoped declaration",
+    coverage.includes("No canonical subject-level legal-entity or ownership source is currently mapped into PTL-01") &&
+      coverage.includes("remain unassessed here—not evidence of absence"),
   ],
   [
-    "Authoritative subject-scoped ownership evidence is required",
-    allDisclosureText.includes("No canonical subject-level legal-entity or ownership source is currently mapped into PTL-01"),
+    "Entity Discovery and IEC topology are not treated as accepted legal ownership",
+    coverage.includes("Entity Discovery preserves raw source relationship assertions") &&
+      coverage.includes("does not assign legal semantics"),
   ],
   [
-    "IEC topology and discovery observations are not ownership substitutes",
-    allDisclosureText.includes("IEC topology, management associations or Entity Discovery records"),
+    "Account ownership remains a separate account-scoped contract",
+    profile.includes('id="account-ownership"') &&
+      profile.includes("No institution-level ownership record is copied into an account."),
   ],
   [
-    "Existing Institution-linked strategies label is preserved",
-    profileNormalized.includes("Institution-linked strategies"),
+    "Ownership declaration status does not imply independent verification",
+    ownership.includes("NOT INDEPENDENTLY VERIFIED") &&
+      ownership.includes("Workspace review is not independent legal verification."),
+  ],
+  [
+    "The institutional relationship view keeps the ownership panel within its subject section",
+    profileNormalized.includes('subject.subject_type === "INSTITUTION" ? ( <div data-testid="ptl-ownership-structure-projection"'),
   ],
 ];
 
 for (const [description, passed] of checks) {
-  assert.equal(passed, true, description);
+  assert.equal(Boolean(passed), true, description);
 }
 
 console.log(
