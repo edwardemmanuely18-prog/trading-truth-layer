@@ -91,3 +91,43 @@ def test_overview_route_is_registered_once_and_targets_workspace_overview_handle
 
     assert len(matching_routes) == 1
     assert matching_routes[0].endpoint.__name__ == "overview"
+
+
+
+def test_readonly_overview_includes_canonical_mt5_identity_without_certifying_adapter(monkeypatch):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from app.services.evidence_acquisition.service import EvidenceAcquisitionService
+
+    monkeypatch.setattr(
+        "app.services.evidence_acquisition.service.provider_connections_service.workspace_connection_summary_readonly",
+        lambda workspace_id, *, db: [],
+    )
+    db = SimpleNamespace(
+        no_autoflush=nullcontext(),
+        query=MagicMock(),
+    )
+    db.query.return_value.filter.return_value.one.return_value = SimpleNamespace(
+        registered_records=0,
+        synchronization_batches=0,
+        synchronization_sessions=0,
+        latest_registered_at=None,
+        registered_lifecycle=0,
+        verified_lifecycle=0,
+        published_lifecycle=0,
+    )
+    runtime = SimpleNamespace(providers=SimpleNamespace(providers=lambda: []))
+    service = EvidenceAcquisitionService(runtime=runtime, bridge=object())
+
+    projection = service.overview_sources_readonly(41, db=db)
+    mt5 = next(
+        item for item in projection["provider_definitions"]
+        if item["name"] == "MetaTrader 5"
+    )
+
+    assert mt5["engine"] == "desktop_trading"
+    assert mt5["registry_registered"] is True
+    assert mt5["registry_state"] == "registered"
+    assert mt5["certified"] is False
