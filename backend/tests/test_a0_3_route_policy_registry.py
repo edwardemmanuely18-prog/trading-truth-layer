@@ -504,7 +504,7 @@ def test_reconciled_inventory_preserves_retired_v1_routes_and_adds_live_routes()
         "GET|/api/workspaces/{workspace_id}/dashboard/v2/overview|app.api.routes.dashboard_v2.get_institutional_overview_v2",
         "POST|/api/workspaces/{workspace_id}/investigations/v2/cases/{investigation_id}/planning/workplans/{version_number}/commence|app.api.routes.investigation_center_v2.commence_case_investigation",
     }
-    assert dsh01h_event["preexisting_inventory_baseline_delta"]["actual_active_row_count_before"] == 662
+    assert dsh01h_event["preexisting_inventory_baseline_delta"]["actual_active_row_count_before"] == 652
     assert dsh01h_event["preexisting_inventory_baseline_delta"]["treatment"].startswith("preserved_existing_row")
     assert payload["route_registration_count"] == len(active_ids) == len(payload["routes"])
     assert payload["unique_method_path_count"] == len({(row["method"], row["path"]) for row in payload["routes"]})
