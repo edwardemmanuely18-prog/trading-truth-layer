@@ -607,4 +607,4 @@ def test_fc_p08_staff_access_api_and_frontend_have_separate_self_service_review_
     assert "decideTTLStaffAccessRequest" in api
     assert "revokeTTLStaffAccessGrant" in api
     assert "No access has been activated" in component
-    assert "TTL Staff Access" in navbar
+    assert "TTL Staff Workspace" in navbar
