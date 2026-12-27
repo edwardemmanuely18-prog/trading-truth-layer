@@ -424,6 +424,9 @@ def create_workspace_invite_v2(
     enforce_workspace_member_limit(workspace_id, db)
 
     normalized_email = normalize_email(str(payload.email))
+    # Lock every matching membership row, including revoked rows. This serializes
+    # concurrent reinvitation attempts for an existing identity before the
+    # corresponding pending invitation is checked or replaced.
     existing_membership = (
         db.query(WorkspaceMembership)
         .join(User, User.id == WorkspaceMembership.user_id)
@@ -431,13 +434,21 @@ def create_workspace_invite_v2(
             WorkspaceMembership.workspace_id == workspace_id,
             func.lower(User.email) == normalized_email,
         )
+        .with_for_update()
         .first()
     )
     if existing_membership:
-        raise HTTPException(
-            status_code=409,
-            detail="This identity already has a workspace membership. Reactivate a suspended member or resolve the revoked membership before issuing another invitation.",
-        )
+        existing_status = str(existing_membership.membership_status or "active").strip().lower()
+        if existing_status == "active":
+            detail = "This identity already has an active workspace membership. No additional invitation is needed."
+        elif existing_status == "suspended":
+            detail = "This identity has a suspended workspace membership. Reactivate it through the membership lifecycle workflow before issuing another invitation."
+        elif existing_status != "revoked":
+            detail = "This identity has an unsupported workspace membership status. Resolve it through the membership lifecycle workflow before issuing another invitation."
+        else:
+            detail = None
+        if detail is not None:
+            raise HTTPException(status_code=409, detail=detail)
 
     now = datetime.utcnow()
     expires_at = now + timedelta(days=payload.expires_in_days)
