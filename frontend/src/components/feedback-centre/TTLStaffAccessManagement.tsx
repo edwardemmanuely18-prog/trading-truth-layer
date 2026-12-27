@@ -199,7 +199,7 @@ export default function TTLStaffAccessManagement() {
       <div className="mx-auto max-w-7xl px-4 py-6 sm:px-7 lg:px-10">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <Link href="/internal/feedback-operations" className="inline-flex items-center gap-2 text-sm font-semibold text-slate-600 transition hover:text-slate-950">
-            <span aria-hidden="true">←</span> Feedback Operations
+            <span aria-hidden="true">←</span> Staff Workspace
           </Link>
           <span className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500">
             Platform access governance
