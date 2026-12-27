@@ -476,18 +476,16 @@ export default function InstitutionalProfilePresentation({
               <div className="mt-4 flex flex-wrap gap-2">
                 <StatusPill>{subject.iec_institutional_profile_id ? "IEC identity linked" : "No IEC identity linked"}</StatusPill>
                 <StatusPill>{readErrors.publication ? "Draft status unavailable" : internalDraftCount > 0 ? "Internal draft available" : "No internal draft recorded"}</StatusPill>
-                {subject.subject_type !== "ACCOUNT" ? <StatusPill>12 canonical pillar profiles</StatusPill> : null}
+                <StatusPill>12 canonical pillar profiles</StatusPill>
               </div>
             </div>
             <div className="flex flex-wrap gap-2">
               <Link href={foundationHref} className="inline-flex items-center gap-2 rounded-xl border border-white/25 bg-white/10 px-3 py-2 text-[10px] font-semibold text-white hover:bg-white/15">
                 <Building2 className="h-3.5 w-3.5" aria-hidden="true" /> Edit foundation
               </Link>
-              {!isAccount ? (
-                <Link href={pillarDirectoryHref} className="inline-flex items-center gap-2 rounded-xl bg-white px-3 py-2 text-[10px] font-semibold text-slate-950 hover:bg-blue-50">
-                  <Layers3 className="h-3.5 w-3.5" aria-hidden="true" /> Pillar profiles
-                </Link>
-              ) : null}
+              <Link href={pillarDirectoryHref} className="inline-flex items-center gap-2 rounded-xl bg-white px-3 py-2 text-[10px] font-semibold text-slate-950 hover:bg-blue-50">
+                <Layers3 className="h-3.5 w-3.5" aria-hidden="true" /> Pillar profiles
+              </Link>
             </div>
           </div>
           <div className="mt-6 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">

@@ -1,8 +1,13 @@
 from __future__ import annotations
 
+from fastapi import HTTPException
+
 from app.services.public_trust_layer_v2.commercial_entitlements import (
+    PTL_ACCOUNT_SUBJECT_MANAGE_KEY,
+    entitlements_v2_enabled,
     ptl_features_required,
     ptl_operation_entitlement_pending,
+    require_ptl_feature_entitlement,
 )
 
 import hashlib
@@ -218,8 +223,10 @@ def list_account_subject_candidates(
     }
 
 
-@ptl_operation_entitlement_pending("PTL-P01 account subject creation commercial capability not mapped")
-@ptl_features_required('feature.public_trust.page.fund_institution_strategy_profile.access')
+@ptl_features_required(
+    "feature.public_trust.page.fund_institution_strategy_profile.access",
+    PTL_ACCOUNT_SUBJECT_MANAGE_KEY,
+)
 def create_account_subject(
     db: Session,
     *,
@@ -271,8 +278,26 @@ def create_account_subject(
     configuration = PTLProfileConfigurationV2(
         workspace_id=workspace_id,
         subject_id=subject_id,
-        included_sections_json=["account_identity"],
-        section_order_json=["account_identity"],
+        included_sections_json=[
+            "account_identity",
+            "account_provider",
+            "account_association",
+            "account_ownership",
+            "account_mandate",
+            "account_connections",
+            "account_documents",
+            "account_access_disclosure",
+        ],
+        section_order_json=[
+            "account_identity",
+            "account_provider",
+            "account_association",
+            "account_ownership",
+            "account_mandate",
+            "account_connections",
+            "account_documents",
+            "account_access_disclosure",
+        ],
         version=1,
         updated_by_user_id=actor_user_id,
     )
@@ -630,7 +655,6 @@ def update_subject(
     return _serialize_subject(row)
 
 
-@ptl_operation_entitlement_pending("PTL-SUBJECT-ACTIVATION commercial capability not mapped")
 @ptl_features_required('feature.public_trust.page.fund_institution_strategy_profile.access')
 def activate_subject(
     db: Session,
@@ -659,11 +683,26 @@ def activate_subject(
     if int(row.version) != int(expected_version):
         raise PTLConflict("Profile subject changed after it was loaded. Refresh and retry.")
     if row.subject_type == "ACCOUNT":
+        require_ptl_feature_entitlement(
+            db,
+            workspace_id=int(workspace_id),
+            entitlement_key=PTL_ACCOUNT_SUBJECT_MANAGE_KEY,
+        )
         identity = _get_account_identity_projection(
             db, workspace_id=workspace_id, workspace_account_id=row.workspace_account_id
         )
         if identity["identity_state"] != "VERIFIED" or identity["active_authoritative_binding_count"] < 1:
             raise PTLConflict("Account profile activation requires a VERIFIED identity and an active provider-connection or provider-source-context binding.")
+    elif entitlements_v2_enabled():
+        # Non-account activation remains separately fail-closed until its own
+        # operation entitlement has been approved and validated.
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "ptl_operation_entitlement_mapping_pending",
+                "operation_id": "PTL-SUBJECT-ACTIVATION commercial capability not mapped",
+            },
+        )
     if row.profile_status != "DRAFT":
         if row.profile_status == "ACTIVE":
             raise PTLConflict("Profile subject is already active.")

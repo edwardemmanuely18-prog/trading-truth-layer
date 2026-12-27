@@ -39,6 +39,7 @@ PTL_PROVENANCE_READ_KEY = "feature.public_trust.provenance.read"
 PTL_TRUST_DISCLOSURE_READ_KEY = "feature.public_trust.trust_disclosure.read"
 PTL_REPORTS_PUBLISH_KEY = "feature.public_trust.institutional_reports.publish"
 PTL_DISCLOSURE_MANAGE_KEY = "feature.public_trust.disclosure.manage"
+PTL_ACCOUNT_SUBJECT_MANAGE_KEY = "feature.public_trust.account_subject.manage"
 # PTL API access and PTL-specific quotas remain deliberately unmapped until
 # the D06 API-client, route allowlist and idempotent request-ledger contract is
 # independently accepted.
@@ -164,6 +165,7 @@ __all__ = [
     "PTL_TRUST_PAGE_KEY", "PTL_REPORTS_PAGE_KEY", "PTL_GOVERNANCE_PAGE_KEY",
     "PTL_PROFILE_PUBLISH_KEY", "PTL_CLAIMS_PUBLISH_KEY", "PTL_PROVENANCE_READ_KEY",
     "PTL_TRUST_DISCLOSURE_READ_KEY", "PTL_REPORTS_PUBLISH_KEY", "PTL_DISCLOSURE_MANAGE_KEY",
+    "PTL_ACCOUNT_SUBJECT_MANAGE_KEY",
     "entitlements_v2_enabled",
     "require_ptl_feature_entitlement",
     "ptl_features_required",

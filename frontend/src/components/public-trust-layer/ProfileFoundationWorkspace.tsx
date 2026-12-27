@@ -33,6 +33,7 @@ import {
   createPTLPublicationDraft,
   createPTLRelationship,
   createPTLSubject,
+  createPTLAccountSubject,
   createPTLLinkedInstitutionSubject,
   endPTLRelationship,
   getPTLProfileConfiguration,
@@ -92,6 +93,14 @@ const SECTION_LABELS: Record<string, string> = {
   evidence_assessment: "Evidence assessment",
   verification_context: "Verification context",
   historical_assessment: "Historical assessment",
+  account_identity: "Account identity and classification",
+  account_provider: "Provider, custodian and issuer",
+  account_association: "Account holder and associated institution",
+  account_ownership: "Ownership and authorised parties",
+  account_mandate: "Account configuration and mandate",
+  account_connections: "Linked systems and source connections",
+  account_documents: "Account agreements and documentation",
+  account_access_disclosure: "Access, administration and disclosure",
 };
 
 const RELATIONSHIP_OPTIONS: Record<string, string[]> = {
@@ -248,7 +257,7 @@ export default function ProfileFoundationWorkspace({ workspaceId }: { workspaceI
       try {
         const candidateResult = await listPTLAccountSubjectCandidates(workspaceId, 1, 100);
         if (candidateResult.workspace_id !== workspaceId) {
-          throw new Error("Institutional Account Registry returned a different workspace.");
+          throw new Error("Institutional Source Topology returned a different workspace.");
         }
         setAccountCandidates(candidateResult.items);
         setAccountCandidateTotal(candidateResult.total);
@@ -572,7 +581,38 @@ export default function ProfileFoundationWorkspace({ workspaceId }: { workspaceI
   const submitNewSubject = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (newSubject.subject_type === "ACCOUNT") {
-      setActionError(new Error("Account profile linking is pending its dedicated commercial-operation entitlement. The canonical account inventory remains read-only."));
+      const candidate = accountCandidates.find((item) =>
+        item.workspace_account_id === selectedWorkspaceAccountId
+        && item.available_for_profile
+        && !item.already_linked
+      );
+      if (!candidate) {
+        setActionError(new Error("Select an eligible canonical account with a VERIFIED identity and an active authoritative source binding."));
+        return;
+      }
+      await runAction("link-account-subject", async () => {
+        const created = await createPTLAccountSubject(workspaceId, {
+          workspace_account_id: candidate.workspace_account_id,
+        });
+        let activated: Awaited<ReturnType<typeof activatePTLSubject>> | null = null;
+        let activationIssue: string | null = null;
+        try {
+          activated = await activatePTLSubject(workspaceId, created.subject_id, {
+            expected_version: created.version,
+            reason: "Activate the PTL Account subject after rechecking the VERIFIED canonical workspace identity and its active authoritative provider binding.",
+          });
+        } catch (reason) {
+          activationIssue = reason instanceof Error ? reason.message : "The account identity could not be revalidated for activation.";
+        }
+        setSelectedWorkspaceAccountId("");
+        setNewSubjectOpen(false);
+        setNotice(
+          activated
+            ? `${activated.display_name} is now an ACTIVE PTL Account subject. Its canonical provider connection and source grants were not changed; broker-account reconciliation remains separate.`
+            : `${created.display_name} was linked as a PTL Account draft, but activation was not completed: ${activationIssue}. The draft remains available for review.`,
+        );
+        await refreshSubjects(created.subject_id);
+      });
       return;
     }
     await runAction("create-subject", async () => {
@@ -599,6 +639,53 @@ export default function ProfileFoundationWorkspace({ workspaceId }: { workspaceI
         ? "Institution profile subject created as an internal draft and linked to the existing IEC institutional identity. IEC connections and grants were not changed."
         : `${subjectTypeLabel(created.subject_type)} profile subject created as an internal draft.`);
       await refreshSubjects(created.subject_id);
+    });
+  };
+
+  const linkAllEligibleAccountSubjects = async () => {
+    if (accountCandidatesHasMore) {
+      setActionError(new Error("Load the remaining canonical account candidates before linking all eligible accounts."));
+      return;
+    }
+    const candidates = accountCandidates.filter((candidate) =>
+      candidate.available_for_profile && !candidate.already_linked
+    );
+    if (candidates.length === 0) return;
+    await runAction("link-all-account-subjects", async () => {
+      let linked = 0;
+      let activated = 0;
+      const leftInDraft: string[] = [];
+      const failed: string[] = [];
+      for (const candidate of candidates) {
+        const label = candidate.account_name || `${candidate.provider_name} account ${candidate.provider_account_id_masked}`;
+        try {
+          const created = await createPTLAccountSubject(workspaceId, {
+            workspace_account_id: candidate.workspace_account_id,
+          });
+          linked += 1;
+          try {
+            await activatePTLSubject(workspaceId, created.subject_id, {
+              expected_version: created.version,
+              reason: "Activate the PTL Account subject after rechecking the VERIFIED canonical workspace identity and its active authoritative provider binding.",
+            });
+            activated += 1;
+          } catch (reason) {
+            const detail = reason instanceof Error ? reason.message : "Activation was not completed.";
+            leftInDraft.push(`${label}: ${detail}`);
+          }
+        } catch (reason) {
+          const detail = reason instanceof Error ? reason.message : "Account linking was not completed.";
+          failed.push(`${label}: ${detail}`);
+        }
+      }
+      await refreshSubjects(null);
+      const summary = [
+        `Linked ${linked} canonical account(s); activated ${activated}.`,
+        leftInDraft.length ? `${leftInDraft.length} remain DRAFT: ${leftInDraft.join("; ")}.` : "",
+        failed.length ? `${failed.length} could not be linked: ${failed.join("; ")}.` : "",
+        "Provider connections, source grants and broker-account reconciliation were not changed.",
+      ].filter(Boolean).join(" ");
+      setNotice(summary);
     });
   };
 
@@ -728,7 +815,7 @@ export default function ProfileFoundationWorkspace({ workspaceId }: { workspaceI
           </div>
           <h1 className="mt-2 text-2xl font-semibold tracking-[-0.035em] text-slate-950">Fund / Institution &amp; Strategy Profile</h1>
           <p className="mt-2 text-sm leading-6 text-slate-600">
-            Define institution, fund and strategy subjects, inspect canonical workspace accounts and prepare internal profile drafts.
+            Define institution, fund, strategy and account subjects, inspect canonical workspace accounts and prepare internal profile drafts.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -840,16 +927,32 @@ export default function ProfileFoundationWorkspace({ workspaceId }: { workspaceI
               ? `Showing the account-level detail for ${accountCandidates.length} of ${accountCandidateTotal} canonical records.`
               : `Summary remains visible. ${accountCandidateTotal} canonical account records are available in this workspace.`}
           </p>
-          <button
-            type="button"
-            aria-expanded={accountInventoryExpanded}
-            aria-controls="ptl-canonical-account-inventory-details"
-            onClick={() => setAccountInventoryExpanded((expanded) => !expanded)}
-            className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
-          >
-            {accountInventoryExpanded ? <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" /> : <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />}
-            {accountInventoryExpanded ? "Collapse account inventory" : "Expand account inventory"}
-          </button>
+          <div className="flex flex-wrap gap-2">
+            {eligibleAccountCandidates.length > 0 ? (
+              <EntitlementActionGate workspaceId={workspaceId} entitlementKey="feature.public_trust.account_subject.manage">
+                <button
+                  type="button"
+                  onClick={() => void linkAllEligibleAccountSubjects()}
+                  disabled={busyAction !== null || accountCandidatesLoading || accountCandidatesHasMore}
+                  title={accountCandidatesHasMore ? "Load all canonical candidates before linking the full eligible set" : "Link all VERIFIED accounts with active authoritative bindings"}
+                  className="inline-flex items-center gap-2 rounded-lg bg-violet-700 px-3 py-2 text-[11px] font-semibold text-white hover:bg-violet-800 disabled:opacity-50"
+                >
+                  {busyAction === "link-all-account-subjects" ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Database className="h-3.5 w-3.5" aria-hidden="true" />}
+                  Link all eligible ({eligibleAccountCandidates.length})
+                </button>
+              </EntitlementActionGate>
+            ) : null}
+            <button
+              type="button"
+              aria-expanded={accountInventoryExpanded}
+              aria-controls="ptl-canonical-account-inventory-details"
+              onClick={() => setAccountInventoryExpanded((expanded) => !expanded)}
+              className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              {accountInventoryExpanded ? <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" /> : <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />}
+              {accountInventoryExpanded ? "Collapse account inventory" : "Expand account inventory"}
+            </button>
+          </div>
         </div>
         <div id="ptl-canonical-account-inventory-details" hidden={!accountInventoryExpanded}>
           {accountCandidatesLoading ? (
@@ -911,7 +1014,7 @@ export default function ProfileFoundationWorkspace({ workspaceId }: { workspaceI
             </div>
           )}
           <p className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-[11px] leading-5 text-slate-600">
-            This is a read-only inventory. An account profile is created only by linking an eligible canonical account through the separately authorized operation.
+            Account profiles are linked from VERIFIED Institutional Source Topology identities with an active authoritative provider binding. This action never reconnects a provider, changes source grants, exposes credentials or establishes BrokerAccount reconciliation.
           </p>
         </div>
       </SectionCard>
@@ -939,7 +1042,7 @@ export default function ProfileFoundationWorkspace({ workspaceId }: { workspaceI
 
       {newSubjectOpen ? (
         <div ref={newSubjectFormRef} id="ptl-new-subject-form" className="scroll-mt-6">
-          <SectionCard title="Create a profile subject" description="Create an Institution, Fund or Strategy from declared details, or prepare to link an Account to an existing canonical workspace identity.">
+          <SectionCard title="Create a profile subject" description="Create an Institution, Fund or Strategy from declared details, or link an Account to an existing verified canonical workspace identity.">
             <form onSubmit={submitNewSubject} className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
               <label className="space-y-1 text-xs font-medium text-slate-700">
                 Subject type
@@ -1000,8 +1103,8 @@ export default function ProfileFoundationWorkspace({ workspaceId }: { workspaceI
                       <div className="sm:col-span-3 text-[10px] text-slate-500">Masked provider reference: {selectedAccountCandidate.provider_account_id_masked} · {formatPtlDisplayLabel(selectedAccountCandidate.environment)} · Identity {formatPtlDisplayLabel(selectedAccountCandidate.identity_state)}</div>
                     </div>
                   ) : null}
-                  <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] leading-5 text-amber-950" role="note">
-                    Account linking is not enabled yet. Its dedicated commercial-operation entitlement mapping is pending approval. You can inspect eligible canonical identities here, but no PTL account subject will be created until that operation is authorized.
+                  <div className="mt-3 rounded-lg border border-violet-200 bg-white px-3 py-2 text-[11px] leading-5 text-slate-700" role="note">
+                    Linking creates a PTL Account subject from this existing verified canonical identity. It does not reconnect the provider, change source grants, reveal credentials, or establish broker-account reconciliation.
                   </div>
                 </div>
               ) : null}
@@ -1074,9 +1177,11 @@ export default function ProfileFoundationWorkspace({ workspaceId }: { workspaceI
               <div className="flex flex-wrap justify-end gap-2 md:col-span-2 xl:col-span-3">
                 <button type="button" onClick={() => setNewSubjectOpen(false)} className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700">Cancel</button>
                 {newSubject.subject_type === "ACCOUNT" ? (
-                  <button type="button" disabled className="inline-flex cursor-not-allowed items-center gap-2 rounded-xl border border-slate-300 bg-slate-100 px-4 py-2 text-xs font-semibold text-slate-500" title="Dedicated account-subject commercial authorization is pending">
-                    <ShieldCheck className="h-3.5 w-3.5" /> Account linking pending authorization
-                  </button>
+                  <EntitlementActionGate workspaceId={workspaceId} entitlementKey="feature.public_trust.account_subject.manage">
+                    <button type="submit" disabled={busyAction !== null || !selectedAccountCandidate} className="inline-flex items-center gap-2 rounded-xl bg-violet-700 px-4 py-2 text-xs font-semibold text-white hover:bg-violet-800 disabled:opacity-50">
+                      {busyAction === "link-account-subject" ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Database className="h-3.5 w-3.5" />} Link Account profile
+                    </button>
+                  </EntitlementActionGate>
                 ) : (
                   <PTLOperationPendingGate workspaceId={workspaceId} entitlementKey="feature.public_trust.page.fund_institution_strategy_profile.access" operationLabel="Profile subject creation">
                     <button type="submit" disabled={busyAction !== null} className="inline-flex items-center gap-2 rounded-xl bg-slate-950 px-4 py-2 text-xs font-semibold text-white disabled:opacity-50">
@@ -1093,7 +1198,7 @@ export default function ProfileFoundationWorkspace({ workspaceId }: { workspaceI
       <div className="grid gap-5 xl:grid-cols-[minmax(280px,0.82fr)_minmax(0,1.7fr)]">
         <SectionCard
           title="Profile subjects"
-          description="Institution, fund and strategy identities remain separate records and are never merged into one performance or trust profile."
+          description="Institution, fund, strategy and account identities remain separate records and are never merged into one performance or trust profile."
           className="xl:sticky xl:top-4 xl:flex xl:h-[calc(100vh-7rem)] xl:min-h-[28rem] xl:flex-col xl:overflow-hidden"
         >
           {loading ? (
@@ -1102,7 +1207,7 @@ export default function ProfileFoundationWorkspace({ workspaceId }: { workspaceI
             <div className="rounded-xl border border-dashed border-slate-300 px-4 py-8 text-center">
               <Building2 className="mx-auto h-6 w-6 text-slate-400" />
               <p className="mt-2 text-sm font-semibold text-slate-800">No profile subjects yet</p>
-              <p className="mt-1 text-xs text-slate-500">Create an institution, fund or strategy to begin its internal profile.</p>
+              <p className="mt-1 text-xs text-slate-500">Create an institution, fund, strategy or link an account to begin its internal profile.</p>
             </div>
           ) : (
             <div className="space-y-2 overflow-y-auto pr-1 xl:min-h-0 xl:flex-1">

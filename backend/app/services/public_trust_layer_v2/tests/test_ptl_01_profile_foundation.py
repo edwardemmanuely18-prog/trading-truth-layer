@@ -516,6 +516,8 @@ def test_later_profile_change_creates_new_snapshot_without_rewriting_prior_snaps
 
 
 def test_subject_activation_is_explicit_versioned_and_audited(db: Session, monkeypatch: pytest.MonkeyPatch):
+    # This test exercises the lifecycle contract independently of commercial authorization.
+    monkeypatch.setattr(profile_service, "entitlements_v2_enabled", lambda: False)
     draft = _subject(db, "INSTITUTION", "activation-institution", "Activation Institution")
     audit_events = []
     monkeypatch.setattr(profile_service, "_record_audit", lambda _db, **kwargs: audit_events.append(kwargs))
@@ -552,7 +554,9 @@ def test_subject_activation_is_explicit_versioned_and_audited(db: Session, monke
     assert persisted.updated_by_user_id == 21
 
 
-def test_subject_activation_rejects_stale_version_and_repeated_activation(db: Session):
+def test_subject_activation_rejects_stale_version_and_repeated_activation(db: Session, monkeypatch: pytest.MonkeyPatch):
+    # Keep this lifecycle regression independent from the separate activation entitlement gate.
+    monkeypatch.setattr(profile_service, "entitlements_v2_enabled", lambda: False)
     draft = _subject(db, "FUND", "activation-fund", "Activation Fund")
 
     with pytest.raises(PTLConflict, match="changed after it was loaded"):
@@ -578,7 +582,9 @@ def test_subject_activation_rejects_stale_version_and_repeated_activation(db: Se
     assert persisted.version == active["version"]
 
 
-def test_subject_activation_rejects_archived_cross_workspace_and_blank_reason(db: Session):
+def test_subject_activation_rejects_archived_cross_workspace_and_blank_reason(db: Session, monkeypatch: pytest.MonkeyPatch):
+    # Keep this lifecycle regression independent from the separate activation entitlement gate.
+    monkeypatch.setattr(profile_service, "entitlements_v2_enabled", lambda: False)
     archived = _subject(db, "STRATEGY", "activation-archived", "Archived Strategy")
     archived_row = db.query(PTLSubjectV2).filter(PTLSubjectV2.subject_id == UUID(archived["subject_id"])).one()
     archived_row.profile_status = "ARCHIVED"
@@ -696,7 +702,16 @@ def test_account_subject_creation_uses_verified_workspace_identity_and_is_draft(
     assert result["account_identity"]["provider_account_id_masked"] == "…6789"
     assert "provider_account_id" not in result["account_identity"]
     assert "metadata_json" not in result["account_identity"]
-    assert result["profile_configuration"]["included_sections"] == ["account_identity"]
+    assert result["profile_configuration"]["included_sections"] == [
+        "account_identity",
+        "account_provider",
+        "account_association",
+        "account_ownership",
+        "account_mandate",
+        "account_connections",
+        "account_documents",
+        "account_access_disclosure",
+    ]
     assert result["account_identity"]["broker_account_reconciliation"]["state"] == "NOT_RECONCILED"
 
 
@@ -842,16 +857,24 @@ def test_account_subject_activation_rechecks_identity_and_binding_state(
     assert persisted.profile_status == "DRAFT"
 
 
-def test_account_profile_configuration_is_identity_only():
-    included, order = validate_profile_sections(
-        "ACCOUNT",
-        ["account_identity"],
-        ["account_identity"],
-    )
-    assert included == ["account_identity"]
-    assert order == ["account_identity"]
+def test_account_profile_configuration_exposes_all_eight_account_sections():
+    expected = [
+        "account_identity",
+        "account_provider",
+        "account_association",
+        "account_ownership",
+        "account_mandate",
+        "account_connections",
+        "account_documents",
+        "account_access_disclosure",
+    ]
+    included, order = validate_profile_sections("ACCOUNT", expected, expected)
+    assert included == expected
+    assert order == expected
     with pytest.raises(ValueError):
         validate_profile_sections("ACCOUNT", ["institutional_identity"], ["institutional_identity"])
+    with pytest.raises(ValueError):
+        validate_profile_sections("ACCOUNT", ["account_identity", "governance"], ["account_identity", "governance"])
 
 
 def test_account_activation_sql_locks_canonical_identity_and_active_binding_rows():
@@ -879,3 +902,39 @@ def test_generic_subject_creation_does_not_accept_account_type(db: Session):
             subject_code="generic-account-create",
             display_name="Must use dedicated account operation",
         )
+
+def test_account_subject_candidates_accept_future_provider_with_active_source_context(
+    db: Session, monkeypatch: pytest.MonkeyPatch
+):
+    # Provider identity is data from Institutional Source Topology, not a hard-coded allowlist.
+    future_provider_projection = {
+        **_account_projection("workspace-account-future-provider"),
+        "provider_id": "provider:future-exchange",
+        "provider_name": "Future Exchange",
+        "platform": "FEX",
+        "active_provider_connection_count": 0,
+        "active_provider_source_context_count": 1,
+        "active_authoritative_binding_count": 1,
+    }
+    monkeypatch.setattr(
+        profile_service,
+        "_account_identity_projections",
+        lambda _db, **kwargs: {
+            "workspace_id": 11,
+            "items": [future_provider_projection],
+            "page": kwargs["page"],
+            "page_size": kwargs["page_size"],
+            "total": 1,
+            "has_more": False,
+            "source_of_truth": "INSTITUTIONAL_SOURCE_TOPOLOGY",
+        },
+    )
+
+    result = list_account_subject_candidates(db, workspace_id=11, page=1, page_size=50)
+
+    assert result["source_of_truth"] == "INSTITUTIONAL_SOURCE_TOPOLOGY"
+    assert result["items"][0]["provider_name"] == "Future Exchange"
+    assert result["items"][0]["active_provider_connection_count"] == 0
+    assert result["items"][0]["active_provider_source_context_count"] == 1
+    assert result["items"][0]["available_for_profile"] is True
+

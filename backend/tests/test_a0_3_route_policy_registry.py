@@ -97,9 +97,9 @@ def test_registry_inventory_covers_every_registered_endpoint_and_records_securit
     ]
     assert len(b3_routes) == 2
 
-    # PTL-P01 adds read-only Account candidate discovery and a dedicated
-    # Account subject creation operation. Both reuse existing PTL policies;
-    # creation remains blocked pending its distinct commercial operation map.
+    # PTL-P01 exposes read-only Account candidate discovery and a dedicated
+    # Account subject creation operation. Creation retains the existing actor
+    # policy and Profile Foundation page gate, plus the exact operation grant.
     ptl_account_routes = [
         row for row in ROUTE_INVENTORY
         if row.get("endpoint") in {"get_ptl_account_subject_candidates", "post_ptl_account_subject"}
@@ -112,8 +112,12 @@ def test_registry_inventory_covers_every_registered_endpoint_and_records_securit
     account_create = next(row for row in ptl_account_routes if row["method"] == "POST")
     assert account_create["policy_id"] == "ptl.subjects.create"
     assert account_create["minimum_level"] == "operating"
-    assert account_create["commercial_gate_status"] == "fail_closed_account_subject_creation_operation_unmapped"
-    assert account_create["implementation_status"] == "fail_closed_until_approved_account_subject_operation_mapping"
+    assert account_create["commercial_gate_status"] == "page_and_dedicated_account_operation_gates"
+    assert account_create["implementation_status"] == "dedicated_account_subject_operation_mapped_workspace_grant_pending"
+    assert account_create["additional_commercial_entitlement_key"] == "feature.public_trust.account_subject.manage"
+    assert account_create["additional_commercial_resource_type"] == "operation"
+    assert account_create["additional_commercial_resource_key"] == "public_trust_layer:account_subject.manage"
+    assert "feature.public_trust.account_subject.manage" in account_create["service_entitlement_keys"]
 
     paddle_compatibility = next(
         row for row in ROUTE_INVENTORY
