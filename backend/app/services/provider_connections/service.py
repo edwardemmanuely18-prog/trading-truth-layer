@@ -318,9 +318,11 @@ def _endpoint_hostname(value: Any) -> str | None:
 def _mt4_connection_bridge_endpoint(*, workspace_id: int, connection_id: str) -> str:
     """Build the public, connection-scoped MT4 Expert Advisor HTTPS route."""
     base = (
-        os.getenv("MT4_BRIDGE_PUBLIC_BASE_URL")
+        os.getenv("PUBLIC_BACKEND_URL")
+        or os.getenv("MT4_BRIDGE_PUBLIC_BASE_URL")
         or os.getenv("TTL_PUBLIC_API_BASE_URL")
         or os.getenv("TTL_BASE_URL")
+        or os.getenv("RENDER_EXTERNAL_URL")
         or getattr(settings, "FRONTEND_BASE_URL", None)
         or "https://www.tradingtruthlayer.com"
     )
