@@ -15,6 +15,7 @@ from typing import Optional
 from .exceptions import RegistryError
 from .translators import BaseTranslator
 from .translators import DesktopTranslator
+from ..desktop_provider_catalogue import DESKTOP_PROVIDER_NAMES
 
 
 # ============================================================================
@@ -217,19 +218,7 @@ def register_default_providers(
 
     translator = DesktopTranslator()
 
-    providers = (
-        "MetaTrader 4",
-        "MetaTrader 5",
-        "Interactive Brokers",
-        "cTrader",
-        "MotiveWave",
-        "MultiCharts",
-        "NinjaTrader",
-        "Quantower",
-        "Sierra Chart",
-        "TradeStation",
-        "Trading Technologies",
-    )
+    providers = DESKTOP_PROVIDER_NAMES
 
     for provider_name in providers:
         if target.exists(provider_name):
