@@ -111,13 +111,14 @@ from .artifact_service import (
     list_artifacts,
     get_artifact,
     load_artifact_bytes,
+    load_recipient_artifact_bytes,
     create_artifact,
 )
 
 __all__ += [
     "PTLArtifactNotFound", "PTLArtifactConflict", "PTLArtifactValidationError",
     "PTLArtifactSourceUnavailable", "list_artifacts", "get_artifact",
-    "load_artifact_bytes", "create_artifact",
+    "load_artifact_bytes", "load_recipient_artifact_bytes", "create_artifact",
 ]
 
 
