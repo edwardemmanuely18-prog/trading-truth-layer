@@ -65,21 +65,14 @@ def issue_published_report_file_grant(
 
     try:
         from app.services.public_report_verification_v2.report_publication_approval import (
-            PTLReportReviewConflict,
             get_published_report_distribution_binding_v2,
-            _load_review,
-            _require_independent_workspace_owner_publisher,
+            _validate_workspace_actor,
         )
 
         binding = get_published_report_distribution_binding_v2(
             db, workspace_id=workspace_id, review_id=publication_review_id,
         )
-        review, events = _load_review(
-            db, workspace_id=workspace_id, review_id=publication_review_id,
-        )
-        _require_independent_workspace_owner_publisher(
-            review, events, actor_user_id=issuer_user_id,
-        )
+        _validate_workspace_actor(db, workspace_id=workspace_id, actor_user_id=issuer_user_id)
 
         artifact_id = UUID(str(binding["ptl_artifact_id"]))
         artifact_version = int(binding["ptl_artifact_version"])
@@ -142,7 +135,32 @@ def issue_published_report_file_grant(
         if entity is None:
             raise PTLFileAccessError("Canonical recipient identity was not found.")
 
-        # Expired/consumed grants do not block a later, deliberate reissue.
+        # Do not create overlapping active capabilities for one recipient
+        # and exact published report. Reissue is possible after expiry,
+        # consumption or explicit revocation.
+        active_existing = (
+            db.query(PTLArtifactAccessRequestV2)
+            .join(
+                PTLArtifactAccessGrantV2,
+                (PTLArtifactAccessGrantV2.workspace_id == PTLArtifactAccessRequestV2.workspace_id)
+                & (PTLArtifactAccessGrantV2.request_id == PTLArtifactAccessRequestV2.request_id),
+            )
+            .filter(
+                PTLArtifactAccessRequestV2.workspace_id == workspace_id,
+                PTLArtifactAccessRequestV2.publication_review_id == publication_review_id,
+                PTLArtifactAccessRequestV2.recipient_registration_id == registration_id,
+                PTLArtifactAccessRequestV2.request_status == "DIRECT_AUTHORIZED",
+                PTLArtifactAccessGrantV2.consumed_at.is_(None),
+                PTLArtifactAccessGrantV2.revoked_at.is_(None),
+                PTLArtifactAccessGrantV2.expires_at > _now(),
+            )
+            .first()
+        )
+        if active_existing is not None:
+            raise PTLFileAccessError(
+                "This recipient already has an active download authorization for this exact report version."
+            )
+
         request_row = PTLArtifactAccessRequestV2(
             request_id=uuid4(),
             workspace_id=workspace_id,
