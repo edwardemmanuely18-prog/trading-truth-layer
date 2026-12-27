@@ -18221,7 +18221,7 @@
       "coverage_status": "v2_route_policy_registry",
       "route_id": "POST|/api/workspaces/{workspace_id}/public-trust-layer/recipient-file-access/requests|app.api.routes.ptl_governance_v2.post_ptl_recipient_file_access_request",
       "scope_kind": "workspace",
-      "elevated_action": null
+      "elevated_action": "administer"
     },
     {
       "method": "POST",
@@ -18242,7 +18242,7 @@
       "coverage_status": "v2_route_policy_registry",
       "route_id": "POST|/api/workspaces/{workspace_id}/public-trust-layer/recipient-file-access/requests/{request_id}/decision|app.api.routes.ptl_governance_v2.post_ptl_recipient_file_access_decision",
       "scope_kind": "workspace",
-      "elevated_action": null
+      "elevated_action": "administer"
     },
     {
       "method": "POST",
