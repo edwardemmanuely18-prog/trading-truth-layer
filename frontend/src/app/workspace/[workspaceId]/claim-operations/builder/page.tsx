@@ -255,13 +255,11 @@ export default function ClaimBuilderV2Page() {
           // Provider + environment + provider account identity is the
           // presentation-level logical identity. The canonical workspace
           // account id remains the stable React key.
-          const logicalIdentity = [
+          const logicalIdentity = String(account.workspace_account_id || [
             account.provider_id || account.provider_name || "unknown",
             account.environment || "unknown",
             id,
-          ]
-            .join("|")
-            .toLowerCase();
+          ].join("|")).toLowerCase();
 
           const incoming = {
             id,
@@ -822,6 +820,9 @@ export default function ClaimBuilderV2Page() {
     parentConnectionScopeMode, selectedParentConnectionIds, availableParentConnections,
   ]);
 
+  const unresolvedCanonicalAccountIds = accountScopeMode === "SELECTED"
+    ? selectedAccountIds.filter((canonicalId) => !availableAccounts.some((account) => account.canonicalId === canonicalId))
+    : [];
   const pageReadFailureValues = Object.values(pageReadFailures).filter(Boolean) as BuilderReadFailure[];
   const pageFailureValues = operationAccessFailure
     ? [...pageReadFailureValues, operationAccessFailure]
@@ -913,6 +914,9 @@ export default function ClaimBuilderV2Page() {
     }
     if (unresolvedLegacyAccountIds.length) {
       missing.push("Resolve or explicitly clear ambiguous legacy Account scope");
+    }
+    if (unresolvedCanonicalAccountIds.length) {
+      missing.push("Resolve or explicitly clear unavailable canonical Account scope");
     }
     if (parentConnectionScopeMode === "SELECTED" && selectedParentConnectionIds.length === 0) missing.push("Selected IEC Parent Connections");
     if (parentConnectionScopeMode !== "NONE" && (parentConnectionLoading || parentConnectionError || parentConnectionReadFailed)) {
@@ -1209,6 +1213,13 @@ export default function ClaimBuilderV2Page() {
                   <div className="font-semibold">Legacy Account scope needs review</div>
                   <p className="mt-1">These saved provider account IDs could not be resolved to exactly one canonical workspace Account: {unresolvedLegacyAccountIds.map((id) => `••••${id.slice(-4)}`).join(", ")}. Choose the correct Account explicitly, or clear the unresolved legacy scope before saving.</p>
                   <button type="button" onClick={() => setUnresolvedLegacyAccountIds([])} className="mt-2 rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-[10px] font-semibold text-amber-900">Clear unresolved legacy scope</button>
+                </div>
+              ) : null}
+              {unresolvedCanonicalAccountIds.length ? (
+                <div role="alert" className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-950">
+                  <div className="font-semibold">Canonical Account scope needs review</div>
+                  <p className="mt-1">These selected canonical Account identities are no longer available in the current workspace registry: {unresolvedCanonicalAccountIds.length}. Choose a currently available Account or clear the selection before saving.</p>
+                  <button type="button" onClick={() => setSelectedAccountIds((current) => current.filter((id) => !unresolvedCanonicalAccountIds.includes(id)))} className="mt-2 rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-[10px] font-semibold text-amber-900">Clear unavailable Account selections</button>
                 </div>
               ) : null}
               {accountScopeMode === "SELECTED" ? (
