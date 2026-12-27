@@ -47,7 +47,7 @@ def _event(db: Session, *, workspace_id: int, request_id: UUID, event_type: str,
         "event_sequence": sequence, "event_type": event_type,
         "actor_user_id": actor_user_id, "event_payload": event_payload,
         "previous_event_sha256": previous_hash,
-        "created_at": created_at.isoformat(),
+        "created_at": created_at,
     }
     canonical = db.execute(
         text("SELECT CAST(CAST(:event_json AS jsonb) AS text)"),
