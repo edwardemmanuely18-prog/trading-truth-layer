@@ -114,3 +114,27 @@ def test_ptl_publication_submission_remains_operating_while_approval_and_publish
     assert submit.get("elevated_action") is None
     assert approve["elevated_action"] == "approve"
     assert publish["elevated_action"] == "publish"
+
+
+def test_revoked_membership_can_be_restored_only_by_accepting_a_fresh_invitation():
+    backend = Path(__file__).resolve().parents[1]
+    invites_source = (backend / "app" / "api" / "routes" / "invites.py").read_text(encoding="utf-8")
+    lifecycle_source = (backend / "app" / "services" / "administration_v2" / "membership_lifecycle.py").read_text(encoding="utf-8")
+    migration = (backend / "sql" / "billing_v2" / "batch_2_4_4_b1" / "02_allow_revoked_membership_reinvitation.sql").read_text(encoding="utf-8")
+
+    invite_start = invites_source.index('@workspace_invites_router.post("/workspaces/{workspace_id}/invites")')
+    invite_end = invites_source.index('@workspace_invites_router.post("/workspaces/{workspace_id}/invites/{invite_id}/revoke")', invite_start)
+    invite_create = invites_source[invite_start:invite_end]
+
+    assert 'WorkspaceMembership.membership_status.in_(["active", "suspended"])' in invite_create
+    assert "This identity already has an active workspace membership." in invite_create
+    assert "This identity has a suspended workspace membership." in invite_create
+    assert 'if current == "revoked" and target_status != "revoked"' in lifecycle_source
+    assert "membership_inactive_requires_reactivation" in migration
+    assert "v_membership_status = 'revoked'" in migration
+    assert "membership_status='active'" in migration
+    assert "membership_version=GREATEST(1, COALESCE(membership_version,1)) + 1" in migration
+    assert "workspace_membership_reactivated_from_invite" in migration
+    assert "membership_reactivated_from_revoked" in migration
+    assert "revoked_at=NULL" not in migration
+    assert "'seat_required',(NOT v_membership_exists OR v_membership_status='revoked')" in migration

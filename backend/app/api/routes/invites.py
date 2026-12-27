@@ -430,14 +430,17 @@ def create_workspace_invite_v2(
         .filter(
             WorkspaceMembership.workspace_id == workspace_id,
             func.lower(User.email) == normalized_email,
+            WorkspaceMembership.membership_status.in_(["active", "suspended"]),
         )
+        .with_for_update()
         .first()
     )
     if existing_membership:
-        raise HTTPException(
-            status_code=409,
-            detail="This identity already has a workspace membership. Reactivate a suspended member or resolve the revoked membership before issuing another invitation.",
-        )
+        if existing_membership.membership_status == "active":
+            detail = "This identity already has an active workspace membership. No additional invitation is needed."
+        else:
+            detail = "This identity has a suspended workspace membership. Reactivate it through the membership lifecycle workflow before issuing another invitation."
+        raise HTTPException(status_code=409, detail=detail)
 
     now = datetime.utcnow()
     expires_at = now + timedelta(days=payload.expires_in_days)
