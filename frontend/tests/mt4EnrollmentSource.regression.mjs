@@ -1,0 +1,27 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const page = readFileSync("src/app/workspace/[workspaceId]/provider-connections/desktop/new/page.tsx", "utf8");
+const catalogue = readFileSync("src/lib/providerConnectionCatalogue.ts", "utf8");
+const panel = readFileSync("src/components/provider-connections/MT4EnrollmentDesktopPanel.tsx", "utf8");
+const mt5Panel = readFileSync("src/components/provider-connections/MT5EnrollmentDesktopPanel.tsx", "utf8");
+
+for (const providerKey of ['"metatrader4"', '"mt4"']) {
+  assert.ok(catalogue.includes(providerKey), `MT4 catalogue must expose ${providerKey}`);
+}
+assert.ok(page.includes('providerKey === "metatrader4" || providerKey === "mt4"'), "setup route must accept canonical MT4 and MT4 alias");
+assert.ok(page.includes("<MT4EnrollmentDesktopPanel"), "MT4 setup route must render the dedicated native bridge panel");
+assert.ok(page.includes("<MT5EnrollmentDesktopPanel"), "MT5 setup must retain its separate Windows Agent panel");
+assert.ok(page.includes('title={isCTrader ? "Create cTrader connection" : isMT5 ? "Create MetaTrader 5 connection" : "Create MetaTrader 4 connection"}'), "setup title must distinguish all supported desktop paths");
+
+assert.ok(panel.includes('provider: "MetaTrader 4"'), "MT4 creation must use canonical provider identity");
+assert.ok(panel.includes("credentials: {}"), "MT4 creation must not collect or transmit broker credentials");
+assert.ok(panel.includes("createDesktopConnection"), "MT4 panel must use the canonical Provider Connections create operation");
+assert.ok(panel.includes("downloadDesktopBridge"), "MT4 panel must download the personalized EA for the created connection");
+assert.ok(panel.includes('result.bridge_pairing_state !== "pending"'), "MT4 panel must require an initial pending pairing state");
+assert.ok(panel.includes("Verify"), "MT4 instructions must direct the user to saved-connection verification");
+assert.ok(!panel.includes("DesktopAgentEnrollmentPanel"), "MT4 must not invoke TTL Windows Agent enrollment");
+assert.ok(!panel.includes("DesktopAgentProviderSelectionPanel"), "MT4 must not use Windows Agent inventory selection");
+assert.ok(mt5Panel.includes("DesktopAgentProviderSelectionPanel"), "the MT5 Agent workflow must remain isolated in its existing panel");
+
+console.log("MT4 native Expert Advisor enrollment source regression: PASS");
