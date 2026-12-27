@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+from datetime import datetime
 
 import pytest
 
@@ -303,7 +304,7 @@ def test_public_mt4_bridge_url_is_exposed_without_pairing_secret(monkeypatch):
         connection_name="MT4 Demo Primary",
         status="waiting_for_bridge",
         synchronization_profile="complete_verification",
-        created_at=bridge.datetime.datetime.utcnow(),
+        created_at=datetime.utcnow(),
         bridge_required=True,
         bridge_pairing_state="pending",
         bridge_download_url="/api/workspaces/41/provider-connections/mt4-demo-primary/bridge/download",
