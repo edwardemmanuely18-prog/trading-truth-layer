@@ -1,10 +1,10 @@
-import FeedbackOperationsWorkbench from "@/components/feedback-centre/FeedbackOperationsWorkbench";
+import FeedbackStaffWorkspaceHome from "@/components/feedback-centre/FeedbackStaffWorkspaceHome";
 
 export const metadata = {
-  title: "Feedback Operations | Trading Truth Layer",
+  title: "TTL Staff Workspace | Trading Truth Layer",
   robots: { index: false, follow: false },
 };
 
-export default function FeedbackOperationsPage() {
-  return <FeedbackOperationsWorkbench />;
+export default function FeedbackStaffWorkspacePage() {
+  return <FeedbackStaffWorkspaceHome />;
 }
