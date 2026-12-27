@@ -18593,123 +18593,208 @@
     },
     {
       "method": "GET",
-      "path": "/api/platform/feedback/v1/access/me",
-      "module": "app.api.routes.feedback_centre_v1",
-      "endpoint": "read_my_ttl_staff_access",
+      "path": "/api/workspaces/{workspace_id}/public-trust-layer/recipient-file-access/requests",
+      "module": "app.api.routes.ptl_governance_v2",
+      "endpoint": "get_ptl_recipient_file_access_requests",
       "router_alias": "router",
-      "source_file": "app/api/routes/feedback_centre_v1.py",
-      "policy_id": null,
-      "required_domain": null,
-      "minimum_level": null,
+      "source_file": "app/api/routes/ptl_governance_v2.py",
       "dependencies": [
-        "_require_feedback_centre_enabled",
-        "get_current_user",
-        "get_db"
+        "get_db",
+        "get_v2_workspace_authorization",
+        "require_route_policy_ptl_governance_publications_list",
+        "_PTL_GOVERNANCE_PAGE"
       ],
-      "security_class": "authenticated_user",
-      "coverage_status": "auth_route_contract_review_required",
-      "route_id": "GET|/api/platform/feedback/v1/access/me|app.api.routes.feedback_centre_v1.read_my_ttl_staff_access",
-      "authorization_scope": "authenticated_user_self_read",
-      "implementation_status": "implemented_pending_stage_acceptance",
-      "inventory_purpose": "TTL staff self-service: authenticated verified user can only read own grant history and active capabilities.",
-      "resolved_dependency_names": [],
-      "dependency_scope": "platform"
+      "policy_id": "ptl.governance.publications.list",
+      "required_domain": "public_trust_layer",
+      "minimum_level": "read_only",
+      "security_class": "workspace_user",
+      "coverage_status": "v2_route_policy_registry",
+      "route_id": "GET|/api/workspaces/{workspace_id}/public-trust-layer/recipient-file-access/requests|app.api.routes.ptl_governance_v2.get_ptl_recipient_file_access_requests",
+      "scope_kind": "workspace",
+      "elevated_action": null,
+      "commercial_entitlement_key": "feature.public_trust.page.publication_sharing_disclosure_governance.access",
+      "commercial_resource_type": "subdomain",
+      "commercial_resource_key": "public_trust_layer:publication_sharing_disclosure_governance",
+      "commercial_gate_status": "page_read_service_guard",
+      "implementation_status": "recipient_file_access_governance_source_implemented_acceptance_pending",
+      "resolved_dependency_names": [
+        "_PTL_GOVERNANCE_PAGE"
+      ],
+      "additional_commercial_entitlement_key": null,
+      "additional_commercial_resource_type": null,
+      "additional_commercial_resource_key": null,
+      "service_entitlement_keys": [
+        "feature.public_trust.page.publication_sharing_disclosure_governance.access"
+      ],
+      "commercial_mapping_is_source_contract_only": true,
+      "commercial_enforcement_layer": "route_and_service",
+      "resolved_commercial_route_dependencies": [
+        "_PTL_GOVERNANCE_PAGE"
+      ],
+      "commercial_expected_resource_mappings": [
+        {
+          "entitlement_key": "feature.public_trust.page.publication_sharing_disclosure_governance.access",
+          "resource_type": "subdomain",
+          "resource_key": "public_trust_layer:publication_sharing_disclosure_governance"
+        }
+      ],
+      "commercial_mapping_validation_status": "not_database_verified_catalogue_reserved"
     },
     {
       "method": "POST",
-      "path": "/api/platform/feedback/v1/access/requests",
-      "module": "app.api.routes.feedback_centre_v1",
-      "endpoint": "create_ttl_staff_access_request",
+      "path": "/api/workspaces/{workspace_id}/public-trust-layer/recipient-file-access/requests",
+      "module": "app.api.routes.ptl_governance_v2",
+      "endpoint": "post_ptl_recipient_file_access_request",
       "router_alias": "router",
-      "source_file": "app/api/routes/feedback_centre_v1.py",
-      "policy_id": null,
-      "required_domain": null,
-      "minimum_level": null,
+      "source_file": "app/api/routes/ptl_governance_v2.py",
       "dependencies": [
-        "_require_feedback_centre_enabled",
-        "get_current_user",
-        "get_db"
+        "get_db",
+        "get_v2_workspace_authorization",
+        "require_route_policy_ptl_governance_publications_request_approval",
+        "_PTL_DISCLOSURE_MANAGE"
       ],
-      "security_class": "authenticated_user",
-      "coverage_status": "auth_route_contract_review_required",
-      "route_id": "POST|/api/platform/feedback/v1/access/requests|app.api.routes.feedback_centre_v1.create_ttl_staff_access_request",
-      "authorization_scope": "verified_user_self_request_pending_only",
-      "implementation_status": "implemented_pending_stage_acceptance",
-      "inventory_purpose": "TTL staff self-service: inserts a PENDING grant for the authenticated requester; no self-approval or active grant insertion.",
+      "policy_id": "ptl.governance.publications.request_approval",
+      "required_domain": "public_trust_layer",
+      "minimum_level": "operating",
+      "security_class": "workspace_user",
+      "coverage_status": "v2_route_policy_registry",
+      "route_id": "POST|/api/workspaces/{workspace_id}/public-trust-layer/recipient-file-access/requests|app.api.routes.ptl_governance_v2.post_ptl_recipient_file_access_request",
+      "scope_kind": "workspace",
+      "elevated_action": null,
+      "commercial_entitlement_key": "feature.public_trust.disclosure.manage",
+      "commercial_resource_type": "operation",
+      "commercial_resource_key": "public_trust_layer:disclosure.manage",
+      "commercial_gate_status": "service_operation_guard",
+      "implementation_status": "recipient_file_access_governance_source_implemented_acceptance_pending",
       "resolved_dependency_names": [],
-      "dependency_scope": "platform"
+      "additional_commercial_entitlement_key": null,
+      "additional_commercial_resource_type": null,
+      "additional_commercial_resource_key": null,
+      "service_entitlement_keys": [
+        "feature.public_trust.disclosure.manage"
+      ],
+      "commercial_mapping_is_source_contract_only": true,
+      "commercial_enforcement_layer": "route_and_service",
+      "resolved_commercial_route_dependencies": [],
+      "commercial_expected_resource_mappings": [
+        {
+          "entitlement_key": "feature.public_trust.disclosure.manage",
+          "resource_type": "operation",
+          "resource_key": "public_trust_layer:disclosure.manage"
+        }
+      ],
+      "commercial_mapping_validation_status": "not_database_verified_catalogue_reserved"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workspaces/{workspace_id}/public-trust-layer/recipient-file-access/requests/{request_id}/decision",
+      "module": "app.api.routes.ptl_governance_v2",
+      "endpoint": "post_ptl_recipient_file_access_decision",
+      "router_alias": "router",
+      "source_file": "app/api/routes/ptl_governance_v2.py",
+      "dependencies": [
+        "get_db",
+        "get_v2_workspace_authorization",
+        "require_route_policy_ptl_governance_publications_approve",
+        "_PTL_DISCLOSURE_MANAGE"
+      ],
+      "policy_id": "ptl.governance.publications.approve",
+      "required_domain": "public_trust_layer",
+      "minimum_level": "operating",
+      "security_class": "workspace_user",
+      "coverage_status": "v2_route_policy_registry",
+      "route_id": "POST|/api/workspaces/{workspace_id}/public-trust-layer/recipient-file-access/requests/{request_id}/decision|app.api.routes.ptl_governance_v2.post_ptl_recipient_file_access_decision",
+      "scope_kind": "workspace",
+      "elevated_action": "approve",
+      "commercial_entitlement_key": "feature.public_trust.disclosure.manage",
+      "commercial_resource_type": "operation",
+      "commercial_resource_key": "public_trust_layer:disclosure.manage",
+      "commercial_gate_status": "service_operation_guard",
+      "implementation_status": "recipient_file_access_governance_source_implemented_acceptance_pending",
+      "resolved_dependency_names": [],
+      "additional_commercial_entitlement_key": null,
+      "additional_commercial_resource_type": null,
+      "additional_commercial_resource_key": null,
+      "service_entitlement_keys": [
+        "feature.public_trust.disclosure.manage"
+      ],
+      "commercial_mapping_is_source_contract_only": true,
+      "commercial_enforcement_layer": "route_and_service",
+      "resolved_commercial_route_dependencies": [],
+      "commercial_expected_resource_mappings": [
+        {
+          "entitlement_key": "feature.public_trust.disclosure.manage",
+          "resource_type": "operation",
+          "resource_key": "public_trust_layer:disclosure.manage"
+        }
+      ],
+      "commercial_mapping_validation_status": "not_database_verified_catalogue_reserved"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workspaces/{workspace_id}/public-trust-layer/recipient-file-access/grants/{grant_id}/revoke",
+      "module": "app.api.routes.ptl_governance_v2",
+      "endpoint": "post_ptl_recipient_file_access_grant_revoke",
+      "router_alias": "router",
+      "source_file": "app/api/routes/ptl_governance_v2.py",
+      "dependencies": [
+        "get_db",
+        "get_v2_workspace_authorization",
+        "require_route_policy_ptl_governance_recipient_grants_revoke"
+      ],
+      "policy_id": "ptl.governance.recipient_grants.revoke",
+      "required_domain": "public_trust_layer",
+      "minimum_level": "operating",
+      "security_class": "workspace_user",
+      "coverage_status": "v2_route_policy_registry",
+      "route_id": "POST|/api/workspaces/{workspace_id}/public-trust-layer/recipient-file-access/grants/{grant_id}/revoke|app.api.routes.ptl_governance_v2.post_ptl_recipient_file_access_grant_revoke",
+      "scope_kind": "workspace",
+      "elevated_action": "administer",
+      "commercial_entitlement_key": null,
+      "commercial_resource_type": null,
+      "commercial_resource_key": null,
+      "commercial_gate_status": "protective_actor_authorized_without_publisher_entitlement",
+      "implementation_status": "recipient_file_access_governance_source_implemented_acceptance_pending",
+      "resolved_dependency_names": [],
+      "additional_commercial_entitlement_key": null,
+      "additional_commercial_resource_type": null,
+      "additional_commercial_resource_key": null,
+      "commercial_gate_review_note": "Protective grant revocation is actor-authorized and remains available after publisher entitlement expiry.",
+      "service_entitlement_keys": [],
+      "commercial_mapping_is_source_contract_only": true,
+      "commercial_enforcement_layer": "fail_closed_or_protective",
+      "resolved_commercial_route_dependencies": [],
+      "commercial_expected_resource_mappings": [],
+      "commercial_mapping_validation_status": "not_applicable_actor_authorization_only"
     },
     {
       "method": "GET",
-      "path": "/api/platform/feedback/v1/access/requests",
-      "module": "app.api.routes.feedback_centre_v1",
-      "endpoint": "read_ttl_staff_access_requests",
+      "path": "/api/public-trust-layer/recipient-file",
+      "module": "app.api.routes.ptl_recipient_access_v2",
+      "endpoint": "get_ptl_recipient_file",
       "router_alias": "router",
-      "source_file": "app/api/routes/feedback_centre_v1.py",
+      "source_file": "app/api/routes/ptl_recipient_access_v2.py",
+      "dependencies": [
+        "get_db",
+        "X-PTL-Recipient-File-Token",
+        "X-PTL-Recipient-Reference",
+        "ttl_ptl_consume_recipient_file_grant_v2"
+      ],
       "policy_id": null,
       "required_domain": null,
       "minimum_level": null,
-      "dependencies": [
-        "_require_feedback_centre_enabled",
-        "get_current_user",
-        "get_db"
+      "security_class": "public_token_bearer",
+      "coverage_status": "public_bearer_contract_verified",
+      "route_id": "GET|/api/public-trust-layer/recipient-file|app.api.routes.ptl_recipient_access_v2.get_ptl_recipient_file",
+      "authorization_scope": "public_bearer_token",
+      "required_headers": [
+        "X-PTL-Recipient-File-Token",
+        "X-PTL-Recipient-Reference"
       ],
-      "security_class": "authenticated_user",
-      "coverage_status": "auth_route_contract_review_required",
-      "route_id": "GET|/api/platform/feedback/v1/access/requests|app.api.routes.feedback_centre_v1.read_ttl_staff_access_requests",
-      "authorization_scope": "platform_feedback_access_manager_or_configured_bootstrap_reviewer",
-      "implementation_status": "implemented_pending_stage_acceptance",
-      "inventory_purpose": "Manager or configured first reviewer can read only the review queue allowed by server-side mode and RLS.",
-      "resolved_dependency_names": [],
-      "dependency_scope": "platform"
-    },
-    {
-      "method": "POST",
-      "path": "/api/platform/feedback/v1/access/requests/{grant_id}/decision",
-      "module": "app.api.routes.feedback_centre_v1",
-      "endpoint": "decide_ttl_staff_access_request",
-      "router_alias": "router",
-      "source_file": "app/api/routes/feedback_centre_v1.py",
-      "policy_id": null,
-      "required_domain": null,
-      "minimum_level": null,
-      "dependencies": [
-        "_require_feedback_centre_enabled",
-        "get_current_user",
-        "get_db"
-      ],
-      "security_class": "authenticated_user",
-      "coverage_status": "auth_route_contract_review_required",
-      "route_id": "POST|/api/platform/feedback/v1/access/requests/{grant_id}/decision|app.api.routes.feedback_centre_v1.decide_ttl_staff_access_request",
-      "authorization_scope": "platform_feedback_access_manager_or_configured_bootstrap_reviewer",
-      "implementation_status": "implemented_pending_stage_acceptance",
-      "inventory_purpose": "Independent reviewer approves or rejects a pending request with reason and bounded expiry; bootstrap is limited to the feedback.access.manage capability.",
-      "resolved_dependency_names": [],
-      "dependency_scope": "platform"
-    },
-    {
-      "method": "POST",
-      "path": "/api/platform/feedback/v1/access/grants/{grant_id}/revoke",
-      "module": "app.api.routes.feedback_centre_v1",
-      "endpoint": "revoke_ttl_staff_access_grant",
-      "router_alias": "router",
-      "source_file": "app/api/routes/feedback_centre_v1.py",
-      "policy_id": null,
-      "required_domain": null,
-      "minimum_level": null,
-      "dependencies": [
-        "_require_feedback_centre_enabled",
-        "get_current_user",
-        "get_db"
-      ],
-      "security_class": "authenticated_user",
-      "coverage_status": "auth_route_contract_review_required",
-      "route_id": "POST|/api/platform/feedback/v1/access/grants/{grant_id}/revoke|app.api.routes.feedback_centre_v1.revoke_ttl_staff_access_grant",
-      "authorization_scope": "platform_feedback_access_manager_grant",
-      "implementation_status": "implemented_pending_stage_acceptance",
-      "inventory_purpose": "Active access manager revokes another user's active grant with a mandatory audit reason.",
-      "resolved_dependency_names": [],
-      "dependency_scope": "platform"
+      "optional_headers": [],
+      "elevated_action": null,
+      "rate_limit": "10/minute",
+      "rate_limit_key": "remote_address"
     }
   ],
   "legacy_duplicate_exemptions": [
@@ -21809,52 +21894,6 @@
         "Restored the workspace-scoped Desktop Agent binding endpoint using the existing canonical Provider Source Context and route policy.",
         "Generic native provider connector enrollment/command endpoints remain excluded; cTrader OAuth routes are unchanged.",
         "MT5 evidence acquisition retains the exact mt5_windows_agent_native certification gate and cannot proceed without a source-attested validated adapter and exact entitlement resource mapping."
-      ]
-    },
-    {
-      "date": "2026-12-27",
-      "change": "feedback_centre_v1_ttl_staff_access_management_route_reconciliation",
-      "source_artifact": "TTL Staff Access Management FC-P08 self-service request, independent decision, bootstrap and revocation routes",
-      "prior_router_registration_count": 65,
-      "router_registration_count": 65,
-      "prior_route_registration_count": 767,
-      "route_registration_count": 772,
-      "prior_unique_method_path_count": 763,
-      "unique_method_path_count": 768,
-      "known_duplicate_method_path_groups": 4,
-      "added_active_routes": [
-        "GET|/api/platform/feedback/v1/access/me|app.api.routes.feedback_centre_v1.read_my_ttl_staff_access",
-        "POST|/api/platform/feedback/v1/access/requests|app.api.routes.feedback_centre_v1.create_ttl_staff_access_request",
-        "GET|/api/platform/feedback/v1/access/requests|app.api.routes.feedback_centre_v1.read_ttl_staff_access_requests",
-        "POST|/api/platform/feedback/v1/access/requests/{grant_id}/decision|app.api.routes.feedback_centre_v1.decide_ttl_staff_access_request",
-        "POST|/api/platform/feedback/v1/access/grants/{grant_id}/revoke|app.api.routes.feedback_centre_v1.revoke_ttl_staff_access_grant"
-      ],
-      "policy_bindings": {
-        "ttl_staff_self_service": {
-          "routes": [
-            "/api/platform/feedback/v1/access/me",
-            "/api/platform/feedback/v1/access/requests"
-          ],
-          "scope": "verified account self read and own PENDING-only request"
-        },
-        "ttl_staff_review": {
-          "routes": [
-            "/api/platform/feedback/v1/access/requests",
-            "/api/platform/feedback/v1/access/requests/{grant_id}/decision"
-          ],
-          "scope": "active access manager or deployment-configured first reviewer; self-approval forbidden"
-        },
-        "ttl_staff_revocation": {
-          "routes": [
-            "/api/platform/feedback/v1/access/grants/{grant_id}/revoke"
-          ],
-          "scope": "active access manager only; another user's active grant and mandatory reason"
-        }
-      },
-      "notes": [
-        "TTL staff capabilities are platform grants and do not inherit Workspace Owner or legacy User.role permissions.",
-        "The initial access manager is approved only by an explicitly configured verified bootstrap reviewer; no account identity is inferred.",
-        "The five routes remain reachable for staff-access onboarding when the wider Feedback Centre feature is disabled; operational routes remain feature-gated."
       ]
     }
   ]
