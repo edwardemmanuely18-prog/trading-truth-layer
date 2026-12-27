@@ -13,6 +13,8 @@ from fastapi import APIRouter
 from fastapi import Depends
 
 from fastapi import Header
+from sqlalchemy import text
+import hashlib
 
 from typing import Any
 
@@ -28,6 +30,7 @@ from app.api.acquisition_entitlement import (
 from dataclasses import asdict, is_dataclass
 from sqlalchemy.orm import Session
 from app.core.db import get_db
+from app.core.rls_context import set_rls_context
 from app.api.workspace_rls_scope import with_workspace_rls_context
 from app.services.authorization_v2.capabilities import (
     EVIDENCE_ACQUISITION_READ,
@@ -36,6 +39,9 @@ from app.services.authorization_v2.capabilities import (
 
 from app.services.evidence_acquisition.desktop_trading_engine.adapters.bridges.mt4_bridge import (
     handle_mt4_bridge_message,
+)
+from app.services.evidence_acquisition.desktop_trading_engine.adapters.bridges.mt4_persistent_bridge import (
+    handle_mt4_persistent_bridge_message,
 )
 
 from app.services.evidence_acquisition.desktop_trading_engine.adapters.bridges.motivewave_bridge import (
@@ -407,20 +413,18 @@ def diagnostics(
 )
 def mt4_bridge_transport(
     message: dict,
-    authorization: str | None = Header(
-        default=None,
-    ),
+    authorization: str | None = Header(default=None, alias="Authorization"),
+    db: Session = Depends(get_db),
 ):
     """
-    Transport-only rendezvous endpoint for the MT4 desktop bridge.
+    MT4 bridge rendezvous endpoint.
 
-    No evidence acquisition or canonicalization occurs here.
+    New personalized EAs include their exact workspace and Provider Connection
+    identity in the request envelope. Their bearer token is verified against
+    that row before its RLS scope is established. Legacy messages without the
+    scoped identity continue through the compatibility transport.
     """
-
-    if not isinstance(
-        message,
-        dict,
-    ):
+    if not isinstance(message, dict):
         return {
             "protocol_version": "1.0",
             "request_id": "",
@@ -429,16 +433,90 @@ def mt4_bridge_transport(
             "data": None,
             "error": {
                 "code": "MT4_REQUEST_INVALID",
-                "message": (
-                    "MT4 bridge request must be a JSON object."
-                ),
+                "message": "MT4 bridge request must be a JSON object.",
             },
         }
 
-    return handle_mt4_bridge_message(
-        message,
-        authorization=authorization,
-    )
+    has_workspace = message.get("workspace_id") is not None
+    has_connection = bool(str(message.get("connection_id") or "").strip())
+    if has_workspace or has_connection:
+        request_id = str(message.get("request_id") or "")
+        operation = str(message.get("operation") or "unknown")
+        header = str(authorization or "").strip()
+        token = header[7:].strip() if header.lower().startswith("bearer ") else ""
+        if not (has_workspace and has_connection and 32 <= len(token) <= 256):
+            db.rollback()
+            return {
+                "protocol_version": "1.0",
+                "request_id": request_id,
+                "operation": operation,
+                "ok": False,
+                "data": None,
+                "error": {"code": "MT4_BRIDGE_UNAUTHORIZED", "message": "The MT4 bridge credential or connection identity is invalid."},
+            }
+
+        try:
+            workspace_id = int(message["workspace_id"])
+        except (TypeError, ValueError, OverflowError):
+            workspace_id = 0
+        connection_id = str(message["connection_id"]).strip()
+        if workspace_id <= 0:
+            db.rollback()
+            return {
+                "protocol_version": "1.0",
+                "request_id": request_id,
+                "operation": operation,
+                "ok": False,
+                "data": None,
+                "error": {"code": "MT4_BRIDGE_UNAUTHORIZED", "message": "The MT4 bridge credential or connection identity is invalid."},
+            }
+
+        # This SECURITY DEFINER verifier is the only pre-RLS identity lookup.
+        token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+        verified = db.execute(
+            text(
+                """
+                SELECT workspace_id, connection_id
+                  FROM public.ttl_mt4_connection_bridge_authenticate_v1(
+                        CAST(:workspace_id AS integer),
+                        CAST(:connection_id AS varchar),
+                        CAST(:token_hash AS varchar(64))
+                  )
+                """
+            ),
+            {
+                "workspace_id": workspace_id,
+                "connection_id": connection_id,
+                "token_hash": token_hash,
+            },
+        ).mappings().first()
+
+        if (
+            not verified
+            or int(verified["workspace_id"]) != workspace_id
+            or str(verified["connection_id"]) != connection_id
+        ):
+            db.rollback()
+            return {
+                "protocol_version": "1.0",
+                "request_id": request_id,
+                "operation": operation,
+                "ok": False,
+                "data": None,
+                "error": {"code": "MT4_BRIDGE_UNAUTHORIZED", "message": "The MT4 bridge credential or connection identity is invalid."},
+            }
+
+        set_rls_context(db, workspace_id=int(verified["workspace_id"]))
+        return handle_mt4_persistent_bridge_message(
+            message,
+            authorization=authorization,
+            db=db,
+            workspace_id=int(verified["workspace_id"]),
+            connection_id=str(verified["connection_id"]),
+        )
+
+    # Backward-compatible transport for already-installed legacy bridges.
+    return handle_mt4_bridge_message(message, authorization=authorization)
 
 
 @bridge_router.post(

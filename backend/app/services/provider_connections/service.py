@@ -43,6 +43,7 @@ import os
 import secrets
 import logging
 import hmac
+import hashlib
 
 from app.services.evidence_acquisition.desktop_trading_engine.engine import (
     desktop_trading_engine,
@@ -79,10 +80,6 @@ from app.services.evidence_acquisition.desktop_trading_engine.adapters.mt5_adapt
 
 from app.services.evidence_acquisition.desktop_trading_engine.adapters.mt4_adapter import (
     MT4Adapter,
-)
-from app.services.evidence_acquisition.desktop_trading_engine.adapters.bridges.mt4_bridge import (
-    register_mt4_pairing,
-    unregister_mt4_pairing,
 )
 from app.services.evidence_acquisition.desktop_trading_engine.adapters.bridges.motivewave_bridge import (
     register_motivewave_pairing,
@@ -162,6 +159,8 @@ from .workspace_isolation import connections_for_workspace
 from .credential_references import (
     CredentialReferenceError,
     ensure_provider_credential_override_encryption_ready,
+    open_mt4_bridge_pairing_token,
+    seal_mt4_bridge_pairing_token,
     open_provider_account_identity,
     persist_provider_credential_overrides,
     prepare_desktop_connection_credentials,
@@ -315,6 +314,35 @@ def _endpoint_hostname(value: Any) -> str | None:
     return parsed.hostname
 
 
+
+def _mt4_connection_bridge_endpoint(*, workspace_id: int, connection_id: str) -> str:
+    """Build the public, connection-scoped MT4 Expert Advisor HTTPS route."""
+    base = (
+        os.getenv("PUBLIC_BACKEND_URL")
+        or os.getenv("MT4_BRIDGE_PUBLIC_BASE_URL")
+        or os.getenv("TTL_PUBLIC_API_BASE_URL")
+        or os.getenv("TTL_BASE_URL")
+        or os.getenv("RENDER_EXTERNAL_URL")
+        or getattr(settings, "FRONTEND_BASE_URL", None)
+        or "https://www.tradingtruthlayer.com"
+    )
+    parsed = urlsplit(str(base).strip())
+    if not parsed.scheme or not parsed.netloc or parsed.username or parsed.password:
+        raise ProviderRuntimeUnavailable(
+            provider="MetaTrader 4",
+            runtime="public MT4 Expert Advisor HTTPS endpoint",
+            reason="Configure MT4_BRIDGE_PUBLIC_BASE_URL with the public TTL HTTPS origin.",
+        )
+    if _is_hosted_backend_runtime() and parsed.scheme.lower() != "https":
+        raise ProviderRuntimeUnavailable(
+            provider="MetaTrader 4",
+            runtime="public MT4 Expert Advisor HTTPS endpoint",
+            reason="The hosted MT4 bridge endpoint must use HTTPS.",
+        )
+    origin = f"{parsed.scheme.lower()}://{parsed.netloc}"
+    return f"{origin}/api/evidence-acquisition/mt4-bridge"
+
+
 def _require_hosted_desktop_agent(
     provider: str,
     credentials: Mapping[str, Any],
@@ -339,12 +367,8 @@ def _require_hosted_desktop_agent(
             ),
         )
     elif provider_key in {"metatrader 4", "metatrader4", "mt4"}:
-        endpoint = (
-            credentials.get("bridge_endpoint")
-            or os.getenv("MT4_BRIDGE_PRODUCTION_ENDPOINT")
-            or "https://www.tradingtruthlayer.com/api/evidence-acquisition/mt4-bridge"
-        )
-        runtime = "MT4 paired bridge endpoint"
+        endpoint = credentials.get("bridge_endpoint")
+        runtime = "MT4 connection-scoped native Expert Advisor HTTPS endpoint"
         secure_transport_required = True
         host = _endpoint_hostname(endpoint)
     elif provider_key == "motivewave":
@@ -1006,6 +1030,7 @@ class ProviderConnectionsService:
         bridge_required = mode in {
             DesktopConnectionMode.LOCAL_BRIDGE.value,
             DesktopConnectionMode.PAIRING_AGENT.value,
+            DesktopConnectionMode.NATIVE_CONNECTOR.value,
         }
         return DesktopConnectionCreateResponse(
             id=connection.id,
@@ -1021,7 +1046,7 @@ class ProviderConnectionsService:
             bridge_download_url=(
                 f"/api/workspaces/{workspace_id}/provider-connections/"
                 f"{quote(connection.id, safe='')}/bridge/download"
-                if definition is not None and definition.template_path and bridge.get("pairing_token")
+                if definition is not None and definition.template_path and (bridge.get("pairing_token_envelope") or bridge.get("pairing_token"))
                 else None
             ),
             bridge_pairing_token=None,
@@ -1400,7 +1425,7 @@ class ProviderConnectionsService:
 
         # Bridge pairing registries are process-global. Their cleanup functions
         # must filter by the request's verified workspace as well as connection ID.
-        for cleanup in (unregister_mt4_pairing, unregister_motivewave_pairing):
+        for cleanup in (unregister_motivewave_pairing,):
             try:
                 cleanup(
                     connection_id=normalized_connection_id,
@@ -3882,6 +3907,7 @@ class ProviderConnectionsService:
                     in {
                         DesktopConnectionMode.LOCAL_BRIDGE.value,
                         DesktopConnectionMode.PAIRING_AGENT.value,
+                        DesktopConnectionMode.NATIVE_CONNECTOR.value,
                     }
                 ),
                 "bridge_mode": (connection.configuration.get("bridge") or {}).get("mode"),
@@ -4351,6 +4377,7 @@ class ProviderConnectionsService:
                 bridge_configuration.get("mode") in {
                     DesktopConnectionMode.LOCAL_BRIDGE.value,
                     DesktopConnectionMode.PAIRING_AGENT.value,
+                    DesktopConnectionMode.NATIVE_CONNECTOR.value,
                 }
             ),
             "bridge_mode": bridge_configuration.get("mode"),
@@ -5345,11 +5372,51 @@ class ProviderConnectionsService:
         by the persisted engine.
         """
 
-        # Resolve server-side credentials in process memory. New reference-only
-        # MT5 configurations contain no inline secret values. Legacy non-MT5
-        # configurations remain readable while their onboarding contracts are
-        # migrated. Resolution failures fail closed and are not logged with data.
+        # Resolve server-side credentials in process memory. The MT4 pairing
+        # token is encrypted in the Provider Connection and only decrypted for
+        # this connection's native Expert Advisor transport.
         credentials = resolve_connection_credentials(connection.configuration or {})
+        provider_key = " ".join(str(connection.provider or "").strip().lower().split())
+        if provider_key in {"metatrader 4", "metatrader4", "mt4"}:
+            configuration = connection.configuration or {}
+            bridge = configuration.get("bridge") if isinstance(configuration, Mapping) else {}
+            bridge = bridge if isinstance(bridge, Mapping) else {}
+            envelope = bridge.get("pairing_token_envelope")
+            token = None
+            if isinstance(envelope, Mapping):
+                try:
+                    token = open_mt4_bridge_pairing_token(envelope)
+                except CredentialReferenceError:
+                    if connect:
+                        raise
+            # Legacy records are read only as a migration compatibility path.
+            if not token:
+                legacy_token = bridge.get("pairing_token")
+                token = str(legacy_token).strip() if legacy_token else None
+            if connect and not token:
+                raise ProviderRuntimeUnavailable(
+                    provider="MetaTrader 4",
+                    runtime="encrypted per-connection MT4 pairing credential",
+                    reason="This MT4 Provider Connection has no usable pairing credential. Recreate its personalized Expert Advisor download.",
+                )
+            if token:
+                credentials["pairing_token"] = token
+            credentials["bridge_endpoint"] = str(
+                bridge.get("endpoint")
+                or _mt4_connection_bridge_endpoint(
+                    workspace_id=int(connection.workspace_id),
+                    connection_id=str(connection.id),
+                )
+            )
+            credentials["mt4_workspace_id"] = str(int(connection.workspace_id))
+            credentials["mt4_connection_id"] = str(connection.id)
+            state = bridge.get("runtime_state")
+            session = state.get("session") if isinstance(state, Mapping) else None
+            if isinstance(session, Mapping):
+                if session.get("account") not in (None, ""):
+                    credentials.setdefault("account_id", str(session["account"]))
+                if session.get("server") not in (None, ""):
+                    credentials.setdefault("server", str(session["server"]))
         if self._is_ctrader_provider(connection.provider):
             configuration = connection.configuration or {}
             selected_account = configuration.get("ctrader_account")
@@ -5413,14 +5480,7 @@ class ProviderConnectionsService:
 
         provider_key = str(connection.provider).strip().lower()
 
-        if provider_key in {"metatrader 4", "mt4"} and credentials.get("pairing_token"):
-            register_mt4_pairing(
-                pairing_token=str(credentials["pairing_token"]),
-                connection_id=connection.id,
-                workspace_id=connection.workspace_id,
-                environment=connection.environment.value,
-            )
-        elif provider_key == "motivewave" and credentials.get("pairing_token"):
+        if provider_key == "motivewave" and credentials.get("pairing_token"):
             register_motivewave_pairing(
                 pairing_token=str(credentials["pairing_token"]),
                 connection_id=connection.id,
@@ -6463,6 +6523,16 @@ class ProviderConnectionsService:
         provider_aliases = {
             "metatrader 4", "metatrader4", "mt4",
         }
+        if provider_key in provider_aliases:
+            # Newly created connections always supply their exact
+            # workspace/connection route before the adapter is built. Keep a
+            # TLS compatibility target only for pre-existing MT4 records and
+            # the adapter contract tests; it is not embedded in newly issued EAs.
+            adapter_credentials.setdefault(
+                "bridge_endpoint",
+                os.getenv("MT4_BRIDGE_PRODUCTION_ENDPOINT")
+                or "https://www.tradingtruthlayer.com/api/evidence-acquisition/mt4-bridge",
+            )
         if provider_key == "quantower":
             # The public connection form uses bridge_endpoint, while the
             # Quantower bridge factory consumes bridge_url/base_url.
@@ -6478,14 +6548,13 @@ class ProviderConnectionsService:
 
         if require_runtime and _is_hosted_backend_runtime():
             if provider_key in provider_aliases:
-                from app.services.evidence_acquisition.desktop_trading_engine.adapters.bridges.mt4_bridge import (
-                    MT4Bridge,
-                )
-                adapter_credentials.setdefault(
-                    "bridge_endpoint",
-                    os.getenv("MT4_BRIDGE_PRODUCTION_ENDPOINT")
-                    or MT4Bridge.DEFAULT_PRODUCTION_ENDPOINT,
-                )
+                endpoint = adapter_credentials.get("bridge_endpoint")
+                if not endpoint or urlsplit(str(endpoint)).scheme.lower() != "https":
+                    raise ProviderRuntimeUnavailable(
+                        provider="MetaTrader 4",
+                        runtime="connection-scoped native Expert Advisor endpoint",
+                        reason="The MT4 compatibility endpoint must use HTTPS.",
+                    )
             elif provider_key == "motivewave":
                 requested_mode = str(
                     adapter_credentials.get("connection_mode") or "remote"
@@ -8255,6 +8324,17 @@ class ProviderConnectionsService:
         if pairing_supported:
             pairing_token = generate_pairing_token()
             desktop_credentials["pairing_token"] = pairing_token
+            if provider_key in {"metatrader 4", "metatrader4", "mt4"}:
+                # The adapter factory runs before the ProviderConnection row is
+                # persisted. Give it the final, connection-scoped public route
+                # now so hosted endpoint validation never falls back to a
+                # process-local or shared legacy bridge address.
+                desktop_credentials["bridge_endpoint"] = _mt4_connection_bridge_endpoint(
+                    workspace_id=int(workspace_id),
+                    connection_id=str(runtime_connection_id),
+                )
+                desktop_credentials["mt4_workspace_id"] = str(int(workspace_id))
+                desktop_credentials["mt4_connection_id"] = str(runtime_connection_id)
 
         if provider_key in {"sierra chart", "sierrachart"}:
             desktop_credentials.setdefault("dtc_host", "127.0.0.1")
@@ -8286,7 +8366,20 @@ class ProviderConnectionsService:
             require_runtime=not agent_native_mt5 and not defer_runtime_activation,
         )
         if pairing_token is not None:
-            bridge_configuration["pairing_token"] = pairing_token
+            if provider_key in {"metatrader 4", "metatrader4", "mt4"}:
+                envelope = seal_mt4_bridge_pairing_token(pairing_token)
+                bridge_configuration["pairing_token_envelope"] = envelope
+                bridge_configuration["pairing_token_sha256"] = hashlib.sha256(
+                    pairing_token.encode("utf-8")
+                ).hexdigest()
+                bridge_configuration["endpoint"] = _mt4_connection_bridge_endpoint(
+                    workspace_id=int(workspace_id),
+                    connection_id=str(runtime_connection_id),
+                )
+                desktop_credentials["bridge_endpoint"] = bridge_configuration["endpoint"]
+                # No plaintext pairing secret is retained in Provider Connection JSON.
+            else:
+                bridge_configuration["pairing_token"] = pairing_token
 
         runtime_connection = ProviderConnection(
             id=runtime_connection_id,
@@ -8382,14 +8475,7 @@ class ProviderConnectionsService:
                 self.persistence,
             )
 
-        if provider_key in {"metatrader 4", "mt4"} and pairing_token is not None:
-            register_mt4_pairing(
-                pairing_token=pairing_token,
-                connection_id=runtime_connection.id,
-                workspace_id=workspace_id,
-                environment=environment,
-            )
-        elif provider_key == "motivewave" and pairing_token is not None:
+        if provider_key == "motivewave" and pairing_token is not None:
             register_motivewave_pairing(
                 pairing_token=pairing_token,
                 connection_id=runtime_connection.id,
@@ -8419,7 +8505,9 @@ class ProviderConnectionsService:
                 )
                 else None
             ),
-            bridge_pairing_token=pairing_token,
+            # The pairing secret is delivered only inside the personalized
+            # Expert Advisor artifact, never in the JSON create response.
+            bridge_pairing_token=None,
         )
 
 
@@ -8440,6 +8528,8 @@ class ProviderConnectionsService:
 
         bridge = connection.configuration.get("bridge", {}) or {}
         token = bridge.get("pairing_token")
+        if not token and isinstance(bridge.get("pairing_token_envelope"), Mapping):
+            token = open_mt4_bridge_pairing_token(bridge["pairing_token_envelope"])
         if not token:
             raise ValueError("This provider connection has no active bridge pairing credential.")
 
@@ -8453,6 +8543,12 @@ class ProviderConnectionsService:
             definition=definition,
             token=str(token),
             environment=connection.environment.value,
+            endpoint_override=bridge.get("endpoint") or _mt4_connection_bridge_endpoint(
+                workspace_id=int(workspace_id),
+                connection_id=str(connection.id),
+            ),
+            workspace_id=int(workspace_id),
+            connection_id=str(connection.id),
             template_path=definition.template_path,
         )
         safe_name = "".join(

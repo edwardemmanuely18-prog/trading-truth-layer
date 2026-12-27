@@ -50,6 +50,34 @@ def _provider_credential_fernet() -> Fernet:
         ) from exc
 
 
+_MT4_BRIDGE_PAIRING_ALGORITHM = "fernet"
+
+
+def seal_mt4_bridge_pairing_token(token: str) -> dict[str, str]:
+    """Encrypt an MT4 connection-scoped bridge token for durable storage."""
+    normalized = str(token or "").strip()
+    if len(normalized) < 32:
+        raise CredentialReferenceError("The MT4 pairing token is invalid.")
+    ciphertext = _provider_credential_fernet().encrypt(normalized.encode("utf-8")).decode("ascii")
+    return {"algorithm": _MT4_BRIDGE_PAIRING_ALGORITHM, "ciphertext": ciphertext}
+
+
+def open_mt4_bridge_pairing_token(envelope: Mapping[str, Any]) -> str:
+    """Decrypt an MT4 pairing token only inside the backend process."""
+    if not isinstance(envelope, Mapping) or envelope.get("algorithm") != _MT4_BRIDGE_PAIRING_ALGORITHM:
+        raise CredentialReferenceError("The encrypted MT4 pairing token envelope is invalid.")
+    ciphertext = envelope.get("ciphertext")
+    if not isinstance(ciphertext, str) or not ciphertext.strip():
+        raise CredentialReferenceError("The encrypted MT4 pairing token is missing.")
+    try:
+        token = _provider_credential_fernet().decrypt(ciphertext.encode("ascii")).decode("utf-8")
+    except (InvalidToken, ValueError, UnicodeDecodeError) as exc:
+        raise CredentialReferenceError("The encrypted MT4 pairing token could not be decrypted.") from exc
+    if len(token) < 32:
+        raise CredentialReferenceError("The decrypted MT4 pairing token is invalid.")
+    return token
+
+
 def ensure_provider_credential_override_encryption_ready() -> None:
     """Fail before OAuth/network activity when refresh-token persistence is unavailable."""
     _provider_credential_fernet()

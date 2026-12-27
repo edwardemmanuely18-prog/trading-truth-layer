@@ -802,7 +802,7 @@ class DatabaseConnectionPersistence(BaseConnectionPersistence):
                 "successful_synchronizations": int(row.successful_synchronizations or 0),
                 "last_synchronization": row.last_synchronization,
                 "provider_source_context_id": row.provider_source_context_id,
-                "bridge_required": row.bridge_mode in {"local_bridge", "pairing_agent"},
+                "bridge_required": row.bridge_mode in {"local_bridge", "pairing_agent", "provider_native_connector"},
                 "bridge_mode": row.bridge_mode,
                 "bridge_name": row.bridge_name,
                 "bridge_version": row.bridge_version,
