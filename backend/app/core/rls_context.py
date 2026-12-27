@@ -87,7 +87,6 @@ _CONTEXT_KEYS = (
     "feedback_security_access",
     "feedback_access_manage",
     "feedback_access_bootstrap",
-    "feedback_access_audit",
     "feedback_shared_read",
     "feedback_attachment_scan_access",
     "feedback_attachment_purge_access",
@@ -132,7 +131,6 @@ _SET_CONTEXT_SQL = text(
         set_config('ttl.feedback_security_access', :feedback_security_access, true),
         set_config('ttl.feedback_access_manage', :feedback_access_manage, true),
         set_config('ttl.feedback_access_bootstrap', :feedback_access_bootstrap, true),
-        set_config('ttl.feedback_access_audit', :feedback_access_audit, true),
         set_config('ttl.feedback_shared_read', :feedback_shared_read, true),
         set_config('ttl.feedback_attachment_scan_access', :feedback_attachment_scan_access, true),
         set_config('ttl.feedback_attachment_purge_access', :feedback_attachment_purge_access, true)
@@ -542,7 +540,6 @@ def set_rls_context(
     feedback_security_access: Any = _UNSET,
     feedback_access_manage: Any = _UNSET,
     feedback_access_bootstrap: Any = _UNSET,
-    feedback_access_audit: Any = _UNSET,
     feedback_shared_read: Any = _UNSET,
     feedback_attachment_scan_access: Any = _UNSET,
     feedback_attachment_purge_access: Any = _UNSET,
@@ -592,7 +589,6 @@ def set_rls_context(
         "feedback_security_access": lambda v: "true" if bool(v) else "",
         "feedback_access_manage": lambda v: "true" if bool(v) else "",
         "feedback_access_bootstrap": lambda v: "true" if bool(v) else "",
-        "feedback_access_audit": lambda v: "true" if bool(v) else "",
         "feedback_shared_read": lambda v: "true" if bool(v) else "",
         "feedback_attachment_scan_access": lambda v: "true" if bool(v) else "",
         "feedback_attachment_purge_access": lambda v: "true" if bool(v) else "",
@@ -634,7 +630,6 @@ def set_rls_context(
         "feedback_security_access": feedback_security_access,
         "feedback_access_manage": feedback_access_manage,
         "feedback_access_bootstrap": feedback_access_bootstrap,
-        "feedback_access_audit": feedback_access_audit,
         "feedback_shared_read": feedback_shared_read,
         "feedback_attachment_scan_access": feedback_attachment_scan_access,
         "feedback_attachment_purge_access": feedback_attachment_purge_access,
@@ -944,19 +939,38 @@ def set_rls_feedback_context(
         feedback_attachment_purge_access=attachment_purge_access,
     )
 
-def set_rls_feedback_access_audit_context(session: Session) -> dict[str, str]:
-    """Permit only the separately allow-listed TTL staff-access audit events.
+def set_rls_feedback_access_audit_context(
+    session: Session,
+    enabled: bool = True,
+) -> str:
+    """Temporarily enable only the allow-listed TTL staff-access audit INSERT.
 
-    This context does not grant platform feedback reads, manager access, or
-    platform-owner audit access. The database policy binds it to the fixed
-    staff-access event allow-list and PLATFORM provenance.
+    Unlike general RLS context, this one-shot flag is deliberately not stored in
+    Session.info and is never reapplied by the after-begin hook. Callers must
+    clear it after the audit INSERT; rollback also clears the transaction-local
+    setting automatically.
     """
-    values = context_values(session)
-    if not values.get("user_id"):
-        raise RuntimeError("FEEDBACK_ACCESS_AUDIT_REQUIRES_VERIFIED_USER")
-    if values.get("api_client_id"):
-        raise RuntimeError("FEEDBACK_ACCESS_AUDIT_REQUIRES_INTERNAL_USER")
-    return set_rls_context(session, feedback_access_audit=True)
+    bind = session.get_bind()
+    if getattr(getattr(bind, "dialect", None), "name", None) != "postgresql":
+        return ""
+
+    if enabled:
+        values = context_values(session)
+        if not values.get("user_id"):
+            raise RuntimeError("FEEDBACK_ACCESS_AUDIT_REQUIRES_VERIFIED_USER")
+        if values.get("api_client_id"):
+            raise RuntimeError("FEEDBACK_ACCESS_AUDIT_REQUIRES_INTERNAL_USER")
+        if values.get("workspace_id"):
+            raise RuntimeError("FEEDBACK_ACCESS_AUDIT_REQUIRES_PLATFORM_CONTEXT")
+        if values.get("platform_audit_access") == "true":
+            raise RuntimeError("FEEDBACK_ACCESS_AUDIT_CANNOT_OVERLAP_PLATFORM_OWNER_AUDIT")
+
+    value = "true" if enabled else ""
+    session.execute(
+        text("SELECT set_config('ttl.feedback_access_audit', :value, true)"),
+        {"value": value},
+    )
+    return value
 
 
 def set_rls_platform_user_directory_context(session: Session) -> dict[str, str]:
