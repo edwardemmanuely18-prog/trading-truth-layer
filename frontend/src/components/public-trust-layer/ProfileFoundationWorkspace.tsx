@@ -1673,11 +1673,21 @@ export default function ProfileFoundationWorkspace({ workspaceId }: { workspaceI
                   </div>
                   <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
                     <span className="text-[11px] text-slate-500">Configuration version {configuration.version}</span>
-                    <PTLOperationPendingGate workspaceId={workspaceId} entitlementKey="feature.public_trust.page.fund_institution_strategy_profile.access" operationLabel="Profile configuration changes">
-                      <button type="button" onClick={() => void saveConfiguration()} disabled={busyAction !== null} className="inline-flex items-center gap-2 rounded-xl bg-slate-950 px-4 py-2 text-xs font-semibold text-white disabled:opacity-50">
-                        {busyAction === "save-configuration" ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />} Save section selection
-                      </button>
-                    </PTLOperationPendingGate>
+                    {selectedSubject.subject_type === "ACCOUNT" ? (
+                      <EntitlementActionGate workspaceId={workspaceId} entitlementKey="feature.public_trust.account_subject.manage">
+                        <PTLOperationPendingGate workspaceId={workspaceId} entitlementKey="feature.public_trust.page.fund_institution_strategy_profile.access" operationLabel="Account profile configuration changes">
+                          <button type="button" onClick={() => void saveConfiguration()} disabled={busyAction !== null} className="inline-flex items-center gap-2 rounded-xl bg-slate-950 px-4 py-2 text-xs font-semibold text-white disabled:opacity-50">
+                            {busyAction === "save-configuration" ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />} Save section selection
+                          </button>
+                        </PTLOperationPendingGate>
+                      </EntitlementActionGate>
+                    ) : (
+                      <PTLOperationPendingGate workspaceId={workspaceId} entitlementKey="feature.public_trust.page.fund_institution_strategy_profile.access" operationLabel="Profile configuration changes">
+                        <button type="button" onClick={() => void saveConfiguration()} disabled={busyAction !== null} className="inline-flex items-center gap-2 rounded-xl bg-slate-950 px-4 py-2 text-xs font-semibold text-white disabled:opacity-50">
+                          {busyAction === "save-configuration" ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />} Save section selection
+                        </button>
+                      </PTLOperationPendingGate>
+                    )}
                   </div>
                 </>
               ) : <div className="text-xs text-slate-500">{detailsLoading ? "Loading profile configuration…" : "Profile configuration is unavailable."}</div>}
