@@ -116,3 +116,51 @@ def test_audit_write_scope_is_enabled_for_insert_then_cleared_before_commit():
         and isinstance(node.value.func, ast.Attribute)
         and node.value.func.attr == "commit"
     )
+
+
+def test_staff_access_decision_uses_database_transaction_clock_for_expiry_guard():
+    source_path = (
+        Path(__file__).resolve().parents[1]
+        / "app"
+        / "services"
+        / "feedback_centre_v1"
+        / "staff_access.py"
+    )
+    module = ast.parse(source_path.read_text(encoding="utf-8"))
+    clock_helper = next(
+        node for node in module.body
+        if isinstance(node, ast.FunctionDef) and node.name == "_transaction_now"
+    )
+    assert any(
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "text"
+        and node.args
+        and isinstance(node.args[0], ast.Constant)
+        and node.args[0].value == "SELECT transaction_timestamp()"
+        for node in ast.walk(clock_helper)
+    )
+
+    decision = next(
+        node for node in module.body
+        if isinstance(node, ast.FunctionDef) and node.name == "decide_staff_access_request"
+    )
+    clock_calls = [
+        node for node in ast.walk(decision)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "_transaction_now"
+    ]
+    assert len(clock_calls) == 1, "Approval decisions must use one database transaction timestamp"
+    assert not any(
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "_utcnow"
+        for node in ast.walk(decision)
+    ), "Approval expiry must not mix the Python wall clock with PostgreSQL now()"
+    assert "row.expires_at = now + timedelta(days=days)" in ast.get_source_segment(
+        source_path.read_text(encoding="utf-8"), decision
+    )
+    assert "row.decided_at = now" in ast.get_source_segment(
+        source_path.read_text(encoding="utf-8"), decision
+    )

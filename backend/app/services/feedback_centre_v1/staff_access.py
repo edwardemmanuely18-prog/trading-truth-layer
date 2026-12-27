@@ -11,7 +11,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Any, Iterator, Literal
 
-from sqlalchemy import or_
+from sqlalchemy import or_, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -50,6 +50,14 @@ MAX_ACCESS_MANAGER_DAYS = 90
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _transaction_now(db: Session) -> datetime:
+    """Return PostgreSQL's transaction timestamp used by database guard triggers."""
+    value = db.execute(text("SELECT transaction_timestamp()")).scalar_one()
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
 
 
 @contextmanager
@@ -304,6 +312,10 @@ def decide_staff_access_request(
 ) -> dict[str, Any]:
     """Approve or reject one pending request, with no self-approval path."""
     _require_verified_user(db, reviewer_user_id)
+    # The database guard validates expiry against PostgreSQL now(), which is
+    # transaction_timestamp(). Use the same clock to avoid a Python wall-clock
+    # value landing milliseconds beyond the strict 90-day bootstrap ceiling.
+    now = _transaction_now(db)
     if decision not in {"APPROVE", "REJECT"}:
         raise ValueError("TTL_STAFF_ACCESS_DECISION_INVALID")
     normalized_reason = str(decision_reason or "").strip()
@@ -322,7 +334,6 @@ def decide_staff_access_request(
             configured_id = None
         if configured_id != int(reviewer_user_id):
             raise FeedbackAccessDenied("TTL_STAFF_ACCESS_BOOTSTRAP_REVIEWER_REQUIRED")
-        now = _utcnow()
         another_manager = (
             db.query(FeedbackPlatformAccessGrantV1)
             .filter(
@@ -357,7 +368,6 @@ def decide_staff_access_request(
     if review_mode == "BOOTSTRAP" and row.capability_code != "feedback.access.manage":
         raise FeedbackAccessDenied("TTL_STAFF_ACCESS_BOOTSTRAP_SCOPE_RESTRICTED")
 
-    now = _utcnow()
     if decision == "APPROVE":
         expired_query = db.query(FeedbackPlatformAccessGrantV1).filter(
             FeedbackPlatformAccessGrantV1.capability_code == row.capability_code,
