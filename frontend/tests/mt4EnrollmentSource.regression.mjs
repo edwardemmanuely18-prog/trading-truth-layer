@@ -18,7 +18,7 @@ assert.ok(panel.includes('provider: "MetaTrader 4"'), "MT4 creation must use can
 assert.ok(panel.includes("credentials: {}"), "MT4 creation must not collect or transmit broker credentials");
 assert.ok(panel.includes("createDesktopConnection"), "MT4 panel must use the canonical Provider Connections create operation");
 assert.ok(panel.includes("downloadDesktopBridge"), "MT4 panel must download the personalized EA for the created connection");
-assert.ok(panel.includes('created.bridge_pairing_state !== "pending"'), "MT4 panel must require an initial pending pairing state");
+assert.ok(panel.includes('result.bridge_pairing_state !== "pending"'), "MT4 panel must require an initial pending pairing state");
 assert.ok(panel.includes("Verify"), "MT4 instructions must direct the user to saved-connection verification");
 assert.ok(!panel.includes("DesktopAgentEnrollmentPanel"), "MT4 must not invoke TTL Windows Agent enrollment");
 assert.ok(!panel.includes("DesktopAgentProviderSelectionPanel"), "MT4 must not use Windows Agent inventory selection");
