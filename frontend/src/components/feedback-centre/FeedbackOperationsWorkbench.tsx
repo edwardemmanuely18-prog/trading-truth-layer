@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { formatFeedbackUtcDateTime } from "@/lib/feedback-centre-time";
 import {
   feedbackDecisionLabel,
   feedbackPriorityLabel,
@@ -60,11 +61,6 @@ function titleCase(value: string | null | undefined) {
 function assignmentLabel(teamCode: string | null | undefined, userId: number | null | undefined) {
   if (teamCode) return titleCase(teamCode);
   return userId ? "Staff member #" + userId : "Unassigned";
-}
-function dateLabel(value: string | null | undefined) {
-  if (!value) return "—";
-  const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime()) ? "—" : parsed.toLocaleString();
 }
 function messageOf(error: unknown) {
   return error instanceof Error ? error.message : "The request could not be completed.";
@@ -462,7 +458,7 @@ export default function FeedbackOperationsWorkbench() {
                         </div>
                         <div className="mt-1 break-all text-sm text-slate-800">{link.target_reference}</div>
                         {link.target_uri ? <a href={link.target_uri} target="_blank" rel="noopener noreferrer nofollow" className="mt-1 inline-block break-all text-xs font-semibold underline underline-offset-2">{link.target_uri}</a> : null}
-                        <div className="mt-1 text-[11px] text-slate-500">Added {dateLabel(link.created_at)}{link.retired_at ? " · Retired " + dateLabel(link.retired_at) : ""}</div>
+                        <div className="mt-1 text-[11px] text-slate-500">Added {formatFeedbackUtcDateTime(link.created_at)}{link.retired_at ? " · Retired " + formatFeedbackUtcDateTime(link.retired_at) : ""}</div>
                       </div>
                       {link.link_status === "ACTIVE" && selected.can_manage_improvement_links ? <button type="button" className={SECONDARY} disabled={saving !== null} onClick={() => void retireProductLink(link.link_id)}>Retire link</button> : null}
                     </div>
@@ -472,9 +468,9 @@ export default function FeedbackOperationsWorkbench() {
               </section>
 
               <div className="grid gap-5 lg:grid-cols-2">
-                <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"><h3 className="font-semibold">Assignment history</h3><div className="mt-3 space-y-2">{selected.assignments.map((entry) => <div key={entry.assignment_id} className="rounded-xl bg-slate-50 p-3 text-sm"><div className="font-semibold">{assignmentLabel(entry.assigned_team_code, entry.assigned_user_id)}</div><div className="mt-1 text-xs text-slate-500">{entry.assignment_reason} · {dateLabel(entry.effective_from)}{entry.effective_to ? " – " + dateLabel(entry.effective_to) : " · Current"}</div></div>)}{!selected.assignments.length ? <p className="text-sm text-slate-500">No assignment history.</p> : null}</div></section>
+                <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"><h3 className="font-semibold">Assignment history</h3><div className="mt-3 space-y-2">{selected.assignments.map((entry) => <div key={entry.assignment_id} className="rounded-xl bg-slate-50 p-3 text-sm"><div className="font-semibold">{assignmentLabel(entry.assigned_team_code, entry.assigned_user_id)}</div><div className="mt-1 text-xs text-slate-500">{entry.assignment_reason} · {formatFeedbackUtcDateTime(entry.effective_from)}{entry.effective_to ? " – " + formatFeedbackUtcDateTime(entry.effective_to) : " · Current"}</div></div>)}{!selected.assignments.length ? <p className="text-sm text-slate-500">No assignment history.</p> : null}</div></section>
                 <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"><h3 className="font-semibold">Decision history</h3><div className="mt-3 space-y-2">{selected.decisions.map((entry) => <div key={entry.decision_id} className="rounded-xl bg-slate-50 p-3 text-sm"><div className="flex items-center justify-between gap-2"><strong>{feedbackDecisionLabel(entry.decision_code)}</strong><span className="text-xs text-slate-500">v{entry.decision_version}</span></div><p className="mt-1 whitespace-pre-wrap text-sm text-slate-700">{entry.internal_rationale}</p>{entry.customer_visible ? <p className="mt-2 rounded-lg bg-white p-2 text-xs text-slate-600">Customer summary: {entry.customer_rationale}</p> : null}</div>)}{!selected.decisions.length ? <p className="text-sm text-slate-500">No investigator-visible decision history.</p> : null}</div></section>
-                <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm lg:col-span-2"><h3 className="font-semibold">Activity and customer messages</h3><div className="mt-3 grid gap-3 lg:grid-cols-2"><div className="space-y-2">{selected.events.map((entry) => <div key={entry.event_id} className="rounded-xl bg-slate-50 p-3"><div className="flex items-center justify-between gap-2"><strong className="text-xs">{titleCase(entry.event_code)}</strong><span className="text-[10px] text-slate-500">{dateLabel(entry.occurred_at)}</span></div><div className="mt-1 text-xs text-slate-600">{entry.visibility_class === "INTERNAL_ONLY" ? "Internal only" : "Customer visible"}</div>{entry.safe_metadata?.note || entry.safe_metadata?.reason ? <p className="mt-2 whitespace-pre-wrap text-sm text-slate-700">{String(entry.safe_metadata.note || entry.safe_metadata.reason)}</p> : null}</div>)}{!selected.events.length ? <p className="text-sm text-slate-500">No activity events.</p> : null}</div><div className="space-y-2">{selected.messages.map((entry) => <div key={entry.message_id} className="rounded-xl border border-slate-200 p-3"><div className="flex items-center justify-between gap-2"><strong className="text-xs">{titleCase(entry.author_kind)}</strong><span className="text-[10px] text-slate-500">{dateLabel(entry.created_at)}</span></div><p className="mt-2 whitespace-pre-wrap text-sm text-slate-700">{entry.body_text}</p></div>)}{!selected.messages.length ? <p className="text-sm text-slate-500">No visible messages.</p> : null}</div></div></section>
+                <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm lg:col-span-2"><h3 className="font-semibold">Activity and customer messages</h3><div className="mt-3 grid gap-3 lg:grid-cols-2"><div className="space-y-2">{selected.events.map((entry) => <div key={entry.event_id} className="rounded-xl bg-slate-50 p-3"><div className="flex items-center justify-between gap-2"><strong className="text-xs">{titleCase(entry.event_code)}</strong><span className="text-[10px] text-slate-500">{formatFeedbackUtcDateTime(entry.occurred_at)}</span></div><div className="mt-1 text-xs text-slate-600">{entry.visibility_class === "INTERNAL_ONLY" ? "Internal only" : "Customer visible"}</div>{entry.safe_metadata?.note || entry.safe_metadata?.reason ? <p className="mt-2 whitespace-pre-wrap text-sm text-slate-700">{String(entry.safe_metadata.note || entry.safe_metadata.reason)}</p> : null}</div>)}{!selected.events.length ? <p className="text-sm text-slate-500">No activity events.</p> : null}</div><div className="space-y-2">{selected.messages.map((entry) => <div key={entry.message_id} className="rounded-xl border border-slate-200 p-3"><div className="flex items-center justify-between gap-2"><strong className="text-xs">{titleCase(entry.author_kind)}</strong><span className="text-[10px] text-slate-500">{formatFeedbackUtcDateTime(entry.created_at)}</span></div><p className="mt-2 whitespace-pre-wrap text-sm text-slate-700">{entry.body_text}</p></div>)}{!selected.messages.length ? <p className="text-sm text-slate-500">No visible messages.</p> : null}</div></div></section>
               </div>
             </> : null}
           </section>

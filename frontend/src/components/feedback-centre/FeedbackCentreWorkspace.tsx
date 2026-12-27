@@ -5,6 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import Navbar from "@/components/Navbar";
 import { feedbackDecisionLabel } from "@/lib/feedback-centre-presentation";
+import { formatFeedbackUtcDateTime } from "@/lib/feedback-centre-time";
 import { getMyWorkspaceAuthorizationV2 } from "@/lib/active-workspace-api";
 import {
   getFeedbackCatalogue,
@@ -35,11 +36,6 @@ const INITIAL: Values = {
 };
 const inputClass = "mt-2 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-3 text-sm text-slate-900 outline-none focus:border-slate-500 focus:ring-2 focus:ring-slate-200";
 
-function dateLabel(value: string | null | undefined) {
-  if (!value) return "—";
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? "—" : date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
-}
 function humanize(value: string | null | undefined) {
   return String(value || "Unspecified").replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim().replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
@@ -92,8 +88,8 @@ function FeedbackCard({ item, basePath }: { item: FeedbackItem; basePath: string
       <p className="mt-2 line-clamp-2 text-sm leading-6 text-slate-600">{item.description}</p>
       {item.customer_status_summary ? <p className="mt-3 rounded-xl bg-slate-50 px-3 py-2 text-xs leading-5 text-slate-600">{item.customer_status_summary}</p> : null}
       <div className="mt-4 flex flex-wrap justify-between gap-2 border-t border-slate-100 pt-3 text-xs text-slate-500">
-        <span>{humanize(item.product_area_code)} · Submitted {dateLabel(item.created_at)}</span>
-        <span>Updated {dateLabel(item.updated_at)} · {item.messages?.length || 0} messages</span>
+        <span>{humanize(item.product_area_code)} · Submitted {formatFeedbackUtcDateTime(item.created_at)}</span>
+        <span>Updated {formatFeedbackUtcDateTime(item.updated_at)} · {item.messages?.length || 0} messages</span>
       </div>
     </Link>
   );
@@ -580,8 +576,8 @@ export default function FeedbackCentreWorkspace({ mode }: Props) {
                               <div className="mt-1 text-xs text-slate-500">{entry.public_reference} · {humanize(entry.feedback_type_code)}</div>
                             </td>
                             <td className="px-4 py-3 text-sm text-slate-700">{humanize(entry.product_area_code)}</td>
-                            <td className="px-4 py-3 text-xs text-slate-600">{dateLabel(entry.created_at)}</td>
-                            <td className="px-4 py-3 text-xs text-slate-600">{dateLabel(entry.updated_at)}</td>
+                            <td className="px-4 py-3 text-xs text-slate-600">{formatFeedbackUtcDateTime(entry.created_at)}</td>
+                            <td className="px-4 py-3 text-xs text-slate-600">{formatFeedbackUtcDateTime(entry.updated_at)}</td>
                             <td className="px-4 py-3"><Status value={entry.customer_status_label} /></td>
                             <td className="px-4 py-3 text-xs text-slate-600">{entry.messages?.length || 0} messages</td>
                           </tr>
@@ -641,8 +637,8 @@ export default function FeedbackCentreWorkspace({ mode }: Props) {
                 <h2 className="mt-3 text-xl font-semibold text-slate-950">{item.title}</h2>
                 <p className="mt-3 whitespace-pre-wrap text-sm leading-7 text-slate-700">{item.description}</p>
                 <dl className="mt-5 grid gap-3 border-t border-slate-100 pt-4 text-sm sm:grid-cols-2">
-                  <div><dt className="text-xs text-slate-500">Submitted</dt><dd className="mt-1 font-medium text-slate-800">{dateLabel(item.created_at)}</dd></div>
-                  <div><dt className="text-xs text-slate-500">Last updated</dt><dd className="mt-1 font-medium text-slate-800">{dateLabel(item.updated_at)}</dd></div>
+                  <div><dt className="text-xs text-slate-500">Submitted</dt><dd className="mt-1 font-medium text-slate-800">{formatFeedbackUtcDateTime(item.created_at)}</dd></div>
+                  <div><dt className="text-xs text-slate-500">Last updated</dt><dd className="mt-1 font-medium text-slate-800">{formatFeedbackUtcDateTime(item.updated_at)}</dd></div>
                   <div><dt className="text-xs text-slate-500">Visibility</dt><dd className="mt-1 font-medium text-slate-800">{item.visibility === "WORKSPACE_SHARED" ? "Shared with authorized workspace members" : "Private to you"}</dd></div>
                   <div><dt className="text-xs text-slate-500">Product area</dt><dd className="mt-1 font-medium text-slate-800">{humanize(item.product_area_code)}</dd></div>
                 </dl>
@@ -697,7 +693,7 @@ export default function FeedbackCentreWorkspace({ mode }: Props) {
                     <div className="mt-4 rounded-xl bg-slate-50 p-4">
                       <div className="text-sm font-semibold text-slate-900">Thank you for your feedback</div>
                       <div className="mt-2 text-sm text-slate-700">Your rating: {satisfaction.rating}/5 · {satisfaction.is_helpful === null ? "Helpfulness not specified" : satisfaction.is_helpful ? "Helpful" : "Not helpful"}</div>
-                      <div className="mt-1 text-xs text-slate-500">Submitted {dateLabel(satisfaction.submitted_at)}</div>
+                      <div className="mt-1 text-xs text-slate-500">Submitted {formatFeedbackUtcDateTime(satisfaction.submitted_at)}</div>
                     </div>
                   ) : (
                     <form onSubmit={handleSatisfaction} className="mt-4 space-y-4">
@@ -739,7 +735,7 @@ export default function FeedbackCentreWorkspace({ mode }: Props) {
                     <div key={entry.id} className="relative border-l border-slate-200 pl-6">
                       <span className={"absolute -left-[5px] top-1.5 h-2.5 w-2.5 rounded-full border-2 border-white " + (entry.kind === "event" ? "bg-slate-400" : "bg-blue-500")} />
                       <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                        <span>{entry.label}</span><span>·</span><span>{dateLabel(entry.createdAt)}</span>
+                        <span>{entry.label}</span><span>·</span><span>{formatFeedbackUtcDateTime(entry.createdAt)}</span>
                       </div>
                       {entry.kind === "message" ? <p className="mt-1 whitespace-pre-wrap text-sm leading-6 text-slate-700">{entry.body}</p> : null}
                     </div>
