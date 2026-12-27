@@ -2203,6 +2203,14 @@ def _enqueue_mt5_agent_acquisition(
     environment = str(getattr(connection.environment, "value", connection.environment)).lower()
     if environment not in {"demo", "live"}:
         raise HTTPException(status_code=422, detail={"code": "mt5_connection_environment_invalid"})
+    if str(current_account.get("environment") or "") != environment:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "mt5_environment_not_verified",
+                "message": "The selected MT5 account environment does not exactly match the persisted Demo/Live connection.",
+            },
+        )
     categories = list(dict.fromkeys(connection.configuration.get("evidence_categories") or []))
     if not categories or set(categories) - MT5_EVIDENCE_CATEGORIES:
         raise HTTPException(status_code=422, detail={"code": "mt5_evidence_scope_invalid"})
