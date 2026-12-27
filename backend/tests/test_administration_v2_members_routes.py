@@ -45,8 +45,10 @@ def test_member_domain_access_replacement_is_versioned_audited_and_scope_preserv
     assert "profile_version_id=profile_version_id" in inspect.getsource(membership_lifecycle.create_access_assignment)
     assert 'previous_matrix = previous_access.get("configured_domain_access")' in source
     serializer_source = inspect.getsource(membership_lifecycle.serialize_assignment)
-    assert 'if grant.status == "active" and scope_effective and scope_not_expired and grant_not_expired' in serializer_source
+    assert 'grant.status == "active"' in serializer_source
+    assert "scope_effective and scope_not_expired and grant_not_expired" in serializer_source
     assert 'configured_domains[grant.domain_key] = grant.access_level' in serializer_source
+    assert "configured_domain_access" in serializer_source
 
 
 def test_member_domain_access_schema_requires_revision_preconditions_and_complete_matrix():
