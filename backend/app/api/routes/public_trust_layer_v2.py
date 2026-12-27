@@ -118,6 +118,7 @@ _PTL_PROVENANCE_READ = _ptl_gate("feature.public_trust.provenance.read")
 _PTL_TRUST_DISCLOSURE_READ = _ptl_gate("feature.public_trust.trust_disclosure.read")
 _PTL_PROFILE_PUBLISH = _ptl_gate("feature.public_trust.profile.publish")
 _PTL_DISCLOSURE_MANAGE = _ptl_gate("feature.public_trust.disclosure.manage")
+_PTL_ACCOUNT_SUBJECT_MANAGE = _ptl_gate("feature.public_trust.account_subject.manage")
 
 # Linking a PTL institution to an IEC identity requires both PTL Operating
 # access (the route policy) and the same IEC read capability/feature gate used
@@ -227,6 +228,7 @@ def post_ptl_account_subject(
     db: Session = Depends(get_db),
     access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.subjects.create")),
     commercial_entitlement_access_1: V2WorkspaceAuthorization = Depends(_PTL_PROFILE_PAGE),
+    commercial_entitlement_access_2: V2WorkspaceAuthorization = Depends(_PTL_ACCOUNT_SUBJECT_MANAGE),
 ):
     """Create a PTL ACCOUNT subject from a verified canonical workspace account."""
     try:
@@ -283,6 +285,7 @@ def post_ptl_subject_activate(
     db: Session = Depends(get_db),
     access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.subjects.activate")),
     commercial_entitlement_access_1: V2WorkspaceAuthorization = Depends(_PTL_PROFILE_PAGE),
+    commercial_entitlement_access_2: V2WorkspaceAuthorization = Depends(_PTL_ACCOUNT_SUBJECT_MANAGE),
 ):
     try:
         return activate_subject(
