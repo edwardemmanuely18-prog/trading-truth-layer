@@ -13628,24 +13628,38 @@
       "route_id": "POST|/api/workspaces/{workspace_id}/public-trust-layer/subjects/{subject_id}/activate|app.api.routes.public_trust_layer_v2.post_ptl_subject_activate",
       "scope_kind": "workspace",
       "elevated_action": null,
-      "commercial_entitlement_key": null,
-      "commercial_resource_type": null,
-      "commercial_resource_key": null,
-      "commercial_gate_status": "fail_closed_unmapped_subject_activation_operation",
-      "implementation_status": "fail_closed_until_approved_operation_mapping",
+      "commercial_entitlement_key": "feature.public_trust.page.fund_institution_strategy_profile.access",
+      "commercial_resource_type": "subdomain",
+      "commercial_resource_key": "public_trust_layer:fund_institution_strategy_profile",
+      "commercial_gate_status": "page_gate_plus_subject_conditional_account_operation_gate",
+      "implementation_status": "account_activation_conditionally_requires_dedicated_manage_operation_non_account_activation_remains_fail_closed",
       "resolved_dependency_names": [
         "_PTL_PROFILE_PAGE"
       ],
-      "additional_commercial_entitlement_key": null,
-      "additional_commercial_resource_type": null,
-      "additional_commercial_resource_key": null,
-      "commercial_gate_review_note": "The page entitlement controls Profile Foundation visibility only and is not operation authority. Subject activation is a distinct mutation with no approved D05 operation key; the service now fails closed when Entitlements V2 is enabled. Do not substitute profile.publish or another broad key without separate approval.",
-      "service_entitlement_keys": [],
+      "additional_commercial_entitlement_key": "feature.public_trust.account_subject.manage",
+      "additional_commercial_resource_type": "operation",
+      "additional_commercial_resource_key": "public_trust_layer:account_subject.manage",
+      "commercial_gate_review_note": "The route-level page gate and ptl.subjects.activate actor policy apply to all subjects. For ACCOUNT subjects only, activate_subject additionally requires the dedicated account-subject manage operation and rechecks that the canonical workspace account remains VERIFIED with an active authoritative provider-connection/provider-source-context binding. Non-account activation remains separately fail-closed pending its approved operation mapping.",
+      "service_entitlement_keys": [
+        "feature.public_trust.page.fund_institution_strategy_profile.access",
+        "feature.public_trust.account_subject.manage"
+      ],
       "commercial_mapping_is_source_contract_only": true,
-      "commercial_enforcement_layer": "fail_closed_or_protective",
+      "commercial_enforcement_layer": "route_and_subject_conditional_service",
       "resolved_commercial_route_dependencies": [],
-      "commercial_expected_resource_mappings": [],
-      "commercial_mapping_validation_status": "not_database_verified_catalogue_reserved"
+      "commercial_expected_resource_mappings": [
+        {
+          "entitlement_key": "feature.public_trust.page.fund_institution_strategy_profile.access",
+          "resource_type": "subdomain",
+          "resource_key": "public_trust_layer:fund_institution_strategy_profile"
+        },
+        {
+          "entitlement_key": "feature.public_trust.account_subject.manage",
+          "resource_type": "operation",
+          "resource_key": "public_trust_layer:account_subject.manage"
+        }
+      ],
+      "commercial_mapping_validation_status": "source_mapping_declared_pending_database_validation"
     },
     {
       "method": "GET",
@@ -14870,7 +14884,8 @@
         "get_v2_workspace_authorization",
         "post_ptl_account_subject",
         "require_route_policy_ptl_subjects_create",
-        "_PTL_PROFILE_PAGE"
+        "_PTL_PROFILE_PAGE",
+        "_PTL_ACCOUNT_SUBJECT_MANAGE"
       ],
       "policy_id": "ptl.subjects.create",
       "required_domain": "public_trust_layer",
@@ -14880,26 +14895,42 @@
       "route_id": "POST|/api/workspaces/{workspace_id}/public-trust-layer/subjects/account|app.api.routes.public_trust_layer_v2.post_ptl_account_subject",
       "scope_kind": "workspace",
       "elevated_action": null,
-      "commercial_entitlement_key": null,
-      "commercial_resource_type": null,
-      "commercial_resource_key": null,
-      "commercial_gate_status": "fail_closed_account_subject_creation_operation_unmapped",
-      "implementation_status": "fail_closed_until_approved_account_subject_operation_mapping",
+      "commercial_entitlement_key": "feature.public_trust.page.fund_institution_strategy_profile.access",
+      "commercial_resource_type": "subdomain",
+      "commercial_resource_key": "public_trust_layer:fund_institution_strategy_profile",
+      "commercial_gate_status": "page_and_dedicated_account_operation_gates",
+      "implementation_status": "dedicated_account_subject_operation_mapped_workspace_grant_pending",
       "resolved_dependency_names": [
-        "_PTL_PROFILE_PAGE"
+        "_PTL_PROFILE_PAGE",
+        "_PTL_ACCOUNT_SUBJECT_MANAGE"
       ],
-      "additional_commercial_entitlement_key": null,
-      "additional_commercial_resource_type": null,
-      "additional_commercial_resource_key": null,
-      "commercial_gate_review_note": "Account-subject creation remains explicitly blocked until a dedicated approved D05 commercial operation key exists. Do not substitute profile page access or the generic subject-creation key.",
-      "service_entitlement_keys": [],
+      "additional_commercial_entitlement_key": "feature.public_trust.account_subject.manage",
+      "additional_commercial_resource_type": "operation",
+      "additional_commercial_resource_key": "public_trust_layer:account_subject.manage",
+      "commercial_gate_review_note": "Account-subject linking is separately gated by the canonical workspace account-management operation entitlement in addition to the PTL profile page gate and ptl.subjects.create actor policy. Service creation independently rechecks VERIFIED identity, active authoritative binding, workspace/account identity and duplicate linkage. This operation does not connect providers, modify grants or reconcile broker accounts.",
+      "service_entitlement_keys": [
+        "feature.public_trust.page.fund_institution_strategy_profile.access",
+        "feature.public_trust.account_subject.manage"
+      ],
       "commercial_mapping_is_source_contract_only": true,
-      "commercial_enforcement_layer": "fail_closed_or_protective",
+      "commercial_enforcement_layer": "route_and_service",
       "resolved_commercial_route_dependencies": [
-        "_PTL_PROFILE_PAGE"
+        "_PTL_PROFILE_PAGE",
+        "_PTL_ACCOUNT_SUBJECT_MANAGE"
       ],
-      "commercial_expected_resource_mappings": [],
-      "commercial_mapping_validation_status": "not_database_verified_catalogue_reserved"
+      "commercial_expected_resource_mappings": [
+        {
+          "entitlement_key": "feature.public_trust.page.fund_institution_strategy_profile.access",
+          "resource_type": "subdomain",
+          "resource_key": "public_trust_layer:fund_institution_strategy_profile"
+        },
+        {
+          "entitlement_key": "feature.public_trust.account_subject.manage",
+          "resource_type": "operation",
+          "resource_key": "public_trust_layer:account_subject.manage"
+        }
+      ],
+      "commercial_mapping_validation_status": "source_mapping_declared_pending_database_validation"
     },
     {
       "method": "POST",
@@ -21189,6 +21220,59 @@
         "Only the six FC-P05 routes were added to current-main inventory; the removed Windows Agent and native connector control-plane routes remain excluded.",
         "AI assessment records remain pending human review; customer-reported sentiment is never overwritten.",
         "The production migration remains staged for the pre-deploy gate and has passed on an isolated production-derived Neon branch."
+      ]
+    },
+    {
+      "date": "2026-12-27",
+      "change": "ptl_account_subject_operation_entitlement_and_profile_reconciliation",
+      "source_artifact": "PTL canonical Account subject linking, eight-section account profiles and twelve-pillar account directory",
+      "prior_router_registration_count": 64,
+      "router_registration_count": 64,
+      "prior_route_registration_count": 752,
+      "route_registration_count": 752,
+      "prior_unique_method_path_count": 748,
+      "unique_method_path_count": 748,
+      "changed_routes": [
+        "POST|/api/workspaces/{workspace_id}/public-trust-layer/subjects/account|app.api.routes.public_trust_layer_v2.post_ptl_account_subject",
+        "POST|/api/workspaces/{workspace_id}/public-trust-layer/subjects/{subject_id}/activate|app.api.routes.public_trust_layer_v2.post_ptl_subject_activate"
+      ],
+      "added_active_routes": [],
+      "policy_bindings": {
+        "account_subject_creation": {
+          "actor_policy": "ptl.subjects.create",
+          "workspace_capabilities": [
+            "feature.public_trust.page.fund_institution_strategy_profile.access",
+            "feature.public_trust.account_subject.manage"
+          ],
+          "resource_mappings": [
+            {
+              "entitlement_key": "feature.public_trust.page.fund_institution_strategy_profile.access",
+              "resource_type": "subdomain",
+              "resource_key": "public_trust_layer:fund_institution_strategy_profile"
+            },
+            {
+              "entitlement_key": "feature.public_trust.account_subject.manage",
+              "resource_type": "operation",
+              "resource_key": "public_trust_layer:account_subject.manage"
+            }
+          ],
+          "output": "Creates a PTL ACCOUNT subject only from the same-workspace VERIFIED canonical workspace account with an active authoritative provider binding. No provider connection, source grant, credential or broker reconciliation mutation."
+        },
+        "account_subject_activation": {
+          "actor_policy": "ptl.subjects.activate",
+          "workspace_capabilities": [
+            "feature.public_trust.page.fund_institution_strategy_profile.access",
+            "feature.public_trust.account_subject.manage"
+          ],
+          "enforcement": "The dedicated account-subject operation is evaluated conditionally by the service only for ACCOUNT subjects. Every activation repeats canonical account identity and authoritative binding checks. Other subject types retain their existing fail-closed activation contract."
+        }
+      },
+      "notes": [
+        "No routes were added; only route-to-commercial-entitlement metadata was reconciled.",
+        "Account subjects are initialized with all eight account profile sections and can use all twelve canonical pillar shells.",
+        "The current institution/IEC-bound claim projection is deliberately not requested for ACCOUNT subjects; no institution claim data is inherited.",
+        "The operation entitlement definition, exact validated live resource mapping and workspace 1 manual grant must pass the dedicated SQL preflight/apply/postcheck before production linking is enabled.",
+        "No plan-version, approved plan-entitlement value, subscription, provider connection, source binding or unverified account record is changed by this reconciliation."
       ]
     }
   ]
