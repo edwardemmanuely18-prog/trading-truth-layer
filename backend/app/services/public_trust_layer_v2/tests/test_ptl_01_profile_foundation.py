@@ -842,16 +842,24 @@ def test_account_subject_activation_rechecks_identity_and_binding_state(
     assert persisted.profile_status == "DRAFT"
 
 
-def test_account_profile_configuration_is_identity_only():
-    included, order = validate_profile_sections(
-        "ACCOUNT",
-        ["account_identity"],
-        ["account_identity"],
-    )
-    assert included == ["account_identity"]
-    assert order == ["account_identity"]
+def test_account_profile_configuration_exposes_all_eight_account_sections():
+    expected = [
+        "account_identity",
+        "account_provider",
+        "account_association",
+        "account_ownership",
+        "account_mandate",
+        "account_connections",
+        "account_documents",
+        "account_access_disclosure",
+    ]
+    included, order = validate_profile_sections("ACCOUNT", expected, expected)
+    assert included == expected
+    assert order == expected
     with pytest.raises(ValueError):
         validate_profile_sections("ACCOUNT", ["institutional_identity"], ["institutional_identity"])
+    with pytest.raises(ValueError):
+        validate_profile_sections("ACCOUNT", ["account_identity", "governance"], ["account_identity", "governance"])
 
 
 def test_account_activation_sql_locks_canonical_identity_and_active_binding_rows():
