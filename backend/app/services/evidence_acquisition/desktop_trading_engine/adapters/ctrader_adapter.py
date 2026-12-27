@@ -215,6 +215,7 @@ class _CTraderOpenApiClient:
         self._selected_account: dict[str, Any] | None = None
         self._account_list: list[dict[str, Any]] = []
         self._asset_names_by_id: dict[int, str] = {}
+        self._asset_catalog_account_id: str | None = None
         self._asset_catalog_loaded = False
         self._spot_cache: dict[int, dict[str, Any]] = {}
         self._spot_symbols_by_id: dict[int, str] = {}
@@ -316,9 +317,17 @@ class _CTraderOpenApiClient:
         except (TypeError, ValueError, OverflowError):
             return None
 
+        account_id = str(self._selected_account["account_id"])
+        if self._asset_catalog_account_id != account_id:
+            # One native client can be rebound after OAuth account selection.
+            # Never reuse another account's asset IDs in that case.
+            self._asset_names_by_id = {}
+            self._asset_catalog_account_id = account_id
+            self._asset_catalog_loaded = False
+
         if not self._asset_catalog_loaded:
             request = self.ProtoOAAssetListReq()
-            request.ctidTraderAccountId = int(self._selected_account["account_id"])
+            request.ctidTraderAccountId = int(account_id)
             try:
                 response = self._send(request)
             except Exception:
