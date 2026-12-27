@@ -50,13 +50,15 @@ function Status({ value }: { value: string }) {
   );
 }
 
-function CapabilityName({ code, description, sensitive }: { code: string; description?: string; sensitive?: boolean }) {
+function CapabilityName({ code, description, sensitive, active = false }: { code: string; description?: string; sensitive?: boolean; active?: boolean }) {
   return (
     <div className="min-w-0">
       <div className="font-semibold text-slate-950">{feedbackCapabilityLabel(code)}</div>
       <p className="mt-1 text-xs leading-5 text-slate-600">{feedbackCapabilityDescription(code, description)}</p>
       {feedbackCapabilityIsSensitive(code, Boolean(sensitive)) ? (
-        <span className="mt-2 inline-flex rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-[10px] font-semibold text-amber-800">Independent approval required</span>
+        <span className={"mt-2 inline-flex rounded-full border px-2.5 py-1 text-[10px] font-semibold " + (active ? "border-emerald-200 bg-emerald-50 text-emerald-800" : "border-amber-200 bg-amber-50 text-amber-800")}>
+          {active ? "Independently approved" : "Independent approval required"}
+        </span>
       ) : null}
     </div>
   );
@@ -303,7 +305,7 @@ export default function TTLStaffAccessManagement() {
               </button>
             </form>
             <div className="mt-5 rounded-xl border border-blue-100 bg-blue-50 px-4 py-3 text-xs leading-5 text-blue-900">
-              <strong>Need to administer staff?</strong> Request <strong>Staff access administration</strong>. The first request is reviewed by the separately designated bootstrap reviewer.
+              <strong>Need to administer staff?</strong> Request <strong>Staff access administration</strong>. Each grant requires approval from a different active access manager.
             </div>
           </div>
 
@@ -325,7 +327,7 @@ export default function TTLStaffAccessManagement() {
                   <div className="space-y-2">
                     {group.capabilities.map((item) => (
                       <div key={item.code} className="flex items-start justify-between gap-3 rounded-xl border border-slate-100 p-3 transition hover:border-slate-200 hover:bg-slate-50/70">
-                        <CapabilityName code={item.code} description={item.description} sensitive={item.sensitive} />
+                        <CapabilityName code={item.code} description={item.description} sensitive={item.sensitive} active={item.active} />
                         <Status value={item.active ? "ACTIVE" : "INACTIVE"} />
                       </div>
                     ))}
@@ -407,7 +409,7 @@ export default function TTLStaffAccessManagement() {
                     <article key={grant.grant_id} className="rounded-2xl border border-slate-200 p-4 sm:p-5">
                       <div className="flex flex-wrap items-start justify-between gap-3">
                         <div>
-                          <CapabilityName code={grant.capability_code} description={grant.capability_description} />
+                          <CapabilityName code={grant.capability_code} description={grant.capability_description} active={grant.grant_status === "ACTIVE"} />
                           <p className="mt-3 text-xs text-slate-500">Requested by TTL user #{grant.user_id} · {dateLabel(grant.created_at)}</p>
                         </div>
                         <Status value={grant.grant_status} />
@@ -450,7 +452,7 @@ export default function TTLStaffAccessManagement() {
                   {activeGrants.map((grant) => (
                     <article key={grant.grant_id} className="rounded-xl border border-slate-200 p-4">
                       <div className="flex items-start justify-between gap-3">
-                        <CapabilityName code={grant.capability_code} description={grant.capability_description} />
+                        <CapabilityName code={grant.capability_code} description={grant.capability_description} active={grant.effective_status === "ACTIVE"} />
                         <Status value={grant.effective_status} />
                       </div>
                       <p className="mt-2 text-xs text-slate-500">TTL user #{grant.user_id} · Expires {dateLabel(grant.expires_at)}</p>

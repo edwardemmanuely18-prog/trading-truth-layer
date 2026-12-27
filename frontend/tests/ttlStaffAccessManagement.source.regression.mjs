@@ -28,4 +28,7 @@ for (const token of [
 assert.ok(navbar.includes("TTL Staff Access"));
 assert.ok(route.includes("TTLStaffAccessManagement"));
 assert.ok(!component.includes("workspace_id"));
+assert.ok(component.includes('active={item.active}'), "capability overview must pass the actual grant state into the sensitive-permission badge");
+assert.ok(component.includes('active ? "Independently approved" : "Independent approval required"'), "sensitive badge must distinguish an active approved grant from a permission still awaiting approval");
+assert.ok(component.includes("Each grant requires approval from a different active access manager."), "request guidance must describe the continuing independent-approval rule");
 console.log("TTL Staff Access Management source regression: PASS");
