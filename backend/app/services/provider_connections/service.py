@@ -7974,14 +7974,17 @@ class ProviderConnectionsService:
             provider_connection_metering_enabled,
         )
 
-        metering_enabled = provider_connection_metering_enabled()
-        # Preserve the established non-metered engine startup sequence while
-        # moving V2 metered startup behind the durable capacity reservation.
-        if not metering_enabled and not defer_runtime_activation:
-            self._ensure_desktop_engine_running()
-
         provider_key = " ".join(provider.strip().lower().split())
         provider = provider.strip()
+        agent_native_mt5 = provider_key in {"metatrader 5", "metatrader5", "mt5"} and not credential_reference
+
+        metering_enabled = provider_connection_metering_enabled()
+        # Preserve the established non-metered startup sequence for hosted
+        # providers. Native MT5 is created inert on the API host; the approved
+        # Windows Agent owns the terminal session and starts only after the
+        # exact adapter's certification gate passes at acquisition time.
+        if not metering_enabled and not defer_runtime_activation and not agent_native_mt5:
+            self._ensure_desktop_engine_running()
         native_connector_deferred = False
         if defer_runtime_activation and provider_key in {"ctrader", "c trader"}:
             if (
@@ -8066,7 +8069,6 @@ class ProviderConnectionsService:
             )):
                 raise ValueError("Server-held enrollment material is not accepted outside deferred enrollment finalization.")
 
-        agent_native_mt5 = provider_key in {"metatrader 5", "metatrader5", "mt5"} and not credential_reference
         # Browser/API credential validation remains strict. Enrollment OAuth
         # tokens arrive through the separate server-only argument above and
         # are merged only into the in-memory runtime credential dictionary.
@@ -8080,7 +8082,21 @@ class ProviderConnectionsService:
             # native connector finalization intentionally has no OAuth tokens.
             desktop_credentials.update(token_bundle)
         connection_name = " ".join(connection_name.strip().split())
-        if native_connector_deferred:
+        if agent_native_mt5:
+            # The Windows Agent attaches to the customer's existing MT5
+            # process. It is not a legacy broker bridge and must not wait for
+            # an MQL/HTTP bridge pairing token.
+            pairing_supported = False
+            bridge_required = False
+            waiting_for_bridge = False
+            bridge_configuration = {
+                "mode": "native_windows_agent",
+                "name": "TTL Windows Agent",
+                "version": None,
+                "pairing_supported": False,
+                "pairing_state": BridgePairingState.NOT_APPLICABLE.value,
+            }
+        elif native_connector_deferred:
             # Native enrollment has already paired the customer's connector
             # with an Ed25519 proof. Do not create a second legacy bridge token
             # or leave the canonical connection waiting for an MQL/HTTP bridge.
@@ -8302,7 +8318,7 @@ class ProviderConnectionsService:
         if staged_existing is not None:
             return self._existing_desktop_create_response(staged_existing, workspace_id=workspace_id)
 
-        if staged and not defer_runtime_activation:
+        if staged and not defer_runtime_activation and not agent_native_mt5:
             try:
                 self._ensure_desktop_engine_running()
             except Exception:

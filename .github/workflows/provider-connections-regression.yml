@@ -18,6 +18,11 @@ on:
       - "backend/tests/provider_connections/test_ctrader_token_lifecycle.py"
       - "backend/tests/provider_connections/test_ctrader_desktop_pipeline.py"
       - "backend/app/services/evidence_acquisition/desktop_trading_engine/**"
+      - "backend/app/api/routes/ttl_windows_agent_v1.py"
+      - "backend/app/services/authorization_v2/route_policy_inventory.json"
+      - "backend/tests/ttl_windows_agent_v1/**"
+      - "backend/tests/test_a0_3_route_policy_registry.py"
+      - "backend/tests/provider_connections/test_desktop_agent_binding.py"
       - "backend/app/api/acquisition_entitlement.py"
       - "backend/tests/desktop_trading_engine/test_ctrader_adapter.py"
       - "backend/tests/billing_v2_batch_2_4_3_2/test_acquisition_entitlement_guard.py"
@@ -39,7 +44,10 @@ on:
       - "backend/requirements.txt"
       - "backend/tests/gateway_engine/**"
       - "backend/tests/billing_v2_batch_2_4_3_2/test_acquisition_entitlement_guard.py"
+      - "backend/tests/ttl_windows_agent_v1/**"
+      - "backend/tests/test_a0_3_route_policy_registry.py"
       - "backend/tests/provider_connections/**"
+      - "backend/app/services/authorization_v2/route_policy_inventory.json"
       - "frontend/src/app/workspace/**/provider-connections/**"
       - "frontend/src/components/provider-connections/**"
       - "frontend/src/app/ctrader/oauth/callback/**"
@@ -94,6 +102,8 @@ jobs:
             tests/provider_connections/test_provider_credential_rotation_persistence.py \
             tests/provider_connections/test_tradestation_desktop_client.py \
             tests/provider_connections/test_provider_enrollment_v2.py \
+            tests/provider_connections/test_desktop_agent_binding.py \
+            tests/ttl_windows_agent_v1/test_mt5_certification_gate.py \
             tests/gateway_engine/test_provider_runtime_parity.py \
             tests/universal_evidence_adapter/test_workspace_scoped_deduplicator.py \
             -q
@@ -131,6 +141,7 @@ jobs:
         run: |
           npx eslint \
             'src/app/workspace/[workspaceId]/provider-connections/desktop/new/page.tsx' \
+            src/components/provider-connections/MT5EnrollmentDesktopPanel.tsx \
             src/components/provider-connections/forms/desktop_engine/providers/TradeStationForm.tsx
 
       - name: TypeScript validation

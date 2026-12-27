@@ -233,8 +233,11 @@ def _discover_selected_terminal(
 
     if selected_snapshot.connection_state != "connected":
         raise MT5AcquisitionError("mt5_terminal_disconnected", "The selected MT5 trading account is not connected.")
-    if selected_snapshot.environment not in {"unknown", selection["environment"]}:
-        raise MT5AcquisitionError("mt5_environment_mismatch", "The running MT5 account environment does not match the selected Demo or Live connection.")
+    if selected_snapshot.environment != selection["environment"]:
+        raise MT5AcquisitionError(
+            "mt5_environment_not_verified",
+            "The running MT5 account environment could not be confirmed as the selected Demo or Live environment. Choose an account with a verified environment and refresh inventory.",
+        )
 
     # Verify that the same process still owns the selected executable immediately
     # before initializing the terminal API. This closes the discovery/attach race.
@@ -344,6 +347,7 @@ def execute_mt5_agent_command(command: Mapping[str, Any], state_store: AgentStat
             "operation": "acquire",
             "verified": True,
             "account_ref": selection["account_ref"],
+            "environment": selection["environment"],
             "account_label": account_metadata["account_label"],
             "evidence_sha256": hashlib.sha256(encoded).hexdigest(),
             "evidence_bytes": len(encoded),
