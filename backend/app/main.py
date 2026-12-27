@@ -189,6 +189,7 @@ from app.api.routes import trust_intelligence_v2
 from app.api.routes import dashboard_v2
 from app.api.routes.public_trust_layer_v2 import router as public_trust_layer_v2_router
 from app.api.routes.institutional_profile_intelligence_v2 import router as institutional_profile_intelligence_v2_router
+from app.api.routes.ptl_account_intelligence_v2 import router as ptl_account_intelligence_v2_router
 from app.api.routes.ptl_entity_discovery_v2 import router as ptl_entity_discovery_v2_router
 from app.api.routes.ptl_governance_v2 import router as ptl_governance_v2_router
 from app.api.routes.ptl_recipient_access_v2 import router as ptl_recipient_access_v2_router
@@ -760,6 +761,7 @@ app.include_router(dashboard_v2.router, prefix="/api")
 # Public Trust Layer profile, publication governance and opaque recipient access.
 app.include_router(public_trust_layer_v2_router, prefix="/api")
 app.include_router(institutional_profile_intelligence_v2_router, prefix="/api")
+app.include_router(ptl_account_intelligence_v2_router, prefix="/api")
 app.include_router(ptl_entity_discovery_v2_router, prefix="/api")
 app.include_router(ptl_governance_v2_router, prefix="/api")
 app.include_router(ptl_recipient_access_v2_router, prefix="/api")
