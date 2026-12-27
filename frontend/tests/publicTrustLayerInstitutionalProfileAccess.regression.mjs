@@ -78,7 +78,9 @@ check(presentation.includes("INSTITUTION_NAVIGATION"), "institutional subject na
 check(presentation.includes("ACCOUNT_NAVIGATION"), "account subject navigation is declared independently");
 check(presentation.includes("getPTLPillarDirectoryHref"), "institutional profile links to the canonical pillar directory");
 check(presentation.includes("getPTLPillarProfileHref"), "mapped claims link to their exact canonical pillar profile");
-check(presentation.includes("ACCOUNT_NAVIGATION") && presentation.includes("!isAccount"), "account presentation does not offer institutional pillar navigation");
+check(presentation.includes("ACCOUNT_NAVIGATION"), "account subject navigation remains distinct from institutional navigation");
+check(!presentation.includes("!isAccount ? ("), "Account subjects share access to the twelve-pillar directory");
+check(presentation.includes("Pillar profiles"), "all active subject profiles expose the canonical pillar navigation");
 check(ptlRoutes.every((route) => route.includes("feature.public_trust.page.fund_institution_strategy_profile.access")), "pillar routes retain the established PTL entitlement");
 
 // Subject profile projections remain exact, read-only and failure-isolated.
