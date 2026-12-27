@@ -310,7 +310,7 @@ export default function ProviderConnectionsEngineClient({ engine }: { engine: Pr
             // cTrader remains the direct OAuth path; MT5 is now enabled through
             // the consent-gated native Windows Agent enrollment workflow. Other
             // Agent-dependent providers remain out of the live release.
-            .filter((item) => engine !== "desktop" || isLiveDesktopProviderName(item.name))
+            .filter((item) => engine !== "desktop" || isLiveDesktopProviderName(item.name));
         const unique = new Map<string, EvidenceAcquisitionProviderDefinition>();
         entries.forEach((item) => {
             const key = item.name.trim().toLowerCase();
