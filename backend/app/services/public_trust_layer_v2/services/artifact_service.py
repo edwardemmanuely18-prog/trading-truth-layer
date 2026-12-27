@@ -65,6 +65,7 @@ from app.services.artifact_integrity_v2.public_verification import (
     _public_verification_enabled,
     ensure_public_artifact_verification,
 )
+from app.services.artifact_integrity_v2.verification import ArtifactIntegrityVerificationError, verify_registered_artifact
 from app.services.artifact_integrity_v2.ptl_integration import (
     PTLArtifactIntegrityError,
     build_ptl_registration_request,
@@ -1249,6 +1250,7 @@ def load_recipient_artifact_bytes(
     workspace_id: int,
     artifact_id: UUID,
     artifact_version: int,
+    integrity_session: Session,
     shared_store: Any | None = None,
 ) -> tuple[dict[str, Any], bytes]:
     """Read one exact allocator-scoped private artifact for a redeemed recipient grant.
@@ -1280,6 +1282,49 @@ def load_recipient_artifact_bytes(
         or row.external_access_enabled is not False
     ):
         raise PTLArtifactNotFound("This exact artifact version is not approved for allocator recipient file access.")
+
+    # AIV2 signature/trust verification is independent of the private object
+    # hash check below. Recipient downloads require both to succeed.
+    if (
+        row.integrity_artifact_id is None
+        or row.integrity_artifact_version is None
+        or not re.fullmatch(r"[0-9a-f]{64}", str(row.integrity_manifest_sha256 or "").lower())
+    ):
+        raise PTLArtifactSourceUnavailable("The exact PTL artifact version has no complete AIV2 registration link.")
+    try:
+        integrity = verify_registered_artifact(
+            integrity_session,
+            workspace_id=int(workspace_id),
+            artifact_id=str(row.integrity_artifact_id),
+            artifact_version=int(row.integrity_artifact_version),
+            expected_manifest_sha256=str(row.integrity_manifest_sha256).lower(),
+            expected_fields={
+                "artifact_version": int(row.artifact_version),
+                "producer_domain": "PUBLIC_TRUST_LAYER",
+                "producer_kind": str(row.artifact_type or "").upper(),
+                "producer_artifact_ref": str(row.artifact_id),
+                "producer_version": "PTL_ARTIFACT_SERVICE/1.0.0",
+                "artifact_role": "PTL_INTERNAL_ARTIFACT",
+                "classification": str(row.classification or "").upper(),
+                "file_name": str(row.file_name or ""),
+                "media_type": str(row.media_type or "").lower(),
+                "byte_length": int(row.byte_length),
+                "content_sha256": str(row.content_sha256 or "").lower(),
+            },
+        )
+    except ArtifactIntegrityVerificationError as exc:
+        raise PTLArtifactSourceUnavailable(
+            "The exact PTL artifact version failed AIV2 signature or manifest verification."
+        ) from exc
+    if (
+        integrity.get("verification_status") != "VERIFIED"
+        or integrity.get("signature_valid") is not True
+        or integrity.get("signing_key_trusted_at_issuance") is not True
+        or str(integrity.get("manifest_sha256") or "").lower() != str(row.integrity_manifest_sha256).lower()
+        or str(integrity.get("content_sha256") or "").lower() != str(row.content_sha256).lower()
+        or int(integrity.get("byte_length") or -1) != int(row.byte_length)
+    ):
+        raise PTLArtifactSourceUnavailable("The PTL artifact does not reconcile to a trusted AIV2 signature.")
     if row.artifact_type == "ALLOCATOR_DUE_DILIGENCE_REPORT":
         if row.media_type != "application/pdf" or not str(row.file_name or "").lower().endswith(".pdf"):
             raise PTLArtifactNotFound("The requested due-diligence artifact is not a PDF.")
