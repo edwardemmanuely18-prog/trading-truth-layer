@@ -815,7 +815,7 @@ export default function ProfileFoundationWorkspace({ workspaceId }: { workspaceI
           </div>
           <h1 className="mt-2 text-2xl font-semibold tracking-[-0.035em] text-slate-950">Fund / Institution &amp; Strategy Profile</h1>
           <p className="mt-2 text-sm leading-6 text-slate-600">
-            Define institution, fund and strategy subjects, inspect canonical workspace accounts and prepare internal profile drafts.
+            Define institution, fund, strategy and account subjects, inspect canonical workspace accounts and prepare internal profile drafts.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -1042,7 +1042,7 @@ export default function ProfileFoundationWorkspace({ workspaceId }: { workspaceI
 
       {newSubjectOpen ? (
         <div ref={newSubjectFormRef} id="ptl-new-subject-form" className="scroll-mt-6">
-          <SectionCard title="Create a profile subject" description="Create an Institution, Fund or Strategy from declared details, or prepare to link an Account to an existing canonical workspace identity.">
+          <SectionCard title="Create a profile subject" description="Create an Institution, Fund or Strategy from declared details, or link an Account to an existing verified canonical workspace identity.">
             <form onSubmit={submitNewSubject} className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
               <label className="space-y-1 text-xs font-medium text-slate-700">
                 Subject type
@@ -1198,7 +1198,7 @@ export default function ProfileFoundationWorkspace({ workspaceId }: { workspaceI
       <div className="grid gap-5 xl:grid-cols-[minmax(280px,0.82fr)_minmax(0,1.7fr)]">
         <SectionCard
           title="Profile subjects"
-          description="Institution, fund and strategy identities remain separate records and are never merged into one performance or trust profile."
+          description="Institution, fund, strategy and account identities remain separate records and are never merged into one performance or trust profile."
           className="xl:sticky xl:top-4 xl:flex xl:h-[calc(100vh-7rem)] xl:min-h-[28rem] xl:flex-col xl:overflow-hidden"
         >
           {loading ? (
@@ -1207,7 +1207,7 @@ export default function ProfileFoundationWorkspace({ workspaceId }: { workspaceI
             <div className="rounded-xl border border-dashed border-slate-300 px-4 py-8 text-center">
               <Building2 className="mx-auto h-6 w-6 text-slate-400" />
               <p className="mt-2 text-sm font-semibold text-slate-800">No profile subjects yet</p>
-              <p className="mt-1 text-xs text-slate-500">Create an institution, fund or strategy to begin its internal profile.</p>
+              <p className="mt-1 text-xs text-slate-500">Create an institution, fund, strategy or link an account to begin its internal profile.</p>
             </div>
           ) : (
             <div className="space-y-2 overflow-y-auto pr-1 xl:min-h-0 xl:flex-1">
