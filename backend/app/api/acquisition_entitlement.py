@@ -196,13 +196,7 @@ def ensure_acquisition_engine_entitlement(
     Synchronization and evidence acquisition must continue to use
     ensure_acquisition_adapter_access, which adds the strict readiness checks.
     """
-    entitlements_enabled = entitlements_v2_enabled()
-    requested_adapter_key = str(adapter_key or "").strip()
-    exact_mt5_adapter = requested_adapter_key == MT5_WINDOWS_AGENT_ADAPTER_KEY
-    # MT5's native Agent path is kept fail-closed even while Entitlements V2
-    # plan enforcement is disabled. Engine/adapter certification, immutable
-    # source attestation and exact resource mappings are still mandatory.
-    if not entitlements_enabled and not exact_mt5_adapter:
+    if not entitlements_v2_enabled():
         return None
 
     normalized_engine = normalize_engine_key(engine_key)
