@@ -127,15 +127,36 @@ def test_feedback_context_flags_are_applied_as_transaction_local_sql_parameters(
 
 
 
-def test_feedback_access_audit_context_is_distinct_from_platform_owner_audit_and_feedback_access():
+def test_feedback_access_audit_context_is_one_shot_and_not_persisted_in_session_context():
     session = _verified_platform_session()
 
-    values = set_rls_feedback_access_audit_context(session)
+    enabled = set_rls_feedback_access_audit_context(session, enabled=True)
 
-    assert values["feedback_access_audit"] == "true"
-    assert values["platform_audit_access"] == ""
-    assert values["feedback_platform_access"] == ""
-    assert values["feedback_access_manage"] == ""
+    assert enabled == "true"
+    statement, parameters = session.executed[-1]
+    assert "set_config('ttl.feedback_access_audit', :value, true)" in str(statement)
+    assert parameters == {"value": "true"}
+    assert "feedback_access_audit" not in context_values(session)
+    assert context_values(session)["platform_audit_access"] == ""
+    assert context_values(session)["feedback_platform_access"] == ""
+    assert context_values(session)["feedback_access_manage"] == ""
+
+    disabled = set_rls_feedback_access_audit_context(session, enabled=False)
+
+    assert disabled == ""
+    _, clear_parameters = session.executed[-1]
+    assert clear_parameters == {"value": ""}
+    assert "feedback_access_audit" not in context_values(session)
+
+
+def test_feedback_access_audit_context_requires_verified_internal_user():
+    session = _FakeSession()
+    with pytest.raises(RuntimeError, match="FEEDBACK_ACCESS_AUDIT_REQUIRES_VERIFIED_USER"):
+        set_rls_feedback_access_audit_context(session)
+
+    set_rls_context(session, user_id=17, api_client_id="00000000-0000-4000-8000-000000000001")
+    with pytest.raises(RuntimeError, match="FEEDBACK_ACCESS_AUDIT_REQUIRES_INTERNAL_USER"):
+        set_rls_feedback_access_audit_context(session)
 
 
 def test_feedback_bootstrap_and_manager_contexts_are_mutually_exclusive():
