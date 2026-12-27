@@ -1,15 +1,20 @@
 #property strict
 
-input string BridgeURL =
-   "http://ttl.local/api/evidence-acquisition/mt4-bridge";
+// These values are populated by TTL in the personalized per-connection download.
+// Do not use a generic endpoint or shared bridge credential.
+input string BridgeURL = "";
 
-input string Environment =
-   "development";
+input string Environment = "";
 
-input string BridgeToken = "J_q9K5CBxj9EAI6Auw1gLP0rgP825R2B";
+input string BridgeToken = "";
 
-// Paste the pairing token returned by TTL when the MT4 Provider Connection is created.
-// MT4 remains responsible for broker authentication; TTL only pairs the bridge session.
+input string WorkspaceId = "";
+
+input string ConnectionId = "";
+
+// MT4 remains responsible for broker authentication. This Expert Advisor only
+// reads the already-authenticated terminal session and sends read-only evidence.
+// Add the TTL HTTPS origin shown in the setup instructions to MT4's WebRequest allowlist.
 
 
 input int HeartbeatSeconds = 15;
@@ -118,17 +123,29 @@ bool HttpPost(
          ArraySize(result),
          CP_UTF8
       );
+   if(
+      status < 200
+      ||
+      status >= 300
+      ||
+       StringFind(response, "\"ok\":false") >= 0
+   )
+   {
+      Print(
+         "[TTL MT4 BRIDGE] Request rejected. HTTP=",
+         status,
+         " response=",
+         response
+      );
+      return false;
+   }
 
    Print(
       "[TTL MT4 BRIDGE] HTTP=",
       status
    );
 
-   return (
-      status >= 200
-      &&
-      status < 300
-   );
+   return true;
 }
 
 
@@ -305,6 +322,12 @@ bool SendHeartbeat()
       "\"protocol_version\":\"1.0\","
       "\"bridge_version\":\"1.0\","
       "\"role\":\"terminal\","
+      "\"workspace_id\":\""
+      + JsonEscape(WorkspaceId)
+      + "\",\""
+      "\"connection_id\":\""
+      + JsonEscape(ConnectionId)
+      + "\",\""
       "\"request_id\":\""
       + request_id
       + "\","
@@ -388,6 +411,12 @@ bool SendResponse(
       "\"protocol_version\":\"1.0\","
       "\"bridge_version\":\"1.0\","
       "\"role\":\"terminal\","
+      "\"workspace_id\":\""
+      + JsonEscape(WorkspaceId)
+      + "\",\""
+      "\"connection_id\":\""
+      + JsonEscape(ConnectionId)
+      + "\",\""
       "\"request_id\":\""
       + NewRequestId()
       + "\","
@@ -1226,6 +1255,12 @@ void PollBridge()
       "\"protocol_version\":\"1.0\","
       "\"bridge_version\":\"1.0\","
       "\"role\":\"terminal\","
+      "\"workspace_id\":\""
+      + JsonEscape(WorkspaceId)
+      + "\",\""
+      "\"connection_id\":\""
+      + JsonEscape(ConnectionId)
+      + "\",\""
       "\"request_id\":\""
       + request_id
       + "\","
@@ -1301,6 +1336,24 @@ void PollBridge()
 
 int OnInit()
 {
+     if(
+        StringLen(BridgeURL) == 0
+        || StringLen(BridgeToken) < 32
+        || StringLen(WorkspaceId) == 0
+        || StringLen(ConnectionId) == 0
+        || (Environment != "development" && Environment != "production")
+     )
+     {
+        Print("[TTL MT4 BRIDGE] Setup is incomplete. Download the personalized EA from the matching TTL Provider Connection.");
+        return INIT_PARAMETERS_INCORRECT;
+     }
+
+     if(StringFind(BridgeURL, "https://") != 0)
+     {
+        Print("[TTL MT4 BRIDGE] The configured bridge endpoint must use HTTPS.");
+        return INIT_PARAMETERS_INCORRECT;
+     }
+
     MathSrand(
        GetTickCount()
     );

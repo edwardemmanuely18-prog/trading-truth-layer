@@ -7,10 +7,11 @@ only by a separately configured reviewer account.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
-from typing import Any, Literal
+from typing import Any, Iterator, Literal
 
-from sqlalchemy import or_
+from sqlalchemy import or_, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -49,6 +50,29 @@ MAX_ACCESS_MANAGER_DAYS = 90
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _transaction_now(db: Session) -> datetime:
+    """Return PostgreSQL's transaction timestamp used by database guard triggers."""
+    value = db.execute(text("SELECT transaction_timestamp()")).scalar_one()
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+@contextmanager
+def _staff_access_audit_write(db: Session) -> Iterator[None]:
+    """Permit one allow-listed staff-access audit INSERT, then clear the scope."""
+    set_rls_feedback_access_audit_context(db, enabled=True)
+    try:
+        yield
+    finally:
+        # After a failed PostgreSQL flush, SQLAlchemy marks the transaction
+        # inactive and rejects further SQL until rollback. In that case the
+        # transaction-local GUC is cleared by rollback; on a healthy transaction
+        # clear it explicitly before any subsequent statements/commit.
+        if db.is_active:
+            set_rls_feedback_access_audit_context(db, enabled=False)
 
 
 def _require_verified_user(db: Session, user_id: int) -> User:
@@ -171,22 +195,22 @@ def request_staff_access(
     # Flush the grant before opening the narrowly scoped audit INSERT policy.
     # This keeps the grant transition/row-write path separate from its audit
     # record and ensures the audit scope is installed only after the row exists.
-    set_rls_feedback_access_audit_context(db)
-    log_audit_event(
-        db,
-        event_type="TTL_STAFF_ACCESS_REQUESTED",
-        entity_type="ttl_feedback_platform_access_grant",
-        entity_id=str(row.grant_id),
-        actor_id=str(user_id),
-        provenance_scope="PLATFORM",
-        new_state={
-            "user_id": user_id,
-            "capability_code": capability,
-            "grant_status": "PENDING",
-        },
-        metadata={"dual_control_required": capability in DUAL_CONTROL_CAPABILITIES},
-        commit=False,
-    )
+    with _staff_access_audit_write(db):
+        log_audit_event(
+            db,
+            event_type="TTL_STAFF_ACCESS_REQUESTED",
+            entity_type="ttl_feedback_platform_access_grant",
+            entity_id=str(row.grant_id),
+            actor_id=str(user_id),
+            provenance_scope="PLATFORM",
+            new_state={
+                "user_id": user_id,
+                "capability_code": capability,
+                "grant_status": "PENDING",
+            },
+            metadata={"dual_control_required": capability in DUAL_CONTROL_CAPABILITIES},
+            commit=False,
+        )
     db.commit()
     db.refresh(row)
     return _grant_payload(row, now=now)
@@ -288,6 +312,10 @@ def decide_staff_access_request(
 ) -> dict[str, Any]:
     """Approve or reject one pending request, with no self-approval path."""
     _require_verified_user(db, reviewer_user_id)
+    # The database guard validates expiry against PostgreSQL now(), which is
+    # transaction_timestamp(). Use the same clock to avoid a Python wall-clock
+    # value landing milliseconds beyond the strict 90-day bootstrap ceiling.
+    now = _transaction_now(db)
     if decision not in {"APPROVE", "REJECT"}:
         raise ValueError("TTL_STAFF_ACCESS_DECISION_INVALID")
     normalized_reason = str(decision_reason or "").strip()
@@ -306,7 +334,6 @@ def decide_staff_access_request(
             configured_id = None
         if configured_id != int(reviewer_user_id):
             raise FeedbackAccessDenied("TTL_STAFF_ACCESS_BOOTSTRAP_REVIEWER_REQUIRED")
-        now = _utcnow()
         another_manager = (
             db.query(FeedbackPlatformAccessGrantV1)
             .filter(
@@ -341,7 +368,6 @@ def decide_staff_access_request(
     if review_mode == "BOOTSTRAP" and row.capability_code != "feedback.access.manage":
         raise FeedbackAccessDenied("TTL_STAFF_ACCESS_BOOTSTRAP_SCOPE_RESTRICTED")
 
-    now = _utcnow()
     if decision == "APPROVE":
         expired_query = db.query(FeedbackPlatformAccessGrantV1).filter(
             FeedbackPlatformAccessGrantV1.capability_code == row.capability_code,
@@ -352,23 +378,22 @@ def decide_staff_access_request(
         if row.capability_code != "feedback.access.manage":
             expired_query = expired_query.filter(FeedbackPlatformAccessGrantV1.user_id == row.user_id)
         expired_rows = expired_query.with_for_update().all()
-        if expired_rows:
-            set_rls_feedback_access_audit_context(db)
         for expired_row in expired_rows:
             expired_row.grant_status = "EXPIRED"
             expired_row.row_version += 1
-            log_audit_event(
-                db,
-                event_type="TTL_STAFF_ACCESS_EXPIRED",
-                entity_type="ttl_feedback_platform_access_grant",
-                entity_id=str(expired_row.grant_id),
-                actor_id=str(reviewer_user_id),
-                provenance_scope="PLATFORM",
-                old_state={"grant_status": "ACTIVE", "expires_at": expired_row.expires_at.isoformat() if expired_row.expires_at else None},
-                new_state={"grant_status": "EXPIRED", "row_version": expired_row.row_version},
-                metadata={"transition_reason": "Expired grant released before replacement approval."},
-                commit=False,
-            )
+            with _staff_access_audit_write(db):
+                log_audit_event(
+                    db,
+                    event_type="TTL_STAFF_ACCESS_EXPIRED",
+                    entity_type="ttl_feedback_platform_access_grant",
+                    entity_id=str(expired_row.grant_id),
+                    actor_id=str(reviewer_user_id),
+                    provenance_scope="PLATFORM",
+                    old_state={"grant_status": "ACTIVE", "expires_at": expired_row.expires_at.isoformat() if expired_row.expires_at else None},
+                    new_state={"grant_status": "EXPIRED", "row_version": expired_row.row_version},
+                    metadata={"transition_reason": "Expired grant released before replacement approval."},
+                    commit=False,
+                )
         if expired_rows:
             db.flush()
         days = int(expires_in_days) if expires_in_days is not None else (
@@ -392,25 +417,25 @@ def decide_staff_access_request(
     row.decision_reason = normalized_reason
     row.row_version += 1
     db.flush()
-    set_rls_feedback_access_audit_context(db)
-    log_audit_event(
-        db,
-        event_type=audit_type,
-        entity_type="ttl_feedback_platform_access_grant",
-        entity_id=str(row.grant_id),
-        actor_id=str(reviewer_user_id),
-        provenance_scope="PLATFORM",
-        old_state={"grant_status": "PENDING"},
-        new_state={
-            "user_id": row.user_id,
-            "capability_code": row.capability_code,
-            "grant_status": row.grant_status,
-            "approved_by_user_id": row.approved_by_user_id,
-            "expires_at": row.expires_at.isoformat() if row.expires_at else None,
-        },
-        metadata={"decision_reason": normalized_reason, "review_mode": review_mode},
-        commit=False,
-    )
+    with _staff_access_audit_write(db):
+        log_audit_event(
+            db,
+            event_type=audit_type,
+            entity_type="ttl_feedback_platform_access_grant",
+            entity_id=str(row.grant_id),
+            actor_id=str(reviewer_user_id),
+            provenance_scope="PLATFORM",
+            old_state={"grant_status": "PENDING"},
+            new_state={
+                "user_id": row.user_id,
+                "capability_code": row.capability_code,
+                "grant_status": row.grant_status,
+                "approved_by_user_id": row.approved_by_user_id,
+                "expires_at": row.expires_at.isoformat() if row.expires_at else None,
+            },
+            metadata={"decision_reason": normalized_reason, "review_mode": review_mode},
+            commit=False,
+        )
     db.commit()
     db.refresh(row)
     return _grant_payload(row, now=now)
@@ -452,24 +477,24 @@ def revoke_staff_access(
     row.revocation_reason = reason
     row.row_version += 1
     db.flush()
-    set_rls_feedback_access_audit_context(db)
-    log_audit_event(
-        db,
-        event_type="TTL_STAFF_ACCESS_REVOKED",
-        entity_type="ttl_feedback_platform_access_grant",
-        entity_id=str(row.grant_id),
-        actor_id=str(reviewer_user_id),
-        provenance_scope="PLATFORM",
-        old_state={"grant_status": "ACTIVE"},
-        new_state={
-            "user_id": row.user_id,
-            "capability_code": row.capability_code,
-            "grant_status": "REVOKED",
-            "revoked_by_user_id": reviewer_user_id,
-        },
-        metadata={"revocation_reason": reason},
-        commit=False,
-    )
+    with _staff_access_audit_write(db):
+        log_audit_event(
+            db,
+            event_type="TTL_STAFF_ACCESS_REVOKED",
+            entity_type="ttl_feedback_platform_access_grant",
+            entity_id=str(row.grant_id),
+            actor_id=str(reviewer_user_id),
+            provenance_scope="PLATFORM",
+            old_state={"grant_status": "ACTIVE"},
+            new_state={
+                "user_id": row.user_id,
+                "capability_code": row.capability_code,
+                "grant_status": "REVOKED",
+                "revoked_by_user_id": reviewer_user_id,
+            },
+            metadata={"revocation_reason": reason},
+            commit=False,
+        )
     db.commit()
     db.refresh(row)
     return _grant_payload(row, now=now)
