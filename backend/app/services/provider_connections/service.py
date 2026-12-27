@@ -8082,7 +8082,21 @@ class ProviderConnectionsService:
             # native connector finalization intentionally has no OAuth tokens.
             desktop_credentials.update(token_bundle)
         connection_name = " ".join(connection_name.strip().split())
-        if native_connector_deferred:
+        if agent_native_mt5:
+            # The Windows Agent attaches to the customer's existing MT5
+            # process. It is not a legacy broker bridge and must not wait for
+            # an MQL/HTTP bridge pairing token.
+            pairing_supported = False
+            bridge_required = False
+            waiting_for_bridge = False
+            bridge_configuration = {
+                "mode": "native_windows_agent",
+                "name": "TTL Windows Agent",
+                "version": None,
+                "pairing_supported": False,
+                "pairing_state": BridgePairingState.NOT_APPLICABLE.value,
+            }
+        elif native_connector_deferred:
             # Native enrollment has already paired the customer's connector
             # with an Ed25519 proof. Do not create a second legacy bridge token
             # or leave the canonical connection waiting for an MQL/HTTP bridge.
