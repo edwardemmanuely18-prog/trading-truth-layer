@@ -767,6 +767,14 @@ def _mt5_command_selection(
 
     readiness = binding.get("provider_readiness") or {}
     account = binding.get("account") or {}
+    if account.get("environment") != payload.environment:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "mt5_environment_not_verified",
+                "message": "The selected MT5 account environment does not exactly match the requested Demo/Live connection.",
+            },
+        )
     if readiness.get("status") != "native_session_attached" or account.get("connection_state") != "connected":
         raise HTTPException(
             status_code=409,
