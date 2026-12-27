@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
+import { isLiveDesktopProviderName } from "@/lib/providerConnectionCatalogue";
 
 import Navbar from "@/components/Navbar";
 import {
@@ -309,11 +310,7 @@ export default function ProviderConnectionsEngineClient({ engine }: { engine: Pr
             // cTrader remains the direct OAuth path; MT5 is now enabled through
             // the consent-gated native Windows Agent enrollment workflow. Other
             // Agent-dependent providers remain out of the live release.
-            .filter((item) => {
-                if (engine !== "desktop") return true;
-                const provider = item.name.trim().toLowerCase().replace(/[\\s_-]+/g, "");
-                return provider === "ctrader" || provider === "metatrader5" || provider === "mt5";
-            });
+            .filter((item) => engine !== "desktop" || isLiveDesktopProviderName(item.name));
         const unique = new Map<string, EvidenceAcquisitionProviderDefinition>();
         entries.forEach((item) => {
             const key = item.name.trim().toLowerCase();

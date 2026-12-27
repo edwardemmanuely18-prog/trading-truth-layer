@@ -39,6 +39,7 @@ on:
       - "backend/tests/test_source_native_contract_v2.py"
       - "backend/tests/test_claim_source_environment_scope.py"
       - "backend/tests/test_evidence_acquisition_overview_contract.py"
+      - "backend/app/services/evidence_acquisition/service.py"
       - "backend/tests/provider_connections/test_workspace_connection_summary_readonly.py"
       - "frontend/src/app/workspace/**/evidence-acquisition/**"
       - "frontend/src/app/workspace/**/sources/**"

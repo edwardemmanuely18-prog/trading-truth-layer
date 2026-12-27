@@ -57,6 +57,7 @@ from .runtime import (
 from app.services.provider_connections.service import (
     provider_connections_service,
 )
+from .desktop_provider_catalogue import DESKTOP_PROVIDER_NAMES
 
 
 # ============================================================================
@@ -171,6 +172,27 @@ class EvidenceAcquisitionService:
                     getattr(getattr(provider, "state", None), "value", getattr(provider, "state", "unknown"))
                 ),
             }
+
+        # The Desktop engine's canonical directory describes supported provider
+        # identities independently of the API process' operational runtime.
+        # Project those identities into the read-only catalogue so Windows-Agent
+        # providers remain discoverable on the hosted Linux API. Descriptor
+        # presence is registration only; it never conveys adapter certification.
+        for provider_name in DESKTOP_PROVIDER_NAMES:
+            name = str(provider_name or "").strip()
+            if not name:
+                continue
+            provider_registry.setdefault(
+                ("desktop_trading", name.casefold()),
+                {
+                    "name": name,
+                    "engine": "desktop_trading",
+                    "provider_type": "Trading provider",
+                    "registry_registered": True,
+                    "certified": False,
+                    "registry_state": "registered",
+                },
+            )
 
         connection_rows = provider_connections_service.workspace_connection_summary_readonly(
             workspace_id,

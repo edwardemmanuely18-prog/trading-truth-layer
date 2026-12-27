@@ -10,10 +10,12 @@ on:
       - "frontend/src/app/workspace/**/provider-connections/**"
       - "frontend/src/components/provider-connections/**"
       - "frontend/src/lib/providerConnectionRoute.ts"
+      - "frontend/src/lib/providerConnectionCatalogue.ts"
+      - "frontend/tests/providerConnectionCatalogue.regression.ts"
       - "frontend/tests/providerConnectionDetailUi.regression.mjs"
       - "frontend/tests/providerConnectionRoute.regression.ts"
       - "frontend/package.json"
-      - "frontend/src/lib/providerConnectionRoute.ts"
+
       - "backend/app/services/provider_connections/**"
       - "backend/tests/provider_connections/test_ctrader_token_lifecycle.py"
       - "backend/tests/provider_connections/test_ctrader_desktop_pipeline.py"
@@ -53,6 +55,8 @@ on:
       - "frontend/src/app/ctrader/oauth/callback/**"
       - "frontend/tests/ctraderOAuthCallbackContext.regression.ts"
       - "frontend/src/lib/api.ts"
+      - "frontend/src/lib/providerConnectionCatalogue.ts"
+      - "frontend/tests/providerConnectionCatalogue.regression.ts"
       - ".github/workflows/provider-connections-regression.yml"
 
 permissions:
@@ -130,6 +134,9 @@ jobs:
 
       - name: Provider connection route-ID regression
         run: npm run test:provider-connection-route
+
+      - name: Provider catalogue visibility regression
+        run: npm run test:provider-connection-catalogue
 
       - name: Provider connection detail Agent UI regression
         run: npm run test:provider-connection-detail-ui
