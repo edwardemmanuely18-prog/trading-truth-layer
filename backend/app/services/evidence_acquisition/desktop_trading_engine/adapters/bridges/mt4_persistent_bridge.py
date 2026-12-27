@@ -12,6 +12,7 @@ import copy
 import hashlib
 import hmac
 import time
+from datetime import datetime
 from typing import Any, Callable
 from uuid import uuid4
 
@@ -31,7 +32,7 @@ SESSION_TTL_SECONDS = 45.0
 COMMAND_LEASE_SECONDS = 12.0
 CLIENT_RESPONSE_TIMEOUT_SECONDS = 18.0
 TERMINAL_POLL_TIMEOUT_SECONDS = 8.0
-STATE_POLL_INTERVAL_SECONDS = 0.25
+STATE_POLL_INTERVAL_SECONDS = 1.0
 MAX_PENDING_COMMANDS = 8
 MAX_RETAINED_RESPONSES = 16
 
@@ -258,6 +259,12 @@ def _terminal_heartbeat(
         if isinstance(bridge, dict) and bridge.get("pairing_state") != "paired":
             bridge["pairing_state"] = "paired"
             configuration["bridge"] = bridge
+        # The authenticated terminal heartbeat is the real pairing event.
+        # Mark reachability separately from TTL's later evidence verification.
+        record.status = "connected"
+        record.health = "healthy"
+        record.connected = True
+        record.updated_at = datetime.utcnow()
         session_id = str(supplied_session_id or existing.get("session_id") or uuid4())
         if supplied_session_id and existing.get("session_id") not in (None, session_id):
             existing = {}
@@ -315,7 +322,9 @@ def _terminal_poll(
                     session["last_seen"] = now
                     return (_success(request_id, "poll", item.get("request")), True)
 
-            return (_success(request_id, "poll", None), False)
+            # A valid empty long-poll is still terminal liveness evidence.
+            session["last_seen"] = now
+            return (_success(request_id, "poll", None), True)
 
         result = store.mutate(apply)
         if not result.get("ok") or result.get("data") is not None:
