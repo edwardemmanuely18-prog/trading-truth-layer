@@ -16,6 +16,7 @@ from app.models.ptl_recipient_file_access_v2 import (
 )
 from app.models.ptl_recipient_registry_v2 import PTLWorkspaceRecipientRegistrationV2
 from app.models.public_trust_layer_v2 import PTLArtifactV2
+from app.services.public_trust_layer_v2.services.publication_governance_service import normalize_recipient_reference
 
 
 class PTLFileAccessError(RuntimeError):
@@ -135,17 +136,15 @@ def revoke_file_access_grant(db: Session, *, workspace_id: int, grant_id: UUID,
     if not reason or len(reason) > 2000:
         raise PTLFileAccessError("A revocation reason is required.")
     try:
-        grant = (db.query(PTLArtifactAccessGrantV2).filter_by(
-            workspace_id=workspace_id, grant_id=grant_id
-        ).with_for_update().first())
-        if grant is None:
-            raise PTLFileAccessError("File access grant was not found.")
-        if grant.consumed_at or grant.revoked_at:
-            raise PTLFileAccessError("File access grant is already consumed or revoked.")
-        grant.revoked_at = _now()
-        _event(db, workspace_id=workspace_id, request_id=grant.request_id,
-               event_type="GRANT_REVOKED", actor_user_id=actor_user_id,
-               grant_id=grant_id, payload={"reason": reason})
+        # The database function locks the request before the grant, updates
+        # only an unused capability, and appends the immutable audit event.
+        result = db.execute(
+            text("SELECT public.ttl_ptl_revoke_recipient_file_grant_v2(:workspace_id,:grant_id,:actor_user_id,:reason)"),
+            {"workspace_id": workspace_id, "grant_id": str(grant_id),
+             "actor_user_id": actor_user_id, "reason": reason},
+        ).scalar_one_or_none()
+        if result is None:
+            raise PTLFileAccessError("File access grant was not found or is already terminal.")
         db.commit()
         return {"grant_id": str(grant_id), "revoked": True}
     except Exception:
@@ -153,29 +152,35 @@ def revoke_file_access_grant(db: Session, *, workspace_id: int, grant_id: UUID,
         raise
 
 
-def consume_file_access_token(db: Session, *, token: str) -> dict[str, Any] | None:
+def consume_file_access_token(
+    db: Session, *, token: str, recipient_reference: str
+) -> dict[str, Any] | None:
     raw = str(token or "").strip()
     if len(raw) < 40 or len(raw) > 256:
         return None
-    digest = hashlib.sha256(raw.encode()).hexdigest()
     try:
-        # The conditional UPDATE is the single-use serialization point. A
-        # concurrent replay can never also receive a row.
+        normalized_reference = normalize_recipient_reference(
+            recipient_reference, audience_class="ALLOCATOR"
+        )
+    except Exception:
+        return None
+    token_digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    reference_digest = hashlib.sha256(normalized_reference.encode("utf-8")).hexdigest()
+    try:
         value = db.execute(
-            text("SELECT public.ttl_ptl_consume_recipient_file_grant_v2(:token_sha256)"),
-            {"token_sha256": digest},
+            text("SELECT public.ttl_ptl_consume_recipient_file_grant_v2(:token_sha256,:recipient_reference_sha256)"),
+            {"token_sha256": token_digest, "recipient_reference_sha256": reference_digest},
         ).scalar_one_or_none()
         if value is None:
             db.rollback()
             return None
         row = value if isinstance(value, dict) else json.loads(value)
-        if row is None:
+        if not isinstance(row, dict):
             db.rollback()
             return None
-        # The SECURITY DEFINER resolver atomically consumes the grant and
-        # writes the corresponding audit event in the same transaction.
-        db.commit()
-        return dict(row)
+        # Deliberately leave this transaction open. The caller must establish
+        # workspace RLS scope, read and hash-check the exact file, then commit.
+        return row
     except Exception:
         db.rollback()
         raise
