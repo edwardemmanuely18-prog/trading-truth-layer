@@ -173,7 +173,7 @@ export default function MT4EnrollmentDesktopPanel({
         <ol className="mt-3 list-decimal space-y-2 pl-5 text-xs leading-5 text-slate-700">
           <li>Download the personalized <strong>TTLBridge.mq4</strong> for this connection.</li>
           <li>Open MetaEditor, compile the EA, and place it under <strong>MQL4/Experts</strong>.</li>
-          <li>In MT4, open <strong>Tools → Options → Expert Advisors → Allow WebRequest</strong> and add the HTTPS origin shown in the EA's <strong>BridgeURL</strong> input.</li>
+          <li>In MT4, open <strong>Tools → Options → Expert Advisors → Allow WebRequest</strong> and add the HTTPS origin shown in the EA&apos;s <strong>BridgeURL</strong> input.</li>
           <li>Attach the EA to a chart in the already-authenticated terminal and leave MT4 running.</li>
           <li>Return to the saved Provider Connection and select <strong>Verify</strong>. After verification passes, request synchronization.</li>
         </ol>
