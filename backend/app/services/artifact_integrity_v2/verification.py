@@ -288,6 +288,9 @@ def verify_registered_artifact(
         "producer_domain": identity.producer_domain,
         "producer_kind": identity.producer_kind,
         "producer_artifact_ref": identity.producer_artifact_ref,
+        # Producer version is signed AIV2 identity metadata. Domain registry
+        # adapters persist it as provenance after this proof has been verified.
+        "producer_version": identity.producer_version,
         "created_at": manifest.created_at.isoformat(),
         "storage_immutable": True,
     }
