@@ -5,6 +5,7 @@ from pathlib import Path
 from uuid import UUID
 
 import pytest
+from fastapi import HTTPException
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -418,6 +419,69 @@ def test_subject_update_uses_optimistic_versioning(db: Session):
             expected_version=1,
             display_name="Stale write",
         )
+
+
+def test_account_subject_update_requires_page_and_account_operation_entitlements(
+    db: Session, monkeypatch: pytest.MonkeyPatch
+):
+    account = _workspace_account(db)
+    subject = PTLSubjectV2(
+        workspace_id=11,
+        subject_type="ACCOUNT",
+        workspace_account_id=account.workspace_account_id,
+        subject_code="account-subject-update-entitlement",
+        display_name="cTrader account …8956",
+        profile_status="ACTIVE",
+        created_by_user_id=21,
+        updated_by_user_id=21,
+    )
+    db.add(subject)
+    db.commit()
+
+    monkeypatch.setattr(profile_service, "entitlements_v2_enabled", lambda: True)
+    checked_entitlements = []
+    monkeypatch.setattr(
+        profile_service,
+        "require_ptl_feature_entitlement",
+        lambda _db, **kwargs: checked_entitlements.append(kwargs),
+    )
+
+    updated = update_subject(
+        db,
+        workspace_id=11,
+        subject_id=subject.subject_id,
+        actor_user_id=21,
+        expected_version=1,
+        display_name="cTrader Demo account · EUR · …8956",
+        description="Verified cTrader demo account; currency EUR; active authoritative provider connection. Account holder, ownership, mandate and broker-account reconciliation are not yet established.",
+    )
+
+    assert updated["version"] == 2
+    assert [item["entitlement_key"] for item in checked_entitlements] == [
+        "feature.public_trust.page.fund_institution_strategy_profile.access",
+        "feature.public_trust.account_subject.manage",
+    ]
+    assert all(item["workspace_id"] == 11 for item in checked_entitlements)
+
+
+def test_non_account_subject_updates_remain_fail_closed_when_entitlements_v2_is_enabled(
+    db: Session, monkeypatch: pytest.MonkeyPatch
+):
+    institution = _subject(db, "INSTITUTION", "institution-v2-update", "Institution V2 Update")
+    monkeypatch.setattr(profile_service, "entitlements_v2_enabled", lambda: True)
+
+    with pytest.raises(HTTPException) as error:
+        update_subject(
+            db,
+            workspace_id=11,
+            subject_id=institution["subject_id"],
+            actor_user_id=21,
+            expected_version=1,
+            display_name="Must remain gated",
+        )
+
+    assert error.value.status_code == 503
+    assert error.value.detail["code"] == "ptl_operation_entitlement_mapping_pending"
 
 
 def test_draft_publication_and_snapshot_never_enable_external_access(db: Session):
