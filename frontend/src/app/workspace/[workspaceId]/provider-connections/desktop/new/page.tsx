@@ -5,6 +5,7 @@ import { useParams, useSearchParams } from "next/navigation";
 import Navbar from "@/components/Navbar";
 import CTraderEnrollmentDesktopPanel from "@/components/provider-connections/CTraderEnrollmentDesktopPanel";
 import MT5EnrollmentDesktopPanel from "@/components/provider-connections/MT5EnrollmentDesktopPanel";
+import MT4EnrollmentDesktopPanel from "@/components/provider-connections/MT4EnrollmentDesktopPanel";
 import ProviderSetupHeader from "@/components/provider-connections/ProviderSetupHeader";
 import ProviderSetupUnavailable from "@/components/provider-connections/ProviderSetupUnavailable";
 
@@ -71,6 +72,7 @@ export default function DesktopProviderConnectionPage() {
   const providerKey = provider.toLowerCase().replace(/[\s_-]+/g, "");
   const isCTrader = providerKey === "ctrader";
   const isMT5 = providerKey === "metatrader5" || providerKey === "mt5";
+  const isMT4 = providerKey === "metatrader4" || providerKey === "mt4";
 
   const [connectionName, setConnectionName] = useState("");
   const [environment, setEnvironment] = useState<Environment>("demo");
@@ -105,7 +107,7 @@ export default function DesktopProviderConnectionPage() {
     setSynchronizationProfile("custom");
   }
 
-  if (!Number.isSafeInteger(workspaceId) || workspaceId < 1 || (!isCTrader && !isMT5)) {
+  if (!Number.isSafeInteger(workspaceId) || workspaceId < 1 || (!isCTrader && !isMT5 && !isMT4)) {
     return (
       <div className="min-h-screen bg-slate-50">
         <Navbar />
@@ -127,22 +129,29 @@ export default function DesktopProviderConnectionPage() {
         <ProviderSetupHeader
           workspaceId={workspaceId}
           engineLabel="Desktop Trading Engine"
-          provider={isCTrader ? "cTrader" : "MetaTrader 5"}
-          title={isCTrader ? "Create cTrader connection" : "Create MetaTrader 5 connection"}
+          provider={isCTrader ? "cTrader" : isMT5 ? "MetaTrader 5" : "MetaTrader 4"}
+          title={isCTrader ? "Create cTrader connection" : isMT5 ? "Create MetaTrader 5 connection" : "Create MetaTrader 4 connection"}
           description={isCTrader
             ? "Connect directly through Spotware OAuth. No local desktop runtime or terminal bridge is required."
-            : "Pair an approved Windows Agent, select a running MT5 terminal and account, verify its read-only session, then acquire and register canonical evidence."}
+            : isMT5
+              ? "Pair an approved Windows Agent, select a running MT5 terminal and account, verify its read-only session, then acquire and register canonical evidence."
+              : "Connect an already-authenticated MT4 terminal using a personalized, read-only MQL4 Expert Advisor. No TTL Windows Agent or broker credentials are required."}
           backHref={backHref}
           steps={isCTrader ? [
             { title: "Connection details", instruction: "Name the connection and choose Demo or Live." },
             { title: "Spotware authorization", instruction: "Authorize TTL through the official read-only cTrader OAuth flow." },
             { title: "Account discovery", instruction: "TTL retrieves the trading accounts explicitly granted by Spotware." },
             { title: "Select and finalize", instruction: "Choose the exact account before TTL creates the canonical Provider Connection." },
-          ] : [
+          ] : isMT5 ? [
             { title: "Pair the Agent", instruction: "Approve the Windows computer and its current inventory." },
             { title: "Select MT5 account", instruction: "Choose the exact running terminal installation and account." },
             { title: "Verify session", instruction: "Confirm explicit local read-only consent and account/environment identity." },
             { title: "Acquire evidence", instruction: "Queue an Agent command and verify durable UEA registry receipts." },
+          ] : [
+            { title: "Connection details", instruction: "Name the connection and select its Demo or Live environment." },
+            { title: "Create pairing", instruction: "TTL creates a unique, connection-scoped Expert Advisor credential." },
+            { title: "Install MT4 EA", instruction: "Compile and attach the personalized TTLBridge.mq4 to the already-authenticated terminal." },
+            { title: "Verify and acquire", instruction: "Confirm terminal pairing, verify account identity, then request evidence synchronization." },
           ]}
         />
 
@@ -151,15 +160,15 @@ export default function DesktopProviderConnectionPage() {
           <h2 className="mt-1 text-base font-semibold text-slate-950">Name and environment</h2>
           <div className="mt-4 grid gap-4 lg:grid-cols-2">
             <div>
-              <label className="mb-2 block text-xs font-semibold text-slate-700" htmlFor={isCTrader ? "ctrader-connection-name" : "mt5-connection-name"}>
+              <label className="mb-2 block text-xs font-semibold text-slate-700" htmlFor={isCTrader ? "ctrader-connection-name" : isMT5 ? "mt5-connection-name" : "mt4-connection-name"}>
                 Connection name
               </label>
               <input
-                id={isCTrader ? "ctrader-connection-name" : "mt5-connection-name"}
+                id={isCTrader ? "ctrader-connection-name" : isMT5 ? "mt5-connection-name" : "mt4-connection-name"}
                 type="text"
                 value={connectionName}
                 onChange={(event) => setConnectionName(event.target.value)}
-                placeholder={isCTrader ? "Example: cTrader Primary Demo" : "Example: MT5 Primary Demo"}
+                placeholder={isCTrader ? "Example: cTrader Primary Demo" : isMT5 ? "Example: MT5 Primary Demo" : "Example: MT4 Primary Demo"}
                 maxLength={160}
                 className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
               />
@@ -173,7 +182,7 @@ export default function DesktopProviderConnectionPage() {
                   <span className="mt-1 block pl-5 text-[10px] text-slate-500">Test account</span>
                 </label>
                 <label className={"cursor-pointer rounded-lg border p-3 text-xs " + (environment === "live" ? "border-blue-300 bg-blue-50" : "border-slate-200 bg-white")}>
-                  <input type="radio" name="ctrader-environment" checked={environment === "live"} onChange={() => setEnvironment("live")} className="mr-2" />
+                  <input type="radio" name={isCTrader ? "ctrader-environment" : isMT5 ? "mt5-environment" : "mt4-environment"} checked={environment === "live"} onChange={() => setEnvironment("live")} className="mr-2" />
                   <span className="font-semibold text-slate-900">Live</span>
                   <span className="mt-1 block pl-5 text-[10px] text-slate-500">Production account</span>
                 </label>
@@ -225,8 +234,16 @@ export default function DesktopProviderConnectionPage() {
               synchronizationProfile={synchronizationProfile}
               evidenceCategories={evidenceCategories}
             />
-          ) : (
+          ) : isMT5 ? (
             <MT5EnrollmentDesktopPanel
+              workspaceId={workspaceId}
+              connectionName={connectionName}
+              environment={environment}
+              synchronizationProfile={synchronizationProfile}
+              evidenceCategories={evidenceCategories}
+            />
+          ) : (
+            <MT4EnrollmentDesktopPanel
               workspaceId={workspaceId}
               connectionName={connectionName}
               environment={environment}
