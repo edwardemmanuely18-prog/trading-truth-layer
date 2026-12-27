@@ -2,6 +2,11 @@
 
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import {
+  feedbackDecisionLabel,
+  feedbackPriorityLabel,
+  feedbackWorkflowStatusLabel,
+} from "@/lib/feedback-centre-presentation";
+import {
   addFeedbackOperationsInternalNote,
   assignFeedbackOperationsItem,
   createFeedbackImprovementLink,
@@ -51,6 +56,10 @@ const SECONDARY = "rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm
 
 function titleCase(value: string | null | undefined) {
   return String(value || "Unspecified").replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim().replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+function assignmentLabel(teamCode: string | null | undefined, userId: number | null | undefined) {
+  if (teamCode) return titleCase(teamCode);
+  return userId ? "Staff member #" + userId : "Unassigned";
 }
 function dateLabel(value: string | null | undefined) {
   if (!value) return "—";
@@ -302,9 +311,10 @@ export default function FeedbackOperationsWorkbench() {
           <div>
             <div className="text-[11px] font-bold uppercase tracking-[0.18em] text-slate-500">TTL · Internal operations</div>
             <h1 className="mt-2 text-2xl font-semibold tracking-tight sm:text-3xl">Feedback Operations</h1>
-            <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-600">Internal queue, triage, assignment, investigation, decisions and customer communication. Every operation is re-authorized by platform grants and database row-level security.</p>
+            <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-600">One global workspace for incoming customer feedback, case ownership, investigation, decisions and customer communication. Every action is checked against your approved staff capabilities.</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <a href="/internal/feedback-operations/access" className={SECONDARY}>Staff access</a>
             <a href="/internal/feedback-operations/intelligence" className={SECONDARY}>Feedback Intelligence</a>
             <button type="button" className={SECONDARY} onClick={() => void refresh()} disabled={loading || saving !== null}>{loading ? "Refreshing…" : "Refresh queue"}</button>
           </div>
@@ -330,9 +340,9 @@ export default function FeedbackOperationsWorkbench() {
             </div>
             <div className="mt-4 space-y-2">
               {queue.map((row) => <button key={row.feedback_id} type="button" onClick={() => setSelectedId(row.feedback_id)} className={"w-full rounded-xl border p-3 text-left transition " + (selectedId === row.feedback_id ? "border-slate-900 bg-slate-50" : "border-slate-200 hover:border-slate-400 hover:bg-slate-50")}>
-                <div className="flex flex-wrap items-center justify-between gap-2"><span className="text-[11px] font-bold uppercase tracking-[0.1em] text-slate-500">{row.public_reference}</span><span className="rounded-full bg-slate-100 px-2 py-1 text-[10px] font-semibold text-slate-700">{titleCase(row.workflow_status)}</span></div>
+                <div className="flex flex-wrap items-center justify-between gap-2"><span className="text-[11px] font-bold uppercase tracking-[0.1em] text-slate-500">{row.public_reference}</span><span className="rounded-full bg-slate-100 px-2 py-1 text-[10px] font-semibold text-slate-700">{feedbackWorkflowStatusLabel(row.workflow_status)}</span></div>
                 <div className="mt-2 text-sm font-semibold text-slate-950">{row.title}</div>
-                <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-500"><span>{titleCase(row.feedback_type_code)}</span><span>{row.internal_priority || "No priority"}</span><span>{row.assigned_team_code || (row.assigned_user_id ? "User #" + row.assigned_user_id : "Unassigned")}</span></div>
+                <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-500"><span>{titleCase(row.feedback_type_code)}</span><span>{feedbackPriorityLabel(row.internal_priority)}</span><span>{assignmentLabel(row.assigned_team_code, row.assigned_user_id)}</span></div>
               </button>)}
               {!loading && !queue.length ? <div className="rounded-xl border border-dashed border-slate-300 px-4 py-8 text-center text-sm text-slate-500">No feedback items in this queue.</div> : null}
               {loading ? <div className="py-6 text-center text-sm text-slate-500">Loading queue…</div> : null}
@@ -346,18 +356,18 @@ export default function FeedbackOperationsWorkbench() {
               <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
                 <div className="flex flex-wrap items-start justify-between gap-4">
                   <div><div className="text-[11px] font-bold uppercase tracking-[0.13em] text-slate-500">{selected.public_reference} · {titleCase(selected.feedback_type_code)}</div><h2 className="mt-2 text-xl font-semibold">{selected.title}</h2><p className="mt-1 text-xs text-slate-500">Workspace #{selected.workspace_id} · Submitter #{selected.submitter_user_id} · Version {selected.row_version}</p></div>
-                  <span className="rounded-full border border-slate-200 bg-slate-100 px-3 py-1.5 text-xs font-semibold">{titleCase(selected.workflow_status)}</span>
+                  <span className="rounded-full border border-slate-200 bg-slate-100 px-3 py-1.5 text-xs font-semibold">{feedbackWorkflowStatusLabel(selected.workflow_status)}</span>
                 </div>
                 <p className="mt-4 whitespace-pre-wrap text-sm leading-6 text-slate-700">{selected.description}</p>
                 <div className="mt-4 grid gap-3 sm:grid-cols-3">
                   {[
-                    ["Severity", selected.internal_severity],
-                    ["Priority", selected.internal_priority],
-                    ["Assignment", selected.assigned_team_code || (selected.assigned_user_id ? "User #" + selected.assigned_user_id : "Unassigned")],
+                    ["Severity", feedbackPriorityLabel(selected.internal_severity)],
+                    ["Priority", feedbackPriorityLabel(selected.internal_priority)],
+                    ["Assignment", assignmentLabel(selected.assigned_team_code, selected.assigned_user_id)],
                   ].map(([label,value]) => <div key={label} className="rounded-xl bg-slate-50 p-3"><div className="text-[10px] font-bold uppercase text-slate-500">{label}</div><div className="mt-1 text-sm font-semibold">{value || "—"}</div></div>)}
                 </div>
                 {selected.customer_status_summary ? <div className="mt-4 rounded-xl border border-blue-100 bg-blue-50 px-3 py-2.5 text-sm text-blue-900"><strong>Customer status:</strong> {selected.customer_status_label} — {selected.customer_status_summary}</div> : null}
-                {selected.customer_decision_code ? <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-slate-700"><strong>Published decision:</strong> {titleCase(selected.customer_decision_code)} — {selected.customer_decision_rationale}</div> : null}
+                {selected.customer_decision_code ? <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-slate-700"><strong>Published decision:</strong> {feedbackDecisionLabel(selected.customer_decision_code)} — {selected.customer_decision_rationale}</div> : null}
                 <div className="mt-4 grid gap-3 sm:grid-cols-2">
                   {[
                     ["Expected outcome",selected.expected_outcome],
@@ -372,8 +382,8 @@ export default function FeedbackOperationsWorkbench() {
                 <form onSubmit={submitTriage} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
                   <h3 className="font-semibold">Triage</h3><p className="mt-1 text-xs text-slate-500">Internal priority and severity.</p>
                   <div className="mt-3 grid grid-cols-2 gap-3">
-                    <label className="text-xs font-semibold text-slate-600">Priority<select className={INPUT + " mt-1"} value={priority} onChange={(event) => setPriority(event.target.value)}>{PRIORITIES.map((value) => <option key={value}>{value}</option>)}</select></label>
-                    <label className="text-xs font-semibold text-slate-600">Severity<select className={INPUT + " mt-1"} value={severity} onChange={(event) => setSeverity(event.target.value)}>{PRIORITIES.map((value) => <option key={value}>{value}</option>)}</select></label>
+                    <label className="text-xs font-semibold text-slate-600">Priority<select className={INPUT + " mt-1"} value={priority} onChange={(event) => setPriority(event.target.value)}>{PRIORITIES.map((value) => <option key={value} value={value}>{feedbackPriorityLabel(value)}</option>)}</select></label>
+                    <label className="text-xs font-semibold text-slate-600">Severity<select className={INPUT + " mt-1"} value={severity} onChange={(event) => setSeverity(event.target.value)}>{PRIORITIES.map((value) => <option key={value} value={value}>{feedbackPriorityLabel(value)}</option>)}</select></label>
                   </div>
                   <button className={PRIMARY + " mt-3"} disabled={saving !== null}>Save triage</button>
                 </form>
@@ -400,7 +410,7 @@ export default function FeedbackOperationsWorkbench() {
 
                 <form onSubmit={submitDecision} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
                   <h3 className="font-semibold">Versioned decision</h3><p className="mt-1 text-xs text-slate-500">Internal rationale is separate from the optional customer summary.</p>
-                  <label className="mt-3 block text-xs font-semibold text-slate-600">Decision<select className={INPUT + " mt-1"} value={decisionCode} onChange={(event) => setDecisionCode(event.target.value)}>{DECISIONS.map((value) => <option key={value}>{value}</option>)}</select></label>
+                  <label className="mt-3 block text-xs font-semibold text-slate-600">Decision<select className={INPUT + " mt-1"} value={decisionCode} onChange={(event) => setDecisionCode(event.target.value)}>{DECISIONS.map((value) => <option key={value} value={value}>{feedbackDecisionLabel(value)}</option>)}</select></label>
                   <label className="mt-3 block text-xs font-semibold text-slate-600">Internal rationale<textarea required minLength={1} maxLength={10000} rows={3} className={INPUT + " mt-1"} value={decisionRationale} onChange={(event) => setDecisionRationale(event.target.value)} /></label>
                   <label className="mt-3 flex items-center gap-2 text-xs font-semibold text-slate-700"><input type="checkbox" checked={publishDecision} onChange={(event) => setPublishDecision(event.target.checked)} /> Publish a customer-visible decision summary</label>
                   {publishDecision ? <label className="mt-2 block text-xs font-semibold text-slate-600">Customer rationale<textarea required maxLength={1000} rows={2} className={INPUT + " mt-1"} value={customerRationale} onChange={(event) => setCustomerRationale(event.target.value)} /></label> : null}
@@ -409,7 +419,7 @@ export default function FeedbackOperationsWorkbench() {
 
                 <form onSubmit={submitTransition} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
                   <h3 className="font-semibold">Workflow transition</h3><p className="mt-1 text-xs text-slate-500">Allowed transitions are constrained by the service state machine.</p>
-                  <label className="mt-3 block text-xs font-semibold text-slate-600">New status<select required className={INPUT + " mt-1"} value={newStatus} onChange={(event) => setNewStatus(event.target.value)}><option value="">Select…</option>{allowedTransitions.map((value) => <option key={value}>{value}</option>)}</select></label>
+                  <label className="mt-3 block text-xs font-semibold text-slate-600">New status<select required className={INPUT + " mt-1"} value={newStatus} onChange={(event) => setNewStatus(event.target.value)}><option value="">Select…</option>{allowedTransitions.map((value) => <option key={value} value={value}>{feedbackWorkflowStatusLabel(value)}</option>)}</select></label>
                   <label className="mt-3 flex items-center gap-2 text-xs font-semibold text-slate-700"><input type="checkbox" checked={publishStatus} onChange={(event) => setPublishStatus(event.target.checked)} /> Publish a customer-visible status summary</label>
                   {publishStatus ? <label className="mt-2 block text-xs font-semibold text-slate-600">Customer summary (optional)<textarea maxLength={500} rows={2} className={INPUT + " mt-1"} value={customerSummary} onChange={(event) => setCustomerSummary(event.target.value)} /></label> : null}
                   <label className="mt-3 block text-xs font-semibold text-slate-600">Internal reason<input required minLength={3} maxLength={1000} className={INPUT + " mt-1"} value={transitionReason} onChange={(event) => setTransitionReason(event.target.value)} /></label>
@@ -462,8 +472,8 @@ export default function FeedbackOperationsWorkbench() {
               </section>
 
               <div className="grid gap-5 lg:grid-cols-2">
-                <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"><h3 className="font-semibold">Assignment history</h3><div className="mt-3 space-y-2">{selected.assignments.map((entry) => <div key={entry.assignment_id} className="rounded-xl bg-slate-50 p-3 text-sm"><div className="font-semibold">{entry.assigned_team_code || (entry.assigned_user_id ? "User #" + entry.assigned_user_id : "Unassigned")}</div><div className="mt-1 text-xs text-slate-500">{entry.assignment_reason} · {dateLabel(entry.effective_from)}{entry.effective_to ? " – " + dateLabel(entry.effective_to) : " · Current"}</div></div>)}{!selected.assignments.length ? <p className="text-sm text-slate-500">No assignment history.</p> : null}</div></section>
-                <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"><h3 className="font-semibold">Decision history</h3><div className="mt-3 space-y-2">{selected.decisions.map((entry) => <div key={entry.decision_id} className="rounded-xl bg-slate-50 p-3 text-sm"><div className="flex items-center justify-between gap-2"><strong>{titleCase(entry.decision_code)}</strong><span className="text-xs text-slate-500">v{entry.decision_version}</span></div><p className="mt-1 whitespace-pre-wrap text-sm text-slate-700">{entry.internal_rationale}</p>{entry.customer_visible ? <p className="mt-2 rounded-lg bg-white p-2 text-xs text-slate-600">Customer summary: {entry.customer_rationale}</p> : null}</div>)}{!selected.decisions.length ? <p className="text-sm text-slate-500">No investigator-visible decision history.</p> : null}</div></section>
+                <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"><h3 className="font-semibold">Assignment history</h3><div className="mt-3 space-y-2">{selected.assignments.map((entry) => <div key={entry.assignment_id} className="rounded-xl bg-slate-50 p-3 text-sm"><div className="font-semibold">{assignmentLabel(entry.assigned_team_code, entry.assigned_user_id)}</div><div className="mt-1 text-xs text-slate-500">{entry.assignment_reason} · {dateLabel(entry.effective_from)}{entry.effective_to ? " – " + dateLabel(entry.effective_to) : " · Current"}</div></div>)}{!selected.assignments.length ? <p className="text-sm text-slate-500">No assignment history.</p> : null}</div></section>
+                <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"><h3 className="font-semibold">Decision history</h3><div className="mt-3 space-y-2">{selected.decisions.map((entry) => <div key={entry.decision_id} className="rounded-xl bg-slate-50 p-3 text-sm"><div className="flex items-center justify-between gap-2"><strong>{feedbackDecisionLabel(entry.decision_code)}</strong><span className="text-xs text-slate-500">v{entry.decision_version}</span></div><p className="mt-1 whitespace-pre-wrap text-sm text-slate-700">{entry.internal_rationale}</p>{entry.customer_visible ? <p className="mt-2 rounded-lg bg-white p-2 text-xs text-slate-600">Customer summary: {entry.customer_rationale}</p> : null}</div>)}{!selected.decisions.length ? <p className="text-sm text-slate-500">No investigator-visible decision history.</p> : null}</div></section>
                 <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm lg:col-span-2"><h3 className="font-semibold">Activity and customer messages</h3><div className="mt-3 grid gap-3 lg:grid-cols-2"><div className="space-y-2">{selected.events.map((entry) => <div key={entry.event_id} className="rounded-xl bg-slate-50 p-3"><div className="flex items-center justify-between gap-2"><strong className="text-xs">{titleCase(entry.event_code)}</strong><span className="text-[10px] text-slate-500">{dateLabel(entry.occurred_at)}</span></div><div className="mt-1 text-xs text-slate-600">{entry.visibility_class === "INTERNAL_ONLY" ? "Internal only" : "Customer visible"}</div>{entry.safe_metadata?.note || entry.safe_metadata?.reason ? <p className="mt-2 whitespace-pre-wrap text-sm text-slate-700">{String(entry.safe_metadata.note || entry.safe_metadata.reason)}</p> : null}</div>)}{!selected.events.length ? <p className="text-sm text-slate-500">No activity events.</p> : null}</div><div className="space-y-2">{selected.messages.map((entry) => <div key={entry.message_id} className="rounded-xl border border-slate-200 p-3"><div className="flex items-center justify-between gap-2"><strong className="text-xs">{titleCase(entry.author_kind)}</strong><span className="text-[10px] text-slate-500">{dateLabel(entry.created_at)}</span></div><p className="mt-2 whitespace-pre-wrap text-sm text-slate-700">{entry.body_text}</p></div>)}{!selected.messages.length ? <p className="text-sm text-slate-500">No visible messages.</p> : null}</div></div></section>
               </div>
             </> : null}

@@ -57,3 +57,5 @@ assert.ok(service.includes("FeedbackItemV1.title.icontains(search_term, autoesca
 assert.ok(!/type=["']file["']/i.test(ui), "Customer UI must not enable attachment uploads.");
 assert.ok(!ui.includes("unread messages"), "UI must not claim unread-message counts without read receipts.");
 console.log("Feedback Centre customer overview, register, pagination and detail regression passed.");
+
+assert.ok(ui.includes("feedbackDecisionLabel(item.customer_decision_code)"), "Customer decision labels must be human-readable.");

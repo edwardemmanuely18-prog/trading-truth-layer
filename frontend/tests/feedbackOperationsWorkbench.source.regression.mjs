@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 const api = readFileSync("src/lib/platform-feedback-operations-api.ts", "utf8");
 const component = readFileSync("src/components/feedback-centre/FeedbackOperationsWorkbench.tsx", "utf8");
 const page = readFileSync("src/app/internal/feedback-operations/page.tsx", "utf8");
+const presentation = readFileSync("src/lib/feedback-centre-presentation.ts", "utf8");
 
 for (const endpoint of [
   "/overview",
@@ -42,3 +43,9 @@ assert.ok(!/type=["']file["']/i.test(component), "FC-P04 must not expose attachm
 assert.ok(page.includes("FeedbackOperationsWorkbench"));
 assert.ok(page.includes("index: false") && page.includes("follow: false"), "Internal workbench page must not be indexed.");
 console.log("FC-P04 internal workbench source regression passed.");
+
+assert.ok(component.includes("feedbackWorkflowStatusLabel(row.workflow_status)"), "Queue statuses must use human-readable labels.");
+assert.ok(component.includes("feedbackPriorityLabel(row.internal_priority)"), "Priority codes must not be shown raw.");
+assert.ok(component.includes("feedbackDecisionLabel(entry.decision_code)"), "Decision codes must use friendly labels.");
+assert.ok(component.includes('href="/internal/feedback-operations/access"'), "Workbench should link to staff access.");
+assert.ok(presentation.includes('P0: "Critical"') && presentation.includes('P3: "Low"'), "Priority codes must have human-readable names.");

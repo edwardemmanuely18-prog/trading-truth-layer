@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import Navbar from "@/components/Navbar";
+import { feedbackDecisionLabel } from "@/lib/feedback-centre-presentation";
 import { getMyWorkspaceAuthorizationV2 } from "@/lib/active-workspace-api";
 import {
   getFeedbackCatalogue,
@@ -677,7 +678,7 @@ export default function FeedbackCentreWorkspace({ mode }: Props) {
                   </section>
                 ) : null}
                 {item.customer_status_summary ? <div className="mt-5 rounded-xl border border-slate-200 bg-slate-50 p-4"><div className="text-xs font-semibold uppercase tracking-[0.12em] text-slate-500">Latest status update</div><p className="mt-2 text-sm leading-6 text-slate-700">{item.customer_status_summary}</p></div> : null}
-                {item.customer_decision_code ? <div className="mt-4 rounded-xl border border-slate-200 p-4"><div className="text-xs font-semibold uppercase tracking-[0.12em] text-slate-500">Customer decision</div><p className="mt-1 text-sm font-semibold text-slate-900">{humanize(item.customer_decision_code)}</p>{item.customer_decision_rationale ? <p className="mt-2 text-sm leading-6 text-slate-600">{item.customer_decision_rationale}</p> : null}</div> : null}
+                {item.customer_decision_code ? <div className="mt-4 rounded-xl border border-slate-200 p-4"><div className="text-xs font-semibold uppercase tracking-[0.12em] text-slate-500">Customer decision</div><p className="mt-1 text-sm font-semibold text-slate-900">{feedbackDecisionLabel(item.customer_decision_code)}</p>{item.customer_decision_rationale ? <p className="mt-2 text-sm leading-6 text-slate-600">{item.customer_decision_rationale}</p> : null}</div> : null}
                 {item.attachments?.length ? <div className="mt-5 border-t border-slate-100 pt-4"><h3 className="text-sm font-semibold text-slate-900">Available attachments</h3><ul className="mt-2 space-y-2">{item.attachments.map((attachment) => <li key={attachment.attachment_id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2 text-sm"><span className="text-slate-700">{attachment.filename}</span><a href={attachment.download_path} className="font-semibold underline underline-offset-4">Download</a></li>)}</ul></div> : null}
               </article>
               <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">

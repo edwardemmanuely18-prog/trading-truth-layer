@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { feedbackAssessmentStatusLabel, feedbackSentimentLabel } from "@/lib/feedback-centre-presentation";
 import {
   getFeedbackIntelligenceOverview,
   getFeedbackIntelligenceProductAreas,
@@ -30,7 +31,7 @@ function formatDate(value: string) {
 }
 
 function readable(value: string) {
-  return value.replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim().replace(/\b\w/g, (letter) => letter.toUpperCase());
+  return value.replace(/[._-]+/g, " ").replace(/\s+/g, " ").trim().replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
 function getErrorMessage(error: unknown) {
@@ -235,7 +236,7 @@ export default function FeedbackIntelligenceDashboard() {
           <div className="mt-5 space-y-3">
             {(areas?.areas || []).map((area) => (
               <div key={area.product_area_code} className="grid gap-2 border-b border-slate-100 pb-3 last:border-0 sm:grid-cols-[180px_minmax(0,1fr)_110px] sm:items-center">
-                <div><div className="text-sm font-semibold">{area.product_area_label}</div><div className="text-[10px] text-slate-500">{area.product_area_code}</div></div>
+                <div><div className="text-sm font-semibold">{area.product_area_label}</div></div>
                 <Bar label="Feedback" count={area.feedback_count} max={maxArea} />
                 <div className="text-xs text-slate-600">Unresolved: {area.unresolved_count === null ? "Suppressed" : area.unresolved_count}</div>
               </div>
@@ -264,7 +265,7 @@ export default function FeedbackIntelligenceDashboard() {
 
           <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
             <div className="flex flex-wrap items-start justify-between gap-3">
-              <div><h2 className="text-base font-semibold">Sentiment suggestions</h2><p className="mt-1 text-xs text-slate-500">Deterministic lexicon suggestions; all results start in PENDING_HUMAN.</p></div>
+              <div><h2 className="text-base font-semibold">Sentiment suggestions</h2><p className="mt-1 text-xs text-slate-500">Deterministic lexicon suggestions; all suggestions wait for a human decision before they can be used.</p></div>
               <button type="button" onClick={() => void runAssessments()} disabled={running} className="rounded-xl bg-slate-950 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">{running ? "Generating…" : "Generate suggestions"}</button>
             </div>
             <div className="mt-4 space-y-3">
@@ -272,10 +273,10 @@ export default function FeedbackIntelligenceDashboard() {
                 <div key={entry.assessment_id} className="rounded-xl border border-slate-200 p-3">
                   <div className="flex flex-wrap items-center justify-between gap-2"><strong className="text-sm">{entry.public_reference}</strong><span className="rounded-full bg-amber-50 px-2 py-1 text-[10px] font-semibold text-amber-800">Pending human review</span></div>
                   <div className="mt-2 text-xs text-slate-600">{readable(entry.feedback_type_code)} · {readable(entry.product_area_code)}</div>
-                  <div className="mt-1 text-sm">Suggested sentiment: <strong>{entry.suggested_sentiment_code ? readable(entry.suggested_sentiment_code) : "Unspecified"}</strong> · {entry.confidence === null ? "—" : Math.round(entry.confidence * 100) + "% confidence"}</div>
+                  <div className="mt-1 text-sm">Suggested sentiment: <strong>{feedbackSentimentLabel(entry.suggested_sentiment_code)}</strong> · {entry.confidence === null ? "—" : Math.round(entry.confidence * 100) + "% confidence"}</div>
                   <div className="mt-3 flex gap-2">
-                    <button type="button" onClick={() => void reviewAssessment(entry.assessment_id, "CONFIRMED")} disabled={reviewing !== null} className="rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">{reviewing === entry.assessment_id ? "Saving…" : "Confirm"}</button>
-                    <button type="button" onClick={() => void reviewAssessment(entry.assessment_id, "REJECTED")} disabled={reviewing !== null} className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 disabled:opacity-50">Reject</button>
+                    <button type="button" onClick={() => void reviewAssessment(entry.assessment_id, "CONFIRMED")} disabled={reviewing !== null} className="rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">{reviewing === entry.assessment_id ? "Saving…" : feedbackAssessmentStatusLabel("CONFIRMED")}</button>
+                    <button type="button" onClick={() => void reviewAssessment(entry.assessment_id, "REJECTED")} disabled={reviewing !== null} className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 disabled:opacity-50">{feedbackAssessmentStatusLabel("REJECTED")}</button>
                   </div>
                 </div>
               ))}

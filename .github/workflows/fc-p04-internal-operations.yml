@@ -8,6 +8,7 @@ on:
       - feat/fc-p06-product-improvement-integration-20261226
       - feat/fc-ui-feedback-centre-refinement-20261226
       - feat/ttl-feedback-staff-access-management-20261227
+      - feat/feedback-centre-ui-refresh-20261227
   pull_request:
     branches:
       - main
@@ -69,6 +70,7 @@ jobs:
           src/lib/platform-feedback-intelligence-api.ts
           src/lib/feedback-centre-api.ts
           src/lib/platform-ttl-staff-access-api.ts
+          src/lib/feedback-centre-presentation.ts
           src/components/feedback-centre/TTLStaffAccessManagement.tsx
           src/app/internal/feedback-operations/access/page.tsx
           src/app/internal/feedback-operations/page.tsx
