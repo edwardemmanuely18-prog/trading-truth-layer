@@ -39,3 +39,45 @@ def get_ptl_recipient_content(
             "Vary": "X-PTL-Recipient-Token, X-PTL-Recipient-Reference",
         },
     )
+
+
+@router.get("/public-trust-layer/recipient-file")
+@limiter.limit("10/minute")
+def get_ptl_recipient_file(
+    request: Request,
+    recipient_file_token: str | None = Header(default=None, alias="X-PTL-Recipient-File-Token"),
+    db: Session = Depends(get_db),
+):
+    """Consume one recipient-bound file capability and return one exact private artifact."""
+    if not recipient_file_token:
+        raise HTTPException(status_code=404, detail={"code": "ptl_recipient_file_unavailable", "message": "The requested file is unavailable."})
+    try:
+        grant = consume_file_access_token(db, token=recipient_file_token)
+        if grant is None:
+            raise HTTPException(status_code=404, detail={"code": "ptl_recipient_file_unavailable", "message": "The requested file is unavailable."})
+        metadata, content = load_recipient_artifact_bytes(
+            db,
+            workspace_id=int(grant["workspace_id"]),
+            artifact_id=grant["artifact_id"] if hasattr(grant["artifact_id"], "hex") else __import__("uuid").UUID(str(grant["artifact_id"])),
+            artifact_version=int(grant["artifact_version"]),
+        )
+    except HTTPException:
+        raise
+    except (PTLFileAccessError, PTLArtifactNotFound, PTLArtifactConflict, PTLArtifactValidationError, PTLArtifactSourceUnavailable) as exc:
+        raise HTTPException(status_code=404, detail={"code": "ptl_recipient_file_unavailable", "message": "The requested file is unavailable."}) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail={"code": "ptl_recipient_file_unavailable", "message": "Recipient file access is temporarily unavailable."}) from exc
+    filename = re.sub(r"[^A-Za-z0-9._-]", "_", str(metadata.get("file_name") or "ptl-artifact.bin"))[:180]
+    return Response(
+        content=content,
+        media_type=str(metadata.get("media_type") or "application/octet-stream"),
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "private, no-store, max-age=0",
+            "Pragma": "no-cache",
+            "X-Content-Type-Options": "nosniff",
+            "Referrer-Policy": "no-referrer",
+            "X-PTL-Publication-Authorized": "false",
+            "X-PTL-External-Access": "disabled",
+        },
+    )
