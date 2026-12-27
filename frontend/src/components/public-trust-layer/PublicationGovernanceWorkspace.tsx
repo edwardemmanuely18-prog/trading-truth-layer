@@ -39,6 +39,7 @@ import {
 // TTL-PTL-RECIPIENT-REGISTRY-WORKSPACE-V5
 import RecipientRegistryManager from "./RecipientRegistryManager";
 import PTLReportPublicationWorkspace from "./PTLReportPublicationWorkspace";
+import PTLRecipientFileAccessWorkspace from "./PTLRecipientFileAccessWorkspace";
 
 type Props = { workspaceId: number };
 
@@ -134,7 +135,7 @@ function ActionButton({
 }
 
 export default function PublicationGovernanceWorkspace({ workspaceId }: Props) {
-  const [activeArea, setActiveArea] = useState<"identity" | "reports">("identity");
+  const [activeArea, setActiveArea] = useState<"identity" | "reports" | "fileAccess">("identity");
   const [items, setItems] = useState<PTLGovernancePublication[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [detail, setDetail] = useState<PTLPublicationGovernanceDetail | null>(null);
@@ -337,9 +338,20 @@ export default function PublicationGovernanceWorkspace({ workspaceId }: Props) {
         >
           Report publication
         </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeArea === "fileAccess"}
+          onClick={() => setActiveArea("fileAccess")}
+          className={`rounded-lg px-4 py-2 text-xs font-semibold ${activeArea === "fileAccess" ? "bg-slate-950 text-white" : "text-slate-600 hover:bg-slate-100"}`}
+        >
+          Private file access
+        </button>
       </div>
       {activeArea === "reports" ? (
         <PTLReportPublicationWorkspace workspaceId={workspaceId} />
+      ) : activeArea === "fileAccess" ? (
+        <PTLRecipientFileAccessWorkspace workspaceId={workspaceId} />
       ) : (
         <>
       {notice && (
@@ -820,7 +832,7 @@ export default function PublicationGovernanceWorkspace({ workspaceId }: Props) {
 
       <div className="flex items-start gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-[11px] leading-5 text-slate-500">
         <LockKeyhole className="mt-0.5 h-4 w-4 shrink-0" />
-        <span>Identity grants authorize only the fields in their approved disclosure snapshot. Public report summaries are governed separately in the Report publication tab; original PDFs and Evidence Bundles remain private until a separate file-access grant is implemented.</span>
+        <span>Identity grants authorize only fields in their approved disclosure snapshot. Public summaries remain governed separately in Report publication. Private PDFs and explicitly recipient-ready Evidence Bundles require a verified allocator registration and an independently approved, one-time file grant in Private file access.</span>
       </div>
         </>
       )}

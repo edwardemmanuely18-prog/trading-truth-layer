@@ -36,10 +36,13 @@ class PTLArtifactCreate(BaseModel):
     subject_id: UUID | None = None
     handoff_id: str | None = Field(default=None, min_length=12, max_length=256)
     included_artifacts: list[PTLArtifactRef] = Field(default_factory=list, max_length=25)
+    recipient_access_ready: bool = False
     artifact_id: UUID | None = None
 
     @model_validator(mode="after")
     def validate_type_inputs(self):
+        if self.artifact_type != "EVIDENCE_BUNDLE" and self.recipient_access_ready:
+            raise ValueError("recipient_access_ready is permitted only for an EVIDENCE_BUNDLE.")
         if self.artifact_type in {"VERIFICATION_CERTIFICATE", "INSTITUTIONAL_CLAIM_REPORT"}:
             if self.claim is None or self.claims or self.subject_id or self.handoff_id or self.included_artifacts:
                 raise ValueError("Select exactly one canonical public claim version for this artifact type.")
