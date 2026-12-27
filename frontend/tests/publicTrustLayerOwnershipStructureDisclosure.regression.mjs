@@ -6,7 +6,6 @@ const root = path.join(process.cwd(), "src", "components", "public-trust-layer")
 const profile = fs.readFileSync(path.join(root, "InstitutionalProfilePresentation.tsx"), "utf8");
 const coverage = fs.readFileSync(path.join(root, "InstitutionalProfileSectionCoverage.tsx"), "utf8");
 const ownership = fs.readFileSync(path.join(root, "PTLOwnershipStructureReadOnly.tsx"), "utf8");
-const profileNormalized = profile.replace(/\s+/g, " ");
 const allDisclosureText = [profile, coverage, ownership].join(" ").replace(/\s+/g, " ");
 
 const checks = [
