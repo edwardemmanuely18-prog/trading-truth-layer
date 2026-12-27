@@ -93,6 +93,14 @@ const SECTION_LABELS: Record<string, string> = {
   evidence_assessment: "Evidence assessment",
   verification_context: "Verification context",
   historical_assessment: "Historical assessment",
+  account_identity: "Account identity and classification",
+  account_provider: "Provider, custodian and issuer",
+  account_association: "Account holder and associated institution",
+  account_ownership: "Ownership and authorised parties",
+  account_mandate: "Account configuration and mandate",
+  account_connections: "Linked systems and source connections",
+  account_documents: "Account agreements and documentation",
+  account_access_disclosure: "Access, administration and disclosure",
 };
 
 const RELATIONSHIP_OPTIONS: Record<string, string[]> = {
