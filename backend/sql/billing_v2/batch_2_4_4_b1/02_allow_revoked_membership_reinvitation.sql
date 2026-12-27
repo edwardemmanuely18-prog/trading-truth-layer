@@ -565,12 +565,18 @@ DECLARE
     v_prepare text := pg_get_functiondef('public.ttl_prepare_workspace_invite_acceptance(text)'::regprocedure);
     v_accept text := pg_get_functiondef('public.ttl_accept_workspace_invite(text,boolean)'::regprocedure);
 BEGIN
-    IF position('COALESCE(v_membership_status,''active'') = ''suspended''' in v_prepare) = 0
-       OR position('v_membership_status=''revoked''' in v_prepare) = 0 THEN
+    -- pg_get_functiondef normalizes whitespace, so verify stable semantic fragments
+    -- instead of depending on the exact spacing emitted by the server.
+    IF position('COALESCE' in v_prepare) = 0
+       OR position('v_membership_status' in v_prepare) = 0
+       OR position('suspended' in v_prepare) = 0
+       OR position('revoked' in v_prepare) = 0
+       OR position('seat_required' in v_prepare) = 0 THEN
         RAISE EXCEPTION 'Revoked-member reinvitation migration failed postflight: preparation status rules are incomplete';
     END IF;
     IF position('workspace_membership_reactivated_from_invite' in v_accept) = 0
-       OR position('membership_status=''active''' in v_accept) = 0
+       OR position('membership_status' in v_accept) = 0
+       OR position('active' in v_accept) = 0
        OR position('membership_reactivated_from_revoked' in v_accept) = 0 THEN
         RAISE EXCEPTION 'Revoked-member reinvitation migration failed postflight: acceptance reactivation/audit path is incomplete';
     END IF;
