@@ -2,120 +2,87 @@
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { useAuth } from "@/components/AuthProvider";
 import {
-  buildIISAccessPurposeStorageKey,
-  readIISAccessPurposeRecordWithWorkspaceSharing,
-  resolveIISAccessPurposeScope,
-} from "@/lib/iis-access-purpose-session";
-import {
-  ArrowLeft,
   ArrowRight,
-  BadgeCheck,
+  Building2,
+  CheckCircle2,
+  CircleAlert,
   Database,
-  FileCheck2,
   GitBranch,
-  Globe2,
   Landmark,
   Layers3,
   LoaderCircle,
-  Search,
+  RefreshCw,
   ShieldCheck,
-  Target,
   Wallet,
 } from "lucide-react";
 import WorkspaceRequestFailureNotice from "@/components/WorkspaceRequestFailureNotice";
-import InstitutionalProfileSectionCoverage from "@/components/public-trust-layer/InstitutionalProfileSectionCoverage";
-import PTLOwnershipStructureReadOnly from "@/components/public-trust-layer/PTLOwnershipStructureReadOnly";
-import InstitutionalAssessmentInterpretation from "@/components/public-trust-layer/InstitutionalAssessmentInterpretation";
-import InstitutionalClaimsRepresentations from "@/components/public-trust-layer/InstitutionalClaimsRepresentations";
 import {
-  api,
   institutionalEvidenceConnectivityApi,
-  type IECEvent,
-  type IECGrant,
   type IECProfileTopology,
-  type TrustIntelligenceDomainResponse,
-  type TrustIntelligencePillarProfile,
 } from "@/lib/api";
-import { marketEnvironmentApi, type MarketEnvironmentClaimContext } from "@/lib/market-environment-api";
 import {
   getPTLInstitutionalClaims,
-  getPTLInstitutionalEvidence,
-  getPTLInstitutionalInvestigations,
+  getPTLOwnershipStructure,
   getPTLRelationshipGraph,
   getPTLSubject,
   listPTLPublicationDrafts,
   type PTLInstitutionalClaimsProjection,
-  type PTLInstitutionalEvidenceProjection,
-  type PTLInstitutionalInvestigationsProjection,
-  type PTLProfileConfiguration,
+  type PTLOwnershipStructureResponse,
   type PTLPublicationDraft,
-  type PTLRelationship,
-  type PTLSubject,
+  type PTLRelationshipGraph,
+  type PTLSubjectDetail,
 } from "@/lib/public-trust-layer-api";
 import { formatPtlDisplayLabel } from "@/lib/public-trust-layer-presentation";
+import {
+  PTL_PILLAR_PROFILES,
+  getPTLPillarDirectoryHref,
+  getPTLPillarProfileHref,
+} from "@/lib/ptl-pillar-profiles";
 
-type MarketContextSummary = Pick<
-  MarketEnvironmentClaimContext,
-  | "workspace_id"
-  | "claim_id"
-  | "version_number"
-  | "snapshot_version"
-  | "scope_period_start"
-  | "scope_period_end"
-  | "market_scope_code"
-  | "context_status"
-  | "dimension_codes"
-  | "snapshot_hash"
-  | "created_at"
->;
+type ProfileReadErrors = Partial<Record<
+  "relationships" | "claims" | "ownership" | "connections" | "publication",
+  string
+>>;
 
-type RelatedStrategyPath = {
-  fund: PTLSubject;
-  strategy: PTLSubject;
-  fundRelationship: PTLRelationship;
-  strategyRelationship: PTLRelationship;
+type NavigationItem = {
+  id: string;
+  number: string;
+  label: string;
 };
 
-function typeLabel(type: PTLSubject["subject_type"]): string {
-  if (type === "INSTITUTION") return "Institution";
-  if (type === "FUND") return "Fund";
-  if (type === "STRATEGY") return "Strategy";
+const INSTITUTION_NAVIGATION: NavigationItem[] = [
+  { id: "identity-registration", number: "01", label: "Entity Identity & Registration" },
+  { id: "source-connections", number: "02", label: "Identity & Source Connections" },
+  { id: "entity-relationships", number: "03", label: "Corporate Structure & Entity Relationships" },
+  { id: "business-mandate", number: "04", label: "Business Activities & Mandate" },
+  { id: "institutional-documents", number: "05", label: "Institutional Documents & Declarations" },
+  { id: "profile-governance", number: "06", label: "Access, Administration & Profile Governance" },
+  { id: "mapped-claims", number: "07", label: "Mapped Claims & Pillar Directory" },
+  { id: "publication-disclosure", number: "08", label: "Publication, Sharing & Disclosure" },
+];
+
+const ACCOUNT_NAVIGATION: NavigationItem[] = [
+  { id: "account-identity", number: "01", label: "Account Identity & Classification" },
+  { id: "account-provider", number: "02", label: "Provider, Custodian & Issuer" },
+  { id: "account-association", number: "03", label: "Account Holder & Associated Institution" },
+  { id: "account-ownership", number: "04", label: "Account Ownership & Authorised Parties" },
+  { id: "account-mandate", number: "05", label: "Account Configuration & Mandate" },
+  { id: "account-connections", number: "06", label: "Linked Systems & Source Connections" },
+  { id: "account-documents", number: "07", label: "Account Agreements & Documentation" },
+  { id: "account-access-disclosure", number: "08", label: "Access, Administration & Disclosure" },
+];
+
+function typeLabel(value: PTLSubjectDetail["subject_type"]): string {
+  if (value === "INSTITUTION") return "Institution";
+  if (value === "FUND") return "Fund";
+  if (value === "STRATEGY") return "Strategy";
   return "Account";
 }
 
-function typeIcon(type: PTLSubject["subject_type"]) {
-  if (type === "INSTITUTION") return <Landmark className="h-5 w-5" />;
-  if (type === "FUND") return <Wallet className="h-5 w-5" />;
-  if (type === "STRATEGY") return <Target className="h-5 w-5" />;
-  return <Database className="h-5 w-5" />;
-}
-
-function safeExternalUrl(value: string | null | undefined): string | null {
-  if (!value?.trim()) return null;
-  try {
-    const parsed = new URL(value);
-    return parsed.protocol === "https:" || parsed.protocol === "http:" ? parsed.toString() : null;
-  } catch {
-    return null;
-  }
-}
-
-function scalar(value: unknown): string | null {
-  if (typeof value === "string") return value.trim() || null;
-  if (typeof value === "number" && Number.isFinite(value)) return String(value);
-  if (typeof value === "boolean") return value ? "Yes" : "No";
-  return null;
-}
-
-function recordValue(record: Record<string, unknown> | null | undefined, ...keys: string[]): string | null {
-  if (!record) return null;
-  for (const key of keys) {
-    const value = scalar(record[key]);
-    if (value) return value;
-  }
-  return null;
+function displayValue(value: string | number | null | undefined): string {
+  if (value === null || value === undefined || String(value).trim() === "") return "Not supplied";
+  return String(value);
 }
 
 function displayDate(value: string | null | undefined): string {
@@ -124,239 +91,87 @@ function displayDate(value: string | null | undefined): string {
   return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleString();
 }
 
-function isCurrentPTLRelationship(relationship: PTLRelationship, workspaceId: number): boolean {
-  if (Number(relationship.workspace_id) !== workspaceId) return false;
-  const hasActiveRelationshipStatus = relationship.status === "ACTIVE";
-  if (!hasActiveRelationshipStatus || relationship.effective_to) return false;
-  const effectiveFrom = relationship.effective_from?.slice(0, 10);
-  const todayUtc = new Date().toISOString().slice(0, 10);
-  return !effectiveFrom || effectiveFrom <= todayUtc;
-}
-
-function effectiveIECGrantStatus(grant: IECGrant, now = Date.now()): string {
-  const storedState = String(grant.state ?? "UNKNOWN").trim().toUpperCase() || "UNKNOWN";
-  if (storedState === "REVOKED") return "REVOKED";
-  if (storedState !== "ACTIVE") return storedState;
-
-  const revokedAt = grant.revoked_at ? Date.parse(grant.revoked_at) : Number.NaN;
-  if (Number.isFinite(revokedAt) && revokedAt <= now) return "REVOKED";
-
-  const effectiveFrom = grant.effective_from ? Date.parse(grant.effective_from) : Number.NaN;
-  if (Number.isFinite(effectiveFrom) && effectiveFrom > now) return "SCHEDULED";
-
-  const expiresAt = grant.expires_at ? Date.parse(grant.expires_at) : Number.NaN;
-  if (Number.isFinite(expiresAt) && expiresAt <= now) return "EXPIRED";
-
-  return "ACTIVE";
-}
-
-function iecGrantStatusExplanation(grant: IECGrant, effectiveStatus: string): string {
-  const storedState = String(grant.state ?? "UNKNOWN").trim().toUpperCase() || "UNKNOWN";
-  if (effectiveStatus === "EXPIRED" && storedState === "ACTIVE") {
-    return "The stored IEC grant state is ACTIVE, but its expires_at timestamp has passed. The IEC acquisition authorization service rejects expired grants. This is a presentation-time validity warning; the canonical grant record has not been changed.";
-  }
-  if (effectiveStatus === "SCHEDULED") {
-    return "The grant effective_from timestamp is in the future. It is not yet effective.";
-  }
-  if (effectiveStatus === "REVOKED") {
-    return "The grant has a revocation timestamp or a revoked canonical state.";
-  }
-  return `Canonical stored grant state: ${formatPtlDisplayLabel(storedState)}.`;
-}
-
-function marketContextStatusLabel(context: MarketContextSummary): string {
-  return context.market_scope_code.trim().toUpperCase() === "GLOBAL"
-    ? "GLOBAL CONTEXT ONLY"
-    : formatPtlDisplayLabel(context.context_status).toUpperCase();
-}
-
-function sourceConnectionStatusLabel(state: string): string {
-  const normalized = String(state ?? "UNKNOWN").trim().toUpperCase();
-  if (normalized === "CAPABILITIES_DISCOVERED") return "CAPABILITY DISCOVERY COMPLETE";
-  return formatPtlDisplayLabel(normalized).toUpperCase();
-}
-
-function abbreviatedHash(value: string | null | undefined): string {
-  if (!value) return "Not available";
-  return value.length > 24 ? `${value.slice(0, 12)}…${value.slice(-8)}` : value;
-}
-
-function Field({ label, value }: { label: string; value: string | null | undefined }) {
+function SectionFrame({
+  id,
+  number,
+  eyebrow,
+  title,
+  description,
+  children,
+}: {
+  id: string;
+  number: string;
+  eyebrow: string;
+  title: string;
+  description: string;
+  children: ReactNode;
+}) {
   return (
-    <div className="min-w-0 rounded-xl border border-slate-200 bg-white px-4 py-3">
-      <div className="text-[9px] font-bold uppercase tracking-[0.14em] text-slate-500">{label}</div>
-      <div className="mt-1 break-words text-sm font-semibold text-slate-900 [overflow-wrap:anywhere]">{value?.trim() || "Not declared"}</div>
-    </div>
-  );
-}
-
-function MetricCard({ label, value, detail, icon }: { label: string; value: string; detail: string; icon: ReactNode }) {
-  return (
-    <article className="min-w-0 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-[9px] font-bold uppercase tracking-[0.13em] text-slate-500">{label}</span>
-        <span className="text-blue-700">{icon}</span>
+    <section id={id} className="scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+      <div className="mb-5 flex flex-wrap items-start gap-3 border-b border-slate-100 pb-4">
+        <span className="inline-flex h-9 min-w-9 items-center justify-center rounded-xl bg-slate-950 px-2 text-xs font-bold text-white">
+          {number}
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-blue-700">{eyebrow}</div>
+          <h2 className="mt-1 text-base font-semibold tracking-tight text-slate-950">{title}</h2>
+          <p className="mt-1 max-w-4xl text-xs leading-5 text-slate-500">{description}</p>
+        </div>
       </div>
-      <div className="mt-2 break-words text-2xl font-semibold tabular-nums text-slate-950">{value}</div>
-      <p className="mt-1 text-[10px] leading-4 text-slate-500">{detail}</p>
-    </article>
+      {children}
+    </section>
   );
 }
 
-function SectionHeading({ eyebrow, title, detail }: { eyebrow: string; title: string; detail?: string }) {
+function DataField({ label, value, note }: { label: string; value: string; note?: string }) {
   return (
-    <div className="mb-4">
-      <div className="text-[9px] font-bold uppercase tracking-[0.17em] text-blue-700">{eyebrow}</div>
-      <h2 className="mt-1 text-lg font-semibold text-slate-950">{title}</h2>
-      {detail ? <p className="mt-1 max-w-5xl text-xs leading-5 text-slate-600">{detail}</p> : null}
+    <div className="min-w-0 rounded-xl border border-slate-200 bg-slate-50 p-3">
+      <div className="text-[9px] font-bold uppercase tracking-[0.12em] text-slate-500">{label}</div>
+      <div className="mt-1 break-words text-sm font-semibold text-slate-900 [overflow-wrap:anywhere]">{value}</div>
+      {note ? <p className="mt-1 text-[10px] leading-4 text-slate-500">{note}</p> : null}
     </div>
   );
 }
 
-function DomainStatus({ status }: { status: string }) {
-  const normalized = status.toUpperCase();
-  const critical = normalized === "EXPIRED" || normalized === "REVOKED";
-  const restricted = normalized.includes("RESTRICTED") || normalized.includes("PURPOSE REQUIRED");
-  const available = normalized === "AVAILABLE" || normalized === "CONNECTED" || normalized === "ACTIVE";
-  const warning = normalized === "STALE" || normalized === "PARTIAL" || normalized === "LIMITED" || normalized.includes("GLOBAL CONTEXT");
+function MissingContract({ title, detail }: { title: string; detail: string }) {
   return (
-    <span className={`inline-flex max-w-full rounded-full border px-2 py-1 text-[9px] font-bold uppercase tracking-wide ${available ? "border-emerald-200 bg-emerald-50 text-emerald-800" : critical ? "border-rose-200 bg-rose-50 text-rose-800" : restricted ? "border-amber-200 bg-amber-50 text-amber-800" : warning ? "border-orange-200 bg-orange-50 text-orange-800" : "border-slate-200 bg-slate-100 text-slate-600"}`}>
-      {status}
+    <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-4">
+      <div className="flex items-start gap-2">
+        <CircleAlert className="mt-0.5 h-4 w-4 shrink-0 text-slate-500" aria-hidden="true" />
+        <div>
+          <h3 className="text-xs font-semibold text-slate-800">{title}</h3>
+          <p className="mt-1 text-[11px] leading-5 text-slate-600">{detail}</p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ReadError({ label, message }: { label: string; message?: string }) {
+  if (!message) return null;
+  return (
+    <div role="status" aria-live="polite" className="mb-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-[11px] leading-5 text-amber-950">
+      {label}: {message}
+    </div>
+  );
+}
+
+function MetricTile({ label, value, detail }: { label: string; value: string; detail: string }) {
+  return (
+    <div className="rounded-xl border border-white/15 bg-white/10 p-3">
+      <div className="text-[9px] font-semibold uppercase tracking-[0.12em] text-blue-100">{label}</div>
+      <div className="mt-1 text-lg font-semibold tabular-nums text-white">{value}</div>
+      <div className="mt-1 text-[9px] leading-4 text-blue-100">{detail}</div>
+    </div>
+  );
+}
+
+function StatusPill({ children }: { children: ReactNode }) {
+  return (
+    <span className="inline-flex items-center rounded-full border border-white/20 bg-white/10 px-2.5 py-1 text-[9px] font-semibold text-blue-50">
+      {children}
     </span>
   );
-}
-
-function errorStatus(error: unknown): number | null {
-  if (error && typeof error === "object" && "status" in error) {
-    const status = Number((error as { status?: unknown }).status);
-    return Number.isFinite(status) ? status : null;
-  }
-  return null;
-}
-
-function domainErrorLabel(error: unknown): string {
-  if (error && typeof error === "object" && "code" in error) {
-    const code = (error as { code?: unknown }).code;
-    if (code === "IIS_ACCESS_PURPOSE_REQUIRED") return "ACCESS PURPOSE REQUIRED";
-    if (code === "NO_MAPPED_TRUST_INTELLIGENCE_CLAIM") return "NO MATCHING RECORDS";
-  }
-  const status = errorStatus(error);
-  if (status === 401 || status === 403) return "ACCESS RESTRICTED";
-  if (status === 404 || status === 409) return "NOT AVAILABLE";
-  return "SOURCE ERROR";
-}
-
-function latestMappedClaim(projection: PTLInstitutionalClaimsProjection | null, pillarNumber: number) {
-  const pillar = projection?.pillars.find((item) => item.pillar_number === pillarNumber);
-  if (!pillar) return null;
-  return [...pillar.claims]
-    .filter((claim) => Number.isSafeInteger(claim.claim_id) && (claim.claim_id ?? 0) > 0 && Number.isSafeInteger(claim.version_number) && claim.version_number > 0)
-    .sort((a, b) => b.version_number - a.version_number || (b.claim_id ?? 0) - (a.claim_id ?? 0))[0] ?? null;
-}
-
-function pillarEntries(projection: TrustIntelligenceDomainResponse | null): Array<[string, TrustIntelligencePillarProfile]> {
-  return Object.entries(projection?.pillar_intelligence ?? {}) as Array<[string, TrustIntelligencePillarProfile]>;
-}
-
-function findTrustPillar(projection: TrustIntelligenceDomainResponse | null, names: string[]): TrustIntelligencePillarProfile | null {
-  const normalizedNames = names.map((name) => name.toUpperCase().replace(/[^A-Z0-9]/g, ""));
-  const entry = pillarEntries(projection).find(([key, value]) => {
-    const candidates = [key, value.pillar ?? ""].map((name) => name.toUpperCase().replace(/[^A-Z0-9]/g, ""));
-    return candidates.some((candidate) => normalizedNames.includes(candidate));
-  });
-  return entry?.[1] ?? null;
-}
-
-function MappedClaimVersions({ projection, pillarNumber, workspaceId }: { projection: PTLInstitutionalClaimsProjection | null; pillarNumber: number; workspaceId: number }) {
-  const pillar = projection?.pillars.find((item) => item.pillar_number === pillarNumber);
-  const claims = pillar?.claims ?? [];
-  if (!claims.length) return <p className="mt-3 text-[10px] text-slate-500">No canonical claims are explicitly mapped to this pillar for the institution.</p>;
-  return (
-    <div className="mt-3 space-y-2">
-      {claims.slice(0, 5).map((claim) => {
-        const cei = claim.claim_evidence_intelligence;
-        const ceiAvailable = cei?.availability === "CURRENT_HASH_MATCH";
-        const keyFindings = cei?.sections?.key_findings?.item_count;
-        const limitations = cei?.sections?.weaknesses_limitations?.item_count;
-        return (
-          <div key={`${claim.claim_id}-${claim.version_number}`} className="rounded-lg border border-slate-200 bg-white p-3">
-            <div className="flex flex-wrap items-start justify-between gap-2"><div className="min-w-0 text-[10px] font-semibold text-slate-900">{claim.name}</div><DomainStatus status={formatPtlDisplayLabel(claim.lifecycle).toUpperCase()} /></div>
-            <div className="mt-1 text-[9px] text-slate-500">{claim.claim_id ? `Claim ${claim.claim_id}` : "Canonical claim ID unavailable"} · {formatPtlDisplayLabel(claim.visibility)}</div>
-            <div className="mt-1 text-[9px] text-slate-500">Verified: {displayDate(claim.verified_at)} · Published: {displayDate(claim.published_at)}</div>
-            <div className="mt-2 rounded-md bg-slate-50 px-2.5 py-2">
-              <div className="flex flex-wrap items-center justify-between gap-2"><span className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Claim Evidence Intelligence</span><DomainStatus status={formatPtlDisplayLabel(cei?.availability ?? "NOT_REPORTED").toUpperCase()} /></div>
-              {ceiAvailable ? <p className="mt-1 text-[9px] leading-4 text-slate-600">{formatPtlDisplayLabel(cei?.decision_state ?? "Assessment materialized")} · {keyFindings ?? "Not supplied"} key findings · {limitations ?? "Not supplied"} limitations</p> : <p className="mt-1 text-[9px] leading-4 text-slate-500">{cei?.notice ?? "No current hash-matched CEI summary is available for this claim."}</p>}
-            </div>
-          </div>
-        );
-      })}
-      {claims.length > 5 ? <p className="text-[9px] text-slate-500">Showing 5 of {claims.length} mapped claims.</p> : null}
-      <Link href={`/workspace/${workspaceId}/public-trust-layer/public-claims-verification-records`} className="inline-flex items-center gap-1 text-[10px] font-semibold text-blue-700 hover:text-blue-900">Open detailed claim intelligence in PTL-02 <ArrowRight className="h-3 w-3" /></Link>
-    </div>
-  );
-}
-
-function PillarSignals({ pillar, emptyLabel }: { pillar: TrustIntelligencePillarProfile | null; emptyLabel: string }) {
-  const signals = (pillar?.analytics?.signals ?? []).filter((signal) => scalar(signal.label) || scalar(signal.key)).slice(0, 6);
-  const analyticsSummary = (pillar?.analytics ?? {}) as NonNullable<TrustIntelligencePillarProfile["analytics"]> & {
-    observation_count?: number;
-    computed_observation_count?: number;
-    coverage_ratio?: number | null;
-  };
-  const computedCount = analyticsSummary.computed_observation_count;
-  const observationCount = analyticsSummary.observation_count;
-  if (!signals.length) {
-    if (typeof computedCount === "number" && computedCount > 0) {
-      return <p className="text-[10px] leading-5 text-slate-500">{computedCount} computed canonical observations from {observationCount ?? "the reported"} observations. Detailed metric values remain in their authoritative analytical domain.</p>;
-    }
-    if (typeof observationCount === "number" && observationCount > 0) {
-      return <p className="text-[10px] leading-5 text-slate-500">{observationCount} canonical observations are registered; no computed outputs are reported in this profile projection.</p>;
-    }
-    return <p className="text-[10px] leading-5 text-slate-500">{emptyLabel}</p>;
-  }
-  return (
-    <div className="mt-3 space-y-2">
-      {signals.map((signal, index) => (
-        <div key={`${signal.key ?? signal.label ?? "signal"}-${index}`} className="flex min-w-0 items-start justify-between gap-3 border-b border-slate-100 pb-2 last:border-0">
-          <div className="min-w-0">
-            <div className="text-[10px] font-semibold text-slate-800">{signal.label || signal.key || "Canonical signal"}</div>
-            {signal.source_system ? <div className="mt-0.5 text-[9px] text-slate-500">Source: {signal.source_system}</div> : null}
-            {signal.limitations?.length ? <div className="mt-0.5 text-[9px] leading-4 text-amber-700">{signal.limitations.slice(0, 2).join("; ")}</div> : null}
-          </div>
-          <div className="shrink-0 text-right">
-            <div className="text-[11px] font-semibold tabular-nums text-slate-950">{scalar(signal.value) ?? "Not established"}{signal.display_unit || signal.unit ? ` ${signal.display_unit || signal.unit}` : ""}</div>
-            {signal.state ? <div className="mt-0.5 text-[9px] text-slate-500">{formatPtlDisplayLabel(signal.state)}</div> : null}
-          </div>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function pillarState(pillar: TrustIntelligencePillarProfile | null): string {
-  if (!pillar) return "Not available";
-  const state = pillar.state;
-  return recordValue(state, "current", "state", "status", "band")
-    ?? scalar(pillar.claim_verdict)
-    ?? (pillar.analytics?.available ? "Analytical signals available" : "Not established");
-}
-
-function subdomainSummaryValue(field: string, value: unknown): string | null {
-  const direct = scalar(value);
-  if (direct) return direct;
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const record = value as Record<string, unknown>;
-  if (field === "coverage") {
-    const current = scalar(record.current);
-    const required = scalar(record.required);
-    return current && required ? `${current}/${required} required dependencies current` : null;
-  }
-  if (field === "confidence") return recordValue(record, "classification", "confidence", "state");
-  if (field === "readiness") return recordValue(record, "state", "status");
-  if (field === "state_summary") return recordValue(record, "current_state", "state", "summary");
-  if (field === "stability") return recordValue(record, "state", "stability");
-  if (field === "trend") return recordValue(record, "trend", "state");
-  return recordValue(record, "current_state", "state", "status", "classification");
 }
 
 export default function InstitutionalProfilePresentation({
@@ -366,1012 +181,844 @@ export default function InstitutionalProfilePresentation({
   workspaceId: number;
   subjectId: string;
 }) {
-  const [subject, setSubject] = useState<PTLSubject | null>(null);
-  const [workspaceSubjects, setWorkspaceSubjects] = useState<PTLSubject[]>([]);
-  const [relationships, setRelationships] = useState<PTLRelationship[]>([]);
-  const [configuration, setConfiguration] = useState<PTLProfileConfiguration | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<unknown>(null);
-  const [reloadToken, setReloadToken] = useState(0);
-  const { user } = useAuth();
-  const [iisAccessPurpose, setIisAccessPurpose] = useState<string>("");
-  const [iisPurposeReady, setIisPurposeReady] = useState(false);
-  const [domainLoading, setDomainLoading] = useState(false);
-  const [investigationLoading, setInvestigationLoading] = useState(false);
-  const [institutionalEvidence, setInstitutionalEvidence] = useState<PTLInstitutionalEvidenceProjection | null>(null);
+  const [subject, setSubject] = useState<PTLSubjectDetail | null>(null);
+  const [relationshipGraph, setRelationshipGraph] = useState<PTLRelationshipGraph | null>(null);
   const [institutionalClaims, setInstitutionalClaims] = useState<PTLInstitutionalClaimsProjection | null>(null);
-  const [institutionalInvestigations, setInstitutionalInvestigations] = useState<PTLInstitutionalInvestigationsProjection | null>(null);
-  const [domainErrors, setDomainErrors] = useState<{ evidence?: unknown; claims?: unknown; investigations?: unknown }>({});
-
-  // B2 canonical, subject-scoped domain projections.
-  const [trustIntelligence, setTrustIntelligence] = useState<TrustIntelligenceDomainResponse | null>(null);
-  const [trustIntelligenceError, setTrustIntelligenceError] = useState<unknown>(null);
-  const [trustIntelligenceLoading, setTrustIntelligenceLoading] = useState(false);
-  const [marketContexts, setMarketContexts] = useState<MarketContextSummary[]>([]);
-  const [marketContextErrors, setMarketContextErrors] = useState<Record<number, unknown>>({});
-  const [marketContextLoading, setMarketContextLoading] = useState(false);
+  const [ownershipStructure, setOwnershipStructure] = useState<PTLOwnershipStructureResponse | null>(null);
   const [iecTopology, setIecTopology] = useState<IECProfileTopology | null>(null);
-  const [iecEvents, setIecEvents] = useState<IECEvent[]>([]);
-  const [iecGrants, setIecGrants] = useState<IECGrant[] | null>(null);
-  const [iecErrors, setIecErrors] = useState<{ topology?: unknown; events?: unknown; grants?: unknown }>({});
-  const [iecLoading, setIecLoading] = useState(false);
-  const [iecCollectionView, setIecCollectionView] = useState<"connections" | "topology" | "relationships">("connections");
-  const [iecCollectionSearch, setIecCollectionSearch] = useState("");
-  const [iecCollectionShowAll, setIecCollectionShowAll] = useState(false);
-  const [expandedIecConnection, setExpandedIecConnection] = useState<string | null>(null);
   const [publicationDrafts, setPublicationDrafts] = useState<PTLPublicationDraft[] | null>(null);
-  const [publicationDraftError, setPublicationDraftError] = useState<unknown>(null);
-  const [relationshipPaths, setRelationshipPaths] = useState<RelatedStrategyPath[]>([]);
-  const [relationshipPathError, setRelationshipPathError] = useState<unknown>(null);
-  const [relationshipPathLoading, setRelationshipPathLoading] = useState(false);
-  const [relationshipPathTruncated, setRelationshipPathTruncated] = useState(false);
+  const [readErrors, setReadErrors] = useState<ProfileReadErrors>({});
+  const [loading, setLoading] = useState(true);
+  const [subjectError, setSubjectError] = useState<Error | null>(null);
+  const [reloadToken, setReloadToken] = useState(0);
 
   useEffect(() => {
     let current = true;
+
     setLoading(true);
-    setError(null);
+    setSubjectError(null);
     setSubject(null);
-    setWorkspaceSubjects([]);
-    setRelationships([]);
-    setConfiguration(null);
-    setRelationshipPaths([]);
-    setRelationshipPathError(null);
-    setRelationshipPathLoading(false);
-    setRelationshipPathTruncated(false);
+    setRelationshipGraph(null);
+    setInstitutionalClaims(null);
+    setOwnershipStructure(null);
+    setIecTopology(null);
+    setPublicationDrafts(null);
+    setReadErrors({});
 
-    // The subject detail endpoint already returns its authoritative profile
-    // configuration. Avoid listing up to 100 workspace subjects and then
-    // issuing a second configuration request for this exact subject.
-    getPTLSubject(workspaceId, subjectId).then((match) => {
-      if (!current) return;
-      if (match.workspace_id !== workspaceId || match.subject_id !== subjectId) {
-        throw new Error("The requested PTL subject response did not match the exact workspace and subject.");
-      }
-      setSubject(match);
-      setConfiguration(match.profile_configuration);
-      setLoading(false);
-
-      if (match.subject_type === "ACCOUNT" || match.profile_status !== "ACTIVE") {
-        setRelationships([]);
-        setWorkspaceSubjects([]);
-        setRelationshipPathLoading(false);
-        return;
-      }
-
-      // One bounded two-hop graph request replaces the institution relationship
-      // request followed by one additional relationship request per fund.
-      setRelationshipPathLoading(true);
-      getPTLRelationshipGraph(workspaceId, match.subject_id).then((graph) => {
+    async function loadProfile() {
+      try {
+        const match = await getPTLSubject(workspaceId, subjectId);
         if (!current) return;
-        if (graph.workspace_id !== workspaceId || graph.subject_id !== match.subject_id) {
-          throw new Error("The PTL relationship graph did not match the exact workspace and subject.");
+        if (match.workspace_id !== workspaceId || match.subject_id !== subjectId) {
+          throw new Error("The returned PTL subject does not match this workspace and subject route.");
         }
-        setRelationships(graph.items.filter((item) => item.workspace_id === workspaceId));
-        setWorkspaceSubjects(graph.subjects.filter((item) => item.workspace_id === workspaceId));
-        setRelationshipPathTruncated(graph.scan.truncated);
-        setRelationshipPathError(null);
-      }).catch((failure) => {
-        if (!current) return;
-        setRelationshipPathError(failure);
-      }).finally(() => {
-        if (current) setRelationshipPathLoading(false);
-      });
-    }).catch((failure) => {
-      if (!current) return;
-      setError(failure);
-      setLoading(false);
-    });
 
+        setSubject(match);
+        if (match.profile_status !== "ACTIVE") {
+          setLoading(false);
+          return;
+        }
+
+        const isAccount = match.subject_type === "ACCOUNT";
+        const relationshipRead = isAccount
+          ? Promise.resolve(null)
+          : getPTLRelationshipGraph(workspaceId, match.subject_id);
+        const claimsRead = match.subject_type === "INSTITUTION" && match.iec_institutional_profile_id
+          ? getPTLInstitutionalClaims(workspaceId, match.subject_id)
+          : Promise.resolve(null);
+        const ownershipRead = match.subject_type === "INSTITUTION"
+          ? getPTLOwnershipStructure(workspaceId, match.subject_id)
+          : Promise.resolve(null);
+        const connectionRead = match.iec_institutional_profile_id
+          ? institutionalEvidenceConnectivityApi.getProfileTopology(workspaceId, match.iec_institutional_profile_id)
+          : Promise.resolve(null);
+        const publicationRead = listPTLPublicationDrafts(workspaceId, match.subject_id);
+
+        const [
+          relationshipResult,
+          claimsResult,
+          ownershipResult,
+          connectionResult,
+          publicationResult,
+        ] = await Promise.allSettled([
+          relationshipRead,
+          claimsRead,
+          ownershipRead,
+          connectionRead,
+          publicationRead,
+        ]);
+
+        if (!current) return;
+
+        const nextErrors: ProfileReadErrors = {};
+
+        if (relationshipResult.status === "fulfilled" && relationshipResult.value) {
+          const graph = relationshipResult.value;
+          if (graph.workspace_id === workspaceId && graph.subject_id === match.subject_id) {
+            setRelationshipGraph({
+              ...graph,
+              items: graph.items.filter((item) => item.workspace_id === workspaceId),
+              subjects: graph.subjects.filter((item) => item.workspace_id === workspaceId),
+            });
+          } else {
+            nextErrors.relationships = "The relationship graph did not match the selected workspace and subject.";
+          }
+        } else if (relationshipResult.status === "rejected") {
+          nextErrors.relationships = relationshipResult.reason instanceof Error
+            ? relationshipResult.reason.message
+            : "The PTL relationship register could not be read.";
+        }
+
+        if (claimsResult.status === "fulfilled" && claimsResult.value) {
+          const projection = claimsResult.value;
+          if (projection.workspace_id === workspaceId && projection.subject_id === match.subject_id) {
+            setInstitutionalClaims(projection);
+          } else {
+            nextErrors.claims = "The mapped-claim projection did not match the selected workspace and subject.";
+          }
+        } else if (claimsResult.status === "rejected") {
+          nextErrors.claims = claimsResult.reason instanceof Error
+            ? claimsResult.reason.message
+            : "The mapped-claim directory could not be read.";
+        }
+
+        if (ownershipResult.status === "fulfilled" && ownershipResult.value) {
+          const ownership = ownershipResult.value;
+          if (ownership.workspace_id === workspaceId && ownership.subject_id === match.subject_id) {
+            setOwnershipStructure(ownership);
+          } else {
+            nextErrors.ownership = "The ownership declaration did not match the selected workspace and subject.";
+          }
+        } else if (ownershipResult.status === "rejected") {
+          nextErrors.ownership = ownershipResult.reason instanceof Error
+            ? ownershipResult.reason.message
+            : "The ownership declaration could not be read.";
+        }
+
+        if (connectionResult.status === "fulfilled" && connectionResult.value) {
+          const topology = connectionResult.value;
+          if (
+            topology.profile.workspace_id === workspaceId &&
+            topology.profile.institutional_profile_id === match.iec_institutional_profile_id
+          ) {
+            setIecTopology({
+              ...topology,
+              source_nodes: topology.source_nodes.filter((node) =>
+                node.workspace_id === workspaceId &&
+                node.institutional_profile_id === match.iec_institutional_profile_id
+              ),
+              relationships: topology.relationships.filter((edge) =>
+                edge.workspace_id === workspaceId &&
+                edge.institutional_profile_id === match.iec_institutional_profile_id
+              ),
+            });
+          } else {
+            nextErrors.connections = "The IEC topology did not match the PTL subject's exact IEC identity.";
+          }
+        } else if (connectionResult.status === "rejected") {
+          nextErrors.connections = connectionResult.reason instanceof Error
+            ? connectionResult.reason.message
+            : "The IEC source topology could not be read.";
+        }
+
+        if (publicationResult.status === "fulfilled") {
+          setPublicationDrafts(publicationResult.value.items.filter((draft) =>
+            draft.workspace_id === workspaceId &&
+            draft.subject_id === match.subject_id &&
+            draft.external_access_enabled === false
+          ));
+        } else {
+          nextErrors.publication = publicationResult.reason instanceof Error
+            ? publicationResult.reason.message
+            : "Internal publication drafts could not be read.";
+        }
+
+        setReadErrors(nextErrors);
+        setLoading(false);
+      } catch (failure) {
+        if (!current) return;
+        setSubjectError(failure instanceof Error ? failure : new Error("The PTL profile subject could not be loaded."));
+        setLoading(false);
+      }
+    }
+
+    void loadProfile();
     return () => { current = false; };
   }, [workspaceId, subjectId, reloadToken]);
 
-  useEffect(() => {
-    let current = true;
-    setIisAccessPurpose("");
-    setIisPurposeReady(false);
+  const isAccount = subject?.subject_type === "ACCOUNT";
+  const navigation = isAccount ? ACCOUNT_NAVIGATION : INSTITUTION_NAVIGATION;
 
-    if (!Number.isSafeInteger(user?.id) || (user?.id ?? 0) < 1 || !Number.isSafeInteger(workspaceId) || workspaceId < 1) {
-      setIisPurposeReady(true);
-      return () => { current = false; };
-    }
+  const relatedSubjects = useMemo(() => {
+    if (!relationshipGraph || !subject) return [];
+    return relationshipGraph.subjects.filter((item) => item.subject_id !== subject.subject_id);
+  }, [relationshipGraph, subject]);
 
-    try {
-      // Reuse the exact workspace-scoped IIS purpose already applied through
-      // the Investigation Centre UI. Never invent a purpose on the user's behalf.
-      const scope = resolveIISAccessPurposeScope(
-        `/workspace/${workspaceId}/public-trust-layer/institutional-profile-access`,
-        workspaceId,
-      );
-      const key = buildIISAccessPurposeStorageKey(user!.id, workspaceId, scope);
-      const record = readIISAccessPurposeRecordWithWorkspaceSharing(
-        window.sessionStorage,
-        window.localStorage,
-        key,
-        { userId: user!.id, workspaceId, scope },
-      );
-      if (current) setIisAccessPurpose(record?.applied ?? "");
-    } catch {
-      if (current) setIisAccessPurpose("");
-    } finally {
-      if (current) setIisPurposeReady(true);
-    }
+  const relatedSubjectMap = useMemo(() => {
+    const values = new Map<string, PTLSubjectDetail | (typeof relatedSubjects)[number]>();
+    if (subject) values.set(subject.subject_id, subject);
+    for (const related of relatedSubjects) values.set(related.subject_id, related);
+    return values;
+  }, [subject, relatedSubjects]);
 
-    return () => { current = false; };
-  }, [user?.id, workspaceId]);
-
-  useEffect(() => {
-    if (!Number.isSafeInteger(user?.id) || (user?.id ?? 0) < 1 || !Number.isSafeInteger(workspaceId) || workspaceId < 1) return;
-    const scope = resolveIISAccessPurposeScope(
-      `/workspace/${workspaceId}/public-trust-layer/institutional-profile-access`,
-      workspaceId,
-    );
-    const key = buildIISAccessPurposeStorageKey(user!.id, workspaceId, scope);
-
-    function handleSharedPurposeChange(event: StorageEvent) {
-      if (event.storageArea !== window.localStorage || event.key !== key) return;
-      if (event.newValue === null) {
-        try { window.sessionStorage.removeItem(key); } catch { /* optional tab store */ }
-        setIisAccessPurpose("");
-        return;
-      }
-      try {
-        const record = readIISAccessPurposeRecordWithWorkspaceSharing(
-          window.sessionStorage,
-          window.localStorage,
-          key,
-          { userId: user!.id, workspaceId, scope },
-        );
-        setIisAccessPurpose(record?.applied ?? "");
-      } catch {
-        setIisAccessPurpose("");
-      }
-    }
-
-    window.addEventListener("storage", handleSharedPurposeChange);
-    return () => window.removeEventListener("storage", handleSharedPurposeChange);
-  }, [user?.id, workspaceId]);
-
-  // Evidence and canonical claim reads are independent of IIS purpose hydration.
-  // A purpose update from a sibling tab must trigger only the IIS read; it must
-  // not repeat the expensive Evidence Registry and Claim Operations projections.
-  useEffect(() => {
-    let current = true;
-    setInstitutionalEvidence(null);
-    setInstitutionalClaims(null);
-    setDomainErrors((previous) => ({
-      ...previous,
-      evidence: undefined,
-      claims: undefined,
+  const relationshipRows = useMemo(() => {
+    if (!relationshipGraph) return [];
+    return relationshipGraph.items.map((relationship) => ({
+      relationship,
+      source: relatedSubjectMap.get(relationship.source_subject_id),
+      target: relatedSubjectMap.get(relationship.target_subject_id),
     }));
+  }, [relationshipGraph, relatedSubjectMap]);
 
-    if (!subject || subject.profile_status !== "ACTIVE" || subject.subject_type !== "INSTITUTION" || !subject.iec_institutional_profile_id) {
-      setDomainLoading(false);
-      return () => { current = false; };
-    }
-
-    setDomainLoading(true);
-    const evidenceRead = getPTLInstitutionalEvidence(workspaceId, subject.subject_id);
-    const claimsRead = getPTLInstitutionalClaims(workspaceId, subject.subject_id);
-
-    void claimsRead.then((value) => {
-      if (!current) return;
-      if (value.workspace_id === workspaceId && value.subject_id === subject.subject_id) {
-        setInstitutionalClaims(value);
-      } else {
-        setDomainErrors((previous) => ({
-          ...previous,
-          claims: new Error("Claims projection scope mismatch."),
-        }));
-      }
-    }).catch((failure) => {
-      if (current) setDomainErrors((previous) => ({ ...previous, claims: failure }));
-    });
-
-    void evidenceRead.then((value) => {
-      if (!current) return;
-      if (value.workspace_id === workspaceId && value.subject_id === subject.subject_id) {
-        setInstitutionalEvidence(value);
-      } else {
-        setDomainErrors((previous) => ({
-          ...previous,
-          evidence: new Error("Evidence projection scope mismatch."),
-        }));
-      }
-    }).catch((failure) => {
-      if (current) setDomainErrors((previous) => ({ ...previous, evidence: failure }));
-    });
-
-    void Promise.allSettled([evidenceRead, claimsRead]).finally(() => {
-      if (current) setDomainLoading(false);
-    });
-
-    return () => { current = false; };
-  }, [workspaceId, subject, reloadToken]);
-
-  // IIS access purpose is reused independently. A newly applied workspace
-  // purpose (including one received from another tab) triggers only this read.
-  useEffect(() => {
-    let current = true;
-    setInstitutionalInvestigations(null);
-    setDomainErrors((previous) => {
-      const next = { ...previous };
-      delete next.investigations;
-      return next;
-    });
-
-    if (!subject || subject.profile_status !== "ACTIVE" || subject.subject_type !== "INSTITUTION" || !subject.iec_institutional_profile_id) {
-      setInvestigationLoading(false);
-      return () => { current = false; };
-    }
-
-    if (!iisPurposeReady) {
-      setInvestigationLoading(true);
-      return () => { current = false; };
-    }
-
-    if (iisAccessPurpose.trim().length < 8) {
-      setDomainErrors((previous) => ({
-        ...previous,
-        investigations: { code: "IIS_ACCESS_PURPOSE_REQUIRED" },
-      }));
-      setInvestigationLoading(false);
-      return () => { current = false; };
-    }
-
-    setInvestigationLoading(true);
-    void getPTLInstitutionalInvestigations(workspaceId, subject.subject_id, iisAccessPurpose)
-      .then((value) => {
-        if (!current) return;
-        if (value.workspace_id === workspaceId && value.subject_id === subject.subject_id) {
-          setInstitutionalInvestigations(value);
-        } else {
-          setDomainErrors((previous) => ({
-            ...previous,
-            investigations: new Error("IIS projection scope mismatch."),
-          }));
-        }
-      })
-      .catch((failure) => {
-        if (current) setDomainErrors((previous) => ({ ...previous, investigations: failure }));
-      })
-      .finally(() => {
-        if (current) setInvestigationLoading(false);
-      });
-
-    return () => { current = false; };
-  }, [workspaceId, subject, reloadToken, iisAccessPurpose, iisPurposeReady]);
-
-  // Resolve institution -> fund -> strategy from the single bounded graph
-  // projection. Relationship lifecycle and subject lifecycle remain separate.
-  useEffect(() => {
-    setRelationshipPaths([]);
-    if (!subject || subject.profile_status !== "ACTIVE" || subject.subject_type !== "INSTITUTION") {
-      return;
-    }
-
-    const fundById = new Map(
-      workspaceSubjects
-        .filter((candidate) => candidate.workspace_id === workspaceId && candidate.subject_type === "FUND")
-        .map((candidate) => [candidate.subject_id, candidate]),
+  const mappedClaimRows = useMemo(() => {
+    if (!institutionalClaims) return [];
+    return institutionalClaims.pillars.flatMap((pillar) =>
+      pillar.claims.map((claim) => ({
+        claim,
+        pillarNumber: pillar.pillar_number,
+        pillarTitle: pillar.title,
+      }))
     );
-    const strategyById = new Map(
-      workspaceSubjects
-        .filter((candidate) => candidate.workspace_id === workspaceId && candidate.subject_type === "STRATEGY")
-        .map((candidate) => [candidate.subject_id, candidate]),
-    );
-    const activeFundRelationships = relationships.filter((relationship) =>
-      isCurrentPTLRelationship(relationship, workspaceId)
-      && relationship.relationship_type === "INSTITUTION_MANAGES_FUND"
-      && relationship.source_subject_id === subject.subject_id
-      && fundById.has(relationship.target_subject_id),
-    );
-    const fundRelationshipById = new Map(
-      activeFundRelationships.map((relationship) => [relationship.target_subject_id, relationship]),
-    );
-    const activeFundIds = new Set(fundRelationshipById.keys());
-    const paths = relationships
-      .filter((relationship) =>
-        isCurrentPTLRelationship(relationship, workspaceId)
-        && relationship.relationship_type === "FUND_HAS_STRATEGY"
-        && activeFundIds.has(relationship.source_subject_id),
-      )
-      .map((relationship) => {
-        const fund = fundById.get(relationship.source_subject_id);
-        const strategy = strategyById.get(relationship.target_subject_id);
-        const fundRelationship = fundRelationshipById.get(relationship.source_subject_id);
-        return fund && strategy && fundRelationship
-          ? { fund, strategy, fundRelationship, strategyRelationship: relationship }
-          : null;
-      })
-      .filter((item): item is RelatedStrategyPath => Boolean(item));
+  }, [institutionalClaims]);
 
-    setRelationshipPaths(paths);
-  }, [workspaceId, subject, relationships, workspaceSubjects]);
-
-  // IEC topology, events, grants and PTL drafts are read independently. A role
-  // denial in one source must not suppress the remaining institutional profile.
-  useEffect(() => {
-    let current = true;
-    setIecTopology(null);
-    setIecEvents([]);
-    setIecGrants(null);
-    setIecErrors({});
-    setPublicationDrafts(null);
-    setPublicationDraftError(null);
-
-    if (!subject || subject.profile_status !== "ACTIVE" || subject.subject_type !== "INSTITUTION" || !subject.iec_institutional_profile_id) {
-      setIecLoading(false);
-      return () => { current = false; };
+  const currentRelatedSubjectCount = useMemo(() => {
+    if (!relationshipGraph) return null;
+    const ids = new Set<string>();
+    for (const relationship of relationshipGraph.items) {
+      if (relationship.status !== "ACTIVE") continue;
+      const source = relatedSubjectMap.get(relationship.source_subject_id);
+      const target = relatedSubjectMap.get(relationship.target_subject_id);
+      if (source && source.subject_id !== subject?.subject_id) ids.add(source.subject_id);
+      if (target && target.subject_id !== subject?.subject_id) ids.add(target.subject_id);
     }
-
-    setIecLoading(true);
-    Promise.allSettled([
-      institutionalEvidenceConnectivityApi.getProfileTopology(workspaceId, subject.iec_institutional_profile_id),
-      institutionalEvidenceConnectivityApi.listEvents(workspaceId, subject.iec_institutional_profile_id, 50),
-      institutionalEvidenceConnectivityApi.listGrants(workspaceId, subject.iec_institutional_profile_id),
-      listPTLPublicationDrafts(workspaceId, subject.subject_id),
-    ]).then(([topologyResult, eventsResult, grantsResult, draftsResult]) => {
-      if (!current) return;
-      const errors: { topology?: unknown; events?: unknown; grants?: unknown } = {};
-      if (topologyResult.status === "fulfilled" && topologyResult.value.profile?.institutional_profile_id === subject.iec_institutional_profile_id && topologyResult.value.profile?.workspace_id === workspaceId) setIecTopology(topologyResult.value);
-      else errors.topology = topologyResult.status === "rejected" ? topologyResult.reason : new Error("IEC topology scope mismatch.");
-      if (eventsResult.status === "fulfilled") {
-        const events = eventsResult.value.events.filter((event) => event.workspace_id === workspaceId && event.institutional_profile_id === subject.iec_institutional_profile_id);
-        setIecEvents(events);
-      } else errors.events = eventsResult.reason;
-      if (grantsResult.status === "fulfilled") {
-        setIecGrants(grantsResult.value.grants.filter((grant) => grant.workspace_id === workspaceId && grant.institutional_profile_id === subject.iec_institutional_profile_id));
-      } else errors.grants = grantsResult.reason;
-      if (draftsResult.status === "fulfilled") {
-        setPublicationDrafts(draftsResult.value.items.filter((draft) => draft.workspace_id === workspaceId && draft.subject_id === subject.subject_id && draft.external_access_enabled === false));
-      } else setPublicationDraftError(draftsResult.reason);
-      setIecErrors(errors);
-    }).finally(() => {
-      if (current) setIecLoading(false);
-    });
-
-    return () => { current = false; };
-  }, [workspaceId, subject, reloadToken]);
-
-  // Trust Intelligence is requested only through the exact mapped P12 claim and
-  // version. Market contexts are likewise queried for exact mapped P03/P04/P05
-  // claim versions; raw context payloads are intentionally not retained in UI state.
-  useEffect(() => {
-    let current = true;
-    setTrustIntelligence(null);
-    setTrustIntelligenceError(null);
-    setMarketContexts([]);
-    setMarketContextErrors({});
-
-    if (!subject || subject.profile_status !== "ACTIVE" || subject.subject_type !== "INSTITUTION" || !institutionalClaims || institutionalClaims.workspace_id !== workspaceId || institutionalClaims.subject_id !== subject.subject_id) {
-      setTrustIntelligenceLoading(false);
-      setMarketContextLoading(false);
-      return () => { current = false; };
-    }
-
-    const tiClaim = latestMappedClaim(institutionalClaims, 12);
-    const tiPromise = tiClaim?.claim_id
-      ? api.getTrustIntelligence(workspaceId, { claimId: tiClaim.claim_id, versionNumber: tiClaim.version_number, profileProjection: true })
-      : Promise.reject({ code: "NO_MAPPED_TRUST_INTELLIGENCE_CLAIM" });
-    setTrustIntelligenceLoading(Boolean(tiClaim?.claim_id));
-
-    const marketTargets = [3, 4, 5].map((pillarNumber) => ({ pillarNumber, claim: latestMappedClaim(institutionalClaims, pillarNumber) }))
-      .filter((item): item is { pillarNumber: number; claim: NonNullable<ReturnType<typeof latestMappedClaim>> } => Boolean(item.claim?.claim_id));
-    setMarketContextLoading(marketTargets.length > 0);
-
-    const marketPromises = marketTargets.map(({ claim }) => marketEnvironmentApi.getClaimContext(workspaceId, claim.claim_id!, claim.version_number));
-    Promise.allSettled([tiPromise]).then(([tiResult]) => {
-      if (!current) return;
-      if (tiResult.status === "fulfilled") {
-        const value = tiResult.value;
-        if (value.workspace_id === workspaceId && value.claim_id === tiClaim?.claim_id && value.version_number === tiClaim?.version_number) setTrustIntelligence(value);
-        else setTrustIntelligenceError(new Error("Trust Intelligence response did not match the selected mapped claim."));
-      } else setTrustIntelligenceError(tiResult.reason);
-    }).finally(() => {
-      if (current) setTrustIntelligenceLoading(false);
-    });
-
-    Promise.allSettled(marketPromises).then((marketResults) => {
-      if (!current) return;
-      const contexts: MarketContextSummary[] = [];
-      const errors: Record<number, unknown> = {};
-      marketResults.forEach((result, index) => {
-        const target = marketTargets[index];
-        if (result.status === "fulfilled") {
-          const value = result.value;
-          if (value.workspace_id === workspaceId && value.claim_id === target.claim.claim_id && value.version_number === target.claim.version_number) {
-            contexts.push({
-              workspace_id: value.workspace_id,
-              claim_id: value.claim_id,
-              version_number: value.version_number,
-              snapshot_version: value.snapshot_version,
-              scope_period_start: value.scope_period_start ?? null,
-              scope_period_end: value.scope_period_end ?? null,
-              market_scope_code: value.market_scope_code,
-              context_status: value.context_status,
-              dimension_codes: value.dimension_codes,
-              snapshot_hash: value.snapshot_hash,
-              created_at: value.created_at,
-            });
-          } else errors[target.pillarNumber] = new Error("Market Environment response did not match the selected mapped claim.");
-        } else errors[target.pillarNumber] = result.reason;
-      });
-      setMarketContexts(contexts);
-      setMarketContextErrors(errors);
-    }).finally(() => {
-      if (current) setMarketContextLoading(false);
-    });
-
-    return () => { current = false; };
-  }, [workspaceId, subject, institutionalClaims, reloadToken]);
-
-  const activeRelationships = useMemo(
-    () => relationships.filter((relationship) => isCurrentPTLRelationship(relationship, workspaceId)),
-    [relationships, workspaceId],
-  );
-
-  const relatedSubjects = useMemo(() => activeRelationships.map((relationship) => {
-    const relatedId = relationship.source_subject_id === subject?.subject_id
-      ? relationship.target_subject_id
-      : relationship.target_subject_id === subject?.subject_id
-        ? relationship.source_subject_id
-        : null;
-    return { relationship, relatedId, related: relatedId ? workspaceSubjects.find((item) => item.subject_id === relatedId && item.workspace_id === workspaceId) ?? null : null };
-  }).filter((item) => item.relatedId), [activeRelationships, subject?.subject_id, workspaceSubjects, workspaceId]);
-
-  const directFunds = relatedSubjects.filter((item) =>
-    item.relationship.relationship_type === "INSTITUTION_MANAGES_FUND"
-    && item.relationship.source_subject_id === subject?.subject_id
-    && item.related?.subject_type === "FUND",
-  );
-  const directStrategies = relatedSubjects.filter((item) =>
-    item.relationship.relationship_type === "INSTITUTION_MANAGES_STRATEGY"
-    && item.relationship.source_subject_id === subject?.subject_id
-    && item.related?.subject_type === "STRATEGY",
-  );
-  const relatedFundCount = new Set(directFunds.map((item) => item.relatedId).filter((value): value is string => Boolean(value))).size;
-  const relatedStrategyCount = new Set([...directStrategies.map((item) => item.relatedId).filter((value): value is string => Boolean(value)), ...relationshipPaths.map((path) => path.strategy.subject_id)]).size;
-  const includedSections = useMemo(() => {
-    if (!configuration) return [];
-    const ordered = configuration.section_order.filter((section) => configuration.included_sections.includes(section));
-    const missing = configuration.included_sections.filter((section) => !ordered.includes(section));
-    return [...ordered, ...missing];
-  }, [configuration]);
-
-  const accessHref = `/workspace/${workspaceId}/public-trust-layer/institutional-profile-access`;
-  const foundationHref = `/workspace/${workspaceId}/public-trust-layer/fund-institution-strategy-profile`;
-  const pillarProfilesHref = subject ? `${accessHref}/${encodeURIComponent(subject.subject_id)}/pillars` : accessHref;
-  const publicationsHref = `/workspace/${workspaceId}/public-trust-layer/publication-sharing-disclosure-governance`;
-  const websiteHref = safeExternalUrl(subject?.website_url);
-
-  const trustState = trustIntelligence?.state?.current
-    ?? recordValue(trustIntelligence?.canonical_state ?? null, "current", "state", "status")
-    ?? "Not established";
-  const trustConfidence = trustIntelligence?.state?.confidence ?? "Not established";
-  const trustReadiness = trustIntelligence?.state?.readiness ?? "Not established";
-  const trustStability = trustIntelligence?.state?.stability ?? "Not established";
-  const trustTrend = trustIntelligence?.state?.trend ?? "Not established";
-  const tiGeneratedAt = trustIntelligence?.metadata?.generated_at ?? null;
-  const trustOverviewValue = trustIntelligence
-    ? formatPtlDisplayLabel(trustState)
-    : trustIntelligenceLoading || (domainLoading && !domainErrors.claims)
-      ? "Loading…"
-      : trustIntelligenceError
-        ? domainErrorLabel(trustIntelligenceError)
-        : "Not established";
-  const trustFreshnessDetail = tiGeneratedAt
-    ? `Assessed ${displayDate(tiGeneratedAt)}`
-    : trustIntelligenceLoading || (domainLoading && !domainErrors.claims)
-      ? "Loading canonical assessment timestamp"
-      : "Assessment timestamp not available";
-  const financialPillar = findTrustPillar(trustIntelligence, ["FINANCIAL"]);
-  const tradingPillar = findTrustPillar(trustIntelligence, ["TRADING"]);
-  const riskPillar = findTrustPillar(trustIntelligence, ["RISK"]);
-  const governancePillar = findTrustPillar(trustIntelligence, ["GOVERNANCE"]);
-  const compliancePillar = findTrustPillar(trustIntelligence, ["COMPLIANCE"]);
-  const tiClaim = latestMappedClaim(institutionalClaims, 12);
-  const marketClaimLabels = new Map<number, string>([[3, "Financial"], [4, "Trading"], [5, "Risk"]]);
-  const tiSubdomainCards = [
-    ["cross-pillar-state", "Cross-pillar state", ["complete", "pillar_count", "required_pillar_count"]],
-    ["institutional-state", "Institutional state", ["current_state", "confidence", "readiness"]],
-    ["composition-drivers", "Composition & drivers", ["state_summary", "composition_mode", "methodology_version"]],
-    ["coverage-confidence-readiness", "Coverage & readiness", ["coverage", "confidence", "readiness"]],
-    ["stability-trend", "Stability & trend", ["stability", "trend", "current_state"]],
-    ["material-change", "Material change", ["material_event_count", "state", "status"]],
-    ["revalidation", "Revalidation", ["state", "required", "status"]],
-    ["decision-context", "Decision context", ["diligence_delta_status", "institutional_use", "status"]],
-  ] as const;
-  const sourceConnections = institutionalEvidence?.source_topology.system_connections ?? [];
-  const sourceNodes = iecTopology?.source_nodes ?? [];
-  const sourceRelationships = iecTopology?.relationships ?? [];
-  const normalizedIecSearch = iecCollectionSearch.trim().toLocaleLowerCase("en");
-  const filteredSourceConnections = sourceConnections.filter((connection) => [
-    connection.system_name, connection.vendor_name, connection.source_role, connection.state,
-    connection.environment, connection.transport_type, connection.auth_mode, connection.source_node_state,
-    connection.last_http_status,
-  ].some((value) => String(value ?? "").toLocaleLowerCase("en").includes(normalizedIecSearch)));
-  const filteredSourceNodes = sourceNodes.filter((node) => [
-    node.source_label, node.source_category, node.state, node.connection_id,
-  ].some((value) => String(value ?? "").toLocaleLowerCase("en").includes(normalizedIecSearch)));
-  const filteredSourceRelationships = sourceRelationships.filter((relationship) => {
-    const from = sourceNodes.find((node) => node.source_node_id === relationship.source_node_id)?.source_label ?? "Source node";
-    const to = sourceNodes.find((node) => node.source_node_id === relationship.related_source_node_id)?.source_label ?? "Related source node";
-    return [from, to, relationship.relationship_type, relationship.effective_from]
-      .some((value) => String(value ?? "").toLocaleLowerCase("en").includes(normalizedIecSearch));
-  });
-  const visibleSourceConnections = iecCollectionShowAll ? filteredSourceConnections : filteredSourceConnections.slice(0, 4);
-  const visibleSourceNodes = iecCollectionShowAll ? filteredSourceNodes : filteredSourceNodes.slice(0, 6);
-  const visibleSourceRelationships = iecCollectionShowAll ? filteredSourceRelationships : filteredSourceRelationships.slice(0, 6);
-  const latestDraft = publicationDrafts?.slice().sort((a, b) => (b.updated_at ?? b.created_at ?? "").localeCompare(a.updated_at ?? a.created_at ?? ""))[0] ?? null;
-
+    return ids.size;
+  }, [relationshipGraph, relatedSubjectMap, subject?.subject_id]);
 
   if (loading) {
-    return <div className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-white p-8 text-sm text-slate-500"><LoaderCircle className="h-4 w-4 animate-spin" /> Loading the workspace-scoped profile presentation…</div>;
-  }
-
-  if (error) return <WorkspaceRequestFailureNotice error={error} areaLabel="institutional profile presentation" onRetry={() => setReloadToken((value) => value + 1)} />;
-
-  if (!subject) {
     return (
-      <section className="rounded-2xl border border-slate-200 bg-white p-8 text-center">
-        <h1 className="text-lg font-semibold text-slate-950">Profile subject unavailable</h1>
-        <p className="mt-2 text-sm text-slate-600">The selected subject is not available in this workspace.</p>
-        <Link href={accessHref} className="mt-5 inline-flex items-center gap-2 rounded-xl bg-slate-950 px-4 py-2.5 text-xs font-semibold text-white"><ArrowLeft className="h-3.5 w-3.5" /> Back to Profile Access</Link>
-      </section>
-    );
-  }
-
-  if (subject.profile_status !== "ACTIVE") {
-    return (
-      <section className="rounded-2xl border border-amber-200 bg-white p-8 shadow-sm">
-        <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-amber-700">Profile lifecycle restriction</div>
-        <h1 className="mt-2 text-xl font-semibold text-slate-950">This subject is not active</h1>
-        <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-600">The institutional presentation is available only for an ACTIVE PTL subject. This viewing route does not activate or modify the subject.</p>
-        <div className="mt-5 flex flex-wrap gap-2">
-          <Link href={foundationHref} className="rounded-xl bg-slate-950 px-4 py-2.5 text-xs font-semibold text-white">Open Profile Foundation</Link>
-          <Link href={accessHref} className="rounded-xl border border-slate-300 px-4 py-2.5 text-xs font-semibold text-slate-700">Back to Profile Access</Link>
-        </div>
-      </section>
-    );
-  }
-
-  if (subject.subject_type === "ACCOUNT") {
-    const account = subject.account_identity;
-    const accountFields = [
-      ["Provider", account?.provider_name ?? "Not available"],
-      ["Provider identifier", account?.provider_id ?? "Not available"],
-      ["Platform", account?.platform ?? "Not declared"],
-      ["Environment", formatPtlDisplayLabel(account?.environment ?? "UNKNOWN")],
-      ["Identity state", formatPtlDisplayLabel(account?.identity_state ?? "NOT AVAILABLE")],
-      ["Account reference", account?.provider_account_id_masked ?? "Not available"],
-      ["Account type", account?.account_type ?? "Not declared"],
-      ["Currency", account?.currency ?? "Not declared"],
-      ["First observed", displayDate(account?.first_seen_at ?? null)],
-      ["Last observed", displayDate(account?.last_seen_at ?? null)],
-      ["Active provider-connection bindings", String(account?.active_provider_connection_count ?? 0)],
-      ["Active provider-source-context bindings", String(account?.active_provider_source_context_count ?? 0)],
-      ["Total source bindings", String(account?.source_count ?? 0)],
-    ] as const;
-
-    return (
-      <div className="space-y-5">
-        <header className="overflow-hidden rounded-2xl bg-gradient-to-br from-slate-950 via-blue-950 to-[#063b70] text-white shadow-md">
-          <div className="border-b border-white/10 px-5 py-3 sm:px-7">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2 text-xs font-semibold"><ShieldCheck className="h-4 w-4 text-cyan-300" /> TTL <span className="text-blue-200">Public Trust Layer</span></div>
-              <div className="flex flex-wrap gap-2 text-[10px] font-semibold text-blue-100">
-                <span className="rounded-full border border-white/20 px-2.5 py-1">Workspace {workspaceId}</span>
-                <span className="rounded-full border border-emerald-300/30 bg-emerald-400/10 px-2.5 py-1 text-emerald-100">Internal account profile</span>
-                <span className="rounded-full border border-white/20 px-2.5 py-1">External disclosure unavailable</span>
-              </div>
-            </div>
-          </div>
-          <div className="p-5 sm:p-7">
-            <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.17em] text-cyan-200"><Database className="h-4 w-4" /> Account · Active PTL subject</div>
-            <h1 className="mt-3 break-words text-2xl font-semibold tracking-tight sm:text-4xl [overflow-wrap:anywhere]">{subject.display_name}</h1>
-            <p className="mt-2 max-w-3xl text-sm leading-6 text-blue-100">Canonical account identity presentation from Institutional Source Topology. This profile does not infer parent institution, account ownership, trading performance, financial position, risk outcomes or verification status beyond explicitly materialized source fields.</p>
-            <div className="mt-4 flex flex-wrap gap-2">
-              <span className="rounded-full border border-white/20 bg-white/10 px-3 py-1.5 text-[10px] font-semibold">{formatPtlDisplayLabel(account?.identity_state ?? "NOT AVAILABLE")}</span>
-              <span className="rounded-full border border-white/20 bg-white/10 px-3 py-1.5 text-[10px] font-semibold">BrokerAccount link not reconciled</span>
-            </div>
-          </div>
-        </header>
-
-        <nav aria-label="Account profile sections" className="flex flex-wrap gap-2">
-          <a href="#account-overview" className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-[11px] font-semibold text-slate-700">Overview</a>
-          <a href="#account-identity" className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-[11px] font-semibold text-slate-700">Identity & Source Connections</a>
-        </nav>
-
-        <section id="account-overview" className="scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-          <SectionHeading eyebrow="Account profile · Overview" title="Canonical account identity" detail="This PTL account subject references one workspace-scoped Institutional Source Topology account. The provider registry remains the identity authority." />
-          {account ? (
-            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-              {accountFields.map(([label, value]) => (
-                <article key={label} className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-                  <div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">{label}</div>
-                  <div className="mt-1 break-words text-sm font-semibold text-slate-900 [overflow-wrap:anywhere]">{value}</div>
-                </article>
-              ))}
-            </div>
-          ) : (
-            <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs leading-5 text-amber-950">The canonical account identity projection is unavailable. No account values have been inferred.</div>
-          )}
-        </section>
-
-        <section id="account-identity" className="scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-          <SectionHeading eyebrow="Account profile · Identity & source connections" title="Provider and source-binding state" detail="Only safe identity metadata and source-binding counts are presented. Connection credentials, raw provider metadata, source payloads and secrets are never part of this PTL profile." />
-          <div className="grid gap-3 sm:grid-cols-2">
-            <article className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-              <div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Active authoritative bindings</div>
-              <div className="mt-2 text-2xl font-semibold tabular-nums text-slate-950">{account?.active_authoritative_binding_count ?? "—"}</div>
-              <p className="mt-1 text-[10px] leading-5 text-slate-500">Provider connection and provider source context bindings.</p>
-            </article>
-            <article className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-              <div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">BrokerAccount reconciliation</div>
-              <div className="mt-2 text-sm font-semibold text-slate-900">NOT RECONCILED</div>
-              <p className="mt-1 text-[10px] leading-5 text-slate-500">The BrokerAccount identity contains server/environment dimensions not represented by an equivalent explicit workspace-account link. No automatic identity merge is performed.</p>
-            </article>
-          </div>
-          <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-[11px] leading-5 text-amber-950">
-            <div className="font-semibold">Internal identity presentation only</div>
-            <p className="mt-1">This account profile does not currently expose account-scoped analytics, event timelines, evidence, market dependencies, investigations, claim governance or external publication. Those projections must be implemented against their authoritative domain contracts and exact account scope before being displayed.</p>
-          </div>
-        </section>
-
-        <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
-          <p className="text-[10px] leading-5 text-slate-600">Opening this account profile is read-only. It does not activate a provider connection, alter source bindings, reconcile BrokerAccount identities, publish data or grant recipient access.</p>
-          <Link href={accessHref} className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-[10px] font-semibold text-slate-700 hover:bg-slate-100"><ArrowLeft className="h-3.5 w-3.5" /> Back to Profile Access</Link>
-        </section>
+      <div role="status" aria-live="polite" aria-busy="true" className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-white p-8 text-sm text-slate-500">
+        <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden="true" />
+        Loading the workspace-scoped PTL subject profile…
       </div>
     );
   }
 
-  const isInstitution = subject.subject_type === "INSTITUTION";
-  const navItems: Array<[string, string]> = isInstitution ? [
-    ["overview", "Overview"],
-    ["identity-iec", "Identity & IEC"],
-    ["relationships", "Funds & Strategies"],
-    ["profile-sections", "Profile Sections"],
-    ["financial-trading", "Financial & Trading"],
-    ["risk-market", "Risk & Market"],
-    ["evidence", "Evidence"],
-    ["claims-tvs", "Claims & Representations"],
-    ["trust-intelligence", "Trust Intelligence"],
-    ["iis-investigations", "IIS Investigations"],
-    ["governance-compliance", "Governance & Compliance"],
-    ["publications-disclosure", "Publications & Disclosure"],
-  ] : [
-    ["overview", "Overview"],
-    ["relationships", "Relationships"],
-    ["profile-sections", "Profile Sections"],
-  ];
-    const trustSignalEntries = pillarEntries(trustIntelligence);
+  if (subjectError) {
+    return <WorkspaceRequestFailureNotice error={subjectError} areaLabel="PTL subject profile" onRetry={() => setReloadToken((value) => value + 1)} />;
+  }
+
+  if (!subject) {
+    return <WorkspaceRequestFailureNotice error={new Error("The selected PTL subject is unavailable in this workspace.")} areaLabel="PTL subject profile" />;
+  }
+
+  if (subject.profile_status !== "ACTIVE") {
+    return (
+      <section className="rounded-2xl border border-amber-200 bg-white p-7 shadow-sm">
+        <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-amber-700">Profile lifecycle restriction</div>
+        <h1 className="mt-2 text-xl font-semibold text-slate-950">This subject is not active</h1>
+        <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-600">
+          The internal profile presentation is available only for an ACTIVE PTL subject. This viewing route does not activate or modify the subject.
+        </p>
+        <div className="mt-5 flex flex-wrap gap-2">
+          <Link href={"/workspace/" + workspaceId + "/public-trust-layer/fund-institution-strategy-profile"} className="rounded-xl bg-slate-950 px-4 py-2.5 text-xs font-semibold text-white">
+            Open Profile Foundation
+          </Link>
+          <Link href={"/workspace/" + workspaceId + "/public-trust-layer/institutional-profile-access"} className="rounded-xl border border-slate-300 px-4 py-2.5 text-xs font-semibold text-slate-700">
+            Back to Profile Access
+          </Link>
+        </div>
+      </section>
+    );
+  }
+
+  const foundationHref = "/workspace/" + workspaceId + "/public-trust-layer/fund-institution-strategy-profile";
+  const pillarDirectoryHref = getPTLPillarDirectoryHref(workspaceId, subject.subject_id);
+  const sourceConnectionHref = subject.iec_institutional_profile_id
+    ? "/workspace/" + workspaceId + "/institutional-evidence-connectivity/" + encodeURIComponent(subject.iec_institutional_profile_id)
+    : null;
+  const account = subject.account_identity;
+  const accountSourceCount = account ? String(account.source_count) : "Unavailable";
+  const internalDraftCount = (publicationDrafts ?? []).length;
+  const profileVersion = "v" + subject.version;
 
   return (
-    <div className="space-y-5">
-      <header className="overflow-hidden rounded-2xl bg-gradient-to-br from-slate-950 via-blue-950 to-[#063b70] text-white shadow-md">
-        <div className="border-b border-white/10 px-5 py-3 sm:px-7">
+    <div className="space-y-5" data-testid="ptl-subject-profile">
+      <header className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+        <div className="bg-gradient-to-br from-slate-950 via-blue-950 to-[#07365f] px-5 py-5 text-white sm:px-7">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2 text-xs font-semibold"><ShieldCheck className="h-4 w-4 text-cyan-300" /> TTL <span className="text-blue-200">Public Trust Layer</span></div>
-            <div className="flex flex-wrap gap-2 text-[10px] font-semibold text-blue-100"><span className="rounded-full border border-white/20 px-2.5 py-1">Workspace {workspaceId}</span><span className="rounded-full border border-emerald-300/30 bg-emerald-400/10 px-2.5 py-1 text-emerald-100">Internal profile</span><span className="rounded-full border border-white/20 px-2.5 py-1">Not published</span></div>
-          </div>
-        </div>
-        <div className="grid gap-6 p-5 sm:p-7 lg:grid-cols-[minmax(0,1.5fr)_minmax(250px,0.8fr)] lg:items-end">
-          <div>
-            <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.17em] text-cyan-200">{typeIcon(subject.subject_type)} {typeLabel(subject.subject_type)} · Active PTL subject</div>
-            <h1 className="mt-3 break-words text-2xl font-semibold tracking-tight sm:text-4xl [overflow-wrap:anywhere]">{subject.display_name}</h1>
-            <p className="mt-2 max-w-2xl text-sm leading-6 text-blue-100">{subject.description?.trim() || "Institutional profile consolidated from the subject's explicitly connected TTL domain records."}</p>
-            <div className="mt-4 flex flex-wrap gap-2">
-              <span className="rounded-full border border-white/20 bg-white/10 px-3 py-1.5 text-[10px] font-semibold">{subject.subject_code}</span>
-              <span className="rounded-full border border-white/20 bg-white/10 px-3 py-1.5 text-[10px] font-semibold">{subject.iec_institutional_profile_id ? "IEC identity linked" : "No IEC identity link"}</span>
+            <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.16em] text-blue-100">
+              <ShieldCheck className="h-4 w-4 text-cyan-200" aria-hidden="true" />
+              TTL · Public Trust Layer
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <StatusPill>Internal profile</StatusPill>
+              <StatusPill>External access not enabled</StatusPill>
             </div>
           </div>
-          <div className="flex flex-wrap gap-2 lg:justify-end">
-            <Link href={accessHref} className="inline-flex items-center gap-2 rounded-xl border border-white/25 bg-white/10 px-4 py-2.5 text-xs font-semibold text-white hover:bg-white/15"><ArrowLeft className="h-3.5 w-3.5" /> Profile Access</Link>
-            <Link href={pillarProfilesHref} className="inline-flex items-center gap-2 rounded-xl border border-cyan-200/40 bg-cyan-300/15 px-4 py-2.5 text-xs font-semibold text-white hover:bg-cyan-300/25">
-              <Layers3 className="h-3.5 w-3.5" /> Twelve pillar profiles
-            </Link>
-            <Link href={foundationHref} className="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-xs font-semibold text-slate-950 hover:bg-blue-50">Edit Foundation <ArrowRight className="h-3.5 w-3.5" /></Link>
+          <div className="mt-5 flex flex-wrap items-start justify-between gap-4">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.15em] text-cyan-200">
+                {isAccount ? <Wallet className="h-4 w-4" aria-hidden="true" /> : <Landmark className="h-4 w-4" aria-hidden="true" />}
+                {typeLabel(subject.subject_type)} · {formatPtlDisplayLabel(subject.profile_status)}
+              </div>
+              <h1 className="mt-2 break-words text-2xl font-semibold tracking-tight sm:text-4xl [overflow-wrap:anywhere]">{subject.display_name}</h1>
+              <p className="mt-2 text-sm text-blue-100">
+                {typeLabel(subject.subject_type)} · {displayValue(subject.jurisdiction)} · Subject record {profileVersion}
+              </p>
+              <div className="mt-4 flex flex-wrap gap-2">
+                <StatusPill>{subject.iec_institutional_profile_id ? "IEC identity linked" : "No IEC identity linked"}</StatusPill>
+                <StatusPill>{readErrors.publication ? "Draft status unavailable" : internalDraftCount > 0 ? "Internal draft available" : "No internal draft recorded"}</StatusPill>
+                {subject.subject_type !== "ACCOUNT" ? <StatusPill>12 canonical pillar profiles</StatusPill> : null}
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Link href={foundationHref} className="inline-flex items-center gap-2 rounded-xl border border-white/25 bg-white/10 px-3 py-2 text-[10px] font-semibold text-white hover:bg-white/15">
+                <Building2 className="h-3.5 w-3.5" aria-hidden="true" /> Edit foundation
+              </Link>
+              {!isAccount ? (
+                <Link href={pillarDirectoryHref} className="inline-flex items-center gap-2 rounded-xl bg-white px-3 py-2 text-[10px] font-semibold text-slate-950 hover:bg-blue-50">
+                  <Layers3 className="h-3.5 w-3.5" aria-hidden="true" /> Pillar profiles
+                </Link>
+              ) : null}
+            </div>
           </div>
+          <div className="mt-6 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {isAccount ? (
+              <>
+                <MetricTile label="Subject type" value="Account" detail="Canonical PTL subject" />
+                <MetricTile label="Provider" value={displayValue(account?.provider_name)} detail="Institutional Source Topology" />
+                <MetricTile label="Identity state" value={formatPtlDisplayLabel(account?.identity_state ?? "UNKNOWN")} detail="Provider identity projection" />
+                <MetricTile label="Source bindings" value={accountSourceCount} detail="Bindings returned by the source topology" />
+                <MetricTile label="Active connections" value={account ? String(account.active_provider_connection_count) : "Unavailable"} detail="Provider connection bindings" />
+                <MetricTile label="Lifecycle" value={formatPtlDisplayLabel(subject.profile_status)} detail="PTL subject lifecycle" />
+              </>
+            ) : (
+              <>
+                <MetricTile label="Subject type" value={typeLabel(subject.subject_type)} detail="Canonical PTL subject" />
+                <MetricTile label="Jurisdiction" value={displayValue(subject.jurisdiction)} detail="Subject identity record" />
+                <MetricTile label="Lifecycle" value={formatPtlDisplayLabel(subject.profile_status)} detail="PTL subject lifecycle" />
+                <MetricTile label="Connected systems" value={subject.iec_institutional_profile_id ? String(iecTopology?.source_nodes.length ?? "—") : "Not linked"} detail="IEC source topology nodes" />
+                <MetricTile label="Related subjects" value={currentRelatedSubjectCount === null ? "—" : String(currentRelatedSubjectCount)} detail="PTL relationship graph" />
+                <MetricTile label="Subject code" value={displayValue(subject.subject_code)} detail="Canonical PTL identity" />
+              </>
+            )}
+          </div>
+        </div>
+        <div className="border-t border-slate-100 p-4 sm:p-5">
+          <div className="mb-3 flex items-center justify-between gap-3">
+            <h2 className="text-xs font-semibold text-slate-900">Profile navigation</h2>
+            <button type="button" onClick={() => setReloadToken((value) => value + 1)} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[10px] font-semibold text-slate-700 hover:bg-slate-50">
+              <RefreshCw className="h-3 w-3" aria-hidden="true" /> Refresh profile
+            </button>
+          </div>
+          <nav aria-label="Profile sections" className="grid gap-1.5 sm:grid-cols-2 lg:grid-cols-4">
+            {navigation.map((item) => (
+              <a key={item.id} href={"#" + item.id} className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-[10px] font-semibold text-slate-700 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-900">
+                <span className="mr-2 text-slate-400">{item.number}</span>{item.label}
+              </a>
+            ))}
+          </nav>
         </div>
       </header>
 
-      {isInstitution ? (
-        <section aria-label="Institutional intelligence summary" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-6">
-          <MetricCard label="Evidence records" value={institutionalEvidence ? institutionalEvidence.evidence_count.toLocaleString() : "—"} detail={institutionalEvidence ? `${institutionalEvidence.source_topology.system_connection_count} IEC connections` : "Institution-scoped registry projection"} icon={<Database className="h-4 w-4" />} />
-          <MetricCard label="Mapped claims" value={institutionalClaims ? institutionalClaims.total_mapped_claim_versions.toLocaleString() : "—"} detail="Exact IEC source-connection scope" icon={<FileCheck2 className="h-4 w-4" />} />
-          <MetricCard label="Trust Intelligence" value={trustOverviewValue} detail={tiClaim ? `P12 claim mapped · ${trustFreshnessDetail}` : "No mapped P12 claim"} icon={<BadgeCheck className="h-4 w-4" />} />
-          <MetricCard label="IIS cases" value={institutionalInvestigations ? institutionalInvestigations.accessible_case_count.toLocaleString() : "—"} detail={institutionalInvestigations ? "Accessible to this user" : iisAccessPurpose ? "Subject to case authorization" : "Access purpose required"} icon={<Search className="h-4 w-4" />} />
-          <MetricCard label="Related funds" value={relationshipPathLoading ? "Loading…" : relationshipPathError ? "Unavailable" : String(relatedFundCount)} detail={relationshipPathTruncated ? "Bounded graph; additional links may exist" : "Active PTL links; subject lifecycle shown below"} icon={<Wallet className="h-4 w-4" />} />
-          <MetricCard label="Related strategies" value={relationshipPathLoading ? "Loading…" : relationshipPathError ? "Unavailable" : String(relatedStrategyCount)} detail={relationshipPathTruncated ? "Bounded graph; additional links may exist" : "Active PTL links; subject lifecycle shown below"} icon={<Target className="h-4 w-4" />} />
-        </section>
-      ) : null}
+      {isAccount ? (
+        <>
+          <SectionFrame
+            id="account-identity"
+            number="01"
+            eyebrow="Account profile · Identity"
+            title="Account Identity & Classification"
+            description="The account profile is bound to the workspace account identity supplied by Institutional Source Topology. It does not infer a parent institution, legal ownership or account control."
+          >
+            {account ? (
+              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                <DataField label="Account name" value={displayValue(account.account_name ?? subject.display_name)} />
+                <DataField label="Account reference" value={displayValue(account.provider_account_id_masked)} note="Masked provider reference only." />
+                <DataField label="Account type" value={displayValue(account.account_type)} />
+                <DataField label="Platform" value={displayValue(account.platform)} />
+                <DataField label="Currency" value={displayValue(account.currency)} />
+                <DataField label="Identity state" value={formatPtlDisplayLabel(account.identity_state)} />
+                <DataField label="PTL subject code" value={displayValue(subject.subject_code)} />
+                <DataField label="Subject record version" value={profileVersion} />
+                <DataField label="First observed" value={displayDate(account.first_seen_at)} />
+                <DataField label="Last observed" value={displayDate(account.last_seen_at)} />
+              </div>
+            ) : (
+              <MissingContract title="Account identity projection unavailable" detail="The selected PTL subject does not currently return the canonical account identity projection. No provider or account values have been inferred." />
+            )}
+          </SectionFrame>
 
-      <nav aria-label="Institutional profile sections" className="sticky top-0 z-20 flex gap-1 overflow-x-auto rounded-xl border border-slate-200 bg-white/95 p-1.5 shadow-sm backdrop-blur">
-        {navItems.map(([id, label]) => (
-          <a key={id} href={`#${id}`} className="shrink-0 rounded-lg px-3 py-2 text-[10px] font-semibold text-slate-600 hover:bg-slate-100 hover:text-slate-950">{label}</a>
-        ))}
-      </nav>
+          <SectionFrame
+            id="account-provider"
+            number="02"
+            eyebrow="Account profile · Provider identity"
+            title="Provider, Custodian & Issuer"
+            description="The canonical account projection identifies the provider and platform currently associated with this workspace account. A provider association does not establish legal custody or ownership."
+          >
+            {account ? (
+              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                <DataField label="Provider / custodian / issuer" value={displayValue(account.provider_name)} />
+                <DataField label="Provider identifier" value={displayValue(account.provider_id)} />
+                <DataField label="Platform" value={displayValue(account.platform)} />
+                <DataField label="Environment" value={formatPtlDisplayLabel(account.environment)} />
+                <DataField label="Account reference" value={displayValue(account.provider_account_id_masked)} note="Masked provider reference only." />
+              </div>
+            ) : (
+              <MissingContract title="Provider identity unavailable" detail="The canonical PTL account identity projection is not available. No provider, custodian or issuer identity is inferred." />
+            )}
+          </SectionFrame>
 
-      <section id="overview" className="scroll-mt-24 space-y-4">
-        <SectionHeading eyebrow="01 · Institutional overview" title="Institutional profile at a glance" detail="A consolidated overview of the current PTL subject and the canonical TTL domains explicitly associated with this institutional identity. Each domain remains authoritative for its own records and access policy." />
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          <Field label="Subject type" value={typeLabel(subject.subject_type)} />
-          <Field label="Legal name" value={subject.legal_name} />
-          <Field label="Jurisdiction" value={subject.jurisdiction} />
-          <Field label="Lifecycle" value={formatPtlDisplayLabel(subject.profile_status)} />
-          <Field label="Subject code" value={subject.subject_code} />
-          <Field label="IEC identity association" value={subject.iec_institutional_profile_id ? "Linked to an existing IEC institutional identity" : "No IEC identity linked"} />
-          <div className="min-w-0 rounded-xl border border-slate-200 bg-white px-4 py-3"><div className="text-[9px] font-bold uppercase tracking-[0.14em] text-slate-500">Website</div>{websiteHref ? <a href={websiteHref} target="_blank" rel="noopener noreferrer" className="mt-1 inline-flex max-w-full items-center gap-1 break-all text-sm font-semibold text-blue-700 hover:underline"><Globe2 className="h-3.5 w-3.5 shrink-0" />{subject.website_url}</a> : <div className="mt-1 text-sm font-semibold text-slate-900">{subject.website_url ? "URL not eligible for external navigation" : "Not declared"}</div>}</div>
-        </div>
-        <div className="grid gap-3 lg:grid-cols-3">
-          <article className="rounded-xl border border-slate-200 bg-white p-4"><div className="flex items-center justify-between gap-2"><h3 className="text-xs font-semibold text-slate-900">Trust Intelligence state</h3><DomainStatus status={trustIntelligence ? "AVAILABLE" : trustIntelligenceError ? domainErrorLabel(trustIntelligenceError) : trustIntelligenceLoading || (domainLoading && !domainErrors.claims) ? "LOADING" : "NOT ESTABLISHED"} /></div><div className="mt-2 text-xl font-semibold text-slate-950">{trustOverviewValue}</div><p className="mt-1 text-[10px] text-slate-500">Confidence: {trustConfidence} · Readiness: {trustReadiness}</p><p className="mt-1 text-[9px] text-slate-500">{trustFreshnessDetail}</p></article>
-          <article className="rounded-xl border border-slate-200 bg-white p-4"><div className="flex items-center justify-between gap-2"><h3 className="text-xs font-semibold text-slate-900">Evidence & claims coverage</h3><DomainStatus status={institutionalEvidence && institutionalClaims ? "AVAILABLE" : "PARTIAL"} /></div><div className="mt-2 text-sm font-semibold text-slate-950">{institutionalEvidence?.evidence_count.toLocaleString() ?? "Not loaded"} evidence · {institutionalClaims?.total_mapped_claim_versions.toLocaleString() ?? "Not loaded"} claim entries</div><p className="mt-1 text-[10px] text-slate-500">Coverage and mapping remain separate canonical domain facts.</p></article>
-          <article className="rounded-xl border border-slate-200 bg-white p-4"><div className="flex items-center justify-between gap-2"><h3 className="text-xs font-semibold text-slate-900">IIS access posture</h3><DomainStatus status={institutionalInvestigations ? "AVAILABLE" : iisAccessPurpose ? domainErrorLabel(domainErrors.investigations) : "ACCESS PURPOSE REQUIRED"} /></div><div className="mt-2 text-sm font-semibold text-slate-950">{institutionalInvestigations ? `${institutionalInvestigations.accessible_case_count} accessible cases` : "Case detail protected"}</div><p className="mt-1 text-[10px] text-slate-500">IIS independently enforces access purpose, assignment, classification and clearance.</p></article>
-        </div>
-        <div className="rounded-xl border border-blue-200 bg-blue-50/70 px-4 py-3 text-xs leading-5 text-blue-950"><div className="flex items-start gap-2"><ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" /><p>This is an internal institutional intelligence view. A declared identity or IEC association is not, by itself, evidence verification, institutional endorsement or public approval. No value is inferred for an unavailable canonical domain metric.</p></div></div>
-        <p className="text-[9px] leading-4 text-slate-500">Financial & Trading and Risk & Market sections surface only exact subject-linked canonical TI signals and claim-context snapshots. Any broader source-owned performance or risk projection remains deferred until its own subject-scoped contract is available. Workspace-wide metrics are not substituted here.</p>
-      </section>
+          <SectionFrame
+            id="account-association"
+            number="03"
+            eyebrow="Account profile · Holder and institution"
+            title="Account Holder & Associated Institution"
+            description="This section is reserved for the legal or declared account holder and its associated institution. Provider identity and workspace ownership are not used as substitutes."
+          >
+            <MissingContract title="Account-holder relationship contract not integrated" detail="The current PTL account identity contract does not expose a verified account holder, associated institution, account signatory or effective holder relationship. These fields are not inferred from provider metadata." />
+          </SectionFrame>
 
-      {isInstitution ? <section id="identity-iec" className="scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-        <SectionHeading eyebrow="02 · Institutional identity and connectivity" title="Identity & IEC" detail="The IEC institutional profile is the canonical connection anchor. Source topology and connection metadata are displayed without revealing secrets, credentials, raw authorization scopes or private payloads." />
-        <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="min-w-0">
-              <div className="text-[9px] font-bold uppercase tracking-[0.14em] text-slate-500">Canonical IEC institutional identity</div>
-              <h3 className="mt-1 break-words text-sm font-semibold text-slate-950">{iecTopology?.profile.legal_name ?? subject.legal_name ?? subject.display_name}</h3>
-              <p className="mt-1 break-all text-[9px] text-slate-500">Institutional profile ID · {subject.iec_institutional_profile_id ?? "No IEC identity linked"}</p>
+          <SectionFrame
+            id="account-ownership"
+            number="04"
+            eyebrow="Account profile · Ownership and authority"
+            title="Account Ownership & Authorised Parties"
+            description="Beneficial ownership, legal ownership and authorized account parties require an account-scoped, authoritative relationship declaration."
+          >
+            <MissingContract title="Account ownership and authorised-party contract not integrated" detail="No account-scoped ownership, beneficial-owner, controller, signatory, trustee, mandate-holder or authorized-party record is currently returned by the PTL account identity contract. No institution-level ownership record is copied into an account." />
+          </SectionFrame>
+
+          <SectionFrame
+            id="account-mandate"
+            number="05"
+            eyebrow="Account profile · Configuration"
+            title="Account Configuration & Mandate"
+            description="Account-specific operating configuration and mandate information belongs here when an authoritative subject-scoped record is available."
+          >
+            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+              {account ? (
+                <>
+                  <DataField label="Account type" value={displayValue(account.account_type)} />
+                  <DataField label="Base currency" value={displayValue(account.currency)} />
+                  <DataField label="Identity state" value={formatPtlDisplayLabel(account.identity_state)} />
+                </>
+              ) : null}
+              <MissingContract title="Account configuration contract not integrated" detail="The current account identity projection does not supply an account mandate, investment permissions, trading restrictions, purpose, operating configuration or delegation terms." />
             </div>
-            <DomainStatus status={iecTopology ? "CONNECTED" : iecErrors.topology ? domainErrorLabel(iecErrors.topology) : iecLoading ? "LOADING" : "NOT AVAILABLE"} />
-          </div>
-          <div className="mt-3 grid gap-2 sm:grid-cols-3">
-            <Field label="Institution type" value={formatPtlDisplayLabel(iecTopology?.profile.institution_type)} />
-            <Field label="Jurisdiction" value={iecTopology?.profile.jurisdiction ?? subject.jurisdiction} />
-            <Field label="Acquisition posture" value={iecTopology ? (iecTopology.acquisition_enabled ? "Enabled under IEC controls" : `Disabled${iecTopology.acquisition_disabled_reason ? ` · ${iecTopology.acquisition_disabled_reason}` : ""}`) : "Not available"} />
-          </div>
-        </div>
+          </SectionFrame>
 
-        <div className="mt-3 rounded-xl border border-slate-200 bg-white p-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h3 className="text-xs font-semibold text-slate-900">IEC connectivity register</h3>
-              <p className="mt-0.5 text-[9px] text-slate-500">Inspect registered systems, declared source topology and canonical source relationships.</p>
-            </div>
-            <div className="flex flex-wrap gap-1.5 text-[9px] font-semibold">
-              <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-1 text-slate-600">{sourceConnections.length} systems</span>
-              <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-1 text-slate-600">{sourceNodes.length} nodes</span>
-              <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-1 text-slate-600">{sourceRelationships.length} relationships</span>
-            </div>
-          </div>
+          <SectionFrame
+            id="account-connections"
+            number="06"
+            eyebrow="Account profile · Linked systems"
+            title="Linked Systems & Source Connections"
+            description="Connection and source-binding counts are read from the canonical account identity projection. Credentials and private provider payloads are not displayed."
+          >
+            {account ? (
+              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                <DataField label="Total source bindings" value={String(account.source_count)} />
+                <DataField label="Active source bindings" value={String(account.active_source_count)} />
+                <DataField label="Active provider connections" value={String(account.active_provider_connection_count)} />
+                <DataField label="Active provider source contexts" value={String(account.active_provider_source_context_count)} />
+                <DataField label="Authoritative source bindings" value={String(account.active_authoritative_binding_count)} />
+                <DataField label="Broker account reconciliation" value="Not reconciled" note={account.broker_account_reconciliation.notice} />
+              </div>
+            ) : (
+              <MissingContract title="Account source connections unavailable" detail="The current PTL account identity projection does not provide linked-system or source-binding metadata." />
+            )}
+          </SectionFrame>
 
-          <div className="mt-3 flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
-            <div role="tablist" aria-label="IEC connectivity views" className="flex flex-wrap gap-1 rounded-lg bg-slate-100 p-1">
-              {([
-                ["connections", "Source systems", sourceConnections.length],
-                ["topology", "Source topology", sourceNodes.length],
-                ["relationships", "Relationships", sourceRelationships.length],
-              ] as const).map(([view, label, count]) => (
-                <button key={view} type="button" role="tab" aria-selected={iecCollectionView === view} onClick={() => { setIecCollectionView(view); setIecCollectionShowAll(false); setExpandedIecConnection(null); }} className={`rounded-md px-3 py-2 text-[9px] font-semibold transition ${iecCollectionView === view ? "bg-white text-slate-950 shadow-sm" : "text-slate-600 hover:bg-white/70"}`}>
-                  {label} <span className="ml-1 text-slate-400">{count}</span>
-                </button>
+          <SectionFrame
+            id="account-documents"
+            number="07"
+            eyebrow="Account profile · Documentation"
+            title="Account Agreements & Documentation"
+            description="This register is intended for account agreements and account-level documents, not claim-level evidence or pillar assessment material."
+          >
+            <MissingContract title="Account document register not integrated" detail="No account-scoped agreement or document-register contract is currently connected to this profile. Evidence Registry claim records are not copied into this section." />
+          </SectionFrame>
+
+          <SectionFrame
+            id="account-access-disclosure"
+            number="08"
+            eyebrow="Account profile · Access and disclosure"
+            title="Access, Administration & Disclosure"
+            description="The profile separates PTL subject configuration from user authorization, account permissions and external disclosure."
+          >
+            <div className="grid gap-3 lg:grid-cols-2">
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+                <h3 className="text-xs font-semibold text-slate-900">PTL profile configuration</h3>
+                <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                  <DataField label="Configuration version" value={String(subject.profile_configuration.version)} />
+                  <DataField label="Last configuration update" value={displayDate(subject.profile_configuration.updated_at)} />
+                </div>
+                <p className="mt-3 text-[10px] leading-5 text-slate-600">This is profile configuration metadata. It is not an account permission or user-role decision.</p>
+              </div>
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+                <h3 className="text-xs font-semibold text-slate-900">Internal publication drafts</h3>
+                {readErrors.publication ? <ReadError label="Publication read unavailable" message={readErrors.publication} /> : null}
+                {publicationDrafts?.length ? publicationDrafts.map((draft) => (
+                  <div key={draft.publication_id} className="mt-2 rounded-lg border border-slate-200 bg-white p-3">
+                    <div className="text-[10px] font-semibold text-slate-900">Draft version {draft.publication_version}</div>
+                    <div className="mt-1 text-[10px] text-slate-600">Source profile version: {displayValue(draft.source_profile_version)}</div>
+                    <div className="mt-1 text-[10px] text-slate-600">Updated: {displayDate(draft.updated_at ?? draft.created_at)}</div>
+                    <div className="mt-1 text-[10px] font-semibold text-amber-800">Internal draft · external access disabled</div>
+                  </div>
+                )) : !readErrors.publication ? <p className="mt-2 text-[10px] text-slate-500">No internal publication draft is recorded for this account.</p> : null}
+              </div>
+            </div>
+            <div className="mt-3">
+              <MissingContract title="Account access-role and administration history not integrated" detail="The current PTL contracts do not expose account profile owners, administrators, authorized users, account-level access restrictions or an account administration audit trail. Opening this profile does not grant account access or external disclosure." />
+            </div>
+          </SectionFrame>
+        </>
+      ) : (
+        <>
+          <SectionFrame
+            id="identity-registration"
+            number="01"
+            eyebrow={`${typeLabel(subject.subject_type)} profile · Legal identity`}
+            title="Entity Identity & Registration"
+            description="The authoritative PTL subject identity and registration attributes currently available to this profile. Missing registration fields remain visibly unprovided rather than inferred."
+          >
+            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+              <DataField label="Legal / registered name" value={displayValue(subject.legal_name?.trim() || subject.display_name)} />
+              <DataField label="Display name" value={displayValue(subject.display_name)} />
+              <DataField label="Entity type" value={typeLabel(subject.subject_type)} />
+              <DataField label="PTL subject code" value={displayValue(subject.subject_code)} />
+              <DataField label="Jurisdiction" value={displayValue(subject.jurisdiction)} />
+              <DataField label="Website" value={displayValue(subject.website_url)} />
+              <DataField label="Lifecycle" value={formatPtlDisplayLabel(subject.profile_status)} />
+              <DataField label="Subject record version" value={profileVersion} />
+              <DataField label="Record created" value={displayDate(subject.created_at)} />
+              <DataField label="Record last updated" value={displayDate(subject.updated_at)} />
+            </div>
+            <div className="mt-3 grid gap-3 sm:grid-cols-2">
+              <MissingContract title="Legal form and registration number not available" detail="The current PTL subject contract does not provide legal form, company or charity registration number, registration authority or incorporation date." />
+              <MissingContract title="Registered addresses and official contacts not available" detail="Registered address, principal operating address, official telephone and official contact email are not supplied by the current PTL subject contract." />
+              <MissingContract title="Regulatory registration identifiers not available" detail="No subject-scoped regulatory registration or licence identifier is exposed in the current identity contract." />
+              <MissingContract title="Business description" detail={displayValue(subject.description)} />
+            </div>
+          </SectionFrame>
+
+          <SectionFrame
+            id="source-connections"
+            number="02"
+            eyebrow={`${typeLabel(subject.subject_type)} profile · Recognition and connectivity`}
+            title="Identity & Authoritative Source Connections"
+            description="The IEC institutional identity and source topology show how systems recognize and connect to this subject. Connection metadata is not evidence assessment or proof of successful acquisition."
+          >
+            <ReadError label="IEC topology read unavailable" message={readErrors.connections} />
+            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+              <DataField label="IEC institutional identity" value={displayValue(subject.iec_institutional_profile_id)} />
+              <DataField label="IEC profile name" value={displayValue(iecTopology?.profile.legal_name)} />
+              <DataField label="Institution classification" value={displayValue(iecTopology?.profile.institution_type)} />
+              <DataField label="IEC jurisdiction" value={displayValue(iecTopology?.profile.jurisdiction)} />
+              <DataField label="Operating model" value={displayValue(iecTopology?.profile.operating_model)} />
+              <DataField label="Registered source nodes" value={iecTopology ? String(iecTopology.source_nodes.length) : subject.iec_institutional_profile_id ? "Unavailable" : "Not linked"} />
+              <DataField label="Registered source relationships" value={iecTopology ? String(iecTopology.relationships.length) : "Not available"} />
+              <DataField label="Acquisition capability" value={iecTopology ? (iecTopology.acquisition_enabled ? "Enabled" : "Disabled") : "Not available"} />
+            </div>
+            {iecTopology?.source_nodes.length ? (
+              <div className="mt-4">
+                <div className="mb-2 flex items-center gap-2 text-xs font-semibold text-slate-900"><Database className="h-4 w-4 text-blue-700" aria-hidden="true" /> Registered source systems</div>
+                <div className="grid gap-2 md:grid-cols-2">
+                  {iecTopology.source_nodes.map((node) => (
+                    <div key={node.source_node_id} className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-slate-900">{displayValue(node.source_label)}</span>
+                        <span className="rounded-full border border-slate-200 bg-white px-2 py-1 text-[9px] font-semibold text-slate-600">{formatPtlDisplayLabel(node.state)}</span>
+                      </div>
+                      <div className="mt-1 text-[10px] text-slate-500">{formatPtlDisplayLabel(node.source_category)}</div>
+                      <div className="mt-1 text-[9px] text-slate-500">{node.parent_source_node_id ? "Child source node" : "Top-level source node"}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <p className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-[10px] leading-5 text-slate-600">
+                {subject.iec_institutional_profile_id
+                  ? "The linked IEC profile has no source nodes in the current topology projection."
+                  : "No IEC institutional identity is linked. The profile does not infer a source connection."}
+              </p>
+            )}
+            {sourceConnectionHref ? (
+              <div className="mt-4">
+                <Link href={sourceConnectionHref} className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-[10px] font-semibold text-slate-700 hover:bg-slate-50">
+                  Open authoritative IEC profile <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </Link>
+              </div>
+            ) : null}
+            <p className="mt-3 text-[10px] leading-5 text-slate-500">
+              Authentication method classifications, source-owner identities and connection history are not exposed in the current safe PTL profile projection. Credentials, secret references and raw source metadata are not displayed.
+            </p>
+          </SectionFrame>
+
+          <SectionFrame
+            id="entity-relationships"
+            number="03"
+            eyebrow={`${typeLabel(subject.subject_type)} profile · Structure`}
+            title={subject.subject_type === "INSTITUTION" ? "Corporate Structure & Entity Relationships" : "Entity Relationships"}
+            description="The PTL relationship register is the source for governed institution, fund and strategy associations. A subject relationship is not automatically a legal parent, subsidiary, ownership or control finding."
+          >
+            <ReadError label="Relationship graph read unavailable" message={readErrors.relationships} />
+            {relationshipRows.length ? (
+              <div className="space-y-2">
+                {relationshipRows.map(({ relationship, source, target }) => (
+                  <div key={relationship.relationship_id} className="grid gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] md:items-center">
+                    <div className="min-w-0">
+                      <div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">From</div>
+                      <div className="mt-1 break-words text-xs font-semibold text-slate-900">{source?.display_name ?? relationship.source_subject_id}</div>
+                      <div className="text-[9px] text-slate-500">{source ? typeLabel(source.subject_type) : "PTL subject"}</div>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-center gap-2 text-[9px] font-semibold text-slate-600">
+                      <span className="rounded-full border border-slate-200 bg-white px-2 py-1">{formatPtlDisplayLabel(relationship.relationship_type)}</span>
+                      <ArrowRight className="h-3 w-3" aria-hidden="true" />
+                      <span className={relationship.status === "ACTIVE" ? "text-emerald-700" : "text-slate-500"}>{formatPtlDisplayLabel(relationship.status)}</span>
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">To</div>
+                      <div className="mt-1 break-words text-xs font-semibold text-slate-900">{target?.display_name ?? relationship.target_subject_id}</div>
+                      <div className="text-[9px] text-slate-500">{target ? typeLabel(target.subject_type) : "PTL subject"}</div>
+                    </div>
+                    <div className="md:col-span-3 text-[9px] text-slate-500">
+                      Effective: {displayDate(relationship.effective_from)} – {relationship.effective_to ? displayDate(relationship.effective_to) : "No end date recorded"}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-[11px] leading-5 text-slate-600">
+                {relationshipGraph
+                  ? "No relationships are currently returned for this subject by the PTL relationship register."
+                  : "The PTL relationship graph is not available. No connected entities have been inferred."}
+              </p>
+            )}
+            {relationshipGraph?.scan.truncated ? (
+              <p className="mt-2 text-[10px] leading-5 text-amber-800">The relationship graph reports a bounded traversal. Additional related records may exist beyond this result.</p>
+            ) : null}
+            {subject.subject_type === "INSTITUTION" ? (
+              <div className="mt-4 rounded-xl border border-slate-200 p-4">
+                <div className="flex items-center gap-2 text-xs font-semibold text-slate-900"><GitBranch className="h-4 w-4 text-blue-700" aria-hidden="true" /> Ownership and control declaration</div>
+                <ReadError label="Ownership declaration read unavailable" message={readErrors.ownership} />
+                {ownershipStructure?.availability === "AVAILABLE" && ownershipStructure.current ? (
+                  <>
+                    <div className="mt-3 grid gap-2 sm:grid-cols-3">
+                      <DataField label="Declaration lifecycle" value={formatPtlDisplayLabel(ownershipStructure.current.lifecycle_state)} />
+                      <DataField label="Declared entities" value={String(ownershipStructure.current.structure_payload.entities.length)} />
+                      <DataField label="Declared relationships" value={String(ownershipStructure.current.structure_payload.relationships.length)} />
+                    </div>
+                    <div className="mt-2 flex flex-wrap gap-2 text-[9px]">
+                      <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-1 text-slate-600">{formatPtlDisplayLabel(ownershipStructure.current.source_classification)}</span>
+                      <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-1 font-semibold text-amber-900">Independent verification not established</span>
+                    </div>
+                    {ownershipStructure.current.structure_payload.relationships.length ? (
+                      <div className="mt-3 space-y-1">
+                        {ownershipStructure.current.structure_payload.relationships.slice(0, 8).map((item) => (
+                          <div key={item.relationship_ref} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2 text-[10px]">
+                            <span className="font-semibold text-slate-800">{formatPtlDisplayLabel(item.relationship_type)}</span>
+                            <span className="text-slate-600">{item.percentage ? item.percentage + "%" : "No percentage stated"} · {formatPtlDisplayLabel(item.ownership_nature)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    ) : null}
+                    <p className="mt-3 text-[10px] leading-5 text-slate-500">{ownershipStructure.notice}</p>
+                  </>
+                ) : ownershipStructure?.availability === "NOT_RECORDED" ? (
+                  <p className="mt-2 text-[10px] leading-5 text-slate-600">No ownership declaration is recorded for this institution.</p>
+                ) : !readErrors.ownership ? (
+                  <p className="mt-2 text-[10px] leading-5 text-slate-500">Ownership declaration status is not available in this read.</p>
+                ) : null}
+              </div>
+            ) : null}
+          </SectionFrame>
+
+          <SectionFrame
+            id="business-mandate"
+            number="04"
+            eyebrow={`${typeLabel(subject.subject_type)} profile · Declared activities`}
+            title="Business Activities & Institutional Mandate"
+            description="This section presents factual descriptions explicitly declared in the PTL or IEC identity record. It does not reproduce investment performance, trading analytics or risk assessment."
+          >
+            <div className="grid gap-3 sm:grid-cols-2">
+              <DataField label="Institution classification" value={displayValue(iecTopology?.profile.institution_type)} />
+              <DataField label="Declared operating model" value={displayValue(iecTopology?.profile.operating_model)} />
+            </div>
+            <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
+              <div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">PTL subject description</div>
+              <p className="mt-2 whitespace-pre-wrap text-xs leading-6 text-slate-700">{subject.description?.trim() || "No business description has been declared in the current PTL subject record."}</p>
+            </div>
+            <MissingContract title="Detailed mandate and business-line records not integrated" detail="Products and services, investment mandate, served markets, operating jurisdictions, divisions, business lines and strategic activities do not have a dedicated subject-scoped profile contract in the current implementation." />
+          </SectionFrame>
+
+          <SectionFrame
+            id="institutional-documents"
+            number="05"
+            eyebrow={`${typeLabel(subject.subject_type)} profile · Corporate records`}
+            title={subject.subject_type === "INSTITUTION" ? "Institutional Documents & Declarations" : "Entity Documents & Declarations"}
+            description="This register is reserved for documents belonging to the institution itself. Claim-level evidence, evidence timelines and CEI assessments remain in the Evidence Registry and the twelve pillar profiles."
+          >
+            <MissingContract title="Institution-scoped document register not integrated" detail="The current PTL profile API does not expose a dedicated subject-scoped document register for incorporation certificates, operating licences, constitutional documents, corporate policies, service agreements or institutional declarations. No general evidence or artifact collection is substituted here." />
+          </SectionFrame>
+
+          <SectionFrame
+            id="profile-governance"
+            number="06"
+            eyebrow={`${typeLabel(subject.subject_type)} profile · Administration`}
+            title="Access, Administration & Profile Governance"
+            description="The profile configuration record is shown separately from the authorization system. User roles, profile permissions and administration history are not inferred from IEC source grants."
+          >
+            <div className="grid gap-3 lg:grid-cols-2">
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+                <h3 className="text-xs font-semibold text-slate-900">PTL profile configuration</h3>
+                <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                  <DataField label="Configuration version" value={String(subject.profile_configuration.version)} />
+                  <DataField label="Last configuration update" value={displayDate(subject.profile_configuration.updated_at)} />
+                  <DataField label="Configured sections" value={String(subject.profile_configuration.included_sections.length)} />
+                  <DataField label="Available section definitions" value={String(subject.profile_configuration.available_sections.length)} />
+                </div>
+                {subject.profile_configuration.section_order.length ? (
+                  <div className="mt-3">
+                    <div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Stored section order</div>
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {subject.profile_configuration.section_order.map((item) => (
+                        <span key={item} className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[9px] text-slate-600">{formatPtlDisplayLabel(item)}</span>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+                <h3 className="text-xs font-semibold text-slate-900">Authorization and administration</h3>
+                <MissingContract title="Subject-scoped access-role contract not integrated" detail="The current profile contracts do not expose profile owners, administrators, authorized users, roles, access scopes, restrictions or administrative activity history. PTL configuration metadata is not an authorization decision." />
+              </div>
+            </div>
+            <p className="mt-3 text-[10px] leading-5 text-slate-500">Claim-level approvals and disputes remain in Claim Governance. IIS case access remains controlled by IIS access-purpose and case-level authorization.</p>
+          </SectionFrame>
+
+          <SectionFrame
+            id="mapped-claims"
+            number="07"
+            eyebrow={`${typeLabel(subject.subject_type)} profile · Navigation directory`}
+            title="Mapped Claims & Pillar Directory"
+            description="A claim identity and navigation register only. Each entry shows its exact claim version, mapped pillar, lifecycle and visibility, with links to the owning pillar profile and Claim Internal View. No assessment, CEI findings, evidence timeline or analytical output is copied here."
+          >
+            <ReadError label="Mapped-claim projection unavailable" message={readErrors.claims} />
+            {institutionalClaims ? (
+              <>
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-[10px] text-slate-600">
+                    Projection state: <strong className="text-slate-900">{formatPtlDisplayLabel(institutionalClaims.availability)}</strong>
+                    {" · "}{mappedClaimRows.length} mapped claim entries
+                  </div>
+                  <Link href={pillarDirectoryHref} className="inline-flex items-center gap-1.5 rounded-lg bg-slate-950 px-3 py-2 text-[10px] font-semibold text-white hover:bg-slate-800">
+                    Twelve pillar profiles <ArrowRight className="h-3 w-3" aria-hidden="true" />
+                  </Link>
+                </div>
+                {mappedClaimRows.length ? (
+                  <div className="space-y-2">
+                    {mappedClaimRows.map(({ claim, pillarNumber, pillarTitle }) => {
+                      const pillar = PTL_PILLAR_PROFILES.find((item) => item.pillar_number === pillarNumber);
+                      const claimHref = claim.claim_id && claim.version_number > 0
+                        ? "/workspace/" + workspaceId + "/ucs/" + claim.claim_id + "?version_number=" + claim.version_number
+                        : null;
+                      return (
+                        <div key={String(claim.claim_id ?? claim.name) + ":" + claim.version_number} className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 sm:flex-row sm:items-center sm:justify-between">
+                          <div className="min-w-0">
+                            <div className="break-words text-xs font-semibold text-slate-900">{claim.name}</div>
+                            <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[9px] text-slate-500">
+                              <span>Claim ID: {displayValue(claim.claim_id)}</span>
+                              <span>Version: {claim.version_number}</span>
+                              <span>P{String(pillarNumber).padStart(2, "0")} · {pillarTitle}</span>
+                              <span>Lifecycle: {formatPtlDisplayLabel(claim.lifecycle)}</span>
+                              <span>Visibility: {formatPtlDisplayLabel(claim.visibility)}</span>
+                            </div>
+                          </div>
+                          <div className="flex shrink-0 flex-wrap gap-2">
+                            {pillar ? (
+                              <Link href={getPTLPillarProfileHref(workspaceId, subject.subject_id, pillar)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-[9px] font-semibold text-slate-700 hover:bg-slate-100">
+                                Open pillar profile
+                              </Link>
+                            ) : null}
+                            {claimHref ? (
+                              <Link href={claimHref} className="rounded-lg bg-slate-950 px-2.5 py-2 text-[9px] font-semibold text-white hover:bg-slate-800">
+                                Claim Internal View
+                              </Link>
+                            ) : null}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-[10px] leading-5 text-slate-600">The current subject-scoped Claim Operations projection contains no mapped claim entries.</p>
+                )}
+                {institutionalClaims.claim_scan.may_have_more ? (
+                  <p className="mt-3 text-[10px] leading-5 text-amber-800">This projection is bounded. Additional mapped claims may be available from the authoritative Claim Operations domain.</p>
+                ) : null}
+              </>
+            ) : !readErrors.claims ? (
+              <MissingContract title="Mapped claim directory not available" detail="No mapped-claim projection is available for this PTL subject. No claims, versions or pillar mappings are inferred." />
+            ) : null}
+            <div className="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+              {PTL_PILLAR_PROFILES.map((pillar) => (
+                <Link key={pillar.pillar_number} href={getPTLPillarProfileHref(workspaceId, subject.subject_id, pillar)} className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-[10px] font-semibold text-slate-700 hover:border-blue-300 hover:bg-blue-50">
+                  <span>P{String(pillar.pillar_number).padStart(2, "0")} · {pillar.title}</span>
+                  <ArrowRight className="h-3 w-3 shrink-0" aria-hidden="true" />
+                </Link>
               ))}
             </div>
-            <label className="relative block w-full lg:max-w-xs">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-              <input value={iecCollectionSearch} onChange={(event) => { setIecCollectionSearch(event.target.value); setIecCollectionShowAll(false); }} placeholder="Search this IEC view…" aria-label="Search IEC records" className="w-full rounded-lg border border-slate-200 bg-white py-2 pl-9 pr-3 text-[10px] text-slate-800 outline-none placeholder:text-slate-400 focus:border-blue-400 focus:ring-2 focus:ring-blue-100" />
-            </label>
-          </div>
+          </SectionFrame>
 
-          {iecCollectionView === "connections" ? (
-            <>
-              {filteredSourceConnections.length ? <div className="mt-3 max-h-[30rem] overflow-y-auto pr-1">
-                <div className="grid gap-2 md:grid-cols-2">
-                  {visibleSourceConnections.map((connection, index) => {
-                    const connectionKey = `${connection.system_name}-${connection.source_role}-${index}`;
-                    const expanded = expandedIecConnection === connectionKey;
-                    return <article key={connectionKey} className="min-w-0 rounded-lg border border-slate-200 bg-slate-50 p-3">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="break-words text-[10px] font-semibold leading-4 text-slate-900">{connection.system_name}</div>
-                          <div className="mt-0.5 text-[9px] text-slate-500">{connection.vendor_name} · {formatPtlDisplayLabel(connection.source_role)}</div>
-                        </div>
-                        <DomainStatus status={sourceConnectionStatusLabel(connection.state)} />
+          <SectionFrame
+            id="publication-disclosure"
+            number="08"
+            eyebrow={`${typeLabel(subject.subject_type)} profile · Disclosure governance`}
+            title="Publication, Sharing & Disclosure Governance"
+            description="This view reports subject-scoped internal PTL draft records only. Draft existence is not publication approval, external disclosure, recipient access or successful external access."
+          >
+            <ReadError label="Publication draft read unavailable" message={readErrors.publication} />
+            {publicationDrafts?.length ? (
+              <div className="space-y-2">
+                {publicationDrafts.map((draft) => (
+                  <div key={draft.publication_id} className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="text-xs font-semibold text-slate-900">Internal profile draft · version {draft.publication_version}</div>
+                      <span className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-[9px] font-bold text-amber-900">Not published</span>
+                    </div>
+                    <div className="mt-2 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+                      <DataField label="Lifecycle" value={formatPtlDisplayLabel(draft.lifecycle_state)} />
+                      <DataField label="Source profile version" value={displayValue(draft.source_profile_version)} />
+                      <DataField label="Created" value={displayDate(draft.created_at)} />
+                      <DataField label="Updated" value={displayDate(draft.updated_at)} />
+                    </div>
+                    {draft.latest_snapshot ? (
+                      <div className="mt-2 break-all rounded-lg border border-slate-200 bg-white px-3 py-2 text-[9px] text-slate-600">
+                        Draft snapshot {draft.latest_snapshot.snapshot_id} · SHA-256 {draft.latest_snapshot.snapshot_sha256}
                       </div>
-                      <div className="mt-2 flex flex-wrap gap-1.5 text-[8px] font-semibold">
-                        <span className={`rounded-full border px-2 py-1 ${String(connection.environment).toUpperCase() === "TEST" ? "border-amber-200 bg-amber-50 text-amber-800" : "border-slate-200 bg-white text-slate-600"}`}>{formatPtlDisplayLabel(connection.environment)} environment</span>
-                        <span className="rounded-full border border-slate-200 bg-white px-2 py-1 text-slate-600">{formatPtlDisplayLabel(connection.transport_type)}</span>
-                        <span className={`rounded-full border px-2 py-1 ${String(connection.auth_mode).toUpperCase() === "NONE" ? "border-amber-200 bg-amber-50 text-amber-800" : "border-slate-200 bg-white text-slate-600"}`}>Auth: {formatPtlDisplayLabel(connection.auth_mode)}</span>
-                        <span className="rounded-full border border-slate-200 bg-white px-2 py-1 text-slate-600">Source node: {formatPtlDisplayLabel(connection.source_node_state)}</span>
-                      </div>
-                      <button type="button" aria-expanded={expanded} onClick={() => setExpandedIecConnection(expanded ? null : connectionKey)} className="mt-2 text-[9px] font-semibold text-blue-700 hover:underline">{expanded ? "Hide technical details" : "Show technical details"}</button>
-                      {expanded ? <div className="mt-2 border-t border-slate-200 pt-2 text-[9px] leading-4 text-slate-500" data-testid={`iec-connection-details-${index}`}>
-                        <div>Last IEC test: {connection.last_http_status !== null ? `HTTP ${connection.last_http_status}` : "No HTTP status recorded"} · {displayDate(connection.last_test_at)}</div>
-                        <div>Last capability discovery: {displayDate(connection.last_discovery_at)}</div>
-                      </div> : null}
-                    </article>;
-                  })}
-                </div>
-              </div> : <p className="mt-3 rounded-lg bg-slate-50 p-4 text-[10px] text-slate-500">{sourceConnections.length ? "No registered systems match this search." : "No system connections are available through the current institutional evidence projection."}</p>}
-              {filteredSourceConnections.length > 4 ? <button type="button" onClick={() => setIecCollectionShowAll((value) => !value)} className="mt-3 rounded-lg border border-slate-200 px-3 py-2 text-[9px] font-semibold text-slate-700 hover:bg-slate-50">{iecCollectionShowAll ? "Show fewer systems" : `Show all ${filteredSourceConnections.length} matching systems`}</button> : null}
-            </>
-          ) : null}
+                    ) : (
+                      <p className="mt-2 text-[9px] text-slate-500">No draft preview snapshot is recorded.</p>
+                    )}
+                    <p className="mt-2 text-[9px] font-semibold text-slate-600">External access: disabled</p>
+                  </div>
+                ))}
+              </div>
+            ) : !readErrors.publication ? (
+              <MissingContract title="No internal publication draft recorded" detail="No subject-scoped internal publication draft is currently returned. This profile does not create drafts, approve publication or grant recipient access when opened." />
+            ) : null}
+            <p className="mt-3 text-[10px] leading-5 text-slate-500">Publication eligibility, approval workflow, disclosure packages, recipient grants, publication history, revision, suspension and withdrawal remain governed by the dedicated publication workflow.</p>
+          </SectionFrame>
+        </>
+      )}
 
-          {iecCollectionView === "topology" ? (
-            <>
-              {iecErrors.topology ? <p className="mt-3 rounded-lg bg-amber-50 p-3 text-[10px] text-amber-800">IEC topology is not available to this user. The remaining profile domains are independent.</p> : filteredSourceNodes.length ? <div className="mt-3 max-h-[30rem] overflow-y-auto pr-1"><div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">{visibleSourceNodes.map((node) => <article key={node.source_node_id} className="min-w-0 rounded-lg border border-slate-200 bg-slate-50 p-3"><div className="flex items-start justify-between gap-2"><span className="break-words text-[10px] font-semibold text-slate-900">{node.source_label}</span><DomainStatus status={formatPtlDisplayLabel(node.state).toUpperCase()} /></div><div className="mt-1 text-[9px] text-slate-500">{formatPtlDisplayLabel(node.source_category)} · {node.connection_id ? "Registered connection reference present" : "No direct connection reference"}</div></article>)}</div></div> : <p className="mt-3 rounded-lg bg-slate-50 p-4 text-[10px] text-slate-500">{sourceNodes.length ? "No source nodes match this search." : "No IEC source nodes were returned for this institutional identity."}</p>}
-              {!iecErrors.topology && filteredSourceNodes.length > 6 ? <button type="button" onClick={() => setIecCollectionShowAll((value) => !value)} className="mt-3 rounded-lg border border-slate-200 px-3 py-2 text-[9px] font-semibold text-slate-700 hover:bg-slate-50">{iecCollectionShowAll ? "Show fewer nodes" : `Show all ${filteredSourceNodes.length} matching nodes`}</button> : null}
-            </>
-          ) : null}
-
-          {iecCollectionView === "relationships" ? (
-            <>
-              {filteredSourceRelationships.length ? <div className="mt-3 max-h-[30rem] overflow-y-auto pr-1"><div className="grid gap-2 md:grid-cols-2">{visibleSourceRelationships.map((relationship) => {
-                const from = sourceNodes.find((node) => node.source_node_id === relationship.source_node_id)?.source_label ?? "Source node";
-                const to = sourceNodes.find((node) => node.source_node_id === relationship.related_source_node_id)?.source_label ?? "Related source node";
-                return <article key={relationship.relationship_id} className="min-w-0 rounded-lg border border-slate-200 bg-slate-50 p-3"><div className="break-words text-[10px] font-semibold leading-4 text-slate-900">{from} → {to}</div><div className="mt-1 text-[9px] text-slate-500">{formatPtlDisplayLabel(relationship.relationship_type)} · Effective from {displayDate(relationship.effective_from)}</div></article>;
-              })}</div></div> : <p className="mt-3 rounded-lg bg-slate-50 p-4 text-[10px] text-slate-500">{sourceRelationships.length ? "No source relationships match this search." : "No IEC source relationships were returned for this identity."}</p>}
-              {filteredSourceRelationships.length > 6 ? <button type="button" onClick={() => setIecCollectionShowAll((value) => !value)} className="mt-3 rounded-lg border border-slate-200 px-3 py-2 text-[9px] font-semibold text-slate-700 hover:bg-slate-50">{iecCollectionShowAll ? "Show fewer relationships" : `Show all ${filteredSourceRelationships.length} matching relationships`}</button> : null}
-            </>
-          ) : null}
-          <p className="mt-3 border-t border-slate-100 pt-3 text-[9px] leading-4 text-slate-500">Environment, transport, authentication mode, HTTP test and capability-discovery timestamps are technical connection metadata only. They do not establish provider authority, licence validity, effective authorization, successful acquisition or operating effectiveness. The IEC acquisition posture above remains authoritative.</p>
+      <footer className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-[10px] leading-5 text-slate-600">
+        <div className="flex items-start gap-2">
+          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-slate-500" aria-hidden="true" />
+          <p>
+            This is an identity and entity-management workspace, not a second intelligence dashboard. Pillar assessments, claim evidence, CEI, financial and trading analytics, risk outputs and Trust Intelligence remain owned by their authoritative TTL domains.
+          </p>
         </div>
-      </section> : null}
-
-      <section id="relationships" className="scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-        <SectionHeading eyebrow="03 · Governed entity relationships" title="Related funds and strategies" detail="The graph is derived from active, currently effective, workspace-scoped PTL relationship records. Linked DRAFT subjects remain visible with their own lifecycle state; only ACTIVE subjects can open their own full presentation. Discovery candidates are not treated as established relationships. These records express governed institution-to-fund, institution-to-strategy and fund-to-strategy associations; they are not legal ownership, parent/subsidiary or control evidence." />
-        {relationshipPathError ? <div className="mb-3"><WorkspaceRequestFailureNotice error={relationshipPathError} areaLabel="profile relationship graph" onRetry={() => setReloadToken((value) => value + 1)} /></div> : null}
-        <div className="grid gap-3 lg:grid-cols-2">
-          <article className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-            <div className="flex items-center gap-2 text-xs font-semibold text-slate-900"><Landmark className="h-4 w-4 text-teal-700" /> Institution</div>
-            <div className="mt-2 rounded-lg border border-teal-200 bg-white p-3"><div className="text-[10px] font-bold text-slate-900">{subject.display_name}</div><div className="mt-1 text-[9px] text-slate-500">Primary PTL institution subject · {formatPtlDisplayLabel(subject.profile_status)}</div></div>
-            <div className="mt-3 flex items-center gap-2 text-[10px] font-semibold text-slate-600"><GitBranch className="h-3.5 w-3.5" /> {relationshipPathLoading ? "Loading relationship graph…" : relationshipPathError ? "Relationship graph unavailable" : `${directFunds.length} active institution-to-fund relationships`}</div>
-            <div className="mt-2 space-y-2">{directFunds.map(({ relationship, related }) => related ? <div key={relationship.relationship_id} className="rounded-lg border border-blue-200 bg-white p-3"><div className="flex items-center justify-between gap-2"><span className="text-[10px] font-semibold text-slate-900">{related.display_name}</span><DomainStatus status={formatPtlDisplayLabel(related.profile_status).toUpperCase()} /></div><div className="mt-1 text-[9px] text-slate-500">{formatPtlDisplayLabel(relationship.relationship_type)} · Relationship ACTIVE · Effective from {displayDate(relationship.effective_from)}</div></div> : null)}{!directFunds.length && !relationshipPathLoading && !relationshipPathError ? <p className="text-[10px] text-slate-500">No active institution-to-fund relationship is recorded.</p> : null}</div>
-          </article>
-          <article className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-            <div className="flex items-center justify-between gap-2"><div className="flex items-center gap-2 text-xs font-semibold text-slate-900"><Target className="h-4 w-4 text-amber-700" /> Institution-linked strategies</div><DomainStatus status={relationshipPathLoading ? "LOADING" : relationshipPathError ? "PARTIAL" : "AVAILABLE"} /></div>
-            <div className="mt-2 space-y-2">
-              {directStrategies.map(({ relationship, related }) => related ? <div key={relationship.relationship_id} className="rounded-lg border border-amber-200 bg-white p-3"><div className="flex items-center justify-between gap-2"><span className="text-[10px] font-semibold text-slate-900">{related.display_name}</span><DomainStatus status={formatPtlDisplayLabel(related.profile_status).toUpperCase()} /></div><div className="mt-1 text-[9px] text-slate-500">Direct institution relationship · Relationship ACTIVE · Effective from {displayDate(relationship.effective_from)}</div></div> : null)}
-              {relationshipPaths.map((path) => <div key={`${path.fund.subject_id}-${path.strategy.subject_id}-${path.strategyRelationship.relationship_id}`} className="rounded-lg border border-amber-200 bg-white p-3"><div className="flex items-center justify-between gap-2"><div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">Via {path.fund.display_name}</div><DomainStatus status={formatPtlDisplayLabel(path.fund.profile_status).toUpperCase()} /></div><div className="mt-1 flex flex-wrap items-center justify-between gap-2"><span className="text-[10px] font-semibold text-slate-900">{path.strategy.display_name}</span><DomainStatus status={formatPtlDisplayLabel(path.strategy.profile_status).toUpperCase()} /></div><div className="mt-1 text-[9px] text-slate-500">{formatPtlDisplayLabel(path.strategyRelationship.relationship_type)} · Relationship ACTIVE · Effective from {displayDate(path.strategyRelationship.effective_from)}</div></div>)}
-              {!directStrategies.length && !relationshipPaths.length && !relationshipPathLoading ? <p className="text-[10px] text-slate-500">No active institution- or fund-to-strategy relationships are recorded.</p> : null}
-              {relationshipPathError ? <p className="text-[10px] text-amber-800">The bounded canonical PTL relationship graph could not be loaded. No fund or strategy relationships are inferred from incomplete data.</p> : null}
-              {relationshipPathTruncated ? <p className="text-[10px] text-amber-800">The bounded institutional relationship graph reached its edge limit. Some related paths may not be displayed; the canonical PTL relationship records remain authoritative.</p> : null}
-            </div>
-          </article>
-        </div>
-      </section>
-
-      <section id="profile-sections" className="scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-        <SectionHeading eyebrow="04 · Profile structure" title="Institutional profile structure and source coverage" detail="This read-only matrix is the single inventory of the nine institutional profile sections. Inclusion identifies a content destination; the assessment and remaining requirements show what is and is not established." />
-        {isInstitution ? <InstitutionalProfileSectionCoverage
-          workspaceId={workspaceId}
-          includedSections={includedSections}
-          hasIecIdentity={Boolean(subject.iec_institutional_profile_id)}
-          activeRelationshipCount={relatedSubjects.length}
-          sourceConnectionCount={sourceConnections.length}
-          sourceNodeCount={sourceNodes.length}
-          hasGovernanceSummary={Boolean(governancePillar || compliancePillar || iecGrants?.length || iecEvents.length)}
-          hasFinancialSummary={Boolean(financialPillar)}
-          hasTradingSummary={Boolean(tradingPillar)}
-          hasRiskSummary={Boolean(riskPillar)}
-          mappedClaimVersionCount={institutionalClaims?.total_mapped_claim_versions ?? null}
-          hasTrustAssessment={Boolean(trustIntelligence)}
-          ownershipContent={includedSections.some((section) => String(section).toLowerCase() === "ownership_and_structure") ? <PTLOwnershipStructureReadOnly workspaceId={workspaceId} subjectId={subject.subject_id} /> : null}
-        /> : null}
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3"><span className="text-[9px] text-slate-500">Profile configuration</span><Link href={foundationHref} className="inline-flex items-center gap-1 text-[10px] font-semibold text-blue-700 hover:underline">Manage profile sections <ArrowRight className="h-3 w-3" /></Link></div>
-      </section>
-
-      {isInstitution ? <>
-      <section id="financial-trading" className="scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-        <SectionHeading eyebrow="05 · Financial and trading intelligence" title="Financial & Trading Performance" detail="Performance and financial/trading intelligence use analytical signals from the exact Trust Intelligence assessment mapped to the institution's P12 claim. It does not substitute workspace-wide account, ledger or trade totals for subject-specific results." />
-        <div className="grid gap-3 lg:grid-cols-2">
-          {[{ label: "Financial", pillar: financialPillar, empty: "No subject-linked financial analytical signals are present in the exact Trust Intelligence projection." }, { label: "Trading", pillar: tradingPillar, empty: "No subject-linked trading analytical signals are present in the exact Trust Intelligence projection." }].map((item) => <article key={item.label} className="rounded-xl border border-slate-200 bg-slate-50 p-4"><div className="flex items-center justify-between gap-2"><h3 className="text-xs font-semibold text-slate-900">{item.label}</h3><DomainStatus status={item.pillar?.analytics?.available ? "AVAILABLE" : trustIntelligenceError ? domainErrorLabel(trustIntelligenceError) : trustIntelligenceLoading ? "LOADING" : "NOT ESTABLISHED"} /></div><div className="mt-2 text-sm font-semibold text-slate-950">{item.pillar ? pillarState(item.pillar) : "Not established"}</div><PillarSignals pillar={item.pillar} emptyLabel={item.empty} /></article>)}
-        </div>
-        <div className="mt-4 grid gap-3 lg:grid-cols-2"><article className="rounded-xl border border-slate-200 bg-slate-50 p-4"><h3 className="text-xs font-semibold text-slate-900">Mapped Financial claim entries</h3><MappedClaimVersions projection={institutionalClaims} pillarNumber={3} workspaceId={workspaceId} /></article><article className="rounded-xl border border-slate-200 bg-slate-50 p-4"><h3 className="text-xs font-semibold text-slate-900">Mapped Trading claim entries</h3><MappedClaimVersions projection={institutionalClaims} pillarNumber={4} workspaceId={workspaceId} /></article></div>
-        <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-[10px] leading-5 text-slate-600">The profile does not call workspace-wide trading records or financial account summaries. Subject-specific source projections must be established through canonical claim and institutional source relationships before raw performance metrics can be displayed.</div>
-      </section>
-
-      <section id="risk-market" className="scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-        <SectionHeading eyebrow="06 · Risk and market intelligence" title="Risk & Exposure and Market Environment" detail="Risk & Exposure signals come from the institution's exact Trust Intelligence assessment. Market context snapshots are retrieved only for mapped P03/P04/P05 claims and are matched to the selected claim identity." />
-        <div className="grid gap-3 lg:grid-cols-2">
-          <article className="rounded-xl border border-slate-200 bg-slate-50 p-4"><div className="flex items-center justify-between gap-2"><h3 className="text-xs font-semibold text-slate-900">Canonical risk assessment</h3><DomainStatus status={riskPillar?.analytics?.available ? "AVAILABLE" : trustIntelligenceError ? domainErrorLabel(trustIntelligenceError) : trustIntelligenceLoading ? "LOADING" : "NOT ESTABLISHED"} /></div><div className="mt-2 text-sm font-semibold text-slate-950">{riskPillar ? pillarState(riskPillar) : "Not established"}</div><PillarSignals pillar={riskPillar} emptyLabel="No institution-specific risk analytical signals are available in the mapped Trust Intelligence projection." /></article>
-          <article className="rounded-xl border border-slate-200 bg-slate-50 p-4"><div className="flex items-center justify-between gap-2"><h3 className="text-xs font-semibold text-slate-900">Market Environment claim contexts</h3><DomainStatus status={marketContextLoading ? "LOADING" : marketContexts.length ? "AVAILABLE" : Object.keys(marketContextErrors).length ? "PARTIAL" : "NOT AVAILABLE"} /></div>
-            <div className="mt-3 space-y-2">
-              {marketContexts.map((context) => { const isGlobalContext = context.market_scope_code.trim().toUpperCase() === "GLOBAL"; return <div key={`${context.claim_id}-${context.version_number}`} className="rounded-lg border border-slate-200 bg-white p-3"><div className="flex items-center justify-between gap-2"><span className="text-[10px] font-semibold text-slate-900">{marketClaimLabels.get([3, 4, 5].find((pillar) => latestMappedClaim(institutionalClaims, pillar)?.claim_id === context.claim_id) ?? 0) ?? "Mapped claim"}</span><DomainStatus status={marketContextStatusLabel(context)} /></div><div className="mt-1 text-[9px] text-slate-500">Claim {context.claim_id}</div><div className="mt-1 text-[9px] text-slate-500">Scope: {context.market_scope_code} · Dimensions: {context.dimension_codes.length}</div>{isGlobalContext ? <p className="mt-1 text-[9px] leading-4 text-amber-800">Global market context only. This snapshot is not an institution-specific market observation or risk assessment.</p> : null}<div className="mt-1 text-[9px] text-slate-500">Period: {displayDate(context.scope_period_start)} to {displayDate(context.scope_period_end)}</div><div className="mt-1 font-mono text-[9px] text-slate-500">Snapshot SHA-256: {abbreviatedHash(context.snapshot_hash)}</div></div>; })}
-              {!marketContexts.length && !marketContextLoading ? <p className="text-[10px] text-slate-500">No matching P03/P04/P05 claim-context snapshots are available for this institution.</p> : null}
-              {Object.entries(marketContextErrors).map(([pillar, failure]) => <p key={pillar} className="text-[9px] text-amber-800">P{pillar}: {domainErrorLabel(failure)}. The other market contexts remain independent.</p>)}
-            </div>
-          </article>
-        </div>
-        <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4"><h3 className="text-xs font-semibold text-slate-900">Mapped Risk claims</h3><MappedClaimVersions projection={institutionalClaims} pillarNumber={5} workspaceId={workspaceId} /></div>
-      </section>
-
-      <section id="evidence" className="scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-        <SectionHeading eyebrow="07 · Evidence and provenance" title="Institutional Evidence Registry" detail="Records are included only through the exact IEC institutional identity and source topology. The profile shows a small, bounded sample; the registry remains authoritative for full records, evidence payloads and provenance inspection." />
-        <div className="grid gap-3 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]">
-          <article className="rounded-xl bg-slate-950 p-5 text-white"><div className="flex items-center justify-between gap-2"><h3 className="text-xs font-semibold">Canonical evidence records</h3><DomainStatus status={institutionalEvidence?.availability ?? (domainErrors.evidence ? domainErrorLabel(domainErrors.evidence) : domainLoading ? "LOADING" : "NOT LOADED")} /></div><div className="mt-3 text-3xl font-semibold tabular-nums">{institutionalEvidence?.evidence_count.toLocaleString() ?? "—"}</div><p className="mt-1 text-[10px] text-slate-300">Institution-scoped registry matches</p>{institutionalEvidence ? <div className="mt-4 grid grid-cols-2 gap-2 text-[10px]"><div className="rounded-lg border border-white/10 bg-white/5 p-2">IEC connections <strong className="ml-1">{institutionalEvidence.source_topology.system_connection_count}</strong></div><div className="rounded-lg border border-white/10 bg-white/5 p-2">Source nodes <strong className="ml-1">{institutionalEvidence.source_topology.source_node_count}</strong></div></div> : null}{institutionalEvidence?.scan.sample_truncated ? <p className="mt-3 text-[9px] text-amber-200">Showing a recent sample of {institutionalEvidence.scan.sample_limit} from {institutionalEvidence.scan.matching_record_count.toLocaleString()} exact institutional matches. The total is an exact database aggregate.</p> : null}<p className="mt-2 text-[9px] text-slate-300">Projection generated: {displayDate(institutionalEvidence?.generated_at)}</p></article>
-          <article className="rounded-xl border border-slate-200 bg-slate-50 p-4"><div className="flex items-center justify-between gap-2"><h3 className="text-xs font-semibold text-slate-900">Recent matched canonical records</h3><span className="text-[9px] text-slate-500">Showing up to 6 recent matches</span></div>{institutionalEvidence?.evidence.length ? <div className="mt-3 grid gap-2 sm:grid-cols-2">{institutionalEvidence.evidence.slice(0, 6).map((record) => <div key={record.canonical_evidence_id} className="min-w-0 rounded-lg border border-slate-200 bg-white p-3"><div className="break-words text-[10px] font-semibold text-slate-900">{record.record_type || record.evidence_type}</div><div className="mt-1 break-words text-[9px] text-slate-500">{record.source_label}</div><div className="mt-1 font-mono text-[8px] text-slate-500">Record ID {record.canonical_evidence_id.slice(0, 8)}…</div><div className="mt-1 text-[9px] text-slate-500">{formatPtlDisplayLabel(record.lifecycle)}</div><div className="mt-1 break-all font-mono text-[8px] text-slate-400">SHA-256 {abbreviatedHash(record.evidence_hash)}</div></div>)}</div> : <p className="mt-3 text-[10px] text-slate-500">{domainErrors.evidence ? "Evidence Registry access is unavailable or restricted." : "No matching canonical evidence records are available."}</p>}<p className="mt-2 text-[9px] text-slate-500">This recent-record sample is bounded. Distribution totals are calculated separately from the same exact institutional match scope.</p></article>
-        </div>
-        {institutionalEvidence ? <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          <article className="rounded-xl border border-slate-200 bg-slate-50 p-3"><h3 className="text-[10px] font-semibold text-slate-900">Evidence types</h3>{institutionalEvidence.distributions.evidence_types.slice(0, 5).map((item) => <div key={item.label} className="mt-2 flex items-center justify-between gap-2 text-[9px]"><span className="truncate text-slate-600">{item.label}</span><strong className="tabular-nums text-slate-900">{item.count.toLocaleString()}</strong></div>)}{!institutionalEvidence.distributions.evidence_types.length ? <p className="mt-2 text-[9px] text-slate-500">No type distribution available.</p> : null}</article>
-          <article className="rounded-xl border border-slate-200 bg-slate-50 p-3"><h3 className="text-[10px] font-semibold text-slate-900">Providers</h3>{institutionalEvidence.distributions.providers.slice(0, 5).map((item) => <div key={`${item.provider_name}-${item.provider_platform}`} className="mt-2 flex items-center justify-between gap-2 text-[9px]"><span className="truncate text-slate-600">{item.provider_name} · {item.provider_platform}</span><strong className="tabular-nums text-slate-900">{item.count.toLocaleString()}</strong></div>)}{!institutionalEvidence.distributions.providers.length ? <p className="mt-2 text-[9px] text-slate-500">No provider distribution available.</p> : null}</article>
-          <article className="rounded-xl border border-slate-200 bg-slate-50 p-3"><h3 className="text-[10px] font-semibold text-slate-900">Lifecycle states</h3>{institutionalEvidence.distributions.lifecycles.slice(0, 5).map((item) => <div key={item.label} className="mt-2 flex items-center justify-between gap-2 text-[9px]"><span className="truncate text-slate-600">{formatPtlDisplayLabel(item.label)}</span><strong className="tabular-nums text-slate-900">{item.count.toLocaleString()}</strong></div>)}{!institutionalEvidence.distributions.lifecycles.length ? <p className="mt-2 text-[9px] text-slate-500">No lifecycle distribution available.</p> : null}</article>
-          <article className="rounded-xl border border-slate-200 bg-slate-50 p-3"><h3 className="text-[10px] font-semibold text-slate-900">Source environments</h3>{institutionalEvidence.distributions.source_environments.slice(0, 5).map((item) => <div key={item.label} className="mt-2 flex items-center justify-between gap-2 text-[9px]"><span className="truncate text-slate-600">{formatPtlDisplayLabel(item.label)}</span><strong className="tabular-nums text-slate-900">{item.count.toLocaleString()}</strong></div>)}{!institutionalEvidence.distributions.source_environments.length ? <p className="mt-2 text-[9px] text-slate-500">No source-environment distribution available.</p> : null}</article>
-        </div> : null}
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2"><p className="text-[9px] text-slate-500">Evidence coverage, freshness, lineage and source conditions remain owned by Evidence Registry and IEC.</p><Link href={`/workspace/${workspaceId}/evidence`} className="inline-flex items-center gap-1 text-[10px] font-semibold text-blue-700 hover:underline">Open Evidence Registry <ArrowRight className="h-3 w-3" /></Link></div>
-      </section>
-
-      <InstitutionalClaimsRepresentations
-        projection={institutionalClaims}
-        workspaceId={workspaceId}
-        loading={domainLoading && !institutionalClaims}
-        error={Boolean(domainErrors.claims)}
-      />
-
-      <section id="trust-intelligence" className="scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-        <SectionHeading eyebrow="09 · Canonical trust assessment" title="Trust Intelligence" detail="The assessment is requested through the exact mapped P12 Trust Intelligence claim. Pillars 1–11 remain the lower-pillar analytical domains. Pillar 12 — Trust Intelligence — is the cross-pillar synthesis of pillars 1–11." />
-        <div className="grid gap-3 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]">
-          <article className="rounded-xl bg-gradient-to-br from-slate-950 to-blue-950 p-5 text-white"><div className="flex items-center justify-between gap-2"><h3 className="text-xs font-semibold">Canonical Trust Intelligence state</h3><DomainStatus status={trustIntelligence ? "AVAILABLE" : trustIntelligenceError ? domainErrorLabel(trustIntelligenceError) : trustIntelligenceLoading ? "LOADING" : "NOT AVAILABLE"} /></div><div className="mt-4 text-2xl font-semibold">{trustIntelligence ? formatPtlDisplayLabel(trustState) : "Not established"}</div><p className="mt-1 text-[10px] text-blue-200">No numerical score is inferred by this profile.</p><div className="mt-4 grid grid-cols-2 gap-2">{[{label:"Confidence",value:trustConfidence},{label:"Readiness",value:trustReadiness},{label:"Stability",value:trustStability},{label:"Trend",value:trustTrend}].map((item) => <div key={item.label} className="rounded-lg border border-white/10 bg-white/5 p-3"><div className="text-[8px] font-bold uppercase tracking-wide text-blue-200">{item.label}</div><div className="mt-1 text-[11px] font-semibold">{formatPtlDisplayLabel(item.value)}</div></div>)}</div><div className="mt-3 text-[9px] text-blue-200">{tiClaim ? `Mapped P12 claim ${tiClaim.claim_id}` : "No exact P12 claim is mapped to this institutional identity."}</div><div className="mt-1 text-[9px] text-blue-200">Assessment generated: {displayDate(tiGeneratedAt)}</div></article>
-          <article className="rounded-xl border border-slate-200 bg-slate-50 p-4"><div className="flex items-center justify-between gap-2"><h3 className="text-xs font-semibold text-slate-900">Lower-pillar analytical intelligence</h3><span className="text-[9px] text-slate-500">Canonical TI response</span></div>{trustSignalEntries.length ? <div className="mt-3 grid gap-2 sm:grid-cols-2">{trustSignalEntries.map(([key, pillar]) => <div key={key} className="rounded-lg border border-slate-200 bg-white p-3"><div className="flex items-center justify-between gap-2"><div className="text-[10px] font-semibold text-slate-900">{formatPtlDisplayLabel(pillar.pillar || key)}</div><DomainStatus status={pillar.analytics?.available ? "AVAILABLE" : "NOT ESTABLISHED"} /></div><div className="mt-1 text-[9px] text-slate-500">{(() => { const analyticsSummary = (pillar.analytics ?? {}) as NonNullable<TrustIntelligencePillarProfile["analytics"]> & { observation_count?: number; computed_observation_count?: number }; return `${analyticsSummary.computed_observation_count ?? 0} computed · ${analyticsSummary.observation_count ?? 0} observations`; })()}</div><div className="mt-1 text-[9px] text-slate-600">{pillarState(pillar)}</div></div>)}</div> : <p className="mt-3 text-[10px] text-slate-500">{trustIntelligenceError ? "The exact mapped Trust Intelligence assessment could not be retrieved for this user." : trustIntelligenceLoading ? "Loading the exact mapped Trust Intelligence assessment…" : "No canonical lower-pillar assessment has been returned."}</p>}
-            <p className="mt-3 text-[9px] leading-4 text-slate-500">{trustIntelligence?.metadata?.methodology_version ? `Methodology: ${trustIntelligence.metadata.methodology_version}. ` : "Methodology not returned. "}Only source-owned analytical signals and states are displayed. Raw evidence or verification references are not reconstructed here.</p>
-          </article>
-        </div>
-        <div className="mt-4 rounded-xl border border-slate-200 bg-white p-4">
-          <div className="flex items-center justify-between gap-2"><h3 className="text-xs font-semibold text-slate-900">Trust Intelligence governed subdomains</h3><span className="text-[9px] text-slate-500">Canonical read model</span></div>
-          <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
-            {tiSubdomainCards.map(([key, label, fields]) => {
-              const subdomain = trustIntelligence?.subdomains?.[key] ?? null;
-              const details = subdomain ? fields.map((field) => {
-                const value = subdomainSummaryValue(field, subdomain[field]);
-                return value ? `${formatPtlDisplayLabel(field)}: ${value}` : null;
-              }).filter((value): value is string => Boolean(value)).slice(0, 2) : [];
-              return <article key={key} className="rounded-lg border border-slate-200 bg-slate-50 p-3"><div className="text-[10px] font-semibold text-slate-900">{label}</div><div className="mt-1 text-[9px] leading-4 text-slate-600">{details.length ? details.join(" · ") : trustIntelligence ? "No scalar summary fields returned" : trustIntelligenceLoading ? "Loading canonical subdomain" : "Not available"}</div></article>;
-            })}
-          </div>
-        </div>
-        {trustIntelligence && tiClaim?.claim_id && tiClaim.version_number > 0 ? (
-          <InstitutionalAssessmentInterpretation
-            workspaceId={workspaceId}
-            claimId={tiClaim.claim_id}
-            versionNumber={tiClaim.version_number}
-            projection={trustIntelligence}
-          />
-        ) : null}
-      </section>
-
-      <section id="iis-investigations" className="scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-        <SectionHeading eyebrow="10 · Authorized investigations" title="Institutional Investigation Centre" detail="Only institution-matched case summaries that the current user can access under the already applied IIS access-purpose and case-level policies are shown. Detailed case content stays inside IIS." />
-        <div className="flex flex-wrap items-center justify-between gap-2"><div className="text-2xl font-semibold tabular-nums text-slate-950">{institutionalInvestigations?.accessible_case_count ?? "—"}</div><DomainStatus status={investigationLoading && !domainErrors.investigations && !institutionalInvestigations ? "LOADING" : domainErrors.investigations ? domainErrorLabel(domainErrors.investigations) : institutionalInvestigations?.availability ?? "NOT LOADED"} /></div>
-        <div className="mt-1 text-[9px] font-bold uppercase tracking-wide text-slate-500">Cases accessible to this user</div>
-        {institutionalInvestigations ? <div className="mt-3 grid gap-2 md:grid-cols-2">{institutionalInvestigations.cases.map((item) => <article key={item.investigation_id} className="rounded-lg border border-slate-200 bg-slate-50 p-3"><div className="text-[11px] font-semibold text-slate-900">{item.title}</div><div className="mt-1 text-[9px] text-slate-500">{item.case_type} · {item.status} · {item.case_classification}</div><div className="mt-1 font-mono text-[8px] text-slate-400">{item.investigation_id}</div></article>)}</div> : domainErrors.investigations ? <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3"><p className="text-[10px] leading-5 text-amber-900">{(domainErrors.investigations as { code?: string }).code === "IIS_ACCESS_PURPOSE_REQUIRED" ? "An applied IIS access-purpose is required. No placeholder purpose was sent." : "IIS case summaries are restricted or unavailable for this user's current purpose and case-level assignments."}</p>{(domainErrors.investigations as { code?: string }).code === "IIS_ACCESS_PURPOSE_REQUIRED" ? <Link href={`/workspace/${workspaceId}/institutional-investigation-v2`} className="mt-2 inline-flex items-center gap-1 text-[10px] font-semibold text-blue-700 hover:underline">Apply an access purpose in IIS <ArrowRight className="h-3 w-3" /></Link> : null}</div> : <p className="mt-3 text-[10px] text-slate-500">{investigationLoading ? "Checking case access…" : "No authorized IIS case projection is currently loaded."}</p>}
-        <div className="mt-3 text-[9px] text-slate-500">IIS remains authoritative for case classification, access purpose, assignment, clearance and conflicts of interest.</div>
-      </section>
-
-      <section id="governance-compliance" className="scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-        <SectionHeading eyebrow="11 · Internal controls and compliance" title="Governance & Compliance" detail="This section combines safe IEC grant/event metadata with the canonical Governance and Compliance analytical pillars. Secret references, credential references, authorization scope payloads and private actor details are never displayed." />
-        <div className="grid gap-3 lg:grid-cols-2">
-          <article className="rounded-xl border border-slate-200 bg-slate-50 p-4"><h3 className="text-xs font-semibold text-slate-900">Governance pillar</h3><div className="mt-2 text-sm font-semibold text-slate-950">{governancePillar ? pillarState(governancePillar) : "Not established"}</div><PillarSignals pillar={governancePillar} emptyLabel="No mapped Governance analytical signals are available." /></article>
-          <article className="rounded-xl border border-slate-200 bg-slate-50 p-4"><h3 className="text-xs font-semibold text-slate-900">Compliance pillar</h3><div className="mt-2 text-sm font-semibold text-slate-950">{compliancePillar ? pillarState(compliancePillar) : "Not established"}</div><PillarSignals pillar={compliancePillar} emptyLabel="No mapped Compliance analytical signals are available." /></article>
-          <article className="rounded-xl border border-slate-200 bg-slate-50 p-4"><div className="flex items-center justify-between gap-2"><h3 className="text-xs font-semibold text-slate-900">IEC authorization grants</h3><DomainStatus status={iecGrants ? "AVAILABLE" : iecErrors.grants ? domainErrorLabel(iecErrors.grants) : iecLoading ? "LOADING" : "NOT AVAILABLE"} /></div>{iecGrants ? <div className="mt-3 space-y-2">{iecGrants.slice(0, 8).map((grant, index) => { const effectiveStatus = effectiveIECGrantStatus(grant); return <div key={`${grant.grant_id}-${index}`} className="rounded-lg border border-slate-200 bg-white p-3"><div className="flex items-center justify-between gap-2"><span className="text-[10px] font-semibold text-slate-900">Effective grant status</span><DomainStatus status={effectiveStatus} /></div><div className="mt-1 text-[9px] text-slate-500">Stored IEC state: {formatPtlDisplayLabel(grant.state)} · {grant.read_only ? "Read-only" : "Operational grant"} · {grant.operations.length} operation types · {grant.evidence_families.length} evidence families</div><div className="mt-1 text-[9px] text-slate-500">Effective from: {displayDate(grant.effective_from)} · Expires: {displayDate(grant.expires_at)}</div><div className="mt-1 text-[9px] text-slate-500">License state (separate from grant validity): {formatPtlDisplayLabel(grant.license_state)}</div>{effectiveStatus !== String(grant.state ?? "UNKNOWN").toUpperCase() ? <p className="mt-2 rounded-md border border-amber-200 bg-amber-50 px-2 py-1.5 text-[9px] leading-4 text-amber-900">{iecGrantStatusExplanation(grant, effectiveStatus)}</p> : null}<div className="mt-1 text-[8px] text-slate-400">Effective validity is evaluated from canonical effective_from, expires_at and revoked_at timestamps; the IEC authorization service remains authoritative. Secret/credential material and private authorization scopes are not exposed in this presentation.</div></div>; })}</div> : <p className="mt-3 text-[10px] text-slate-500">{iecErrors.grants ? "Grant details are restricted to authorized IEC operators or are unavailable." : "No IEC grant projection is available."}</p>}</article>
-          <article className="rounded-xl border border-slate-200 bg-slate-50 p-4"><div className="flex items-center justify-between gap-2"><h3 className="text-xs font-semibold text-slate-900">Recent IEC governance events</h3><span className="text-[9px] text-slate-500">Up to 50 canonical events</span></div>{iecErrors.events ? <p className="mt-3 text-[10px] text-amber-800">IEC event history is restricted or unavailable.</p> : iecEvents.length ? <div className="mt-3 space-y-2">{iecEvents.slice(0, 8).map((event) => <div key={event.event_id} className="flex items-start justify-between gap-3 border-b border-slate-200 pb-2 last:border-0"><div className="min-w-0"><div className="text-[10px] font-semibold text-slate-900">{formatPtlDisplayLabel(event.event_type)}</div><div className="mt-0.5 text-[9px] text-slate-500">Actor type: {event.actor_type ?? "Not recorded"}</div></div><div className="shrink-0 text-right text-[9px] text-slate-500">{displayDate(event.occurred_at)}</div></div>)}</div> : <p className="mt-3 text-[10px] text-slate-500">No IEC governance events are available for this institutional identity.</p>}</article>
-        </div>
-        <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-[9px] leading-5 text-slate-600">Workspace roles and PTL permissions do not replace IEC grant authority or IIS case access policies. This institutional presentation is read-only.</div>
-      </section>
-
-      <section id="publications-disclosure" className="scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-        <SectionHeading eyebrow="12 · Publication and disclosure governance" title="Publications & Disclosure" detail="Internal profile drafts and snapshots are distinct from approval, publication, recipient grants and successful external access. Opening this presentation creates none of those states." />
-        <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-          <article className="rounded-xl border border-slate-200 bg-slate-50 p-4"><div className="flex items-center justify-between gap-2"><h3 className="text-xs font-semibold text-slate-900">Internal PTL publication drafts</h3><DomainStatus status={publicationDrafts ? "AVAILABLE" : publicationDraftError ? domainErrorLabel(publicationDraftError) : iecLoading ? "LOADING" : "NOT AVAILABLE"} /></div>{latestDraft ? <div className="mt-3 rounded-lg border border-slate-200 bg-white p-3"><div className="text-[11px] font-semibold text-slate-900">Latest subject profile draft</div><div className="mt-1 text-[9px] text-slate-500">Updated {displayDate(latestDraft.updated_at ?? latestDraft.created_at)}</div>{latestDraft.latest_snapshot ? <div className="mt-2 break-all font-mono text-[8px] text-slate-500">Snapshot SHA-256: {abbreviatedHash(latestDraft.latest_snapshot.snapshot_sha256)}</div> : <p className="mt-2 text-[9px] text-slate-500">No draft snapshot is recorded.</p>}<div className="mt-2 flex flex-wrap gap-2"><DomainStatus status="DRAFT ONLY" /><DomainStatus status="NO EXTERNAL ACCESS" /></div></div> : <p className="mt-3 text-[10px] text-slate-500">{publicationDraftError ? "PTL publication draft records are unavailable or restricted." : "No internal publication draft exists for this subject."}</p>}</article>
-          <article className="rounded-xl border border-slate-200 bg-slate-50 p-4"><div className="flex items-center justify-between gap-2"><h3 className="text-xs font-semibold text-slate-900">Publication governance boundary</h3><DomainStatus status="NOT PUBLISHED" /></div><p className="mt-3 text-[10px] leading-5 text-slate-600">Publication eligibility, independent approval, audience restrictions, revision, suspension, withdrawal, recipient grants and access history remain governed by the dedicated PTL Publication & Disclosure Governance domain.</p><Link href={publicationsHref} className="mt-3 inline-flex items-center gap-1 text-[10px] font-semibold text-blue-700 hover:underline">Open Publication & Disclosure Governance <ArrowRight className="h-3 w-3" /></Link></article>
-        </div>
-      </section>
-
-      </> : <div className="rounded-xl border border-blue-200 bg-blue-50/70 px-4 py-3 text-xs leading-5 text-blue-950"><div className="font-semibold">Separate governed subject presentation</div><p className="mt-1">This {typeLabel(subject.subject_type).toLowerCase()} remains its own PTL subject. Institutional source topology, institutional claims and IIS cases are not inherited from a parent institution. Its own subject-scoped financial, trading, risk and evidence projections will only be displayed when canonical subject relationships and domain contracts establish them.</p></div>}
-
-      <section id="cross-domain-refresh" className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
-        <div className="flex flex-wrap items-center justify-between gap-3"><div className="text-[10px] leading-5 text-slate-600">Each domain is loaded independently from its authoritative, workspace-scoped API. A domain may be unavailable or restricted without implying that other domains are disconnected.</div><button type="button" onClick={() => setReloadToken((value) => value + 1)} className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-[10px] font-semibold text-slate-700 hover:bg-slate-50"><LoaderCircle className="h-3.5 w-3.5" /> Refresh institutional profile</button></div>
-      </section>
-
-      <footer className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-[10px] leading-5 text-slate-600"><div className="flex items-start gap-2"><ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" /><p>Internal institutional intelligence profile · Not a public disclosure · Not a verification certificate · No recipient grants or external access are created by opening this page.</p></div></footer>
+      </footer>
     </div>
   );
 }

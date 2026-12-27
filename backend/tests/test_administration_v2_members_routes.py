@@ -131,10 +131,12 @@ def test_revoked_membership_can_be_restored_only_by_accepting_a_fresh_invitation
     assert "This identity has a suspended workspace membership." in invite_create
     assert 'if current == "revoked" and target_status != "revoked"' in lifecycle_source
     assert "membership_inactive_requires_reactivation" in migration
-    assert "v_membership_status = 'revoked'" in migration
+    assert "v_membership_status='revoked'" in migration
     assert "membership_status='active'" in migration
     assert "membership_version=GREATEST(1, COALESCE(membership_version,1)) + 1" in migration
     assert "workspace_membership_reactivated_from_invite" in migration
     assert "membership_reactivated_from_revoked" in migration
     assert "revoked_at=NULL" not in migration
+    assert "revoked_at=v_membership_revoked_at" in migration
+    assert "updated_by_user_id=v_user_id" in migration
     assert "'seat_required',(NOT v_membership_exists OR v_membership_status='revoked')" in migration

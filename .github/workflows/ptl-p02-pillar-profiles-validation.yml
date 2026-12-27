@@ -16,6 +16,7 @@ on:
       - "frontend/src/components/public-trust-layer/InstitutionalProfileAccessWorkspace.tsx"
       - "frontend/src/app/workspace/**/public-trust-layer/institutional-profile-access/**"
       - "frontend/tests/ptlPillarProfiles.regression.mjs"
+      - "frontend/tests/publicTrustLayerInstitutionalIntelligencePresentation.regression.mjs"
       - ".github/workflows/ptl-p02-pillar-profiles-validation.yml"
 
 permissions:
@@ -58,6 +59,9 @@ jobs:
 
       - name: Run twelve-pillar profile regression
         run: node tests/ptlPillarProfiles.regression.mjs
+
+      - name: Run institutional intelligence ownership regression
+        run: node tests/publicTrustLayerInstitutionalIntelligencePresentation.regression.mjs
 
       - name: Build Next.js production application
         run: npm run build

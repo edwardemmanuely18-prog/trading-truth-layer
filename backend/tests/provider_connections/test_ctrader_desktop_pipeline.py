@@ -116,7 +116,7 @@ class FakeCTraderClient:
             {
                 "order_id": "order-1",
                 "client_order_id": "client-order-1",
-                "order_type": "LIMIT",
+                "order_type": "MARKET",
                 "side": "BUY",
                 "status": "FILLED",
                 "symbol_id": 1,
@@ -125,7 +125,20 @@ class FakeCTraderClient:
                 "volume_current": 100000.0,
                 "price_open": 1.1,
                 "time": datetime(2026, 12, 26, 18, 50, tzinfo=timezone.utc),
-            }
+            },
+            {
+                "order_id": "order-2",
+                "client_order_id": "client-order-2",
+                "order_type": "MARKET",
+                "side": "SELL",
+                "status": "FILLED",
+                "symbol_id": 1,
+                "symbol": "EURUSD",
+                "volume_initial": 100000.0,
+                "volume_current": 100000.0,
+                "price_open": 1.1002,
+                "time": datetime(2026, 12, 26, 19, 10, tzinfo=timezone.utc),
+            },
         ]
 
     def executions(self) -> list[dict]:
@@ -133,6 +146,7 @@ class FakeCTraderClient:
             {
                 "execution_id": "execution-1",
                 "order_id": "order-1",
+                "position_id": "position-1",
                 "execution_type": "FILL",
                 "side": "BUY",
                 "symbol_id": 1,
@@ -140,7 +154,19 @@ class FakeCTraderClient:
                 "volume": 100000.0,
                 "price": 1.1,
                 "time": datetime(2026, 12, 26, 18, 50, tzinfo=timezone.utc),
-            }
+            },
+            {
+                "execution_id": "execution-2",
+                "order_id": "order-2",
+                "position_id": "position-1",
+                "execution_type": "FILL",
+                "side": "SELL",
+                "symbol_id": 1,
+                "symbol": "EURUSD",
+                "volume": 100000.0,
+                "price": 1.1002,
+                "time": datetime(2026, 12, 26, 19, 10, tzinfo=timezone.utc),
+            },
         ]
 
     def deals(self) -> list[dict]:
@@ -158,7 +184,21 @@ class FakeCTraderClient:
                 "price": 1.1,
                 "realized_pnl": 0.0,
                 "time": datetime(2026, 12, 26, 18, 50, tzinfo=timezone.utc),
-            }
+            },
+            {
+                "deal_id": "deal-2",
+                "execution_id": "execution-2",
+                "order_id": "order-2",
+                "position_id": "position-1",
+                "deal_type": "TRADE",
+                "side": "SELL",
+                "symbol_id": 1,
+                "symbol": "EURUSD",
+                "volume": 100000.0,
+                "price": 1.1002,
+                "realized_pnl": 20.0,
+                "time": datetime(2026, 12, 26, 19, 10, tzinfo=timezone.utc),
+            },
         ]
 
     def trades(self) -> list[dict]:

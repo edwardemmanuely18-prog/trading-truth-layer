@@ -18,6 +18,9 @@ on:
       - "backend/tests/test_a0_3_route_policy_registry.py"
       - "frontend/src/components/public-trust-layer/**"
       - "frontend/src/lib/public-trust-layer-api.ts"
+      - "frontend/tests/publicTrustLayerInstitutionalProfileAccess.regression.mjs"
+      - "frontend/tests/publicTrustLayerInstitutionalProfilePerformance.regression.mjs"
+      - "frontend/tests/publicTrustLayerInstitutionalSectionCoverage.regression.mjs"
       - ".github/workflows/ptl-p01-focused-validation.yml"
 
 permissions:
@@ -103,6 +106,12 @@ jobs:
 
       - name: Run PTL profile foundation UX regressions
         run: node tests/ptlProfileFoundationUx.regression.mjs
+
+      - name: Run PTL institution/account profile regressions
+        run: |
+          node tests/publicTrustLayerInstitutionalProfileAccess.regression.mjs
+          node tests/publicTrustLayerInstitutionalProfilePerformance.regression.mjs
+          node tests/publicTrustLayerInstitutionalSectionCoverage.regression.mjs
 
       - name: Build Next.js production application
         run: npm run build

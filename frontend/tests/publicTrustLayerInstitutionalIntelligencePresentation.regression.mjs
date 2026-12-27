@@ -8,9 +8,10 @@ const frontendRoot = path.resolve(here, "..");
 const read = (relative) => fs.readFileSync(path.join(frontendRoot, relative), "utf8");
 
 const presentation = read("src/components/public-trust-layer/InstitutionalProfilePresentation.tsx");
-const api = read("src/lib/api.ts");
-const marketApi = read("src/lib/market-environment-api.ts");
+const pillarDirectory = read("src/components/public-trust-layer/PTLPillarProfileDirectory.tsx");
+const pillarWorkspace = read("src/components/public-trust-layer/PTLPillarProfileWorkspace.tsx");
 const ptlApi = read("src/lib/public-trust-layer-api.ts");
+const generalApi = read("src/lib/api.ts");
 
 let assertions = 0;
 function check(condition, message) {
@@ -18,74 +19,99 @@ function check(condition, message) {
   assertions += 1;
 }
 
-// Full institutional intelligence navigation is present.
-for (const [id, label] of [
-  ["overview", "Overview"],
-  ["identity-iec", "Identity & IEC"],
-  ["relationships", "Funds & Strategies"],
-  ["financial-trading", "Financial & Trading"],
-  ["risk-market", "Risk & Market"],
-  ["evidence", "Evidence"],
-  ["claims-tvs", "Claims & TVS"],
-  ["trust-intelligence", "Trust Intelligence"],
-  ["iis-investigations", "IIS Investigations"],
-  ["governance-compliance", "Governance & Compliance"],
-  ["publications-disclosure", "Publications & Disclosure"],
-]) {
-  check(presentation.includes(`"${id}"`) && presentation.includes(`"${label}"`), `Institutional profile navigation contains ${label}`);
+// Permanent institutional navigation: identity and entity management only.
+const institutionalSections = [
+  ["identity-registration", "Entity Identity & Registration"],
+  ["source-connections", "Identity & Source Connections"],
+  ["entity-relationships", "Corporate Structure & Entity Relationships"],
+  ["business-mandate", "Business Activities & Mandate"],
+  ["institutional-documents", "Institutional Documents & Declarations"],
+  ["profile-governance", "Access, Administration & Profile Governance"],
+  ["mapped-claims", "Mapped Claims & Pillar Directory"],
+  ["publication-disclosure", "Publication, Sharing & Disclosure"],
+];
+for (const [id, label] of institutionalSections) {
+  check(presentation.includes('id: "' + id + '"'), "institutional section id is present: " + id);
+  check(presentation.includes('label: "' + label + '"'), "institutional section label is present: " + label);
 }
+check(institutionalSections.every(([id]) => presentation.includes('id: "' + id + '"')), "institutional navigation declares all eight fixed sections");
 
-// Institutional graph uses one bounded, workspace-scoped two-hop canonical projection.
-check(presentation.includes("getPTLRelationshipGraph(workspaceId, match.subject_id)"), "Institutional graph uses the bounded graph API from the exact root subject");
-check(presentation.includes("graph.workspace_id !== workspaceId || graph.subject_id !== match.subject_id"), "Graph response is verified against the exact workspace and root subject");
-check(presentation.includes("graph.items.filter((item) => item.workspace_id === workspaceId)"), "Relationship edges are restricted to the exact workspace");
-check(presentation.includes("graph.subjects.filter((item) => item.workspace_id === workspaceId)"), "Related subjects are restricted to the exact workspace");
-check(presentation.includes('relationship.status === "ACTIVE"'), "Inactive relationships are excluded");
-check(presentation.includes('candidate.subject_type === "FUND"') && presentation.includes('candidate.subject_type === "STRATEGY"'), "Graph resolver validates canonical fund and strategy subject types");
-check(presentation.includes('relationship.source_subject_id === subject.subject_id'), "Institution-to-fund direction is validated from the institution");
-check(presentation.includes('relationship.relationship_type === "FUND_HAS_STRATEGY"') && presentation.includes('activeFundIds.has(relationship.source_subject_id)'), "Fund-to-strategy edges are restricted to institution-linked fund sources");
-check(presentation.includes('fundById.get(relationship.source_subject_id)') && presentation.includes('strategyById.get(relationship.target_subject_id)'), "Fund and strategy endpoints are resolved from canonical directed edge IDs");
-check(presentation.includes("relationshipPathTruncated"), "Graph projection exposes its bounded traversal status");
-check(presentation.includes("relatedStrategyTotal") === false, "No unimplemented relationship total is referenced");
+// Account navigation is a separate subject-specific configuration.
+const accountSections = [
+  ["account-identity", "Account Identity & Classification"],
+  ["account-provider", "Provider, Custodian & Issuer"],
+  ["account-association", "Account Holder & Associated Institution"],
+  ["account-ownership", "Account Ownership & Authorised Parties"],
+  ["account-mandate", "Account Configuration & Mandate"],
+  ["account-connections", "Linked Systems & Source Connections"],
+  ["account-documents", "Account Agreements & Documentation"],
+  ["account-access-disclosure", "Access, Administration & Disclosure"],
+];
+for (const [id, label] of accountSections) {
+  check(presentation.includes('id: "' + id + '"'), "account section id is present: " + id);
+  check(presentation.includes('label: "' + label + '"'), "account section label is present: " + label);
+}
+check(presentation.includes("const navigation = isAccount ? ACCOUNT_NAVIGATION : INSTITUTION_NAVIGATION"), "navigation selects the correct subject-specific structure");
 
-// Exact canonical Trust Intelligence mapping and version binding.
-check(presentation.includes("latestMappedClaim(institutionalClaims, 12)"), "Trust Intelligence is resolved from mapped pillar 12");
-check(presentation.includes("api.getTrustIntelligence(workspaceId, { claimId: tiClaim.claim_id, versionNumber: tiClaim.version_number, profileProjection: true })"), "Trust Intelligence read is bound to the exact mapped claim/version and enables the profile fast path");
-check(presentation.includes("value.claim_id === tiClaim?.claim_id && value.version_number === tiClaim?.version_number"), "Trust Intelligence response is checked against exact claim/version");
-check(presentation.includes("Pillar 12") || presentation.includes("P12"), "Pillar 12 synthesis role is described in the presentation");
-check(presentation.includes("pillar_intelligence"), "Canonical lower-pillar intelligence is displayed");
-check(presentation.includes("No numerical score is inferred by this profile"), "No frontend Trust Intelligence score is manufactured");
+// Institutional profile reads only identity, relationship, IEC, document-status and disclosure metadata.
+for (const method of [
+  "getPTLSubject",
+  "getPTLRelationshipGraph",
+  "getPTLOwnershipStructure",
+  "getProfileTopology",
+  "getPTLInstitutionalClaims",
+  "listPTLPublicationDrafts",
+]) {
+  check(presentation.includes(method), "identity profile uses an existing canonical read: " + method);
+}
+for (const forbidden of [
+  "getPTLInstitutionalEvidence",
+  "getPTLInstitutionalInvestigations",
+  "getTrustIntelligence",
+  "marketEnvironmentApi",
+  "getPTLInstitutionalClaimVersionAnalytics",
+  "getPTLInstitutionalClaimEvidenceAssuranceDetail",
+  "getPTLInstitutionalClaimVersionEventsTimeline",
+  "getPTLInstitutionalClaimVersionInvestigations",
+]) {
+  check(!presentation.includes(forbidden), "institutional profile does not call analytical domain read " + forbidden);
+}
+check(!presentation.includes("institutionalEvidence.evidence_count"), "institutional profile does not repeat Evidence Registry totals");
+check(!presentation.includes("trustIntelligence"), "institutional profile does not embed Trust Intelligence assessment details");
+check(!presentation.includes("MarketContextSummary"), "institutional profile does not embed Market Environment analytics");
+check(!presentation.includes("institutionalInvestigations"), "institutional profile does not duplicate IIS case intelligence");
+check(!presentation.includes("claim_evidence_intelligence"), "mapped claim directory does not duplicate CEI assessment content");
+check(!presentation.includes("tvs_verification"), "mapped claim directory does not duplicate TVS assessment content");
 
-// Market contexts are exact-claim/version reads and raw context payload is not retained in state.
-check(presentation.includes("marketEnvironmentApi.getClaimContext(workspaceId, claim.claim_id!, claim.version_number)"), "Market Environment context is retrieved for exact mapped claim versions");
-check(presentation.includes("value.workspace_id === workspaceId && value.claim_id === target.claim.claim_id && value.version_number === target.claim.version_number"), "Market context response is checked against exact workspace/claim/version");
-check(presentation.includes("type MarketContextSummary = Pick<"), "Market context UI stores an explicit metadata allow-list");
-check(!presentation.includes("context_payload:"), "Raw Market Environment context payload is not copied into presentation state");
+// Mapped claims are directory metadata only and preserve exact destination identity.
+for (const field of ["claim.name", "claim.claim_id", "claim.version_number", "claim.lifecycle", "claim.visibility"]) {
+  check(presentation.includes(field), "mapped claims show directory field " + field);
+}
+check(presentation.includes("getPTLPillarProfileHref"), "each mapped claim can navigate to its owning pillar");
+check(presentation.includes('"/workspace/" + workspaceId + "/ucs/" + claim.claim_id + "?version_number=" + claim.version_number'), "claim link preserves exact claim and version identity");
+check(presentation.includes("claim_scan.may_have_more"), "bounded mapped-claim projections expose truncation");
 
-// IEC topology, events, grants and disclosure drafts remain tied to the exact institution.
-check(presentation.includes("getProfileTopology(workspaceId, subject.iec_institutional_profile_id)"), "IEC topology uses the exact linked institutional profile");
-check(presentation.includes("listEvents(workspaceId, subject.iec_institutional_profile_id, 50)"), "IEC events use the exact linked institutional profile and bounded limit");
-check(presentation.includes("listGrants(workspaceId, subject.iec_institutional_profile_id)"), "IEC grants use the exact linked institutional profile");
-check(presentation.includes("listPTLPublicationDrafts(workspaceId, subject.subject_id)"), "Publication drafts use the exact PTL subject");
-check(presentation.includes("draft.external_access_enabled === false"), "Only internal drafts without external access are shown");
-check(!presentation.includes("grant.authorized_scope"), "Private IEC authorization scope is not displayed");
-check(!presentation.includes("grant.has_secret_reference"), "IEC secret-reference presence is not exposed in the profile");
-check(!presentation.includes("grant.has_credential_reference"), "IEC credential-reference presence is not exposed in the profile");
-check(!presentation.includes("event.actor_ref") && !presentation.includes("event.reason") && !presentation.includes("event.metadata"), "Private IEC event actor references, reasons and metadata are not displayed");
+// Account-profile safety boundaries.
+for (const invariant of [
+  "provider_account_id_masked",
+  "broker_account_reconciliation.notice",
+  "Account-holder relationship contract not integrated",
+  "Account configuration contract not integrated",
+  "Account document register not integrated",
+  "Account access-role and administration history not integrated",
+]) {
+  check(presentation.includes(invariant), "account identity boundary is explicit: " + invariant);
+}
+check(!presentation.includes("provider_account_id}"), "raw provider account identifier is never rendered");
 
-// Domain data boundaries and governance are explicit.
-check(presentation.includes("IIS_ACCESS_PURPOSE_REQUIRED"), "IIS access-purpose prerequisite remains enforced");
-check(presentation.includes("No placeholder purpose was sent"), "No generic IIS purpose is fabricated");
-check(presentation.includes("No recipient grants or external access are created"), "Opening the profile cannot create disclosure grants");
-check(presentation.includes("not, by itself, evidence verification"), "IEC linkage is not represented as evidence verification");
-check(presentation.includes("No value is inferred for an unavailable canonical domain metric"), "Unavailable canonical metrics are not inferred");
-check(presentation.includes("workspace-wide account, ledger or trade totals"), "Workspace-wide trading metrics are not substituted");
-check(presentation.includes("Refresh institutional profile"), "User can refresh independently loaded institutional projections");
+// The pillar workspace is the analytical destination, not the institution page.
+check(pillarDirectory.includes("PTL_PILLAR_PROFILES.map"), "the canonical twelve-pillar directory remains available");
+check(pillarWorkspace.includes("function PTLAnalyticsSection"), "pillar profiles retain canonical analytics");
+check(pillarWorkspace.includes("function PTLEventsTimelineSection"), "pillar profiles retain their canonical event timeline");
+check(pillarWorkspace.includes("function PTLEvidenceMarketDependenciesSection"), "pillar profiles retain evidence/market/dependency intelligence");
+check(pillarWorkspace.includes("function PTLInvestigationsSection"), "pillar profiles retain investigation intelligence");
+check(pillarWorkspace.includes("function PTLClaimGovernanceSection") || pillarWorkspace.includes("Claim Governance"), "pillar profiles retain claim governance");
+check(ptlApi.includes("getPTLInstitutionalClaims"), "claim identity directory uses the existing PTL claims projection");
+check(generalApi.includes("getTrustIntelligence: async ("), "Trust Intelligence remains owned by its domain API");
 
-// Required existing canonical client methods are used; no new backend route is invented by this UI batch.
-check(api.includes("getTrustIntelligence: async (") && /claimId\?: number;\s*versionNumber\?: number;\s*profileProjection\?: boolean;/.test(api), "Existing Trust Intelligence client supports exact claim/version selection and profile mode");
-check(api.includes('query.set("claim_id", String(params.claimId))') && api.includes('query.set("version_number", String(params.versionNumber))') && api.includes('query.set("profile_projection", "true")'), "Trust Intelligence client transmits the exact claim, version and profile projection flag");
-check(marketApi.includes("getClaimContext: (workspaceId: number, claimId: number, versionNumber: number)"), "Existing Market Environment claim-context client is reused");
-check(ptlApi.includes("export function listPTLPublicationDrafts"), "Existing PTL publication draft reader is reused");
-
-console.log(`Public Trust Layer PTL-01-B2 Institutional Intelligence Presentation regression: PASS (${assertions} assertions)`);
+console.log("PTL identity/intelligence ownership boundary regression: PASS (" + assertions + " assertions)");
