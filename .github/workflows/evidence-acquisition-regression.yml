@@ -14,6 +14,7 @@ on:
       - "backend/app/api/acquisition_entitlement.py"
       - "backend/tests/ttl_windows_agent_v1/**"
       - "backend/tests/provider_connections/test_desktop_agent_binding.py"
+      - "backend/tests/ttl_windows_agent_v1/test_mt5_certification_gate.py"
       - "backend/app/api/routes/evidence_acquisition.py"
       - "backend/app/services/evidence_acquisition/**"
       - "backend/app/services/provider_connections/persistence/**"
@@ -97,6 +98,8 @@ jobs:
           python -m pytest \
             tests/test_evidence_acquisition_overview_contract.py \
             tests/provider_connections/test_workspace_connection_summary_readonly.py \
+            tests/provider_connections/test_desktop_agent_binding.py \
+            tests/ttl_windows_agent_v1/test_mt5_certification_gate.py \
             tests/test_evidence_registry_claim_query_performance.py \
             tests/test_claim_registry_memory_projection.py \
             tests/test_ucs_memory_telemetry.py \
