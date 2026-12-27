@@ -195,6 +195,7 @@ DECLARE
     v_created_at timestamptz;
     v_event_hash text;
     v_doc jsonb;
+    v_canonical text;
 BEGIN
     IF session_user <> 'ttl_app_runtime' OR current_user <> (SELECT pg_get_userbyid(proowner) FROM pg_proc WHERE oid='public.ttl_ptl_consume_recipient_file_grant_v2(text)'::regprocedure) THEN
         RETURN NULL;
@@ -236,7 +237,8 @@ BEGIN
         'previous_event_sha256',v_row.previous_event_sha256,
         'created_at',v_created_at
     );
-    v_event_hash:=encode(sha256(convert_to(v_doc::text,'UTF8')),'hex');
+    v_canonical:=replace(replace(v_doc::text, ', ', ', '), ': ', ': ');
+    v_event_hash:=encode(sha256(convert_to(v_canonical,'UTF8')),'hex');
     INSERT INTO public.ttl_ptl_artifact_access_events_v2(
         event_id,workspace_id,request_id,grant_id,event_sequence,event_type,
         actor_user_id,event_payload,previous_event_sha256,event_sha256,created_at
