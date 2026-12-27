@@ -17,7 +17,6 @@ from uuid import uuid4
 
 from sqlalchemy.orm import Session
 
-from app.core.rls_context import set_rls_context
 from app.models.provider_connection import ProviderConnectionModel
 
 
@@ -255,6 +254,10 @@ def _terminal_heartbeat(
         existing = state.get("session")
         if not isinstance(existing, dict):
             existing = {}
+        bridge = configuration.get("bridge")
+        if isinstance(bridge, dict) and bridge.get("pairing_state") != "paired":
+            bridge["pairing_state"] = "paired"
+            configuration["bridge"] = bridge
         session_id = str(supplied_session_id or existing.get("session_id") or uuid4())
         if supplied_session_id and existing.get("session_id") not in (None, session_id):
             existing = {}
