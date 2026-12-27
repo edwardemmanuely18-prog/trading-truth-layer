@@ -66,6 +66,10 @@ from app.services.public_trust_layer_v2.services.recipient_registry_service impo
 from app.models.public_trust_layer_v2 import PTLArtifactV2
 from app.services.public_report_verification_v2.report_publication_approval import (
     PTLReportReviewError,
+    PTLReportReviewConflict,
+    get_report_publication_review_v2,
+    _require_workspace_owner_assignment,
+    _require_independent_workspace_owner_publisher,
     list_report_publication_reviews_v2,
 )
 from app.services.public_report_verification_v2.source_adapters import (
@@ -741,9 +745,6 @@ def post_ptl_private_report_distribution_grant(
         if not public_report_verification_enabled():
             raise PTLGovernanceConflict("V2 public report verification is disabled; private report distribution is unavailable.")
 
-        from app.services.public_report_verification_v2.report_publication_approval import get_report_publication_review_v2
-        from app.services.public_report_verification_v2.source_adapters import PTLNonClaimReportAdapter
-
         review = get_report_publication_review_v2(
             db, workspace_id=workspace_id,
             review_id=review_id, actor_user_id=access.user_id,
@@ -754,6 +755,12 @@ def post_ptl_private_report_distribution_grant(
             or review.get("publication_authorized") is not True
         ):
             raise PTLGovernanceConflict("Only an actively published report with both approved publication gates can be distributed.")
+        # Preserve the final-publisher independence rule: the distribution
+        # issuer must be the designated Workspace Owner and distinct from the
+        # submitter, disclosure reviewer and publication authorizer.
+        _require_independent_workspace_owner_publisher(
+            review, review.get("events", []), actor_user_id=access.user_id,
+        )
 
         assessment = PTLNonClaimReportAdapter().inspect(
             db, integrity_db, workspace_id=workspace_id,
@@ -773,8 +780,18 @@ def post_ptl_private_report_distribution_grant(
         return result
     except PTLFileAccessError as exc:
         _raise_file_access_error(exc)
-    except Exception as exc:
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail={"code": "ptl_distribution_forbidden", "message": str(exc)}) from exc
+    except PTLReportReviewConflict as exc:
+        raise HTTPException(status_code=409, detail={"code": "ptl_distribution_publication_conflict", "message": str(exc)}) from exc
+    except PTLReportReviewError as exc:
+        raise HTTPException(status_code=503, detail={"code": "ptl_distribution_review_unavailable", "message": "The published-report authorization ledger is temporarily unavailable."}) from exc
+    except PublicReportSourceAdapterError as exc:
+        raise HTTPException(status_code=409, detail={"code": "ptl_distribution_source_rejected", "message": str(exc)}) from exc
+    except PTLGovernanceConflict as exc:
         _raise_governance_error(exc)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail={"code": "ptl_distribution_unavailable", "message": "Private report distribution is temporarily unavailable."}) from exc
 
 
 @router.post("/recipient-file-distribution/grants/{grant_id}/revoke")
