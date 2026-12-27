@@ -257,7 +257,7 @@ export default function ProfileFoundationWorkspace({ workspaceId }: { workspaceI
       try {
         const candidateResult = await listPTLAccountSubjectCandidates(workspaceId, 1, 100);
         if (candidateResult.workspace_id !== workspaceId) {
-          throw new Error("Institutional Account Registry returned a different workspace.");
+          throw new Error("Institutional Source Topology returned a different workspace.");
         }
         setAccountCandidates(candidateResult.items);
         setAccountCandidateTotal(candidateResult.total);
