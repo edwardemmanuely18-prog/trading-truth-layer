@@ -235,6 +235,17 @@ export default function PTLRecipientFileAccessWorkspace({ workspaceId }: Props) 
             <TicketCheck className="mt-0.5 h-4 w-4 shrink-0 text-amber-800" />
             <div className="min-w-0 flex-1">
               <h3 className="text-xs font-semibold text-amber-950">One-time recipient credential — shown once</h3>
+              <p className="mt-2 text-[11px] leading-5 text-amber-900">
+                Give the recipient this secure download page together with the two values below. The recipient page submits both values as request headers and downloads the authorized file without exposing credentials in the URL.
+              </p>
+              <a
+                href="/external/ptl/recipient-file"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="mt-2 inline-flex items-center rounded-lg border border-amber-400 bg-white px-3 py-2 text-[11px] font-semibold text-amber-950 underline"
+              >
+                Open recipient download page
+              </a>
               <p className="mt-1 text-[11px] leading-5 text-amber-900">
                 Send both values to the named registered recipient through an approved out-of-band channel. The token is not stored in the register and cannot be retrieved again.
               </p>
