@@ -1,0 +1,142 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+
+BACKEND_ROOT = Path(__file__).resolve().parents[4]
+
+
+def test_recipient_file_access_models_bind_exact_workspace_artifact_and_registration():
+    from app.models.ptl_recipient_file_access_v2 import (
+        PTLArtifactAccessEventV2,
+        PTLArtifactAccessGrantV2,
+        PTLArtifactAccessRequestV2,
+    )
+
+    request = PTLArtifactAccessRequestV2.__table__
+    grant = PTLArtifactAccessGrantV2.__table__
+    event = PTLArtifactAccessEventV2.__table__
+    assert {"workspace_id", "artifact_id", "artifact_version", "recipient_registration_id"} <= set(request.columns.keys())
+    assert request.c.request_status.server_default is not None
+    assert {"token_sha256", "consumed_at", "revoked_at"} <= set(grant.columns.keys())
+    assert "event_sha256" in event.columns and "previous_event_sha256" in event.columns
+    assert event.c.event_payload.type.__class__.__name__ == "JSONB"
+    assert any("15 minutes" in str(item.sqltext) for item in grant.constraints if hasattr(item, "sqltext"))
+    assert any("consumed_at IS NOT NULL AND revoked_at IS NOT NULL" in str(item.sqltext) for item in grant.constraints if hasattr(item, "sqltext"))
+
+
+def test_file_access_service_requires_independent_approval_and_verified_allocator_recipient():
+    source = (BACKEND_ROOT / "app/services/public_trust_layer_v2/services/recipient_file_access_service.py").read_text()
+    assert "requester_user_id == approver_user_id" in source
+    assert 'registration.lifecycle_state != "VERIFIED"' in source
+    assert 'registration.audience_class != "ALLOCATOR"' in source
+    assert '"DOCUMENTED", "REGISTRY_CONFIRMED"' in source
+    assert "verified_by_user_id == registration.created_by_user_id" in source
+    assert "secrets.token_urlsafe(48)" in source
+    assert "hashlib.sha256(token.encode()).hexdigest()" in source
+    assert "ttl_ptl_consume_recipient_file_grant_v2" in source
+    # Raw bearer is passed only to the narrow DB SECURITY DEFINER resolver;
+    # persisted token hashes are never returned by list or decision projections.
+    assert '"recipient_file_token": raw' in source
+    assert '"token_sha256"' not in source[source.index("def list_file_access_requests"):source.index("def decide_file_access_request")]
+    assert "token_sha256" not in source[source.index("def list_file_access_requests"):source.index("def decide_file_access_request")]
+
+
+def test_recipient_file_download_revalidates_exact_aiv2_and_private_bytes():
+    source = (BACKEND_ROOT / "app/services/public_trust_layer_v2/services/artifact_service.py").read_text()
+    start = source.index("def load_recipient_artifact_bytes(")
+    end = source.index("\ndef _build_claim_report(", start)
+    loader = source[start:end]
+    assert "verify_registered_artifact(" in loader
+    assert "signature_valid" in loader
+    assert "signing_key_trusted_at_issuance" in loader
+    assert "_revalidate_restricted_sources" in loader
+    assert "ContentAddressedArtifactStorage" in loader
+    assert "_storage().get(" in loader
+    assert "_sha256(content)" in loader
+    assert "row.byte_length" in loader
+    assert "recipient_access_ready" in loader
+    assert "@ptl_features_required" not in loader
+
+
+def test_recipient_ready_bundle_is_explicit_opt_in_and_sanitizes_manifest():
+    schema = (BACKEND_ROOT / "app/schemas/ptl_artifacts_v2.py").read_text()
+    service = (BACKEND_ROOT / "app/services/public_trust_layer_v2/services/artifact_service.py").read_text()
+    assert "recipient_access_ready: bool = False" in schema
+    assert "recipient_access_ready=payload.recipient_access_ready" in service
+    assert "AIV2-linked allocator due-diligence PDF artifacts" in service
+    assert 'if recipient_access_ready:' in service
+    assert '"source_lineage": _json_safe(row.source_lineage_json)' in service  # internal bundles only
+    assert 'metadata.get("recipient_access_ready") is not True' in service
+
+
+def test_private_file_routes_are_policy_bound_and_public_bearer_is_separate():
+    inventory = json.loads((BACKEND_ROOT / "app/services/authorization_v2/route_policy_inventory.json").read_text())
+    rows = [r for r in inventory["routes"] if "/recipient-file-access/" in r.get("path", "")]
+    assert len(rows) == 4
+    by_endpoint = {r["endpoint"]: r for r in rows}
+    assert by_endpoint["get_ptl_recipient_file_access_requests"]["policy_id"] == "ptl.governance.publications.list"
+    assert by_endpoint["post_ptl_recipient_file_access_request"]["policy_id"] == "ptl.governance.publications.request_approval"
+    assert by_endpoint["post_ptl_recipient_file_access_decision"]["policy_id"] == "ptl.governance.publications.approve"
+    assert by_endpoint["post_ptl_recipient_file_access_grant_revoke"]["policy_id"] == "ptl.governance.recipient_grants.revoke"
+    assert all(r["scope_kind"] == "workspace" for r in rows)
+    assert all(r["required_domain"] == "public_trust_layer" for r in rows)
+    assert by_endpoint["post_ptl_recipient_file_access_decision"]["elevated_action"] == "approve"
+    assert by_endpoint["post_ptl_recipient_file_access_grant_revoke"]["elevated_action"] == "administer"
+
+    public_route = [r for r in inventory["routes"] if r.get("endpoint") == "get_ptl_recipient_file"]
+    assert len(public_route) == 1
+    assert public_route[0]["security_class"] == "public_token_bearer"
+    route_source = (BACKEND_ROOT / "app/api/routes/ptl_recipient_access_v2.py").read_text()
+    assert 'alias="X-PTL-Recipient-File-Token"' in route_source
+    assert 'alias="X-PTL-Recipient-Reference"' in route_source
+    assert "consume_file_access_token" in route_source
+    assert "load_recipient_artifact_bytes" in route_source
+    assert "get_artifact_integrity_session" in route_source
+    assert "close_artifact_integrity_session" in route_source
+
+
+def test_raw_bearer_is_hashed_inside_security_definer_and_single_use_is_atomic():
+    apply = (BACKEND_ROOT / "app/services/public_trust_layer_v2/sql/026_ptl_recipient_file_access_governance_apply.sql").read_text()
+    consumer = apply[apply.index("CREATE OR REPLACE FUNCTION public.ttl_ptl_consume_recipient_file_grant_v2"):]
+    assert "p_recipient_file_token text" in consumer
+    assert "p_recipient_reference text" in consumer
+    assert "sha256(convert_to(p_recipient_file_token" in consumer
+    assert "sha256(convert_to(upper(btrim(p_recipient_reference))" in consumer
+    assert "consumed_at=statement_timestamp()" in consumer
+    assert "expires_at>statement_timestamp()" in consumer
+    assert "revoked_at IS NULL" in consumer
+    assert "rr.lifecycle_state='VERIFIED'" in consumer
+    assert "PERFORM set_config('ttl.user_id','',true)" in consumer
+    assert "PERFORM set_config('ttl.workspace_id',v_workspace_id::text,true)" in consumer
+
+
+def test_file_access_migration_is_additive_rls_guarded_and_has_read_only_postcheck():
+    sql_dir = BACKEND_ROOT / "app/services/public_trust_layer_v2/sql"
+    apply = (sql_dir / "026_ptl_recipient_file_access_governance_apply.sql").read_text()
+    postcheck = (sql_dir / "027_ptl_recipient_file_access_governance_postcheck_read_only.sql").read_text()
+    for table in (
+        "ttl_ptl_artifact_access_requests_v2",
+        "ttl_ptl_artifact_access_grants_v2",
+        "ttl_ptl_artifact_access_events_v2",
+    ):
+        assert f"CREATE TABLE public.{table}" in apply
+        assert f"ALTER TABLE public.{table} ENABLE ROW LEVEL SECURITY" in apply
+        assert f"ALTER TABLE public.{table} FORCE ROW LEVEL SECURITY" in apply
+        assert table in postcheck
+    assert "ttl_ptl_consume_recipient_file_grant_v2(text,text)" in postcheck
+    assert "ttl_ptl_revoke_recipient_file_grant_v2(integer,uuid,integer,text)" in postcheck
+    for trigger in (
+        "trg_ptl_file_access_event_immutable_v2",
+        "trg_ptl_file_access_event_prepare_v2",
+        "trg_ptl_file_access_request_insert_guard_v2",
+        "trg_ptl_file_access_request_guard_v2",
+        "trg_ptl_file_access_grant_insert_guard_v2",
+        "trg_ptl_file_access_grant_guard_v2",
+    ):
+        assert trigger in apply
+        assert trigger in postcheck
+    assert "UPDATE public.ttl_ptl_artifacts_v2" not in apply
+    assert "DELETE FROM public.ttl_ptl_artifacts_v2" not in apply
+    assert "DO $postcheck$" in postcheck
