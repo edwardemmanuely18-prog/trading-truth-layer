@@ -7,11 +7,13 @@ import WorkspaceRequestFailureNotice from "@/components/WorkspaceRequestFailureN
 import {
   getPTLSubject,
   getPTLInstitutionalClaims,
+  getPTLAccountClaims,
   type PTLInstitutionalClaimsProjection,
+  type PTLAccountClaimsProjection,
   type PTLSubjectDetail,
 } from "@/lib/public-trust-layer-api";
 import {
-  PTL_PILLAR_PROFILES,
+  getPTLPillarProfilesForSubject,
   formatPTLPillarLayer,
   getPTLPillarProfileHref,
   type PTLPillarDefinition,
@@ -23,12 +25,12 @@ type PTLPillarDirectoryLoadState = {
   key: string;
   loading: boolean;
   subject: PTLSubjectDetail | null;
-  claims: PTLInstitutionalClaimsProjection | null;
+  claims: PTLInstitutionalClaimsProjection | PTLAccountClaimsProjection | null;
   claimsUnavailable: boolean;
   error: Error | null;
 };
 
-function pillarClaimCount(projection: PTLInstitutionalClaimsProjection | null, pillarNumber: number): number | null {
+function pillarClaimCount(projection: PTLInstitutionalClaimsProjection | PTLAccountClaimsProjection | null, pillarNumber: number): number | null {
   if (!projection) return null;
   const pillar = projection.pillars.find((item) => item.pillar_number === pillarNumber);
   return pillar?.mapped_claim_count ?? 0;
@@ -102,23 +104,19 @@ export default function PTLPillarProfileDirectory({ workspaceId, subjectId }: Pr
           throw new Error("Pillar profiles are available only for an ACTIVE PTL subject.");
         }
 
-        let loadedClaims: PTLInstitutionalClaimsProjection | null = null;
+        let loadedClaims: PTLInstitutionalClaimsProjection | PTLAccountClaimsProjection | null = null;
         let loadedClaimsUnavailable = false;
-        if (loadedSubject.subject_type === "ACCOUNT") {
-          // Current Claim Operations projection is IEC/institution-bound. Do not
-          // infer an account mapping or inherit another subject's claim records.
-          loadedClaimsUnavailable = true;
-        } else {
-          try {
-            const projection = await getPTLInstitutionalClaims(workspaceId, subjectId);
-            if (projection.workspace_id === workspaceId && projection.subject_id === subjectId) {
-              loadedClaims = projection;
-            } else {
-              loadedClaimsUnavailable = true;
-            }
-          } catch {
+        try {
+          const projection = loadedSubject.subject_type === "ACCOUNT"
+            ? await getPTLAccountClaims(workspaceId, subjectId)
+            : await getPTLInstitutionalClaims(workspaceId, subjectId);
+          if (projection.workspace_id === workspaceId && projection.subject_id === subjectId) {
+            loadedClaims = projection;
+          } else {
             loadedClaimsUnavailable = true;
           }
+        } catch {
+          loadedClaimsUnavailable = true;
         }
 
         if (!active) return;
@@ -154,6 +152,7 @@ export default function PTLPillarProfileDirectory({ workspaceId, subjectId }: Pr
   const claims = isCurrentLoad ? loadState.claims : null;
   const claimsUnavailable = isCurrentLoad && loadState.claimsUnavailable;
   const error = isCurrentLoad ? loadState.error : null;
+  const pillarProfiles = getPTLPillarProfilesForSubject(subject?.subject_type ?? "INSTITUTION");
 
   const accessHref = `/workspace/${workspaceId}/public-trust-layer/institutional-profile-access`;
   const subjectHref = `/workspace/${workspaceId}/public-trust-layer/institutional-profile-access/${encodeURIComponent(subjectId)}`;
@@ -196,8 +195,8 @@ export default function PTLPillarProfileDirectory({ workspaceId, subjectId }: Pr
             {claimsUnavailable ? <span className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[10px] font-semibold text-amber-900">Subject claims not mapped</span> : null}
           </div>
           {subject.subject_type === "ACCOUNT" ? (
-            <div role="status" className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-950">
-              All twelve canonical pillar workspaces are available for this Account subject. Subject-specific Claim Operations, CEI, TVS, Trust Intelligence and Temporal Trust projections remain unavailable until those domains expose an exact account-to-claim mapping. No institutional claim data is inherited.
+            <div role="status" className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs leading-5 text-slate-700">
+              Account-specific assessment domains are shown below. Direct claim counts use exact Account scope; aggregate or mixed Account/IEC claims are shown only as contextual references in the pillar workspace. Account P12 is Connectivity, Reconciliation & Audit—not Institutional Trust Intelligence.
             </div>
           ) : null}
           <div className="mt-4 flex flex-wrap gap-2">
@@ -215,13 +214,15 @@ export default function PTLPillarProfileDirectory({ workspaceId, subjectId }: Pr
         <div className="flex items-start gap-2">
           <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
           <p>
-            P01–P11 are domain pillars. P12 is the Trust Intelligence synthesis of those eleven pillars. The six sections are a common navigation contract, not six independent data stores or a new verification methodology.
+            {subject.subject_type === "ACCOUNT"
+              ? "All twelve Account pillars are domain assessments. The common six-section workspace is a navigation contract; claim relevance mapping is not an assessment or verification result."
+              : "P01–P11 are domain pillars. P12 is the Trust Intelligence synthesis of those eleven pillars. The six sections are a common navigation contract, not six independent data stores or a new verification methodology."}
           </p>
         </div>
       </section>
 
       <section aria-label="Canonical pillar profiles" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-        {PTL_PILLAR_PROFILES.map((pillar) => (
+        {pillarProfiles.map((pillar) => (
           <PillarCard
             key={pillar.pillar_number}
             pillar={pillar}
@@ -233,7 +234,7 @@ export default function PTLPillarProfileDirectory({ workspaceId, subjectId }: Pr
       </section>
 
       <p className="text-[10px] leading-5 text-slate-500">
-        Claim counts, when available, come from the exact workspace-and-subject institutional Claim Operations projection. They are not a measure of verification, evidence sufficiency, profile completeness or disclosure eligibility.
+        Direct Account claim counts use canonical Account scope; Institutional counts use exact IEC linkage. Neither is a measure of verification, evidence sufficiency, profile completeness or disclosure eligibility.
       </p>
     </div>
   );
