@@ -105,12 +105,10 @@ for (const [name, route] of [["directory", directoryRoute], ["pillar", pillarRou
 check(directoryRoute.includes("subjectId"), "directory route requires a subject ID");
 check(pillarRoute.includes("pillarSlug"), "pillar route requires a canonical pillar slug");
 check(access.includes("/pillars") && access.includes("Twelve pillar profiles"), "Institutional Profile Access links into pillar directory");
-check(presentation.includes("pillarProfilesHref") && presentation.includes("Twelve pillar profiles"), "institutional presentation links into pillar directory");
-check(presentation.includes('if (subject.subject_type === "ACCOUNT")'), "Account subjects retain their dedicated profile early-return");
-check(
-  presentation.indexOf('if (subject.subject_type === "ACCOUNT")') < presentation.indexOf("Twelve pillar profiles"),
-  "The twelve-pillar CTA is reached only after Account subjects have returned to their dedicated profile",
-);
+check(presentation.includes("pillarDirectoryHref") && presentation.includes("Pillar profiles"), "institutional presentation links into pillar directory");
+check(presentation.includes('const isAccount = subject?.subject_type === "ACCOUNT"'), "Account subjects select their dedicated profile configuration");
+check(presentation.includes("const navigation = isAccount ? ACCOUNT_NAVIGATION : INSTITUTION_NAVIGATION"), "Account subjects receive a dedicated top-level navigation structure");
+check(presentation.includes("{!isAccount ? ("), "The institutional twelve-pillar CTA is hidden from the account profile");
 check(api.includes("getPTLInstitutionalClaims(") && api.includes("institutionalIntelligencePath(workspaceId, subjectId, \"claims\")"), "P02 reuses exact subject-scoped Claim Operations API");
 
 
