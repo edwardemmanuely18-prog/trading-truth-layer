@@ -21,7 +21,6 @@ from app.services.institutional_source_topology.persistence import (
     WorkspaceAccountSourceBindingModel,
 )
 from app.services.public_trust_layer_v2.account_intelligence import (
-    ACCOUNT_PILLARS,
     account_pillar_numbers_for_claim_type,
     canonical_account_pillars,
     classify_account_claim_scope,
@@ -255,7 +254,7 @@ def get_account_subject_pillars(
     _ptl_page_access: Any = Depends(_PTL_PROFILE_PAGE),
 ) -> dict[str, Any]:
     """Return the twelve subject-specific Account pillar definitions."""
-    subject, account = _active_account_subject(
+    _subject, account = _active_account_subject(
         db,
         workspace_id=workspace_id,
         subject_id=subject_id,
