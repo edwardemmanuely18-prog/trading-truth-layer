@@ -19,7 +19,6 @@ for (const contract of [
   "Reported sentiment",
   "Product-area reporting",
   "Recurring themes",
-  "Awaiting human review",
   "Generate suggestions",
   "Confirm",
   "Reject",
