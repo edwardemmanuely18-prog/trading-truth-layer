@@ -9,6 +9,8 @@ from app.services.evidence_acquisition.desktop_trading_engine.adapters.bridges i
 )
 from app.services.evidence_acquisition.desktop_trading_engine.adapters.bridges.mt4_bridge import MT4Bridge
 from app.services.provider_connections.bridge_artifact_generator import render_mql4_bridge
+from app.services.provider_connections.models import DesktopConnectionCreateResponse
+from app.services.provider_connections.service import _mt4_connection_bridge_endpoint
 
 
 class _Store:
@@ -286,3 +288,30 @@ def test_mt4_client_transport_carries_exact_connection_identity_without_broker_s
     assert message["connection_id"] == "41:MetaTrader 4:Live Main"
     assert message["payload"] == {}
     assert "password" not in message["payload"]
+
+
+def test_public_mt4_bridge_url_is_exposed_without_pairing_secret(monkeypatch):
+    monkeypatch.setenv("PUBLIC_BACKEND_URL", "https://api.tradingtruthlayer.com")
+    endpoint = _mt4_connection_bridge_endpoint(
+        workspace_id=41,
+        connection_id="mt4-demo-primary",
+    )
+
+    response = DesktopConnectionCreateResponse(
+        id="mt4-demo-primary",
+        provider="MetaTrader 4",
+        connection_name="MT4 Demo Primary",
+        status="waiting_for_bridge",
+        synchronization_profile="complete_verification",
+        created_at=bridge.datetime.datetime.utcnow(),
+        bridge_required=True,
+        bridge_pairing_state="pending",
+        bridge_download_url="/api/workspaces/41/provider-connections/mt4-demo-primary/bridge/download",
+        bridge_endpoint=endpoint,
+        bridge_pairing_token=None,
+    )
+
+    assert response.bridge_endpoint == "https://api.tradingtruthlayer.com/api/evidence-acquisition/mt4-bridge"
+    assert response.bridge_pairing_token is None
+    assert "token" not in response.bridge_endpoint.lower()
+    assert response.model_dump()["bridge_endpoint"] == endpoint
