@@ -10,6 +10,14 @@ const workspace = read("components/public-trust-layer/PTLPillarProfileWorkspace.
 const access = read("components/public-trust-layer/InstitutionalProfileAccessWorkspace.tsx");
 const presentation = read("components/public-trust-layer/InstitutionalProfilePresentation.tsx");
 const api = read("lib/public-trust-layer-api.ts");
+const institutionalCatalog = catalog.slice(
+  catalog.indexOf("export const PTL_PILLAR_PROFILES:"),
+  catalog.indexOf("export const PTL_ACCOUNT_PILLAR_PROFILES:"),
+);
+const accountCatalog = catalog.slice(
+  catalog.indexOf("export const PTL_ACCOUNT_PILLAR_PROFILES:"),
+  catalog.indexOf("export const PTL_PILLAR_PROFILE_SECTIONS:"),
+);
 const directoryRoute = read("app/workspace/[workspaceId]/public-trust-layer/institutional-profile-access/[subjectId]/pillars/page.tsx");
 const pillarRoute = read("app/workspace/[workspaceId]/public-trust-layer/institutional-profile-access/[subjectId]/pillars/[pillarSlug]/page.tsx");
 
@@ -34,15 +42,18 @@ const canonical = [
   ["REPUTATION", "reputation", "Reputation", "LAYER_IV_MARKET"],
   ["TRUST_INTELLIGENCE", "trust-intelligence", "Trust Intelligence", "LAYER_IV_MARKET"],
 ];
-check((catalog.match(/pillar_number: (?:1|2|3|4|5|6|7|8|9|10|11|12),/g) ?? []).length === 12, "catalog contains exactly twelve numbered pillars");
+check((institutionalCatalog.match(/pillar_number: (?:1|2|3|4|5|6|7|8|9|10|11|12),/g) ?? []).length === 12, "Institution catalogue contains exactly twelve numbered pillars");
+check((accountCatalog.match(/pillar_number: (?:1|2|3|4|5|6|7|8|9|10|11|12),/g) ?? []).length === 12, "Account catalogue contains exactly twelve numbered pillars");
+check(accountCatalog.includes('pillar_key: "ACCOUNT_CONNECTIVITY"') && accountCatalog.includes('title: "Connectivity, Reconciliation & Audit"'), "Account P12 is Connectivity, Reconciliation & Audit");
+check(accountCatalog.includes('role: "DOMAIN_PILLAR"') && accountCatalog.includes("synthesizes_pillars: []"), "Account pillars are independent domain pillars, not TI synthesis");
 for (const [key, slug, title, layer] of canonical) {
-  check(catalog.includes(`pillar_key: "${key}"`), `canonical pillar key present: ${key}`);
-  check(catalog.includes(`slug: "${slug}"`), `canonical route slug present: ${slug}`);
-  check(catalog.includes(`title: "${title}"`), `canonical title present: ${title}`);
-  check(catalog.includes(`layer: "${layer}"`), `canonical layer preserved: ${key}`);
+  check(institutionalCatalog.includes(`pillar_key: "${key}"`), `canonical pillar key present: ${key}`);
+  check(institutionalCatalog.includes(`slug: "${slug}"`), `canonical route slug present: ${slug}`);
+  check(institutionalCatalog.includes(`title: "${title}"`), `canonical title present: ${title}`);
+  check(institutionalCatalog.includes(`layer: "${layer}"`), `canonical layer preserved: ${key}`);
 }
-check(catalog.includes('role: "CROSS_PILLAR_SYNTHESIS"'), "P12 is explicitly a cross-pillar synthesis");
-check(catalog.includes("synthesizes_pillars: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]"), "P12 synthesizes exactly P01 through P11");
+check(institutionalCatalog.includes('role: "CROSS_PILLAR_SYNTHESIS"'), "Institution P12 is explicitly a cross-pillar synthesis");
+check(institutionalCatalog.includes("synthesizes_pillars: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]"), "Institution P12 synthesizes exactly P01 through P11");
 check(catalog.includes("role: \"DOMAIN_PILLAR\""), "lower pillars remain domain pillars");
 
 // Exactly six reusable sections are defined in the agreed order.
@@ -161,7 +172,7 @@ for (const [label, field] of [
 ]) {
   check(workspace.includes(`["${label}", profileReadState.governanceHistory.${field}]`), `selected-claim governance displays ${field}`);
 }
-check(catalog.match(/example_claim_question:\s*"/g)?.length === 12, "all twelve pillars have a tailored example institutional claim question");
+check(institutionalCatalog.match(/example_claim_question:\s*"/g)?.length === 12, "all twelve Institution pillars have a tailored example claim question");
 check(workspace.includes("formatPresentationText(pillar.example_claim_question)"), "the selected pillar overview displays its tailored example question through the presentation formatter");
 check(!directory.includes("Profile version") && !presentation.includes("Profile version"), "pillar and institutional headers do not expose profile-version badges");
 check(!presentation.includes("Mapped Financial claim versions") && !presentation.includes("Mapped Trading claim versions") && !presentation.includes("Mapped Risk claim versions"), "institutional claim summaries use claim-entry language rather than version labels");
