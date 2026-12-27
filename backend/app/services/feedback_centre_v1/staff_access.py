@@ -59,9 +59,12 @@ def _staff_access_audit_write(db: Session) -> Iterator[None]:
     try:
         yield
     finally:
-        # This GUC is not part of the re-applied Session context. Clear it even
-        # when the audit INSERT raises; transaction rollback is the fallback.
-        set_rls_feedback_access_audit_context(db, enabled=False)
+        # After a failed PostgreSQL flush, SQLAlchemy marks the transaction
+        # inactive and rejects further SQL until rollback. In that case the
+        # transaction-local GUC is cleared by rollback; on a healthy transaction
+        # clear it explicitly before any subsequent statements/commit.
+        if db.is_active:
+            set_rls_feedback_access_audit_context(db, enabled=False)
 
 
 def _require_verified_user(db: Session, user_id: int) -> User:
