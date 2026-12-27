@@ -485,6 +485,85 @@ def test_non_account_subject_updates_remain_fail_closed_when_entitlements_v2_is_
     assert error.value.detail["code"] == "ptl_operation_entitlement_mapping_pending"
 
 
+def test_account_profile_configuration_update_requires_page_and_account_operation_entitlements(
+    db: Session, monkeypatch: pytest.MonkeyPatch
+):
+    account = _workspace_account(db)
+    subject = PTLSubjectV2(
+        workspace_id=11,
+        subject_type="ACCOUNT",
+        workspace_account_id=account.workspace_account_id,
+        subject_code="account-profile-configuration-entitlement",
+        display_name="cTrader account …8956",
+        profile_status="ACTIVE",
+        created_by_user_id=21,
+        updated_by_user_id=21,
+    )
+    db.add(subject)
+    db.commit()
+
+    monkeypatch.setattr(profile_service, "entitlements_v2_enabled", lambda: True)
+    checked_entitlements = []
+    monkeypatch.setattr(
+        profile_service,
+        "require_ptl_feature_entitlement",
+        lambda _db, **kwargs: checked_entitlements.append(kwargs),
+    )
+    account_sections = [
+        "account_identity",
+        "account_provider",
+        "account_association",
+        "account_ownership",
+        "account_mandate",
+        "account_connections",
+        "account_documents",
+        "account_access_disclosure",
+    ]
+
+    saved = set_profile_configuration(
+        db,
+        workspace_id=11,
+        subject_id=subject.subject_id,
+        actor_user_id=21,
+        expected_version=0,
+        included_sections=account_sections,
+        section_order=account_sections,
+    )
+
+    assert saved["version"] == 1
+    assert saved["included_sections"] == account_sections
+    assert saved["section_order"] == account_sections
+    assert [item["entitlement_key"] for item in checked_entitlements] == [
+        "feature.public_trust.page.fund_institution_strategy_profile.access",
+        "feature.public_trust.account_subject.manage",
+    ]
+    assert all(item["workspace_id"] == 11 for item in checked_entitlements)
+
+
+def test_non_account_profile_configuration_remains_fail_closed_when_entitlements_v2_is_enabled(
+    db: Session, monkeypatch: pytest.MonkeyPatch
+):
+    institution = _subject(db, "INSTITUTION", "institution-v2-configuration", "Institution V2 Configuration")
+    monkeypatch.setattr(profile_service, "entitlements_v2_enabled", lambda: True)
+
+    with pytest.raises(HTTPException) as error:
+        set_profile_configuration(
+            db,
+            workspace_id=11,
+            subject_id=institution["subject_id"],
+            actor_user_id=21,
+            expected_version=0,
+            included_sections=["institutional_identity"],
+            section_order=["institutional_identity"],
+        )
+
+    assert error.value.status_code == 503
+    assert error.value.detail["code"] == "ptl_operation_entitlement_mapping_pending"
+    assert error.value.detail["operation_id"] == (
+        "PTL-PROF-05 profile configuration commercial capability not mapped"
+    )
+
+
 def test_draft_publication_and_snapshot_never_enable_external_access(db: Session):
     institution = _subject(db, "INSTITUTION", "institution-f", "Institution F")
     fund = _subject(db, "FUND", "fund-f", "Fund F")
