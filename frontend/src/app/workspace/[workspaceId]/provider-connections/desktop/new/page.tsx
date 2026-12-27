@@ -68,7 +68,7 @@ export default function DesktopProviderConnectionPage() {
   const searchParams = useSearchParams();
   const workspaceId = Number(params.workspaceId);
   const provider = searchParams.get("provider")?.trim() ?? "";
-  const providerKey = provider.toLowerCase().replace(/[\\s_-]+/g, "");
+  const providerKey = provider.toLowerCase().replace(/[\s_-]+/g, "");
   const isCTrader = providerKey === "ctrader";
   const isMT5 = providerKey === "metatrader5" || providerKey === "mt5";
 
