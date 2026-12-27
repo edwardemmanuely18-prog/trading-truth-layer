@@ -7,6 +7,8 @@ import pytest
 from app.services.evidence_acquisition.desktop_trading_engine.adapters.bridges import (
     mt4_persistent_bridge as bridge,
 )
+from app.services.evidence_acquisition.desktop_trading_engine.adapters.bridges.mt4_bridge import MT4Bridge
+from app.services.provider_connections.bridge_artifact_generator import render_mql4_bridge
 
 
 class _Store:
@@ -242,3 +244,45 @@ def test_terminal_response_must_match_an_active_command_and_operation():
 )
 def test_environment_normalization_matches_provider_connection_values(environment, expected):
     assert bridge.normalize_mt4_environment(environment) == expected
+
+
+def test_personalized_ea_includes_only_connection_scoped_pairing_and_identity():
+    template = """#property strict
+input string BridgeURL = "";
+input string Environment = "";
+input string BridgeToken = "";
+input string WorkspaceId = "";
+input string ConnectionId = "";
+"""
+    rendered = render_mql4_bridge(
+        template=template,
+        token="pairing-token-with-more-than-thirty-two-characters",
+        environment="live",
+        endpoint="https://trading-truth-layer.onrender.com/api/evidence-acquisition/mt4-bridge",
+        workspace_id=41,
+        connection_id="41:MetaTrader 4:Live Main",
+    )
+
+    assert 'input string BridgeURL = "https://trading-truth-layer.onrender.com/api/evidence-acquisition/mt4-bridge";' in rendered
+    assert 'input string Environment = "production";' in rendered
+    assert 'input string WorkspaceId = "41";' in rendered
+    assert 'input string ConnectionId = "41:MetaTrader 4:Live Main";' in rendered
+    assert 'input string BridgeToken = "pairing-token-with-more-than-thirty-two-characters";' in rendered
+    assert "password" not in rendered.lower()
+
+
+def test_mt4_client_transport_carries_exact_connection_identity_without_broker_secrets():
+    client = MT4Bridge(
+        endpoint="https://trading-truth-layer.onrender.com/api/evidence-acquisition/mt4-bridge",
+        environment="live",
+        pairing_token="pairing-token-with-more-than-thirty-two-characters",
+        workspace_id=41,
+        connection_id="41:MetaTrader 4:Live Main",
+    )
+
+    message = client._build_request(operation="handshake", payload={})
+
+    assert message["workspace_id"] == 41
+    assert message["connection_id"] == "41:MetaTrader 4:Live Main"
+    assert message["payload"] == {}
+    assert "password" not in message["payload"]
