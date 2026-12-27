@@ -830,7 +830,7 @@ class MT4Bridge:
         endpoint: str | None = None,
         environment: str = "development",
         pairing_token: str | None = None,
-        timeout: float = 18.0,
+        timeout: float = 30.0,
     ) -> None:
         """
         Construct the MT4 bridge.
