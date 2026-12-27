@@ -1131,8 +1131,10 @@ class DatabaseEvidenceRegistryPersistence(
 
                 if normalized_currency and not str(model.account_currency or "").strip():
                     model.account_currency = normalized_currency
-                    metadata.setdefault("account_currency", normalized_currency)
-                    metadata.setdefault("currency", normalized_currency)
+                    if not str(metadata.get("account_currency") or "").strip():
+                        metadata["account_currency"] = normalized_currency
+                    if not str(metadata.get("currency") or "").strip():
+                        metadata["currency"] = normalized_currency
                     changed = True
 
                     provider = dict(canonical.get("provider") or {})
@@ -1146,12 +1148,14 @@ class DatabaseEvidenceRegistryPersistence(
                         provenance["account_currency"] = normalized_currency
 
                     provenance_metadata = dict(provenance.get("metadata") or {})
-                    provenance_metadata.setdefault("account_currency", normalized_currency)
+                    if not str(provenance_metadata.get("account_currency") or "").strip():
+                        provenance_metadata["account_currency"] = normalized_currency
                     provenance["metadata"] = provenance_metadata
 
                 if normalized_name and not str(model.broker_account_name or "").strip():
                     model.broker_account_name = normalized_name
-                    metadata.setdefault("broker_account_name", normalized_name)
+                    if not str(metadata.get("broker_account_name") or "").strip():
+                        metadata["broker_account_name"] = normalized_name
                     changed = True
 
                     provider = dict(canonical.get("provider") or {})
@@ -1165,7 +1169,8 @@ class DatabaseEvidenceRegistryPersistence(
                         provenance["broker_account_name"] = normalized_name
 
                     provenance_metadata = dict(provenance.get("metadata") or {})
-                    provenance_metadata.setdefault("broker_account_name", normalized_name)
+                    if not str(provenance_metadata.get("broker_account_name") or "").strip():
+                        provenance_metadata["broker_account_name"] = normalized_name
                     provenance["metadata"] = provenance_metadata
 
                 if changed:
