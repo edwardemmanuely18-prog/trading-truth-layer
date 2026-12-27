@@ -64,7 +64,10 @@ for (const id of ["analytics", "events-timeline", "evidence-market-dependencies"
 
 // Directory is scoped to an existing ACTIVE PTL subject.
 check(directory.includes("getPTLSubject(workspaceId, subjectId)"), "directory reads an existing PTL subject");
-check(directory.includes('loadedSubject.subject_type === "ACCOUNT"'), "directory denies Account subjects from institutional pillar profiles");
+check(directory.includes('loadedSubject.subject_type === "ACCOUNT"'), "directory recognizes Account subjects and skips the institution-bound claim projection");
+check(directory.includes("All twelve canonical pillar workspaces are available for this Account subject"), "directory exposes all twelve pillars for Account subjects");
+check(directory.includes("No institutional claim data is inherited"), "directory explicitly prevents cross-subject claim inheritance");
+check(directory.includes("Subject claims not mapped"), "directory surfaces the missing account claim mapping without fabricating counts");
 check(directory.includes("loadedSubject.profile_status !== \"ACTIVE\""), "directory denies non-ACTIVE subjects");
 check(directory.includes("loadedSubject.workspace_id !== workspaceId"), "directory verifies workspace identity");
 check(directory.includes("loadedSubject.subject_id !== subjectId"), "directory verifies subject identity");
@@ -78,7 +81,9 @@ check(directory.includes("claimsUnavailable"), "directory handles unavailable cl
 check(workspace.includes("getPTLSubject(workspaceId, subjectId)"), "profile shell reads canonical PTL subject");
 check(workspace.includes("getPTLInstitutionalClaims(workspaceId, subjectId)"), "profile shell reads the exact-subject claims projection");
 check(workspace.includes("selected.workspace_id !== workspaceId") && workspace.includes("selected.subject_id !== subjectId"), "profile shell rejects a cross-workspace or cross-subject projection");
-check(workspace.includes('selected.subject_type === "ACCOUNT"'), "pillar workspace denies Account subjects from institutional pillar profiles");
+check(workspace.includes('selected.subject_type === "ACCOUNT"'), "pillar workspace branches explicitly for Account subjects");
+check(workspace.includes("Account-scoped Claim Operations, CEI, TVS, Trust Intelligence and Temporal Trust integrations are not yet mapped"), "Account pillar shells disclose the remaining account-specific intelligence integrations");
+check(workspace.includes("loadedClaimsUnavailable = true"), "Account pillar loader leaves institutional claims unavailable without calling the institution-bound projection");
 check(workspace.includes("selected.profile_status !== \"ACTIVE\""), "profile shell requires ACTIVE subject");
 check(workspace.includes("PTL_PILLAR_PROFILE_SECTIONS.map"), "profile shell renders shared section navigation");
 check(workspace.includes("pillarClaims?.claims"), "Claim Governance uses canonical claims returned for the selected pillar");
@@ -108,7 +113,8 @@ check(access.includes("/pillars") && access.includes("Twelve pillar profiles"), 
 check(presentation.includes("pillarDirectoryHref") && presentation.includes("Pillar profiles"), "institutional presentation links into pillar directory");
 check(presentation.includes('const isAccount = subject?.subject_type === "ACCOUNT"'), "Account subjects select their dedicated profile configuration");
 check(presentation.includes("const navigation = isAccount ? ACCOUNT_NAVIGATION : INSTITUTION_NAVIGATION"), "Account subjects receive a dedicated top-level navigation structure");
-check(presentation.includes("{!isAccount ? ("), "The institutional twelve-pillar CTA is hidden from the account profile");
+check(!presentation.includes("{!isAccount ? ("), "the twelve-pillar CTA is available to the Account profile as well as institution, fund and strategy");
+check(presentation.includes("<StatusPill>12 canonical pillar profiles</StatusPill>"), "all four PTL subject types advertise the canonical twelve-pillar directory");
 check(api.includes("getPTLInstitutionalClaims(") && api.includes("institutionalIntelligencePath(workspaceId, subjectId, \"claims\")"), "P02 reuses exact subject-scoped Claim Operations API");
 
 
