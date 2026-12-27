@@ -19,12 +19,7 @@ import {
   type TTLMyStaffAccess,
   type TTLStaffAccessReview,
   type TTLStaffGrant,
-  type TTLStaffCapability,
 } from "@/lib/platform-ttl-staff-access-api";
-
-const INPUT = "w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-950 outline-none focus:border-slate-500 focus:ring-2 focus:ring-slate-200";
-const PRIMARY = "rounded-xl bg-slate-950 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50";
-const SECONDARY = "rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50";
 
 function dateLabel(value: string | null | undefined) {
   if (!value) return "—";
