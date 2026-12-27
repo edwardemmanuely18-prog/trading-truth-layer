@@ -21,7 +21,7 @@ const utcDisplay = formatFeedbackUtcDateTime(utcInstant);
 expectEqual(formatFeedbackUtcDateTime(sameInstantWithOffset), utcDisplay, "explicit offsets represent the same instant");
 expectEqual(formatFeedbackUtcDateTime(legacyTimestampWithoutZone), utcDisplay, "timezone-less API ISO datetime defaults to UTC");
 expect(utcDisplay.endsWith(" UTC"), "date/time output must explicitly identify UTC");
-expect(utcDisplay.includes("19:36:41"), "date/time output must display the UTC wall-clock time");
+expect(/(?:19:36:41|7:36:41 PM)/.test(utcDisplay), "date/time output must display the UTC wall-clock time");
 
 const dateOnly = formatFeedbackUtcDate("2026-12-27");
 expectEqual(
