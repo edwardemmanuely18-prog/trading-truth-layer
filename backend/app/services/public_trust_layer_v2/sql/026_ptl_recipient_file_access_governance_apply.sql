@@ -37,7 +37,7 @@ BEGIN
 
     IF NOT pg_has_role(v_session_role,v_definer_role,'MEMBER') THEN
         EXECUTE format(
-            'GRANT %I TO %I WITH SET TRUE, ADMIN TRUE',
+            'GRANT %I TO %I WITH SET TRUE',
             v_definer_role,v_session_role
         );
     END IF;
@@ -59,6 +59,10 @@ BEGIN
     EXECUTE format('GRANT USAGE,CREATE ON SCHEMA public TO %I',v_definer_role);
     EXECUTE format(
         'GRANT REFERENCES ON TABLE public.workspaces,public.users,public.ttl_ptl_artifacts_v2 TO %I',
+        v_definer_role
+    );
+    EXECUTE format(
+        'GRANT SELECT ON TABLE public.ttl_ptl_workspace_recipient_registrations_v2,public.ttl_ptl_recipient_entities_v2 TO %I',
         v_definer_role
     );
 
