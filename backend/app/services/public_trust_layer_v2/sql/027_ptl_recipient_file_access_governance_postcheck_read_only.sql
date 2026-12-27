@@ -43,6 +43,17 @@ BEGIN
     ) THEN
         RAISE EXCEPTION 'PTL_FILE_ACCESS_POSTCHECK_REVOKER_SIGNATURE_OR_SECURITY_NOT_VALID';
     END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_proc
+         WHERE oid='public.ttl_ptl_get_recipient_file_grant_status_v2(integer,uuid)'::regprocedure
+           AND prosecdef
+    ) OR NOT EXISTS (
+        SELECT 1 FROM pg_proc
+         WHERE oid='public.ttl_ptl_verify_recipient_file_access_event_chain_v2(integer,uuid)'::regprocedure
+           AND prosecdef
+    ) THEN
+        RAISE EXCEPTION 'PTL_FILE_ACCESS_POSTCHECK_SAFE_READ_FUNCTIONS_MISSING';
+    END IF;
 
     IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname='trg_ptl_file_access_event_immutable_v2' AND NOT tgisinternal)
        OR NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname='trg_ptl_file_access_event_prepare_v2' AND NOT tgisinternal)
@@ -59,10 +70,11 @@ BEGIN
        OR has_table_privilege('ttl_app_runtime','public.ttl_ptl_artifact_access_grants_v2','DELETE') THEN
         RAISE EXCEPTION 'PTL_FILE_ACCESS_POSTCHECK_MUTATION_PRIVILEGE_PRESENT';
     END IF;
-    IF NOT has_table_privilege('ttl_app_runtime','public.ttl_ptl_artifact_access_grants_v2','SELECT')
+    IF has_table_privilege('ttl_app_runtime','public.ttl_ptl_artifact_access_grants_v2','SELECT')
        OR NOT has_table_privilege('ttl_app_runtime','public.ttl_ptl_artifact_access_requests_v2','SELECT')
+       OR NOT has_table_privilege('ttl_app_runtime','public.ttl_ptl_artifact_access_events_v2','SELECT')
        OR NOT has_table_privilege('ttl_app_runtime','public.ttl_ptl_artifact_access_events_v2','INSERT') THEN
-        RAISE EXCEPTION 'PTL_FILE_ACCESS_POSTCHECK_RUNTIME_PRIVILEGES_MISSING';
+        RAISE EXCEPTION 'PTL_FILE_ACCESS_POSTCHECK_RUNTIME_PRIVILEGES_MISSING_OR_GRANT_HASH_READABLE';
     END IF;
     IF NOT has_function_privilege(
         'ttl_app_runtime',
@@ -71,6 +83,14 @@ BEGIN
     ) OR NOT has_function_privilege(
         'ttl_app_runtime',
         'public.ttl_ptl_revoke_recipient_file_grant_v2(integer,uuid,integer,text)',
+        'EXECUTE'
+    ) OR NOT has_function_privilege(
+        'ttl_app_runtime',
+        'public.ttl_ptl_get_recipient_file_grant_status_v2(integer,uuid)',
+        'EXECUTE'
+    ) OR NOT has_function_privilege(
+        'ttl_app_runtime',
+        'public.ttl_ptl_verify_recipient_file_access_event_chain_v2(integer,uuid)',
         'EXECUTE'
     ) THEN
         RAISE EXCEPTION 'PTL_FILE_ACCESS_POSTCHECK_FUNCTION_EXECUTE_MISSING';
