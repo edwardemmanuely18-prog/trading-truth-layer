@@ -12,6 +12,7 @@ on:
       - "frontend/src/lib/providerConnectionRoute.ts"
       - "frontend/src/lib/providerConnectionCatalogue.ts"
       - "frontend/tests/providerConnectionCatalogue.regression.ts"
+      - "frontend/tests/mt4EnrollmentSource.regression.mjs"
       - "frontend/tests/providerConnectionDetailUi.regression.mjs"
       - "frontend/tests/providerConnectionRoute.regression.ts"
       - "frontend/package.json"
@@ -142,6 +143,9 @@ jobs:
       - name: Provider catalogue visibility regression
         run: npm run test:provider-connection-catalogue
 
+      - name: MT4 native enrollment source regression
+        run: npm run test:mt4-enrollment-source
+
       - name: Provider connection detail Agent UI regression
         run: npm run test:provider-connection-detail-ui
 
@@ -152,6 +156,7 @@ jobs:
         run: |
           npx eslint \
             'src/app/workspace/[workspaceId]/provider-connections/desktop/new/page.tsx' \
+            src/components/provider-connections/MT4EnrollmentDesktopPanel.tsx \
             src/components/provider-connections/MT5EnrollmentDesktopPanel.tsx \
             src/components/provider-connections/forms/desktop_engine/providers/TradeStationForm.tsx
 
