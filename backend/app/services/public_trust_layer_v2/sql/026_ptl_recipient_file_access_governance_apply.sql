@@ -158,6 +158,16 @@ ALTER TABLE public.ttl_ptl_artifact_access_grants_v2 FORCE ROW LEVEL SECURITY;
 ALTER TABLE public.ttl_ptl_artifact_access_events_v2 ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.ttl_ptl_artifact_access_events_v2 FORCE ROW LEVEL SECURITY;
 
+-- Permit the narrowly scoped SECURITY DEFINER token resolver to validate
+-- recipient lifecycle state without granting cross-workspace registry reads
+-- to ordinary application queries.
+CREATE POLICY ttl_ptl_file_consumer_recipient_scope_v2
+ON public.ttl_ptl_workspace_recipient_registrations_v2 FOR SELECT TO ttl_app_runtime
+USING (
+    current_setting('ttl.ptl_file_access_definer',true)='true'
+    OR workspace_id=NULLIF(current_setting('ttl.workspace_id',true),'')::integer
+);
+
 CREATE POLICY ttl_ptl_file_requests_workspace_scope_v2
 ON public.ttl_ptl_artifact_access_requests_v2 FOR ALL TO ttl_app_runtime
 USING (current_setting('ttl.ptl_file_access_definer',true)='true' OR workspace_id=NULLIF(current_setting('ttl.workspace_id',true),'')::integer)
