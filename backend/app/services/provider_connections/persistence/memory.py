@@ -239,7 +239,7 @@ class MemoryConnectionPersistence(BaseConnectionPersistence):
                     "connected": bool(connection.connected),
                     "verified": bool(connection.verified),
                     "provider_source_context_id": configuration.get("provider_source_context_id"),
-                    "bridge_required": mode in {"local_bridge", "pairing_agent"},
+                    "bridge_required": mode in {"local_bridge", "pairing_agent", "provider_native_connector"},
                     "bridge_mode": mode,
                     "bridge_name": bridge.get("name"),
                     "bridge_version": bridge.get("version"),
