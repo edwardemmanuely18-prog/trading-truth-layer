@@ -196,7 +196,13 @@ def ensure_acquisition_engine_entitlement(
     Synchronization and evidence acquisition must continue to use
     ensure_acquisition_adapter_access, which adds the strict readiness checks.
     """
-    if not entitlements_v2_enabled():
+    entitlements_enabled = entitlements_v2_enabled()
+    requested_adapter_key = str(adapter_key or "").strip()
+    exact_mt5_adapter = requested_adapter_key == MT5_WINDOWS_AGENT_ADAPTER_KEY
+    # MT5's native Agent path is kept fail-closed even while Entitlements V2
+    # plan enforcement is disabled. Engine/adapter certification, immutable
+    # source attestation and exact resource mappings are still mandatory.
+    if not entitlements_enabled and not exact_mt5_adapter:
         return None
 
     normalized_engine = normalize_engine_key(engine_key)
@@ -307,22 +313,23 @@ def ensure_acquisition_adapter_access(
         )
 
     entitlement_key = ENGINE_ENTITLEMENTS[normalized_engine]
-    from app.services.entitlements_v2.contracts import EntitlementError
-    from app.services.entitlements_v2.evaluator import evaluate_feature_entitlement
-    try:
-        decision = evaluate_feature_entitlement(
-            db,
-            workspace_id=int(workspace_id),
-            entitlement_key=entitlement_key,
-        )
-    except EntitlementError as exc:
-        _deny(
-            "acquisition_engine_entitlement_denied",
-            "The workspace does not have an effective, verified entitlement for this acquisition engine.",
-            getattr(exc, "http_status", 403),
-        )
-    if not decision.allowed:
-        _deny("acquisition_engine_entitlement_denied", "The workspace plan does not include this acquisition engine.")
+    if entitlements_enabled:
+        from app.services.entitlements_v2.contracts import EntitlementError
+        from app.services.entitlements_v2.evaluator import evaluate_feature_entitlement
+        try:
+            decision = evaluate_feature_entitlement(
+                db,
+                workspace_id=int(workspace_id),
+                entitlement_key=entitlement_key,
+            )
+        except EntitlementError as exc:
+            _deny(
+                "acquisition_engine_entitlement_denied",
+                "The workspace does not have an effective, verified entitlement for this acquisition engine.",
+                getattr(exc, "http_status", 403),
+            )
+        if not decision.allowed:
+            _deny("acquisition_engine_entitlement_denied", "The workspace plan does not include this acquisition engine.")
 
     engine_row = db.execute(
         ENGINE_VALIDATION_SQL,
