@@ -1042,6 +1042,53 @@ export function getPTLAccountClaims(
   );
 }
 
+export type PTLAccountEvidenceSectionCoverage = {
+  record_count: number;
+  availability: "AVAILABLE" | "NOT_FOUND_IN_MATCHED_ACCOUNT_EVIDENCE";
+};
+
+export type PTLAccountEvidenceSectionKey =
+  | "holder_relationship"
+  | "ownership_and_authorised_parties"
+  | "account_mandate_and_configuration"
+  | "account_documentation"
+  | "access_and_administration";
+
+export type PTLAccountEvidenceProjection = {
+  workspace_id: number;
+  subject_id: string;
+  subject_type: "ACCOUNT";
+  workspace_account_id: string;
+  availability: "AVAILABLE" | "NO_MATCHING_ACCOUNT_EVIDENCE" | "ACCOUNT_IDENTITY_NOT_RESOLVED";
+  evidence_count: number;
+  evidence_type_count: number;
+  evidence_types: Array<{
+    evidence_type: string;
+    record_count: number;
+    first_registered_at: string | null;
+    last_registered_at: string | null;
+  }>;
+  section_coverage: Partial<Record<PTLAccountEvidenceSectionKey, PTLAccountEvidenceSectionCoverage>>;
+  provider_user_evidence_count?: number;
+  account_snapshot_evidence_count?: number;
+  financial_snapshot_evidence_count?: number;
+  first_registered_at: string | null;
+  last_registered_at: string | null;
+  scope_basis: string;
+  mapping_notice: string;
+  generated_at: string;
+};
+
+export function getPTLAccountEvidence(
+  workspaceId: number,
+  subjectId: string,
+): Promise<PTLAccountEvidenceProjection> {
+  return apiFetch<PTLAccountEvidenceProjection>(
+    accountIntelligencePath(workspaceId, subjectId, "evidence"),
+    { method: "GET", cache: "no-store" },
+  );
+}
+
 export function getPTLInstitutionalClaimEvidenceAssuranceDetail(
   workspaceId: number,
   subjectId: string,
