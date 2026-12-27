@@ -41,7 +41,7 @@ def test_self_request_flushes_grant_before_enabling_audit_scope():
         return matches[0]
 
     flush_line = call_line("flush", receiver="db")
-    audit_scope_line = call_line("set_rls_feedback_access_audit_context")
+    audit_scope_line = call_line("_staff_access_audit_write")
     audit_event_line = call_line("log_audit_event")
     commit_line = call_line("commit", receiver="db")
 
