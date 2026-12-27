@@ -33,6 +33,8 @@ on:
       - "backend/app/core/config.py"
       - "backend/app/api/routes/provider_connections.py"
       - "backend/app/services/evidence_acquisition/desktop_trading_engine/**"
+      - "backend/app/services/universal_evidence_adapter/synchronization/synchronizer.py"
+      - "backend/tests/universal_evidence_adapter/test_workspace_scoped_deduplicator.py"
       - "backend/app/services/evidence_acquisition/gateway_engine/**"
       - "backend/requirements.txt"
       - "backend/tests/gateway_engine/**"
@@ -93,6 +95,7 @@ jobs:
             tests/provider_connections/test_tradestation_desktop_client.py \
             tests/provider_connections/test_provider_enrollment_v2.py \
             tests/gateway_engine/test_provider_runtime_parity.py \
+            tests/universal_evidence_adapter/test_workspace_scoped_deduplicator.py \
             -q
 
   frontend-build:

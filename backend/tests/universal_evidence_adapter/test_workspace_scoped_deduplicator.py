@@ -14,6 +14,14 @@ from app.services.universal_evidence_adapter.domain.transport.raw_metadata impor
     WorkspaceInformation,
 )
 from app.services.universal_evidence_adapter.synchronization.deduplicator import EvidenceDeduplicator
+from app.services.universal_evidence_adapter.synchronization.evidence_buffer import EvidenceBuffer
+from app.services.universal_evidence_adapter.synchronization.provenance_builder import EvidenceProvenanceBuilder
+from app.services.universal_evidence_adapter.synchronization.canonicalizer import EvidenceCanonicalizer
+from app.services.universal_evidence_adapter.synchronization.publisher import EvidencePublisher
+from app.services.universal_evidence_adapter.synchronization.synchronizer import (
+    EvidenceSynchronizer,
+    SynchronizationStatus,
+)
 from app.services.universal_evidence_adapter.synchronization.evidence_registry import (
     EvidenceRegistry,
     ProviderIdentity,
@@ -138,3 +146,51 @@ def test_registry_batch_rejects_mixed_or_missing_workspace_before_db_access() ->
         persistence.save_many([
             EvidenceRegistryPersistenceItem(record=record(None, "none")),
         ])
+
+
+def test_uea_batch_counts_durable_duplicates_as_successfully_processed(monkeypatch) -> None:
+    from app.services.evidence_registry_v2.persistence.database import (
+        database_evidence_registry_persistence,
+    )
+
+    # Keep this deterministic test independent from a live database. The
+    # injected deduplicator below models the durable V2 lookup, and a
+    # duplicate-only batch has no evidence rows to persist.
+    monkeypatch.setattr(
+        database_evidence_registry_persistence,
+        "batch_session_scope",
+        None,
+    )
+
+    deduplicator = EvidenceDeduplicator(
+        persistent_exists=lambda _evidence_hash, _workspace_id: True,
+        persistent_exists_many=lambda hashes, _workspace_id: set(hashes),
+    )
+    synchronizer = EvidenceSynchronizer(
+        buffer=EvidenceBuffer(),
+        deduplicator=deduplicator,
+        registry=EvidenceRegistry(),
+        provenance_builder=EvidenceProvenanceBuilder(),
+        canonicalizer=EvidenceCanonicalizer(),
+        publisher=EvidencePublisher(),
+    )
+
+    batch = [
+        raw_evidence(workspace_id=41, evidence_hash="existing-symbol-eur-usd"),
+        raw_evidence(workspace_id=41, evidence_hash="existing-symbol-gbp-jpy"),
+    ]
+    result = synchronizer.synchronize_batch(batch)
+
+    assert result.status == SynchronizationStatus.SUCCESS
+    assert result.succeeded is True
+    assert result.has_errors is False
+    assert result.metrics.received == 2
+    assert result.metrics.processed == 2
+    assert result.metrics.registered == 0
+    assert result.metrics.duplicates == 2
+    assert result.metrics.failed == 0
+    # This is the invariant consumed by ProviderConnectionsService.
+    assert (
+        result.metrics.registered + result.metrics.duplicates
+        == result.metrics.received
+    )
