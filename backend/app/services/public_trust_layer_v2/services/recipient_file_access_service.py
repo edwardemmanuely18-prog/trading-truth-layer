@@ -29,6 +29,10 @@ def _now() -> datetime:
 def _event(db: Session, *, workspace_id: int, request_id: UUID, event_type: str,
            actor_user_id: int | None, grant_id: UUID | None = None,
            payload: dict[str, Any] | None = None) -> None:
+    # Serialize every lifecycle event for a request on its parent row.
+    db.query(PTLArtifactAccessRequestV2).filter_by(
+        workspace_id=workspace_id, request_id=request_id
+    ).with_for_update().one()
     previous = (db.query(PTLArtifactAccessEventV2)
         .filter_by(workspace_id=workspace_id, request_id=request_id)
         .order_by(PTLArtifactAccessEventV2.event_sequence.desc()).with_for_update().first())
