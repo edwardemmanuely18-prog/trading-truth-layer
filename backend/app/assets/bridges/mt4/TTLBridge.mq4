@@ -322,6 +322,12 @@ bool SendHeartbeat()
       "\"protocol_version\":\"1.0\","
       "\"bridge_version\":\"1.0\","
       "\"role\":\"terminal\","
+      "\"workspace_id\":\""
+      + JsonEscape(WorkspaceId)
+      + "\\",\"
+      "\"connection_id\":\""
+      + JsonEscape(ConnectionId)
+      + "\\",\"
       "\"request_id\":\""
       + request_id
       + "\","
@@ -405,6 +411,12 @@ bool SendResponse(
       "\"protocol_version\":\"1.0\","
       "\"bridge_version\":\"1.0\","
       "\"role\":\"terminal\","
+      "\"workspace_id\":\""
+      + JsonEscape(WorkspaceId)
+      + "\\",\"
+      "\"connection_id\":\""
+      + JsonEscape(ConnectionId)
+      + "\\",\"
       "\"request_id\":\""
       + NewRequestId()
       + "\","
@@ -1243,6 +1255,12 @@ void PollBridge()
       "\"protocol_version\":\"1.0\","
       "\"bridge_version\":\"1.0\","
       "\"role\":\"terminal\","
+      "\"workspace_id\":\""
+      + JsonEscape(WorkspaceId)
+      + "\\",\"
+      "\"connection_id\":\""
+      + JsonEscape(ConnectionId)
+      + "\\",\"
       "\"request_id\":\""
       + request_id
       + "\","
@@ -1318,6 +1336,24 @@ void PollBridge()
 
 int OnInit()
 {
+     if(
+        StringLen(BridgeURL) == 0
+        || StringLen(BridgeToken) < 32
+        || StringLen(WorkspaceId) == 0
+        || StringLen(ConnectionId) == 0
+        || (Environment != "development" && Environment != "production")
+     )
+     {
+        Print("[TTL MT4 BRIDGE] Setup is incomplete. Download the personalized EA from the matching TTL Provider Connection.");
+        return INIT_PARAMETERS_INCORRECT;
+     }
+
+     if(StringFind(BridgeURL, "https://") != 0)
+     {
+        Print("[TTL MT4 BRIDGE] The configured bridge endpoint must use HTTPS.");
+        return INIT_PARAMETERS_INCORRECT;
+     }
+
     MathSrand(
        GetTickCount()
     );
