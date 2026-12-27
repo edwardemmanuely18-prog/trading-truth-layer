@@ -20,6 +20,9 @@ assert.ok(panel.includes("createDesktopConnection"), "MT4 panel must use the can
 assert.ok(panel.includes("downloadDesktopBridge"), "MT4 panel must download the personalized EA for the created connection");
 assert.ok(panel.includes("created.bridge_endpoint"), "MT4 panel must display the exact public EA BridgeURL");
 assert.ok(panel.includes('navigator.clipboard.writeText(bridgeUrl)'), "MT4 panel must provide one-click BridgeURL copy");
+assert.ok(panel.includes('Copy BridgeURL'), "MT4 panel must label the full endpoint copy action");
+assert.ok(panel.includes('navigator.clipboard.writeText(origin)'), "MT4 panel must provide one-click WebRequest origin copy");
+assert.ok(panel.includes('Copy allowlist origin'), "MT4 panel must label the WebRequest origin copy action");
 assert.ok(panel.includes("private pairing token is not displayed"), "MT4 panel must keep the private pairing token hidden");
 assert.ok(panel.includes('result.bridge_pairing_state !== "pending"'), "MT4 panel must require an initial pending pairing state");
 assert.ok(panel.includes("Verify"), "MT4 instructions must direct the user to saved-connection verification");
