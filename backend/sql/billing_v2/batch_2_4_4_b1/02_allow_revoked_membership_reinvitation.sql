@@ -565,7 +565,7 @@ DECLARE
     v_prepare text := pg_get_functiondef('public.ttl_prepare_workspace_invite_acceptance(text)'::regprocedure);
     v_accept text := pg_get_functiondef('public.ttl_accept_workspace_invite(text,boolean)'::regprocedure);
 BEGIN
-    IF position('v_membership_status = ''suspended''' in v_prepare) = 0
+    IF position('COALESCE(v_membership_status,''active'') = ''suspended''' in v_prepare) = 0
        OR position('v_membership_status=''revoked''' in v_prepare) = 0 THEN
         RAISE EXCEPTION 'Revoked-member reinvitation migration failed postflight: preparation status rules are incomplete';
     END IF;
