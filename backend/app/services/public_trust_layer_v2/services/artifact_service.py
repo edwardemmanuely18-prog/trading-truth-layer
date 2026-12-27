@@ -1722,7 +1722,7 @@ def _build_investigation_projection(*, db: Session, workspace_id: int, handoff_i
     return document, lineage, scope, title
 
 
-def _build_bundle(*, db: Session, workspace_id: int, included: list[Any], artifact_id: UUID, artifact_version: int, title_override: str | None = None) -> tuple[bytes, str, dict[str, Any], dict[str, Any], str]:
+def _build_bundle(*, db: Session, workspace_id: int, included: list[Any], artifact_id: UUID, artifact_version: int, title_override: str | None = None, recipient_access_ready: bool = False) -> tuple[bytes, str, dict[str, Any], dict[str, Any], str]:
     rows: list[PTLArtifactV2] = []
     for ref in included:
         row = db.query(PTLArtifactV2).filter(
@@ -1732,6 +1732,20 @@ def _build_bundle(*, db: Session, workspace_id: int, included: list[Any], artifa
         ).first()
         if row is None or row.artifact_status != "GENERATED_INTERNAL_PREVIEW" or row.external_access_enabled is not False or row.publication_authorized is not False:
             raise PTLArtifactNotFound("One or more selected PTL artifacts are not available for bundling.")
+        if recipient_access_ready:
+            if (
+                row.artifact_type != "ALLOCATOR_DUE_DILIGENCE_REPORT"
+                or row.intended_audience != "ALLOCATOR"
+                or row.purpose_code != "ALLOCATOR_DUE_DILIGENCE"
+                or row.classification not in {"CONFIDENTIAL", "RESTRICTED"}
+                or row.integrity_artifact_id is None
+                or not re.fullmatch(r"[0-9a-f]{64}", str(row.integrity_manifest_sha256 or "").lower())
+                or row.media_type != "application/pdf"
+                or not str(row.file_name or "").lower().endswith(".pdf")
+            ):
+                raise PTLArtifactNotFound(
+                    "Recipient-ready Evidence Bundles may contain only AIV2-linked allocator due-diligence PDF artifacts."
+                )
         _revalidate_restricted_sources(db, workspace_id=workspace_id, row=row)
         rows.append(row)
     if len(rows) != len(included):
@@ -1743,9 +1757,22 @@ def _build_bundle(*, db: Session, workspace_id: int, included: list[Any], artifa
         "status": "GENERATED_INTERNAL_PREVIEW",
         "publication_authorized": False,
         "external_access_enabled": False,
+        "recipient_access_ready": bool(recipient_access_ready),
         "contents": [],
         "publication_history": [{"event": "GENERATED_INTERNAL_PREVIEW", "at": datetime.now(timezone.utc).isoformat()}],
-        "limitations": ["This package contains only previously generated PTL artifacts selected from the same workspace.", "No raw Registry evidence, canonical source payloads or IIS workpapers are copied into this bundle.", "The package is not published or externally accessible."],
+        "limitations": (
+            [
+                "This recipient-ready package contains only AIV2-linked allocator due-diligence PDF artifacts.",
+                "No raw Registry evidence, source payloads, investigation workpapers or internal lineage metadata are copied into this package.",
+                "The package remains unpublished; delivery requires an independently approved, recipient-bound, time-limited, one-time file grant.",
+            ]
+            if recipient_access_ready else
+            [
+                "This package contains only previously generated PTL artifacts selected from the same workspace.",
+                "No raw Registry evidence, canonical source payloads or IIS workpapers are copied into this bundle.",
+                "The package is not published or externally accessible.",
+            ]
+        ),
     }
     buffer = io.BytesIO()
     total_bytes = 0
@@ -1769,17 +1796,27 @@ def _build_bundle(*, db: Session, workspace_id: int, included: list[Any], artifa
                 raise PTLArtifactValidationError("The selected artifacts exceed the 40 MiB evidence bundle limit.")
             safe_name = f"artifacts/{index:02d}_{row.artifact_type.lower()}_v{row.artifact_version}{Path(row.file_name).suffix.lower()}"
             archive.writestr(safe_name, content)
-            bundle_manifest["contents"].append({
-                "file": safe_name,
-                "artifact_id": str(row.artifact_id),
-                "artifact_version": int(row.artifact_version),
-                "artifact_type": row.artifact_type,
-                "title": row.title,
-                "content_sha256": row.content_sha256,
-                "byte_length": int(row.byte_length),
-                "source_lineage": _json_safe(row.source_lineage_json),
-                "scope": _json_safe(row.scope_json),
-            })
+            if recipient_access_ready:
+                bundle_manifest["contents"].append({
+                    "file": safe_name,
+                    "artifact_type": row.artifact_type,
+                    "title": str(row.title or "Allocator due-diligence report")[:240],
+                    "content_sha256": str(row.content_sha256).lower(),
+                    "byte_length": int(row.byte_length),
+                    "aiv2_manifest_sha256": str(row.integrity_manifest_sha256).lower(),
+                })
+            else:
+                bundle_manifest["contents"].append({
+                    "file": safe_name,
+                    "artifact_id": str(row.artifact_id),
+                    "artifact_version": int(row.artifact_version),
+                    "artifact_type": row.artifact_type,
+                    "title": row.title,
+                    "content_sha256": row.content_sha256,
+                    "byte_length": int(row.byte_length),
+                    "source_lineage": _json_safe(row.source_lineage_json),
+                    "scope": _json_safe(row.scope_json),
+                })
         manifest_bytes = _canonical_json(bundle_manifest)
         archive.writestr("MANIFEST.json", manifest_bytes)
     content = buffer.getvalue()
@@ -1796,8 +1833,17 @@ def _build_bundle(*, db: Session, workspace_id: int, included: list[Any], artifa
         "limitations": bundle_manifest["limitations"],
         "internal_source_refs": {"workspace_id": workspace_id, "included_artifacts": [{"artifact_id": str(row.artifact_id), "version": int(row.artifact_version)} for row in rows]},
     }
-    scope = {"artifact_count": len(rows), "included_types": sorted({row.artifact_type for row in rows})}
-    metadata = {"bundle_manifest_sha256": _sha256(manifest_bytes), "content_count": len(rows), "max_bundle_bytes": _MAX_BUNDLE_BYTES}
+    scope = {
+        "artifact_count": len(rows),
+        "included_types": sorted({row.artifact_type for row in rows}),
+        "recipient_access_ready": bool(recipient_access_ready),
+    }
+    metadata = {
+        "bundle_manifest_sha256": _sha256(manifest_bytes),
+        "content_count": len(rows),
+        "max_bundle_bytes": _MAX_BUNDLE_BYTES,
+        "recipient_access_ready": bool(recipient_access_ready),
+    }
     return content, storage_key, lineage, scope, title
 
 
@@ -1927,10 +1973,15 @@ def create_artifact(db: Session, *, ucs: ClaimOperationsService, workspace_id: i
             )
             metadata = {"source_kind": "REVERIFIED_IIS_ALLOCATOR_SAFE_HANDOFF", "publication_authorized": False}
         else:
+            if payload.recipient_access_ready and integrity_runtime is None:
+                raise PTLArtifactSourceUnavailable(
+                    "Recipient-ready Evidence Bundles require the independent AIV2 registration runtime."
+                )
             bundle, logical_storage_key, lineage, scope, title = _build_bundle(
                 db=db, workspace_id=workspace_id, included=payload.included_artifacts,
                 artifact_id=artifact_id, artifact_version=artifact_version,
                 title_override=payload.title,
+                recipient_access_ready=payload.recipient_access_ready,
             )
             renderer_json = {
                 "renderer_id": "ptl-evidence-bundle-zip",
@@ -1939,6 +1990,7 @@ def create_artifact(db: Session, *, ucs: ClaimOperationsService, workspace_id: i
             }
             metadata = {
                 "bundle_manifest_sha256": lineage["snapshot_sha256"],
+                "recipient_access_ready": bool(payload.recipient_access_ready),
                 "publication_authorized": False,
                 "included_artifact_refs": [
                     {"artifact_id": str(ref.artifact_id), "artifact_version": int(ref.artifact_version)}
@@ -1959,7 +2011,7 @@ def create_artifact(db: Session, *, ucs: ClaimOperationsService, workspace_id: i
                     artifact_id=artifact_id,
                     artifact_version=artifact_version,
                     artifact_type=artifact_type,
-                    classification="INTERNAL",
+                    classification=("RESTRICTED" if payload.recipient_access_ready else "INTERNAL"),
                     actor_user_id=actor_user_id,
                     file_name=file_name,
                     media_type="application/zip",
@@ -1986,9 +2038,9 @@ def create_artifact(db: Session, *, ucs: ClaimOperationsService, workspace_id: i
                 artifact_version=artifact_version,
                 artifact_type=artifact_type,
                 title=title,
-                classification="INTERNAL",
-                intended_audience="INTERNAL_REVIEWER",
-                purpose_code="INTERNAL_EVIDENCE_REVIEW",
+                classification=("RESTRICTED" if payload.recipient_access_ready else "INTERNAL"),
+                intended_audience=("ALLOCATOR" if payload.recipient_access_ready else "INTERNAL_REVIEWER"),
+                purpose_code=("ALLOCATOR_DUE_DILIGENCE" if payload.recipient_access_ready else "INTERNAL_EVIDENCE_REVIEW"),
                 artifact_status="GENERATED_INTERNAL_PREVIEW",
                 scope_json=_json_safe(scope),
                 source_lineage_json=_json_safe(lineage),
