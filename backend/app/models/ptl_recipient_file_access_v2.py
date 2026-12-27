@@ -62,6 +62,7 @@ class PTLArtifactAccessGrantV2(Base):
             ondelete="RESTRICT", name="fk_ptl_file_grant_request_v2",
         ),
         UniqueConstraint("workspace_id", "grant_id", name="uq_ptl_file_grant_workspace_id_v2"),
+        UniqueConstraint("workspace_id", "request_id", name="uq_ptl_file_grant_request_v2"),
         UniqueConstraint("token_sha256", name="uq_ptl_file_grant_token_hash_v2"),
         CheckConstraint("length(token_sha256) = 64", name="ck_ptl_file_grant_token_hash_v2"),
         CheckConstraint("expires_at > created_at", name="ck_ptl_file_grant_expiry_v2"),
