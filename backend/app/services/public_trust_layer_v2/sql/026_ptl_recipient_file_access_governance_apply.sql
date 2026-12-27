@@ -37,7 +37,7 @@ BEGIN
 
     IF NOT pg_has_role(v_session_role,v_definer_role,'MEMBER') THEN
         EXECUTE format(
-            'GRANT %I TO %I WITH SET TRUE',
+            'GRANT %I TO %I WITH SET TRUE, INHERIT FALSE, ADMIN FALSE',
             v_definer_role,v_session_role
         );
     END IF;
