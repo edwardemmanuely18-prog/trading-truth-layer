@@ -164,12 +164,12 @@ USING (current_setting('ttl.ptl_file_access_definer',true)='true' OR workspace_i
 WITH CHECK (current_setting('ttl.ptl_file_access_definer',true)='true' OR workspace_id=NULLIF(current_setting('ttl.workspace_id',true),'')::integer);
 CREATE POLICY ttl_ptl_file_grants_workspace_scope_v2
 ON public.ttl_ptl_artifact_access_grants_v2 FOR ALL TO ttl_app_runtime
-USING (workspace_id=NULLIF(current_setting('ttl.workspace_id',true),'')::integer)
-WITH CHECK (workspace_id=NULLIF(current_setting('ttl.workspace_id',true),'')::integer);
+USING (current_setting('ttl.ptl_file_access_definer',true)='true' OR workspace_id=NULLIF(current_setting('ttl.workspace_id',true),'')::integer)
+WITH CHECK (current_setting('ttl.ptl_file_access_definer',true)='true' OR workspace_id=NULLIF(current_setting('ttl.workspace_id',true),'')::integer);
 CREATE POLICY ttl_ptl_file_events_workspace_scope_v2
 ON public.ttl_ptl_artifact_access_events_v2 FOR ALL TO ttl_app_runtime
-USING (workspace_id=NULLIF(current_setting('ttl.workspace_id',true),'')::integer)
-WITH CHECK (workspace_id=NULLIF(current_setting('ttl.workspace_id',true),'')::integer);
+USING (current_setting('ttl.ptl_file_access_definer',true)='true' OR workspace_id=NULLIF(current_setting('ttl.workspace_id',true),'')::integer)
+WITH CHECK (current_setting('ttl.ptl_file_access_definer',true)='true' OR workspace_id=NULLIF(current_setting('ttl.workspace_id',true),'')::integer);
 
 REVOKE ALL PRIVILEGES ON TABLE public.ttl_ptl_artifact_access_requests_v2 FROM PUBLIC;
 REVOKE ALL PRIVILEGES ON TABLE public.ttl_ptl_artifact_access_grants_v2 FROM PUBLIC;
