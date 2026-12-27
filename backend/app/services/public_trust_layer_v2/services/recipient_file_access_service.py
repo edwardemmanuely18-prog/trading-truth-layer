@@ -16,7 +16,6 @@ from app.models.ptl_recipient_file_access_v2 import (
 )
 from app.models.ptl_recipient_registry_v2 import PTLWorkspaceRecipientRegistrationV2
 from app.models.public_trust_layer_v2 import PTLArtifactV2
-from app.services.public_trust_layer_v2.services.publication_governance_service import canonical_governance_json
 
 
 class PTLFileAccessError(RuntimeError):
@@ -49,7 +48,8 @@ def _event(db: Session, *, workspace_id: int, request_id: UUID, event_type: str,
         "previous_event_sha256": previous_hash,
         "created_at": created_at,
     }
-    digest = hashlib.sha256(canonical_governance_json(document).encode("utf-8")).hexdigest()
+    canonical = db.execute(text("SELECT CAST(CAST(:event_json AS jsonb) AS text)"), {"event_json": json.dumps(document, separators=(",", ":"), default=str)}).scalar_one()
+    digest = hashlib.sha256(str(canonical).encode("utf-8")).hexdigest()
     db.add(PTLArtifactAccessEventV2(
         event_id=event_id, workspace_id=workspace_id, request_id=request_id, grant_id=grant_id,
         event_sequence=sequence, event_type=event_type, actor_user_id=actor_user_id,
