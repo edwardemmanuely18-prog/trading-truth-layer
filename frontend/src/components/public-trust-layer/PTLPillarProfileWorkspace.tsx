@@ -31,7 +31,6 @@ import {
   type PTLInstitutionalClaim,
   type PTLAccountClaim,
   type PTLAccountClaimsProjection,
-  type PTLAccountPillar,
   type PTLInstitutionalClaimPillar,
   type PTLInstitutionalClaimsProjection,
   type PTLInstitutionalClaimVersionTIAnalyticsProjection,
@@ -2163,7 +2162,6 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
   const loading = !isCurrentLoad || loadState.loading;
   const subject = isCurrentLoad ? loadState.subject : null;
   const claimsProjection = isCurrentLoad ? loadState.claimsProjection : null;
-  const accountClaimsProjection = isCurrentLoad ? loadState.accountClaimsProjection : null;
   const claimsSectionUnavailable = isCurrentLoad && loadState.claimsSectionUnavailable;
   const error = isCurrentLoad ? loadState.error : null;
   const profileReadState = selectedReadKey
