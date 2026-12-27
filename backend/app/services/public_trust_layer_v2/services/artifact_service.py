@@ -1299,7 +1299,7 @@ def load_recipient_artifact_bytes(
             artifact_version=int(row.integrity_artifact_version),
             expected_manifest_sha256=str(row.integrity_manifest_sha256).lower(),
             expected_fields={
-                "artifact_version": int(row.artifact_version),
+                "artifact_version": int(row.integrity_artifact_version),
                 "producer_domain": "PUBLIC_TRUST_LAYER",
                 "producer_kind": str(row.artifact_type or "").upper(),
                 "producer_artifact_ref": str(row.artifact_id),
