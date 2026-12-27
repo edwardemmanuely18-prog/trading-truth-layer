@@ -71,6 +71,8 @@ BEGIN
         RAISE EXCEPTION 'PTL_FILE_ACCESS_POSTCHECK_MUTATION_PRIVILEGE_PRESENT';
     END IF;
     IF has_table_privilege('ttl_app_runtime','public.ttl_ptl_artifact_access_grants_v2','SELECT')
+       OR has_column_privilege('ttl_app_runtime','public.ttl_ptl_artifact_access_grants_v2','token_sha256','SELECT')
+       OR NOT has_column_privilege('ttl_app_runtime','public.ttl_ptl_artifact_access_grants_v2','created_at','SELECT')
        OR NOT has_table_privilege('ttl_app_runtime','public.ttl_ptl_artifact_access_requests_v2','SELECT')
        OR NOT has_table_privilege('ttl_app_runtime','public.ttl_ptl_artifact_access_events_v2','SELECT')
        OR NOT has_table_privilege('ttl_app_runtime','public.ttl_ptl_artifact_access_events_v2','INSERT') THEN
