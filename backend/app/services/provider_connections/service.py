@@ -3910,6 +3910,7 @@ class ProviderConnectionsService:
                     in {
                         DesktopConnectionMode.LOCAL_BRIDGE.value,
                         DesktopConnectionMode.PAIRING_AGENT.value,
+                        DesktopConnectionMode.NATIVE_CONNECTOR.value,
                     }
                 ),
                 "bridge_mode": (connection.configuration.get("bridge") or {}).get("mode"),
@@ -4379,6 +4380,7 @@ class ProviderConnectionsService:
                 bridge_configuration.get("mode") in {
                     DesktopConnectionMode.LOCAL_BRIDGE.value,
                     DesktopConnectionMode.PAIRING_AGENT.value,
+                    DesktopConnectionMode.NATIVE_CONNECTOR.value,
                 }
             ),
             "bridge_mode": bridge_configuration.get("mode"),
