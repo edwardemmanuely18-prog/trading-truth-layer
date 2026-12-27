@@ -10,6 +10,14 @@ const workspace = read("components/public-trust-layer/PTLPillarProfileWorkspace.
 const access = read("components/public-trust-layer/InstitutionalProfileAccessWorkspace.tsx");
 const presentation = read("components/public-trust-layer/InstitutionalProfilePresentation.tsx");
 const api = read("lib/public-trust-layer-api.ts");
+const institutionalCatalog = catalog.slice(
+  catalog.indexOf("export const PTL_PILLAR_PROFILES:"),
+  catalog.indexOf("export const PTL_ACCOUNT_PILLAR_PROFILES:"),
+);
+const accountCatalog = catalog.slice(
+  catalog.indexOf("export const PTL_ACCOUNT_PILLAR_PROFILES:"),
+  catalog.indexOf("export const PTL_PILLAR_PROFILE_SECTIONS:"),
+);
 const directoryRoute = read("app/workspace/[workspaceId]/public-trust-layer/institutional-profile-access/[subjectId]/pillars/page.tsx");
 const pillarRoute = read("app/workspace/[workspaceId]/public-trust-layer/institutional-profile-access/[subjectId]/pillars/[pillarSlug]/page.tsx");
 
@@ -34,15 +42,18 @@ const canonical = [
   ["REPUTATION", "reputation", "Reputation", "LAYER_IV_MARKET"],
   ["TRUST_INTELLIGENCE", "trust-intelligence", "Trust Intelligence", "LAYER_IV_MARKET"],
 ];
-check((catalog.match(/pillar_number: (?:1|2|3|4|5|6|7|8|9|10|11|12),/g) ?? []).length === 12, "catalog contains exactly twelve numbered pillars");
+check((institutionalCatalog.match(/pillar_number: (?:1|2|3|4|5|6|7|8|9|10|11|12),/g) ?? []).length === 12, "Institution catalogue contains exactly twelve numbered pillars");
+check((accountCatalog.match(/pillar_number: (?:1|2|3|4|5|6|7|8|9|10|11|12),/g) ?? []).length === 12, "Account catalogue contains exactly twelve numbered pillars");
+check(accountCatalog.includes('pillar_key: "ACCOUNT_CONNECTIVITY"') && accountCatalog.includes('title: "Connectivity, Reconciliation & Audit"'), "Account P12 is Connectivity, Reconciliation & Audit");
+check(accountCatalog.includes('role: "DOMAIN_PILLAR"') && accountCatalog.includes("synthesizes_pillars: []"), "Account pillars are independent domain pillars, not TI synthesis");
 for (const [key, slug, title, layer] of canonical) {
-  check(catalog.includes(`pillar_key: "${key}"`), `canonical pillar key present: ${key}`);
-  check(catalog.includes(`slug: "${slug}"`), `canonical route slug present: ${slug}`);
-  check(catalog.includes(`title: "${title}"`), `canonical title present: ${title}`);
-  check(catalog.includes(`layer: "${layer}"`), `canonical layer preserved: ${key}`);
+  check(institutionalCatalog.includes(`pillar_key: "${key}"`), `canonical pillar key present: ${key}`);
+  check(institutionalCatalog.includes(`slug: "${slug}"`), `canonical route slug present: ${slug}`);
+  check(institutionalCatalog.includes(`title: "${title}"`), `canonical title present: ${title}`);
+  check(institutionalCatalog.includes(`layer: "${layer}"`), `canonical layer preserved: ${key}`);
 }
-check(catalog.includes('role: "CROSS_PILLAR_SYNTHESIS"'), "P12 is explicitly a cross-pillar synthesis");
-check(catalog.includes("synthesizes_pillars: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]"), "P12 synthesizes exactly P01 through P11");
+check(institutionalCatalog.includes('role: "CROSS_PILLAR_SYNTHESIS"'), "Institution P12 is explicitly a cross-pillar synthesis");
+check(institutionalCatalog.includes("synthesizes_pillars: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]"), "Institution P12 synthesizes exactly P01 through P11");
 check(catalog.includes("role: \"DOMAIN_PILLAR\""), "lower pillars remain domain pillars");
 
 // Exactly six reusable sections are defined in the agreed order.
@@ -64,15 +75,15 @@ for (const id of ["analytics", "events-timeline", "evidence-market-dependencies"
 
 // Directory is scoped to an existing ACTIVE PTL subject.
 check(directory.includes("getPTLSubject(workspaceId, subjectId)"), "directory reads an existing PTL subject");
-check(directory.includes('loadedSubject.subject_type === "ACCOUNT"'), "directory recognizes Account subjects and skips the institution-bound claim projection");
-check(directory.includes("All twelve canonical pillar workspaces are available for this Account subject"), "directory exposes all twelve pillars for Account subjects");
-check(directory.includes("No institutional claim data is inherited"), "directory explicitly prevents cross-subject claim inheritance");
+check(directory.includes('loadedSubject.subject_type === "ACCOUNT"') && directory.includes("getPTLAccountClaims(workspaceId, subjectId)"), "directory uses the exact Account claim projection for Account subjects");
+check(directory.includes("Account-specific assessment domains are shown below.") && directory.includes("All twelve Account pillars are domain assessments."), "directory presents the dedicated twelve-pillar Account assessment model");
+check(workspace.includes("This profile does not inherit institutional claims or provider data from another subject."), "Account profile explicitly prevents cross-subject claim and provider inheritance");
 check(directory.includes("Subject claims not mapped"), "directory surfaces the missing account claim mapping without fabricating counts");
 check(directory.includes("loadedSubject.profile_status !== \"ACTIVE\""), "directory denies non-ACTIVE subjects");
 check(directory.includes("loadedSubject.workspace_id !== workspaceId"), "directory verifies workspace identity");
 check(directory.includes("loadedSubject.subject_id !== subjectId"), "directory verifies subject identity");
 check(directory.includes("getPTLInstitutionalClaims(workspaceId, subjectId)"), "directory reads existing subject-scoped canonical claims");
-check(directory.includes("PTL_PILLAR_PROFILES.map"), "directory renders the complete canonical pillar catalogue");
+check(directory.includes("pillarProfiles.map") && directory.includes("getPTLPillarProfilesForSubject"), "directory renders the subject-specific canonical pillar catalogue");
 check(directory.includes("claimsUnavailable ? null : pillarClaimCount(claims,"), "directory shows claim coverage only when the canonical projection is available");
 check(directory.includes("const pillarClaimCount =") || directory.includes("function pillarClaimCount("), "directory derives claim counts from the canonical projection");
 check(directory.includes("claimsUnavailable"), "directory handles unavailable claim projection without fabricating values");
@@ -161,7 +172,7 @@ for (const [label, field] of [
 ]) {
   check(workspace.includes(`["${label}", profileReadState.governanceHistory.${field}]`), `selected-claim governance displays ${field}`);
 }
-check(catalog.match(/example_claim_question:\s*"/g)?.length === 12, "all twelve pillars have a tailored example institutional claim question");
+check(institutionalCatalog.match(/example_claim_question:\s*"/g)?.length === 12, "all twelve Institution pillars have a tailored example claim question");
 check(workspace.includes("formatPresentationText(pillar.example_claim_question)"), "the selected pillar overview displays its tailored example question through the presentation formatter");
 check(!directory.includes("Profile version") && !presentation.includes("Profile version"), "pillar and institutional headers do not expose profile-version badges");
 check(!presentation.includes("Mapped Financial claim versions") && !presentation.includes("Mapped Trading claim versions") && !presentation.includes("Mapped Risk claim versions"), "institutional claim summaries use claim-entry language rather than version labels");

@@ -105,7 +105,7 @@ for (const invariant of [
 check(!presentation.includes("provider_account_id}"), "raw provider account identifier is never rendered");
 
 // The pillar workspace is the analytical destination, not the institution page.
-check(pillarDirectory.includes("PTL_PILLAR_PROFILES.map"), "the canonical twelve-pillar directory remains available");
+check(pillarDirectory.includes('getPTLPillarProfilesForSubject(subject?.subject_type ?? "INSTITUTION")'), "pillar directory selects the canonical subject-specific twelve-pillar catalogue");
 check(pillarWorkspace.includes("function PTLAnalyticsSection"), "pillar profiles retain canonical analytics");
 check(pillarWorkspace.includes("function PTLEventsTimelineSection"), "pillar profiles retain their canonical event timeline");
 check(pillarWorkspace.includes("function PTLEvidenceMarketDependenciesSection"), "pillar profiles retain evidence/market/dependency intelligence");
