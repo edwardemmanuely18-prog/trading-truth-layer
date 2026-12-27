@@ -46,6 +46,7 @@ import {
   type PTLSubjectDetail,
 } from "@/lib/public-trust-layer-api";
 import {
+  type PTLPillarDefinition,
   PTL_PILLAR_PROFILE_SECTIONS,
   formatPTLPillarLayer,
   getPTLPillarBySlug,
