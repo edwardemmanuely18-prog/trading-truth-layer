@@ -75,15 +75,15 @@ for (const id of ["analytics", "events-timeline", "evidence-market-dependencies"
 
 // Directory is scoped to an existing ACTIVE PTL subject.
 check(directory.includes("getPTLSubject(workspaceId, subjectId)"), "directory reads an existing PTL subject");
-check(directory.includes('loadedSubject.subject_type === "ACCOUNT"'), "directory recognizes Account subjects and skips the institution-bound claim projection");
-check(directory.includes("All twelve canonical pillar workspaces are available for this Account subject"), "directory exposes all twelve pillars for Account subjects");
-check(directory.includes("No institutional claim data is inherited"), "directory explicitly prevents cross-subject claim inheritance");
+check(directory.includes('loadedSubject.subject_type === "ACCOUNT"') && directory.includes("getPTLAccountClaims(workspaceId, subjectId)"), "directory uses the exact Account claim projection for Account subjects");
+check(directory.includes("Account-specific assessment domains are shown below.") && directory.includes("All twelve Account pillars are domain assessments."), "directory presents the dedicated twelve-pillar Account assessment model");
+check(workspace.includes("This profile does not inherit institutional claims or provider data from another subject."), "Account profile explicitly prevents cross-subject claim and provider inheritance");
 check(directory.includes("Subject claims not mapped"), "directory surfaces the missing account claim mapping without fabricating counts");
 check(directory.includes("loadedSubject.profile_status !== \"ACTIVE\""), "directory denies non-ACTIVE subjects");
 check(directory.includes("loadedSubject.workspace_id !== workspaceId"), "directory verifies workspace identity");
 check(directory.includes("loadedSubject.subject_id !== subjectId"), "directory verifies subject identity");
 check(directory.includes("getPTLInstitutionalClaims(workspaceId, subjectId)"), "directory reads existing subject-scoped canonical claims");
-check(directory.includes("PTL_PILLAR_PROFILES.map"), "directory renders the complete canonical pillar catalogue");
+check(directory.includes("pillarProfiles.map") && directory.includes("getPTLPillarProfilesForSubject"), "directory renders the subject-specific canonical pillar catalogue");
 check(directory.includes("claimsUnavailable ? null : pillarClaimCount(claims,"), "directory shows claim coverage only when the canonical projection is available");
 check(directory.includes("const pillarClaimCount =") || directory.includes("function pillarClaimCount("), "directory derives claim counts from the canonical projection");
 check(directory.includes("claimsUnavailable"), "directory handles unavailable claim projection without fabricating values");
