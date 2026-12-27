@@ -4,10 +4,9 @@
 -- Execute only after the read-only 025 preflight on an approved acceptance DB.
 BEGIN;
 
--- Provision a narrowly scoped, non-login SECURITY DEFINER owner.
--- The connecting schema owner is used only to create the role and transfer
--- ownership of the two forced-RLS recipient registry tables. All objects and
--- SECURITY DEFINER functions below are then created as the NOBYPASSRLS role.
+-- Provision a narrowly scoped, non-login SECURITY DEFINER role.
+-- The schema owner creates the role and grants only the role-switch needed for
+-- this migration. Existing parent table ownership is not transferred.
 DO $definer_setup$
 DECLARE
     v_definer_role constant text := 'ttl_ptl_file_access_definer';
@@ -37,9 +36,12 @@ BEGIN
     END IF;
 
     IF NOT pg_has_role(v_session_role,v_definer_role,'MEMBER') THEN
-        EXECUTE format('GRANT %I TO %I',v_definer_role,v_session_role);
+        EXECUTE format(
+            'GRANT %I TO %I WITH SET TRUE, ADMIN TRUE',
+            v_definer_role,v_session_role
+        );
     END IF;
-    IF NOT pg_has_role(v_session_role,v_definer_role,'MEMBER') THEN
+    IF NOT pg_has_role(v_session_role,v_definer_role,'SET') THEN
         RAISE EXCEPTION 'PTL_FILE_ACCESS_APPLY_SCHEMA_OWNER_CANNOT_SET_DEFINER_ROLE';
     END IF;
 
@@ -49,9 +51,8 @@ BEGIN
     SELECT pg_get_userbyid(c.relowner) INTO v_entity_owner
       FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
      WHERE n.nspname='public' AND c.relname='ttl_ptl_recipient_entities_v2';
-    IF v_registry_owner IS NULL OR v_entity_owner IS NULL
-       OR v_registry_owner NOT IN (v_session_role,v_definer_role)
-       OR v_entity_owner NOT IN (v_session_role,v_definer_role) THEN
+    IF v_registry_owner IS DISTINCT FROM v_session_role
+       OR v_entity_owner IS DISTINCT FROM v_session_role THEN
         RAISE EXCEPTION 'PTL_FILE_ACCESS_APPLY_RECIPIENT_TABLE_OWNER_MISMATCH';
     END IF;
 
@@ -60,23 +61,35 @@ BEGIN
         'GRANT REFERENCES ON TABLE public.workspaces,public.users,public.ttl_ptl_artifacts_v2 TO %I',
         v_definer_role
     );
-    IF v_registry_owner<>v_definer_role THEN
-        EXECUTE format(
-            'ALTER TABLE public.ttl_ptl_workspace_recipient_registrations_v2 OWNER TO %I',
-            v_definer_role
-        );
+
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_policies
+         WHERE schemaname='public'
+           AND tablename='ttl_ptl_workspace_recipient_registrations_v2'
+           AND policyname='ttl_ptl_file_consumer_registration_read_v2'
+    ) THEN
+        EXECUTE 'CREATE POLICY ttl_ptl_file_consumer_registration_read_v2
+                 ON public.ttl_ptl_workspace_recipient_registrations_v2
+                 FOR SELECT TO PUBLIC
+                 USING (current_user=''ttl_ptl_file_access_definer'')';
     END IF;
-    IF v_entity_owner<>v_definer_role THEN
-        EXECUTE format(
-            'ALTER TABLE public.ttl_ptl_recipient_entities_v2 OWNER TO %I',
-            v_definer_role
-        );
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_policies
+         WHERE schemaname='public'
+           AND tablename='ttl_ptl_recipient_entities_v2'
+           AND policyname='ttl_ptl_file_consumer_entity_read_v2'
+    ) THEN
+        EXECUTE 'CREATE POLICY ttl_ptl_file_consumer_entity_read_v2
+                 ON public.ttl_ptl_recipient_entities_v2
+                 FOR SELECT TO PUBLIC
+                 USING (current_user=''ttl_ptl_file_access_definer'')';
     END IF;
 END;
 $definer_setup$;
 
--- From here onward, every newly created object and SECURITY DEFINER routine is
--- owned by the isolated, non-login, non-BYPASSRLS role.
+-- Switch only this migration transaction to the NOBYPASSRLS role. The session
+-- identity remains the schema owner for auditing and the role can operate only
+-- with the grants above plus objects it creates itself.
 SET LOCAL ROLE ttl_ptl_file_access_definer;
 
 DO $guard$
@@ -239,14 +252,6 @@ BEGIN
     EXECUTE format(
         'CREATE POLICY ttl_ptl_file_events_workspace_scope_v2 ON public.ttl_ptl_artifact_access_events_v2 FOR ALL TO PUBLIC USING (current_user=%L OR workspace_id=NULLIF(current_setting(''ttl.workspace_id'',true),'''')::integer) WITH CHECK (current_user=%L OR workspace_id=NULLIF(current_setting(''ttl.workspace_id'',true),'''')::integer)',
         v_owner,v_owner
-    );
-    EXECUTE format(
-        'CREATE POLICY ttl_ptl_file_consumer_registration_read_v2 ON public.ttl_ptl_workspace_recipient_registrations_v2 FOR SELECT TO PUBLIC USING (current_user=%L)',
-        v_owner
-    );
-    EXECUTE format(
-        'CREATE POLICY ttl_ptl_file_consumer_entity_read_v2 ON public.ttl_ptl_recipient_entities_v2 FOR SELECT TO PUBLIC USING (current_user=%L)',
-        v_owner
     );
 END;
 $policies$;
