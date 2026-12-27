@@ -597,7 +597,7 @@ def post_ptl_recipient_file_access_request(
     workspace_id: int,
     payload: PTLArtifactFileAccessRequestCreate,
     db: Session = Depends(get_db),
-    access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.governance.recipient_grants.create")),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.governance.publications.request_approval")),
     commercial_entitlement_access_1: V2WorkspaceAuthorization = Depends(_PTL_DISCLOSURE_MANAGE),
 ):
     try:
