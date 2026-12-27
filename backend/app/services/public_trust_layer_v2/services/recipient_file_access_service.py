@@ -140,6 +140,13 @@ def list_file_access_requests(
         query = query.filter(PTLArtifactAccessRequestV2.request_status == status)
     rows = query.order_by(PTLArtifactAccessRequestV2.created_at.desc()).limit(bounded_limit).all()
     request_ids = [req.request_id for req, _registration, _entity in rows]
+    for request_id in request_ids:
+        chain_valid = db.execute(
+            text("SELECT public.ttl_ptl_verify_recipient_file_access_event_chain_v2(:workspace_id,:request_id)"),
+            {"workspace_id": workspace_id, "request_id": str(request_id)},
+        ).scalar_one()
+        if chain_valid is not True:
+            raise PTLFileAccessError("Recipient file-access audit-chain verification failed.")
     event_rows = (
         db.query(PTLArtifactAccessEventV2)
         .filter(
