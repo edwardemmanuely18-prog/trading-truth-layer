@@ -184,6 +184,7 @@ export default function MT5EnrollmentDesktopPanel({
 
   async function createAndAcquire(): Promise<void> {
     if (busy) return;
+    let createdConnectionId: string | null = null;
     if (connectionId) {
       await synchronizeExisting();
       return;
@@ -214,6 +215,7 @@ export default function MT5EnrollmentDesktopPanel({
         credentials: {},
       });
       if (!created?.id) throw new Error("TTL did not return a valid Provider Connection ID.");
+      createdConnectionId = created.id;
       setConnectionId(created.id);
       setStage("created");
       await bindDesktopAgentToProviderConnection(workspaceId, created.id, {
@@ -235,7 +237,7 @@ export default function MT5EnrollmentDesktopPanel({
     } catch (error) {
       setNotice({
         tone: "error",
-        message: `${errorMessage(error)}${connectionId || stage === "created" ? " The Provider Connection remains recorded; use Retry initial synchronization after correcting the Agent/session issue." : ""}`,
+        message: `${errorMessage(error)}${connectionId || createdConnectionId ? " The Provider Connection remains recorded; use Retry initial synchronization after correcting the Agent/session issue." : ""}`,
       });
     } finally {
       setBusy(false);
