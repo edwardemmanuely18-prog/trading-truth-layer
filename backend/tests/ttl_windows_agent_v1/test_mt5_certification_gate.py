@@ -202,7 +202,7 @@ def test_mt5_command_selection_uses_select_only_agent_table_privileges(monkeypat
         "build_desktop_agent_binding",
         lambda **_kwargs: {
             "provider_readiness": {"status": "native_session_attached"},
-            "account": {"connection_state": "connected"},
+            "account": {"connection_state": "connected", "environment": "demo"},
         },
     )
     db = _SelectOnlyDb()
