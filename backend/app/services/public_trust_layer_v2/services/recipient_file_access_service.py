@@ -195,13 +195,24 @@ def decide_file_access_request(db: Session, *, workspace_id: int, request_id: UU
         ).with_for_update().first())
         if registration is None or registration.lifecycle_state != "VERIFIED" or registration.suspended_at or registration.revoked_at:
             raise PTLFileAccessError("Recipient registration is no longer verified and active.")
-        if registration.audience_class != "ALLOCATOR" or registration.identity_assurance_level not in {"DOCUMENTED", "REGISTRY_CONFIRMED"}:
+        if (
+            registration.audience_class != "ALLOCATOR"
+            or registration.identity_assurance_level not in {"DOCUMENTED", "REGISTRY_CONFIRMED"}
+            or registration.verified_by_user_id is None
+            or registration.verified_by_user_id == registration.created_by_user_id
+            or registration.verified_at is None
+            or not registration.evidence_source_type
+            or not registration.evidence_reference
+            or not re.fullmatch(r"[0-9a-f]{64}", str(registration.evidence_sha256 or "").lower())
+        ):
             raise PTLFileAccessError("Recipient is no longer eligible for allocator file access.")
         entity = db.query(PTLRecipientEntityV2).filter(PTLRecipientEntityV2.recipient_entity_id == registration.recipient_entity_id).first()
         if entity is None:
             raise PTLFileAccessError("Canonical recipient identity was not found.")
         row.request_status, row.approver_user_id = decision, approver_user_id
         row.decision_reason, row.decided_at = reason, _now()
+        # Flush the decision before event/grant insert triggers inspect request state.
+        db.flush()
         _event(db, workspace_id=workspace_id, request_id=request_id,
                event_type=decision, actor_user_id=approver_user_id, payload={"reason": reason})
         token = None
