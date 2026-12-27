@@ -17,6 +17,7 @@ import {
 import WorkspaceRequestFailureNotice from "@/components/WorkspaceRequestFailureNotice";
 import {
   getPTLInstitutionalClaims,
+  getPTLAccountClaims,
   getPTLInstitutionalClaimVersionTrustIntelligenceAnalytics,
   getPTLInstitutionalClaimVersionEventsTimeline,
   getPTLInstitutionalClaimVersionAnalytics,
@@ -28,6 +29,8 @@ import {
   getPTLClaimHistoricalProfileIntelligence,
   getPTLSubject,
   type PTLInstitutionalClaim,
+  type PTLAccountClaim,
+  type PTLAccountClaimsProjection,
   type PTLInstitutionalClaimPillar,
   type PTLInstitutionalClaimsProjection,
   type PTLInstitutionalClaimVersionTIAnalyticsProjection,
@@ -47,6 +50,7 @@ import {
   formatPTLPillarLayer,
   getPTLPillarBySlug,
   getPTLPillarDirectoryHref,
+  getPTLPillarProfilesForSubject,
 } from "@/lib/ptl-pillar-profiles";
 
 type Props = { workspaceId: number; subjectId: string; pillarSlug: string };
@@ -56,6 +60,7 @@ type PTLPillarProfileLoadState = {
   loading: boolean;
   subject: PTLSubjectDetail | null;
   claimsProjection: PTLInstitutionalClaimsProjection | null;
+  accountClaimsProjection: PTLAccountClaimsProjection | null;
   claimsSectionUnavailable: boolean;
   error: Error | null;
 };
@@ -1673,6 +1678,179 @@ function PTLEventsTimelineSection({
   );
 }
 
+
+function PTLAccountMappedClaimCard({
+  claim,
+  workspaceId,
+  contextual = false,
+}: {
+  claim: PTLAccountClaim;
+  workspaceId: number;
+  contextual?: boolean;
+}) {
+  const href = claim.claim_id && claim.version_number > 0
+    ? `/workspace/${workspaceId}/ucs/${claim.claim_id}?version_number=${claim.version_number}`
+    : null;
+  return (
+    <article className="rounded-xl border border-slate-200 bg-white p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <StatusPill tone={contextual ? "amber" : "slate"}>{contextual ? "Contextual only" : "Direct Account scope"}</StatusPill>
+          <StatusPill>{displayLabel(claim.lifecycle)}</StatusPill>
+          <StatusPill>{displayLabel(claim.visibility)}</StatusPill>
+        </div>
+        <span className="text-[9px] text-slate-500">Claim {claim.claim_number ?? claim.claim_id ?? "—"} · v{claim.version_number}</span>
+      </div>
+      <h3 className="mt-2 text-sm font-semibold text-slate-950">{formatPresentationText(claim.name)}</h3>
+      <p className="mt-1 text-[10px] leading-4 text-slate-600">
+        {displayLabel(claim.claim_type)} · {displayLabel(claim.account_scope_attribution)}
+      </p>
+      {contextual ? (
+        <p className="mt-2 text-[10px] leading-4 text-amber-900">
+          This version is aggregate, mixed-source or unresolved for this Account. It is not counted as direct Account evidence.
+        </p>
+      ) : null}
+      {href ? (
+        <div className="mt-3 flex justify-end">
+          <Link href={href} className="text-[10px] font-semibold text-blue-700 hover:underline">Open canonical claim version</Link>
+        </div>
+      ) : null}
+    </article>
+  );
+}
+
+function PTLAccountPillarProfileWorkspace({
+  workspaceId,
+  subjectId,
+  subject,
+  pillar,
+  projection,
+  claimsUnavailable,
+}: {
+  workspaceId: number;
+  subjectId: string;
+  subject: PTLSubjectDetail;
+  pillar: PTLPillarDefinition;
+  projection: PTLAccountClaimsProjection | null;
+  claimsUnavailable: boolean;
+}) {
+  const directoryHref = getPTLPillarDirectoryHref(workspaceId, subjectId);
+  const subjectHref = `/workspace/${workspaceId}/public-trust-layer/institutional-profile-access/${encodeURIComponent(subjectId)}`;
+  const pillarProjection = projection?.pillars.find((item) => item.pillar_number === pillar.pillar_number) ?? null;
+  const directClaims = pillarProjection?.claims ?? [];
+  const contextualClaims = pillarProjection?.contextual_claims ?? [];
+  const account = projection?.account ?? null;
+  const profileSections = PTL_PILLAR_PROFILE_SECTIONS;
+
+  return (
+    <div className="space-y-5">
+      <header className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-3">
+          <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-slate-500">PTL · Account · P{String(pillar.pillar_number).padStart(2, "0")}</div>
+          <StatusPill>Domain pillar · Read only</StatusPill>
+        </div>
+        <div className="p-5 sm:p-6">
+          <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">Workspace {workspaceId} · Account subject</div>
+          <h1 className="mt-2 text-2xl font-semibold tracking-tight text-slate-950">{pillar.title}</h1>
+          <p className="mt-2 max-w-4xl text-sm leading-6 text-slate-600">{pillar.purpose}</p>
+          <div className="mt-4 flex flex-wrap gap-2">
+            <span className="rounded-lg bg-slate-100 px-3 py-2 text-[10px] font-semibold text-slate-700">Subject: {subject.display_name}</span>
+            <span className="rounded-lg bg-slate-100 px-3 py-2 text-[10px] font-semibold text-slate-700">{directClaims.length} direct mapped claim versions</span>
+            <span className="rounded-lg bg-slate-100 px-3 py-2 text-[10px] font-semibold text-slate-700">{contextualClaims.length} contextual references</span>
+          </div>
+          <div className="mt-4 flex flex-wrap gap-2">
+            <Link href={directoryHref} className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-[10px] font-semibold text-slate-700 hover:bg-slate-50"><ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" /> All Account pillars</Link>
+            <Link href={subjectHref} className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-[10px] font-semibold text-slate-700 hover:bg-slate-50">Account profile</Link>
+          </div>
+          {pillar.pillar_number === 12 ? (
+            <p className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs leading-5 text-slate-700">
+              Account P12 is Connectivity, Reconciliation & Audit. It is a domain assessment and does not invoke Institutional Trust Intelligence.
+            </p>
+          ) : null}
+        </div>
+      </header>
+
+      <nav aria-label="Six Account pillar profile sections" className="sticky top-0 z-20 flex gap-1 overflow-x-auto rounded-xl border border-slate-200 bg-white/95 p-1.5 shadow-sm backdrop-blur">
+        {profileSections.map((section) => (
+          <a key={section.id} href={`#account-${section.id}`} className="shrink-0 rounded-lg px-3 py-2 text-[10px] font-semibold text-slate-600 hover:bg-slate-100 hover:text-slate-950">{section.number} · {section.title}</a>
+        ))}
+      </nav>
+
+      <section id="account-overview" className="scroll-mt-28 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+        <div className="text-[9px] font-bold uppercase tracking-[0.14em] text-blue-700">01 · Overview</div>
+        <h2 className="mt-1 text-base font-semibold text-slate-950">{pillar.title}</h2>
+        <p className="mt-1 text-xs leading-5 text-slate-600">{pillar.example_claim_question}</p>
+        <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="rounded-xl border border-slate-200 p-3"><div className="text-[9px] font-bold uppercase text-slate-500">Account identity</div><div className="mt-1 text-xs font-semibold text-slate-950">{account?.workspace_account_id ?? subject.workspace_account_id ?? "Not linked"}</div></div>
+          <div className="rounded-xl border border-slate-200 p-3"><div className="text-[9px] font-bold uppercase text-slate-500">Provider / platform</div><div className="mt-1 text-xs font-semibold text-slate-950">{account ? `${account.provider_name} · ${account.platform ?? "Platform not reported"}` : "Not reported"}</div></div>
+          <div className="rounded-xl border border-slate-200 p-3"><div className="text-[9px] font-bold uppercase text-slate-500">Environment / identity</div><div className="mt-1 text-xs font-semibold text-slate-950">{account ? `${displayLabel(account.environment)} · ${displayLabel(account.identity_state)}` : "Not reported"}</div></div>
+          <div className="rounded-xl border border-slate-200 p-3"><div className="text-[9px] font-bold uppercase text-slate-500">Provider reference</div><div className="mt-1 text-xs font-semibold text-slate-950">{account?.provider_account_reference_masked ?? "Not reported"}</div></div>
+        </div>
+        <div className="mt-4 flex flex-wrap gap-2">
+          {pillar.canonical_examples.map((item) => <span key={item} className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[10px] text-slate-700">{formatPresentationText(item)}</span>)}
+        </div>
+        <p className="mt-4 text-[10px] leading-5 text-slate-500">Source bindings: {account?.source_binding_count ?? "Not reported"}. Account identity and connectivity are read from Institutional Source Topology. Provider account references remain masked.</p>
+      </section>
+
+      <section id="account-analytics" className="scroll-mt-28 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+        <div className="text-[9px] font-bold uppercase tracking-[0.14em] text-blue-700">02 · Analytics</div>
+        <h2 className="mt-1 text-base font-semibold text-slate-950">Account-scoped analytical outputs</h2>
+        <p className="mt-2 text-xs leading-5 text-slate-600">No dedicated Account pillar analytics projection is currently exposed for this domain. PTL does not compute analytics from claim counts or reuse Institution metrics.</p>
+        <StatusPill tone="amber">Account analytics projection unavailable</StatusPill>
+      </section>
+
+      <section id="account-events-timeline" className="scroll-mt-28 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+        <div className="text-[9px] font-bold uppercase tracking-[0.14em] text-blue-700">03 · Events Timeline</div>
+        <h2 className="mt-1 text-base font-semibold text-slate-950">Account event history</h2>
+        <p className="mt-2 text-xs leading-5 text-slate-600">An exact Account-subject Temporal Trust projection is not yet available. Events are not inferred from workspace-wide activity or Institution-linked timelines.</p>
+        <StatusPill tone="amber">Exact Account timeline unavailable</StatusPill>
+      </section>
+
+      <section id="account-evidence-market-dependencies" className="scroll-mt-28 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+        <div className="text-[9px] font-bold uppercase tracking-[0.14em] text-blue-700">04 · Evidence, Market & Dependencies</div>
+        <h2 className="mt-1 text-base font-semibold text-slate-950">Evidence and source attribution</h2>
+        <p className="mt-2 text-xs leading-5 text-slate-600">Direct claim mappings require explicit Account scope. Aggregate, mixed Account/IEC and unresolved legacy scopes are retained as contextual references and do not increase direct mapped-claim counts.</p>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <div className="rounded-xl border border-slate-200 p-3"><div className="text-[9px] font-bold uppercase text-slate-500">Direct claim versions</div><div className="mt-1 text-xl font-semibold text-slate-950">{projection?.total_direct_mapped_claim_versions ?? 0}</div></div>
+          <div className="rounded-xl border border-slate-200 p-3"><div className="text-[9px] font-bold uppercase text-slate-500">Contextual claim versions</div><div className="mt-1 text-xl font-semibold text-slate-950">{projection?.total_contextual_claim_versions ?? 0}</div></div>
+        </div>
+        {projection?.mapping_notice ? <p className="mt-3 text-[10px] leading-5 text-slate-500">{projection.mapping_notice}</p> : null}
+      </section>
+
+      <section id="account-investigations" className="scroll-mt-28 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+        <div className="text-[9px] font-bold uppercase tracking-[0.14em] text-blue-700">05 · Investigations</div>
+        <h2 className="mt-1 text-base font-semibold text-slate-950">Account-related investigations</h2>
+        <p className="mt-2 text-xs leading-5 text-slate-600">No case projection is attached to this canonical Account subject yet. Workspace investigations are not shown unless an explicit Account relationship and case-level authorization establish the association.</p>
+        <StatusPill tone="amber">Exact Account investigation mapping unavailable</StatusPill>
+      </section>
+
+      <section id="account-claim-governance" className="scroll-mt-28 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div><div className="text-[9px] font-bold uppercase tracking-[0.14em] text-blue-700">06 · Claim Governance</div><h2 className="mt-1 text-base font-semibold text-slate-950">Canonical Account-scoped claims</h2></div>
+          <StatusPill>{directClaims.length} direct</StatusPill>
+        </div>
+        {claimsUnavailable ? (
+          <div role="status" className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-950">The Account claim projection is unavailable. No claim data has been inferred.</div>
+        ) : directClaims.length ? (
+          <div className="mt-3 space-y-2">{directClaims.map((claim) => <PTLAccountMappedClaimCard key={`${claim.claim_id ?? "unassigned"}-${claim.version_number}`} claim={claim} workspaceId={workspaceId} />)}</div>
+        ) : <p className="mt-3 text-xs text-slate-600">No direct Account-scoped claim versions were returned for this pillar.</p>}
+        {contextualClaims.length ? (
+          <div className="mt-5">
+            <h3 className="text-xs font-semibold text-slate-900">Contextual references · not direct Account evidence</h3>
+            <p className="mt-1 text-[10px] leading-4 text-slate-600">These claims mention the Account in a broader or unresolved context. They are displayed separately and are excluded from direct mapped counts.</p>
+            <div className="mt-3 space-y-2">{contextualClaims.map((claim) => <PTLAccountMappedClaimCard key={`${claim.claim_id ?? "unassigned"}-${claim.version_number}`} claim={claim} workspaceId={workspaceId} contextual />)}</div>
+          </div>
+        ) : null}
+        {projection?.claim_scan.may_have_more ? <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-2 text-[10px] leading-5 text-amber-950">The canonical claim scan reached its candidate limit and may contain more matching versions.</p> : null}
+      </section>
+
+      <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-3 text-[10px] leading-5 text-blue-950">
+        PTL is read-only. Claim Operations remains authoritative for claim lifecycle and versions. Claim-type relevance mapping is not a pillar assessment, verification, ownership determination, evidence-sufficiency outcome or trust score.
+      </div>
+    </div>
+  );
+}
+
 export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pillarSlug }: Props) {
   const pillar = useMemo(() => getPTLPillarBySlug(pillarSlug), [pillarSlug]);
   const loadKey = `${workspaceId}:${subjectId}`;
@@ -1681,6 +1859,7 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
     loading: true,
     subject: null,
     claimsProjection: null,
+    accountClaimsProjection: null,
     claimsSectionUnavailable: false,
     error: null,
   });
@@ -1727,22 +1906,26 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
         }
 
         let loadedClaims: PTLInstitutionalClaimsProjection | null = null;
+        let loadedAccountClaims: PTLAccountClaimsProjection | null = null;
         let loadedClaimsUnavailable = false;
-        if (selected.subject_type === "ACCOUNT") {
-          // The current Claim Operations projection is institution/IEC-bound.
-          // Account pillars load their shared shell without borrowing institution claims.
-          loadedClaimsUnavailable = true;
-        } else {
-          try {
+        try {
+          if (selected.subject_type === "ACCOUNT") {
+            const projection = await getPTLAccountClaims(workspaceId, subjectId);
+            if (projection.workspace_id === workspaceId && projection.subject_id === subjectId && projection.subject_type === "ACCOUNT") {
+              loadedAccountClaims = projection;
+            } else {
+              loadedClaimsUnavailable = true;
+            }
+          } else {
             const projection = await getPTLInstitutionalClaims(workspaceId, subjectId);
             if (projection.workspace_id === workspaceId && projection.subject_id === subjectId) {
               loadedClaims = projection;
             } else {
               loadedClaimsUnavailable = true;
             }
-          } catch {
-            loadedClaimsUnavailable = true;
           }
+        } catch {
+          loadedClaimsUnavailable = true;
         }
 
         if (!active) return;
@@ -1751,6 +1934,7 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
           loading: false,
           subject: selected,
           claimsProjection: loadedClaims,
+          accountClaimsProjection: loadedAccountClaims,
           claimsSectionUnavailable: loadedClaimsUnavailable,
           error: null,
         });
@@ -1761,6 +1945,7 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
           loading: false,
           subject: null,
           claimsProjection: null,
+          accountClaimsProjection: null,
           claimsSectionUnavailable: false,
           error: reason instanceof Error ? reason : new Error("The pillar profile could not be loaded."),
         });
@@ -1771,6 +1956,12 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
 
     return () => { active = false; };
   }, [workspaceId, subjectId, loadKey]);
+
+  const currentAccountClaimsProjection = loadState.key === loadKey ? loadState.accountClaimsProjection : null;
+  const currentSubject = loadState.key === loadKey ? loadState.subject : null;
+  const accountPillar = pillar && currentSubject?.subject_type === "ACCOUNT"
+    ? getPTLPillarProfilesForSubject("ACCOUNT").find((item) => item.slug === pillarSlug) ?? null
+    : null;
 
   const currentClaimsProjection = loadState.key === loadKey ? loadState.claimsProjection : null;
   const availableClaimsForPillar = useMemo(() => {
@@ -2008,6 +2199,19 @@ export default function PTLPillarProfileWorkspace({ workspaceId, subjectId, pill
   if (!pillar) {
     return <WorkspaceRequestFailureNotice error={new Error("The requested pillar is not part of the canonical 12-pillar taxonomy.")} areaLabel="the PTL pillar profile" />;
   }
+  if (!loading && !error && currentSubject?.subject_type === "ACCOUNT" && accountPillar) {
+    return (
+      <PTLAccountPillarProfileWorkspace
+        workspaceId={workspaceId}
+        subjectId={subjectId}
+        subject={currentSubject}
+        pillar={accountPillar}
+        projection={currentAccountClaimsProjection}
+        claimsUnavailable={claimsSectionUnavailable}
+      />
+    );
+  }
+
   if (loading) {
     return (
       <div role="status" aria-live="polite" aria-busy="true" className="rounded-2xl border border-slate-200 bg-white p-8 text-sm text-slate-500">
