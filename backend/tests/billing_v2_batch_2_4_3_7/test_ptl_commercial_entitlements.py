@@ -27,6 +27,7 @@ OPS = {
     "trust_disclosure_read": "feature.public_trust.trust_disclosure.read",
     "reports_publish": "feature.public_trust.institutional_reports.publish",
     "disclosure_manage": "feature.public_trust.disclosure.manage",
+    "account_subject_manage": "feature.public_trust.account_subject.manage",
 }
 ALL_KEYS = set(PAGE.values()) | set(OPS.values())
 FORBIDDEN = {"feature.public_trust.verification.read", "feature.public_trust.advanced_distribution", "feature.public_trust.api"}
@@ -66,6 +67,7 @@ def test_ptl_mapping_contracts_are_exact_d05_page_and_operation_targets():
         OPS["trust_disclosure_read"]: ("operation", "public_trust_layer:trust_disclosure.read"),
         OPS["reports_publish"]: ("operation", "public_trust_layer:institutional_reports.publish"),
         OPS["disclosure_manage"]: ("operation", "public_trust_layer:disclosure.manage"),
+        OPS["account_subject_manage"]: ("operation", "public_trust_layer:account_subject.manage"),
     }
     assert PTL_ENTITLEMENT_RESOURCE_MAPPINGS == expected
     assert not (FORBIDDEN & set(PTL_ENTITLEMENT_RESOURCE_MAPPINGS))
