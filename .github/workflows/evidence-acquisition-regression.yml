@@ -9,6 +9,11 @@ on:
     branches:
       - main
     paths:
+      - "backend/app/api/routes/ttl_windows_agent_v1.py"
+      - "backend/app/api/routes/provider_connections.py"
+      - "backend/app/api/acquisition_entitlement.py"
+      - "backend/tests/ttl_windows_agent_v1/**"
+      - "backend/tests/provider_connections/test_desktop_agent_binding.py"
       - "backend/app/api/routes/evidence_acquisition.py"
       - "backend/app/services/evidence_acquisition/**"
       - "backend/app/services/provider_connections/persistence/**"
