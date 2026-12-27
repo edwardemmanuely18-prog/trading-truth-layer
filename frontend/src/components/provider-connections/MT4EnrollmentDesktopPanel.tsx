@@ -30,6 +30,7 @@ export default function MT4EnrollmentDesktopPanel({
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
+  const [originCopyState, setOriginCopyState] = useState<"idle" | "copied" | "failed">("idle");
 
   async function createConnection() {
     if (creating || created) return;
@@ -99,6 +100,24 @@ export default function MT4EnrollmentDesktopPanel({
     } catch {
       setCopyState("failed");
       setError("Clipboard access was unavailable. Select and copy the BridgeURL from the read-only field below.");
+    }
+  }
+
+  async function copyWebRequestOrigin() {
+    const bridgeUrl = created?.bridge_endpoint?.trim();
+    if (!bridgeUrl) {
+      setOriginCopyState("failed");
+      setError("TTL did not return the public MT4 BridgeURL.");
+      return;
+    }
+    try {
+      const origin = new URL(bridgeUrl).origin;
+      await navigator.clipboard.writeText(origin);
+      setOriginCopyState("copied");
+      setError("");
+    } catch {
+      setOriginCopyState("failed");
+      setError("Could not copy the WebRequest origin. Select the origin from the read-only field below.");
     }
   }
 
@@ -204,11 +223,47 @@ export default function MT4EnrollmentDesktopPanel({
                 aria-describedby="mt4-bridge-url-help"
               />
               <p id="mt4-bridge-url-help" className="mt-2 text-[10px] leading-4 text-slate-500">
-                This exact URL is already embedded in your personalized EA. Add the same HTTPS origin (without the path) to MT4&apos;s Allow WebRequest list. The private pairing token is not displayed here.
+                This full endpoint is already embedded in your personalized EA. The private pairing token is not displayed here.
               </p>
               {copyState === "copied" ? (
                 <p className="mt-1 text-[10px] font-medium text-emerald-700" role="status">BridgeURL copied to clipboard.</p>
               ) : null}
+              {(() => {
+                let origin = "";
+                try {
+                  origin = new URL(created.bridge_endpoint as string).origin;
+                } catch {
+                  origin = "";
+                }
+                return origin ? (
+                  <div className="mt-3 border-t border-slate-200 pt-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label htmlFor="mt4-webrequest-origin" className="text-[10px] font-semibold uppercase tracking-wide text-slate-600">
+                        MT4 WebRequest allowlist origin
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => void copyWebRequestOrigin()}
+                        className="inline-flex min-h-8 items-center justify-center rounded-md border border-slate-300 bg-white px-3 text-[10px] font-semibold text-slate-700 hover:bg-slate-100"
+                      >
+                        {originCopyState === "copied" ? "Copied" : "Copy allowlist origin"}
+                      </button>
+                    </div>
+                    <input
+                      id="mt4-webrequest-origin"
+                      type="text"
+                      readOnly
+                      spellCheck={false}
+                      value={origin}
+                      onFocus={(event) => event.currentTarget.select()}
+                      className="mt-2 min-h-10 w-full rounded-md border border-slate-200 bg-white px-3 py-2 font-mono text-[11px] text-slate-800"
+                    />
+                    {originCopyState === "copied" ? (
+                      <p className="mt-1 text-[10px] font-medium text-emerald-700" role="status">WebRequest origin copied. Paste this into MT4&apos;s Allow WebRequest list.</p>
+                    ) : null}
+                  </div>
+                ) : null;
+              })()}
             </div>
           ) : (
             <p className="mt-3 text-[10px] text-amber-700" role="status">
