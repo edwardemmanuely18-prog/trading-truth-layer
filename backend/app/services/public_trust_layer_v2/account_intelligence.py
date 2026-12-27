@@ -108,6 +108,8 @@ def classify_account_claim_scope(
             or native_values[0] != native_account_id
         ):
             return "UNRESOLVED_ACCOUNT_SCOPE"
+        if native_values and not native_account_id_is_unique:
+            return "UNRESOLVED_NATIVE_IDENTIFIER_COLLISION"
         return "DIRECT_ACCOUNT_SCOPE"
 
     # Legacy claims predate the canonical workspace-account boundary. They
