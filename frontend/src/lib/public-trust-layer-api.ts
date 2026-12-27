@@ -468,6 +468,60 @@ export type PTLInstitutionalClaim = {
   tvs_verification?: PTLInstitutionalClaimTVSSummary | null;
 };
 
+export type PTLAccountClaim = PTLInstitutionalClaim & {
+  canonical_claim_pillar_number: number;
+  account_scope_attribution: string;
+  direct_account_evidence: boolean;
+  mapping_basis: "CANONICAL_CLAIM_TYPE_RELEVANCE_ONLY";
+  assessment_status: "NOT_ASSESSED_BY_PTL";
+};
+
+export type PTLAccountPillar = {
+  pillar_number: number;
+  pillar_key: string;
+  slug: string;
+  title: string;
+  layer: string;
+  purpose: string;
+  examples: string[];
+  role: "DOMAIN_PILLAR";
+  synthesis_of_pillars: [];
+  mapped_claim_count: number;
+  claims: PTLAccountClaim[];
+  contextual_claim_count: number;
+  contextual_claims: PTLAccountClaim[];
+  mapping_basis: "CANONICAL_CLAIM_TYPE_RELEVANCE_ONLY";
+  assessment_status: "NOT_ASSESSED_BY_PTL";
+};
+
+export type PTLAccountClaimsProjection = {
+  workspace_id: number;
+  subject_id: string;
+  subject_type: "ACCOUNT";
+  account: {
+    workspace_account_id: string;
+    provider_id: string;
+    provider_name: string;
+    platform: string | null;
+    environment: string;
+    account_type: string | null;
+    currency: string | null;
+    identity_state: string;
+    provider_account_reference_masked: string | null;
+    source_binding_count: number;
+  };
+  availability: "AVAILABLE" | "NO_DIRECT_MATCHING_RECORDS";
+  total_direct_mapped_claim_versions: number;
+  total_contextual_claim_versions: number;
+  pillar_count: 12;
+  pillars: PTLAccountPillar[];
+  trust_intelligence_role: null;
+  trust_intelligence_synthesizes_pillars: [];
+  claim_scan: { candidate_limit: number; may_have_more: boolean };
+  mapping_notice: string;
+  generated_at: string;
+};
+
 export type PTLInstitutionalClaimTVSDetail = {
   availability: "CANONICAL_VERIFICATION_AVAILABLE" | "CANONICAL_VERIFICATION_UNAVAILABLE" | "NOT_IN_LOCKED_PUBLIC_SCOPE";
   authority: "TVS";
@@ -969,6 +1023,21 @@ export function getPTLInstitutionalClaims(
 ): Promise<PTLInstitutionalClaimsProjection> {
   return apiFetch<PTLInstitutionalClaimsProjection>(
     institutionalIntelligencePath(workspaceId, subjectId, "claims"),
+    { method: "GET", cache: "no-store" },
+  );
+}
+
+function accountIntelligencePath(workspaceId: number, subjectId: string, section: string): string {
+  if (!subjectId.trim()) throw new Error("An Account PTL subject ID is required.");
+  return `${workspaceRoot(workspaceId)}/subjects/${encodeURIComponent(subjectId)}/account-intelligence/${section}`;
+}
+
+export function getPTLAccountClaims(
+  workspaceId: number,
+  subjectId: string,
+): Promise<PTLAccountClaimsProjection> {
+  return apiFetch<PTLAccountClaimsProjection>(
+    accountIntelligencePath(workspaceId, subjectId, "claims"),
     { method: "GET", cache: "no-store" },
   );
 }
