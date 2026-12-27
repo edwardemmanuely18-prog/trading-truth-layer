@@ -32,6 +32,9 @@ function parseFeedbackTimestamp(value: FeedbackTimestamp): Date | null {
     }
   }
 
+  // JavaScript Date stores milliseconds; truncate excess precision before parsing.
+  normalized = normalized.replace(/(\.\d{3})\d+(?=(?:Z|[+-]\d{2}:?\d{2})?$)/i, "$1");
+
   const parsed = new Date(normalized);
   return Number.isNaN(parsed.getTime()) ? null : parsed;
 }
