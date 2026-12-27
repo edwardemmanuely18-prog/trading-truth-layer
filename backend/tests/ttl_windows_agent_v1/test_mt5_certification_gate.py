@@ -40,8 +40,8 @@ def test_mt5_acquire_is_blocked_before_enqueue_when_adapter_is_not_certified(mon
     gate_calls = []
     enqueue_calls = []
 
-    def _deny(db, *, workspace_id, engine_key, provider_code):
-        gate_calls.append((db, workspace_id, engine_key, provider_code))
+    def _deny(db, *, workspace_id, engine_key, provider_code, adapter_key):
+        gate_calls.append((db, workspace_id, engine_key, provider_code, adapter_key))
         raise HTTPException(
             status_code=503,
             detail={"code": "acquisition_adapter_not_certified"},
@@ -76,7 +76,10 @@ def test_mt5_acquire_is_blocked_before_enqueue_when_adapter_is_not_certified(mon
         )
 
     assert exc_info.value.status_code == 503
-    assert gate_calls == [(db, 41, "desktop_trading", "mt5")]
+    assert gate_calls == [(
+        db, 41, "desktop_trading", "mt5",
+        acquisition_entitlement.MT5_WINDOWS_AGENT_ADAPTER_KEY,
+    )]
     assert enqueue_calls == []
     assert db.commits == 0
 
@@ -120,23 +123,42 @@ def test_mt5_precreate_verify_does_not_require_adapter_certification(monkeypatch
     assert gate_calls == []
     assert db.commits == 1
 
-def test_live_provider_connections_does_not_dispatch_agent_mt5_acquisition():
+def test_live_provider_connections_mounts_only_the_mt5_agent_surface():
     from pathlib import Path
 
-    mounted_paths = {
-        route.path
-        for route in provider_routes.router.routes
-        if hasattr(route, "path")
+    mounted_agent_names = {
+        route.name for route in agent_routes.mt5_live_router.routes
     }
-    assert not any("ttl-windows-agent" in path for path in mounted_paths)
-    assert not any("/provider-connectors/" in path for path in mounted_paths)
-    assert not any(path.endswith("/desktop-agent-binding") for path in mounted_paths)
-    assert not hasattr(provider_routes, "_enqueue_mt5_agent_acquisition")
+    assert {
+        "begin_device_authorization",
+        "poll_device_authorization",
+        "lookup_device_authorization",
+        "approve_device_authorization",
+        "get_workspace_agent_inventory",
+        "enqueue_workspace_mt5_agent_command",
+        "get_workspace_mt5_agent_command_status",
+        "get_next_agent_command",
+        "submit_agent_command_result",
+        "create_agent_pairing_code",
+        "list_workspace_agents",
+        "revoke_workspace_agent",
+        "redeem_agent_pairing_code",
+        "issue_agent_stream_challenge",
+    } == mounted_agent_names
+    assert not any(
+        "/provider-connectors/" in route.path
+        for route in agent_routes.mt5_live_router.routes
+    )
+
+    provider_paths = {route.path for route in provider_routes.router.routes}
+    assert any(path.endswith("/desktop-agent-binding") for path in provider_paths)
+    assert hasattr(provider_routes, "_enqueue_mt5_agent_acquisition")
 
     main_source = (
         Path(__file__).resolve().parents[2] / "app" / "main.py"
     ).read_text(encoding="utf-8")
-    assert "ttl_windows_agent_v1_router" not in main_source
+    assert "ttl_windows_agent_mt5_live_router" in main_source
+    assert 'prefix="/api/ttl-windows-agent/v1"' in main_source
     assert "provider_connector_agent.router" not in main_source
 
 
@@ -197,8 +219,3 @@ def test_mt5_command_selection_uses_select_only_agent_table_privileges(monkeypat
     assert "FOR UPDATE" not in db.statement.upper()
 
 
-def test_live_provider_connections_does_not_expose_desktop_agent_binding():
-    assert not hasattr(provider_routes, "bind_desktop_agent_connection")
-
-def test_live_provider_connections_does_not_expose_mt5_agent_acquisition_helper():
-    assert not hasattr(provider_routes, "_enqueue_mt5_agent_acquisition")
