@@ -62,7 +62,11 @@ BEGIN
         v_definer_role
     );
     EXECUTE format(
-        'GRANT SELECT ON TABLE public.ttl_ptl_workspace_recipient_registrations_v2,public.ttl_ptl_recipient_entities_v2 TO %I',
+        'GRANT SELECT,REFERENCES ON TABLE public.ttl_ptl_workspace_recipient_registrations_v2 TO %I',
+        v_definer_role
+    );
+    EXECUTE format(
+        'GRANT SELECT ON TABLE public.ttl_ptl_recipient_entities_v2 TO %I',
         v_definer_role
     );
 
