@@ -2057,6 +2057,24 @@ def validate_claim_scope(
             "Combine explicitly permitted environments into one boundary."
         )
 
+    account_identity_boundaries = tuple(
+        boundary
+        for boundary in scope.boundaries
+        if boundary.boundary_type is ScopeBoundaryType.ACCOUNT
+    )
+    if len(account_identity_boundaries) > 1:
+        raise ValueError("Claim scope may declare only one ACCOUNT canonical-identity boundary.")
+    for boundary in account_identity_boundaries:
+        if not isinstance(boundary.mode, ScopeInclusionMode):
+            raise ValueError("ACCOUNT boundary mode must be INCLUDE or EXCLUDE.")
+        canonical_account_values = tuple(
+            str(value).strip()
+            for value in (boundary.values or ())
+            if str(value).strip()
+        )
+        if len(set(canonical_account_values)) != len(canonical_account_values):
+            raise ValueError("ACCOUNT boundary contains duplicate canonical workspace Account IDs.")
+
     institutional_connection_boundaries = tuple(
         boundary
         for boundary in scope.boundaries
