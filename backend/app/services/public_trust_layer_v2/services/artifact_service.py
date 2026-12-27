@@ -1242,6 +1242,84 @@ def load_artifact_bytes(db: Session, *, workspace_id: int, artifact_id: UUID, ar
     return _serialize(row), content
 
 
+
+def load_recipient_artifact_bytes(
+    db: Session,
+    *,
+    workspace_id: int,
+    artifact_id: UUID,
+    artifact_version: int,
+    shared_store: Any | None = None,
+) -> tuple[dict[str, Any], bytes]:
+    """Read one exact allocator-scoped private artifact for a redeemed recipient grant.
+
+    This path intentionally does not use the authenticated-member download
+    entitlement. The caller must first redeem a valid recipient-specific
+    one-time capability in the same DB transaction and must commit only after
+    these bytes pass all scope, source and digest checks.
+    """
+    row = (
+        db.query(PTLArtifactV2)
+        .filter(
+            PTLArtifactV2.workspace_id == int(workspace_id),
+            PTLArtifactV2.artifact_id == artifact_id,
+            PTLArtifactV2.artifact_version == int(artifact_version),
+        )
+        .first()
+    )
+    if row is None:
+        raise PTLArtifactNotFound("PTL artifact not found.")
+    if row.artifact_type not in {"ALLOCATOR_DUE_DILIGENCE_REPORT", "EVIDENCE_BUNDLE"}:
+        raise PTLArtifactNotFound("This artifact type is not eligible for recipient file access.")
+    if (
+        row.intended_audience != "ALLOCATOR"
+        or row.purpose_code != "ALLOCATOR_DUE_DILIGENCE"
+        or row.classification not in {"CONFIDENTIAL", "RESTRICTED"}
+        or row.artifact_status != "GENERATED_INTERNAL_PREVIEW"
+        or row.publication_authorized is not False
+        or row.external_access_enabled is not False
+    ):
+        raise PTLArtifactNotFound("This exact artifact version is not approved for allocator recipient file access.")
+    if row.artifact_type == "ALLOCATOR_DUE_DILIGENCE_REPORT":
+        if row.media_type != "application/pdf" or not str(row.file_name or "").lower().endswith(".pdf"):
+            raise PTLArtifactNotFound("The requested due-diligence artifact is not a PDF.")
+    elif row.media_type != "application/zip" or not str(row.file_name or "").lower().endswith(".zip"):
+        raise PTLArtifactNotFound("The requested Evidence Bundle is not a ZIP package.")
+
+    # Revalidate the underlying evidence/source relationships on every request.
+    _revalidate_restricted_sources(db, workspace_id=workspace_id, row=row)
+    try:
+        if is_shared_ptl_pointer(str(row.storage_key or "")):
+            if shared_store is None:
+                raise PTLArtifactSourceUnavailable(
+                    "The configured shared immutable storage provider is unavailable for this recipient download."
+                )
+            from app.services.artifact_integrity_v2.storage_adapter import ContentAddressedArtifactStorage
+            reader = ContentAddressedArtifactStorage(int(workspace_id), shared_store)
+            content = reader.get(str(row.storage_key))
+        else:
+            # Historical PTL objects use the existing private local storage adapter.
+            content = _storage().get(str(row.storage_key))
+    except PTLArtifactSourceUnavailable:
+        raise
+    except Exception as exc:
+        raise PTLArtifactSourceUnavailable(
+            "The private PTL artifact file is unavailable through its authorized storage path."
+        ) from exc
+
+    if not isinstance(content, bytes) or not content:
+        raise PTLArtifactSourceUnavailable("The stored PTL artifact is empty or unavailable.")
+    if _sha256(content) != str(row.content_sha256).lower() or len(content) != int(row.byte_length):
+        raise PTLArtifactSourceUnavailable(
+            "The stored PTL artifact failed its SHA-256 or byte-length integrity check."
+        )
+    if row.artifact_type == "ALLOCATOR_DUE_DILIGENCE_REPORT" and not content.startswith(b"%PDF-"):
+        raise PTLArtifactSourceUnavailable("The stored due-diligence report is not a valid PDF payload.")
+    if row.artifact_type == "EVIDENCE_BUNDLE" and not content.startswith(b"PK"):
+        raise PTLArtifactSourceUnavailable("The stored Evidence Bundle is not a valid ZIP payload.")
+    return _serialize(row), content
+
+
 def _build_claim_report(*, db: Session, ucs: ClaimOperationsService, workspace_id: int, claim_ref: Any, artifact_type: str, artifact_id: UUID, artifact_version: int, title_override: str | None = None) -> tuple[ReportDocument, dict[str, Any], dict[str, Any], str]:
     context = _clean_source_claim(db=db, ucs=ucs, workspace_id=workspace_id, claim_id=int(claim_ref.claim_id), version_number=int(claim_ref.version_number))
     claim = _mapping(context["public_claim"])
@@ -2251,5 +2329,5 @@ def create_artifact(db: Session, *, ucs: ClaimOperationsService, workspace_id: i
 
 __all__ = [
     "PTLArtifactNotFound", "PTLArtifactConflict", "PTLArtifactValidationError", "PTLArtifactSourceUnavailable",
-    "list_artifacts", "get_artifact", "load_artifact_bytes", "create_artifact",
+    "list_artifacts", "get_artifact", "load_artifact_bytes", "load_recipient_artifact_bytes", "create_artifact",
 ]
