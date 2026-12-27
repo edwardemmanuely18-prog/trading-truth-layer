@@ -152,6 +152,8 @@ class MT4Adapter(BaseDesktopAdapter):
         endpoint: str | None = None,
         environment: str = "development",
         pairing_token: str | None = None,
+        workspace_id: int | str | None = None,
+        connection_id: str | None = None,
         bridge: Any = None,
     ) -> None:
         """
@@ -182,6 +184,8 @@ class MT4Adapter(BaseDesktopAdapter):
             endpoint=endpoint,
             environment=environment,
             pairing_token=pairing_token,
+            workspace_id=workspace_id,
+            connection_id=connection_id,
         )
 
     @classmethod
