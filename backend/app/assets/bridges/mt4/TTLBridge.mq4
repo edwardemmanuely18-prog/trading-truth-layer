@@ -1,15 +1,16 @@
 #property strict
 
-input string BridgeURL =
-   "http://ttl.local/api/evidence-acquisition/mt4-bridge";
+// These values are populated by TTL in the personalized per-connection download.
+// Do not use a generic endpoint or shared bridge credential.
+input string BridgeURL = "";
 
-input string Environment =
-   "development";
+input string Environment = "";
 
-input string BridgeToken = "J_q9K5CBxj9EAI6Auw1gLP0rgP825R2B";
+input string BridgeToken = "";
 
-// Paste the pairing token returned by TTL when the MT4 Provider Connection is created.
-// MT4 remains responsible for broker authentication; TTL only pairs the bridge session.
+// MT4 remains responsible for broker authentication. This Expert Advisor only
+// reads the already-authenticated terminal session and sends read-only evidence.
+// Add the TTL HTTPS origin shown in the setup instructions to MT4's WebRequest allowlist.
 
 
 input int HeartbeatSeconds = 15;
