@@ -8,6 +8,10 @@ input string Environment = "";
 
 input string BridgeToken = "";
 
+input string WorkspaceId = "";
+
+input string ConnectionId = "";
+
 // MT4 remains responsible for broker authentication. This Expert Advisor only
 // reads the already-authenticated terminal session and sends read-only evidence.
 // Add the TTL HTTPS origin shown in the setup instructions to MT4's WebRequest allowlist.
