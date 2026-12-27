@@ -36,7 +36,7 @@ const checks = [
     profileNormalized.includes('{subject.subject_type === "INSTITUTION" ? (') && profileNormalized.includes("Ownership and control declaration"),
   ],
   [
-    "Ownership disclosure is restricted to the configured ownership section",
+    "Ownership declaration is read only for institutional subjects",
     profileNormalized.includes('const ownershipRead = match.subject_type === "INSTITUTION"') && profileNormalized.includes("getPTLOwnershipStructure(workspaceId, match.subject_id)"),
   ],
   [
@@ -69,7 +69,7 @@ const checks = [
   ],
   [
     "Institution-to-fund and strategy relationship wording is preserved",
-    profileNormalized.includes("governed institution, fund and strategy associations") && profileNormalized.includes("Inspect fund and strategy links"),
+    profileNormalized.includes("governed institution, fund and strategy associations") && coverage.includes("Inspect fund and strategy links"),
   ],
 ];
 
