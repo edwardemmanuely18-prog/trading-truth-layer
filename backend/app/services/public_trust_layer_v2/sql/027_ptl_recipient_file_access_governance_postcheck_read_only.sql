@@ -60,10 +60,22 @@ BEGIN
         RAISE EXCEPTION 'PTL_FILE_ACCESS_POSTCHECK_RECIPIENT_DEFINER_POLICY_MISSING';
     END IF;
 
+    IF NOT has_table_privilege(
+        'ttl_ptl_file_access_definer',
+        'public.ttl_ptl_workspace_recipient_registrations_v2',
+        'SELECT'
+    ) OR NOT has_table_privilege(
+        'ttl_ptl_file_access_definer',
+        'public.ttl_ptl_recipient_entities_v2',
+        'SELECT'
+    ) THEN
+        RAISE EXCEPTION 'PTL_FILE_ACCESS_POSTCHECK_DEFINER_PARENT_READ_MISSING';
+    END IF;
     IF NOT EXISTS (
         SELECT 1 FROM pg_proc
          WHERE oid='public.ttl_ptl_consume_recipient_file_grant_v2(text,text)'::regprocedure
            AND prosecdef
+           AND pg_get_userbyid(proowner)='ttl_ptl_file_access_definer'
     ) THEN
         RAISE EXCEPTION 'PTL_FILE_ACCESS_POSTCHECK_CONSUMER_SIGNATURE_OR_SECURITY_NOT_VALID';
     END IF;
@@ -71,6 +83,7 @@ BEGIN
         SELECT 1 FROM pg_proc
          WHERE oid='public.ttl_ptl_revoke_recipient_file_grant_v2(integer,uuid,integer,text)'::regprocedure
            AND prosecdef
+           AND pg_get_userbyid(proowner)='ttl_ptl_file_access_definer'
     ) THEN
         RAISE EXCEPTION 'PTL_FILE_ACCESS_POSTCHECK_REVOKER_SIGNATURE_OR_SECURITY_NOT_VALID';
     END IF;
