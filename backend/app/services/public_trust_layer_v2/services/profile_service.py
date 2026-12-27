@@ -1027,7 +1027,6 @@ def get_profile_configuration(
     return _serialize_configuration(row, subject_type=subject.subject_type)
 
 
-@ptl_operation_entitlement_pending("PTL-PROF-05 profile configuration commercial capability not mapped")
 def set_profile_configuration(
     db: Session,
     *,
@@ -1041,6 +1040,28 @@ def set_profile_configuration(
     subject = _subject_query(db, workspace_id=workspace_id, subject_id=_uuid(subject_id)).with_for_update().first()
     if subject is None:
         raise PTLNotFound("Profile subject not found.")
+    if entitlements_v2_enabled():
+        if subject.subject_type == "ACCOUNT":
+            # Account section configuration is a first-class Account operation.
+            # The route independently enforces ptl.profile_configuration.update.
+            require_ptl_feature_entitlement(
+                db,
+                workspace_id=int(workspace_id),
+                entitlement_key=PTL_PROFILE_PAGE_KEY,
+            )
+            require_ptl_feature_entitlement(
+                db,
+                workspace_id=int(workspace_id),
+                entitlement_key=PTL_ACCOUNT_SUBJECT_MANAGE_KEY,
+            )
+        else:
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "code": "ptl_operation_entitlement_mapping_pending",
+                    "operation_id": "PTL-PROF-05 profile configuration commercial capability not mapped",
+                },
+            )
     try:
         included, order = validate_profile_sections(subject.subject_type, included_sections, section_order)
     except ValueError as exc:
