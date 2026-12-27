@@ -119,17 +119,29 @@ bool HttpPost(
          ArraySize(result),
          CP_UTF8
       );
+   if(
+      status < 200
+      ||
+      status >= 300
+      ||
+      StringFind(response, "\\\"ok\\\":false") >= 0
+   )
+   {
+      Print(
+         "[TTL MT4 BRIDGE] Request rejected. HTTP=",
+         status,
+         " response=",
+         response
+      );
+      return false;
+   }
 
    Print(
       "[TTL MT4 BRIDGE] HTTP=",
       status
    );
 
-   return (
-      status >= 200
-      &&
-      status < 300
-   );
+   return true;
 }
 
 
