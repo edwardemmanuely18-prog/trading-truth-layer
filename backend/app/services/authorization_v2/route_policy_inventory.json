@@ -971,7 +971,8 @@
       "router_alias": "bridge_router",
       "source_file": "app/api/routes/evidence_acquisition.py",
       "dependencies": [
-        "get_db"
+        "get_db",
+        "mt4_native_bridge_transport"
       ],
       "policy_id": null,
       "required_domain": "evidence_acquisition",
