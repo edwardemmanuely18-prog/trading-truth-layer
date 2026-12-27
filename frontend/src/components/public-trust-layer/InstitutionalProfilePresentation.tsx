@@ -35,6 +35,11 @@ import {
 } from "@/lib/public-trust-layer-api";
 import { formatPtlDisplayLabel } from "@/lib/public-trust-layer-presentation";
 import {
+  formatClaimOperationsDateTime,
+  useClaimOperationsRegionalTime,
+  type ClaimOperationsRegionalTime,
+} from "@/components/claim-operations/claimOperationsRegionalTime";
+import {
   PTL_PILLAR_PROFILES,
   getPTLPillarDirectoryHref,
   getPTLPillarProfileHref,
@@ -85,10 +90,12 @@ function displayValue(value: string | number | null | undefined): string {
   return String(value);
 }
 
-function displayDate(value: string | null | undefined): string {
+function displayDate(
+  value: string | null | undefined,
+  regionalTime: ClaimOperationsRegionalTime,
+): string {
   if (!value) return "Not recorded";
-  const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleString();
+  return formatClaimOperationsDateTime(value, regionalTime);
 }
 
 function SectionFrame({
@@ -181,6 +188,7 @@ export default function InstitutionalProfilePresentation({
   workspaceId: number;
   subjectId: string;
 }) {
+  const regionalTime = useClaimOperationsRegionalTime();
   const [subject, setSubject] = useState<PTLSubjectDetail | null>(null);
   const [relationshipGraph, setRelationshipGraph] = useState<PTLRelationshipGraph | null>(null);
   const [institutionalClaims, setInstitutionalClaims] = useState<PTLInstitutionalClaimsProjection | null>(null);
@@ -540,8 +548,8 @@ export default function InstitutionalProfilePresentation({
                 <DataField label="Identity state" value={formatPtlDisplayLabel(account.identity_state)} />
                 <DataField label="PTL subject code" value={displayValue(subject.subject_code)} />
                 <DataField label="Subject record version" value={profileVersion} />
-                <DataField label="First observed" value={displayDate(account.first_seen_at)} />
-                <DataField label="Last observed" value={displayDate(account.last_seen_at)} />
+                <DataField label="First observed" value={displayDate(account.first_seen_at, regionalTime)} />
+                <DataField label="Last observed" value={displayDate(account.last_seen_at, regionalTime)} />
               </div>
             ) : (
               <MissingContract title="Account identity projection unavailable" detail="The selected PTL subject does not currently return the canonical account identity projection. No provider or account values have been inferred." />
@@ -650,7 +658,7 @@ export default function InstitutionalProfilePresentation({
                 <h3 className="text-xs font-semibold text-slate-900">PTL profile configuration</h3>
                 <div className="mt-3 grid gap-2 sm:grid-cols-2">
                   <DataField label="Configuration version" value={String(subject.profile_configuration.version)} />
-                  <DataField label="Last configuration update" value={displayDate(subject.profile_configuration.updated_at)} />
+                  <DataField label="Last configuration update" value={displayDate(subject.profile_configuration.updated_at, regionalTime)} />
                 </div>
                 <p className="mt-3 text-[10px] leading-5 text-slate-600">This is profile configuration metadata. It is not an account permission or user-role decision.</p>
               </div>
@@ -661,7 +669,7 @@ export default function InstitutionalProfilePresentation({
                   <div key={draft.publication_id} className="mt-2 rounded-lg border border-slate-200 bg-white p-3">
                     <div className="text-[10px] font-semibold text-slate-900">Draft version {draft.publication_version}</div>
                     <div className="mt-1 text-[10px] text-slate-600">Source profile version: {displayValue(draft.source_profile_version)}</div>
-                    <div className="mt-1 text-[10px] text-slate-600">Updated: {displayDate(draft.updated_at ?? draft.created_at)}</div>
+                    <div className="mt-1 text-[10px] text-slate-600">Updated: {displayDate(draft.updated_at ?? draft.created_at, regionalTime)}</div>
                     <div className="mt-1 text-[10px] font-semibold text-amber-800">Internal draft · external access disabled</div>
                   </div>
                 )) : !readErrors.publication ? <p className="mt-2 text-[10px] text-slate-500">No internal publication draft is recorded for this account.</p> : null}
@@ -689,9 +697,8 @@ export default function InstitutionalProfilePresentation({
               <DataField label="Jurisdiction" value={displayValue(subject.jurisdiction)} />
               <DataField label="Website" value={displayValue(subject.website_url)} />
               <DataField label="Lifecycle" value={formatPtlDisplayLabel(subject.profile_status)} />
-              <DataField label="Subject record version" value={profileVersion} />
-              <DataField label="Record created" value={displayDate(subject.created_at)} />
-              <DataField label="Record last updated" value={displayDate(subject.updated_at)} />
+              <DataField label="Record created" value={displayDate(subject.created_at, regionalTime)} />
+              <DataField label="Record last updated" value={displayDate(subject.updated_at, regionalTime)} />
             </div>
             <div className="mt-3 grid gap-3 sm:grid-cols-2">
               <MissingContract title="Legal form and registration number not available" detail="The current PTL subject contract does not provide legal form, company or charity registration number, registration authority or incorporation date." />
@@ -712,7 +719,7 @@ export default function InstitutionalProfilePresentation({
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
               <DataField label="IEC institutional identity" value={displayValue(subject.iec_institutional_profile_id)} />
               <DataField label="IEC profile name" value={displayValue(iecTopology?.profile.legal_name)} />
-              <DataField label="Institution classification" value={displayValue(iecTopology?.profile.institution_type)} />
+              <DataField label="Institution classification" value={formatPtlDisplayLabel(iecTopology?.profile.institution_type, "Not supplied")} />
               <DataField label="IEC jurisdiction" value={displayValue(iecTopology?.profile.jurisdiction)} />
               <DataField label="Operating model" value={displayValue(iecTopology?.profile.operating_model)} />
               <DataField label="Registered source nodes" value={iecTopology ? String(iecTopology.source_nodes.length) : subject.iec_institutional_profile_id ? "Unavailable" : "Not linked"} />
@@ -782,7 +789,7 @@ export default function InstitutionalProfilePresentation({
                       <div className="text-[9px] text-slate-500">{target ? typeLabel(target.subject_type) : "PTL subject"}</div>
                     </div>
                     <div className="md:col-span-3 text-[9px] text-slate-500">
-                      Effective: {displayDate(relationship.effective_from)} – {relationship.effective_to ? displayDate(relationship.effective_to) : "No end date recorded"}
+                      Effective: {displayDate(relationship.effective_from, regionalTime)} – {relationship.effective_to ? displayDate(relationship.effective_to, regionalTime) : "No end date recorded"}
                     </div>
                   </div>
                 ))}
@@ -841,7 +848,7 @@ export default function InstitutionalProfilePresentation({
             description="This section presents factual descriptions explicitly declared in the PTL or IEC identity record. It does not reproduce investment performance, trading analytics or risk assessment."
           >
             <div className="grid gap-3 sm:grid-cols-2">
-              <DataField label="Institution classification" value={displayValue(iecTopology?.profile.institution_type)} />
+              <DataField label="Institution classification" value={formatPtlDisplayLabel(iecTopology?.profile.institution_type, "Not supplied")} />
               <DataField label="Declared operating model" value={displayValue(iecTopology?.profile.operating_model)} />
             </div>
             <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
@@ -873,7 +880,7 @@ export default function InstitutionalProfilePresentation({
                 <h3 className="text-xs font-semibold text-slate-900">PTL profile configuration</h3>
                 <div className="mt-3 grid gap-2 sm:grid-cols-2">
                   <DataField label="Configuration version" value={String(subject.profile_configuration.version)} />
-                  <DataField label="Last configuration update" value={displayDate(subject.profile_configuration.updated_at)} />
+                  <DataField label="Last configuration update" value={displayDate(subject.profile_configuration.updated_at, regionalTime)} />
                   <DataField label="Configured sections" value={String(subject.profile_configuration.included_sections.length)} />
                   <DataField label="Available section definitions" value={String(subject.profile_configuration.available_sections.length)} />
                 </div>
@@ -989,8 +996,8 @@ export default function InstitutionalProfilePresentation({
                     <div className="mt-2 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
                       <DataField label="Lifecycle" value={formatPtlDisplayLabel(draft.lifecycle_state)} />
                       <DataField label="Source profile version" value={displayValue(draft.source_profile_version)} />
-                      <DataField label="Created" value={displayDate(draft.created_at)} />
-                      <DataField label="Updated" value={displayDate(draft.updated_at)} />
+                      <DataField label="Created" value={displayDate(draft.created_at, regionalTime)} />
+                      <DataField label="Updated" value={displayDate(draft.updated_at, regionalTime)} />
                     </div>
                     {draft.latest_snapshot ? (
                       <div className="mt-2 break-all rounded-lg border border-slate-200 bg-white px-3 py-2 text-[9px] text-slate-600">
