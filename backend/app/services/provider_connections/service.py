@@ -8319,6 +8319,15 @@ class ProviderConnectionsService:
         if pairing_supported:
             pairing_token = generate_pairing_token()
             desktop_credentials["pairing_token"] = pairing_token
+            if provider_key in {"metatrader 4", "metatrader4", "mt4"}:
+                # The adapter factory runs before the ProviderConnection row is
+                # persisted. Give it the final, connection-scoped public route
+                # now so hosted endpoint validation never falls back to a
+                # process-local or shared legacy bridge address.
+                desktop_credentials["bridge_endpoint"] = _mt4_connection_bridge_endpoint(
+                    workspace_id=int(workspace_id),
+                    connection_id=str(runtime_connection_id),
+                )
 
         if provider_key in {"sierra chart", "sierrachart"}:
             desktop_credentials.setdefault("dtc_host", "127.0.0.1")
