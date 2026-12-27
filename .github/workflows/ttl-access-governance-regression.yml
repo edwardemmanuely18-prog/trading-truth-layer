@@ -6,6 +6,7 @@ on:
       - main
     paths:
       - "backend/app/api/routes/invites.py"
+      - "backend/sql/billing_v2/batch_2_4_4_b1/02_allow_revoked_membership_reinvitation.sql"
       - "backend/app/api/routes/members_v2.py"
       - "backend/app/api/routes/roles_v2.py"
       - "backend/app/schemas/administration_v2_members.py"
