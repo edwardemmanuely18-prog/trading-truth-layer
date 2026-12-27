@@ -77,10 +77,19 @@ def normalize_domain_access(items: Iterable[Any] | None) -> dict[str, str]:
     return result
 
 
-def normalize_scopes(items: Iterable[Any] | None) -> list[dict[str, Any]]:
-    """Validate and de-duplicate resource scopes before persistence."""
+def normalize_scopes(
+    items: Iterable[Any] | None,
+    *,
+    default_to_workspace: bool = True,
+) -> list[dict[str, Any]]:
+    """Validate and de-duplicate resource scopes before persistence.
+
+    Existing provisioning/invitation flows default an omitted scope to the
+    workspace. A member-specific access revision can opt out so an empty
+    preserved scope set never creates a new, broader workspace grant.
+    """
     source = list(items or ())
-    if not source:
+    if not source and default_to_workspace:
         source = [{"scope_kind": "workspace"}]
     normalized: list[dict[str, Any]] = []
     seen: set[tuple[Any, ...]] = set()
@@ -110,6 +119,7 @@ def normalize_scopes(items: Iterable[Any] | None) -> list[dict[str, Any]]:
             right = expires_at if expires_at.tzinfo else expires_at.replace(tzinfo=timezone.utc)
             if right <= left:
                 raise HTTPException(status_code=422, detail="Scope expiry must be later than its effective time.")
+        domain_grant_expires_at = _value(item, "domain_grant_expires_at", expires_at)
         record = {
             "scope_kind": scope_kind,
             "resource_kind": str(resource_kind).strip() if resource_kind else None,
@@ -117,10 +127,12 @@ def normalize_scopes(items: Iterable[Any] | None) -> list[dict[str, Any]]:
             "domain": domain,
             "effective_at": effective_at,
             "expires_at": expires_at,
+            "domain_grant_expires_at": domain_grant_expires_at,
         }
         key = (
             record["scope_kind"], record["resource_kind"], record["resource_id"],
             record["domain"], record["effective_at"], record["expires_at"],
+            record["domain_grant_expires_at"],
         )
         if key not in seen:
             normalized.append(record)
@@ -167,6 +179,8 @@ def create_access_assignment(
     reason: str | None = None,
     expires_at: datetime | None = None,
     baseline_code: str | None = None,
+    profile_version_id: int | None = None,
+    default_missing_domain_scopes: bool = True,
 ) -> WorkspaceMemberAccessAssignment:
     """Persist a versioned assignment and its separate base/elevated grants."""
     if (membership_id is None) == (invitation_id is None):
@@ -175,7 +189,10 @@ def create_access_assignment(
         raise HTTPException(status_code=422, detail="Unsupported access assignment status.")
 
     access_map = normalize_domain_access(domain_access)
-    scope_items = normalize_scopes(scopes)
+    scope_items = normalize_scopes(
+        scopes,
+        default_to_workspace=default_missing_domain_scopes,
+    )
     normalized_baseline_code = str(baseline_code or "").strip().lower() or None
     if normalized_baseline_code is not None and normalized_baseline_code not in SYSTEM_ACCESS_BASELINE_CODES:
         raise HTTPException(status_code=422, detail="Unsupported system access baseline marker.")
@@ -208,7 +225,7 @@ def create_access_assignment(
         workspace_id=workspace_id,
         membership_id=membership_id,
         invitation_id=invitation_id,
-        profile_version_id=None,
+        profile_version_id=profile_version_id,
         assignment_version=assignment_version,
         assignment_source="manual",
         baseline_code=normalized_baseline_code,
@@ -224,12 +241,15 @@ def create_access_assignment(
     scope_rows: dict[str, list[WorkspaceAccessScopeAssignment]] = {key: [] for key in DOMAIN_KEYS}
     for domain in DOMAIN_KEYS:
         selected = [scope for scope in scope_items if scope["domain"] in (None, domain)]
-        if not selected:
+        if not selected and default_missing_domain_scopes:
             selected = [{
                 "scope_kind": "workspace", "resource_kind": None,
                 "resource_id": None, "domain": domain,
                 "effective_at": None, "expires_at": None,
             }]
+        # Member-specific revisions may only copy pre-existing scopes. In that
+        # mode an omitted domain stays without a grant instead of silently
+        # receiving a workspace-wide scope.
         for scope in selected:
             scope_rows[domain].append(
                 _make_scope(
@@ -252,7 +272,7 @@ def create_access_assignment(
                 status="active",
                 reason=reason,
                 issued_by_user_id=actor_user_id,
-                expires_at=scope.get("expires_at"),
+                expires_at=scope.get("domain_grant_expires_at", scope.get("expires_at")),
             )
             db.add(grant)
 

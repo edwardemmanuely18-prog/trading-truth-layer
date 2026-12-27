@@ -136,6 +136,14 @@ function WorkspaceMembersPageContent() {
   const [editDesignation, setEditDesignation] = useState("");
   const [editDepartment, setEditDepartment] = useState("");
   const [editDescription, setEditDescription] = useState("");
+  const [editDomainAccess, setEditDomainAccess] = useState<Record<AdministrationV2DomainKey, AdministrationV2AccessLevel>>({
+    dashboard: "no_access", evidence_acquisition: "no_access", evidence_registry: "no_access",
+    claim_operations: "no_access", market_environment: "no_access", trust_intelligence: "no_access",
+    iis: "no_access", public_trust_layer: "no_access", administration: "no_access",
+  });
+  const [editAccessReason, setEditAccessReason] = useState("");
+  const [editAccessSubmitting, setEditAccessSubmitting] = useState(false);
+  const [editAccessError, setEditAccessError] = useState<unknown>(null);
   const [editElevatedDomain, setEditElevatedDomain] = useState<MemberElevatedDomain>("claim_operations");
   const [editElevatedAction, setEditElevatedAction] = useState<AdministrationV2ElevatedAction>("approve");
   const [editElevatedScopeId, setEditElevatedScopeId] = useState("");
@@ -266,6 +274,9 @@ function WorkspaceMembersPageContent() {
     setEditDesignation(selectedMember.organizational_designation || "");
     setEditDepartment(selectedMember.department || "");
     setEditDescription(selectedMember.membership_description || "");
+    setEditDomainAccess({ ...selectedMember.access?.domain_access });
+    setEditAccessReason("");
+    setEditAccessError(null);
     setEditElevatedReason("");
     setEditElevatedError(null);
     setEditElevatedScopeId("");
@@ -279,6 +290,34 @@ function WorkspaceMembersPageContent() {
     return () => { cancelled = true; };
   }, [selectedMember, workspaceId]);
 
+  async function handleSaveMemberDomainAccess() {
+    if (!workspaceId || !selectedMember || !canManage) return;
+    const reason = editAccessReason.trim();
+    if (reason.length < 10) { setEditAccessError(new Error("Provide an auditable reason of at least 10 characters.")); return; }
+    const currentMatrix = selectedMember.access?.domain_access || {};
+    const changed = TTL_DOMAINS.some((domain) => editDomainAccess[domain.key] !== (currentMatrix[domain.key] || "no_access"));
+    if (!changed) { setNotice("No domain access changes were detected. The existing assignment remains unchanged."); return; }
+    if (!selectedMember.access?.assignment_id || !selectedMember.access?.assignment_version) {
+      setEditAccessError(new Error("The current access assignment could not be verified. Refresh the member before editing access.")); return;
+    }
+    if (!window.confirm("Save this member-specific domain access revision? The shared TTL profile remains unchanged. Existing elevated requests and grants will be revoked and must be requested and independently approved again on the new assignment.")) return;
+    setEditAccessSubmitting(true); setEditAccessError(null); setError(null); setNotice(null);
+    try {
+      const result = await api.replaceWorkspaceMemberAccessV2(workspaceId, selectedMember.user_id, {
+        expected_assignment_id: selectedMember.access.assignment_id,
+        expected_assignment_version: selectedMember.access.assignment_version,
+        domain_access: TTL_DOMAINS.map((domain) => ({ domain: domain.key, access_level: editDomainAccess[domain.key] })),
+        reason,
+      });
+      if (!result.access_change?.changed || result.access_change.new_assignment_id !== result.access.assignment_id || result.access.assignment_id === selectedMember.access.assignment_id) {
+        throw new Error("The server did not confirm a new, versioned member access assignment. Refresh and verify before retrying.");
+      }
+      const revoked = result.access_change.revoked_elevated_permissions || 0;
+      setEditAccessReason(""); setEditDomainAccess({ ...result.access.domain_access });
+      setNotice(`Member-specific access revision ${result.access_change.assignment_version} saved. The TTL profile template was not modified. ${revoked} existing elevated request(s)/grant(s) were revoked and require fresh independent approval.`);
+      await loadPage();
+    } catch (err) { setEditAccessError(err); } finally { setEditAccessSubmitting(false); }
+  }
   async function handleRequestMemberElevatedPermission() {
     if (!workspaceId || !selectedMember || !canManage) return;
     const reason = editElevatedReason.trim();
@@ -673,21 +712,60 @@ function WorkspaceMembersPageContent() {
 
         {selectedMember && canManage ? (
           <section className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
-            <div className="mb-5 flex items-center justify-between gap-3"><div><div className="text-xs font-semibold uppercase tracking-wider text-slate-500">Member access governance</div><h2 className="mt-1 text-xl font-semibold">Edit {selectedMember.name || selectedMember.email}</h2><p className="mt-1 text-sm text-slate-600">Identity metadata can be edited here. The assigned access profile and all permission grants remain unchanged.</p></div><button type="button" onClick={() => setSelectedUserId(null)} className="rounded-lg border border-slate-300 px-3 py-2 text-sm">Close</button></div>
+            <div className="mb-5 flex items-center justify-between gap-3"><div><div className="text-xs font-semibold uppercase tracking-wider text-slate-500">Member access governance</div><h2 className="mt-1 text-xl font-semibold">Edit {selectedMember.name || selectedMember.email}</h2><p className="mt-1 text-sm text-slate-600">Identity metadata and member-specific domain access can be revised independently. The linked TTL system profile remains unchanged.</p></div><button type="button" onClick={() => setSelectedUserId(null)} className="rounded-lg border border-slate-300 px-3 py-2 text-sm">Close</button></div>
             <form onSubmit={handleSaveMember} className="space-y-5">
               <div className="grid gap-3 md:grid-cols-3"><label className="text-sm"><span className="mb-1 block font-medium">Designation</span><input value={editDesignation} onChange={(event) => setEditDesignation(event.target.value)} maxLength={160} className="w-full rounded-lg border border-slate-300 px-3 py-2" /></label><label className="text-sm"><span className="mb-1 block font-medium">Department</span><input value={editDepartment} onChange={(event) => setEditDepartment(event.target.value)} maxLength={120} className="w-full rounded-lg border border-slate-300 px-3 py-2" /></label><label className="text-sm"><span className="mb-1 block font-medium">Membership description</span><input value={editDescription} onChange={(event) => setEditDescription(event.target.value)} maxLength={2000} className="w-full rounded-lg border border-slate-300 px-3 py-2" /></label></div>
-              <div className="rounded-xl border border-slate-200 p-4">
-                <div className="font-medium">Assigned access profile</div>
-                <p className="mt-1 text-xs text-slate-500">{selectedMember.access?.profile?.profile_name || "No reusable profile is linked to this assignment."} · Changes to base access are managed in Roles & Permissions.</p>
-                <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              <section className="rounded-xl border border-indigo-200 bg-indigo-50/20 p-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <div className="font-semibold">Domain access configuration</div>
+                    <p className="mt-1 text-xs text-slate-600">
+                      Linked profile: {selectedMember.access?.profile?.profile_name || "Manual / no reusable profile"} · Assignment #{selectedMember.access?.assignment_id ?? "—"} · Version {selectedMember.access?.assignment_version ?? "—"}.
+                      These settings apply to this member only; the original TTL-maintained profile is not modified.
+                    </p>
+                  </div>
+                  <span className="rounded-full border border-indigo-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-indigo-800">Member-specific revision</span>
+                </div>
+                <div className="mt-4 grid gap-3 sm:grid-cols-2">
                   {TTL_DOMAINS.map((domain) => (
-                    <div key={domain.key} className="flex items-center justify-between gap-3 rounded-lg bg-slate-50 px-3 py-2 text-xs">
-                      <span className="text-slate-600">{domain.label}</span>
-                      <span className="font-semibold">{DOMAIN_ACCESS_LEVEL_LABELS[selectedMember.access?.domain_access?.[domain.key] || "no_access"]}</span>
-                    </div>
+                    <label key={domain.key} className="block rounded-lg border border-slate-200 bg-white p-3 text-sm">
+                      <span className="mb-2 block font-medium text-slate-800">{domain.label}</span>
+                      <select value={editDomainAccess[domain.key]}
+                        onChange={(event) => setEditDomainAccess((current) => ({ ...current, [domain.key]: event.target.value as AdministrationV2AccessLevel }))}
+                        disabled={editAccessSubmitting || selectedMember.membership_status !== "active"}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 disabled:bg-slate-50">
+                        <option value="no_access">No Access</option>
+                        <option value="read_only">Read-only</option>
+                        <option value="operating">Operating</option>
+                      </select>
+                    </label>
                   ))}
                 </div>
-              </div>
+                <div className="mt-4 rounded-lg border border-slate-200 bg-white p-3">
+                  <div className="font-medium text-sm">Resource scopes preserved</div>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {selectedMember.access?.scopes?.length ? selectedMember.access.scopes.map((scope: any, index: number) => (
+                      <span key={String(scope.id ?? index)} className="rounded-full bg-slate-100 px-3 py-1 text-xs text-slate-700">{scopeDescription(scope)}</span>
+                    )) : <span className="text-xs text-slate-500">No resource-scope rows were returned.</span>}
+                  </div>
+                  <p className="mt-2 text-xs text-slate-500">This update preserves each existing domain scope and does not broaden resource-level assignments.</p>
+                </div>
+                <label className="mt-4 block text-sm">
+                  <span className="mb-1 block font-medium">Reason for access change *</span>
+                  <textarea value={editAccessReason} onChange={(event) => setEditAccessReason(event.target.value)} minLength={10} maxLength={2000} rows={2}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
+                    placeholder="Explain the member responsibilities and why these domain access levels are required." />
+                </label>
+                {editAccessError ? <div className="mt-3"><WorkspaceRequestFailureNotice error={editAccessError} areaLabel="member domain access revision" fallbackMessage="The member-specific access revision could not be saved. Refresh the member and retry." /></div> : null}
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+                  <p className="max-w-3xl text-xs leading-5 text-slate-500">Changing the matrix creates a new assignment version and retains the old one in history. Existing elevated permission requests and grants are revoked on the old assignment; protected actions must be requested and independently approved again.</p>
+                  <button type="button" onClick={() => void handleSaveMemberDomainAccess()}
+                    disabled={editAccessSubmitting || saving || editAccessReason.trim().length < 10 || selectedMember.membership_status !== "active"}
+                    className="rounded-xl bg-indigo-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-indigo-800 disabled:cursor-not-allowed disabled:opacity-40">
+                    {editAccessSubmitting ? "Saving access revision…" : "Save domain access"}
+                  </button>
+                </div>
+              </section>
               <div className="rounded-xl border border-slate-200 p-4"><div className="font-medium">Current resource scopes retained</div><div className="mt-2 flex flex-wrap gap-2">{selectedMember.access?.scopes?.length ? selectedMember.access.scopes.map((scope: any, index: number) => <span key={`${scope.id || index}`} className="rounded-full bg-slate-100 px-3 py-1 text-xs text-slate-700">{scopeDescription(scope)}</span>) : <span className="text-xs text-slate-500">Workspace scope will be used.</span>}</div><p className="mt-2 text-xs text-slate-500">This editor preserves existing scopes. It does not broaden narrower resource assignments.</p></div>
 
               <section className="rounded-xl border border-indigo-200 bg-indigo-50/30 p-4">
@@ -805,7 +883,7 @@ function WorkspaceMembersPageContent() {
                   </div>
                 ) : null}
               </section>
-              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4"><p className="max-w-3xl text-xs text-slate-500">This form updates identity details only. It never replaces base access or removes elevated grants.</p><button type="submit" disabled={saving || selectedMember.membership_status === "revoked"} className="rounded-xl bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-50">{saving ? "Saving…" : "Save identity changes"}</button></div>
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4"><p className="max-w-3xl text-xs text-slate-500">Identity metadata is saved separately from the member-specific domain access revision above.</p><button type="submit" disabled={saving || selectedMember.membership_status === "revoked"} className="rounded-xl bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-50">{saving ? "Saving…" : "Save identity changes"}</button></div>
             </form>
           </section>
         ) : null}

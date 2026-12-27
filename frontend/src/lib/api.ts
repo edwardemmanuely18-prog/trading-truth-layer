@@ -1248,10 +1248,21 @@ export type WorkspaceMemberInviteV2Input = {
 };
 
 export type WorkspaceMemberAccessReplaceV2Input = {
+  expected_assignment_id: number;
+  expected_assignment_version: number;
   domain_access: Array<{ domain: AdministrationV2DomainKey; access_level: AdministrationV2AccessLevel }>;
-  scopes?: AdministrationV2ScopeInput[];
-  elevated_permissions?: AdministrationV2ElevatedRequest[];
   reason: string;
+};
+
+export type WorkspaceMemberAccessChangeResult = WorkspaceMemberV2 & {
+  access_change: {
+    changed: boolean;
+    previous_assignment_id: number;
+    new_assignment_id: number;
+    assignment_version: number;
+    revoked_elevated_permissions: number;
+    elevated_permissions_require_fresh_approval: boolean;
+  };
 };
 
 export type AdministrationV2ProfileVersion = {
@@ -11877,8 +11888,8 @@ export const api = {
     workspaceId: number,
     userId: number,
     payload: WorkspaceMemberAccessReplaceV2Input
-  ): Promise<WorkspaceMemberV2> => {
-    return apiFetch<WorkspaceMemberV2>(
+  ): Promise<WorkspaceMemberAccessChangeResult> => {
+    return apiFetch<WorkspaceMemberAccessChangeResult>(
       withDevUser(`/workspaces/${workspaceId}/members/${userId}/access`),
       { method: "PUT", body: JSON.stringify(payload) }
     );

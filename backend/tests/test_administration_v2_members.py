@@ -268,3 +268,18 @@ def test_membership_noop_transition_does_not_emit_duplicate_audit_event():
     )
     assert membership.membership_version == 2
 
+
+def test_member_access_revision_can_preserve_an_empty_scope_set_without_workspace_fallback():
+    assert normalize_scopes([], default_to_workspace=False) == []
+
+
+def test_member_access_revision_preserves_base_grant_expiry_separately_from_scope_expiry():
+    result = normalize_scopes([{
+        "scope_kind": "workspace",
+        "domain": "public_trust_layer",
+        "expires_at": None,
+        "domain_grant_expires_at": "2027-01-15T00:00:00+00:00",
+    }], default_to_workspace=False)
+    assert len(result) == 1
+    assert result[0]["expires_at"] is None
+    assert result[0]["domain_grant_expires_at"] == "2027-01-15T00:00:00+00:00"
