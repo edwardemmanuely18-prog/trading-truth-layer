@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { formatFeedbackUtcDateTime } from "@/lib/feedback-centre-time";
 import {
   FEEDBACK_CAPABILITY_GROUP_ORDER,
   feedbackAccessStatusLabel,
@@ -21,11 +22,6 @@ import {
   type TTLStaffGrant,
 } from "@/lib/platform-ttl-staff-access-api";
 
-function dateLabel(value: string | null | undefined) {
-  if (!value) return "—";
-  const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime()) ? "—" : parsed.toLocaleString();
-}
 
 function messageOf(error: unknown) {
   return error instanceof Error ? error.message : "The request could not be completed.";
@@ -360,8 +356,8 @@ export default function TTLStaffAccessManagement() {
                       <p className="mt-1 max-w-xs text-xs leading-5 text-slate-500">{feedbackCapabilityDescription(grant.capability_code, grant.capability_description)}</p>
                     </td>
                     <td className="py-3 pr-4"><Status value={grant.effective_status} /></td>
-                    <td className="py-3 pr-4 text-xs text-slate-600">{dateLabel(grant.created_at)}</td>
-                    <td className="py-3 pr-4 text-xs text-slate-600">{dateLabel(grant.expires_at)}</td>
+                    <td className="py-3 pr-4 text-xs text-slate-600">{formatFeedbackUtcDateTime(grant.created_at)}</td>
+                    <td className="py-3 pr-4 text-xs text-slate-600">{formatFeedbackUtcDateTime(grant.expires_at)}</td>
                     <td className="max-w-sm py-3 text-xs leading-5 text-slate-600">{grant.decision_reason || grant.revocation_reason || "Awaiting independent review"}</td>
                   </tr>
                 ))}
@@ -410,7 +406,7 @@ export default function TTLStaffAccessManagement() {
                       <div className="flex flex-wrap items-start justify-between gap-3">
                         <div>
                           <CapabilityName code={grant.capability_code} description={grant.capability_description} active={grant.grant_status === "ACTIVE"} />
-                          <p className="mt-3 text-xs text-slate-500">Requested by TTL user #{grant.user_id} · {dateLabel(grant.created_at)}</p>
+                          <p className="mt-3 text-xs text-slate-500">Requested by TTL user #{grant.user_id} · {formatFeedbackUtcDateTime(grant.created_at)}</p>
                         </div>
                         <Status value={grant.grant_status} />
                       </div>
@@ -455,7 +451,7 @@ export default function TTLStaffAccessManagement() {
                         <CapabilityName code={grant.capability_code} description={grant.capability_description} active={grant.effective_status === "ACTIVE"} />
                         <Status value={grant.effective_status} />
                       </div>
-                      <p className="mt-2 text-xs text-slate-500">TTL user #{grant.user_id} · Expires {dateLabel(grant.expires_at)}</p>
+                      <p className="mt-2 text-xs text-slate-500">TTL user #{grant.user_id} · Expires {formatFeedbackUtcDateTime(grant.expires_at)}</p>
                       <label className="mt-3 block">
                         <span className="mb-1 block text-[11px] font-semibold text-slate-600">Revocation reason</span>
                         <input className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-950 outline-none focus:border-slate-500 focus:ring-2 focus:ring-slate-200" value={revocationReason} onChange={(event) => setRevocationReason(event.target.value)} minLength={10} maxLength={1000} placeholder="Required audit reason" />
