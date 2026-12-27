@@ -4,6 +4,81 @@
 -- Execute only after the read-only 025 preflight on an approved acceptance DB.
 BEGIN;
 
+-- Provision a narrowly scoped, non-login SECURITY DEFINER owner.
+-- The connecting schema owner is used only to create the role and transfer
+-- ownership of the two forced-RLS recipient registry tables. All objects and
+-- SECURITY DEFINER functions below are then created as the NOBYPASSRLS role.
+DO $definer_setup$
+DECLARE
+    v_definer_role constant text := 'ttl_ptl_file_access_definer';
+    v_session_role text := session_user;
+    v_role pg_roles%ROWTYPE;
+    v_registry_owner text;
+    v_entity_owner text;
+BEGIN
+    IF current_setting('transaction_read_only') = 'on' THEN
+        RAISE EXCEPTION 'PTL_FILE_ACCESS_APPLY_READ_ONLY_SESSION';
+    END IF;
+    IF v_session_role = 'ttl_app_runtime'
+       OR NOT EXISTS (
+           SELECT 1 FROM pg_roles
+            WHERE rolname=v_session_role AND rolcreaterole AND NOT rolsuper
+       ) THEN
+        RAISE EXCEPTION 'PTL_FILE_ACCESS_APPLY_SCHEMA_OWNER_CREATEROLE_REQUIRED';
+    END IF;
+
+    IF to_regrole(v_definer_role) IS NULL THEN
+        EXECUTE 'CREATE ROLE ttl_ptl_file_access_definer NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS';
+    END IF;
+    SELECT * INTO v_role FROM pg_roles WHERE rolname=v_definer_role;
+    IF v_role.rolcanlogin OR v_role.rolsuper OR v_role.rolbypassrls
+       OR v_role.rolcreatedb OR v_role.rolcreaterole THEN
+        RAISE EXCEPTION 'PTL_FILE_ACCESS_APPLY_DEFINER_ROLE_CONFIGURATION_INVALID';
+    END IF;
+
+    IF NOT pg_has_role(v_session_role,v_definer_role,'MEMBER') THEN
+        EXECUTE format('GRANT %I TO %I',v_definer_role,v_session_role);
+    END IF;
+    IF NOT pg_has_role(v_session_role,v_definer_role,'MEMBER') THEN
+        RAISE EXCEPTION 'PTL_FILE_ACCESS_APPLY_SCHEMA_OWNER_CANNOT_SET_DEFINER_ROLE';
+    END IF;
+
+    SELECT pg_get_userbyid(c.relowner) INTO v_registry_owner
+      FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+     WHERE n.nspname='public' AND c.relname='ttl_ptl_workspace_recipient_registrations_v2';
+    SELECT pg_get_userbyid(c.relowner) INTO v_entity_owner
+      FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+     WHERE n.nspname='public' AND c.relname='ttl_ptl_recipient_entities_v2';
+    IF v_registry_owner IS NULL OR v_entity_owner IS NULL
+       OR v_registry_owner NOT IN (v_session_role,v_definer_role)
+       OR v_entity_owner NOT IN (v_session_role,v_definer_role) THEN
+        RAISE EXCEPTION 'PTL_FILE_ACCESS_APPLY_RECIPIENT_TABLE_OWNER_MISMATCH';
+    END IF;
+
+    EXECUTE format('GRANT USAGE,CREATE ON SCHEMA public TO %I',v_definer_role);
+    EXECUTE format(
+        'GRANT REFERENCES ON TABLE public.workspaces,public.users,public.ttl_ptl_artifacts_v2 TO %I',
+        v_definer_role
+    );
+    IF v_registry_owner<>v_definer_role THEN
+        EXECUTE format(
+            'ALTER TABLE public.ttl_ptl_workspace_recipient_registrations_v2 OWNER TO %I',
+            v_definer_role
+        );
+    END IF;
+    IF v_entity_owner<>v_definer_role THEN
+        EXECUTE format(
+            'ALTER TABLE public.ttl_ptl_recipient_entities_v2 OWNER TO %I',
+            v_definer_role
+        );
+    END IF;
+END;
+$definer_setup$;
+
+-- From here onward, every newly created object and SECURITY DEFINER routine is
+-- owned by the isolated, non-login, non-BYPASSRLS role.
+SET LOCAL ROLE ttl_ptl_file_access_definer;
+
 DO $guard$
 DECLARE
     v_definer_role text := current_user;
@@ -24,7 +99,7 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='ttl_app_runtime') THEN
         RAISE EXCEPTION 'PTL_FILE_ACCESS_APPLY_RUNTIME_ROLE_MISSING';
     END IF;
-    IF v_definer_role='ttl_app_runtime'
+    IF v_definer_role<>'ttl_ptl_file_access_definer'
        OR pg_has_role('ttl_app_runtime',v_definer_role,'MEMBER') THEN
         RAISE EXCEPTION 'PTL_FILE_ACCESS_APPLY_DEFINER_ROLE_NOT_ISOLATED';
     END IF;
