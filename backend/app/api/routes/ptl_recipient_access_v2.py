@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
+import re
+from uuid import UUID
 from sqlalchemy.orm import Session
 
 from app.core.db import get_db
 from app.core.rate_limit import limiter
 from app.services.public_trust_layer_v2.services.publication_governance_service import resolve_recipient_content
+from app.services.public_trust_layer_v2.services.recipient_file_access_service import consume_file_access_token, PTLFileAccessError
+from app.services.public_trust_layer_v2.services.artifact_service import load_recipient_artifact_bytes, PTLArtifactNotFound, PTLArtifactSourceUnavailable, PTLArtifactConflict, PTLArtifactValidationError
 
 router = APIRouter(tags=["Public Trust Layer Recipient Access"])
 
@@ -58,7 +62,7 @@ def get_ptl_recipient_file(
         metadata, content = load_recipient_artifact_bytes(
             db,
             workspace_id=int(grant["workspace_id"]),
-            artifact_id=grant["artifact_id"] if hasattr(grant["artifact_id"], "hex") else __import__("uuid").UUID(str(grant["artifact_id"])),
+            artifact_id=grant["artifact_id"] if isinstance(grant["artifact_id"], UUID) else UUID(str(grant["artifact_id"])),
             artifact_version=int(grant["artifact_version"]),
         )
     except HTTPException:
