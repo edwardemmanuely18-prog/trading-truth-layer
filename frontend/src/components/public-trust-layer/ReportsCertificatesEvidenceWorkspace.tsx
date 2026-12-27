@@ -29,6 +29,7 @@ type FormState = {
   selectedClaims: string[];
   handoffId: string;
   includedArtifacts: string[];
+  recipientAccessReady: boolean;
   versionOf: string;
 };
 
@@ -40,6 +41,7 @@ const INITIAL_FORM: FormState = {
   selectedClaims: [],
   handoffId: "",
   includedArtifacts: [],
+  recipientAccessReady: false,
   versionOf: "",
 };
 
@@ -48,7 +50,7 @@ const TYPE_OPTIONS: Array<{ value: PTLArtifactType; label: string; description: 
   { value: "INSTITUTIONAL_CLAIM_REPORT", label: "Institutional claim report", description: "Scoped claim report with method, evidence context, verification status and limitations." },
   { value: "ALLOCATOR_DUE_DILIGENCE_REPORT", label: "Allocator due-diligence report", description: "Selected active subject and explicit claim versions with available evidence, TI and historical projections." },
   { value: "INVESTIGATION_REPORT_PROJECTION", label: "Investigation report projection", description: "Allocator-safe IIS disclosure handoff, rechecked at generation and every artifact access." },
-  { value: "EVIDENCE_BUNDLE", label: "Evidence package", description: "ZIP of selected existing PTL artifacts with a versioned manifest and provenance references." },
+  { value: "EVIDENCE_BUNDLE", label: "Evidence package", description: "ZIP of selected existing PTL artifacts. Optional allocator-ready packages are restricted to AIV2-linked due-diligence PDFs and require a separate recipient file grant." },
 ];
 
 function pretty(value: string): string {
@@ -202,6 +204,7 @@ export default function ReportsCertificatesEvidenceWorkspace({ workspaceId }: Pr
       const selected = artifacts.filter((item) => form.includedArtifacts.includes(`${item.artifact_id}:${item.artifact_version}`));
       if (!selected.length) throw new Error("Select at least one existing PTL artifact version.");
       payload.included_artifacts = selected.map((item) => ({ artifact_id: item.artifact_id, artifact_version: item.artifact_version }));
+      payload.recipient_access_ready = form.recipientAccessReady;
     }
     return payload;
   };
@@ -330,9 +333,23 @@ export default function ReportsCertificatesEvidenceWorkspace({ workspaceId }: Pr
             ) : null}
 
             {form.artifactType === "EVIDENCE_BUNDLE" ? (
-              <div><div className="mb-2 text-xs font-semibold text-slate-700">Existing PTL artifact versions ({form.includedArtifacts.length})</div>
-                <div className="grid gap-2 sm:grid-cols-2">{artifacts.map((item) => <CheckItem key={`${item.artifact_id}:${item.artifact_version}`} checked={form.includedArtifacts.includes(`${item.artifact_id}:${item.artifact_version}`)} onChange={(checked) => toggleArtifact(`${item.artifact_id}:${item.artifact_version}`, checked)} label={item.title} detail={`${pretty(item.artifact_type)} · v${item.artifact_version} · ${bytes(item.byte_length)}`} />)}</div>
-                {artifacts.length === 0 ? <p className="rounded-lg bg-slate-50 p-3 text-[10px] text-slate-500">Generate a PTL artifact before assembling an evidence bundle.</p> : null}
+              <div className="space-y-4">
+                <div>
+                  <div className="mb-2 text-xs font-semibold text-slate-700">Existing PTL artifact versions ({form.includedArtifacts.length})</div>
+                  <div className="grid gap-2 sm:grid-cols-2">{artifacts.map((item) => <CheckItem key={`${item.artifact_id}:${item.artifact_version}`} checked={form.includedArtifacts.includes(`${item.artifact_id}:${item.artifact_version}`)} onChange={(checked) => toggleArtifact(`${item.artifact_id}:${item.artifact_version}`, checked)} label={item.title} detail={`${pretty(item.artifact_type)} · v${item.artifact_version} · ${bytes(item.byte_length)}`} />)}</div>
+                  {artifacts.length === 0 ? <p className="rounded-lg bg-slate-50 p-3 text-[10px] text-slate-500">Generate a PTL artifact before assembling an evidence bundle.</p> : null}
+                </div>
+                <CheckItem
+                  checked={form.recipientAccessReady}
+                  onChange={(checked) => setField("recipientAccessReady", checked)}
+                  label="Prepare as an allocator recipient-ready package"
+                  detail="Opt-in only. The package will include only AIV2-linked allocator due-diligence PDF artifacts and a sanitized manifest. It remains unpublished and requires a separately approved, time-limited, one-time recipient file grant."
+                />
+                {form.recipientAccessReady ? (
+                  <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-[10px] leading-5 text-amber-900">
+                    The server will reject non-allocator reports, internal artifacts, nested bundles, and files without a trusted AIV2 registration. This option does not enable public access or change publication authorization.
+                  </p>
+                ) : null}
               </div>
             ) : null}
 
