@@ -940,6 +940,11 @@ class EvidenceSynchronizer:
                 persistence_prefetched=_persistent_prefetch_performed,
                 persisted_exists=persisted_exists,
             ):
+                # A confirmed duplicate is a successfully processed input,
+                # not a missing registry record. Keep the batch-level metrics
+                # aligned with the provider lifecycle completeness check:
+                # received == registered + duplicates + failed.
+                metrics.duplicates += 1
                 metrics.processed += 1
 
                 self._finish_metrics(
