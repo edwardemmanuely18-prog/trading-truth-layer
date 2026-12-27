@@ -7974,14 +7974,17 @@ class ProviderConnectionsService:
             provider_connection_metering_enabled,
         )
 
-        metering_enabled = provider_connection_metering_enabled()
-        # Preserve the established non-metered engine startup sequence while
-        # moving V2 metered startup behind the durable capacity reservation.
-        if not metering_enabled and not defer_runtime_activation:
-            self._ensure_desktop_engine_running()
-
         provider_key = " ".join(provider.strip().lower().split())
         provider = provider.strip()
+        agent_native_mt5 = provider_key in {"metatrader 5", "metatrader5", "mt5"} and not credential_reference
+
+        metering_enabled = provider_connection_metering_enabled()
+        # Preserve the established non-metered startup sequence for hosted
+        # providers. Native MT5 is created inert on the API host; the approved
+        # Windows Agent owns the terminal session and starts only after the
+        # exact adapter's certification gate passes at acquisition time.
+        if not metering_enabled and not defer_runtime_activation and not agent_native_mt5:
+            self._ensure_desktop_engine_running()
         native_connector_deferred = False
         if defer_runtime_activation and provider_key in {"ctrader", "c trader"}:
             if (
@@ -8066,7 +8069,6 @@ class ProviderConnectionsService:
             )):
                 raise ValueError("Server-held enrollment material is not accepted outside deferred enrollment finalization.")
 
-        agent_native_mt5 = provider_key in {"metatrader 5", "metatrader5", "mt5"} and not credential_reference
         # Browser/API credential validation remains strict. Enrollment OAuth
         # tokens arrive through the separate server-only argument above and
         # are merged only into the in-memory runtime credential dictionary.
