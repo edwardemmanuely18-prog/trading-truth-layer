@@ -937,4 +937,4 @@ def test_account_subject_candidates_accept_future_provider_with_active_source_co
     assert result["items"][0]["active_provider_connection_count"] == 0
     assert result["items"][0]["active_provider_source_context_count"] == 1
     assert result["items"][0]["available_for_profile"] is True
-\n
+
