@@ -25,7 +25,7 @@ for (const token of [
   "revokeTTLStaffAccessGrant",
 ]) assert.ok(api.includes(token), `missing staff-access API operation: ${token}`);
 
-assert.ok(navbar.includes("TTL Staff Access"));
+assert.ok(navbar.includes("TTL Staff Workspace"));
 assert.ok(route.includes("TTLStaffAccessManagement"));
 assert.ok(!component.includes("workspace_id"));
 assert.ok(component.includes('active={item.active}'), "capability overview must pass the actual grant state into the sensitive-permission badge");
