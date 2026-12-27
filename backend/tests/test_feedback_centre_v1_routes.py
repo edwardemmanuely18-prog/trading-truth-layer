@@ -533,7 +533,7 @@ def test_customer_feedback_list_route_returns_authenticated_empty_page(feedback_
     response = feedback_route_client.client.get("/api/workspaces/7/feedback/v1/items")
 
     assert response.status_code == 200
-    assert response.json() == {"items": [], "limit": 25, "next_cursor": None}
+    assert response.json() == {"items": [], "limit": 25, "total_count": 0, "next_cursor": None}
 
 
 def test_customer_feedback_list_shared_scope_requires_capability(feedback_route_client):
