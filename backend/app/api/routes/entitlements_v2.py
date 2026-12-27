@@ -144,6 +144,7 @@ SUPPORTED_PAGE_ACCESS_DOMAINS = {
     "feature.public_trust.trust_disclosure.read": "public_trust_layer",
     "feature.public_trust.institutional_reports.publish": "public_trust_layer",
     "feature.public_trust.disclosure.manage": "public_trust_layer",
+    "feature.public_trust.account_subject.manage": "public_trust_layer",
 }
 
 # Most entries are page_access. The Acquisition engine gates are intentionally
@@ -168,6 +169,7 @@ SUPPORTED_PAGE_ACCESS_ENFORCEMENT_CLASSES = {
     "feature.public_trust.trust_disclosure.read": "operation",
     "feature.public_trust.institutional_reports.publish": "operation",
     "feature.public_trust.disclosure.manage": "operation",
+    "feature.public_trust.account_subject.manage": "operation",
 }
 
 SUPPORTED_PAGE_ACCESS_ENTITLEMENTS = frozenset(SUPPORTED_PAGE_ACCESS_DOMAINS)
