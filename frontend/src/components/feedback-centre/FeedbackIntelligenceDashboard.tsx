@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { feedbackAssessmentStatusLabel, feedbackSentimentLabel } from "@/lib/feedback-centre-presentation";
+import { formatFeedbackUtcDate, formatFeedbackUtcDateTime } from "@/lib/feedback-centre-time";
 import {
   getFeedbackIntelligenceOverview,
   getFeedbackIntelligenceProductAreas,
@@ -25,10 +26,6 @@ const LABELS: Record<string, string> = {
   unspecified: "Unspecified",
 };
 
-function formatDate(value: string) {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? "—" : date.toLocaleDateString();
-}
 
 function readable(value: string) {
   return value.replace(/[._-]+/g, " ").replace(/\s+/g, " ").trim().replace(/\b\w/g, (letter) => letter.toUpperCase());
@@ -222,7 +219,7 @@ export default function FeedbackIntelligenceDashboard() {
             <h2 className="text-base font-semibold">Daily feedback trend</h2>
             <p className="mt-1 text-xs text-slate-500">Days with fewer than three submissions are omitted.</p>
             <div className="mt-5 space-y-2">
-              {(overview?.daily_trend || []).slice(-14).map((row) => <Bar key={row.date} label={formatDate(row.date)} count={row.count} max={maxDaily} />)}
+              {(overview?.daily_trend || []).slice(-14).map((row) => <Bar key={row.date} label={formatFeedbackUtcDate(row.date)} count={row.count} max={maxDaily} />)}
               {!loading && !overview?.daily_trend.length ? <p className="rounded-xl border border-dashed border-slate-300 px-4 py-7 text-center text-sm text-slate-500">Trend data will appear when enough feedback has accumulated.</p> : null}
             </div>
           </section>
@@ -256,7 +253,7 @@ export default function FeedbackIntelligenceDashboard() {
                 <div key={cluster.cluster_reference} className="rounded-xl border border-slate-200 p-3">
                   <div className="flex flex-wrap items-center justify-between gap-2"><strong className="text-sm">{cluster.cluster_reference}</strong><span className="text-xs font-semibold">{cluster.item_count} related submissions</span></div>
                   <div className="mt-2 text-xs text-slate-600">{readable(cluster.product_area_code)} · {readable(cluster.feedback_type_code)}</div>
-                  <div className="mt-1 text-[11px] text-slate-500">{formatDate(cluster.first_seen)} – {formatDate(cluster.last_seen)} · similarity {Math.round(cluster.similarity_score * 100)}%</div>
+                  <div className="mt-1 text-[11px] text-slate-500">{formatFeedbackUtcDateTime(cluster.first_seen)} – {formatFeedbackUtcDateTime(cluster.last_seen)} · similarity {Math.round(cluster.similarity_score * 100)}%</div>
                 </div>
               ))}
               {recurring && !recurring.clusters.length ? <p className="rounded-xl border border-dashed border-slate-300 px-4 py-7 text-center text-sm text-slate-500">No recurring theme currently meets the three-item threshold.</p> : null}
