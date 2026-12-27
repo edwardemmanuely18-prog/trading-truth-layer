@@ -177,7 +177,7 @@ export default function DesktopProviderConnectionPage() {
               <legend className="mb-2 block text-xs font-semibold text-slate-700">Provider environment</legend>
               <div className="grid grid-cols-2 gap-2">
                 <label className={"cursor-pointer rounded-lg border p-3 text-xs " + (environment === "demo" ? "border-blue-300 bg-blue-50" : "border-slate-200 bg-white")}>
-                  <input type="radio" name={isCTrader ? "ctrader-environment" : "mt5-environment"} checked={environment === "demo"} onChange={() => setEnvironment("demo")} className="mr-2" />
+                  <input type="radio" name={isCTrader ? "ctrader-environment" : isMT5 ? "mt5-environment" : "mt4-environment"} checked={environment === "demo"} onChange={() => setEnvironment("demo")} className="mr-2" />
                   <span className="font-semibold text-slate-900">Demo</span>
                   <span className="mt-1 block pl-5 text-[10px] text-slate-500">Test account</span>
                 </label>
