@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID
@@ -280,7 +281,44 @@ def create_feedback_item(
         raise
 
 
-def _decode_cursor(cursor: str | None) -> tuple[datetime, UUID] | None:
+def get_customer_feedback_overview(
+    db: Session,
+    *,
+    workspace_id: int,
+    user_id: int,
+) -> dict[str, Any]:
+    """Return customer-only lifecycle counts for the active workspace and submitter."""
+    rows = (
+        db.query(FeedbackItemV1.workflow_status, func.count(FeedbackItemV1.feedback_id))
+        .filter(
+            FeedbackItemV1.workspace_id == workspace_id,
+            FeedbackItemV1.submitter_user_id == user_id,
+        )
+        .group_by(FeedbackItemV1.workflow_status)
+        .all()
+    )
+    status_counts = {str(status): int(count) for status, count in rows}
+    total = sum(status_counts.values())
+    received = status_counts.get("RECEIVED", 0) + status_counts.get("TRIAGE", 0)
+    under_review = status_counts.get("UNDER_REVIEW", 0) + status_counts.get("INVESTIGATION", 0)
+    action_tracking = status_counts.get("ACTION_TRACKING", 0)
+    return {
+        "total_submissions": total,
+        "received": received,
+        "under_review": under_review,
+        "action_tracking": action_tracking,
+        "awaiting_customer": status_counts.get("AWAITING_SUBMITTER", 0),
+        "resolved": status_counts.get("RESOLVED", 0),
+        "closed": status_counts.get("CLOSED", 0) + status_counts.get("DUPLICATE", 0),
+        "status_counts": status_counts,
+    }
+
+
+def _decode_cursor(
+    cursor: str | None,
+    *,
+    sort_by: str = "created_at",
+) -> tuple[datetime, UUID] | None:
     if not cursor:
         return None
     if len(cursor) > 512:
@@ -288,18 +326,27 @@ def _decode_cursor(cursor: str | None) -> tuple[datetime, UUID] | None:
     try:
         raw = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4))
         data = json.loads(raw.decode("utf-8"))
-        created_at = datetime.fromisoformat(data["created_at"])
-        item_id = UUID(data["feedback_id"])
-        if created_at.tzinfo is None or created_at.utcoffset() is None:
+        cursor_sort = data.get("sort_by", "created_at")
+        if cursor_sort != sort_by:
             raise ValueError
-        return created_at, item_id
+        sort_at_value = data.get("sort_at") or data["created_at"]
+        sort_at = datetime.fromisoformat(sort_at_value)
+        item_id = UUID(data["feedback_id"])
+        if sort_at.tzinfo is None or sort_at.utcoffset() is None:
+            raise ValueError
+        return sort_at, item_id
     except (ValueError, KeyError, TypeError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ValueError("FEEDBACK_CURSOR_INVALID") from exc
 
 
-def _encode_cursor(item: FeedbackItemV1) -> str:
+def _encode_cursor(item: FeedbackItemV1, *, sort_by: str = "created_at") -> str:
+    sort_at = item.updated_at if sort_by == "updated_at" else item.created_at
     data = json.dumps(
-        {"created_at": item.created_at.astimezone(timezone.utc).isoformat(), "feedback_id": str(item.feedback_id)},
+        {
+            "sort_by": sort_by,
+            "sort_at": sort_at.astimezone(timezone.utc).isoformat(),
+            "feedback_id": str(item.feedback_id),
+        },
         sort_keys=True,
         separators=(",", ":"),
     ).encode("utf-8")
@@ -314,9 +361,35 @@ def list_customer_feedback(
     limit: int = 25,
     cursor: str | None = None,
     include_shared: bool = False,
+    status: str | None = None,
+    feedback_type_code: str | None = None,
+    product_area_code: str | None = None,
+    search: str | None = None,
+    sort_by: str = "created_at",
 ) -> dict[str, Any]:
     if not 1 <= int(limit) <= 100:
         raise ValueError("FEEDBACK_LIMIT_OUT_OF_RANGE")
+    allowed_statuses = {
+        "RECEIVED", "TRIAGE", "UNDER_REVIEW", "INVESTIGATION",
+        "AWAITING_SUBMITTER", "ACTION_TRACKING", "RESOLVED", "DUPLICATE", "CLOSED",
+    }
+    status_filter = str(status or "").strip().upper() or None
+    type_filter = str(feedback_type_code or "").strip().lower() or None
+    area_filter = str(product_area_code or "").strip().lower() or None
+    search_term = str(search or "").strip()
+    if status_filter and status_filter not in allowed_statuses:
+        raise ValueError("FEEDBACK_STATUS_FILTER_INVALID")
+    for value, error_code in (
+        (type_filter, "FEEDBACK_TYPE_FILTER_INVALID"),
+        (area_filter, "FEEDBACK_PRODUCT_AREA_FILTER_INVALID"),
+    ):
+        if value and not re.fullmatch(r"[a-z][a-z0-9_]{1,63}", value):
+            raise ValueError(error_code)
+    if len(search_term) > 100:
+        raise ValueError("FEEDBACK_SEARCH_TOO_LONG")
+    if sort_by not in {"created_at", "updated_at"}:
+        raise ValueError("FEEDBACK_SORT_INVALID")
+
     query = db.query(FeedbackItemV1).filter(FeedbackItemV1.workspace_id == workspace_id)
     if include_shared:
         query = query.filter(or_(
@@ -325,14 +398,28 @@ def list_customer_feedback(
         ))
     else:
         query = query.filter(FeedbackItemV1.submitter_user_id == user_id)
-    decoded = _decode_cursor(cursor)
-    if decoded is not None:
-        created_at, feedback_id = decoded
+    if status_filter:
+        query = query.filter(FeedbackItemV1.workflow_status == status_filter)
+    if type_filter:
+        query = query.filter(FeedbackItemV1.feedback_type_code == type_filter)
+    if area_filter:
+        query = query.filter(FeedbackItemV1.product_area_code == area_filter)
+    if search_term:
         query = query.filter(or_(
-            FeedbackItemV1.created_at < created_at,
-            and_(FeedbackItemV1.created_at == created_at, FeedbackItemV1.feedback_id < feedback_id),
+            FeedbackItemV1.title.icontains(search_term, autoescape=True),
+            FeedbackItemV1.public_reference.icontains(search_term, autoescape=True),
         ))
-    rows = query.order_by(FeedbackItemV1.created_at.desc(), FeedbackItemV1.feedback_id.desc()).limit(limit + 1).all()
+
+    total_count = int(query.order_by(None).count())
+    sort_column = FeedbackItemV1.updated_at if sort_by == "updated_at" else FeedbackItemV1.created_at
+    decoded = _decode_cursor(cursor, sort_by=sort_by)
+    if decoded is not None:
+        sort_at, feedback_id = decoded
+        query = query.filter(or_(
+            sort_column < sort_at,
+            and_(sort_column == sort_at, FeedbackItemV1.feedback_id < feedback_id),
+        ))
+    rows = query.order_by(sort_column.desc(), FeedbackItemV1.feedback_id.desc()).limit(limit + 1).all()
     has_more = len(rows) > limit
     rows = rows[:limit]
     attachment_map: dict[UUID, list[dict[str, Any]]] = {row.feedback_id: [] for row in rows}
@@ -388,7 +475,8 @@ def list_customer_feedback(
             for row in rows
         ],
         "limit": limit,
-        "next_cursor": _encode_cursor(rows[-1]) if has_more and rows else None,
+        "total_count": total_count,
+        "next_cursor": _encode_cursor(rows[-1], sort_by=sort_by) if has_more and rows else None,
     }
 
 

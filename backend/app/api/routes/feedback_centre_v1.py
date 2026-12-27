@@ -38,6 +38,7 @@ from app.schemas.feedback_centre_v1 import (
     FeedbackMessageCreate,
     FeedbackMessageCustomerResponse,
     FeedbackPageResponse,
+    FeedbackOverviewResponse,
     FeedbackQueueItemResponse,
     FeedbackWithdrawalResponse,
     FeedbackOperationsTriageUpdate,
@@ -91,6 +92,7 @@ from app.services.feedback_centre_v1.service import (
     list_active_categories,
     get_active_feedback_form_catalogue,
     list_customer_feedback,
+    get_customer_feedback_overview,
     list_platform_feedback_queue,
     get_platform_feedback_overview,
     get_platform_feedback_item,
@@ -274,6 +276,23 @@ def submit_feedback(
 
 
 @router.get(
+    "/workspaces/{workspace_id}/feedback/v1/overview",
+    response_model=FeedbackOverviewResponse,
+)
+def read_customer_feedback_overview(
+    workspace_id: int,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_v2_workspace_access),
+):
+    _require_matching_workspace(workspace_id, access)
+    return get_customer_feedback_overview(
+        db,
+        workspace_id=access.workspace_id,
+        user_id=access.user_id,
+    )
+
+
+@router.get(
     "/workspaces/{workspace_id}/feedback/v1/items",
     response_model=FeedbackPageResponse,
 )
@@ -282,6 +301,11 @@ def read_my_feedback(
     limit: int = Query(25, ge=1, le=100),
     cursor: str | None = Query(default=None, max_length=512),
     include_shared: bool = Query(default=False),
+    status: str | None = Query(default=None, max_length=32),
+    feedback_type_code: str | None = Query(default=None, max_length=64),
+    product_area_code: str | None = Query(default=None, max_length=64),
+    search: str | None = Query(default=None, max_length=100),
+    sort_by: Literal["created_at", "updated_at"] = Query(default="created_at"),
     db: Session = Depends(get_db),
     access: V2WorkspaceAuthorization = Depends(require_v2_workspace_access),
 ):
@@ -297,6 +321,11 @@ def read_my_feedback(
             limit=limit,
             cursor=cursor,
             include_shared=include_shared,
+            status=status,
+            feedback_type_code=feedback_type_code,
+            product_area_code=product_area_code,
+            search=search,
+            sort_by=sort_by,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail={"code": str(exc)}) from exc

@@ -8,6 +8,7 @@ import { getMyWorkspaceAuthorizationV2 } from "@/lib/active-workspace-api";
 import {
   getFeedbackCatalogue,
   getFeedback,
+  getFeedbackOverview,
   listFeedback,
   replyToFeedback,
   submitFeedback,
@@ -19,6 +20,8 @@ import {
   type FeedbackField,
   type FeedbackItem,
   type FeedbackOption,
+  type FeedbackListFilters,
+  type FeedbackOverview,
 } from "@/lib/feedback-centre-api";
 
 type Mode = "home" | "mine" | "new" | "detail";
@@ -42,6 +45,8 @@ function humanize(value: string | null | undefined) {
 function statusClass(value: string) {
   const status = value.toLowerCase();
   if (status.includes("resolved") || status.includes("closed") || status.includes("completed")) return "border-emerald-200 bg-emerald-50 text-emerald-800";
+  if (status.includes("await") || status.includes("action required")) return "border-amber-200 bg-amber-50 text-amber-800";
+  if (status.includes("review") || status.includes("investigation") || status.includes("triage")) return "border-blue-200 bg-blue-50 text-blue-800";
   if (status.includes("rejected") || status.includes("declined")) return "border-rose-200 bg-rose-50 text-rose-800";
   return "border-slate-200 bg-slate-100 text-slate-700";
 }
@@ -86,7 +91,8 @@ function FeedbackCard({ item, basePath }: { item: FeedbackItem; basePath: string
       <p className="mt-2 line-clamp-2 text-sm leading-6 text-slate-600">{item.description}</p>
       {item.customer_status_summary ? <p className="mt-3 rounded-xl bg-slate-50 px-3 py-2 text-xs leading-5 text-slate-600">{item.customer_status_summary}</p> : null}
       <div className="mt-4 flex flex-wrap justify-between gap-2 border-t border-slate-100 pt-3 text-xs text-slate-500">
-        <span>Updated {dateLabel(item.updated_at)}</span><span>{item.messages?.length || 0} messages</span>
+        <span>{humanize(item.product_area_code)} · Submitted {dateLabel(item.created_at)}</span>
+        <span>Updated {dateLabel(item.updated_at)} · {item.messages?.length || 0} messages</span>
       </div>
     </Link>
   );
@@ -104,6 +110,12 @@ export default function FeedbackCentreWorkspace({ mode }: Props) {
 
   const [items, setItems] = useState<FeedbackItem[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
+  const [totalCount, setTotalCount] = useState(0);
+  const [overview, setOverview] = useState<FeedbackOverview | null>(null);
+  const [appliedFilters, setAppliedFilters] = useState<FeedbackListFilters>({ sort_by: "updated_at" });
+  const [draftFilters, setDraftFilters] = useState<FeedbackListFilters>({ sort_by: "updated_at" });
+  const [pageCursors, setPageCursors] = useState<Array<string | null>>([null]);
+  const [pageIndex, setPageIndex] = useState(0);
   const [catalogue, setCatalogue] = useState<FeedbackCatalogue | null>(null);
   const [item, setItem] = useState<FeedbackItem | null>(null);
   const [values, setValues] = useState<Values>(INITIAL);
@@ -127,14 +139,20 @@ export default function FeedbackCentreWorkspace({ mode }: Props) {
   const typeCode = String(values.feedback_type_code || "");
   const chosenForm = useMemo(() => catalogue?.forms.find((form) => form.type_code === typeCode) || null, [catalogue, typeCode]);
 
-  const loadList = useCallback(async (nextCursor?: string | null, append = false, limit = 25) => {
+  const loadList = useCallback(async (
+    nextCursor?: string | null,
+    limit = 25,
+    filters: FeedbackListFilters = {},
+    paging = false,
+  ) => {
     if (!validWorkspace) return;
-    if (append) setLoadingMore(true); else setLoading(true);
+    if (paging) setLoadingMore(true); else setLoading(true);
     setError(null);
     try {
-      const result = await listFeedback(workspaceId, nextCursor, limit);
-      setItems((current) => append ? [...current, ...result.items] : result.items);
+      const result = await listFeedback(workspaceId, nextCursor, limit, filters);
+      setItems(result.items);
       setCursor(result.next_cursor);
+      setTotalCount(result.total_count);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Feedback could not be loaded.");
     } finally {
@@ -142,6 +160,42 @@ export default function FeedbackCentreWorkspace({ mode }: Props) {
       setLoadingMore(false);
     }
   }, [validWorkspace, workspaceId]);
+
+  function applyFilters(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setPageCursors([null]);
+    setPageIndex(0);
+    setAppliedFilters({
+      search: String(draftFilters.search || "").trim() || undefined,
+      status: draftFilters.status || undefined,
+      feedback_type_code: draftFilters.feedback_type_code || undefined,
+      product_area_code: draftFilters.product_area_code || undefined,
+      sort_by: draftFilters.sort_by || "updated_at",
+    });
+  }
+
+  function resetFilters() {
+    const defaults: FeedbackListFilters = { sort_by: "updated_at" };
+    setDraftFilters(defaults);
+    setAppliedFilters(defaults);
+    setPageCursors([null]);
+    setPageIndex(0);
+  }
+
+  async function goToNextPage() {
+    if (!cursor || loadingMore) return;
+    const nextCursor = cursor;
+    setPageCursors((current) => [...current.slice(0, pageIndex + 1), nextCursor]);
+    setPageIndex((current) => current + 1);
+    await loadList(nextCursor, 20, appliedFilters, true);
+  }
+
+  async function goToPreviousPage() {
+    if (pageIndex <= 0 || loadingMore) return;
+    const previousCursor = pageCursors[pageIndex - 1] ?? null;
+    setPageIndex((current) => Math.max(0, current - 1));
+    await loadList(previousCursor, 20, appliedFilters, true);
+  }
 
   const loadDetail = useCallback(async () => {
     if (!validWorkspace || !feedbackId) return;
@@ -192,8 +246,16 @@ export default function FeedbackCentreWorkspace({ mode }: Props) {
       return () => { active = false; };
     }
     if (mode === "detail") { void loadDetail(); return; }
-    void loadList(null, false, mode === "home" ? 8 : 25);
-  }, [loadDetail, loadList, mode, validWorkspace, workspaceId]);
+    setPageCursors([null]);
+    setPageIndex(0);
+    if (mode === "home") {
+      void loadList(null, 8, { sort_by: "updated_at" });
+    } else {
+      void loadList(null, 20, appliedFilters);
+    }
+    void getFeedbackOverview(workspaceId).then(setOverview).catch(() => setOverview(null));
+    void getFeedbackCatalogue(workspaceId).then(setCatalogue).catch(() => setCatalogue(null));
+  }, [appliedFilters, loadDetail, loadList, mode, validWorkspace, workspaceId]);
 
   function setValue(key: string, value: string | boolean) {
     setValues((current) => ({ ...current, [key]: value }));
@@ -336,10 +398,18 @@ export default function FeedbackCentreWorkspace({ mode }: Props) {
   const replyWindowClosed = Boolean(item && !item.customer_reply_allowed);
   const timelineEntries = useMemo(() => {
     if (!item) return [];
+    const eventLabels: Record<string, string> = {
+      SUBMITTED: "Feedback submitted",
+      WITHDRAWAL_REQUESTED: "Withdrawal requested",
+      STATUS_UPDATED: "Status updated",
+      RESOLVED: "Feedback resolved",
+      CLOSED: "Feedback closed",
+      DECISION_PUBLISHED: "Decision published",
+    };
     const events = (item.timeline_events || []).map((event) => ({
       id: event.event_id,
       kind: "event" as const,
-      label: event.event_code === "SUBMITTED" ? "Feedback submitted" : "Withdrawal requested",
+      label: eventLabels[event.event_code] || humanize(event.event_code),
       createdAt: event.occurred_at,
     }));
     const messages = (item.messages || []).map((message) => ({
@@ -383,46 +453,158 @@ export default function FeedbackCentreWorkspace({ mode }: Props) {
           {validWorkspace && !loading && mode === "home" ? (
             <section className="space-y-6">
               <div className="grid gap-4 md:grid-cols-2">
-                <Link href={basePath + "/new"} className="rounded-2xl border border-slate-200 bg-white p-6 hover:border-slate-300 hover:shadow-sm">
+                <Link href={basePath + "/new"} className="rounded-2xl border border-slate-200 bg-white p-6 transition hover:border-slate-300 hover:shadow-sm">
                   <div className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">Start here</div>
                   <h2 className="mt-3 text-lg font-semibold text-slate-950">Share feedback</h2>
                   <p className="mt-2 text-sm leading-6 text-slate-600">Report an issue, request an improvement, suggest a feature or tell us what works well.</p>
                   <span className="mt-5 inline-flex text-sm font-semibold text-slate-900">Create a submission →</span>
                 </Link>
-                <Link href={basePath + "/mine"} className="rounded-2xl border border-slate-200 bg-white p-6 hover:border-slate-300 hover:shadow-sm">
+                <Link href={basePath + "/mine"} className="rounded-2xl border border-slate-200 bg-white p-6 transition hover:border-slate-300 hover:shadow-sm">
                   <div className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">Your activity</div>
                   <h2 className="mt-3 text-lg font-semibold text-slate-950">My Feedback</h2>
-                  <p className="mt-2 text-sm leading-6 text-slate-600">Review your submissions, current status and messages from the TTL team.</p>
-                  <span className="mt-5 inline-flex text-sm font-semibold text-slate-900">View submissions →</span>
+                  <p className="mt-2 text-sm leading-6 text-slate-600">Search, filter and follow every submission you have made in this workspace.</p>
+                  <span className="mt-5 inline-flex text-sm font-semibold text-slate-900">View feedback register →</span>
                 </Link>
               </div>
-              <div>
-                <div className="mb-3 flex items-center justify-between gap-3">
-                  <div><h2 className="text-lg font-semibold text-slate-950">Recent submissions</h2><p className="mt-1 text-xs text-slate-500">Your latest feedback items in this workspace.</p></div>
-                  <Link href={basePath + "/mine"} className="text-sm font-semibold underline underline-offset-4">View all</Link>
+
+              <section aria-labelledby="feedback-overview-heading">
+                <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
+                  <div><h2 id="feedback-overview-heading" className="text-lg font-semibold text-slate-950">Your feedback at a glance</h2><p className="mt-1 text-xs text-slate-500">Live counts for your submissions in this workspace.</p></div>
+                  <Link href={basePath + "/mine"} className="text-sm font-semibold underline underline-offset-4">Open register</Link>
+                </div>
+                <div className="grid gap-3 grid-cols-2 sm:grid-cols-3 xl:grid-cols-4">
+                  {[
+                    { label: "Total submissions", value: overview?.total_submissions ?? "—", hint: "All your feedback" },
+                    { label: "Received / triage", value: overview?.received ?? "—", hint: "Newly received by TTL" },
+                    { label: "Under review", value: overview?.under_review ?? "—", hint: "Being investigated" },
+                    { label: "Action tracking", value: overview?.action_tracking ?? "—", hint: "Improvements being tracked" },
+                    { label: "Awaiting your input", value: overview?.awaiting_customer ?? "—", hint: "A reply may be needed" },
+                    { label: "Resolved", value: overview?.resolved ?? "—", hint: "Marked resolved" },
+                    { label: "Closed", value: overview?.closed ?? "—", hint: "Closed or duplicate" },
+                  ].map((metric) => (
+                    <div key={metric.label} className="rounded-2xl border border-slate-200 bg-white p-4">
+                      <div className="text-xs font-medium text-slate-500">{metric.label}</div>
+                      <div className="mt-2 text-2xl font-semibold tracking-tight text-slate-950 tabular-nums">{metric.value}</div>
+                      <div className="mt-1 text-[11px] text-slate-500">{metric.hint}</div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+
+              <section>
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+                  <div><h2 className="text-lg font-semibold text-slate-950">Recently updated</h2><p className="mt-1 text-xs text-slate-500">Your latest submissions, ordered by recent activity.</p></div>
+                  <Link href={basePath + "/mine"} className="text-sm font-semibold underline underline-offset-4">View all submissions</Link>
                 </div>
                 {items.length ? <div className="grid gap-3">{items.slice(0, 5).map((entry) => <FeedbackCard key={entry.feedback_id} item={entry} basePath={basePath} />)}</div> : (
                   <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-5 py-10 text-center">
-                    <h3 className="font-semibold text-slate-900">No feedback submitted yet</h3><p className="mt-2 text-sm text-slate-600">Your submissions and customer-visible replies will appear here.</p>
+                    <h3 className="font-semibold text-slate-900">No feedback submitted yet</h3>
+                    <p className="mt-2 text-sm text-slate-600">Your submissions and customer-visible replies will appear here.</p>
                     <Link href={basePath + "/new"} className="mt-4 inline-flex rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white">Submit your first feedback</Link>
                   </div>
                 )}
-              </div>
+              </section>
               <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs leading-5 text-slate-600">Feedback is private by default. Do not include passwords, API keys, account identifiers, payment credentials, full logs or unrelated customer records.</div>
             </section>
           ) : null}
 
           {validWorkspace && !loading && mode === "mine" ? (
-            <section>
-              <h2 className="text-lg font-semibold text-slate-950">Your submissions</h2>
-              <p className="mb-4 mt-1 text-sm text-slate-600">Only your submissions are listed. Open an item to view its customer-visible status and conversation.</p>
-              {items.length ? <div className="grid gap-3">{items.map((entry) => <FeedbackCard key={entry.feedback_id} item={entry} basePath={basePath} />)}</div> : (
+            <section className="space-y-4">
+              <div className="flex flex-wrap items-end justify-between gap-3">
+                <div>
+                  <h2 className="text-lg font-semibold text-slate-950">My Feedback register</h2>
+                  <p className="mt-1 text-sm text-slate-600">Search and manage your submissions. Results are private to your authenticated account and workspace.</p>
+                </div>
+                <div className="text-sm text-slate-500"><span className="font-semibold text-slate-900 tabular-nums">{totalCount}</span> matching submissions</div>
+              </div>
+
+              <form onSubmit={applyFilters} className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
+                <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-5">
+                  <label className="text-xs font-semibold text-slate-600 xl:col-span-2">Search by title or reference
+                    <input type="search" maxLength={100} value={draftFilters.search || ""} onChange={(event) => setDraftFilters((current) => ({ ...current, search: event.target.value }))} placeholder="e.g. Dashboard or TTL-FB-2026-000001" className={inputClass} />
+                  </label>
+                  <label className="text-xs font-semibold text-slate-600">Status
+                    <select value={draftFilters.status || ""} onChange={(event) => setDraftFilters((current) => ({ ...current, status: event.target.value || undefined }))} className={inputClass}>
+                      <option value="">All statuses</option>
+                      <option value="RECEIVED">Received</option>
+                      <option value="TRIAGE">Triage</option>
+                      <option value="UNDER_REVIEW">Under review</option>
+                      <option value="INVESTIGATION">Investigation</option>
+                      <option value="AWAITING_SUBMITTER">Awaiting your input</option>
+                      <option value="ACTION_TRACKING">Action tracking</option>
+                      <option value="RESOLVED">Resolved</option>
+                      <option value="DUPLICATE">Duplicate</option>
+                      <option value="CLOSED">Closed</option>
+                    </select>
+                  </label>
+                  <label className="text-xs font-semibold text-slate-600">Feedback type
+                    <select value={draftFilters.feedback_type_code || ""} onChange={(event) => setDraftFilters((current) => ({ ...current, feedback_type_code: event.target.value || undefined }))} className={inputClass}>
+                      <option value="">All types</option>
+                      {(catalogue?.categories?.TYPE || []).map((option) => <option key={option.code} value={option.code}>{option.display_name}</option>)}
+                    </select>
+                  </label>
+                  <label className="text-xs font-semibold text-slate-600">Product area
+                    <select value={draftFilters.product_area_code || ""} onChange={(event) => setDraftFilters((current) => ({ ...current, product_area_code: event.target.value || undefined }))} className={inputClass}>
+                      <option value="">All product areas</option>
+                      {(catalogue?.categories?.PRODUCT_AREA || []).map((option) => <option key={option.code} value={option.code}>{option.display_name}</option>)}
+                    </select>
+                  </label>
+                </div>
+                <div className="mt-3 flex flex-wrap items-end justify-between gap-3">
+                  <label className="text-xs font-semibold text-slate-600">Sort by
+                    <select value={draftFilters.sort_by || "updated_at"} onChange={(event) => setDraftFilters((current) => ({ ...current, sort_by: event.target.value as "created_at" | "updated_at" }))} className={inputClass}>
+                      <option value="updated_at">Recently updated</option>
+                      <option value="created_at">Newest submitted</option>
+                    </select>
+                  </label>
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" onClick={resetFilters} className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700">Reset filters</button>
+                    <button type="submit" className="rounded-xl bg-slate-950 px-4 py-2.5 text-sm font-semibold text-white">Apply filters</button>
+                  </div>
+                </div>
+              </form>
+
+              {items.length ? (
+                <>
+                  <div className="hidden overflow-hidden rounded-2xl border border-slate-200 bg-white md:block">
+                    <table className="min-w-full divide-y divide-slate-200 text-left">
+                      <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                        <tr><th className="px-4 py-3">Feedback</th><th className="px-4 py-3">Product area</th><th className="px-4 py-3">Submitted</th><th className="px-4 py-3">Last updated</th><th className="px-4 py-3">Status</th><th className="px-4 py-3">Conversation</th></tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {items.map((entry) => (
+                          <tr key={entry.feedback_id} className="transition hover:bg-slate-50">
+                            <td className="px-4 py-3">
+                              <Link href={basePath + "/" + encodeURIComponent(entry.feedback_id)} className="font-semibold text-slate-950 hover:underline">{entry.title}</Link>
+                              <div className="mt-1 text-xs text-slate-500">{entry.public_reference} · {humanize(entry.feedback_type_code)}</div>
+                            </td>
+                            <td className="px-4 py-3 text-sm text-slate-700">{humanize(entry.product_area_code)}</td>
+                            <td className="px-4 py-3 text-xs text-slate-600">{dateLabel(entry.created_at)}</td>
+                            <td className="px-4 py-3 text-xs text-slate-600">{dateLabel(entry.updated_at)}</td>
+                            <td className="px-4 py-3"><Status value={entry.customer_status_label} /></td>
+                            <td className="px-4 py-3 text-xs text-slate-600">{entry.messages?.length || 0} messages</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <div className="grid gap-3 md:hidden">{items.map((entry) => <FeedbackCard key={entry.feedback_id} item={entry} basePath={basePath} />)}</div>
+                </>
+              ) : (
                 <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-5 py-12 text-center">
-                  <h3 className="font-semibold text-slate-900">Nothing here yet</h3><p className="mt-2 text-sm text-slate-600">Your submissions will appear in this list.</p>
-                  <Link href={basePath + "/new"} className="mt-4 inline-flex rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white">Submit feedback</Link>
+                  <h3 className="font-semibold text-slate-900">{totalCount ? "No results on this page" : "No matching feedback"}</h3>
+                  <p className="mt-2 text-sm text-slate-600">{totalCount ? "Try another page or reset your filters." : "Change your search or filters, or submit your first feedback item."}</p>
+                  {totalCount ? <button type="button" onClick={resetFilters} className="mt-4 rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold">Reset filters</button> : <Link href={basePath + "/new"} className="mt-4 inline-flex rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white">Submit feedback</Link>}
                 </div>
               )}
-              {cursor ? <div className="mt-5 flex justify-center"><button type="button" disabled={loadingMore} onClick={() => void loadList(cursor, true)} className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 disabled:opacity-50">{loadingMore ? "Loading…" : "Load older submissions"}</button></div> : null}
+
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3">
+                <div className="text-xs text-slate-500">Page {pageIndex + 1} of {Math.max(1, Math.ceil(totalCount / 20))} · {totalCount} matching submissions · 20 per page</div>
+                <div className="flex gap-2">
+                  <button type="button" onClick={() => void goToPreviousPage()} disabled={pageIndex === 0 || loadingMore} className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 disabled:opacity-40">Previous</button>
+                  <button type="button" onClick={() => void goToNextPage()} disabled={!cursor || loadingMore} className="rounded-lg bg-slate-950 px-3 py-2 text-xs font-semibold text-white disabled:opacity-40">{loadingMore ? "Loading…" : "Next"}</button>
+                </div>
+              </div>
             </section>
           ) : null}
 
@@ -498,6 +680,13 @@ export default function FeedbackCentreWorkspace({ mode }: Props) {
                 {item.customer_decision_code ? <div className="mt-4 rounded-xl border border-slate-200 p-4"><div className="text-xs font-semibold uppercase tracking-[0.12em] text-slate-500">Customer decision</div><p className="mt-1 text-sm font-semibold text-slate-900">{humanize(item.customer_decision_code)}</p>{item.customer_decision_rationale ? <p className="mt-2 text-sm leading-6 text-slate-600">{item.customer_decision_rationale}</p> : null}</div> : null}
                 {item.attachments?.length ? <div className="mt-5 border-t border-slate-100 pt-4"><h3 className="text-sm font-semibold text-slate-900">Available attachments</h3><ul className="mt-2 space-y-2">{item.attachments.map((attachment) => <li key={attachment.attachment_id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2 text-sm"><span className="text-slate-700">{attachment.filename}</span><a href={attachment.download_path} className="font-semibold underline underline-offset-4">Download</a></li>)}</ul></div> : null}
               </article>
+              <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div><h3 className="text-sm font-semibold text-slate-950">Customer-visible progress</h3><p className="mt-1 text-xs text-slate-500">The latest status and messages shared by the TTL team.</p></div>
+                  <Status value={item.customer_status_label} />
+                </div>
+                <p className="mt-3 text-sm leading-6 text-slate-700">{item.customer_status_summary || "Your feedback is recorded. Customer-visible updates from the TTL team will appear in the conversation timeline below."}</p>
+              </section>
               {satisfaction?.eligible ? (
                 <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-7">
                   <div className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">Post-resolution feedback</div>

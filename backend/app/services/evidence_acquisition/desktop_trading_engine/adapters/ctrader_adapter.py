@@ -3371,6 +3371,14 @@ class CTraderAdapter(BaseDesktopAdapter):
 
             "schema_version": "1.0",
 
+            # This is connection context, not a provider assertion. It lets
+            # the shared translator distinguish the explicitly selected demo
+            # and live endpoint when the provider account object has no
+            # canonical account_state field.
+            "connection_context": {
+                "environment": self.environment,
+            },
+
             # ----------------------------------------------------------
             # Infrastructure
             # ----------------------------------------------------------
