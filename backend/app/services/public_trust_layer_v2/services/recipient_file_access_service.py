@@ -49,6 +49,7 @@ def issue_published_report_file_grant(
     registration_id: UUID,
     issuer_user_id: int,
     purpose: str,
+    assessment: Any,
     validity_minutes: int = 15,
 ) -> dict[str, Any]:
     """Issue a one-time private-file grant for an already-published exact report.
@@ -73,6 +74,16 @@ def issue_published_report_file_grant(
             db, workspace_id=workspace_id, review_id=publication_review_id,
         )
         _validate_workspace_actor(db, workspace_id=workspace_id, actor_user_id=issuer_user_id)
+        if (
+            getattr(assessment, "source_type", None) != "ALLOCATOR_DUE_DILIGENCE_REPORT"
+            or getattr(assessment, "aiv2_verification_status", None) != "VERIFIED"
+            or getattr(assessment, "source_reference", None) != f"PTL_ARTIFACT:{binding['ptl_artifact_id']}"
+            or int(getattr(assessment, "source_version", 0)) != int(binding["ptl_artifact_version"])
+            or str(getattr(assessment, "manifest_sha256", "")).lower() != str(binding["integrity_manifest_sha256"]).lower()
+            or str(getattr(assessment, "artifact_id", "")) != str(binding["integrity_artifact_id"])
+            or int(getattr(assessment, "artifact_version", 0)) != int(binding["integrity_artifact_version"])
+        ):
+            raise PTLFileAccessError("Fresh AIV2 verification does not match the published report binding.")
 
         artifact_id = UUID(str(binding["ptl_artifact_id"]))
         artifact_version = int(binding["ptl_artifact_version"])
@@ -138,6 +149,10 @@ def issue_published_report_file_grant(
         # Do not create overlapping active capabilities for one recipient
         # and exact published report. Reissue is possible after expiry,
         # consumption or explicit revocation.
+        db.execute(
+            text("SELECT pg_advisory_xact_lock(hashtextextended(:distribution_key,0))"),
+            {"distribution_key": f"ptl-distribution:{workspace_id}:{publication_review_id}:{registration_id}"},
+        )
         active_existing = (
             db.query(PTLArtifactAccessRequestV2)
             .join(
