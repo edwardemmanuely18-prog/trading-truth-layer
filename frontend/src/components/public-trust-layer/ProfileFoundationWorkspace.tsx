@@ -1752,16 +1752,17 @@ export default function ProfileFoundationWorkspace({ workspaceId }: { workspaceI
 
       <SectionCard
         title="Institutional Profile Access"
-        description="After creating a subject and completing its existing Profile Foundation workflow, open its dedicated institutional presentation. Access uses the same workspace PTL subject register and does not create a second profile record."
+        description="After creating and completing a subject’s Profile Foundation workflow, open its dedicated internal presentation. The shared workspace PTL register includes institutions, funds, strategies and accounts; this access point does not create a second profile record."
       >
         <div className="flex flex-col gap-3 rounded-xl border border-blue-200 bg-gradient-to-r from-slate-950 to-blue-950 p-4 text-white sm:flex-row sm:items-center sm:justify-between">
           <div className="min-w-0">
             <div className="flex items-center gap-2 text-xs font-semibold"><ShieldCheck className="h-4 w-4 text-cyan-300" /> Open an established profile</div>
-            <p className="mt-1 max-w-2xl text-[11px] leading-5 text-blue-100">Browse existing institutions, funds and strategies, inspect their governed subject context, and open an ACTIVE subject in its internal institutional presentation.</p>
-            <div className="mt-2 flex flex-wrap gap-2 text-[10px] font-semibold text-blue-100">
+            <p className="mt-1 max-w-2xl text-[11px] leading-5 text-blue-100">Browse existing institutions, funds, strategies and accounts, inspect their governed subject context, and open any ACTIVE subject in its internal profile presentation.</p>
+            <div className="mt-2 flex flex-wrap gap-2 text-[10px] font-semibold text-blue-100" aria-label="Profile subject counts">
               <span className="rounded-full border border-white/20 px-2.5 py-1">{subjectCounts.institution} institutions</span>
               <span className="rounded-full border border-white/20 px-2.5 py-1">{subjectCounts.fund} funds</span>
               <span className="rounded-full border border-white/20 px-2.5 py-1">{subjectCounts.strategy} strategies</span>
+              <span className="rounded-full border border-violet-200/40 bg-violet-400/10 px-2.5 py-1 text-violet-100">{subjectCounts.account} accounts</span>
             </div>
           </div>
           <a
