@@ -169,22 +169,14 @@ def consume_file_access_token(db: Session, *, token: str) -> dict[str, Any] | No
     try:
         # The conditional UPDATE is the single-use serialization point. A
         # concurrent replay can never also receive a row.
-        row = db.execute(text("""
-            UPDATE public.ttl_ptl_artifact_access_grants_v2 g
-               SET consumed_at = clock_timestamp()
-              FROM public.ttl_ptl_artifact_access_requests_v2 r,
-                   public.ttl_ptl_workspace_recipient_registrations_v2 rr
-             WHERE g.request_id=r.request_id AND g.workspace_id=r.workspace_id
-               AND rr.registration_id=r.recipient_registration_id AND rr.workspace_id=r.workspace_id
-               AND g.token_sha256=:token_sha256
-               AND g.consumed_at IS NULL AND g.revoked_at IS NULL
-               AND g.expires_at > statement_timestamp()
-               AND r.request_status='APPROVED'
-               AND rr.lifecycle_state='VERIFIED' AND rr.suspended_at IS NULL AND rr.revoked_at IS NULL
-               AND rr.identity_assurance_level IN ('DOCUMENTED','REGISTRY_CONFIRMED')
-            RETURNING g.workspace_id, g.request_id, g.grant_id, r.artifact_id,
-                      r.artifact_version, r.artifact_type, r.recipient_registration_id
-        """), {"token_sha256": digest}).mappings().first()
+        value = db.execute(
+            text("SELECT public.ttl_ptl_consume_recipient_file_grant_v2(:token_sha256)"),
+            {"token_sha256": digest},
+        ).scalar_one_or_none()
+        if value is None:
+            db.rollback()
+            return None
+        row = value if isinstance(value, dict) else json.loads(value)
         if row is None:
             db.rollback()
             return None
