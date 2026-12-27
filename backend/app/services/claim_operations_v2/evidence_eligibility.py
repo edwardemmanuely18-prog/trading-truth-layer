@@ -3063,6 +3063,38 @@ class ClaimEvidenceEligibilityResolver:
                         return "OUTSIDE_TEMPORAL_SCOPE"
 
         is_institutional_source = self._is_institutional_source_object(obj)
+        account_identity_boundaries = tuple(
+            boundary
+            for boundary in scope.boundaries
+            if getattr(boundary.boundary_type, "value", boundary.boundary_type) == "ACCOUNT"
+        )
+        if account_identity_boundaries and not is_institutional_source:
+            # PTL's canonical ACCOUNT boundary carries workspace_account_id.
+            # Native account_ids remain a separate Claim Operations evidence
+            # filter; they are not canonical identity and cannot disambiguate
+            # providers/environments. Missing canonical identity fails closed.
+            boundary = account_identity_boundaries[0]  # duplicates are rejected by validate_claim_scope
+            canonical_account_id = self._first_value(
+                obj,
+                "workspace_account_id",
+                "canonical_workspace_account_id",
+                "account_workspace_id",
+            )
+            if canonical_account_id is None or not str(canonical_account_id).strip():
+                return "CANONICAL_ACCOUNT_IDENTITY_UNRESOLVED"
+            normalized_account_id = self._normalize_scope_token(canonical_account_id)
+            allowed_account_ids = {
+                self._normalize_scope_token(value)
+                for value in (boundary.values or ())
+            }
+            mode = self._normalize_token(
+                getattr(boundary.mode, "value", boundary.mode)
+            )
+            if mode == "INCLUDE" and normalized_account_id not in allowed_account_ids:
+                return "OUTSIDE_CANONICAL_ACCOUNT_SCOPE"
+            if mode == "EXCLUDE" and normalized_account_id in allowed_account_ids:
+                return "EXCLUDED_CANONICAL_ACCOUNT_SCOPE"
+
         institutional_connection_boundaries = tuple(
             boundary
             for boundary in scope.boundaries
