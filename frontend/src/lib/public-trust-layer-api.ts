@@ -3091,3 +3091,109 @@ export function revokePTLRecipientRegistration(
     { method: "POST", body: JSON.stringify(payload) },
   );
 }
+
+export type PTLArtifactFileAccessAuditEvent = {
+  event_id: string;
+  event_sequence: number;
+  event_type: string;
+  actor_user_id: number | null;
+  grant_id: string | null;
+  event_payload: Record<string, unknown>;
+  previous_event_sha256: string | null;
+  event_sha256: string;
+  created_at: string | null;
+};
+
+export type PTLArtifactFileAccessRequest = {
+  request_id: string;
+  workspace_id: number;
+  artifact_id: string;
+  artifact_version: number;
+  artifact_type: "ALLOCATOR_DUE_DILIGENCE_REPORT" | "EVIDENCE_BUNDLE";
+  recipient_registration_id: string;
+  recipient_reference: string;
+  recipient_legal_name: string;
+  recipient_audience_class: string;
+  recipient_lifecycle_state: string;
+  requester_user_id: number;
+  request_status: "PENDING_APPROVAL" | "APPROVED" | "REJECTED" | "CANCELLED";
+  purpose: string;
+  approver_user_id: number | null;
+  decision_reason: string | null;
+  decided_at: string | null;
+  created_at: string | null;
+  grant: {
+    grant_id: string;
+    expires_at: string;
+    consumed: boolean;
+    revoked: boolean;
+  } | null;
+  audit_events: PTLArtifactFileAccessAuditEvent[];
+};
+
+export type PTLArtifactFileAccessRequestList = {
+  items: PTLArtifactFileAccessRequest[];
+  count: number;
+  workspace_id: number;
+};
+
+export type PTLArtifactFileAccessRequestCreate = {
+  artifact_id: string;
+  artifact_version: number;
+  recipient_registration_id: string;
+  purpose: string;
+};
+
+export type PTLArtifactFileAccessDecisionResult = {
+  request_id: string;
+  request_status: "APPROVED" | "REJECTED";
+  grant_id?: string;
+  recipient_file_token?: string;
+  recipient_reference?: string;
+  token_expires_in_seconds?: number;
+  delivery_notice?: string;
+};
+
+export function listPTLArtifactFileAccessRequests(
+  workspaceId: number,
+  options: { requestStatus?: string; limit?: number } = {},
+): Promise<PTLArtifactFileAccessRequestList> {
+  const query = new URLSearchParams({ limit: String(options.limit ?? 100) });
+  if (options.requestStatus) query.set("request_status", options.requestStatus);
+  return apiFetch<PTLArtifactFileAccessRequestList>(
+    `${workspaceRoot(workspaceId)}/recipient-file-access/requests?${query.toString()}`,
+    { method: "GET", cache: "no-store" },
+  );
+}
+
+export function createPTLArtifactFileAccessRequest(
+  workspaceId: number,
+  payload: PTLArtifactFileAccessRequestCreate,
+): Promise<{ request_id: string; request_status: "PENDING_APPROVAL"; artifact_id: string; artifact_version: number }> {
+  return apiFetch(
+    `${workspaceRoot(workspaceId)}/recipient-file-access/requests`,
+    { method: "POST", body: JSON.stringify(payload) },
+  );
+}
+
+export function decidePTLArtifactFileAccessRequest(
+  workspaceId: number,
+  requestId: string,
+  payload: { decision: "APPROVED" | "REJECTED"; reason: string },
+): Promise<PTLArtifactFileAccessDecisionResult> {
+  return apiFetch(
+    `${workspaceRoot(workspaceId)}/recipient-file-access/requests/${encodeURIComponent(requestId)}/decision`,
+    { method: "POST", body: JSON.stringify(payload) },
+  );
+}
+
+export function revokePTLArtifactFileAccessGrant(
+  workspaceId: number,
+  grantId: string,
+  payload: { reason: string },
+): Promise<{ grant_id: string; revoked: true }> {
+  return apiFetch(
+    `${workspaceRoot(workspaceId)}/recipient-file-access/grants/${encodeURIComponent(grantId)}/revoke`,
+    { method: "POST", body: JSON.stringify(payload) },
+  );
+}
