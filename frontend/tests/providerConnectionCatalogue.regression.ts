@@ -10,7 +10,9 @@ assertEqual(normalizeProviderCatalogueKey("MetaTrader-5"), "metatrader5", "hyphe
 assertEqual(isLiveDesktopProviderName("MetaTrader 5"), true, "MT5 is visible");
 assertEqual(isLiveDesktopProviderName("MT5"), true, "MT5 alias is visible");
 assertEqual(isLiveDesktopProviderName("cTrader"), true, "cTrader remains visible");
-assertEqual(isLiveDesktopProviderName("MetaTrader 4"), false, "MT4 remains hidden");
+assertEqual(isLiveDesktopProviderName("MetaTrader 4"), true, "MT4 is visible");
+assertEqual(isLiveDesktopProviderName("MetaTrader4"), true, "MT4 compact spelling is visible");
+assertEqual(isLiveDesktopProviderName("MT4"), true, "MT4 alias is visible");
 assertEqual(isLiveDesktopProviderName("NinjaTrader"), false, "unreleased providers remain hidden");
 
 console.log("Provider catalogue visibility regression tests passed.");
