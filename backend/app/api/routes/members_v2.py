@@ -49,11 +49,13 @@ from app.services.administration_v2.membership_lifecycle import (
     serialize_assignment,
     serialize_member,
     transition_membership,
+    normalize_domain_access,
 )
 from app.services.authorization_v2.capabilities import MEMBERSHIP_MANAGE, MEMBERSHIP_READ
 from app.services.authorization_v2.member_access_resolver import founder_bootstrap_schema_ready
 from app.services.administration_v2.access_catalog import (
     CUSTOMER_PRE_SUBSCRIPTION_BASELINE_CODE,
+    DOMAIN_KEYS,
     require_valid_elevated_permission,
     SYSTEM_ACCESS_BASELINE_CODES,
     WORKSPACE_OWNER_BASELINE_CODE,
@@ -725,14 +727,287 @@ def replace_workspace_member_access_v2(
     _administer: V2WorkspaceAuthorization = Depends(_ADMINISTER_MEMBERS),
     _commercial_operation: V2WorkspaceAuthorization = Depends(_MEMBERS_MANAGE_ENTITLEMENT),
 ):
+    """Create an audited, versioned member-specific nine-domain access revision.
+
+    The linked TTL profile remains immutable and is retained for provenance.
+    Existing resource scopes are copied exactly. Elevated grants remain separate:
+    retiring the old assignment revokes them with full history retained, and any
+    required actions must be requested and independently approved on the new
+    assignment.
+    """
     _match_workspace(workspace_id, access)
-    raise HTTPException(
-        status_code=409,
-        detail=(
-            "Direct manual access-matrix replacement is disabled. Assign one of the published access profiles "
-            "through Roles & Permissions. Existing access assignments and grants remain unchanged."
-        ),
+    reason = str(payload.reason or "").strip()
+    if len(reason) < 10:
+        raise HTTPException(status_code=422, detail="A member access change reason of at least 10 characters is required.")
+    if payload.scopes or payload.elevated_permissions:
+        raise HTTPException(
+            status_code=422,
+            detail="This operation changes base domain levels only. Existing scopes are preserved and elevated actions use their separate approval workflow.",
+        )
+
+    try:
+        access_map = normalize_domain_access(payload.domain_access)
+    except HTTPException:
+        raise
+    if len(payload.domain_access) != len(DOMAIN_KEYS) or {
+        str(item.domain) for item in payload.domain_access
+    } != set(DOMAIN_KEYS):
+        raise HTTPException(
+            status_code=422,
+            detail="A complete access matrix with exactly one entry for each of the nine domains is required.",
+        )
+
+    membership, user = _get_member_or_404(db, workspace_id, user_id)
+    ensure_membership_active(membership)
+    previous_assignment = get_active_assignment(db, membership.id)
+    if previous_assignment is None:
+        raise HTTPException(status_code=409, detail="An active access assignment is required before editing member domain access.")
+    _reject_system_access_baseline_replacement(
+        previous_assignment,
+        operation="member-specific domain access changes",
     )
+    previous_assignment = (
+        db.query(WorkspaceMemberAccessAssignment)
+        .filter(
+            WorkspaceMemberAccessAssignment.id == previous_assignment.id,
+            WorkspaceMemberAccessAssignment.workspace_id == workspace_id,
+            WorkspaceMemberAccessAssignment.membership_id == membership.id,
+            WorkspaceMemberAccessAssignment.status == "active",
+        )
+        .with_for_update()
+        .one_or_none()
+    )
+    if previous_assignment is None:
+        raise HTTPException(status_code=409, detail="The member's access assignment changed. Refresh and retry.")
+    if (
+        int(previous_assignment.id) != int(payload.expected_assignment_id)
+        or int(previous_assignment.assignment_version) != int(payload.expected_assignment_version)
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="The member's access assignment was updated by another administrator. Refresh the member and retry.",
+        )
+
+    previous_access = serialize_assignment(db, previous_assignment)
+    previous_matrix = previous_access.get("configured_domain_access") or previous_access.get("domain_access") or {}
+    if all(previous_matrix.get(domain, "no_access") == access_map[domain] for domain in DOMAIN_KEYS):
+        return {
+            **serialize_member(db, membership, user),
+            "access_change": {
+                "changed": False,
+                "previous_assignment_id": int(previous_assignment.id),
+                "new_assignment_id": int(previous_assignment.id),
+                "assignment_version": int(previous_assignment.assignment_version),
+                "revoked_elevated_permissions": 0,
+                "elevated_permissions_require_fresh_approval": False,
+            },
+        }
+
+    now = db.execute(text("SELECT transaction_timestamp()")).scalar_one()
+    assignment_expires = previous_assignment.expires_at
+    if assignment_expires is not None:
+        expiry = assignment_expires if assignment_expires.tzinfo else assignment_expires.replace(tzinfo=timezone.utc)
+        now_utc = now if now.tzinfo else now.replace(tzinfo=timezone.utc)
+        if expiry <= now_utc:
+            raise HTTPException(status_code=409, detail="The member's current access assignment has expired and cannot be revised.")
+
+    existing_base_grants = (
+        db.query(WorkspaceDomainAccessGrant)
+        .filter(
+            WorkspaceDomainAccessGrant.assignment_id == previous_assignment.id,
+            WorkspaceDomainAccessGrant.workspace_id == workspace_id,
+            WorkspaceDomainAccessGrant.status == "active",
+        )
+        .with_for_update()
+        .all()
+    )
+    grant_by_scope_id: dict[int, WorkspaceDomainAccessGrant] = {}
+    for grant in existing_base_grants:
+        scope_id = int(grant.scope_assignment_id)
+        if scope_id in grant_by_scope_id:
+            raise HTTPException(status_code=409, detail="The member's access assignment contains duplicate active base grants for one scope. Reconcile it before editing.")
+        grant_by_scope_id[scope_id] = grant
+
+    active_scope_ids = list(grant_by_scope_id)
+    existing_scopes = (
+        db.query(WorkspaceAccessScopeAssignment)
+        .filter(
+            WorkspaceAccessScopeAssignment.assignment_id == previous_assignment.id,
+            WorkspaceAccessScopeAssignment.id.in_(active_scope_ids),
+        )
+        .order_by(WorkspaceAccessScopeAssignment.id.asc())
+        .all()
+        if active_scope_ids else []
+    )
+    scope_by_id = {int(row.id): row for row in existing_scopes}
+    if set(scope_by_id) != set(active_scope_ids):
+        raise HTTPException(status_code=409, detail="An active base grant references a missing resource scope. Reconcile the assignment before editing.")
+    mismatched_scope_domains = [
+        int(grant.id) for scope_id, grant in grant_by_scope_id.items()
+        if str(scope_by_id[scope_id].domain_key or "").strip().lower() != str(grant.domain_key or "").strip().lower()
+    ]
+    if mismatched_scope_domains:
+        raise HTTPException(status_code=409, detail="An active base grant is linked to a scope for a different domain. Reconcile the assignment before editing.")
+
+    scope_domains = {str(row.domain_key) for row in existing_scopes if row.domain_key}
+    unscoped_domains = [
+        domain for domain in DOMAIN_KEYS
+        if access_map[domain] != "no_access" and domain not in scope_domains
+    ]
+    if unscoped_domains:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "member_access_scope_missing",
+                "message": "Access cannot be enabled for a domain without an existing active resource scope. Configure its scope through the governed assignment workflow first.",
+                "domains": unscoped_domains,
+            },
+        )
+
+    now_utc = now if now.tzinfo else now.replace(tzinfo=timezone.utc)
+    expired_domains: set[str] = set()
+    for scope_id, grant in grant_by_scope_id.items():
+        row = scope_by_id[scope_id]
+        domain = str(row.domain_key or "").strip().lower()
+        if domain not in DOMAIN_KEYS or access_map[domain] == "no_access":
+            continue
+        scope_expiry = row.expires_at
+        if scope_expiry is not None and (scope_expiry if scope_expiry.tzinfo else scope_expiry.replace(tzinfo=timezone.utc)) <= now_utc:
+            expired_domains.add(domain)
+        grant_expiry = grant.expires_at
+        if grant_expiry is not None and (grant_expiry if grant_expiry.tzinfo else grant_expiry.replace(tzinfo=timezone.utc)) <= now_utc:
+            expired_domains.add(domain)
+    if expired_domains:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "member_access_scope_expired",
+                "message": "Expired resource scopes or base grants cannot be re-enabled by changing domain access. Re-establish a valid scope through the governed assignment workflow.",
+                "domains": sorted(expired_domains),
+            },
+        )
+
+    preserved_scopes = [
+        {
+            "scope_kind": row.scope_kind,
+            "resource_kind": row.resource_kind,
+            "resource_id": row.resource_id,
+            "domain": row.domain_key,
+            "effective_at": row.effective_at,
+            "expires_at": row.expires_at,
+            "domain_grant_expires_at": grant_by_scope_id[row.id].expires_at,
+        }
+        for row in existing_scopes
+    ]
+
+    live_elevated = (
+        db.query(WorkspaceElevatedPermissionGrant)
+        .filter(
+            WorkspaceElevatedPermissionGrant.assignment_id == previous_assignment.id,
+            WorkspaceElevatedPermissionGrant.status.in_(["pending_approval", "active", "suspended"]),
+        )
+        .with_for_update()
+        .all()
+    )
+    elevated_history = [
+        {
+            "grant_id": int(row.id),
+            "domain": row.domain_key,
+            "action": row.action_key,
+            "previous_status": row.status,
+        }
+        for row in live_elevated
+    ]
+
+    prior_versions = (
+        db.query(WorkspaceMemberAccessAssignment)
+        .filter(
+            WorkspaceMemberAccessAssignment.workspace_id == workspace_id,
+            WorkspaceMemberAccessAssignment.membership_id == membership.id,
+        )
+        .all()
+    )
+    next_version = max((int(row.assignment_version or 0) for row in prior_versions), default=0) + 1
+    next_reason = f"Member-specific domain access revision: {reason}"
+
+    try:
+        retire_assignment(
+            db,
+            previous_assignment,
+            reason=f"Superseded by access assignment version {next_version}: {reason}",
+        )
+        new_assignment = create_access_assignment(
+            db,
+            workspace_id=workspace_id,
+            actor_user_id=int(access.user_id),
+            membership_id=int(membership.id),
+            status="active",
+            assignment_version=next_version,
+            domain_access=[
+                {"domain": domain, "access_level": access_map[domain]}
+                for domain in DOMAIN_KEYS
+            ],
+            scopes=preserved_scopes,
+            reason=next_reason,
+            expires_at=previous_assignment.expires_at,
+            profile_version_id=previous_assignment.profile_version_id,
+            default_missing_domain_scopes=False,
+        )
+        membership.membership_version = max(1, int(membership.membership_version or 1)) + 1
+        membership.updated_by_user_id = access.user_id
+        membership.updated_at = datetime.now(timezone.utc)
+        db.flush()
+
+        log_audit_event(
+            db,
+            event_type="workspace_member_access_matrix_changed",
+            entity_type="workspace_member_access_assignment",
+            entity_id=str(new_assignment.id),
+            actor_id=str(access.user_id),
+            workspace_id=str(workspace_id),
+            provenance_scope="WORKSPACE",
+            old_state={
+                "assignment_id": int(previous_assignment.id),
+                "assignment_version": int(previous_assignment.assignment_version),
+                "profile_version_id": int(previous_assignment.profile_version_id) if previous_assignment.profile_version_id else None,
+                "domain_access": previous_matrix,
+            },
+            new_state={
+                "assignment_id": int(new_assignment.id),
+                "assignment_version": int(new_assignment.assignment_version),
+                "profile_version_id": int(new_assignment.profile_version_id) if new_assignment.profile_version_id else None,
+                "domain_access": access_map,
+            },
+            metadata={
+                "transition_source": "members_v2_member_specific_domain_access",
+                "reason": reason,
+                "preserved_scope_count": len(preserved_scopes),
+                "revoked_elevated_permissions": elevated_history,
+                "elevated_permissions_require_fresh_approval": bool(elevated_history),
+                "system_access_profile_modified": False,
+            },
+            commit=False,
+        )
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="The member access revision conflicted with another access change. Refresh and retry.") from exc
+    except Exception:
+        db.rollback()
+        raise
+
+    db.refresh(membership)
+    return {
+        **serialize_member(db, membership, user),
+        "access_change": {
+            "changed": True,
+            "previous_assignment_id": int(previous_assignment.id),
+            "new_assignment_id": int(new_assignment.id),
+            "assignment_version": int(new_assignment.assignment_version),
+            "revoked_elevated_permissions": len(elevated_history),
+            "elevated_permissions_require_fresh_approval": bool(elevated_history),
+        },
+    }
 
 
 @router.post("/workspaces/{workspace_id}/members/{user_id}/elevated-permissions", status_code=201)
