@@ -1242,6 +1242,52 @@ def load_artifact_bytes(db: Session, *, workspace_id: int, artifact_id: UUID, ar
     return _serialize(row), content
 
 
+
+def load_recipient_artifact_bytes(
+    db: Session, *, workspace_id: int, artifact_id: UUID, artifact_version: int
+) -> tuple[dict[str, Any], bytes]:
+    """Load an exact private artifact version after recipient-grant authorization.
+
+    This deliberately does not call the elevated member-download entitlement
+    decorator: the caller must already have atomically consumed a valid,
+    recipient-bound one-time grant. It retains the same workspace lookup,
+    restricted-source revalidation, private storage reader and SHA-256/length
+    checks as the member download path.
+    """
+    row = (
+        db.query(PTLArtifactV2)
+        .filter(
+            PTLArtifactV2.workspace_id == int(workspace_id),
+            PTLArtifactV2.artifact_id == artifact_id,
+            PTLArtifactV2.artifact_version == int(artifact_version),
+        )
+        .first()
+    )
+    if row is None:
+        raise PTLArtifactNotFound("PTL artifact not found.")
+    if str(row.artifact_type or "").upper() not in {
+        "ALLOCATOR_DUE_DILIGENCE_REPORT", "EVIDENCE_BUNDLE"
+    }:
+        raise PTLArtifactNotFound("This artifact type is not eligible for recipient file access.")
+    _revalidate_restricted_sources(db, workspace_id=workspace_id, row=row)
+    try:
+        content = read_ptl_artifact_bytes(
+            row.storage_key,
+            workspace_id=workspace_id,
+            session=db,
+            legacy_storage=_storage(),
+        )
+    except (FileNotFoundError, PTLArtifactIntegrityError) as exc:
+        raise PTLArtifactSourceUnavailable(
+            "The private PTL artifact file is unavailable through its authorized storage path."
+        ) from exc
+    if _sha256(content) != str(row.content_sha256).lower() or len(content) != int(row.byte_length):
+        raise PTLArtifactSourceUnavailable(
+            "The stored PTL artifact failed its SHA-256 or byte-length integrity check."
+        )
+    return _serialize(row), content
+
+
 def _build_claim_report(*, db: Session, ucs: ClaimOperationsService, workspace_id: int, claim_ref: Any, artifact_type: str, artifact_id: UUID, artifact_version: int, title_override: str | None = None) -> tuple[ReportDocument, dict[str, Any], dict[str, Any], str]:
     context = _clean_source_claim(db=db, ucs=ucs, workspace_id=workspace_id, claim_id=int(claim_ref.claim_id), version_number=int(claim_ref.version_number))
     claim = _mapping(context["public_claim"])
