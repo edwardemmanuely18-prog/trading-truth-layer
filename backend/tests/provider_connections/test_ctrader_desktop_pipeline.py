@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from types import SimpleNamespace
 
 from app.services.evidence_acquisition.desktop_trading_engine.adapters.ctrader_adapter import (
     CTraderAdapter,
@@ -23,6 +24,18 @@ from app.services.evidence_acquisition.desktop_trading_engine.translators import
 from app.services.universal_evidence_adapter.synchronization.synchronizer import (
     SynchronizationStatus,
     UniversalEvidenceSynchronizer,
+)
+from app.services.provider_connections.models import (
+    ConnectionEnvironment,
+    ConnectionHealth,
+    ConnectionStatus,
+    ProviderConnection,
+    RuntimeConnection,
+)
+from app.services.provider_connections.service import ProviderConnectionsService
+import app.services.provider_connections.service as provider_connections_service_module
+from app.services.universal_evidence_adapter.synchronization.synchronizer import (
+    SynchronizationMetrics,
 )
 
 
@@ -325,3 +338,182 @@ def test_ctrader_adapter_completes_desktop_to_uea_pipeline_without_persisting():
     connector.disconnect()
     assert client.disconnected is True
     assert client.connected is False
+
+
+
+class FakeProviderConnectionPersistence:
+    def __init__(self) -> None:
+        self.updated = []
+
+    def update(self, connection) -> None:
+        self.updated.append(connection)
+
+
+class FakeConnectedDesktopProvider:
+    def is_connected(self) -> bool:
+        return True
+
+
+def _desktop_connection_runtime():
+    connection = ProviderConnection(
+        id="connection-ctrader-1",
+        workspace_id=41,
+        connection_name="cTrader Primary",
+        provider="cTrader",
+        engine="desktop_trading_engine",
+        environment=ConnectionEnvironment.DEMO,
+        configuration={
+            "synchronization_profile": "complete_verification",
+            "evidence_categories": ["account", "deals", "trades"],
+        },
+        status=ConnectionStatus.CONNECTED,
+        health=ConnectionHealth.HEALTHY,
+        verified=True,
+        connected=True,
+    )
+    return RuntimeConnection(
+        connection=connection,
+        provider=FakeConnectedDesktopProvider(),
+    )
+
+
+def test_desktop_synchronization_persists_connection_statistics_after_uea_commit(monkeypatch):
+    service = ProviderConnectionsService.__new__(ProviderConnectionsService)
+    runtime = _desktop_connection_runtime()
+    persistence = FakeProviderConnectionPersistence()
+    service.persistence = persistence
+    service._synchronization_sessions = {}
+    service._provider_create_in_progress = set()
+    service._load_connection = lambda **_kwargs: runtime
+    service._ensure_provider_source_context = lambda _connection: "psc-ctrader-test"
+    service._persist_gateway_runtime_credentials = lambda *_args: None
+
+    metrics = SynchronizationMetrics(
+        received=32,
+        processed=32,
+        registered=32,
+        duplicates=0,
+        failed=0,
+    )
+    expected_result = SimpleNamespace(
+        metrics=metrics,
+        succeeded=True,
+        synchronization_id="uea-ctrader-sync-1",
+    )
+
+    class FakeOrchestrator:
+        def synchronize_connection(self, **_kwargs):
+            return expected_result
+
+    monkeypatch.setattr(
+        provider_connections_service_module,
+        "provider_synchronization_orchestrator",
+        FakeOrchestrator(),
+    )
+
+    result = service.synchronize_connection(
+        workspace_id=41,
+        connection_id=runtime.connection.id,
+    )
+
+    assert result is expected_result
+    assert runtime.connection.statistics.synchronization_count == 1
+    assert runtime.connection.statistics.successful_synchronizations == 1
+    assert runtime.connection.statistics.failed_synchronizations == 0
+    assert runtime.connection.statistics.evidence_packages == 1
+    assert runtime.connection.statistics.last_synchronization is not None
+    assert runtime.connection.status == ConnectionStatus.CONNECTED
+    assert runtime.connection.health == ConnectionHealth.HEALTHY
+    assert runtime.connection.connected is True
+    assert len(persistence.updated) == 2  # running, then completed
+    session = service._get_synchronization_session(runtime.connection.id, workspace_id=41)
+    assert session is not None
+    assert session["status"] == "completed"
+    assert session.get("completed_at")
+
+
+def test_desktop_synchronization_records_partial_uea_failure_as_warning(monkeypatch):
+    service = ProviderConnectionsService.__new__(ProviderConnectionsService)
+    runtime = _desktop_connection_runtime()
+    persistence = FakeProviderConnectionPersistence()
+    service.persistence = persistence
+    service._synchronization_sessions = {}
+    service._provider_create_in_progress = set()
+    service._load_connection = lambda **_kwargs: runtime
+    service._ensure_provider_source_context = lambda _connection: "psc-ctrader-test"
+    service._persist_gateway_runtime_credentials = lambda *_args: None
+
+    partial_result = SimpleNamespace(
+        metrics=SynchronizationMetrics(
+            received=32,
+            processed=32,
+            registered=31,
+            duplicates=0,
+            failed=1,
+        ),
+        succeeded=False,
+    )
+
+    class FakeOrchestrator:
+        def synchronize_connection(self, **_kwargs):
+            return partial_result
+
+    monkeypatch.setattr(
+        provider_connections_service_module,
+        "provider_synchronization_orchestrator",
+        FakeOrchestrator(),
+    )
+
+    service.synchronize_connection(
+        workspace_id=41,
+        connection_id=runtime.connection.id,
+    )
+
+    assert runtime.connection.statistics.synchronization_count == 1
+    assert runtime.connection.statistics.successful_synchronizations == 0
+    assert runtime.connection.statistics.failed_synchronizations == 1
+    assert runtime.connection.statistics.evidence_packages == 1
+    assert runtime.connection.status == ConnectionStatus.CONNECTED
+    assert runtime.connection.health == ConnectionHealth.WARNING
+    session = service._get_synchronization_session(runtime.connection.id, workspace_id=41)
+    assert session is not None
+    assert session["status"] == "completed_with_warnings"
+
+
+def test_desktop_synchronization_records_provider_exception_as_failed_attempt(monkeypatch):
+    service = ProviderConnectionsService.__new__(ProviderConnectionsService)
+    runtime = _desktop_connection_runtime()
+    persistence = FakeProviderConnectionPersistence()
+    service.persistence = persistence
+    service._synchronization_sessions = {}
+    service._provider_create_in_progress = set()
+    service._load_connection = lambda **_kwargs: runtime
+    service._ensure_provider_source_context = lambda _connection: "psc-ctrader-test"
+    service._persist_gateway_runtime_credentials = lambda *_args: None
+
+    class FakeOrchestrator:
+        def synchronize_connection(self, **_kwargs):
+            raise RuntimeError("native provider acquisition failed")
+
+    monkeypatch.setattr(
+        provider_connections_service_module,
+        "provider_synchronization_orchestrator",
+        FakeOrchestrator(),
+    )
+
+    import pytest
+    with pytest.raises(RuntimeError, match="native provider acquisition failed"):
+        service.synchronize_connection(
+            workspace_id=41,
+            connection_id=runtime.connection.id,
+        )
+
+    assert runtime.connection.statistics.synchronization_count == 1
+    assert runtime.connection.statistics.successful_synchronizations == 0
+    assert runtime.connection.statistics.failed_synchronizations == 1
+    assert runtime.connection.statistics.evidence_packages == 0
+    assert runtime.connection.status == ConnectionStatus.CONNECTED
+    assert runtime.connection.health == ConnectionHealth.WARNING
+    session = service._get_synchronization_session(runtime.connection.id, workspace_id=41)
+    assert session is not None
+    assert session["status"] == "failed"

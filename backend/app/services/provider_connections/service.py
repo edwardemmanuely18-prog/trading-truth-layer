@@ -8475,20 +8475,117 @@ class ProviderConnectionsService:
         if connection.engine == (
             "desktop_trading_engine"
         ):
-            result = (
-                provider_synchronization_orchestrator
-                .synchronize_connection(
-                    workspace_id=workspace_id,
-                    connection_id=connection_id,
-                    provider_source_context_id=psc_id,
+            # Desktop acquisition has already committed its RawEvidence through
+            # the UEA when the orchestrator returns. This service owns the
+            # ProviderConnection lifecycle summary and must persist it too.
+            synchronization_session = self._register_synchronization_session(
+                connection_id=connection_id,
+                workspace_id=workspace_id,
+                provider=connection.provider,
+                synchronization_profile=(
+                    connection.configuration.get(
+                        "synchronization_profile",
+                        self._default_synchronization_profile(),
+                    )
+                ),
+                evidence_categories=list(
+                    connection.configuration.get(
+                        "evidence_categories",
+                        [],
+                    )
+                ),
+            )
+            synchronization_session["started_at"] = datetime.utcnow().isoformat()
+            connection.status = ConnectionStatus.SYNCHRONIZING
+            connection.updated_at = datetime.utcnow()
+            self.persistence.update(connection)
+
+            try:
+                result = (
+                    provider_synchronization_orchestrator
+                    .synchronize_connection(
+                        workspace_id=workspace_id,
+                        connection_id=connection_id,
+                        provider_source_context_id=psc_id,
+                    )
                 )
-            )
-            self._persist_gateway_runtime_credentials(
-                connection,
-                runtime.provider,
-                self.persistence,
-            )
-            return result
+                self._persist_gateway_runtime_credentials(
+                    connection,
+                    runtime.provider,
+                    self.persistence,
+                )
+
+                metrics = getattr(result, "metrics", None)
+                received_count = int(getattr(metrics, "received", 0) or 0)
+                registered_count = int(getattr(metrics, "registered", 0) or 0)
+                duplicate_count = int(getattr(metrics, "duplicates", 0) or 0)
+                failed_count = int(getattr(metrics, "failed", 0) or 0)
+                registry_complete = (
+                    received_count > 0
+                    and registered_count + duplicate_count >= received_count
+                    and failed_count == 0
+                )
+                connected, _runtime_state = self._gateway_connection_state(runtime)
+                synchronization_successful = bool(
+                    registry_complete
+                    and connected
+                    and getattr(result, "succeeded", True)
+                )
+
+                connection.statistics.synchronization_count += 1
+                if synchronization_successful:
+                    connection.statistics.successful_synchronizations += 1
+                else:
+                    connection.statistics.failed_synchronizations += 1
+                # One Desktop package is produced by each completed provider
+                # acquisition, regardless of the number of RawEvidence items.
+                connection.statistics.evidence_packages += 1
+                connection.statistics.last_synchronization = datetime.utcnow()
+
+                connection.connected = connected
+                if synchronization_successful:
+                    connection.status = ConnectionStatus.CONNECTED
+                    connection.health = ConnectionHealth.HEALTHY
+                    synchronization_session["status"] = "completed"
+                elif connected:
+                    connection.status = ConnectionStatus.CONNECTED
+                    connection.health = ConnectionHealth.WARNING
+                    synchronization_session["status"] = "completed_with_warnings"
+                else:
+                    connection.status = ConnectionStatus.DISCONNECTED
+                    connection.health = ConnectionHealth.ERROR
+                    synchronization_session["status"] = "completed_with_warnings"
+
+                connection.updated_at = datetime.utcnow()
+                self.persistence.update(connection)
+                synchronization_session["completed_at"] = datetime.utcnow().isoformat()
+                return result
+
+            except Exception:
+                synchronization_session["status"] = "failed"
+                synchronization_session["failed_at"] = datetime.utcnow().isoformat()
+                connection.statistics.synchronization_count += 1
+                connection.statistics.failed_synchronizations += 1
+                connection.updated_at = datetime.utcnow()
+
+                try:
+                    connected, _runtime_state = self._gateway_connection_state(runtime)
+                except Exception:
+                    connected = False
+
+                connection.connected = connected
+                connection.status = (
+                    ConnectionStatus.CONNECTED
+                    if connected
+                    else ConnectionStatus.FAILED
+                )
+                connection.health = (
+                    ConnectionHealth.WARNING
+                    if connected
+                    else ConnectionHealth.ERROR
+                )
+                self.persistence.update(connection)
+                raise
 
         if connection.engine == (
             "gateway_trading_engine"
