@@ -8304,7 +8304,7 @@ class ProviderConnectionsService:
         if staged_existing is not None:
             return self._existing_desktop_create_response(staged_existing, workspace_id=workspace_id)
 
-        if staged and not defer_runtime_activation:
+        if staged and not defer_runtime_activation and not agent_native_mt5:
             try:
                 self._ensure_desktop_engine_running()
             except Exception:
