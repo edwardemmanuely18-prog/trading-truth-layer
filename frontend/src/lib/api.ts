@@ -7255,6 +7255,8 @@ export interface DesktopConnectionCreateResponse {
     bridge_name?: string | null;
     bridge_version?: string | null;
     bridge_download_url?: string | null;
+    /** Public HTTPS endpoint embedded in the personalized MT4 EA; never a pairing secret. */
+    bridge_endpoint?: string | null;
     bridge_pairing_token?: string | null;
 }
 
