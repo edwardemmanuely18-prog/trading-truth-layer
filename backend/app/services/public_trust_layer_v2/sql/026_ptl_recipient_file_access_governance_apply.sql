@@ -78,11 +78,12 @@ CREATE TABLE public.ttl_ptl_artifact_access_grants_v2 (
     revoked_at timestamptz,
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     CONSTRAINT uq_ptl_file_grant_workspace_id_v2 UNIQUE (workspace_id, grant_id),
+    CONSTRAINT uq_ptl_file_grant_request_v2 UNIQUE (workspace_id, request_id),
     CONSTRAINT fk_ptl_file_grant_request_v2
         FOREIGN KEY (workspace_id, request_id)
         REFERENCES public.ttl_ptl_artifact_access_requests_v2(workspace_id, request_id)
         ON DELETE RESTRICT,
-    CONSTRAINT ck_ptl_file_grant_expiry_v2 CHECK (expires_at > created_at),
+    CONSTRAINT ck_ptl_file_grant_expiry_v2 CHECK (expires_at > created_at AND expires_at <= created_at + interval '15 minutes'),
     CONSTRAINT ck_ptl_file_grant_consumption_time_v2
         CHECK (consumed_at IS NULL OR consumed_at <= expires_at)
 );
@@ -205,6 +206,228 @@ $fn$;
 CREATE TRIGGER trg_ptl_file_access_request_guard_v2
 BEFORE UPDATE OR DELETE ON public.ttl_ptl_artifact_access_requests_v2
 FOR EACH ROW EXECUTE FUNCTION public.ttl_ptl_file_access_request_guard_v2();
+
+CREATE OR REPLACE FUNCTION public.ttl_ptl_file_access_grant_insert_guard_v2()
+RETURNS trigger LANGUAGE plpgsql SET search_path='pg_catalog','public' AS $fn$
+BEGIN
+    IF NEW.expires_at <= clock_timestamp()
+       OR NEW.expires_at > NEW.created_at + interval '15 minutes' THEN
+        RAISE EXCEPTION 'PTL_FILE_ACCESS_GRANT_EXPIRY_OUT_OF_POLICY';
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1
+          FROM public.ttl_ptl_artifact_access_requests_v2 r
+          JOIN public.ttl_ptl_workspace_recipient_registrations_v2 rr
+            ON rr.workspace_id=r.workspace_id
+           AND rr.registration_id=r.recipient_registration_id
+         WHERE r.workspace_id=NEW.workspace_id
+           AND r.request_id=NEW.request_id
+           AND r.request_status='APPROVED'
+           AND r.approver_user_id IS NOT NULL
+           AND r.approver_user_id<>r.requester_user_id
+           AND rr.lifecycle_state='VERIFIED'
+           AND rr.suspended_at IS NULL
+           AND rr.revoked_at IS NULL
+           AND rr.identity_assurance_level IN ('DOCUMENTED','REGISTRY_CONFIRMED')
+           AND rr.verified_by_user_id IS NOT NULL
+           AND rr.verified_by_user_id<>rr.created_by_user_id
+           AND rr.verified_at IS NOT NULL
+           AND rr.evidence_source_type IS NOT NULL
+           AND rr.evidence_reference IS NOT NULL
+           AND rr.evidence_sha256 ~ '^[0-9a-f]{64}
+RETURNS trigger LANGUAGE plpgsql SET search_path='pg_catalog','public' AS $fn$
+BEGIN
+    IF TG_OP='DELETE' THEN
+        RAISE EXCEPTION 'PTL_FILE_ACCESS_GRANT_DELETE_FORBIDDEN';
+    END IF;
+    IF ROW(NEW.grant_id,NEW.workspace_id,NEW.request_id,NEW.token_sha256,NEW.expires_at,NEW.created_at)
+       IS DISTINCT FROM
+       ROW(OLD.grant_id,OLD.workspace_id,OLD.request_id,OLD.token_sha256,OLD.expires_at,OLD.created_at) THEN
+        RAISE EXCEPTION 'PTL_FILE_ACCESS_GRANT_BINDING_IMMUTABLE';
+    END IF;
+    IF OLD.consumed_at IS NOT NULL OR OLD.revoked_at IS NOT NULL THEN
+        RAISE EXCEPTION 'PTL_FILE_ACCESS_GRANT_ALREADY_TERMINAL';
+    END IF;
+    IF (NEW.consumed_at IS NOT NULL AND OLD.consumed_at IS NULL AND NEW.revoked_at IS NULL)
+       OR (NEW.revoked_at IS NOT NULL AND OLD.revoked_at IS NULL AND NEW.consumed_at IS NULL) THEN
+        RETURN NEW;
+    END IF;
+    RAISE EXCEPTION 'PTL_FILE_ACCESS_GRANT_INVALID_TRANSITION';
+END;
+$fn$;
+CREATE TRIGGER trg_ptl_file_access_grant_guard_v2
+BEFORE UPDATE OR DELETE ON public.ttl_ptl_artifact_access_grants_v2
+FOR EACH ROW EXECUTE FUNCTION public.ttl_ptl_file_access_grant_guard_v2();
+
+ALTER TABLE public.ttl_ptl_artifact_access_requests_v2 ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.ttl_ptl_artifact_access_requests_v2 FORCE ROW LEVEL SECURITY;
+ALTER TABLE public.ttl_ptl_artifact_access_grants_v2 ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.ttl_ptl_artifact_access_grants_v2 FORCE ROW LEVEL SECURITY;
+ALTER TABLE public.ttl_ptl_artifact_access_events_v2 ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.ttl_ptl_artifact_access_events_v2 FORCE ROW LEVEL SECURITY;
+
+-- Function-owner RLS grants are evaluated using current_user inside the
+-- SECURITY DEFINER routines. A caller-controlled custom GUC is never a bypass.
+DO $policies$
+DECLARE
+    v_definer_role text := current_user;
+BEGIN
+    EXECUTE format(
+        'CREATE POLICY ttl_ptl_file_requests_workspace_scope_v2 ON public.ttl_ptl_artifact_access_requests_v2 FOR ALL TO PUBLIC USING (current_user = %L OR workspace_id = NULLIF(current_setting(''ttl.workspace_id'',true),'''')::integer) WITH CHECK (current_user = %L OR workspace_id = NULLIF(current_setting(''ttl.workspace_id'',true),'''')::integer)',
+        v_definer_role,v_definer_role
+    );
+    EXECUTE format(
+        'CREATE POLICY ttl_ptl_file_grants_workspace_scope_v2 ON public.ttl_ptl_artifact_access_grants_v2 FOR ALL TO PUBLIC USING (current_user = %L OR workspace_id = NULLIF(current_setting(''ttl.workspace_id'',true),'''')::integer) WITH CHECK (current_user = %L OR workspace_id = NULLIF(current_setting(''ttl.workspace_id'',true),'''')::integer)',
+        v_definer_role,v_definer_role
+    );
+    EXECUTE format(
+        'CREATE POLICY ttl_ptl_file_events_workspace_scope_v2 ON public.ttl_ptl_artifact_access_events_v2 FOR ALL TO PUBLIC USING (current_user = %L OR workspace_id = NULLIF(current_setting(''ttl.workspace_id'',true),'''')::integer) WITH CHECK (current_user = %L OR workspace_id = NULLIF(current_setting(''ttl.workspace_id'',true),'''')::integer)',
+        v_definer_role,v_definer_role
+    );
+    EXECUTE format(
+        'CREATE POLICY ttl_ptl_file_consumer_registration_read_v2 ON public.ttl_ptl_workspace_recipient_registrations_v2 FOR SELECT TO PUBLIC USING (current_user = %L)',
+        v_definer_role
+    );
+    EXECUTE format(
+        'CREATE POLICY ttl_ptl_file_consumer_entity_read_v2 ON public.ttl_ptl_recipient_entities_v2 FOR SELECT TO PUBLIC USING (current_user = %L)',
+        v_definer_role
+    );
+END;
+$policies$;
+
+REVOKE ALL PRIVILEGES ON TABLE public.ttl_ptl_artifact_access_requests_v2 FROM PUBLIC;
+REVOKE ALL PRIVILEGES ON TABLE public.ttl_ptl_artifact_access_grants_v2 FROM PUBLIC;
+REVOKE ALL PRIVILEGES ON TABLE public.ttl_ptl_artifact_access_events_v2 FROM PUBLIC;
+GRANT SELECT, INSERT, UPDATE ON public.ttl_ptl_artifact_access_requests_v2 TO ttl_app_runtime;
+GRANT SELECT, INSERT, UPDATE ON public.ttl_ptl_artifact_access_grants_v2 TO ttl_app_runtime;
+GRANT SELECT, INSERT ON public.ttl_ptl_artifact_access_events_v2 TO ttl_app_runtime;
+
+-- Exact token hash + exact canonical recipient reference hash. This function
+-- atomically consumes one grant, validates the live verified registration,
+-- and inserts the DOWNLOAD_CONSUMED event through the event hash trigger.
+CREATE OR REPLACE FUNCTION public.ttl_ptl_consume_recipient_file_grant_v2(
+    p_token_sha256 text,
+    p_recipient_reference_sha256 text
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path TO 'pg_catalog','public'
+SET statement_timeout TO '5s'
+AS $function$
+DECLARE
+    v_row record;
+    v_event_id uuid;
+BEGIN
+    IF session_user <> 'ttl_app_runtime' OR current_user = 'ttl_app_runtime' THEN
+        RETURN NULL;
+    END IF;
+    IF p_token_sha256 IS NULL OR p_token_sha256 !~ '^[0-9a-f]{64}$'
+       OR p_recipient_reference_sha256 IS NULL
+       OR p_recipient_reference_sha256 !~ '^[0-9a-f]{64}$' THEN
+        RETURN NULL;
+    END IF;
+
+    -- Establish a single lock order: request, recipient registration, grant.
+    -- This coordinates download with independent approval and registry suspension.
+    SELECT g.workspace_id,g.request_id,g.grant_id
+      INTO v_row
+      FROM public.ttl_ptl_artifact_access_grants_v2 g
+     WHERE g.token_sha256=p_token_sha256
+       AND g.consumed_at IS NULL AND g.revoked_at IS NULL
+       AND g.expires_at>statement_timestamp();
+    IF NOT FOUND THEN RETURN NULL; END IF;
+
+    PERFORM 1
+      FROM public.ttl_ptl_artifact_access_requests_v2 r
+     WHERE r.workspace_id=v_row.workspace_id AND r.request_id=v_row.request_id
+     FOR UPDATE;
+    IF NOT FOUND THEN RETURN NULL; END IF;
+
+    PERFORM 1
+      FROM public.ttl_ptl_workspace_recipient_registrations_v2 rr
+      JOIN public.ttl_ptl_recipient_entities_v2 e
+        ON e.recipient_entity_id=rr.recipient_entity_id
+     WHERE rr.workspace_id=v_row.workspace_id
+       AND rr.registration_id=(
+           SELECT r.recipient_registration_id
+             FROM public.ttl_ptl_artifact_access_requests_v2 r
+            WHERE r.workspace_id=v_row.workspace_id AND r.request_id=v_row.request_id
+       )
+       AND encode(sha256(convert_to(e.recipient_reference,'UTF8')),'hex')=p_recipient_reference_sha256
+       AND rr.lifecycle_state='VERIFIED'
+       AND rr.suspended_at IS NULL AND rr.revoked_at IS NULL
+       AND rr.identity_assurance_level IN ('DOCUMENTED','REGISTRY_CONFIRMED')
+       AND rr.verified_by_user_id IS NOT NULL
+       AND rr.verified_by_user_id<>rr.created_by_user_id
+       AND rr.verified_at IS NOT NULL
+       AND rr.evidence_source_type IS NOT NULL
+       AND rr.evidence_reference IS NOT NULL
+       AND rr.evidence_sha256 ~ '^[0-9a-f]{64}$'
+     FOR UPDATE OF rr;
+    IF NOT FOUND THEN RETURN NULL; END IF;
+
+    UPDATE public.ttl_ptl_artifact_access_grants_v2 g
+       SET consumed_at=statement_timestamp()
+     WHERE g.workspace_id=v_row.workspace_id
+       AND g.request_id=v_row.request_id
+       AND g.grant_id=v_row.grant_id
+       AND g.token_sha256=p_token_sha256
+       AND g.consumed_at IS NULL AND g.revoked_at IS NULL
+       AND g.expires_at>statement_timestamp()
+     RETURNING g.workspace_id,g.request_id,g.grant_id
+          INTO v_row;
+    IF NOT FOUND THEN RETURN NULL; END IF;
+
+    SELECT r.artifact_id,r.artifact_version,r.artifact_type,
+           r.recipient_registration_id,r.approver_user_id
+      INTO v_row.artifact_id,v_row.artifact_version,v_row.artifact_type,
+           v_row.recipient_registration_id,v_row.approver_user_id
+      FROM public.ttl_ptl_artifact_access_requests_v2 r
+     WHERE r.workspace_id=v_row.workspace_id AND r.request_id=v_row.request_id
+       AND r.request_status='APPROVED'
+       AND r.approver_user_id IS NOT NULL
+       AND r.approver_user_id<>r.requester_user_id;
+    IF NOT FOUND THEN RETURN NULL; END IF;
+
+    v_event_id := gen_random_uuid();
+    INSERT INTO public.ttl_ptl_artifact_access_events_v2 (
+        event_id,workspace_id,request_id,grant_id,event_sequence,event_type,
+        actor_user_id,event_payload,previous_event_sha256,event_sha256
+    ) VALUES (
+        v_event_id,v_row.workspace_id,v_row.request_id,v_row.grant_id,1,
+        'DOWNLOAD_CONSUMED',NULL,'{}'::jsonb,NULL,repeat('0',64)
+    );
+
+    RETURN jsonb_build_object(
+        'workspace_id',v_row.workspace_id,
+        'request_id',v_row.request_id,
+        'grant_id',v_row.grant_id,
+        'artifact_id',v_row.artifact_id,
+        'artifact_version',v_row.artifact_version,
+        'artifact_type',v_row.artifact_type,
+        'recipient_registration_id',v_row.recipient_registration_id,
+        'approver_user_id',v_row.approver_user_id
+    );
+END;
+$function$;
+REVOKE ALL PRIVILEGES ON FUNCTION public.ttl_ptl_consume_recipient_file_grant_v2(text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.ttl_ptl_consume_recipient_file_grant_v2(text,text) TO ttl_app_runtime;
+
+REVOKE ALL PRIVILEGES ON FUNCTION public.ttl_ptl_file_access_event_prepare_v2() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.ttl_ptl_file_access_event_prepare_v2() TO ttl_app_runtime;
+
+COMMIT;
+
+    ) THEN
+        RAISE EXCEPTION 'PTL_FILE_ACCESS_GRANT_REQUIRES_APPROVED_REQUEST_AND_VERIFIED_RECIPIENT';
+    END IF;
+    RETURN NEW;
+END;
+$fn$;
+CREATE TRIGGER trg_ptl_file_access_grant_insert_guard_v2
+BEFORE INSERT ON public.ttl_ptl_artifact_access_grants_v2
+FOR EACH ROW EXECUTE FUNCTION public.ttl_ptl_file_access_grant_insert_guard_v2();
 
 CREATE OR REPLACE FUNCTION public.ttl_ptl_file_access_grant_guard_v2()
 RETURNS trigger LANGUAGE plpgsql SET search_path='pg_catalog','public' AS $fn$
