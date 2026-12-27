@@ -147,7 +147,7 @@ export default function MT4EnrollmentDesktopPanel({
             <div>
               <p className="text-[9px] font-bold uppercase tracking-[0.14em] text-emerald-700">Connection created</p>
               <h3 className="mt-1 text-sm font-semibold text-slate-950">{created.connection_name}</h3>
-              <p className="mt-1 text-[10px] text-slate-500">{created.environment.toUpperCase()} · {created.status.replaceAll("_", " ")}</p>
+              <p className="mt-1 text-[10px] text-slate-500">{environment.toUpperCase()} · {created.status.replaceAll("_", " ")}</p>
             </div>
             <span className="rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1 text-[9px] font-bold uppercase text-amber-800">
               Bridge pairing pending
