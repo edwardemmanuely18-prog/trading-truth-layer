@@ -539,6 +539,39 @@ def test_fc_p08_staff_access_governance_migration_is_additive_and_fail_closed():
     assert "with_check LIKE '%actor_id%'" in postcheck
 
 
+
+def test_fc_p08_staff_access_audit_insert_returning_has_narrow_select_policy():
+    insert_apply = _sql("030_fc_p08_staff_access_governance_apply.sql")
+    preflight = _sql("032_fc_p08_staff_access_audit_returning_preflight_read_only.sql")
+    select_apply = _sql("033_fc_p08_staff_access_audit_returning_select_policy_apply.sql")
+    postcheck = _sql("034_fc_p08_staff_access_audit_returning_postcheck_read_only.sql")
+
+    assert "CREATE POLICY ttl_feedback_staff_access_audit_insert_v1" in insert_apply
+    assert "CREATE POLICY ttl_feedback_staff_access_audit_select_v1" in select_apply
+    for sql in (insert_apply, select_apply):
+        assert "TO ttl_app_runtime" in sql
+        assert "provenance_scope='PLATFORM'" in sql
+        assert "workspace_id IS NULL" in sql
+        assert "ttl.feedback_access_audit" in sql
+        assert "TTL_STAFF_ACCESS_REQUESTED" in sql
+        assert "TTL_STAFF_ACCESS_APPROVED" in sql
+        assert "TTL_STAFF_ACCESS_REJECTED" in sql
+        assert "TTL_STAFF_ACCESS_REVOKED" in sql
+        assert "TTL_STAFF_ACCESS_EXPIRED" in sql
+        assert "ttl_feedback_platform_access_grant" in sql
+        assert "actor_id::text=NULLIF(current_setting('ttl.user_id',true),'')" in sql
+
+    assert "SELECT" in preflight.upper()
+    assert "CREATE POLICY" not in preflight.upper()
+    assert "ALTER TABLE" not in preflight.upper()
+    assert "WITH CHECK" not in select_apply.upper()
+    assert "USING (" in select_apply
+    assert "FC_P08_AUDIT_RETURNING_PASS" in postcheck
+    assert "has_table_privilege('ttl_app_runtime','public.audit_events','SELECT')" in postcheck
+    assert "ttl_feedback_staff_access_audit_select_v1" in postcheck
+    assert "ttl.feedback_access_audit" in postcheck
+
+
 def test_fc_p08_staff_access_service_never_self_approves_and_requires_explicit_bootstrap_reviewer():
     staff = (BACKEND_ROOT / "app/services/feedback_centre_v1/staff_access.py").read_text(encoding="utf-8")
     config = (BACKEND_ROOT / "app/core/config.py").read_text(encoding="utf-8")
