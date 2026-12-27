@@ -7,7 +7,7 @@ from sqlalchemy import (
     CheckConstraint, Column, DateTime, ForeignKey, ForeignKeyConstraint,
     Index, Integer, String, Text, UniqueConstraint, func, text,
 )
-from sqlalchemy.dialects.postgresql import UUID as PGUUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID as PGUUID
 
 from app.core.db import Base
 
@@ -109,7 +109,7 @@ class PTLArtifactAccessEventV2(Base):
     event_sequence = Column(Integer, nullable=False)
     event_type = Column(String(32), nullable=False)
     actor_user_id = Column(Integer, ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
-    event_payload = Column(Text, nullable=False, server_default=text("'{}'"))
+    event_payload = Column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
     previous_event_sha256 = Column(String(64), nullable=True)
     event_sha256 = Column(String(64), nullable=False)
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.clock_timestamp())
