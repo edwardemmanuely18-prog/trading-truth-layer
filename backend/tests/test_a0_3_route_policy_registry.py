@@ -141,7 +141,7 @@ def test_registry_inventory_covers_every_registered_endpoint_and_records_securit
     assert any(row.get("endpoint") == "reconcile_authority_approver_authorization" for row in iis_rows)
     route_ids = [row["route_id"] for row in ROUTE_INVENTORY]
     assert len(route_ids) == len(set(route_ids))
-    assert sum(row["coverage_status"] == "v2_route_policy_registry" for row in ROUTE_INVENTORY) == 177
+    assert sum(row["coverage_status"] == "v2_route_policy_registry" for row in ROUTE_INVENTORY) == 178
     dashboard_v2_rows = [row for row in ROUTE_INVENTORY if row.get("route_id") == "GET|/api/workspaces/{workspace_id}/dashboard/v2/overview|app.api.routes.dashboard_v2.get_institutional_overview_v2"]
     assert len(dashboard_v2_rows) == 1
     assert dashboard_v2_rows[0]["policy_id"] == "workspace.dashboard.read"
@@ -178,7 +178,7 @@ def test_registry_inventory_covers_every_registered_endpoint_and_records_securit
             row["route_id"], policy_id, sorted(dependencies), sorted(accepted_bindings)
         )
     assert sum(row["coverage_status"] == "existing_v2_dependency_review" for row in ROUTE_INVENTORY) == 132
-    assert sum(row["coverage_status"] == "v2_dependency_alias_resolved_review_required" for row in ROUTE_INVENTORY) == 161
+    assert sum(row["coverage_status"] == "v2_dependency_alias_resolved_review_required" for row in ROUTE_INVENTORY) == 169
     assert sum(row.get("lifecycle_class") == "legacy_compatibility" for row in ROUTE_INVENTORY) == 7
     inventory_payload = json.loads(
         (BACKEND_ROOT / "app/services/authorization_v2/route_policy_inventory.json").read_text(encoding="utf-8")
@@ -404,6 +404,21 @@ def test_live_fastapi_route_graph_matches_the_source_controlled_inventory():
     )
 
     report = validate_route_coverage(app)
+    if report.discovered_route_count != report.inventory_route_count:
+        from collections import Counter
+        actual = collect_fastapi_route_records(app)
+        route_counts = Counter(
+            (row["method"], row["path"], row["module"], row["endpoint"])
+            for row in actual
+        )
+        print("ROUTE_GRAPH_DUPLICATES=" + json.dumps([
+            {"method": key[0], "path": key[1], "module": key[2], "endpoint": key[3], "count": count}
+            for key, count in route_counts.items() if count > 1
+        ], sort_keys=True))
+        print("ROUTE_GRAPH_MODULE_COUNTS=" + json.dumps({
+            module: sum(1 for row in actual if row["module"] == module)
+            for module in sorted({row["module"] for row in actual})
+        }, sort_keys=True))
     if report.missing_from_inventory:
         actual = {row["route_id"]: row for row in collect_fastapi_route_records(app)}
         print("BATCH_D_MISSING_ROUTE_RECORDS=" + json.dumps(
