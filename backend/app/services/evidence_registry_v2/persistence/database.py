@@ -1078,6 +1078,111 @@ class DatabaseEvidenceRegistryPersistence(
         finally:
             db.close()
 
+    def enrich_provider_account_metadata(
+        self,
+        *,
+        workspace_id: int,
+        provider_name: str,
+        broker_account_id: str,
+        account_currency: str | None = None,
+        broker_account_name: str | None = None,
+    ) -> int:
+        """Fill missing provider account metadata on existing workspace records.
+
+        This is a metadata-only enrichment from an authenticated provider
+        account snapshot. It deliberately does not alter evidence hashes,
+        canonical evidence IDs, lifecycle state, registration timestamps, or
+        source event payloads, and never overwrites an already populated field.
+        """
+        normalized_provider = str(provider_name or "").strip()
+        normalized_account = str(broker_account_id or "").strip()
+        normalized_currency = str(account_currency or "").strip() or None
+        normalized_name = str(broker_account_name or "").strip() or None
+
+        if (
+            isinstance(workspace_id, bool)
+            or not isinstance(workspace_id, int)
+            or workspace_id <= 0
+            or not normalized_provider
+            or not normalized_account
+            or (normalized_currency is None and normalized_name is None)
+        ):
+            return 0
+
+        db = self._session()
+        updated_count = 0
+        try:
+            models = (
+                db.query(EvidenceRegistryModel)
+                .filter(
+                    EvidenceRegistryModel.workspace_id == workspace_id,
+                    EvidenceRegistryModel.broker_account_id == normalized_account,
+                    func.lower(func.trim(EvidenceRegistryModel.provider_name))
+                    == normalized_provider.lower(),
+                )
+                .all()
+            )
+
+            for model in models:
+                changed = False
+                metadata = dict(model.metadata_payload or {})
+                canonical = dict(model.canonical_payload or {})
+                provenance = dict(model.provenance_payload or {})
+
+                if normalized_currency and not str(model.account_currency or "").strip():
+                    model.account_currency = normalized_currency
+                    metadata.setdefault("account_currency", normalized_currency)
+                    metadata.setdefault("currency", normalized_currency)
+                    changed = True
+
+                    provider = dict(canonical.get("provider") or {})
+                    if not str(provider.get("account_currency") or "").strip():
+                        provider["account_currency"] = normalized_currency
+                        canonical["provider"] = provider
+                    if not str(canonical.get("account_currency") or "").strip():
+                        canonical["account_currency"] = normalized_currency
+
+                    if not str(provenance.get("account_currency") or "").strip():
+                        provenance["account_currency"] = normalized_currency
+
+                    provenance_metadata = dict(provenance.get("metadata") or {})
+                    provenance_metadata.setdefault("account_currency", normalized_currency)
+                    provenance["metadata"] = provenance_metadata
+
+                if normalized_name and not str(model.broker_account_name or "").strip():
+                    model.broker_account_name = normalized_name
+                    metadata.setdefault("broker_account_name", normalized_name)
+                    changed = True
+
+                    provider = dict(canonical.get("provider") or {})
+                    if not str(provider.get("broker_account_name") or "").strip():
+                        provider["broker_account_name"] = normalized_name
+                        canonical["provider"] = provider
+                    if not str(canonical.get("broker_account_name") or "").strip():
+                        canonical["broker_account_name"] = normalized_name
+
+                    if not str(provenance.get("broker_account_name") or "").strip():
+                        provenance["broker_account_name"] = normalized_name
+
+                    provenance_metadata = dict(provenance.get("metadata") or {})
+                    provenance_metadata.setdefault("broker_account_name", normalized_name)
+                    provenance["metadata"] = provenance_metadata
+
+                if changed:
+                    model.metadata_payload = self._json_safe(metadata)
+                    model.canonical_payload = self._json_safe(canonical)
+                    model.provenance_payload = self._json_safe(provenance)
+                    updated_count += 1
+
+            if updated_count:
+                db.commit()
+            return updated_count
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
+
     def get_by_evidence_hash(
         self,
         evidence_hash: str,
