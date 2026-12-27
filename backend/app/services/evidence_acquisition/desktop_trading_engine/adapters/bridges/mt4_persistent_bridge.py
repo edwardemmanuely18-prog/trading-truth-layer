@@ -322,9 +322,9 @@ def _terminal_poll(
                     session["last_seen"] = now
                     return (_success(request_id, "poll", item.get("request")), True)
 
-            # A valid empty long-poll is still terminal liveness evidence.
-            session["last_seen"] = now
-            return (_success(request_id, "poll", None), True)
+            # Heartbeats refresh last_seen on a fixed interval; empty polls
+            # do not mutate JSON state or write the connection row.
+            return (_success(request_id, "poll", None), False)
 
         result = store.mutate(apply)
         if not result.get("ok") or result.get("data") is not None:
