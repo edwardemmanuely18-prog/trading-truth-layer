@@ -19,10 +19,11 @@ from typing import MutableMapping
 CONFIG_SCHEMA_VERSION = 1
 CONFIG_FILE_NAME = "artifact-integrity-v2-runtime-v1.dpapi"
 DPAPI_ENTROPY = b"TTL-AIV2-RUNTIME-CONFIG-V1"
+PUBLIC_REPORT_VERIFICATION_MODE_ENV = "TTL_ARTIFACT_PUBLIC_VERIFICATION_V2_MODE"
 
 RUNTIME_ENVIRONMENT_KEYS = (
     "TTL_ARTIFACT_INTEGRITY_V2_MODE",
-    "TTL_ARTIFACT_PUBLIC_VERIFICATION_V2_MODE",
+    PUBLIC_REPORT_VERIFICATION_MODE_ENV,
     "TTL_ARTIFACT_INTEGRITY_B2_REGION",
     "TTL_ARTIFACT_INTEGRITY_B2_BUCKET",
     "TTL_ARTIFACT_INTEGRITY_B2_ENDPOINT_URL",
@@ -35,7 +36,7 @@ RUNTIME_ENVIRONMENT_KEYS = (
 
 _EXPECTED_FIXED_VALUES = {
     "TTL_ARTIFACT_INTEGRITY_V2_MODE": "ENFORCE",
-    "TTL_ARTIFACT_PUBLIC_VERIFICATION_V2_MODE": "ENABLED",
+    PUBLIC_REPORT_VERIFICATION_MODE_ENV: "ENABLED",
     "TTL_ARTIFACT_INTEGRITY_B2_REGION": "eu-central-003",
     "TTL_ARTIFACT_INTEGRITY_B2_BUCKET": "ttl-artifact-integrity-v2-20261202-ew18",
     "TTL_ARTIFACT_INTEGRITY_B2_ENDPOINT_URL": "https://s3.eu-central-003.backblazeb2.com",
@@ -238,7 +239,7 @@ def load_artifact_integrity_runtime_configuration(
             "loaded": has_dpapi_bundle,
             "integrity_mode": str(target.get("TTL_ARTIFACT_INTEGRITY_V2_MODE", "DISABLED")).upper(),
             "public_verification_mode": str(
-                target.get("TTL_ARTIFACT_PUBLIC_VERIFICATION_V2_MODE", "DISABLED")
+                target.get(PUBLIC_REPORT_VERIFICATION_MODE_ENV, "DISABLED")
             ).upper(),
         }
 
@@ -255,6 +256,7 @@ __all__ = [
     "CONFIG_FILE_NAME",
     "DPAPI_ENTROPY",
     "RUNTIME_ENVIRONMENT_KEYS",
+    "PUBLIC_REPORT_VERIFICATION_MODE_ENV",
     "load_artifact_integrity_runtime_configuration",
     "reset_runtime_configuration_cache_for_tests",
 ]

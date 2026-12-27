@@ -483,6 +483,11 @@ async def on_startup():
         + str(_ttl_aiv2_runtime_configuration.get("source", "UNKNOWN")),
         flush=True,
     )
+    print(
+        "Artifact Integrity public report verification mode: "
+        + str(_ttl_aiv2_runtime_configuration.get("public_verification_mode", "DISABLED")),
+        flush=True,
+    )
     # END TTL AIV2 DURABLE RUNTIME CONFIGURATION V1
     # BEGIN TTL ARTIFACT INTEGRITY B2 CLOUDFLARE PROVIDER BOOTSTRAP V1
     from app.services.artifact_integrity_v2.b2_cloudflare_provider_factory import initialize_artifact_integrity_provider
