@@ -19,6 +19,7 @@ from app.services.artifact_integrity_v2.key_models import (
     create_key_event,
 )
 from app.services.artifact_integrity_v2.key_provider import InMemoryEd25519KeyProvider
+from app.services.artifact_integrity_v2 import verification as artifact_verification
 from app.services.artifact_integrity_v2.signing import (
     Ed25519ManifestSigner,
     SignatureVerificationStatus,
@@ -197,3 +198,75 @@ def test_signer_rejects_manifest_timestamp_materially_in_the_future():
     future_manifest = _manifest(created_at=datetime.now(timezone.utc) + timedelta(minutes=10))
     with pytest.raises(SigningOperationError):
         Ed25519ManifestSigner(provider, directory).sign(future_manifest)
+
+
+class _VerificationMappingResult:
+    def __init__(self, row):
+        self.row = row
+
+    def mappings(self):
+        return self
+
+    def first(self):
+        return self.row
+
+
+class _VerificationSession:
+    def __init__(self, row):
+        self.row = row
+
+    def execute(self, statement, params=None):
+        assert "ttl_artifact_integrity_records_v2" in str(statement)
+        assert params["workspace_id"] == self.row["workspace_id"]
+        assert params["artifact_id"] == self.row["artifact_id"]
+        assert params["artifact_version"] == self.row["artifact_version"]
+        return _VerificationMappingResult(self.row)
+
+
+def test_registered_artifact_verification_returns_signed_producer_version(monkeypatch):
+    provider = InMemoryEd25519KeyProvider()
+    directory, _, _ = _active_directory(provider)
+    manifest = _manifest()
+    signed = Ed25519ManifestSigner(provider, directory).sign(manifest)
+    identity = manifest.identity
+    row = {
+        "workspace_id": identity.workspace_id,
+        "artifact_id": identity.artifact_id,
+        "artifact_version": identity.artifact_version,
+        "manifest_json": canonical_json_bytes(manifest).decode("utf-8"),
+        "manifest_sha256": signed.manifest_sha256,
+        "signature_algorithm": signed.signature_algorithm,
+        "signing_key_id": signed.signing_key_id,
+        "manifest_signature_base64": signed.signature_base64,
+        "content_sha256": manifest.content_sha256,
+        "byte_length": manifest.byte_length,
+        "media_type": manifest.media_type,
+        "classification": manifest.classification,
+        "created_at": manifest.created_at,
+        "storage_immutable": True,
+        "producer_domain": identity.producer_domain,
+        "producer_kind": identity.producer_kind,
+        "producer_artifact_ref": identity.producer_artifact_ref,
+        "producer_version": identity.producer_version,
+        "artifact_role": manifest.artifact_role,
+        "producer_metadata_json": dict(manifest.producer_metadata),
+        "file_name": manifest.file_name,
+    }
+    session = _VerificationSession(row)
+    monkeypatch.setattr(
+        artifact_verification,
+        "SqlAlchemySigningKeyDirectory",
+        lambda _session: directory,
+    )
+
+    proof = artifact_verification.verify_registered_artifact(
+        session,
+        workspace_id=identity.workspace_id,
+        artifact_id=identity.artifact_id,
+        artifact_version=identity.artifact_version,
+    )
+
+    assert proof["verification_status"] == "VERIFIED"
+    assert proof["producer_version"] == identity.producer_version
+    assert "storage_key" not in proof
+
