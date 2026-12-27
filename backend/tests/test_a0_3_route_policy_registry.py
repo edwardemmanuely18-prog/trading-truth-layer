@@ -697,7 +697,7 @@ def test_provider_connections_operations_are_policy_bound_and_deletion_is_govern
         row for row in ROUTE_INVENTORY
         if row.get("module") == "app.api.routes.provider_connections"
     ]
-    assert len(provider_rows) == 30
+    assert len(provider_rows) == 31
     assert all(row["policy_id"] for row in provider_rows)
     assert all(row["coverage_status"] == "v2_route_policy_registry" for row in provider_rows)
     assert len({row["policy_id"] for row in provider_rows}) == 15
@@ -788,7 +788,7 @@ def test_operational_health_control_posture_route_reuses_dashboard_read_policy()
     assert event["policy_bindings"]["operational_health_control_posture"]["formal_route_policy_added"] is False
 
 
-def test_live_route_graph_excludes_windows_agent_and_native_connector_control_planes_but_retains_ctrader():
+def test_live_route_graph_includes_mt5_agent_and_excludes_generic_native_connector_control_plane():
     import json
     inventory_path = BACKEND_ROOT / "app/services/authorization_v2/route_policy_inventory.json"
     payload = json.loads(inventory_path.read_text(encoding="utf-8"))
