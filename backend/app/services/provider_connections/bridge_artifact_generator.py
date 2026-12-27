@@ -184,6 +184,12 @@ _MQL4_INPUT_REPLACEMENTS = {
     "Environment": re.compile(
         r'(?m)^(\s*input\s+string\s+Environment\s*=\s*)"[^"]*"\s*;'
     ),
+    "WorkspaceId": re.compile(
+        r'(?m)^(\s*input\s+string\s+WorkspaceId\s*=\s*)"[^"]*"\s*;'
+    ),
+    "ConnectionId": re.compile(
+        r'(?m)^(\s*input\s+string\s+ConnectionId\s*=\s*)"[^"]*"\s*;'
+    ),
 }
 
 
@@ -215,6 +221,8 @@ def render_mql4_bridge(
     token: str,
     environment: str,
     endpoint: str,
+    workspace_id: int,
+    connection_id: str,
 ) -> str:
     """
     Render a personalized MT4 bridge source file.
@@ -223,6 +231,7 @@ def render_mql4_bridge(
     - TTL pairing token
     - TTL bridge endpoint
     - normalized TTL environment
+    - exact workspace and Provider Connection identity
 
     No broker login/password is injected into the artifact.
     """
@@ -253,6 +262,8 @@ def render_mql4_bridge(
         "BridgeToken": normalized_token,
         "BridgeURL": normalized_endpoint,
         "Environment": normalized_environment,
+        "WorkspaceId": str(int(workspace_id)),
+        "ConnectionId": str(connection_id).strip(),
     }
 
     rendered = template
@@ -287,6 +298,8 @@ def build_mql4_artifact(
     token: str,
     environment: str,
     endpoint_override: str | None = None,
+    workspace_id: int,
+    connection_id: str,
     filename: str = "TTLBridge.mq4",
 ) -> BridgeArtifact:
     """
@@ -378,6 +391,8 @@ def build_mql4_artifact(
         token=token,
         environment=environment,
         endpoint=endpoint,
+        workspace_id=workspace_id,
+        connection_id=connection_id,
     )
 
     # ------------------------------------------------------------------
