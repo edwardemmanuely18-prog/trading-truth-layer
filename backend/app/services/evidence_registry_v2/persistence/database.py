@@ -1186,7 +1186,7 @@ class DatabaseEvidenceRegistryPersistence(
             db.rollback()
             raise
         finally:
-            db.close()
+            self._close_operation_session(db)
 
     def get_by_evidence_hash(
         self,
