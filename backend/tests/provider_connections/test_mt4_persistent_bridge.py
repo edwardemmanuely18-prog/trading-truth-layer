@@ -1,0 +1,244 @@
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+
+from app.services.evidence_acquisition.desktop_trading_engine.adapters.bridges import (
+    mt4_persistent_bridge as bridge,
+)
+
+
+class _Store:
+    """Small deterministic store double that preserves the JSON state mutations."""
+
+    def __init__(self):
+        self.state = {}
+        self.configuration = {
+            "credentials": {},
+            "bridge": {"pairing_state": "pending"},
+        }
+        self.record = SimpleNamespace(
+            provider="MetaTrader 4",
+            environment="demo",
+            status="waiting_for_bridge",
+            health="unknown",
+            connected=False,
+            updated_at=None,
+        )
+
+    def mutate(self, callback):
+        result, changed = callback(self.state, self.configuration, self.record)
+        return result
+
+
+def _terminal_heartbeat(*, request_id="hb-1", account="12345678", server="Broker-Demo"):
+    return {
+        "protocol_version": "1.0",
+        "role": "terminal",
+        "request_id": request_id,
+        "operation": "heartbeat",
+        "session_id": None,
+        "payload": {
+            "account": account,
+            "server": server,
+            "environment": "development",
+            "terminal": "MetaTrader 4",
+            "terminal_build": "1415",
+            "terminal_path": "C:\\Program Files\\Broker MT4",
+        },
+    }
+
+
+def _live_session():
+    return {
+        "session_id": "mt4-session-1",
+        "account": "12345678",
+        "server": "Broker-Demo",
+        "environment": "development",
+        "terminal": {"terminal": "MetaTrader 4"},
+        "connected": True,
+        "last_seen": bridge.time.time(),
+        "pending": [],
+        "responses": {},
+    }
+
+
+def test_first_valid_terminal_heartbeat_binds_account_and_marks_connection_paired():
+    store = _Store()
+
+    response = bridge._terminal_heartbeat(
+        _terminal_heartbeat(),
+        store,
+        "hb-1",
+    )
+
+    assert response["ok"] is True
+    assert response["operation"] == "heartbeat"
+    assert response["data"]["account"] == "12345678"
+    assert response["data"]["server"] == "Broker-Demo"
+    assert store.configuration["mt4_terminal_binding"]["account"] == "12345678"
+    assert store.configuration["mt4_terminal_binding"]["server"] == "Broker-Demo"
+    assert store.configuration["mt4_terminal_binding"]["environment"] == "development"
+    assert store.configuration["bridge"]["pairing_state"] == "paired"
+    assert store.record.status == "connected"
+    assert store.record.health == "healthy"
+    assert store.record.connected is True
+
+
+def test_terminal_heartbeat_rejects_account_change_after_first_pairing():
+    store = _Store()
+    first = bridge._terminal_heartbeat(_terminal_heartbeat(), store, "hb-1")
+    assert first["ok"] is True
+
+    changed_account = _terminal_heartbeat(
+        request_id="hb-2",
+        account="99999999",
+    )
+    response = bridge._terminal_heartbeat(changed_account, store, "hb-2")
+
+    assert response["ok"] is False
+    assert response["error"]["code"] == "MT4_ACCOUNT_MISMATCH"
+    assert store.state["session"]["account"] == "12345678"
+    assert store.configuration["mt4_terminal_binding"]["account"] == "12345678"
+
+
+def test_terminal_heartbeat_rejects_environment_mismatch_before_binding():
+    store = _Store()
+    message = _terminal_heartbeat()
+    message["payload"]["environment"] = "production"
+
+    response = bridge._terminal_heartbeat(message, store, "hb-live")
+
+    assert response["ok"] is False
+    assert response["error"]["code"] == "MT4_ENVIRONMENT_MISMATCH"
+    assert "mt4_terminal_binding" not in store.configuration
+    assert "session" not in store.state
+
+
+def test_terminal_heartbeat_requires_account_and_server_identity():
+    store = _Store()
+    message = _terminal_heartbeat()
+    message["payload"]["server"] = ""
+
+    response = bridge._terminal_heartbeat(message, store, "hb-incomplete")
+
+    assert response["ok"] is False
+    assert response["error"]["code"] == "MT4_TERMINAL_IDENTITY_MISSING"
+    assert "mt4_terminal_binding" not in store.configuration
+
+
+def test_client_handshake_uses_the_authenticated_paired_session():
+    store = _Store()
+    store.state["session"] = _live_session()
+    message = {
+        "protocol_version": "1.0",
+        "role": "client",
+        "request_id": "handshake-1",
+        "operation": "handshake",
+        "session_id": None,
+        "payload": {},
+    }
+
+    response = bridge._client_request(message, store, "handshake-1", "handshake")
+
+    assert response["ok"] is True
+    assert response["data"]["session_id"] == "mt4-session-1"
+    assert response["data"]["account"] == "12345678"
+
+
+def test_terminal_poll_returns_a_pending_command(monkeypatch):
+    store = _Store()
+    store.state["session"] = _live_session()
+    store.state["session"]["pending"] = [{
+        "request": {
+            "request_id": "account-request-1",
+            "operation": "account",
+            "payload": {},
+        },
+        "claimed_at": None,
+        "attempts": 0,
+        "queued_at": bridge.time.time(),
+    }]
+
+    response = bridge._terminal_poll(
+        {
+            "request_id": "poll-1",
+            "session_id": "mt4-session-1",
+        },
+        store,
+        "poll-1",
+    )
+
+    assert response["ok"] is True
+    assert response["data"]["request_id"] == "account-request-1"
+    assert store.state["session"]["pending"][0]["attempts"] == 1
+    assert store.state["session"]["pending"][0]["claimed_at"] is not None
+
+
+def test_terminal_response_must_match_an_active_command_and_operation():
+    store = _Store()
+    store.state["session"] = _live_session()
+    store.state["session"]["pending"] = [{
+        "request": {
+            "request_id": "account-request-1",
+            "operation": "account",
+            "payload": {},
+        },
+        "claimed_at": bridge.time.time(),
+        "attempts": 1,
+        "queued_at": bridge.time.time(),
+    }]
+
+    mismatched = bridge._terminal_response(
+        {
+            "session_id": "mt4-session-1",
+            "payload": {
+                "request_id": "account-request-1",
+                "operation": "history",
+                "ok": True,
+                "data": [],
+                "error": None,
+            },
+        },
+        store,
+        "response-1",
+    )
+    assert mismatched["ok"] is False
+    assert mismatched["error"]["code"] == "MT4_OPERATION_MISMATCH"
+
+    accepted = bridge._terminal_response(
+        {
+            "session_id": "mt4-session-1",
+            "payload": {
+                "request_id": "account-request-1",
+                "operation": "account",
+                "ok": True,
+                "data": {"broker_account_id": "12345678"},
+                "error": None,
+            },
+        },
+        store,
+        "response-2",
+    )
+    assert accepted["ok"] is True
+    assert accepted["data"]["accepted"] is True
+    assert "account-request-1" not in {
+        (item.get("request") or {}).get("request_id")
+        for item in store.state["session"]["pending"]
+    }
+    assert store.state["session"]["responses"]["account-request-1"]["data"]["broker_account_id"] == "12345678"
+
+
+@pytest.mark.parametrize(
+    "environment,expected",
+    [
+        ("demo", "development"),
+        ("sandbox", "development"),
+        ("paper", "development"),
+        ("live", "production"),
+        ("production", "production"),
+    ],
+)
+def test_environment_normalization_matches_provider_connection_values(environment, expected):
+    assert bridge.normalize_mt4_environment(environment) == expected
