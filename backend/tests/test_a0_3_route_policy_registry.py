@@ -84,7 +84,7 @@ def test_shared_route_policy_rejects_inconsistent_access_contracts(monkeypatch):
         registry_module._build_registry()
 
 def test_registry_inventory_covers_every_registered_endpoint_and_records_security_debt():
-    assert ROUTE_INVENTORY_SUMMARY["router_registration_count"] == 64
+    assert ROUTE_INVENTORY_SUMMARY["router_registration_count"] == 65
     assert ROUTE_INVENTORY_SUMMARY["route_registration_count"] == len(ROUTE_INVENTORY)
     assert ROUTE_INVENTORY_SUMMARY["unique_method_path_count"] == len({(row["method"], row["path"]) for row in ROUTE_INVENTORY})
     b3_routes = [
@@ -419,7 +419,7 @@ def test_live_fastapi_route_graph_matches_the_source_controlled_inventory():
     assert len(report.duplicate_method_paths) == 4  # physical legacy collisions remain visible
     assert len(report.legacy_duplicate_exemptions) == 4
     assert report.unresolved_duplicate_method_paths == ()
-    assert report.policy_enforced_route_count == 177
+    assert report.policy_enforced_route_count == 178
     # Four cTrader OAuth operations share their existing policy; the two IIS
     # report operations remain independently measured as capability-alias routes.
     # These coverage counters do not imply authorization readiness.
@@ -428,8 +428,8 @@ def test_live_fastapi_route_graph_matches_the_source_controlled_inventory():
     # overview entitlement gate. IIS Action Oversight retains _IIS_READ and the
     # purpose-bound case authorization service. Neither adds a new route-policy grant.
     # WLC lifecycle routes remain policy-registry coverage, not dependency-alias guards.
-    assert report.existing_v2_guard_route_count == 293
-    assert report.v2_dependency_alias_route_count == 161
+    assert report.existing_v2_guard_route_count == 301
+    assert report.v2_dependency_alias_route_count == 169
     assert report.dependency_alias_bindings_missing == ()
     assert report.account_session_guard_route_count == 8
     assert report.authenticated_user_bootstrap_route_count == 1
@@ -438,7 +438,7 @@ def test_live_fastapi_route_graph_matches_the_source_controlled_inventory():
     assert report.resource_scope_review_required_count == 0
     assert report.policy_bindings_missing == ()
     assert report.legacy_compatibility_route_count == 7
-    assert report.security_review_required_count == 423
+    assert report.security_review_required_count == 437
     assert report.platform_owner_guard_route_count == 1
     assert report.platform_owner_guard_bindings_missing == ()
     assert report.public_verification_access_gate_route_count == 2
@@ -531,7 +531,7 @@ def test_members_v2_generic_elevated_permission_request_is_inventoried_under_adm
     }
     assert all(item["retirement_status"] == "replaced_by_generic_admin_managed_member_elevated_permission" for item in retired)
 
-    assert payload["router_registration_count"] == 64
+    assert payload["router_registration_count"] == 65
     assert payload["route_registration_count"] == len(payload["routes"])
     assert payload["unique_method_path_count"] == len({(item["method"], item["path"]) for item in payload["routes"]})
     event = next(
@@ -692,7 +692,7 @@ def test_reconciled_route_registry_remains_covered_but_not_authorization_ready()
     assert report.stale_inventory_entries == ()
     assert report.dependency_alias_bindings_missing == ()
     assert report.policy_bindings_missing == ()
-    assert report.security_review_required_count == 423
+    assert report.security_review_required_count == 437
     assert report.authorization_ready is False
 
 
@@ -701,7 +701,7 @@ def test_provider_connections_operations_are_policy_bound_and_deletion_is_govern
         row for row in ROUTE_INVENTORY
         if row.get("module") == "app.api.routes.provider_connections"
     ]
-    assert len(provider_rows) == 30
+    assert len(provider_rows) == 31
     assert all(row["policy_id"] for row in provider_rows)
     assert all(row["coverage_status"] == "v2_route_policy_registry" for row in provider_rows)
     assert len({row["policy_id"] for row in provider_rows}) == 15
@@ -783,7 +783,7 @@ def test_operational_health_control_posture_route_reuses_dashboard_read_policy()
     payload = json.loads(payload_path.read_text(encoding="utf-8"))
     assert payload["route_registration_count"] == len(payload["routes"])
     assert payload["unique_method_path_count"] == len({(row["method"], row["path"]) for row in payload["routes"]})
-    assert payload["router_registration_count"] == 64
+    assert payload["router_registration_count"] == 65
     event = next(
         item for item in reversed(payload["reconciliation_history"])
         if item.get("change") == "dashboard_v2_operational_health_control_posture_route_reconciliation"
@@ -792,25 +792,46 @@ def test_operational_health_control_posture_route_reuses_dashboard_read_policy()
     assert event["policy_bindings"]["operational_health_control_posture"]["formal_route_policy_added"] is False
 
 
-def test_live_route_graph_excludes_windows_agent_and_native_connector_control_planes_but_retains_ctrader():
+def test_live_route_graph_includes_mt5_agent_and_excludes_generic_native_connector_control_plane():
     import json
     inventory_path = BACKEND_ROOT / "app/services/authorization_v2/route_policy_inventory.json"
     payload = json.loads(inventory_path.read_text(encoding="utf-8"))
     rows = payload["routes"]
 
-    excluded_modules = {
-        "app.api.routes.ttl_windows_agent_v1",
-        "app.api.routes.provider_connector_agent",
+    active_agent_routes = [
+        row for row in rows
+        if row["module"] == "app.api.routes.ttl_windows_agent_v1"
+    ]
+    assert len(active_agent_routes) == 14
+    assert {row["endpoint"] for row in active_agent_routes} == {
+        "begin_device_authorization",
+        "poll_device_authorization",
+        "lookup_device_authorization",
+        "approve_device_authorization",
+        "get_workspace_agent_inventory",
+        "enqueue_workspace_mt5_agent_command",
+        "get_workspace_mt5_agent_command_status",
+        "get_next_agent_command",
+        "submit_agent_command_result",
+        "create_agent_pairing_code",
+        "list_workspace_agents",
+        "revoke_workspace_agent",
+        "redeem_agent_pairing_code",
+        "issue_agent_stream_challenge",
     }
-    assert not [row for row in rows if row["module"] in excluded_modules]
-    assert not [row for row in rows if "/ttl-windows-agent/" in row["path"]]
+    assert not [row for row in rows if row["module"] == "app.api.routes.provider_connector_agent"]
     assert not [row for row in rows if "/provider-connectors/" in row["path"]]
-    assert not [row for row in rows if "/desktop-agent-binding" in row["path"]]
     assert not [
         row for row in rows
         if "/provider-connections/enrollments/" in row["path"]
         and "/connectors" in row["path"]
     ]
+    assert len([
+        row for row in rows
+        if row["path"].endswith("/desktop-agent-binding")
+        and row["module"] == "app.api.routes.provider_connections"
+    ]) == 1
+
 
     ctrader_routes = [
         row for row in rows
@@ -840,10 +861,14 @@ def test_live_route_graph_excludes_windows_agent_and_native_connector_control_pl
     assert ti_market["coverage_status"] == "existing_v2_dependency_review"
     assert "require_v2_domain_claim_operations_read_only" in ti_market["dependencies"]
     assert "require_market_environment_claim_context_read_only" in ti_market["dependencies"]
-    assert payload["router_registration_count"] == 64
-    assert payload["route_registration_count"] == len(rows) == 752
-    assert payload["unique_method_path_count"] == len({(row["method"], row["path"]) for row in rows}) == 748
+    assert payload["router_registration_count"] == 65
+    assert payload["route_registration_count"] == len(rows) == 767
+    assert payload["unique_method_path_count"] == len({(row["method"], row["path"]) for row in rows}) == 763
     assert payload["retired_route_count"] == 21
+
+
+
+
 
 def test_main_py_uses_only_the_canonical_api_dashboard_summary_route():
     import json
@@ -863,7 +888,7 @@ def test_main_py_uses_only_the_canonical_api_dashboard_summary_route():
     assert canonical[0]["path"] == "/api/dashboard-summary/{workspace_id}"
     assert len(retired) == 1
     assert retired[0]["retirement_status"] == "redundant_non_api_alias_removed_from_active_route_graph"
-    assert payload["router_registration_count"] == 64
+    assert payload["router_registration_count"] == 65
 
 
 
@@ -946,8 +971,8 @@ def test_feedback_centre_routes_are_feature_gated_and_inventoried():
     }
     actual_operations = {(row["method"], row["path"]) for row in platform}
     assert expected_operations.issubset(actual_operations)
-    assert inventory["route_registration_count"] == 752
-    assert inventory["unique_method_path_count"] == 748
+    assert inventory["route_registration_count"] == 767
+    assert inventory["unique_method_path_count"] == 763
 
 
 def test_fc_p06_product_improvement_routes_are_submitter_or_grant_scoped():
@@ -966,5 +991,5 @@ def test_fc_p06_product_improvement_routes_are_submitter_or_grant_scoped():
     assert next(row for row in staff if row["method"] == "GET")["authorization_scope"] == "platform_feedback_investigate_grant"
     assert all(row["authorization_scope"] == "platform_feedback_investigate_grant+platform_feedback_manage_grant"
                for row in staff if row["method"] == "POST")
-    assert inventory["route_registration_count"] == 752
-    assert inventory["unique_method_path_count"] == 748
+    assert inventory["route_registration_count"] == 767
+    assert inventory["unique_method_path_count"] == 763

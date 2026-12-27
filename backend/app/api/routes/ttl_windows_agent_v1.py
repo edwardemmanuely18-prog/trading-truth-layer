@@ -767,6 +767,14 @@ def _mt5_command_selection(
 
     readiness = binding.get("provider_readiness") or {}
     account = binding.get("account") or {}
+    if account.get("environment") != payload.environment:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "mt5_environment_not_verified",
+                "message": "The selected MT5 account environment does not exactly match the requested Demo/Live connection.",
+            },
+        )
     if readiness.get("status") != "native_session_attached" or account.get("connection_state") != "connected":
         raise HTTPException(
             status_code=409,
@@ -812,26 +820,34 @@ def enqueue_workspace_mt5_agent_command(
         db=db, user_id=int(access.user_id),
     )
     if operation == "acquire":
-        from app.api.acquisition_entitlement import ensure_acquisition_adapter_access
+        from app.api.acquisition_entitlement import (
+            MT5_WINDOWS_AGENT_ADAPTER_KEY,
+            ensure_acquisition_adapter_access,
+        )
 
         ensure_acquisition_adapter_access(
             db,
             workspace_id=int(workspace_id),
             engine_key="desktop_trading",
             provider_code="mt5",
+            adapter_key=MT5_WINDOWS_AGENT_ADAPTER_KEY,
         )
 
         from app.services.provider_connections.service import provider_connections_service
         from app.services.provider_source_context.service import provider_source_context_service
-        connection = provider_connections_service.persistence.get(
-            str(payload.provider_connection_id), workspace_id=int(workspace_id)
+        connection = provider_connections_service.persistence.get_for_workspace_readonly_in_session(
+            db,
+            workspace_id=int(workspace_id),
+            connection_id=str(payload.provider_connection_id),
         )
         if connection is None or str(connection.provider).strip().lower() not in {"metatrader 5", "metatrader5", "mt5"}:
             raise HTTPException(status_code=404, detail="MT5 Provider Connection not found.")
         if str(getattr(connection.environment, "value", connection.environment)).lower() != payload.environment:
             raise HTTPException(status_code=409, detail={"code": "mt5_connection_environment_mismatch", "message": "The command environment does not match the persisted Provider Connection."})
         active_binding = provider_source_context_service.get_connection_binding(
-            workspace_id=int(workspace_id), provider_connection_id=str(payload.provider_connection_id)
+            workspace_id=int(workspace_id),
+            provider_connection_id=str(payload.provider_connection_id),
+            db_session=db,
         )
         authorization = active_binding.get("authorization") if isinstance(active_binding, dict) else None
         saved_binding = authorization.get("desktop_agent_binding") if isinstance(authorization, dict) else None
@@ -870,7 +886,7 @@ def enqueue_workspace_mt5_agent_command(
             connection.status = ConnectionStatus.SYNCHRONIZING
             connection.connected = False
             connection.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
-            provider_connections_service.persistence.update(connection)
+            provider_connections_service.persistence.update_in_session(db, connection)
         db.commit()
     except HTTPException:
         db.rollback()
@@ -1012,7 +1028,13 @@ def _reject_sensitive_mt5_result(value: Any, *, account_ref: str) -> None:
 
 
 def _ingest_mt5_agent_evidence(
-    *, workspace_id: int, provider_connection_id: str, command_payload: dict[str, Any], result: dict[str, Any], agent_id: str
+    *,
+    db: Session,
+    workspace_id: int,
+    provider_connection_id: str,
+    command_payload: dict[str, Any],
+    result: dict[str, Any],
+    agent_id: str,
 ) -> dict[str, Any]:
     """Translate Agent-native MT5 payload through the canonical Desktop -> UEA path."""
     evidence_payload = result.get("evidence_payload")
@@ -1046,11 +1068,17 @@ def _ingest_mt5_agent_evidence(
     from app.services.evidence_acquisition.desktop_trading_engine.raw_evidence_adapter import DesktopPackageRawEvidenceAdapter
     from app.services.universal_evidence_adapter.synchronization.synchronizer import UniversalEvidenceSynchronizer
 
-    connection = provider_connections_service.persistence.get(provider_connection_id, workspace_id=int(workspace_id))
+    connection = provider_connections_service.persistence.get_for_workspace_readonly_in_session(
+        db,
+        workspace_id=int(workspace_id),
+        connection_id=str(provider_connection_id),
+    )
     if connection is None or str(connection.provider).strip().lower() not in {"metatrader 5", "metatrader5", "mt5"}:
         raise HTTPException(status_code=404, detail="MT5 Provider Connection not found.")
     active_binding = provider_source_context_service.get_connection_binding(
-        workspace_id=int(workspace_id), provider_connection_id=str(provider_connection_id)
+        workspace_id=int(workspace_id),
+        provider_connection_id=str(provider_connection_id),
+        db_session=db,
     )
     authorization = active_binding.get("authorization") if isinstance(active_binding, dict) else None
     saved_binding = authorization.get("desktop_agent_binding") if isinstance(authorization, dict) else None
@@ -1070,12 +1098,21 @@ def _ingest_mt5_agent_evidence(
         raise HTTPException(status_code=409, detail={"code": "mt5_agent_binding_changed"})
 
     context = provider_source_context_service.get_for_provider_connection(
-        workspace_id=int(workspace_id), provider_connection_id=str(provider_connection_id)
+        workspace_id=int(workspace_id),
+        provider_connection_id=str(provider_connection_id),
+        db_session=db,
     )
     if context is None:
-        context = provider_connections_service._ensure_provider_source_context(connection)
-        provider_connections_service.persistence.update(connection)
-    psc_id = context.psc_id if hasattr(context, "psc_id") else str(context)
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "mt5_provider_source_context_missing"},
+        )
+    psc_id = str(context.psc_id)
+    if str(active_binding.get("psc_id") or "") != psc_id:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "mt5_agent_binding_context_mismatch"},
+        )
     package = apply_mt5_evidence_scope(
         DesktopTranslator().translate(evidence_payload), categories
     )
@@ -1105,7 +1142,7 @@ def _ingest_mt5_agent_evidence(
     connection.statistics.evidence_packages += 1
     connection.statistics.last_synchronization = completed_at
     connection.updated_at = completed_at
-    provider_connections_service.persistence.update(connection)
+    provider_connections_service.persistence.update_in_session(db, connection)
     return {
         "synchronization_id": str(getattr(sync_result, "synchronization_id", "")),
         "raw_evidence_count": len(raw_evidence),
@@ -1149,7 +1186,14 @@ def submit_agent_command_result(
             return {"accepted": True, "already_completed": True, "status": str(command.command_status)}
         command_payload = dict(command.command_payload)
         expected_operation = "verify" if command.command_type == "mt5.verify" else "acquire"
-        if result.get("operation") != expected_operation or result.get("account_ref") != command_payload.get("account_ref"):
+        if (
+            result.get("operation") != expected_operation
+            or result.get("account_ref") != command_payload.get("account_ref")
+            or (
+                result.get("success") is True
+                and result.get("environment") != command_payload.get("environment")
+            )
+        ):
             db.rollback()
             raise HTTPException(status_code=422, detail={"code": "agent_command_result_contract_mismatch"})
         _reject_sensitive_mt5_result(result, account_ref=str(command_payload.get("account_ref") or ""))
@@ -1159,33 +1203,43 @@ def submit_agent_command_result(
         if result.get("success") is True and not re.fullmatch(r"Account ••••[A-Za-z0-9]{0,4}", str(result.get("account_label") or "")):
             db.rollback()
             raise HTTPException(status_code=422, detail={"code": "mt5_agent_account_label_invalid"})
-        if command.command_type == "mt5.acquire" and result.get("success") is True:
-            ingestion = _ingest_mt5_agent_evidence(
-                workspace_id=int(command.workspace_id),
-                provider_connection_id=str(command.provider_connection_id or ""),
-                command_payload=command_payload,
-                result=result,
-                agent_id=str(agent_id),
-            )
-            result.pop("evidence_payload", None)
-            result["ingestion_summary"] = ingestion
-        elif command.command_type == "mt5.acquire":
+        if command.command_type == "mt5.acquire":
+            from app.core.rls_context import verified_agent_command_workspace_rls_scope
             from app.services.provider_connections.service import provider_connections_service
             from app.services.provider_connections.models import ConnectionStatus, ConnectionHealth
-            connection = provider_connections_service.persistence.get(
-                str(command.provider_connection_id or ""), workspace_id=int(command.workspace_id)
-            )
-            if connection is not None:
-                connection.connected = False
-                connection.verified = False
-                failed_at = datetime.now(timezone.utc).replace(tzinfo=None)
-                connection.statistics.synchronization_count += 1
-                connection.statistics.failed_synchronizations += 1
-                connection.statistics.last_synchronization = failed_at
-                connection.status = ConnectionStatus.DISCONNECTED
-                connection.health = ConnectionHealth.ERROR
-                connection.updated_at = failed_at
-                provider_connections_service.persistence.update(connection)
+
+            with verified_agent_command_workspace_rls_scope(
+                db,
+                workspace_id=int(command.workspace_id),
+            ):
+                if result.get("success") is True:
+                    ingestion = _ingest_mt5_agent_evidence(
+                        db=db,
+                        workspace_id=int(command.workspace_id),
+                        provider_connection_id=str(command.provider_connection_id or ""),
+                        command_payload=command_payload,
+                        result=result,
+                        agent_id=str(agent_id),
+                    )
+                    result.pop("evidence_payload", None)
+                    result["ingestion_summary"] = ingestion
+                else:
+                    connection = provider_connections_service.persistence.get_for_workspace_readonly_in_session(
+                        db,
+                        workspace_id=int(command.workspace_id),
+                        connection_id=str(command.provider_connection_id or ""),
+                    )
+                    if connection is not None:
+                        connection.connected = False
+                        connection.verified = False
+                        failed_at = datetime.now(timezone.utc).replace(tzinfo=None)
+                        connection.statistics.synchronization_count += 1
+                        connection.statistics.failed_synchronizations += 1
+                        connection.statistics.last_synchronization = failed_at
+                        connection.status = ConnectionStatus.DISCONNECTED
+                        connection.health = ConnectionHealth.ERROR
+                        connection.updated_at = failed_at
+                        provider_connections_service.persistence.update_in_session(db, connection)
         elif command.command_type == "mt5.verify":
             result.pop("evidence_payload", None)
         result_hash = hashlib.sha256(json.dumps(result, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")).hexdigest()
@@ -1820,3 +1874,30 @@ def list_agent_provider_enrollments(
             status_code=503,
             detail={"code": "agent_provider_enrollment_discovery_unavailable"},
         ) from None
+
+
+# Mount only the Windows Agent endpoints required by the MT5 live path. The
+# generic Provider Enrollment connector endpoints remain deliberately excluded
+# until their separate certification/release gate is approved.
+_MT5_LIVE_AGENT_ENDPOINTS = frozenset({
+    "begin_device_authorization",
+    "poll_device_authorization",
+    "lookup_device_authorization",
+    "approve_device_authorization",
+    "get_workspace_agent_inventory",
+    "enqueue_workspace_mt5_agent_command",
+    "get_workspace_mt5_agent_command_status",
+    "get_next_agent_command",
+    "submit_agent_command_result",
+    "create_agent_pairing_code",
+    "list_workspace_agents",
+    "revoke_workspace_agent",
+    "redeem_agent_pairing_code",
+    "issue_agent_stream_challenge",
+    "agent_stream",
+})
+mt5_live_router = APIRouter(tags=["TTL Windows Agent MT5"])
+mt5_live_router.routes.extend(
+    route for route in router.routes
+    if getattr(route, "name", "") in _MT5_LIVE_AGENT_ENDPOINTS
+)

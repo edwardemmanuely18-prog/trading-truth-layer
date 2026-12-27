@@ -12,9 +12,20 @@ on:
       - ".github/workflows/ttl-windows-agent-ci.yml"
       - ".github/workflows/ttl-windows-agent-package.yml"
       - "backend/app/api/routes/ttl_windows_agent_v1.py"
+      - "backend/app/api/acquisition_entitlement.py"
+      - "backend/app/services/authorization_v2/route_policy_inventory.json"
+      - "backend/tests/test_a0_3_route_policy_registry.py"
+      - "backend/tests/ttl_windows_agent_v1/test_mt5_certification_gate.py"
+      - "backend/app/services/authorization_v2/route_policy_inventory.json"
+      - "frontend/src/components/provider-connections/MT5EnrollmentDesktopPanel.tsx"
       - "backend/app/api/routes/provider_connections.py"
       - "backend/app/services/provider_connections/desktop_agent_binding.py"
       - "backend/app/services/provider_source_context/**"
+      - "backend/app/api/acquisition_entitlement.py"
+      - "backend/app/services/authorization_v2/route_policy_inventory.json"
+      - "backend/tests/test_a0_3_route_policy_registry.py"
+      - "backend/tests/ttl_windows_agent_v1/test_mt5_certification_gate.py"
+      - "frontend/src/components/provider-connections/MT5EnrollmentDesktopPanel.tsx"
       - "backend/tests/provider_connections/test_desktop_agent_binding.py"
       - "backend/sql/ttl_windows_agent_stage3/**"
       - "backend/sql/ttl_windows_agent_stage3_completion/**"
@@ -113,7 +124,7 @@ jobs:
       - name: Install backend dependencies and pytest
         run: python -m pip install -r requirements.txt pytest
       - name: Run TTL Windows Agent backend contract tests
-        run: PYTHONPATH=app/services python -m pytest tests/ttl_windows_agent_v1 tests/ttl_windows_agent_stage3_completion tests/provider_connections/test_desktop_agent_binding.py app/services/provider_source_context/tests -q
+        run: PYTHONPATH=app/services python -m pytest tests/ttl_windows_agent_v1 tests/ttl_windows_agent_stage3_completion tests/provider_connections/test_desktop_agent_binding.py tests/test_a0_3_route_policy_registry.py app/services/provider_source_context/tests -q
 
   frontend-typecheck:
     name: Windows Agent frontend TypeScript validation

@@ -63,6 +63,9 @@ PROVIDER_ALIASES = {
 # The commercial workflow matrix explicitly limits Gateway provider scope.
 GATEWAY_PROVIDER_ALLOWLIST = frozenset({"ibkr", "binance", "kraken"})
 
+# Exact source-attested implementation identity for the native Windows MT5 path.
+MT5_WINDOWS_AGENT_ADAPTER_KEY = "mt5_windows_agent_native"
+
 ENGINE_VALIDATION_SQL = text(
     """
     SELECT engine_key, validation_status
@@ -193,7 +196,13 @@ def ensure_acquisition_engine_entitlement(
     Synchronization and evidence acquisition must continue to use
     ensure_acquisition_adapter_access, which adds the strict readiness checks.
     """
-    if not entitlements_v2_enabled():
+    entitlements_enabled = entitlements_v2_enabled()
+    requested_adapter_key = str(adapter_key or "").strip()
+    exact_mt5_adapter = requested_adapter_key == MT5_WINDOWS_AGENT_ADAPTER_KEY
+    # MT5's native Agent path is kept fail-closed even while Entitlements V2
+    # plan enforcement is disabled. Engine/adapter certification, immutable
+    # source attestation and exact resource mappings are still mandatory.
+    if not entitlements_enabled and not exact_mt5_adapter:
         return None
 
     normalized_engine = normalize_engine_key(engine_key)
@@ -279,14 +288,22 @@ def ensure_acquisition_adapter_access(
     independent of any proposed plan value until its adapters are validated and
     the reserved commercial classification is formally revised.
     """
-    if not entitlements_v2_enabled():
-        return None
-
+    entitlements_enabled = entitlements_v2_enabled()
     normalized_engine = normalize_engine_key(engine_key)
     if normalized_engine is None:
         _deny("acquisition_engine_unknown", "The requested acquisition engine is not recognized.", 400)
     if int(workspace_id) < 1:
         _deny("workspace_scope_invalid", "A valid workspace scope is required.", 400)
+    normalized_provider = normalize_provider_code(provider_code) if provider_code else None
+    exact_mt5_adapter = (
+        normalized_engine == "desktop_trading"
+        and normalized_provider == "mt5"
+        and str(adapter_key or "").strip() == MT5_WINDOWS_AGENT_ADAPTER_KEY
+    )
+    # The V1 compatibility switch must not bypass MT5's source-attested
+    # adapter certification or exact engine/adapter entitlement mapping.
+    if not entitlements_enabled and not exact_mt5_adapter:
+        return None
 
     if normalized_engine == "financial":
         _deny(
@@ -295,7 +312,6 @@ def ensure_acquisition_adapter_access(
             503,
         )
 
-    normalized_provider = normalize_provider_code(provider_code) if provider_code else None
     if normalized_engine == "gateway" and normalized_provider and normalized_provider not in GATEWAY_PROVIDER_ALLOWLIST:
         _deny(
             "gateway_provider_out_of_scope",
@@ -304,22 +320,23 @@ def ensure_acquisition_adapter_access(
         )
 
     entitlement_key = ENGINE_ENTITLEMENTS[normalized_engine]
-    from app.services.entitlements_v2.contracts import EntitlementError
-    from app.services.entitlements_v2.evaluator import evaluate_feature_entitlement
-    try:
-        decision = evaluate_feature_entitlement(
-            db,
-            workspace_id=int(workspace_id),
-            entitlement_key=entitlement_key,
-        )
-    except EntitlementError as exc:
-        _deny(
-            "acquisition_engine_entitlement_denied",
-            "The workspace does not have an effective, verified entitlement for this acquisition engine.",
-            getattr(exc, "http_status", 403),
-        )
-    if not decision.allowed:
-        _deny("acquisition_engine_entitlement_denied", "The workspace plan does not include this acquisition engine.")
+    if entitlements_enabled:
+        from app.services.entitlements_v2.contracts import EntitlementError
+        from app.services.entitlements_v2.evaluator import evaluate_feature_entitlement
+        try:
+            decision = evaluate_feature_entitlement(
+                db,
+                workspace_id=int(workspace_id),
+                entitlement_key=entitlement_key,
+            )
+        except EntitlementError as exc:
+            _deny(
+                "acquisition_engine_entitlement_denied",
+                "The workspace does not have an effective, verified entitlement for this acquisition engine.",
+                getattr(exc, "http_status", 403),
+            )
+        if not decision.allowed:
+            _deny("acquisition_engine_entitlement_denied", "The workspace plan does not include this acquisition engine.")
 
     engine_row = db.execute(
         ENGINE_VALIDATION_SQL,

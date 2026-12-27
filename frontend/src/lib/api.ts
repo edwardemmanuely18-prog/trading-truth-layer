@@ -13443,14 +13443,14 @@ export type TTLWindowsAgentMT5CommandRequest = {
 export type TTLWindowsAgentMT5CommandReceipt = {
     command_id: string;
     command_type: "mt5.verify" | "mt5.acquire";
-    status: "pending" | "claimed" | "completed" | "failed" | "expired";
+    status: "queued" | "pending" | "claimed" | "completed" | "failed" | "expired";
     expires_at: string;
     agent_id: string;
 };
 export type TTLWindowsAgentMT5CommandStatus = {
     command_id: string;
     command_type: "mt5.verify" | "mt5.acquire";
-    status: "pending" | "claimed" | "completed" | "failed" | "expired";
+    status: "queued" | "pending" | "claimed" | "completed" | "failed" | "expired";
     created_at: string | null;
     completed_at: string | null;
     error_code: string | null;
