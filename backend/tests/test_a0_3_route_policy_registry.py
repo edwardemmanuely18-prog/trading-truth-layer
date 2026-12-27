@@ -453,7 +453,7 @@ def test_live_fastapi_route_graph_matches_the_source_controlled_inventory():
     assert report.resource_scope_review_required_count == 0
     assert report.policy_bindings_missing == ()
     assert report.legacy_compatibility_route_count == 7
-    assert report.security_review_required_count == 437
+    assert report.security_review_required_count == 442
     assert report.platform_owner_guard_route_count == 1
     assert report.platform_owner_guard_bindings_missing == ()
     assert report.public_verification_access_gate_route_count == 2
@@ -707,7 +707,7 @@ def test_reconciled_route_registry_remains_covered_but_not_authorization_ready()
     assert report.stale_inventory_entries == ()
     assert report.dependency_alias_bindings_missing == ()
     assert report.policy_bindings_missing == ()
-    assert report.security_review_required_count == 437
+    assert report.security_review_required_count == 442
     assert report.authorization_ready is False
 
 
@@ -877,8 +877,8 @@ def test_live_route_graph_includes_mt5_agent_and_excludes_generic_native_connect
     assert "require_v2_domain_claim_operations_read_only" in ti_market["dependencies"]
     assert "require_market_environment_claim_context_read_only" in ti_market["dependencies"]
     assert payload["router_registration_count"] == 65
-    assert payload["route_registration_count"] == len(rows) == 767
-    assert payload["unique_method_path_count"] == len({(row["method"], row["path"]) for row in rows}) == 763
+    assert payload["route_registration_count"] == len(rows) == 772
+    assert payload["unique_method_path_count"] == len({(row["method"], row["path"]) for row in rows}) == 768
     assert payload["retired_route_count"] == 21
 
 
@@ -952,7 +952,7 @@ def test_feedback_centre_routes_are_feature_gated_and_inventoried():
         row for row in inventory["routes"]
         if row.get("module") == "app.api.routes.feedback_centre_v1"
     ]
-    assert len(feedback) == 32
+    assert len(feedback) == 37
 
     customer = [row for row in feedback if row["security_class"] == "workspace_user"]
     platform = [row for row in feedback if row["authorization_scope"] == "platform_feedback_manage_grant"]
@@ -986,8 +986,8 @@ def test_feedback_centre_routes_are_feature_gated_and_inventoried():
     }
     actual_operations = {(row["method"], row["path"]) for row in platform}
     assert expected_operations.issubset(actual_operations)
-    assert inventory["route_registration_count"] == 767
-    assert inventory["unique_method_path_count"] == 763
+    assert inventory["route_registration_count"] == 772
+    assert inventory["unique_method_path_count"] == 768
 
 
 def test_fc_p06_product_improvement_routes_are_submitter_or_grant_scoped():
@@ -1006,5 +1006,5 @@ def test_fc_p06_product_improvement_routes_are_submitter_or_grant_scoped():
     assert next(row for row in staff if row["method"] == "GET")["authorization_scope"] == "platform_feedback_investigate_grant"
     assert all(row["authorization_scope"] == "platform_feedback_investigate_grant+platform_feedback_manage_grant"
                for row in staff if row["method"] == "POST")
-    assert inventory["route_registration_count"] == 767
-    assert inventory["unique_method_path_count"] == 763
+    assert inventory["route_registration_count"] == 772
+    assert inventory["unique_method_path_count"] == 768
