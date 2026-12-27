@@ -41,20 +41,23 @@ BEGIN
        OR NOT pg_has_role(session_user,'ttl_ptl_file_access_definer','MEMBER') THEN
         RAISE EXCEPTION 'PTL_FILE_ACCESS_POSTCHECK_DEFINER_ROLE_MEMBERSHIP_INVALID';
     END IF;
+    IF NOT pg_has_role(session_user,'ttl_ptl_file_access_definer','SET') THEN
+        RAISE EXCEPTION 'PTL_FILE_ACCESS_POSTCHECK_SCHEMA_OWNER_SET_ROLE_MISSING';
+    END IF;
     IF NOT EXISTS (
-        SELECT 1 FROM pg_class c
-        JOIN pg_namespace n ON n.oid=c.relnamespace
-        WHERE n.nspname='public'
-          AND c.relname='ttl_ptl_workspace_recipient_registrations_v2'
-          AND pg_get_userbyid(c.relowner)='ttl_ptl_file_access_definer'
+        SELECT 1 FROM pg_policies
+         WHERE schemaname='public'
+           AND tablename='ttl_ptl_workspace_recipient_registrations_v2'
+           AND policyname='ttl_ptl_file_consumer_registration_read_v2'
+           AND qual LIKE '%ttl_ptl_file_access_definer%'
     ) OR NOT EXISTS (
-        SELECT 1 FROM pg_class c
-        JOIN pg_namespace n ON n.oid=c.relnamespace
-        WHERE n.nspname='public'
-          AND c.relname='ttl_ptl_recipient_entities_v2'
-          AND pg_get_userbyid(c.relowner)='ttl_ptl_file_access_definer'
+        SELECT 1 FROM pg_policies
+         WHERE schemaname='public'
+           AND tablename='ttl_ptl_recipient_entities_v2'
+           AND policyname='ttl_ptl_file_consumer_entity_read_v2'
+           AND qual LIKE '%ttl_ptl_file_access_definer%'
     ) THEN
-        RAISE EXCEPTION 'PTL_FILE_ACCESS_POSTCHECK_RECIPIENT_TABLE_OWNER_INVALID';
+        RAISE EXCEPTION 'PTL_FILE_ACCESS_POSTCHECK_RECIPIENT_DEFINER_POLICY_MISSING';
     END IF;
 
     IF NOT EXISTS (
