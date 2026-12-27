@@ -60,7 +60,7 @@ BEGIN
      OR NOT has_column_privilege('ttl_app_runtime','public.ttl_feedback_platform_access_grants_v1','revoked_by_user_id','UPDATE')
      OR NOT has_column_privilege('ttl_app_runtime','public.ttl_feedback_platform_access_grants_v1','revocation_reason','UPDATE')
      OR NOT has_column_privilege('ttl_app_runtime','public.ttl_feedback_platform_access_grants_v1','row_version','UPDATE') THEN
-    RAISE EXCEPTION 'FC_P08_FAIL: grant update column boundary invalid';
+    RAISE EXCEPTION 'FC_P08_FAIL: update column privilege boundary invalid';
   END IF;
   IF NOT EXISTS (
     SELECT 1 FROM pg_policies

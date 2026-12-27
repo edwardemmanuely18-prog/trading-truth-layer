@@ -465,8 +465,6 @@ def test_fc_p05_intelligence_postcheck_is_read_only_and_verifies_column_level_pr
     assert "relrowsecurity" in postcheck and "relforcerowsecurity" in postcheck
     assert "uq_ttl_feedback_ai_item_model_prompt_v1" in postcheck
     assert "has_column_privilege" in postcheck
-    assert "ttl_feedback_staff_access_audit_insert_v1" in postcheck
-    assert "with_check LIKE '%actor_id%'" in postcheck
     assert "assessment_payload_json','UPDATE'" in postcheck
     assert "security_privacy" in postcheck
     assert "similar_feedback_ids','UPDATE'" in postcheck
@@ -537,6 +535,8 @@ def test_fc_p08_staff_access_governance_migration_is_additive_and_fail_closed():
     assert "CREATE POLICY" not in postcheck.upper()
     assert "GRANT " not in postcheck.upper()
     assert "has_column_privilege" in postcheck
+    assert "ttl_feedback_staff_access_audit_insert_v1" in postcheck
+    assert "with_check LIKE '%actor_id%'" in postcheck
 
 
 def test_fc_p08_staff_access_service_never_self_approves_and_requires_explicit_bootstrap_reviewer():
