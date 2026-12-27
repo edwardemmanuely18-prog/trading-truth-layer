@@ -890,7 +890,7 @@ app.include_router(
 )
 app.include_router(
     ttl_windows_agent_mt5_live_router,
-    prefix="/api",
+    prefix="/api/ttl-windows-agent/v1",
 )
 app.include_router(
     provider_source_context.router,
