@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import {
   bindDesktopAgentToProviderConnection,
   createDesktopConnection,
@@ -55,6 +55,14 @@ export default function MT5EnrollmentDesktopPanel({
   const [stage, setStage] = useState<"idle" | "verified" | "created" | "synchronized">("idle");
   const [notice, setNotice] = useState<{ tone: "success" | "error" | "warning"; message: string } | null>(null);
   const [ingestion, setIngestion] = useState<NonNullable<CommandResult["ingestion_summary"]> | null>(null);
+
+  const handleSelectionChange = useCallback((value: DesktopAgentProviderSelection | null) => {
+    setSelection(value);
+    setVerifiedResult(null);
+    if (!connectionId) setStage("idle");
+    setNotice(null);
+  }, [connectionId]);
+
 
   const categories = [...new Set(evidenceCategories)].filter((value) => MT5_CATEGORIES.has(value));
 
@@ -268,12 +276,7 @@ export default function MT5EnrollmentDesktopPanel({
       <DesktopAgentProviderSelectionPanel
         workspaceId={workspaceId}
         provider="MetaTrader 5"
-        onSelectionChange={(value) => {
-          setSelection(value);
-          setVerifiedResult(null);
-          if (!connectionId) setStage("idle");
-          setNotice(null);
-        }}
+        onSelectionChange={handleSelectionChange}
       />
 
       {selection ? (
