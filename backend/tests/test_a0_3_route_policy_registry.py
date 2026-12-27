@@ -173,7 +173,7 @@ def test_registry_inventory_covers_every_registered_endpoint_and_records_securit
         assert len(observed_bindings) == 1, (
             row["route_id"], policy_id, sorted(dependencies), sorted(accepted_bindings)
         )
-    assert sum(row["coverage_status"] == "existing_v2_dependency_review" for row in ROUTE_INVENTORY) == 131
+    assert sum(row["coverage_status"] == "existing_v2_dependency_review" for row in ROUTE_INVENTORY) == 132
     assert sum(row["coverage_status"] == "v2_dependency_alias_resolved_review_required" for row in ROUTE_INVENTORY) == 161
     assert sum(row.get("lifecycle_class") == "legacy_compatibility" for row in ROUTE_INVENTORY) == 7
     inventory_payload = json.loads(
@@ -424,7 +424,7 @@ def test_live_fastapi_route_graph_matches_the_source_controlled_inventory():
     # overview entitlement gate. IIS Action Oversight retains _IIS_READ and the
     # purpose-bound case authorization service. Neither adds a new route-policy grant.
     # WLC lifecycle routes remain policy-registry coverage, not dependency-alias guards.
-    assert report.existing_v2_guard_route_count == 292
+    assert report.existing_v2_guard_route_count == 293
     assert report.v2_dependency_alias_route_count == 161
     assert report.dependency_alias_bindings_missing == ()
     assert report.account_session_guard_route_count == 8
@@ -837,8 +837,8 @@ def test_live_route_graph_excludes_windows_agent_and_native_connector_control_pl
     assert "require_v2_domain_claim_operations_read_only" in ti_market["dependencies"]
     assert "require_market_environment_claim_context_read_only" in ti_market["dependencies"]
     assert payload["router_registration_count"] == 64
-    assert payload["route_registration_count"] == len(rows) == 751
-    assert payload["unique_method_path_count"] == len({(row["method"], row["path"]) for row in rows}) == 747
+    assert payload["route_registration_count"] == len(rows) == 752
+    assert payload["unique_method_path_count"] == len({(row["method"], row["path"]) for row in rows}) == 748
     assert payload["retired_route_count"] == 21
 
 def test_main_py_uses_only_the_canonical_api_dashboard_summary_route():
@@ -908,11 +908,11 @@ def test_feedback_centre_routes_are_feature_gated_and_inventoried():
         row for row in inventory["routes"]
         if row.get("module") == "app.api.routes.feedback_centre_v1"
     ]
-    assert len(feedback) == 31
+    assert len(feedback) == 32
 
     customer = [row for row in feedback if row["security_class"] == "workspace_user"]
     platform = [row for row in feedback if row["authorization_scope"] == "platform_feedback_manage_grant"]
-    assert len(customer) == 12
+    assert len(customer) == 13
     assert len(platform) == 10
     assert all(row["coverage_status"] == "existing_v2_dependency_review" for row in customer)
     assert all(row["resolved_dependency_names"] == ["require_v2_workspace_access"] for row in customer)
@@ -942,8 +942,8 @@ def test_feedback_centre_routes_are_feature_gated_and_inventoried():
     }
     actual_operations = {(row["method"], row["path"]) for row in platform}
     assert expected_operations.issubset(actual_operations)
-    assert inventory["route_registration_count"] == 751
-    assert inventory["unique_method_path_count"] == 747
+    assert inventory["route_registration_count"] == 752
+    assert inventory["unique_method_path_count"] == 748
 
 
 def test_fc_p06_product_improvement_routes_are_submitter_or_grant_scoped():
@@ -962,5 +962,5 @@ def test_fc_p06_product_improvement_routes_are_submitter_or_grant_scoped():
     assert next(row for row in staff if row["method"] == "GET")["authorization_scope"] == "platform_feedback_investigate_grant"
     assert all(row["authorization_scope"] == "platform_feedback_investigate_grant+platform_feedback_manage_grant"
                for row in staff if row["method"] == "POST")
-    assert inventory["route_registration_count"] == 751
-    assert inventory["unique_method_path_count"] == 747
+    assert inventory["route_registration_count"] == 752
+    assert inventory["unique_method_path_count"] == 748

@@ -50,7 +50,19 @@ def feedback_route_client(monkeypatch):
             "retention_policy": "NOT_CONFIGURED",
         },
         attachment_audit_events=[],
-        shared_list={"items": [], "limit": 25, "next_cursor": None},
+        shared_list={"items": [], "limit": 25, "total_count": 0, "next_cursor": None},
+        list_calls=[],
+        overview_calls=[],
+        overview_result={
+            "total_submissions": 4,
+            "received": 1,
+            "under_review": 1,
+            "action_tracking": 1,
+            "awaiting_customer": 1,
+            "resolved": 1,
+            "closed": 0,
+            "status_counts": {"RECEIVED": 1, "UNDER_REVIEW": 1, "INVESTIGATION": 1, "AWAITING_SUBMITTER": 1},
+        },
     )
 
     class V2WorkspaceAuthorization:
@@ -247,6 +259,16 @@ def feedback_route_client(monkeypatch):
             "requested_at": datetime(2026, 12, 24, tzinfo=timezone.utc),
         }
 
+    def list_customer_feedback(_db, **kwargs):
+        state.list_calls.append(dict(kwargs))
+        return state.shared_list if kwargs.get("include_shared") else {
+            "items": [], "limit": kwargs.get("limit", 25), "total_count": 0, "next_cursor": None
+        }
+
+    def get_customer_feedback_overview(_db, **kwargs):
+        state.overview_calls.append(dict(kwargs))
+        return dict(state.overview_result)
+
     service = _module(
         "app.services.feedback_centre_v1.service",
         FeedbackAccessDenied=FeedbackAccessDenied,
@@ -257,9 +279,8 @@ def feedback_route_client(monkeypatch):
         get_customer_feedback_item=get_customer_feedback_item,
         get_active_feedback_form_catalogue=get_active_feedback_form_catalogue,
         list_active_categories=list_active_categories,
-        list_customer_feedback=lambda _db, **kwargs: (
-            state.shared_list if kwargs.get("include_shared") else {"items": [], "limit": kwargs.get("limit", 25), "next_cursor": None}
-        ),
+        list_customer_feedback=list_customer_feedback,
+        get_customer_feedback_overview=get_customer_feedback_overview,
         list_platform_feedback_queue=lambda *_args, **_kwargs: [],
         get_platform_feedback_overview=lambda _db: {"total": 0, "by_status": {}, "unassigned": 0, "priority_open": 0},
         get_platform_feedback_item=lambda _db, **_kwargs: {},
@@ -512,7 +533,7 @@ def test_customer_feedback_list_route_returns_authenticated_empty_page(feedback_
     response = feedback_route_client.client.get("/api/workspaces/7/feedback/v1/items")
 
     assert response.status_code == 200
-    assert response.json() == {"items": [], "limit": 25, "next_cursor": None}
+    assert response.json() == {"items": [], "limit": 25, "total_count": 0, "next_cursor": None}
 
 
 def test_customer_feedback_list_shared_scope_requires_capability(feedback_route_client):
@@ -828,4 +849,57 @@ def test_feedback_intelligence_review_fails_without_separate_manage_grant(feedba
     assert response.status_code == 403
     assert "feedback.investigate" in feedback_route_client.state.platform_grant_calls
     assert "feedback.manage" in feedback_route_client.state.platform_grant_calls
+    assert feedback_route_client.state.rls_context_calls == []
+
+
+def test_customer_feedback_overview_is_scoped_to_authenticated_workspace_submitter(feedback_route_client):
+    response = feedback_route_client.client.get("/api/workspaces/7/feedback/v1/overview")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "total_submissions": 4,
+        "received": 1,
+        "under_review": 1,
+        "action_tracking": 1,
+        "awaiting_customer": 1,
+        "resolved": 1,
+        "closed": 0,
+        "status_counts": {
+            "RECEIVED": 1,
+            "UNDER_REVIEW": 1,
+            "INVESTIGATION": 1,
+            "AWAITING_SUBMITTER": 1,
+        },
+    }
+    assert feedback_route_client.state.overview_calls == [{"workspace_id": 7, "user_id": 11}]
+
+
+def test_customer_feedback_list_route_forwards_validated_register_filters(feedback_route_client):
+    response = feedback_route_client.client.get(
+        "/api/workspaces/7/feedback/v1/items"
+        "?limit=20&status=UNDER_REVIEW&feedback_type_code=bug_report"
+        "&product_area_code=dashboard&search=nav%20bar&sort_by=updated_at"
+    )
+
+    assert response.status_code == 200
+    assert feedback_route_client.state.list_calls[-1] == {
+        "workspace_id": 7,
+        "user_id": 11,
+        "limit": 20,
+        "cursor": None,
+        "include_shared": False,
+        "status": "UNDER_REVIEW",
+        "feedback_type_code": "bug_report",
+        "product_area_code": "dashboard",
+        "search": "nav bar",
+        "sort_by": "updated_at",
+    }
+
+
+def test_customer_feedback_list_route_preserves_shared_read_gate_with_filters(feedback_route_client):
+    response = feedback_route_client.client.get(
+        "/api/workspaces/7/feedback/v1/items?include_shared=true&status=RECEIVED&sort_by=created_at"
+    )
+    assert response.status_code == 403
+    assert feedback_route_client.state.list_calls == []
     assert feedback_route_client.state.rls_context_calls == []

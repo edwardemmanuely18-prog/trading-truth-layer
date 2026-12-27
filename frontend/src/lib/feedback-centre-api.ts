@@ -29,7 +29,7 @@ export type FeedbackMessage = {
 };
 export type FeedbackTimelineEvent = {
   event_id: string;
-  event_code: "SUBMITTED" | "WITHDRAWAL_REQUESTED";
+  event_code: "SUBMITTED" | "WITHDRAWAL_REQUESTED" | "STATUS_UPDATED" | "RESOLVED" | "CLOSED" | "DECISION_PUBLISHED";
   occurred_at: string;
 };
 export type FeedbackAttachment = {
@@ -71,7 +71,24 @@ export type FeedbackItem = {
   timeline_events: FeedbackTimelineEvent[];
   attachments: FeedbackAttachment[];
 };
-export type FeedbackList = { items: FeedbackItem[]; limit: number; next_cursor: string | null };
+export type FeedbackList = { items: FeedbackItem[]; limit: number; total_count: number; next_cursor: string | null };
+export type FeedbackListFilters = {
+  status?: string;
+  feedback_type_code?: string;
+  product_area_code?: string;
+  search?: string;
+  sort_by?: "created_at" | "updated_at";
+};
+export type FeedbackOverview = {
+  total_submissions: number;
+  received: number;
+  under_review: number;
+  action_tracking: number;
+  awaiting_customer: number;
+  resolved: number;
+  closed: number;
+  status_counts: Record<string, number>;
+};
 export type FeedbackPayload = {
   feedback_type_code: string;
   sentiment_code: string;
@@ -97,9 +114,17 @@ function feedbackBase(workspaceId: number) {
 export function getFeedbackCatalogue(workspaceId: number) {
   return apiFetch<FeedbackCatalogue>(feedbackBase(workspaceId) + "/forms", { method: "GET", cache: "no-store" });
 }
-export function listFeedback(workspaceId: number, cursor?: string | null, limit = 25) {
+export function getFeedbackOverview(workspaceId: number) {
+  return apiFetch<FeedbackOverview>(feedbackBase(workspaceId) + "/overview", { method: "GET", cache: "no-store" });
+}
+export function listFeedback(workspaceId: number, cursor?: string | null, limit = 25, filters: FeedbackListFilters = {}) {
   const query = new URLSearchParams({ limit: String(limit) });
   if (cursor) query.set("cursor", cursor);
+  if (filters.status) query.set("status", filters.status);
+  if (filters.feedback_type_code) query.set("feedback_type_code", filters.feedback_type_code);
+  if (filters.product_area_code) query.set("product_area_code", filters.product_area_code);
+  if (filters.search?.trim()) query.set("search", filters.search.trim());
+  if (filters.sort_by) query.set("sort_by", filters.sort_by);
   return apiFetch<FeedbackList>(feedbackBase(workspaceId) + "/items?" + query.toString(), { method: "GET", cache: "no-store" });
 }
 export function getFeedback(workspaceId: number, feedbackId: string) {

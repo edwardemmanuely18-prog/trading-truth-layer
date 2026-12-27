@@ -148,8 +148,19 @@ class FeedbackTimelineEventResponse(BaseModel):
 class FeedbackPageResponse(BaseModel):
     items: list[FeedbackItemCustomerResponse]
     limit: int
+    total_count: int = 0
     next_cursor: str | None = None
 
+
+class FeedbackOverviewResponse(BaseModel):
+    total_submissions: int
+    received: int
+    under_review: int
+    action_tracking: int
+    awaiting_customer: int
+    resolved: int
+    closed: int
+    status_counts: dict[str, int]
 
 class FeedbackCreateResponse(BaseModel):
     feedback_id: UUID
