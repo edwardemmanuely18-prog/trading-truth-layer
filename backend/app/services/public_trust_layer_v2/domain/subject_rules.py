@@ -34,6 +34,13 @@ PROFILE_SECTIONS: dict[str, tuple[str, ...]] = {
     ),
     "ACCOUNT": (
         "account_identity",
+        "account_provider",
+        "account_association",
+        "account_ownership",
+        "account_mandate",
+        "account_connections",
+        "account_documents",
+        "account_access_disclosure",
     ),
     "STRATEGY": (
         "strategy_identity",
