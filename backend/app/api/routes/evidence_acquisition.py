@@ -13,6 +13,8 @@ from fastapi import APIRouter
 from fastapi import Depends
 
 from fastapi import Header
+from sqlalchemy import text
+import hashlib
 
 from typing import Any
 
@@ -416,31 +418,72 @@ def mt4_native_bridge_transport(
     authorization: str | None = Header(default=None, alias="Authorization"),
     db: Session = Depends(get_db),
 ):
-    """Authenticate and route the MT4 EA through durable Provider Connection state.
+    """Authenticate an MT4 EA before establishing its verified workspace scope."""
+    from app.core.rls_context import set_rls_context
 
-    The workspace path is a restrictive RLS locator, not an authorization
-    credential. The per-connection bearer is verified against the encrypted
-    pairing token digest in the exact workspace-owned Provider Connection.
-    """
-    if not isinstance(message, dict):
+    request_id = str(message.get("request_id") or "") if isinstance(message, dict) else ""
+    operation = str(message.get("operation") or "") if isinstance(message, dict) else "unknown"
+    header = str(authorization or "").strip()
+    if not header.lower().startswith("bearer "):
         return {
             "protocol_version": "1.0",
-            "request_id": "",
-            "operation": "unknown",
+            "request_id": request_id,
+            "operation": operation,
             "ok": False,
             "data": None,
-            "error": {"code": "MT4_REQUEST_INVALID", "message": "MT4 bridge request must be a JSON object."},
+            "error": {"code": "MT4_BRIDGE_UNAUTHORIZED", "message": "The MT4 bridge credential is invalid or revoked."},
         }
 
-    # The untrusted path value can only narrow the database row selected.
-    # Actual authorization is the token digest stored on that exact row.
-    set_rls_context(db, workspace_id=workspace_id)
+    token = header[7:].strip()
+    if not 32 <= len(token) <= 256:
+        return {
+            "protocol_version": "1.0",
+            "request_id": request_id,
+            "operation": operation,
+            "ok": False,
+            "data": None,
+            "error": {"code": "MT4_BRIDGE_UNAUTHORIZED", "message": "The MT4 bridge credential is invalid or revoked."},
+        }
+
+    # This SECURITY DEFINER verifier is the only pre-RLS identity lookup. It
+    # returns a workspace only when the token digest matches the exact MT4 row.
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    verified = db.execute(
+        text(
+            """
+            SELECT workspace_id, connection_id
+              FROM public.ttl_mt4_connection_bridge_authenticate_v1(
+                    CAST(:workspace_id AS integer),
+                    CAST(:connection_id AS varchar),
+                    CAST(:token_hash AS varchar(64))
+              )
+            """
+        ),
+        {
+            "workspace_id": int(workspace_id),
+            "connection_id": str(connection_id),
+            "token_hash": token_hash,
+        },
+    ).mappings().first()
+
+    if not verified or int(verified["workspace_id"]) != int(workspace_id) or str(verified["connection_id"]) != str(connection_id):
+        db.rollback()
+        return {
+            "protocol_version": "1.0",
+            "request_id": request_id,
+            "operation": operation,
+            "ok": False,
+            "data": None,
+            "error": {"code": "MT4_BRIDGE_UNAUTHORIZED", "message": "The MT4 bridge credential is invalid or revoked."},
+        }
+
+    set_rls_context(db, workspace_id=int(verified["workspace_id"]))
     return handle_mt4_persistent_bridge_message(
         message,
         authorization=authorization,
         db=db,
-        workspace_id=workspace_id,
-        connection_id=connection_id,
+        workspace_id=int(verified["workspace_id"]),
+        connection_id=str(verified["connection_id"]),
     )
 
 
