@@ -97,7 +97,7 @@ jobs:
           --outDir node_modules/.cache/ttl-feedback-centre-utc-tests
           src/lib/feedback-centre-time.ts
           tests/feedbackCentreUtcTimestamps.regression.ts
-          && node node_modules/.cache/ttl-feedback-centre-utc-tests/tests/feedbackCentreUtcTimestamps.regression.js
+          && TZ=America/Los_Angeles node node_modules/.cache/ttl-feedback-centre-utc-tests/tests/feedbackCentreUtcTimestamps.regression.js
           && node tests/feedbackCentreUtcTimestampSource.regression.mjs
       - name: Production build
         run: npm run build
