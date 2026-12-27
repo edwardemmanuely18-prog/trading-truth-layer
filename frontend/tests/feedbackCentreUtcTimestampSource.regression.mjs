@@ -15,7 +15,7 @@ for (const path of paths) {
     `${path} must use the shared Feedback Centre UTC formatter`,
   );
   assert.ok(
-    !source.includes("toLocaleDateString(") && !/\\b(?:date|parsed)\\.toLocaleString\\(/.test(source),
+    !source.includes("toLocaleDateString(") && !source.includes("date.toLocaleString(") && !source.includes("parsed.toLocaleString("),
     `${path} must not format dates or timestamps using the browser's local timezone`,
   );
 }
