@@ -830,6 +830,8 @@ class MT4Bridge:
         endpoint: str | None = None,
         environment: str = "development",
         pairing_token: str | None = None,
+        workspace_id: int | str | None = None,
+        connection_id: str | None = None,
         timeout: float = 30.0,
     ) -> None:
         """
@@ -899,6 +901,8 @@ class MT4Bridge:
         )
 
         self.pairing_token = pairing_token
+        self.workspace_id = int(workspace_id) if workspace_id not in (None, "") else None
+        self.connection_id = str(connection_id).strip() if connection_id else None
         self.timeout = float(timeout)
 
         self.session_id: str | None = None
@@ -994,6 +998,8 @@ class MT4Bridge:
             "operation": operation,
             "session_id": self.session_id,
             "timestamp": self._utc_now(),
+            "workspace_id": self.workspace_id,
+            "connection_id": self.connection_id,
             "payload": payload or {},
         }
 
