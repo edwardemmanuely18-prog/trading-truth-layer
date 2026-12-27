@@ -10,7 +10,7 @@ import { resolveClaimOperationsReadFailure } from "@/components/claim-operations
 import { CLAIM_PROFILES, type UcsClaimType } from "../../../../../components/claim-operations/ucsV2Model";
 
 type TemporalScopeMode = "PERIOD" | "AS_OF" | "LOOKBACK" | "ONGOING";
-type InstitutionalParentScopeMode = "ALL" | "SELECTED";
+type InstitutionalParentScopeMode = "NONE" | "ALL" | "SELECTED";
 type BuilderReadResource = "accounts" | "parentConnections" | "draft" | "template";
 type BuilderReadFailure = NonNullable<ReturnType<typeof resolveClaimOperationsReadFailure>>;
 
@@ -128,7 +128,11 @@ export default function ClaimBuilderV2Page() {
   const [businessContext, setBusinessContext] = useState("");
   const [scopeNotes, setScopeNotes] = useState("");
   const [accountScopeMode, setAccountScopeMode] = useState<"ALL" | "SELECTED">("ALL");
+  // New selections are canonical workspace_account_id values. Native provider
+  // account IDs are derived only for the legacy Claim Operations evidence filter.
   const [selectedAccountIds, setSelectedAccountIds] = useState<string[]>([]);
+  const [pendingLegacyAccountIds, setPendingLegacyAccountIds] = useState<string[] | null>(null);
+  const [unresolvedLegacyAccountIds, setUnresolvedLegacyAccountIds] = useState<string[]>([]);
   // Preserve source-environment constraints already embedded in an editable draft or selected template.
   // This is intentionally read-only: environment eligibility is not a Claim Builder scope control.
   const [preservedSourceEnvironmentBoundary, setPreservedSourceEnvironmentBoundary] = useState<Record<string, unknown> | null>(null);
@@ -166,7 +170,8 @@ export default function ClaimBuilderV2Page() {
   const [accountError, setAccountError] = useState<string | null>(null);
   const [accountSearch, setAccountSearch] = useState("");
   const [availableParentConnections, setAvailableParentConnections] = useState<IECParentConnectionOption[]>([]);
-  const [parentConnectionScopeMode, setParentConnectionScopeMode] = useState<InstitutionalParentScopeMode>("ALL");
+  // Prevent a new Account claim from silently inheriting every IEC source connection.
+  const [parentConnectionScopeMode, setParentConnectionScopeMode] = useState<InstitutionalParentScopeMode>("NONE");
   const [selectedParentConnectionIds, setSelectedParentConnectionIds] = useState<string[]>([]);
   const [pendingParentBoundaryIds, setPendingParentBoundaryIds] = useState<string[] | null>(null);
   const [parentConnectionLoading, setParentConnectionLoading] = useState(true);
@@ -443,7 +448,10 @@ export default function ClaimBuilderV2Page() {
     const boundaryMatchesAllKnownHierarchies = allKnownConnectionIds.size > 0 &&
       persistedIds.size === allKnownConnectionIds.size &&
       Array.from(allKnownConnectionIds).every((id) => persistedIds.has(id));
-    if (boundaryMatchesAllKnownHierarchies || pendingParentBoundaryIds.length === 0) {
+    if (pendingParentBoundaryIds.length === 0) {
+      setSelectedParentConnectionIds([]);
+      setParentConnectionScopeMode("NONE");
+    } else if (boundaryMatchesAllKnownHierarchies) {
       setSelectedParentConnectionIds([]);
       setParentConnectionScopeMode("ALL");
     } else {
@@ -463,10 +471,21 @@ export default function ClaimBuilderV2Page() {
   }, [availableParentConnections, parentConnectionLoading, pendingParentBoundaryIds]);
 
   useEffect(() => {
-    if (selectedAccountIds.length === 0) return;
-
-    setSelectedAccountIds((current) => Array.from(new Set(current.map(String))));
-  }, [selectedAccountIds.length]);
+    if (pendingLegacyAccountIds === null || accountLoading) return;
+    const nextCanonicalIds = new Set<string>();
+    const unresolved: string[] = [];
+    for (const legacyId of pendingLegacyAccountIds) {
+      const matches = availableAccounts.filter((account) => account.id === legacyId);
+      if (matches.length === 1 && matches[0].canonicalId) {
+        nextCanonicalIds.add(matches[0].canonicalId);
+      } else {
+        unresolved.push(legacyId);
+      }
+    }
+    setSelectedAccountIds(Array.from(nextCanonicalIds));
+    setUnresolvedLegacyAccountIds(unresolved);
+    setPendingLegacyAccountIds(null);
+  }, [availableAccounts, accountLoading, pendingLegacyAccountIds]);
 
   useEffect(() => {
     if (!isEditMode || editClaimId == null) return;
@@ -509,9 +528,19 @@ export default function ClaimBuilderV2Page() {
         setDecisionSupported(response.definition.decision_context ?? "");
         setScopeNotes(scope?.scope_notes ?? "");
         const existingAccountIds = Array.from(new Set(Array.isArray(scope?.account_ids) ? scope.account_ids.map(String) : []));
-        setSelectedAccountIds(existingAccountIds);
-        setAccountScopeMode(existingAccountIds.length ? "SELECTED" : "ALL");
         const existingBoundaries = Array.isArray(contract.boundaries) ? contract.boundaries : [];
+        const canonicalAccountBoundary = existingBoundaries.find((boundary: unknown) =>
+          isRecord(boundary) && String(boundary.boundary_type ?? "").toUpperCase() === "ACCOUNT"
+        );
+        if (isRecord(canonicalAccountBoundary)) {
+          setSelectedAccountIds(normalizeStringArray(canonicalAccountBoundary.values));
+          setPendingLegacyAccountIds(null);
+        } else {
+          setSelectedAccountIds([]);
+          setPendingLegacyAccountIds(existingAccountIds);
+        }
+        setUnresolvedLegacyAccountIds([]);
+        setAccountScopeMode(existingAccountIds.length || isRecord(canonicalAccountBoundary) ? "SELECTED" : "ALL");
         const environmentBoundary = existingBoundaries.find((boundary: unknown) =>
           isRecord(boundary) && String(boundary.boundary_type ?? "").toUpperCase() === "SOURCE_ENVIRONMENT"
         );
@@ -526,7 +555,7 @@ export default function ClaimBuilderV2Page() {
           );
         } else {
           setPendingParentBoundaryIds([]);
-          setParentConnectionScopeMode("ALL");
+          setParentConnectionScopeMode("NONE");
           setSelectedParentConnectionIds([]);
         }
         setPreservedSourceEnvironmentBoundary(
@@ -618,8 +647,18 @@ export default function ClaimBuilderV2Page() {
         if (temporal?.lookback_unit) setLookbackUnit(String(temporal.lookback_unit));
 
         const ids = Array.isArray(blueprint.account_ids) ? blueprint.account_ids.map(String).filter(Boolean) : [];
-        setSelectedAccountIds(ids);
-        setAccountScopeMode(blueprint.account_scope_mode === "SELECTED" || ids.length ? "SELECTED" : "ALL");
+        const accountBoundary = (blueprint.boundaries ?? []).find(
+          (boundary) => String(boundary.boundary_type ?? "").toUpperCase() === "ACCOUNT",
+        );
+        if (accountBoundary) {
+          setSelectedAccountIds(normalizeStringArray(accountBoundary.values));
+          setPendingLegacyAccountIds(null);
+        } else {
+          setSelectedAccountIds([]);
+          setPendingLegacyAccountIds(ids);
+        }
+        setUnresolvedLegacyAccountIds([]);
+        setAccountScopeMode(blueprint.account_scope_mode === "SELECTED" || ids.length || Boolean(accountBoundary) ? "SELECTED" : "ALL");
 
         const templateEnvironmentBoundary = (blueprint.boundaries ?? []).find(
           (boundary) => String(boundary.boundary_type ?? "").toUpperCase() === "SOURCE_ENVIRONMENT",
@@ -634,7 +673,7 @@ export default function ClaimBuilderV2Page() {
         if (templateConnectionBoundary) {
           setPendingParentBoundaryIds(normalizeStringArray(templateConnectionBoundary.values));
         } else {
-          setParentConnectionScopeMode("ALL");
+          setParentConnectionScopeMode("NONE");
           setSelectedParentConnectionIds([]);
           setPendingParentBoundaryIds([]);
         }
@@ -741,10 +780,23 @@ export default function ClaimBuilderV2Page() {
       });
     }
 
+    if (accountScopeMode === "SELECTED" && selectedAccountIds.length) {
+      boundaries.push({
+        boundary_type: "ACCOUNT",
+        values: Array.from(new Set(selectedAccountIds)).sort(),
+        mode: "INCLUDE",
+        source: "UCS_CLAIM_SCOPE",
+        required: true,
+        notes: "Canonical workspace Account identities selected from Institutional Source Topology.",
+      });
+    }
+
     const includedRoots = new Set(
-      parentConnectionScopeMode === "SELECTED"
-        ? selectedParentConnectionIds
-        : availableParentConnections.map((connection) => connection.id),
+      parentConnectionScopeMode === "NONE"
+        ? []
+        : parentConnectionScopeMode === "SELECTED"
+          ? selectedParentConnectionIds
+          : availableParentConnections.map((connection) => connection.id),
     );
     const includedConnectionIds = Array.from(new Set(
       availableParentConnections
@@ -766,8 +818,8 @@ export default function ClaimBuilderV2Page() {
 
     return boundaries;
   }, [
-    preservedSourceEnvironmentBoundary, parentConnectionScopeMode,
-    selectedParentConnectionIds, availableParentConnections,
+    preservedSourceEnvironmentBoundary, accountScopeMode, selectedAccountIds,
+    parentConnectionScopeMode, selectedParentConnectionIds, availableParentConnections,
   ]);
 
   const pageReadFailureValues = Object.values(pageReadFailures).filter(Boolean) as BuilderReadFailure[];
@@ -836,7 +888,7 @@ export default function ClaimBuilderV2Page() {
     Boolean(decisionSupported.trim()),
     isTemporalReady,
     accountScopeMode === "ALL" || selectedAccountIds.length > 0,
-    parentConnectionScopeMode === "ALL" || selectedParentConnectionIds.length > 0,
+    parentConnectionScopeMode === "NONE" || parentConnectionScopeMode === "ALL" || selectedParentConnectionIds.length > 0,
   ].filter(Boolean).length;
 
   function changeClaimType(value: UcsClaimType) {
@@ -859,8 +911,11 @@ export default function ClaimBuilderV2Page() {
     if (accountScopeMode === "SELECTED" && (accountLoading || accountError || accountReadFailed)) {
       missing.push("Verified institutional account registry");
     }
+    if (unresolvedLegacyAccountIds.length) {
+      missing.push("Resolve or explicitly clear ambiguous legacy Account scope");
+    }
     if (parentConnectionScopeMode === "SELECTED" && selectedParentConnectionIds.length === 0) missing.push("Selected IEC Parent Connections");
-    if (parentConnectionLoading || parentConnectionError || parentConnectionReadFailed) {
+    if (parentConnectionScopeMode !== "NONE" && (parentConnectionLoading || parentConnectionError || parentConnectionReadFailed)) {
       missing.push("Loaded IEC Parent API Topology");
     }
     if (parentConnectionScopeMode === "SELECTED" && selectedParentScopeConnectionCount === 0) {
@@ -892,7 +947,9 @@ export default function ClaimBuilderV2Page() {
             lookback_unit: lookbackValue ? lookbackUnit : null,
           },
           evidence_scope: scopeNotes.trim() || null,
-          account_ids: accountScopeMode === "SELECTED" ? selectedAccountIds : [],
+          account_ids: accountScopeMode === "SELECTED"
+            ? Array.from(new Set(selectedAccountIds.map((canonicalId) => availableAccounts.find((account) => account.canonicalId === canonicalId)?.id).filter((value): value is string => Boolean(value))))
+            : [],
           boundaries: scopeBoundaryPayload,
         };
         const response = await api.updateUcsV2DraftClaim(workspaceId, editClaimId, payload);
@@ -922,7 +979,9 @@ export default function ClaimBuilderV2Page() {
           temporal_notes: null,
         },
         evidence_scope: scopeNotes.trim() || null,
-        account_ids: accountScopeMode === "SELECTED" ? selectedAccountIds : [],
+        account_ids: accountScopeMode === "SELECTED"
+            ? Array.from(new Set(selectedAccountIds.map((canonicalId) => availableAccounts.find((account) => account.canonicalId === canonicalId)?.id).filter((value): value is string => Boolean(value))))
+            : [],
         boundaries: scopeBoundaryPayload,
         methodology_notes: `UCS Builder · ${profile.type} · ${formatTemporalMode(temporalScopeMode)}`,
       };
@@ -1137,14 +1196,21 @@ export default function ClaimBuilderV2Page() {
               <div className="flex flex-wrap items-start justify-between gap-4">
                 <div>
                   <div className="text-sm font-semibold text-slate-950">Claim Scope · Accounts</div>
-                  <div className="mt-1 text-xs leading-5 text-slate-600">Choose whether this claim covers every currently eligible account or an explicit account allowlist. The selected scope becomes part of the canonical claim version.</div>
+                  <div className="mt-1 text-xs leading-5 text-slate-600">Select an explicit list of canonical workspace Account identities or leave the claim at All Eligible. Selected accounts are stored as a canonical ACCOUNT boundary; native provider IDs remain only as a compatibility filter for existing evidence resolution.</div>
                 </div>
                 <Badge value={accountScopeMode === "ALL" ? "ALL ELIGIBLE" : `${selectedAccountIds.length} SELECTED`} tone={accountScopeMode === "ALL" ? "info" : "success"} />
               </div>
               <div className="mt-4 flex gap-2">
-                <button type="button" onClick={() => setAccountScopeMode("ALL")} className={`rounded-xl border px-4 py-2 text-sm font-semibold ${accountScopeMode === "ALL" ? "border-blue-300 bg-blue-50 text-blue-900" : "border-slate-300 bg-white text-slate-700"}`}>All eligible accounts</button>
+                <button type="button" onClick={() => { setAccountScopeMode("ALL"); setSelectedAccountIds([]); setUnresolvedLegacyAccountIds([]); }} className={`rounded-xl border px-4 py-2 text-sm font-semibold ${accountScopeMode === "ALL" ? "border-blue-300 bg-blue-50 text-blue-900" : "border-slate-300 bg-white text-slate-700"}`}>All eligible accounts</button>
                 <button type="button" onClick={() => setAccountScopeMode("SELECTED")} className={`rounded-xl border px-4 py-2 text-sm font-semibold ${accountScopeMode === "SELECTED" ? "border-emerald-300 bg-emerald-50 text-emerald-900" : "border-slate-300 bg-white text-slate-700"}`}>Selected accounts</button>
               </div>
+              {unresolvedLegacyAccountIds.length ? (
+                <div role="alert" className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-950">
+                  <div className="font-semibold">Legacy Account scope needs review</div>
+                  <p className="mt-1">These saved provider account IDs could not be resolved to exactly one canonical workspace Account: {unresolvedLegacyAccountIds.map((id) => `••••${id.slice(-4)}`).join(", ")}. Choose the correct Account explicitly, or clear the unresolved legacy scope before saving.</p>
+                  <button type="button" onClick={() => setUnresolvedLegacyAccountIds([])} className="mt-2 rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-[10px] font-semibold text-amber-900">Clear unresolved legacy scope</button>
+                </div>
+              ) : null}
               {accountScopeMode === "SELECTED" ? (
                 <div className="mt-4">
                   <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-3 sm:flex-row sm:items-center">
@@ -1207,7 +1273,7 @@ export default function ClaimBuilderV2Page() {
                     ) : filteredAccounts.length ? (
                       <div className="space-y-2">
                         {filteredAccounts.map((account) => {
-                          const checked = selectedAccountIds.includes(account.id);
+                          const checked = selectedAccountIds.includes(account.canonicalId);
                           return (
                             <label
                               key={account.canonicalId || `${account.provider}:${account.id}`}
@@ -1219,8 +1285,8 @@ export default function ClaimBuilderV2Page() {
                                 onChange={() =>
                                   setSelectedAccountIds((current) =>
                                     checked
-                                      ? current.filter((id) => id !== account.id)
-                                      : Array.from(new Set([...current, account.id]))
+                                      ? current.filter((id) => id !== account.canonicalId)
+                                      : Array.from(new Set([...current, account.canonicalId]))
                                   )
                                 }
                                 className="mt-1 h-4 w-4"
@@ -1261,15 +1327,20 @@ export default function ClaimBuilderV2Page() {
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <div className="text-sm font-semibold text-slate-950">Claim Scope · IEC Parent Connections</div>
-                  <p className="mt-1 max-w-3xl text-xs leading-5 text-slate-600">Choose from IEC parent APIs that have a registered child hierarchy, or restrict institutional-source evidence to selected parents and their linked child connections. These are system connections, not provider trading-account IDs.</p>
+                  <p className="mt-1 max-w-3xl text-xs leading-5 text-slate-600">Choose whether this claim also covers IEC institutional-source connections. Account-only claims should select “No IEC connections.” These are system connections, not provider trading-account IDs.</p>
                 </div>
                 <Badge
-                  value={parentConnectionScopeMode === "ALL" ? "ALL PARENT HIERARCHIES" : `${selectedParentConnectionIds.length} PARENT${selectedParentConnectionIds.length === 1 ? "" : "S"} · ${selectedParentScopeConnectionCount} CONNECTIONS`}
+                  value={parentConnectionScopeMode === "NONE" ? "NO IEC CONNECTIONS" : parentConnectionScopeMode === "ALL" ? "ALL PARENT HIERARCHIES" : `${selectedParentConnectionIds.length} PARENT${selectedParentConnectionIds.length === 1 ? "" : "S"} · ${selectedParentScopeConnectionCount} CONNECTIONS`}
                   tone={parentConnectionScopeMode === "ALL" ? "neutral" : "info"}
                 />
               </div>
 
               <div className="mt-4 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => { setParentConnectionScopeMode("NONE"); setSelectedParentConnectionIds([]); }}
+                  className={`rounded-xl border px-4 py-2 text-sm font-semibold ${parentConnectionScopeMode === "NONE" ? "border-slate-500 bg-slate-100 text-slate-900" : "border-slate-300 bg-white text-slate-700"}`}
+                >No IEC connections</button>
                 <button
                   type="button"
                   onClick={() => setParentConnectionScopeMode("ALL")}
