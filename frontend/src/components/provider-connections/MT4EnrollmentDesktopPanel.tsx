@@ -29,6 +29,8 @@ export default function MT4EnrollmentDesktopPanel({
   const [downloaded, setDownloaded] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
+  const [originCopyState, setOriginCopyState] = useState<"idle" | "copied" | "failed">("idle");
 
   async function createConnection() {
     if (creating || created) return;
@@ -81,6 +83,41 @@ export default function MT4EnrollmentDesktopPanel({
       setNotice("");
     } finally {
       setCreating(false);
+    }
+  }
+
+  async function copyBridgeUrl() {
+    const bridgeUrl = created?.bridge_endpoint?.trim();
+    if (!bridgeUrl) {
+      setCopyState("failed");
+      setError("TTL did not return the public MT4 BridgeURL. Reopen the saved connection or contact support before configuring WebRequest.");
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(bridgeUrl);
+      setCopyState("copied");
+      setError("");
+    } catch {
+      setCopyState("failed");
+      setError("Clipboard access was unavailable. Select and copy the BridgeURL from the read-only field below.");
+    }
+  }
+
+  async function copyWebRequestOrigin() {
+    const bridgeUrl = created?.bridge_endpoint?.trim();
+    if (!bridgeUrl) {
+      setOriginCopyState("failed");
+      setError("TTL did not return the public MT4 BridgeURL.");
+      return;
+    }
+    try {
+      const origin = new URL(bridgeUrl).origin;
+      await navigator.clipboard.writeText(origin);
+      setOriginCopyState("copied");
+      setError("");
+    } catch {
+      setOriginCopyState("failed");
+      setError("Could not copy the WebRequest origin. Select the origin from the read-only field below.");
     }
   }
 
@@ -161,6 +198,78 @@ export default function MT4EnrollmentDesktopPanel({
           >
             {downloading ? "Preparing download…" : downloaded ? "Download EA again" : "Download personalized TTLBridge.mq4"}
           </button>
+          {created.bridge_endpoint ? (
+            <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label htmlFor="mt4-bridge-url" className="text-[10px] font-semibold uppercase tracking-wide text-slate-600">
+                  EA BridgeURL · public HTTPS endpoint
+                </label>
+                <button
+                  type="button"
+                  onClick={() => void copyBridgeUrl()}
+                  className="inline-flex min-h-8 items-center justify-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 text-[10px] font-semibold text-slate-700 hover:bg-slate-100"
+                >
+                  {copyState === "copied" ? "Copied" : "Copy BridgeURL"}
+                </button>
+              </div>
+              <input
+                id="mt4-bridge-url"
+                type="text"
+                readOnly
+                spellCheck={false}
+                value={created.bridge_endpoint}
+                onFocus={(event) => event.currentTarget.select()}
+                className="mt-2 min-h-10 w-full rounded-md border border-slate-200 bg-white px-3 py-2 font-mono text-[11px] text-slate-800"
+                aria-describedby="mt4-bridge-url-help"
+              />
+              <p id="mt4-bridge-url-help" className="mt-2 text-[10px] leading-4 text-slate-500">
+                This full endpoint is already embedded in your personalized EA. The private pairing token is not displayed here.
+              </p>
+              {copyState === "copied" ? (
+                <p className="mt-1 text-[10px] font-medium text-emerald-700" role="status">BridgeURL copied to clipboard.</p>
+              ) : null}
+              {(() => {
+                let origin = "";
+                try {
+                  origin = new URL(created.bridge_endpoint as string).origin;
+                } catch {
+                  origin = "";
+                }
+                return origin ? (
+                  <div className="mt-3 border-t border-slate-200 pt-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label htmlFor="mt4-webrequest-origin" className="text-[10px] font-semibold uppercase tracking-wide text-slate-600">
+                        MT4 WebRequest allowlist origin
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => void copyWebRequestOrigin()}
+                        className="inline-flex min-h-8 items-center justify-center rounded-md border border-slate-300 bg-white px-3 text-[10px] font-semibold text-slate-700 hover:bg-slate-100"
+                      >
+                        {originCopyState === "copied" ? "Copied" : "Copy allowlist origin"}
+                      </button>
+                    </div>
+                    <input
+                      id="mt4-webrequest-origin"
+                      type="text"
+                      readOnly
+                      spellCheck={false}
+                      value={origin}
+                      onFocus={(event) => event.currentTarget.select()}
+                      className="mt-2 min-h-10 w-full rounded-md border border-slate-200 bg-white px-3 py-2 font-mono text-[11px] text-slate-800"
+                    />
+                    {originCopyState === "copied" ? (
+                      <p className="mt-1 text-[10px] font-medium text-emerald-700" role="status">WebRequest origin copied. Paste this into MT4&apos;s Allow WebRequest list.</p>
+                    ) : null}
+                  </div>
+                ) : null;
+              })()}
+            </div>
+          ) : (
+            <p className="mt-3 text-[10px] text-amber-700" role="status">
+              The public MT4 BridgeURL was not returned. Reopen this connection or contact support before configuring WebRequest.
+            </p>
+          )}
           <Link href={connectionHref} className="ml-3 inline-flex min-h-10 items-center justify-center rounded-lg border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">
             Open saved connection
           </Link>

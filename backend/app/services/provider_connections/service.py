@@ -1027,6 +1027,15 @@ class ProviderConnectionsService:
         except Exception:
             definition = None
         mode = str(bridge.get("mode") or "")
+        provider_key = " ".join(str(connection.provider or "").strip().lower().split())
+        bridge_endpoint = (
+            str(bridge.get("endpoint") or _mt4_connection_bridge_endpoint(
+                workspace_id=int(workspace_id),
+                connection_id=str(connection.id),
+            ))
+            if provider_key in {"metatrader 4", "metatrader4", "mt4"}
+            else None
+        )
         bridge_required = mode in {
             DesktopConnectionMode.LOCAL_BRIDGE.value,
             DesktopConnectionMode.PAIRING_AGENT.value,
@@ -1049,6 +1058,7 @@ class ProviderConnectionsService:
                 if definition is not None and definition.template_path and (bridge.get("pairing_token_envelope") or bridge.get("pairing_token"))
                 else None
             ),
+            bridge_endpoint=bridge_endpoint,
             bridge_pairing_token=None,
         )
 
@@ -8503,6 +8513,14 @@ class ProviderConnectionsService:
                     and bridge_definition.template_path
                     and pairing_token
                 )
+                else None
+            ),
+            bridge_endpoint=(
+                str(bridge_configuration.get("endpoint") or _mt4_connection_bridge_endpoint(
+                    workspace_id=int(workspace_id),
+                    connection_id=str(runtime_connection.id),
+                ))
+                if provider_key in {"metatrader 4", "metatrader4", "mt4"}
                 else None
             ),
             # The pairing secret is delivered only inside the personalized
