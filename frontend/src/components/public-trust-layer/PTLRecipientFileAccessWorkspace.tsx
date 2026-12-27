@@ -395,7 +395,7 @@ export default function PTLRecipientFileAccessWorkspace({ workspaceId }: Props) 
                         <div className="mt-1 break-all font-mono text-slate-500">SHA-256 {event.event_sha256}</div>
                         {event.previous_event_sha256 && <div className="mt-0.5 break-all font-mono text-slate-400">Previous {event.previous_event_sha256}</div>}
                         {event.actor_user_id !== null && <div className="mt-1 text-slate-500">Actor user {event.actor_user_id}</div>}
-                        {event.event_payload.reason && <div className="mt-1 text-slate-600">Reason: {String(event.event_payload.reason)}</div>}
+                        {typeof event.event_payload.reason === "string" && event.event_payload.reason.length > 0 && <div className="mt-1 text-slate-600">Reason: {event.event_payload.reason}</div>}
                       </div>
                     ))}
                   </div>
