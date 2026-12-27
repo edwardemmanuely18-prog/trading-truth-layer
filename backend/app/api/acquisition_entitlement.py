@@ -288,14 +288,22 @@ def ensure_acquisition_adapter_access(
     independent of any proposed plan value until its adapters are validated and
     the reserved commercial classification is formally revised.
     """
-    if not entitlements_v2_enabled():
-        return None
-
+    entitlements_enabled = entitlements_v2_enabled()
     normalized_engine = normalize_engine_key(engine_key)
     if normalized_engine is None:
         _deny("acquisition_engine_unknown", "The requested acquisition engine is not recognized.", 400)
     if int(workspace_id) < 1:
         _deny("workspace_scope_invalid", "A valid workspace scope is required.", 400)
+    normalized_provider = normalize_provider_code(provider_code) if provider_code else None
+    exact_mt5_adapter = (
+        normalized_engine == "desktop_trading"
+        and normalized_provider == "mt5"
+        and str(adapter_key or "").strip() == MT5_WINDOWS_AGENT_ADAPTER_KEY
+    )
+    # The V1 compatibility switch must not bypass MT5's source-attested
+    # adapter certification or exact engine/adapter entitlement mapping.
+    if not entitlements_enabled and not exact_mt5_adapter:
+        return None
 
     if normalized_engine == "financial":
         _deny(
@@ -304,7 +312,6 @@ def ensure_acquisition_adapter_access(
             503,
         )
 
-    normalized_provider = normalize_provider_code(provider_code) if provider_code else None
     if normalized_engine == "gateway" and normalized_provider and normalized_provider not in GATEWAY_PROVIDER_ALLOWLIST:
         _deny(
             "gateway_provider_out_of_scope",
