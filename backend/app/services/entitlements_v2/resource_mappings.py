@@ -94,6 +94,9 @@ PTL_ENTITLEMENT_RESOURCE_MAPPINGS: dict[str, tuple[str, str]] = {
     "feature.public_trust.disclosure.manage": (
         "operation", "public_trust_layer:disclosure.manage"
     ),
+    "feature.public_trust.account_subject.manage": (
+        "operation", "public_trust_layer:account_subject.manage"
+    ),
 }
 
 
