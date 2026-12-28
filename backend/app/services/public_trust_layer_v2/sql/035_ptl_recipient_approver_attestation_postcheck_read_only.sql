@@ -23,7 +23,7 @@ BEGIN
     OR current_setting('neon.project_id',true) IS DISTINCT FROM 'delicate-cake-62865462' THEN
   RAISE EXCEPTION 'PTL_RECIPIENT_ATTESTATION_POSTCHECK_WRONG_TARGET_OR_OPERATOR';
  END IF;
- v_issue := to_regprocedure('public.ttl_ptl_issue_recipient_grant_v2(uuid,integer,uuid,integer,uuid,p_disclosure_sha256 text,text,text,p_recipient_reference_sha256 text,uuid,integer,p_attestation_sha256 text,uuid,p_token_sha256 text,integer,text,timestamptz)');
+ v_issue := to_regprocedure('public.ttl_ptl_issue_recipient_grant_v2(uuid,integer,uuid,integer,uuid,text,text,text,text,uuid,integer,text,uuid,text,integer,text,timestamptz)');
  v_revoke := to_regprocedure('public.ttl_ptl_revoke_recipient_grant_v2(integer,uuid,integer,text)');
  v_resolver := to_regprocedure('public.ttl_ptl_resolve_recipient_access_v2(text,text)');
  v_guard := to_regprocedure('public.ttl_ptl_recipient_access_event_registration_guard_v2()');
@@ -92,7 +92,7 @@ SELECT current_database() AS database_name,
  current_setting('neon.branch_id',true) AS neon_branch_id,
  current_setting('neon.project_id',true) AS neon_project_id,
  current_user AS verification_role,
- has_function_privilege('ttl_app_runtime','public.ttl_ptl_issue_recipient_grant_v2(uuid,integer,uuid,integer,uuid,p_disclosure_sha256 text,text,text,p_recipient_reference_sha256 text,uuid,integer,p_attestation_sha256 text,uuid,p_token_sha256 text,integer,text,timestamptz)','EXECUTE') AS runtime_issue_execute,
+ has_function_privilege('ttl_app_runtime','public.ttl_ptl_issue_recipient_grant_v2(uuid,integer,uuid,integer,uuid,text,text,text,text,uuid,integer,text,uuid,text,integer,text,timestamptz)','EXECUTE') AS runtime_issue_execute,
  has_function_privilege('ttl_app_runtime','public.ttl_ptl_revoke_recipient_grant_v2(integer,uuid,integer,text)','EXECUTE') AS runtime_revoke_execute,
  has_table_privilege('ttl_app_runtime','public.ttl_ptl_recipient_grants_v2','INSERT') AS runtime_grants_insert,
  has_any_column_privilege('ttl_app_runtime','public.ttl_ptl_recipient_grants_v2','INSERT') AS runtime_grants_column_insert,
