@@ -418,6 +418,62 @@ def test_hosted_mt5_uses_connection_scoped_native_expert_advisor_and_rejects_bro
         )
 
 
+
+def test_mt5_runtime_hydration_keeps_account_identity_out_of_adapter_credentials(monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(
+        provider_service_module,
+        "open_mt5_bridge_pairing_token",
+        lambda _envelope: "p" * 48,
+    )
+    monkeypatch.setattr(
+        provider_service_module,
+        "_mt5_connection_bridge_endpoint",
+        lambda **_kwargs: "https://www.tradingtruthlayer.com/api/evidence-acquisition/mt5-bridge",
+    )
+
+    service = _service()
+    captured = {}
+    registered = []
+
+    def build_desktop_provider(**kwargs):
+        captured.update(kwargs)
+        return SimpleNamespace(connected=False)
+
+    service._build_desktop_provider = build_desktop_provider
+    service.registry = SimpleNamespace(register=registered.append)
+
+    configuration = {
+        "credentials": {"account_id": "987654321"},
+        "bridge": {
+            "pairing_token_envelope": {"status": "active"},
+        },
+    }
+    connection = SimpleNamespace(
+        id="41:MetaTrader 5:Demo",
+        workspace_id=41,
+        provider="MetaTrader 5",
+        engine="desktop_trading_engine",
+        environment=SimpleNamespace(value="demo"),
+        configuration=configuration,
+    )
+
+    runtime = service._hydrate_runtime_connection(connection, connect=False)
+
+    assert runtime.connection is connection
+    assert registered == [runtime]
+    assert captured["credentials"] == {
+        "pairing_token": "p" * 48,
+        "bridge_endpoint": "https://www.tradingtruthlayer.com/api/evidence-acquisition/mt5-bridge",
+        "mt5_workspace_id": "41",
+        "mt5_connection_id": "41:MetaTrader 5:Demo",
+    }
+    # Keep the canonical account ID on the connection for verification's
+    # expected-account comparison; only the adapter copy is sanitized.
+    assert runtime.connection.configuration["credentials"]["account_id"] == "987654321"
+
+
 def test_hosted_mt4_demo_uses_remote_pairing_bridge_not_loopback(monkeypatch):
     monkeypatch.setenv("RENDER_SERVICE_ID", "srv-test")
     monkeypatch.delenv("MT4_BRIDGE_PRODUCTION_ENDPOINT", raising=False)
