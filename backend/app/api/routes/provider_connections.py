@@ -401,11 +401,22 @@ def _ensure_connection_engine(
                 "message": "The persisted provider connection has no recognized engine.",
             },
         )
+    provider_code = connection.get("provider")
+    normalized_provider = normalize_provider_code(provider_code)
+    # Bind the native MT4 synchronization path to its certified source-attested
+    # adapter key. Do not rely on provider-candidate discovery when the provider
+    # has a single canonical native adapter and exact commercial mapping.
+    adapter_key = (
+        "mt4_adapter"
+        if engine_key == "desktop_trading" and normalized_provider == "mt4"
+        else None
+    )
     ensure_acquisition_adapter_access(
         db,
         workspace_id=workspace_id,
         engine_key=engine_key,
-        provider_code=connection.get("provider"),
+        provider_code=provider_code,
+        adapter_key=adapter_key,
     )
     return connection
 

@@ -40,4 +40,26 @@ if (missingActions.length > 0) {
   );
 }
 
-console.log("Provider connection detail page contains no retired Agent UI and retains core connection actions.");
+const loadStart = source.indexOf("const load = useCallback");
+const verifyStart = source.indexOf("async function handleVerify()");
+const synchronizeStart = source.indexOf("async function handleSynchronize()");
+const deleteStart = source.indexOf("async function handleDelete()");
+if ([loadStart, verifyStart, synchronizeStart, deleteStart].some((index) => index < 0)) {
+  throw new Error("Provider detail refresh and action handlers must remain present");
+}
+const loadSource = source.slice(loadStart, verifyStart);
+const synchronizeSource = source.slice(synchronizeStart, deleteStart);
+if (
+  loadSource.indexOf("setFeedback(null)") < 0 ||
+  loadSource.indexOf("setFeedback(null)") > loadSource.indexOf("getProviderConnection(")
+) {
+  throw new Error("Refreshing connection details must clear stale action feedback before loading");
+}
+if (
+  synchronizeSource.indexOf("await load(true)") < 0 ||
+  synchronizeSource.indexOf("await load(true)") > synchronizeSource.indexOf("setFeedback({ tone: \"success\"")
+) {
+  throw new Error("Synchronization feedback must follow the latest connection refresh");
+}
+
+console.log("Provider connection detail page retains core actions and clears stale action feedback on refresh.");
