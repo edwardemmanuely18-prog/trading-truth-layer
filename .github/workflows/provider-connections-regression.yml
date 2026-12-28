@@ -30,6 +30,7 @@ on:
       - "backend/tests/provider_connections/test_mt5_persistent_bridge.py"
       - "backend/tests/provider_connections/test_mt5_runtime_liveness.py"
       - "backend/tests/provider_connections/test_provider_sync_error_mapping.py"
+      - "backend/tests/provider_connections/test_provider_connection_runtime_liveness.py"
       - "backend/tests/provider_connections/test_mt5_bridge_artifact_generator.py"
       - "backend/tests/desktop_trading_engine/test_mt5_native_bridge_pipeline.py"
       - "backend/app/assets/bridges/mt5/**"
@@ -134,6 +135,7 @@ jobs:
             tests/provider_connections/test_mt5_persistent_bridge.py \
             tests/provider_connections/test_mt5_runtime_liveness.py \
             tests/provider_connections/test_provider_sync_error_mapping.py \
+            tests/provider_connections/test_provider_connection_runtime_liveness.py \
             tests/provider_connections/test_mt5_bridge_artifact_generator.py \
             tests/desktop_trading_engine/test_mt5_native_bridge_pipeline.py \
             tests/provider_connections/test_tradestation_desktop_client.py \
