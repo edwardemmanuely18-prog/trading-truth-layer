@@ -29,6 +29,18 @@ BEGIN
     RAISE EXCEPTION 'FC_P09_REQUIRED_OBJECTS_MISSING: %', array_to_string(v_missing, ',');
   END IF;
 
+  IF EXISTS (
+    SELECT 1 FROM pg_policies
+     WHERE schemaname='public'
+       AND tablename IN ('ttl_feedback_items_v1','ttl_feedback_events_v1')
+       AND policyname IN (
+         'ttl_feedback_platform_notifications_owner_read_items_v2',
+         'ttl_feedback_platform_notifications_owner_read_events_v2'
+       )
+  ) THEN
+    RAISE EXCEPTION 'FC_P09_SOURCE_OWNER_POLICIES_ALREADY_EXIST_RECONCILE_FIRST';
+  END IF;
+
   IF to_regclass('public.ttl_platform_notifications_v2') IS NOT NULL THEN
     RAISE EXCEPTION 'FC_P09_TARGET_TABLE_ALREADY_EXISTS_RECONCILE_BEFORE_APPLY';
   END IF;
