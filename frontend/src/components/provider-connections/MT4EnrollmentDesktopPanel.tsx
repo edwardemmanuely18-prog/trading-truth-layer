@@ -70,14 +70,22 @@ export default function MT4EnrollmentDesktopPanel({
       if (!result?.id) {
         throw new Error("TTL did not return a valid Provider Connection ID.");
       }
-      if (!result.bridge_required || result.bridge_pairing_state !== "pending" || !result.bridge_download_url) {
+      if (
+        !result.bridge_required ||
+        !["pending", "paired"].includes(result.bridge_pairing_state) ||
+        !result.bridge_download_url
+      ) {
         throw new Error(
-          "The connection was created, but TTL did not return the expected pending MT4 bridge artifact. Open the saved connection and contact support before attempting verification.",
+          "TTL did not return a usable connection-scoped MT4 bridge artifact. Open the saved connection and contact support before changing or recreating its pairing.",
         );
       }
 
       setCreated(result);
-      setNotice("MT4 Provider Connection created. Download its personalized Expert Advisor and install it in your authenticated MT4 terminal.");
+      setNotice(
+        result.bridge_pairing_state === "paired"
+          ? "Existing MT4 Provider Connection found and reused. Its pairing identity is preserved. Download the latest personalized Expert Advisor only if you need to replace the installed file."
+          : "MT4 Provider Connection created. Download its personalized Expert Advisor and install it in your authenticated MT4 terminal.",
+      );
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "The MT4 Provider Connection could not be created.");
       setNotice("");
