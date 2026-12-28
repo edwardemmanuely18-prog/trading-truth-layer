@@ -5,6 +5,7 @@ from dataclasses import replace
 from datetime import datetime, timezone
 from typing import Any
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.services.provider_connections.service import ProviderConnectionsService, provider_connections_service
@@ -186,6 +187,31 @@ class ProviderSourceContextService:
             source_type="PROVIDER_BACKED",
             external_source_reference=provider_connection_id,
         )
+
+        # A previous connection with this deterministic identity may have had
+        # its PSC binding deactivated during deletion while the PSC itself was
+        # deliberately retained as institutional history. Reuse that PSC and
+        # reactivate its existing binding instead of inserting a duplicate
+        # (workspace_id, source_key) row.
+        source_key = self._source_key(
+            workspace_id=int(connection.workspace_id),
+            provider=identity.provider_id,
+            system_name=identity.system_name,
+            environment=identity.environment,
+            provider_connection_id=provider_connection_id,
+        )
+        existing_context = self.repository.get_by_source_key(
+            int(connection.workspace_id),
+            source_key,
+        )
+        if existing_context is not None:
+            if str(existing_context.source_identity.external_source_reference or "") != provider_connection_id:
+                raise RuntimeError("provider_source_context_identity_conflict")
+            self.bind_connection(
+                context=existing_context,
+                provider_connection_id=provider_connection_id,
+            )
+            return existing_context
         acquisition_engine = _ENGINE_BY_CONNECTION_ENGINE.get(engine)
         now = self._utcnow()
         provenance = SourceProvenance(
@@ -197,14 +223,32 @@ class ProviderSourceContextService:
             observed_at=now,
             notes="Connection establishes source access/context only; PSC does not certify artifact authenticity or claim truth.",
         )
-        context = self.create(
-            workspace_id=int(connection.workspace_id),
-            source_identity=identity,
-            source_role=role,
-            provenance=provenance,
-            provider_connection_id=provider_connection_id,
-            created_by=created_by,
-        )
+        try:
+            context = self.create(
+                workspace_id=int(connection.workspace_id),
+                source_identity=identity,
+                source_role=role,
+                provenance=provenance,
+                provider_connection_id=provider_connection_id,
+                created_by=created_by,
+            )
+        except IntegrityError:
+            # Two create/recovery requests may both observe no PSC before
+            # either commits. If the unique source-key insert loses that race,
+            # resolve the winner and reactivate/reuse its binding.
+            existing_context = self.repository.get_by_source_key(
+                int(connection.workspace_id),
+                source_key,
+            )
+            if existing_context is None:
+                raise
+            if str(existing_context.source_identity.external_source_reference or "") != provider_connection_id:
+                raise RuntimeError("provider_source_context_identity_conflict")
+            self.bind_connection(
+                context=existing_context,
+                provider_connection_id=provider_connection_id,
+            )
+            context = existing_context
 
         # A successfully persisted Provider Connection has established source
         # access, but the PSC remains non-ACTIVE until capabilities are known.

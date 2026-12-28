@@ -28,6 +28,11 @@ assert.ok(panel.includes("credentials: {}"), "MT4 creation must not collect or t
 assert.ok(panel.includes("createDesktopConnection"), "MT4 panel must use the canonical Provider Connections create operation");
 assert.ok(panel.includes("downloadDesktopBridge"), "MT4 panel must download the personalized EA for the created connection");
 assert.ok(panel.includes("created.bridge_endpoint"), "MT4 panel must display the exact public EA BridgeURL");
+assert.ok(!panel.includes("no Windows Agent"), "MT4 native bridge heading must not mention Windows Agent");
+assert.ok(!panel.includes("No TTL Windows Agent"), "MT4 native bridge description must not mention Windows Agent");
+assert.ok(!mt5Panel.includes("no Windows Agent"), "MT5 native bridge heading must not mention Windows Agent");
+assert.ok(!mt5Panel.includes("No TTL Windows Agent"), "MT5 native bridge description must not mention Windows Agent");
+assert.ok(!page.includes("No TTL Windows Agent"), "MT4/MT5 setup descriptions must not mention Windows Agent");
 assert.ok(panel.includes('navigator.clipboard.writeText(bridgeUrl)'), "MT4 panel must provide one-click BridgeURL copy");
 assert.ok(panel.includes('Copy BridgeURL'), "MT4 panel must label the full endpoint copy action");
 assert.ok(panel.includes('navigator.clipboard.writeText(origin)'), "MT4 panel must provide one-click WebRequest origin copy");
