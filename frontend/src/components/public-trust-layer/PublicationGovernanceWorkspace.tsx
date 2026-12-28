@@ -177,6 +177,16 @@ export default function PublicationGovernanceWorkspace({ workspaceId }: Props) {
     [detail, selectedDisclosureId],
   );
   const isInternalRecipient = selectedDisclosure?.audience_class === "INTERNAL_USER";
+
+  useEffect(() => {
+    setRecipientReference("");
+    setSelectedExternalRegistration(null);
+    setRecipientIdentityAttested(false);
+    setRecipientAttestationReason("");
+    setGrantResult(null);
+    setGrantReferenceToDeliver("");
+  }, [selectedId, selectedDisclosureId]);
+
   const selectedInternalMember = useMemo(
     () => workspaceMembers.find((member) =>
       member.workspace_id === workspaceId &&
@@ -492,7 +502,15 @@ export default function PublicationGovernanceWorkspace({ workspaceId }: Props) {
             <div className="grid gap-4 xl:grid-cols-2">
               <div className="space-y-3">
                 <label className="block text-xs font-medium text-slate-700">Exact disclosure snapshot
-                  <select value={selectedDisclosureId} onChange={(event) => { setSelectedDisclosureId(event.target.value); setGrantResult(null); setGrantReferenceToDeliver(""); }} className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm">
+                  <select value={selectedDisclosureId} onChange={(event) => {
+                    setSelectedDisclosureId(event.target.value);
+                    setRecipientReference("");
+                    setSelectedExternalRegistration(null);
+                    setRecipientIdentityAttested(false);
+                    setRecipientAttestationReason("");
+                    setGrantResult(null);
+                    setGrantReferenceToDeliver("");
+                  }} className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm">
                     <option value="">Select a disclosure snapshot</option>
                     {detail.disclosure_snapshots.map((snapshot) => <option key={snapshot.snapshot_id} value={snapshot.snapshot_id}>{readable(snapshot.audience_class)} / {readable(snapshot.purpose_code)} · {snapshot.snapshot_id.slice(0, 8)}</option>)}
                   </select>
@@ -667,7 +685,15 @@ export default function PublicationGovernanceWorkspace({ workspaceId }: Props) {
             <Panel title="Recipient grants and access control" icon={<Users className="h-4 w-4" />}>
               <div className="space-y-3">
                 <label className="block text-xs font-medium text-slate-700">Disclosure snapshot for the grant
-                  <select value={selectedDisclosureId} onChange={(event) => { setSelectedDisclosureId(event.target.value); setGrantResult(null); setGrantReferenceToDeliver(""); }} className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm">
+                  <select value={selectedDisclosureId} onChange={(event) => {
+                    setSelectedDisclosureId(event.target.value);
+                    setRecipientReference("");
+                    setSelectedExternalRegistration(null);
+                    setRecipientIdentityAttested(false);
+                    setRecipientAttestationReason("");
+                    setGrantResult(null);
+                    setGrantReferenceToDeliver("");
+                  }} className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm">
                     <option value="">Select a disclosure snapshot</option>
                     {detail.disclosure_snapshots.map((snapshot) => <option key={snapshot.snapshot_id} value={snapshot.snapshot_id}>{readable(snapshot.audience_class)} / {readable(snapshot.purpose_code)} · {snapshot.snapshot_id.slice(0, 8)}</option>)}
                   </select>
