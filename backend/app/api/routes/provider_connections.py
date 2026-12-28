@@ -409,6 +409,8 @@ def _ensure_connection_engine(
     adapter_key = (
         "mt4_adapter"
         if engine_key == "desktop_trading" and normalized_provider == "mt4"
+        else "mt5_adapter"
+        if engine_key == "desktop_trading" and normalized_provider == "mt5"
         else None
     )
     ensure_acquisition_adapter_access(
