@@ -9,6 +9,7 @@ on:
       - feat/fc-ui-feedback-centre-refinement-20261226
       - feat/ttl-feedback-staff-access-management-20261227
       - feat/feedback-centre-ui-refresh-20261227
+      - feat/platform-feedback-notifications-v2
   pull_request:
     branches:
       - main
@@ -45,6 +46,7 @@ jobs:
           tests/test_feedback_centre_v1_rls_context.py
           tests/test_feedback_centre_v1_staff_access_order.py
           tests/test_feedback_centre_v1_sql_contract.py
+          tests/test_feedback_platform_notifications_contract.py
           tests/test_a0_3_route_policy_registry.py
 
   frontend-regressions:
@@ -71,6 +73,7 @@ jobs:
           src/lib/platform-feedback-intelligence-api.ts
           src/lib/feedback-centre-api.ts
           src/lib/platform-ttl-staff-access-api.ts
+          src/lib/platform-feedback-notifications-api.ts
           src/lib/feedback-centre-presentation.ts
           src/lib/feedback-centre-time.ts
           src/components/feedback-centre/TTLStaffAccessManagement.tsx
