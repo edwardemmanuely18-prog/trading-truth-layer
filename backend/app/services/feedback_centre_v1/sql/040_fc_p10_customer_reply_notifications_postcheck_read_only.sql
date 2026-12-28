@@ -41,8 +41,11 @@ BEGIN
 
   SELECT count(*) INTO v_missing_receipts
     FROM public.ttl_feedback_messages_v1 m
+   JOIN public.ttl_feedback_items_v1 i
+     ON i.feedback_id=m.feedback_id AND i.workspace_id=m.workspace_id
    WHERE m.author_kind='TTL_STAFF'
      AND m.visibility_class='CUSTOMER_VISIBLE'
+     AND m.author_user_id<>i.submitter_user_id
      AND NOT EXISTS (
        SELECT 1 FROM public.ttl_notification_event_receipts_v2 r
         WHERE r.scope_kind='WORKSPACE'
@@ -65,6 +68,8 @@ BEGIN
       ON up.workspace_id=i.workspace_id AND up.user_id=i.submitter_user_id
    WHERE m.author_kind='TTL_STAFF'
      AND m.visibility_class='CUSTOMER_VISIBLE'
+     AND m.author_user_id<>i.submitter_user_id
+     AND i.allow_contact IS TRUE
      AND COALESCE(wp.notifications_enabled,true)
      AND COALESCE(wp.in_app_enabled,true)
      AND COALESCE(up.in_app_enabled,true)
