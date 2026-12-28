@@ -71,6 +71,10 @@ _ACCOUNT_EVIDENCE_DOMAIN_FIELDS = {
         "account_permissions", "allowed_instruments", "risk_limits", "leverage_limit",
         "delegation_terms", "account_purpose", "mandate_document_id",
     ),
+    "provider_account_configuration": (
+        "margin_mode", "leverage", "is_limited_risk", "french_risk",
+        "access_rights", "access_rights_code",
+    ),
     "account_documentation": (
         "document_id", "document_type", "agreement", "agreement_id", "agreement_type",
         "contract_id", "contract_type", "fee_schedule", "fee_schedule_id",
@@ -211,6 +215,7 @@ def _account_evidence_value_projection(
     filters: list[Any],
     candidates: tuple[Any, ...],
     normalization: str,
+    evidence_types: tuple[str, ...] | None = None,
 ) -> dict[str, Any]:
     """Return one value only when every matched record agrees."""
     normalized = tuple(
@@ -222,11 +227,16 @@ def _account_evidence_value_projection(
     )
     # Keep every explicit source field as a separate value candidate. COALESCE
     # would hide disagreements between metadata and canonical provider payloads.
+    evidence_type_filters = (
+        (func.upper(func.btrim(EvidenceRegistryModel.evidence_type)).in_(evidence_types),)
+        if evidence_types
+        else ()
+    )
     candidate_queries = [
         db.query(
             EvidenceRegistryModel.canonical_evidence_id.label("canonical_evidence_id"),
             candidate.label("candidate_value"),
-        ).filter(*filters, candidate.isnot(None))
+        ).filter(*filters, *evidence_type_filters, candidate.isnot(None))
         for candidate in normalized
     ]
     candidate_values = union_all(*candidate_queries).subquery()
@@ -315,11 +325,44 @@ def get_account_subject_evidence(
                 "record_count": 0,
                 "distinct_value_count": 0,
             },
+            "broker": {
+                "availability": "NOT_FOUND_IN_MATCHED_ACCOUNT_EVIDENCE",
+                "value": None,
+                "record_count": 0,
+                "distinct_value_count": 0,
+            },
             "broker_server": {
                 "availability": "NOT_FOUND_IN_MATCHED_ACCOUNT_EVIDENCE",
                 "value": None,
                 "record_count": 0,
                 "distinct_value_count": 0,
+            },
+            "provider_account_configuration": {
+                "margin_mode": "availability": "NOT_FOUND_IN_MATCHED_ACCOUNT_EVIDENCE",
+            "value": None,
+            "record_count": 0,
+            "distinct_value_count": 0,
+        },
+                "leverage": "availability": "NOT_FOUND_IN_MATCHED_ACCOUNT_EVIDENCE",
+            "value": None,
+            "record_count": 0,
+            "distinct_value_count": 0,
+        },
+                "limited_risk": "availability": "NOT_FOUND_IN_MATCHED_ACCOUNT_EVIDENCE",
+            "value": None,
+            "record_count": 0,
+            "distinct_value_count": 0,
+        },
+                "french_risk": "availability": "NOT_FOUND_IN_MATCHED_ACCOUNT_EVIDENCE",
+            "value": None,
+            "record_count": 0,
+            "distinct_value_count": 0,
+        },
+                "provider_access_rights": "availability": "NOT_FOUND_IN_MATCHED_ACCOUNT_EVIDENCE",
+            "value": None,
+            "record_count": 0,
+            "distinct_value_count": 0,
+        },
             },
             "provider_user_evidence_count": 0,
             "account_snapshot_evidence_count": 0,
@@ -371,6 +414,7 @@ def get_account_subject_evidence(
         provider_metadata = EvidenceRegistryModel.metadata_payload
         provider_payload = EvidenceRegistryModel.canonical_payload["provider"]
         canonical_metadata = EvidenceRegistryModel.canonical_payload["metadata"]
+        account_snapshot_only = ("ACCOUNT",)
         account_type_projection = _account_evidence_value_projection(
             db,
             filters=filters,
@@ -380,6 +424,14 @@ def get_account_subject_evidence(
                 canonical_metadata["account_type"].as_string(),
             ),
             normalization="UPPER",
+            evidence_types=account_snapshot_only,
+        )
+        broker_projection = _account_evidence_value_projection(
+            db,
+            filters=filters,
+            candidates=(canonical_metadata["broker"].as_string(),),
+            normalization="LOWER",
+            evidence_types=account_snapshot_only,
         )
         broker_server_projection = _account_evidence_value_projection(
             db,
@@ -388,9 +440,33 @@ def get_account_subject_evidence(
                 EvidenceRegistryModel.broker_server,
                 provider_metadata["broker_server"].as_string(),
                 provider_payload["broker_server"].as_string(),
+                canonical_metadata["broker_server"].as_string(),
             ),
             normalization="LOWER",
+            evidence_types=account_snapshot_only,
         )
+        account_settings = {
+            "margin_mode": _account_evidence_value_projection(
+                db, filters=filters, candidates=(canonical_metadata["margin_mode"].as_string(),),
+                normalization="UPPER", evidence_types=account_snapshot_only,
+            ),
+            "leverage": _account_evidence_value_projection(
+                db, filters=filters, candidates=(canonical_metadata["leverage"].as_string(),),
+                normalization="LOWER", evidence_types=account_snapshot_only,
+            ),
+            "limited_risk": _account_evidence_value_projection(
+                db, filters=filters, candidates=(canonical_metadata["is_limited_risk"].as_string(),),
+                normalization="LOWER", evidence_types=account_snapshot_only,
+            ),
+            "french_risk": _account_evidence_value_projection(
+                db, filters=filters, candidates=(canonical_metadata["french_risk"].as_string(),),
+                normalization="LOWER", evidence_types=account_snapshot_only,
+            ),
+            "provider_access_rights": _account_evidence_value_projection(
+                db, filters=filters, candidates=(canonical_metadata["access_rights"].as_string(),),
+                normalization="UPPER", evidence_types=account_snapshot_only,
+            ),
+        }
     except SQLAlchemyError as exc:
         raise HTTPException(
             status_code=503,
@@ -436,7 +512,9 @@ def get_account_subject_evidence(
         "evidence_types": evidence_types,
         "section_coverage": coverage,
         "account_type": account_type_projection,
+        "broker": broker_projection,
         "broker_server": broker_server_projection,
+        "provider_account_configuration": account_settings,
         "provider_user_evidence_count": int(type_counts.get("USER", 0)),
         "account_snapshot_evidence_count": int(type_counts.get("ACCOUNT", 0)),
         "financial_snapshot_evidence_count": sum(
