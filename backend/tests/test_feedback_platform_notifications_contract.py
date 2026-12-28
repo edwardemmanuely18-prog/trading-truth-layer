@@ -3,49 +3,68 @@ from pathlib import Path
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 FC_SQL = BACKEND_ROOT / "app" / "services" / "feedback_centre_v1" / "sql"
+NOTIFICATIONS_SQL = BACKEND_ROOT / "app" / "services" / "notifications_v2" / "sql"
 
 
-def test_platform_feedback_notification_migration_is_additive_and_recipient_scoped():
+def test_feedback_alerts_use_shared_notifications_v2_storage():
     preflight = (FC_SQL / "035_fc_p09_platform_notifications_preflight_read_only.sql").read_text()
-    apply = (FC_SQL / "036_fc_p09_platform_notifications_apply.sql").read_text()
+    legacy_apply = (FC_SQL / "036_fc_p09_platform_notifications_apply.sql").read_text()
     postcheck = (FC_SQL / "037_fc_p09_platform_notifications_postcheck_read_only.sql").read_text()
+    preflight_shared = (NOTIFICATIONS_SQL / "027_notifications_v2_platform_audience_preflight_read_only.sql").read_text()
+    apply_shared = (NOTIFICATIONS_SQL / "028_notifications_v2_platform_audience_apply.sql").read_text()
 
-    assert "CREATE TABLE public.ttl_platform_notifications_v2" in apply
-    assert "ttl_feedback_platform_notifications_owner_read_items_v2" in apply
-    assert "ttl_feedback_platform_notifications_owner_read_events_v2" in apply
-    assert "ttl_feedback_platform_notifications_owner_read_grants_v2" in apply
-    assert "ENABLE ROW LEVEL SECURITY" in apply
-    assert "FORCE ROW LEVEL SECURITY" in apply
-    assert "recipient_user_id = NULLIF(current_setting('ttl.user_id', true),'')::integer" in apply
-    assert "ttl.feedback_platform_access" in apply
-    assert "GRANT SELECT ON TABLE public.ttl_platform_notifications_v2 TO ttl_app_runtime" in apply
-    assert "GRANT UPDATE (recipient_state, read_at, archived_at, updated_at)" in apply
-    assert "GRANT INSERT" not in apply
-    assert "GRANT DELETE" not in apply
-    assert "ON CONFLICT (source_domain, source_event_id, recipient_user_id) DO NOTHING" in apply
-    assert "g.capability_code='feedback.triage'" in apply
-    assert "g.grant_status='ACTIVE'" in apply
-    assert "u.email_verified IS TRUE" in apply
-    assert "g.user_id <> v_item.submitter_user_id" not in apply
-    assert "feedback_type_code='security_privacy'" in apply
-    assert "FC_P09_PLATFORM_NOTIFICATIONS_POSTCHECK=PASS" in postcheck
-    assert "CREATE POLICY" not in preflight.upper()
+    # The former FC-P09 apply entry point must never create a second inbox table.
+    assert "FC_P09_SUPERSEDED_USE_NOTIFICATIONS_V2_027_028" in legacy_apply
+    assert "CREATE TABLE public.ttl_platform_notifications_v2" not in legacy_apply
+    assert "ttl_platform_notifications_v2" not in postcheck or "legacy_projection_retained" in postcheck
+
+    # Platform and workspace audiences share the same receipt and inbox tables.
+    assert "ADD COLUMN scope_kind varchar(16) NOT NULL DEFAULT 'WORKSPACE'" in apply_shared
+    assert "ALTER COLUMN workspace_id DROP NOT NULL" in apply_shared
+    assert "scope_kind='WORKSPACE' AND workspace_id IS NOT NULL" in apply_shared
+    assert "scope_kind='PLATFORM' AND workspace_id IS NULL" in apply_shared
+    assert "template_key='workspace_notice_v1'" in apply_shared
+    assert "template_key='platform_notice_v1'" in apply_shared
+    assert "CREATE POLICY ttl_notifications_inbox_platform_recipient_select_v2" in apply_shared
+    assert "CREATE POLICY ttl_notifications_inbox_platform_recipient_update_v2" in apply_shared
+    assert "recipient_user_id=NULLIF(current_setting('ttl.user_id',true),'')::integer" in apply_shared
+    assert "ttl.feedback_platform_access" in apply_shared
+    assert "uq_ttl_notifications_inbox_platform_recipient_v2" in apply_shared
+
+    # If the legacy projection exists, import its recipient state and keep it.
+    assert "INSERT INTO public.ttl_notifications_inbox_v2" in apply_shared
+    assert "l.notification_id" in apply_shared
+    assert "l.recipient_state" in apply_shared
+    assert "DROP TABLE" not in apply_shared.upper()
+    assert "DROP TRIGGER IF EXISTS trg_ttl_feedback_notifications_after_submission_v2" in apply_shared
+
+    # FC-P09's replacement preflight/postcheck are read-only and direct operators
+    # to the single shared Notifications V2 migration.
+    assert "NOTIFICATIONS_V2_027_028" in preflight
     assert "CREATE TABLE" not in preflight.upper()
     assert "ALTER TABLE" not in preflight.upper()
-    assert "CREATE TABLE" not in preflight.upper()
     assert "CREATE POLICY" not in postcheck.upper()
     assert "GRANT " not in postcheck.upper()
 
 
-def test_platform_feedback_notification_sql_publisher_requires_canonical_submission_event():
-    apply = (FC_SQL / "036_fc_p09_platform_notifications_apply.sql").read_text()
-    assert "ttl_feedback_notifications_publish_submission_v2" in apply
-    assert "e.event_code='SUBMITTED'" in apply
-    assert "e.actor_user_id=v_item.submitter_user_id" in apply
-    assert "v_item.workflow_status <> 'RECEIVED'" in apply
-    assert "SECURITY DEFINER" in apply
-    assert "SET search_path TO 'pg_catalog', 'public'" in apply
-    assert "REVOKE ALL ON FUNCTION public.ttl_feedback_notifications_publish_submission_v2(uuid)" in apply
-    assert "GRANT EXECUTE" not in apply
-    assert "CREATE TRIGGER trg_ttl_feedback_notifications_after_submission_v2" in apply
-    assert "SECURITY DEFINER" in apply
+def test_shared_feedback_publisher_uses_the_canonical_submission_event_and_safe_recipient_scope():
+    apply_shared = (NOTIFICATIONS_SQL / "028_notifications_v2_platform_audience_apply.sql").read_text()
+
+    assert "ttl_notifications_publish_feedback_submission_v2" in apply_shared
+    assert "e.event_id=p_event_id" in apply_shared
+    assert "e.event_code='SUBMITTED'" in apply_shared
+    assert "e.actor_kind='CUSTOMER'" in apply_shared
+    assert "e.visibility_class='CUSTOMER_VISIBLE'" in apply_shared
+    assert "v_item.workflow_status <> 'RECEIVED'" in apply_shared
+    assert "SECURITY DEFINER" in apply_shared
+    assert "SET search_path TO 'pg_catalog','public'" in apply_shared
+    assert "REVOKE ALL ON FUNCTION public.ttl_notifications_publish_feedback_submission_v2" in apply_shared
+    assert "g.capability_code='feedback.triage'" in apply_shared
+    assert "g.grant_status='ACTIVE'" in apply_shared
+    assert "g.effective_from <= transaction_timestamp()" in apply_shared
+    assert "g.revoked_at IS NULL" in apply_shared
+    assert "u.email_verified IS TRUE" in apply_shared
+    assert "feedback_type_code='security_privacy'" in apply_shared
+    assert "'platform_notice_v1'" in apply_shared
+    assert "ON CONFLICT (receipt_id,recipient_user_id) WHERE scope_kind='PLATFORM' DO NOTHING" in apply_shared
+    assert "CREATE TRIGGER trg_ttl_notifications_after_feedback_submission_v2" in apply_shared
