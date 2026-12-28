@@ -91,6 +91,9 @@ export default function ProviderConnectionDetailPage() {
         if (quiet) setRefreshing(true);
         else setLoading(true);
         setError(null);
+        // A successful explicit refresh must clear stale action feedback. Action
+        // handlers set their new result after the refreshed connection is loaded.
+        setFeedback(null);
         try {
             const result = await getProviderConnection(workspaceId, connectionId);
             setConnection(result);
@@ -116,13 +119,13 @@ export default function ProviderConnectionDetailPage() {
         setFeedback(null);
         try {
             const result = await verifyProviderConnection(workspaceId, connectionId);
+            await load(true);
             setFeedback({
                 tone: result?.verified ? "success" : "error",
                 message: result?.verified
                     ? "Provider verification completed successfully."
                     : "Verification completed, but this connection is not verified. Review the provider and bridge state.",
             });
-            await load(true);
         } catch (caught) {
             setFeedback({ tone: "error", message: caught instanceof Error ? caught.message : "Provider verification could not be completed." });
         } finally {
@@ -139,8 +142,8 @@ export default function ProviderConnectionDetailPage() {
         setFeedback(null);
         try {
             await synchronizeProviderConnection(workspaceId, connectionId);
-            setFeedback({ tone: "success", message: "Synchronization was requested. Refresh the connection to inspect its latest state." });
             await load(true);
+            setFeedback({ tone: "success", message: "Synchronization was requested. Refresh the connection to inspect its latest state." });
         } catch (caught) {
             setFeedback({ tone: "error", message: caught instanceof Error ? caught.message : "Synchronization could not be started." });
         } finally {
