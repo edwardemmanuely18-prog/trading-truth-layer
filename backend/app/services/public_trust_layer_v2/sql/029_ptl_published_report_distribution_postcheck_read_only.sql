@@ -19,8 +19,38 @@ BEGIN
   ) THEN RAISE EXCEPTION 'PTL_DISTRIBUTION_CONSUMER_FUNCTION_INVALID'; END IF;
   IF NOT EXISTS (
     SELECT 1 FROM pg_proc WHERE oid='public.ttl_ptl_file_access_request_insert_guard_v2()'::regprocedure
-      AND pg_get_userbyid(proowner)='ttl_ptl_file_access_definer'
+      AND prosecdef AND pg_get_userbyid(proowner)='ttl_ptl_file_access_definer'
   ) THEN RAISE EXCEPTION 'PTL_DISTRIBUTION_REQUEST_GUARD_MISSING'; END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_proc WHERE oid='public.ttl_ptl_file_access_grant_insert_guard_v2()'::regprocedure
+      AND prosecdef AND pg_get_userbyid(proowner)='ttl_ptl_file_access_definer'
+  ) THEN RAISE EXCEPTION 'PTL_DISTRIBUTION_GRANT_GUARD_MISSING'; END IF;
+  IF NOT has_table_privilege('ttl_app_runtime','public.ttl_public_report_registry_events_v2','SELECT') THEN
+    RAISE EXCEPTION 'PTL_DISTRIBUTION_RUNTIME_REGISTRY_EVENT_READ_MISSING';
+  END IF;
+  IF NOT has_table_privilege('ttl_ptl_file_access_definer','public.ttl_ptl_report_publication_reviews_v2','SELECT')
+     OR NOT has_table_privilege('ttl_ptl_file_access_definer','public.ttl_ptl_report_publication_review_events_v2','SELECT')
+     OR NOT has_table_privilege('ttl_ptl_file_access_definer','public.ttl_public_report_registry_events_v2','SELECT')
+     OR NOT has_table_privilege('ttl_ptl_file_access_definer','public.ttl_ptl_artifacts_v2','SELECT') THEN
+    RAISE EXCEPTION 'PTL_DISTRIBUTION_DEFINER_READ_GRANTS_MISSING';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies WHERE schemaname='public'
+     AND tablename='ttl_ptl_report_publication_reviews_v2'
+     AND policyname='ttl_ptl_distribution_definer_review_read_v2'
+  ) OR NOT EXISTS (
+    SELECT 1 FROM pg_policies WHERE schemaname='public'
+     AND tablename='ttl_ptl_report_publication_review_events_v2'
+     AND policyname='ttl_ptl_distribution_definer_review_event_read_v2'
+  ) OR NOT EXISTS (
+    SELECT 1 FROM pg_policies WHERE schemaname='public'
+     AND tablename='ttl_public_report_registry_events_v2'
+     AND policyname='ttl_ptl_distribution_definer_registry_event_read_v2'
+  ) OR NOT EXISTS (
+    SELECT 1 FROM pg_policies WHERE schemaname='public'
+     AND tablename='ttl_ptl_artifacts_v2'
+     AND policyname='ttl_ptl_distribution_definer_artifact_read_v2'
+  ) THEN RAISE EXCEPTION 'PTL_DISTRIBUTION_DEFINER_RLS_READ_POLICIES_MISSING'; END IF;
   IF NOT EXISTS (
     SELECT 1 FROM pg_constraint
      WHERE conrelid='public.ttl_ptl_artifact_access_events_v2'::regclass
