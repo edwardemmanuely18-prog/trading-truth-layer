@@ -1,0 +1,128 @@
+-- NOTIFICATIONS V2 / PLATFORM AUDIENCE / 027 — READ-ONLY PREFLIGHT
+-- Execute on neondb as neondb_owner. No DDL/DML is performed.
+
+DO $platform_audience_preflight$
+DECLARE
+  v_missing text[] := ARRAY[]::text[];
+  v_collision text[] := ARRAY[]::text[];
+BEGIN
+  IF current_database() <> 'neondb' OR current_user <> 'neondb_owner' THEN
+    RAISE EXCEPTION 'NOTIFICATIONS_PLATFORM_PREFLIGHT_WRONG_DATABASE_OR_ROLE';
+  END IF;
+
+  IF current_setting('server_version_num')::integer < 160000 THEN
+    RAISE EXCEPTION 'NOTIFICATIONS_PLATFORM_POSTGRESQL_16_REQUIRED';
+  END IF;
+
+  IF to_regclass('public.ttl_notification_event_receipts_v2') IS NULL THEN
+    v_missing := array_append(v_missing, 'ttl_notification_event_receipts_v2');
+  END IF;
+  IF to_regclass('public.ttl_notifications_inbox_v2') IS NULL THEN
+    v_missing := array_append(v_missing, 'ttl_notifications_inbox_v2');
+  END IF;
+  IF to_regclass('public.ttl_feedback_items_v1') IS NULL THEN
+    v_missing := array_append(v_missing, 'ttl_feedback_items_v1');
+  END IF;
+  IF to_regclass('public.ttl_feedback_events_v1') IS NULL THEN
+    v_missing := array_append(v_missing, 'ttl_feedback_events_v1');
+  END IF;
+  IF to_regclass('public.ttl_feedback_platform_access_grants_v1') IS NULL THEN
+    v_missing := array_append(v_missing, 'ttl_feedback_platform_access_grants_v1');
+  END IF;
+  IF to_regclass('public.users') IS NULL THEN
+    v_missing := array_append(v_missing, 'users');
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_roles
+     WHERE rolname='ttl_app_runtime' AND NOT rolsuper AND NOT rolbypassrls
+  ) THEN
+    v_missing := array_append(v_missing, 'safe_ttl_app_runtime');
+  END IF;
+
+  IF cardinality(v_missing) > 0 THEN
+    RAISE EXCEPTION 'NOTIFICATIONS_PLATFORM_REQUIRED_OBJECTS_MISSING: %',
+      array_to_string(v_missing, ',');
+  END IF;
+
+  IF EXISTS (
+    SELECT 1
+      FROM (VALUES
+        ('ttl_notification_event_receipts_v2','scope_kind'),
+        ('ttl_notifications_inbox_v2','scope_kind')
+      ) AS target(table_name,column_name)
+      JOIN information_schema.columns c
+        ON c.table_schema='public'
+       AND c.table_name=target.table_name
+       AND c.column_name=target.column_name
+  ) THEN
+    v_collision := array_append(v_collision,'scope_kind_columns_already_present');
+  END IF;
+
+  IF to_regclass('public.ttl_platform_notifications_v2') IS NOT NULL THEN
+    v_collision := array_append(v_collision,'legacy_platform_notification_table_exists');
+  END IF;
+  IF to_regprocedure('public.ttl_notifications_publish_feedback_submission_v2(uuid)') IS NOT NULL
+     OR to_regprocedure('public.ttl_notifications_after_feedback_submission_v2()') IS NOT NULL THEN
+    v_collision := array_append(v_collision,'platform_feedback_publisher_already_exists');
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM pg_policies
+     WHERE schemaname='public'
+       AND tablename IN ('ttl_feedback_items_v1','ttl_feedback_events_v1','ttl_feedback_platform_access_grants_v1')
+       AND policyname IN (
+         'ttl_notifications_platform_feedback_owner_read_items_v2',
+         'ttl_notifications_platform_feedback_owner_read_events_v2',
+         'ttl_notifications_platform_feedback_owner_read_grants_v2'
+       )
+  ) THEN
+    v_collision := array_append(v_collision,'platform_feedback_owner_read_policy_exists');
+  END IF;
+
+  IF cardinality(v_collision) > 0 THEN
+    RAISE EXCEPTION 'NOTIFICATIONS_PLATFORM_COLLISION_REQUIRES_RECONCILIATION: %',
+      array_to_string(v_collision, ',');
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_class c
+     WHERE c.oid='public.ttl_notification_event_receipts_v2'::regclass
+       AND c.relrowsecurity AND c.relforcerowsecurity
+  ) OR NOT EXISTS (
+    SELECT 1 FROM pg_class c
+     WHERE c.oid='public.ttl_notifications_inbox_v2'::regclass
+       AND c.relrowsecurity AND c.relforcerowsecurity
+  ) THEN
+    RAISE EXCEPTION 'NOTIFICATIONS_PLATFORM_EXISTING_RLS_POSTURE_INVALID';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+     WHERE conrelid='public.ttl_notification_event_receipts_v2'::regclass
+       AND conname='ck_ttl_notification_event_visibility_v2'
+  ) OR NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+     WHERE conrelid='public.ttl_notifications_inbox_v2'::regclass
+       AND conname='fk_ttl_notifications_inbox_receipt_v2'
+  ) OR NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+     WHERE conrelid='public.ttl_notifications_inbox_v2'::regclass
+       AND conname='fk_ttl_notifications_inbox_membership_v2'
+  ) THEN
+    RAISE EXCEPTION 'NOTIFICATIONS_PLATFORM_EXISTING_CONSTRAINT_CONTRACT_INVALID';
+  END IF;
+
+  RAISE NOTICE 'NOTIFICATIONS_PLATFORM_AUDIENCE_PREFLIGHT=PASS';
+END
+$platform_audience_preflight$;
+
+SELECT
+  current_database() AS database_name,
+  current_user AS execution_role,
+  to_regclass('public.ttl_notification_event_receipts_v2') IS NOT NULL AS receipt_table_present,
+  to_regclass('public.ttl_notifications_inbox_v2') IS NOT NULL AS inbox_table_present,
+  to_regclass('public.ttl_feedback_items_v1') IS NOT NULL AS feedback_items_present,
+  to_regclass('public.ttl_feedback_events_v1') IS NOT NULL AS feedback_events_present,
+  to_regclass('public.ttl_feedback_platform_access_grants_v1') IS NOT NULL AS triage_grants_present,
+  to_regclass('public.ttl_platform_notifications_v2') IS NULL AS legacy_platform_table_absent,
+  (SELECT relrowsecurity AND relforcerowsecurity FROM pg_class WHERE oid='public.ttl_notification_event_receipts_v2'::regclass) AS receipts_rls_forced,
+  (SELECT relrowsecurity AND relforcerowsecurity FROM pg_class WHERE oid='public.ttl_notifications_inbox_v2'::regclass) AS inbox_rls_forced;
