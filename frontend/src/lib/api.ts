@@ -5293,19 +5293,50 @@ export interface EvidenceAcquisitionSynchronization {
 }
 
 export interface EvidenceAcquisitionDiagnostics {
-
     runtime_state: string;
-
     runtime_health: string;
-
     registered_engines: number;
-
     registered_providers: number;
-
     active_connections: number;
-
     synchronization_jobs: number;
-
+    running_engines: number;
+    failed_engines: number;
+    certified_providers: number;
+    runtime_version: string;
+    started_at: string | null;
+    stopped_at: string | null;
+    last_health_check: string | null;
+    bridge: {
+        registered_engines: number;
+        desktop_registered: boolean;
+        financial_registered: boolean;
+        gateway_registered: boolean;
+        reporting_registered: boolean;
+        healthy: boolean;
+        desktop: boolean;
+        financial: boolean;
+        gateway: boolean;
+        reporting: boolean;
+    };
+    engine_checks: Array<{
+        engine: string;
+        registered: boolean;
+        healthy: boolean;
+        status: string;
+        provider_count: number;
+    }>;
+    health_checks: Array<{
+        component: string;
+        status: string;
+        checked_at: string | null;
+    }>;
+    health_check_counts: {
+        total: number;
+        healthy: number;
+        degraded: number;
+        unhealthy: number;
+        unknown: number;
+    };
 }
 
 /* -----------------------------------------------------------
