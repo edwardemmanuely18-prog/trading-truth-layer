@@ -189,7 +189,8 @@ def test_authenticated_idle_terminal_poll_refreshes_session_liveness(monkeypatch
 
     assert result["ok"] is True
     assert result["data"] is None
-    assert session["last_seen"] == 1000.0
+    refreshed = record.configuration["bridge"]["runtime_state"]["session"]
+    assert refreshed["last_seen"] == 1000.0
     assert db.flushes == 2
 
 
@@ -216,5 +217,6 @@ def test_authenticated_idle_terminal_poll_throttles_liveness_writes(monkeypatch)
     result = bridge._terminal_poll(poll, store, "poll-2")
 
     assert result["ok"] is True
-    assert session["last_seen"] == 990.0
+    retained = record.configuration["bridge"]["runtime_state"]["session"]
+    assert retained["last_seen"] == 990.0
     assert db.flushes == 1
