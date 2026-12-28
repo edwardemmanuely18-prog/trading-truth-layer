@@ -58,9 +58,9 @@ BEGIN
     v_collision := array_append(v_collision,'scope_kind_columns_already_present');
   END IF;
 
-  IF to_regclass('public.ttl_platform_notifications_v2') IS NOT NULL THEN
-    v_collision := array_append(v_collision,'legacy_platform_notification_table_exists');
-  END IF;
+  -- A legacy Feedback Centre projection may exist from an earlier acceptance
+  -- run. It is intentionally not a blocker: migration 028 copies its recipient
+  -- state into the shared inbox and retains the old table as historical data.
   IF to_regprocedure('public.ttl_notifications_publish_feedback_submission_v2(uuid)') IS NOT NULL
      OR to_regprocedure('public.ttl_notifications_after_feedback_submission_v2()') IS NOT NULL THEN
     v_collision := array_append(v_collision,'platform_feedback_publisher_already_exists');
@@ -123,6 +123,6 @@ SELECT
   to_regclass('public.ttl_feedback_items_v1') IS NOT NULL AS feedback_items_present,
   to_regclass('public.ttl_feedback_events_v1') IS NOT NULL AS feedback_events_present,
   to_regclass('public.ttl_feedback_platform_access_grants_v1') IS NOT NULL AS triage_grants_present,
-  to_regclass('public.ttl_platform_notifications_v2') IS NULL AS legacy_platform_table_absent,
+  to_regclass('public.ttl_platform_notifications_v2') IS NOT NULL AS legacy_platform_table_present,
   (SELECT relrowsecurity AND relforcerowsecurity FROM pg_class WHERE oid='public.ttl_notification_event_receipts_v2'::regclass) AS receipts_rls_forced,
   (SELECT relrowsecurity AND relforcerowsecurity FROM pg_class WHERE oid='public.ttl_notifications_inbox_v2'::regclass) AS inbox_rls_forced;
