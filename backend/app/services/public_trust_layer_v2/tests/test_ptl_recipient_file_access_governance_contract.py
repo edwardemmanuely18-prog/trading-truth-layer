@@ -71,31 +71,88 @@ def test_recipient_ready_bundle_is_explicit_opt_in_and_sanitizes_manifest():
     assert 'metadata.get("recipient_access_ready") is not True' in service
 
 
-def test_private_file_routes_are_policy_bound_and_public_bearer_is_separate():
+def test_private_report_distribution_routes_replace_request_queue_and_preserve_bearer_boundary():
     inventory = json.loads((BACKEND_ROOT / "app/services/authorization_v2/route_policy_inventory.json").read_text())
-    rows = [r for r in inventory["routes"] if "/recipient-file-access/" in r.get("path", "")]
+    rows = [r for r in inventory["routes"] if "/recipient-file-distribution/" in r.get("path", "")]
     assert len(rows) == 4
     by_endpoint = {r["endpoint"]: r for r in rows}
-    assert by_endpoint["get_ptl_recipient_file_access_requests"]["policy_id"] == "ptl.governance.publications.list"
-    assert by_endpoint["post_ptl_recipient_file_access_request"]["policy_id"] == "ptl.governance.publications.request_approval"
-    assert by_endpoint["post_ptl_recipient_file_access_decision"]["policy_id"] == "ptl.governance.publications.approve"
-    assert by_endpoint["post_ptl_recipient_file_access_grant_revoke"]["policy_id"] == "ptl.governance.recipient_grants.revoke"
+    assert by_endpoint["get_ptl_private_distribution_eligible_reports"]["policy_id"] == "ptl.governance.publications.list"
+    assert by_endpoint["get_ptl_private_report_distribution_grants"]["policy_id"] == "ptl.governance.publications.list"
+    assert by_endpoint["post_ptl_private_report_distribution_grant"]["policy_id"] == "ptl.governance.publications.publish"
+    assert by_endpoint["post_ptl_private_report_distribution_grant_revoke"]["policy_id"] == "ptl.governance.recipient_grants.revoke"
     assert all(r["scope_kind"] == "workspace" for r in rows)
     assert all(r["required_domain"] == "public_trust_layer" for r in rows)
-    assert by_endpoint["post_ptl_recipient_file_access_decision"]["elevated_action"] == "approve"
-    assert by_endpoint["post_ptl_recipient_file_access_grant_revoke"]["elevated_action"] == "administer"
+    assert by_endpoint["post_ptl_private_report_distribution_grant"]["elevated_action"] == "publish"
+    assert by_endpoint["post_ptl_private_report_distribution_grant"]["service_gate_constant"] == "PTL_REPORTS_PUBLISH_KEY"
+    assert by_endpoint["post_ptl_private_report_distribution_grant_revoke"]["elevated_action"] == "administer"
+
+    assert not [r for r in inventory["routes"] if "/recipient-file-access/" in r.get("path", "")]
+    retired = [r for r in inventory["retired_routes"] if "/recipient-file-access/" in r.get("path", "")]
+    assert len(retired) == 4
+    assert {r["endpoint"] for r in retired} == {
+        "get_ptl_recipient_file_access_requests",
+        "post_ptl_recipient_file_access_request",
+        "post_ptl_recipient_file_access_decision",
+        "post_ptl_recipient_file_access_grant_revoke",
+    }
 
     public_route = [r for r in inventory["routes"] if r.get("endpoint") == "get_ptl_recipient_file"]
     assert len(public_route) == 1
     assert public_route[0]["security_class"] == "public_token_bearer"
+    assert public_route[0]["required_headers"] == ["X-PTL-Recipient-File-Token", "X-PTL-Recipient-Reference"]
     route_source = (BACKEND_ROOT / "app/api/routes/ptl_recipient_access_v2.py").read_text()
     assert 'alias="X-PTL-Recipient-File-Token"' in route_source
     assert 'alias="X-PTL-Recipient-Reference"' in route_source
     assert "consume_file_access_token" in route_source
+    assert "_load_review(" in route_source
+    assert "_status_from_events(review_events)" in route_source
+    assert "ttl_public_report_registry_events_v2" in route_source
+    assert "integrity_manifest_sha256" in route_source
     assert "load_recipient_artifact_bytes" in route_source
     assert "get_artifact_integrity_session" in route_source
     assert "close_artifact_integrity_session" in route_source
 
+
+def test_published_report_distribution_migration_is_additive_and_rechecks_publication_and_aiv2():
+    sql_dir = BACKEND_ROOT / "app/services/public_trust_layer_v2/sql"
+    apply = (sql_dir / "028_ptl_published_report_distribution_apply.sql").read_text()
+    postcheck = (sql_dir / "029_ptl_published_report_distribution_postcheck_read_only.sql").read_text()
+
+    assert "ADD COLUMN publication_review_id uuid" in apply
+    assert "fk_ptl_file_request_publication_review_v2" in apply
+    assert "'DIRECT_AUTHORIZED'" in apply
+    assert "'DISTRIBUTION_AUTHORIZED'" in apply
+    assert "PTL_LEGACY_FILE_ACCESS_REQUEST_CREATION_RETIRED" in apply
+    assert "PTL_DISTRIBUTION_REQUIRES_EXACT_ACTIVE_PUBLISHED_REPORT" in apply
+    assert "e2.approval_stage='DISCLOSURE_REVIEW'" in apply
+    assert "e3.approval_stage='PUBLICATION_AUTHORIZATION'" in apply
+    assert "p.event_type='PUBLISHED'" in apply
+    assert "p.event_type='REVOKED'" in apply
+    assert "ttl_ptl_consume_recipient_file_grant_v2" in apply
+    assert "request_status='DIRECT_AUTHORIZED'" in apply
+    assert "rr.lifecycle_state='VERIFIED'" in apply
+    assert "consumed_at=statement_timestamp()" in apply
+    assert "PTL_PUBLISHED_REPORT_DISTRIBUTION_POSTCHECK_PASS" in postcheck
+    assert "DO $postcheck$" in postcheck
+    assert "UPDATE public.ttl_ptl_artifacts_v2" not in apply
+    assert "DELETE FROM public.ttl_ptl_artifacts_v2" not in apply
+
+
+def test_distribution_service_uses_canonical_review_chain_and_trusted_aiv2_proof():
+    source = (BACKEND_ROOT / "app/services/public_trust_layer_v2/services/recipient_file_access_service.py").read_text()
+    assert "list_private_report_distribution_eligible_reports" in source
+    assert "issue_private_report_distribution_grant" in source
+    assert "_load_review(" in source
+    assert "_status_from_events(review_events)" in source
+    assert "verify_registered_artifact(" in source
+    assert 'proof.get("signature_valid") is not True' in source
+    assert 'proof.get("signing_key_trusted_at_issuance") is not True' in source
+    assert 'str(row["integrity_manifest_sha256"])' in source
+    assert 'registration.lifecycle_state != "VERIFIED"' in source
+    assert 'registration.audience_class != "ALLOCATOR"' in source
+    assert 'event_type="DISTRIBUTION_AUTHORIZED"' in source
+    assert 'event_type="GRANT_ISSUED"' in source
+    assert '"DIRECT_AUTHORIZED"' in source
 
 def test_raw_bearer_is_hashed_inside_security_definer_and_single_use_is_atomic():
     apply = (BACKEND_ROOT / "app/services/public_trust_layer_v2/sql/026_ptl_recipient_file_access_governance_apply.sql").read_text()
