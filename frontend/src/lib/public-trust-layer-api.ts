@@ -3229,7 +3229,7 @@ export function revokePTLRecipientRegistration(
 export type PTLArtifactFileAccessAuditEvent = {
   event_id: string;
   event_sequence: number;
-  event_type: string;
+  event_type: "REQUESTED" | "DISTRIBUTION_AUTHORIZED" | "APPROVED" | "REJECTED" | "CANCELLED" | "GRANT_ISSUED" | "GRANT_REVOKED" | "DOWNLOAD_CONSUMED";
   actor_user_id: number | null;
   grant_id: string | null;
   event_payload: Record<string, unknown>;
