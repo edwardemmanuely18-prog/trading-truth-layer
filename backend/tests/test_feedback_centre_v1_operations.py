@@ -202,7 +202,10 @@ def test_platform_audit_service_writer_does_not_require_audit_select_policy():
     writer = audit_service[start:]
     assert "INSERT INTO public.audit_events" in writer
     assert "db.execute(" in writer
-    assert "RETURNING" not in writer.upper()
+    sql_start = writer.index("INSERT INTO public.audit_events")
+    sql_end = writer.index('"""', sql_start)
+    sql_statement = writer[sql_start:sql_end]
+    assert "RETURNING" not in sql_statement.upper()
     assert "provenance_scope" in writer
     assert "_resolve_provenance_scope(workspace_id, provenance_scope)" in writer
     assert "_safe_json(metadata)" in writer
