@@ -26,5 +26,5 @@ assert.match(source, /Creating registrationâ€¦/, "submit button shows clear 
 assert.match(source, /await createPTLRecipientRegistration\(workspaceId, payload\);/, "existing registration API call remains intact");
 assert.match(source, /await refresh\(\);/, "successful creation still refreshes the registry");
 assert.match(source, /grant-time identity attestation by a different authorized approver/, "maker-checker helper text remains intact");
-assert.match(source, /Optional evidence exception/, "supporting identity evidence remains an optional exception");
+assert.match(source, /Supporting evidence exception review/, "supporting identity evidence remains an optional exception");
 console.log("PTL Recipient Registry feedback regression: PASS (13 assertions)");
