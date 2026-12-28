@@ -157,7 +157,54 @@ class EvidenceAcquisitionService:
         }
         provider_registry: dict[tuple[str, str], dict[str, Any]] = {}
 
-        # Process-local provider registry is the authority for actual runtime
+        # Inspect the engine-owned provider registries independently from the
+        # shared runtime ProviderRegistry. Desktop's registry contains provider
+        # descriptors; Gateway and Financial expose their registered providers.
+        engine_registry_keys: set[tuple[str, str]] = set()
+
+        def add_engine_registry_names(engine_key: str, names: Any) -> None:
+            if callable(names):
+                try:
+                    names = names()
+                except Exception:
+                    return
+            if not isinstance(names, (list, tuple, set)):
+                return
+            for value in names:
+                name = str(value or "").strip()
+                if name:
+                    engine_registry_keys.add((engine_key, name.casefold()))
+
+        desktop_engine = getattr(self.bridge, "desktop_engine", None)
+        desktop_registry = getattr(desktop_engine, "registry", None)
+        if desktop_registry is not None:
+            descriptors = getattr(desktop_registry, "descriptors", None)
+            if callable(descriptors):
+                try:
+                    add_engine_registry_names(
+                        "desktop_trading",
+                        [
+                            getattr(item, "name", None)
+                            for item in descriptors()
+                        ],
+                    )
+                except Exception:
+                    pass
+
+        gateway_engine = getattr(self.bridge, "gateway_engine", None)
+        if gateway_engine is not None:
+            gateway_registry = getattr(gateway_engine, "registry", None)
+            provider_names = getattr(gateway_registry, "provider_names", None)
+            add_engine_registry_names("gateway", provider_names)
+
+        financial_engine = getattr(self.bridge, "financial_engine", None)
+        if financial_engine is not None:
+            financial_names = getattr(financial_engine, "providers", None)
+            add_engine_registry_names("financial", financial_names)
+
+        # Process-local provider registry is the authority for central
+        # runtime records and certification. It remains separate from the
+        # native engine-owned registry entries above.
         # registration and certification. Do not infer either from a catalogue
         # entry or from the presence of a provider-specific adapter module.
         try:
@@ -181,6 +228,7 @@ class EvidenceAcquisitionService:
                 ),
                 "catalogue_registered": key in catalogue_keys,
                 "registry_registered": True,
+                "engine_registry_registered": key in engine_registry_keys,
                 "certified": bool(getattr(provider, "certified", False)),
                 "registry_state": str(
                     getattr(getattr(provider, "state", None), "value", getattr(provider, "state", "unknown"))
@@ -207,6 +255,7 @@ class EvidenceAcquisitionService:
                         ),
                         "catalogue_registered": True,
                         "registry_registered": False,
+                        "engine_registry_registered": key in engine_registry_keys,
                         "certified": False,
                         "registry_state": "catalogue_only",
                     },
@@ -229,6 +278,7 @@ class EvidenceAcquisitionService:
                 "provider_type": "Trading provider",
                 "catalogue_registered": False,
                 "registry_registered": False,
+                "engine_registry_registered": key in engine_registry_keys,
                 "certified": False,
                 "registry_state": "persisted_only",
             })
@@ -238,6 +288,7 @@ class EvidenceAcquisitionService:
                 "provider_type": str(definition.get("provider_type") or "Trading provider"),
                 "catalogue_registered": bool(definition.get("catalogue_registered", False)),
                 "registry_registered": bool(definition.get("registry_registered", False)),
+                "engine_registry_registered": bool(definition.get("engine_registry_registered", False)),
                 "certified": bool(definition.get("certified", False)),
                 "registry_state": str(definition.get("registry_state") or "not_registered"),
                 "configured_connections": int(item.get("configured_connections") or 0),
