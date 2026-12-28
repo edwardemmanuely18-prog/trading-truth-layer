@@ -335,10 +335,24 @@ def test_mt4_create_replay_resolves_corrected_display_name_to_existing_immutable
         status="connected",
     )
 
+    inactive_duplicate = SimpleNamespace(
+        id="2:MetaTrader 4:MT4 Demo",
+        workspace_id=2,
+        provider="MetaTrader 4",
+        connection_name="MT4 Demo (Unpaired)",
+        engine="desktop_trading_engine",
+        environment=SimpleNamespace(value="demo"),
+        configuration={
+            "synchronization_profile": "complete_verification",
+            "evidence_categories": ["trades", "positions", "account"],
+        },
+        status="waiting_for_bridge",
+    )
+
     class _Persistence:
         def workspace_connections(self, workspace_id):
             assert workspace_id == 2
-            return [existing]
+            return [inactive_duplicate, existing]
 
     service = object.__new__(ProviderConnectionsService)
     service.persistence = _Persistence()
