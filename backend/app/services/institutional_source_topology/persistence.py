@@ -217,7 +217,7 @@ class WorkspaceAccountRepository:
         if offset < 0 or (limit is not None and limit < 1):
             raise ValueError("Workspace account pagination values are invalid.")
         owns_session = db is None
-        session = db or self._session()
+        session = db if db is not None else self._session()
         try:
             query = session.query(WorkspaceAccountModel).filter(
                 WorkspaceAccountModel.workspace_id == workspace_id
@@ -249,7 +249,7 @@ class WorkspaceAccountRepository:
     ) -> list[AccountSourceBinding]:
         """Read source bindings using an optional caller-owned authorized Session."""
         owns_session = db is None
-        session = db or self._session()
+        session = db if db is not None else self._session()
         try:
             query = session.query(WorkspaceAccountSourceBindingModel).filter(
                 WorkspaceAccountSourceBindingModel.workspace_id == workspace_id
@@ -541,7 +541,7 @@ class WorkspaceAccountRepository:
         binding. This method is idempotent and never deletes account history.
         """
         owns_session = db is None
-        session = db or self._session()
+        session = db if db is not None else self._session()
         normalized_workspace_id = int(workspace_id)
         normalized_connection_id = str(provider_connection_id)
         now = utcnow()
