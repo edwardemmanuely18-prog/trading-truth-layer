@@ -318,7 +318,7 @@ export default function ProviderConnectionsOverviewClient() {
                             const summary = overview?.engines[engine.key];
                             const engineEntitlement = acquisition?.engines[engine.key];
                             const engineEntitled = engineEntitlement?.entitled === true;
-                            const registeredProviders = (acquisition?.provider_definitions ?? []).filter((item) => engineKey(item.engine) === engine.key).length;
+                            const supportedProviderCount = (acquisition?.provider_definitions ?? []).filter((item) => item.catalogue_registered && engineKey(item.engine) === engine.key).length;
                             const engineConnections = connections.filter((item) => engineKey(item.engine) === engine.key);
                             return (
                                 <article key={engine.key} className="flex min-w-0 flex-col rounded-xl border border-slate-200 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
@@ -337,7 +337,7 @@ export default function ProviderConnectionsOverviewClient() {
                                     </div>
                                     <p className="mt-2 min-h-8 text-[10px] leading-4 text-slate-500">{engine.description}</p>
                                     <div className="mt-4 grid grid-cols-2 gap-2">
-                                        <MiniMetric label="Provider identities" value={count(registeredProviders || summary?.supported_providers)} />
+                                        <MiniMetric label="Provider identities" value={count(supportedProviderCount || summary?.supported_providers)} />
                                         <MiniMetric label="Configured" value={count(engineConnections.length)} />
                                         <MiniMetric label="Connected" value={count(engineConnections.filter((item) => item.connected).length)} />
                                         <MiniMetric label="Verified" value={count(engineConnections.filter((item) => item.verified).length)} />
