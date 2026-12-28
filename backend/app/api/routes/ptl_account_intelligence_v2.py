@@ -27,7 +27,10 @@ from app.models.ucs_audit_event import UCSAuditEvent
 from app.models.claim_governance import UCSClaimGovernanceRecord
 from app.models.ucs_claim_snapshot_revision import UCSClaimSnapshotCurrent
 from app.services.market_environment.models.claim_context import MarketEnvironmentClaimContextSnapshot
-from app.services.market_environment.api.dependencies import require_market_environment_page_access
+from app.services.market_environment.api.dependencies import (
+    CLAIM_CONTEXT_READ_ENTITLEMENT,
+    require_market_environment_page_access,
+)
 from app.services.entitlements_v2.contracts import EntitlementError
 from app.services.temporal_trust_v2 import TemporalTrustError, TemporalTrustService
 from app.services.investigation_center_v2.policies.access_policy import (
@@ -112,6 +115,12 @@ _ACCOUNT_EVIDENCE_DOMAIN_FIELDS = {
 }
 _EVIDENCE_READ = require_v2_domain_access("evidence_registry", "read_only")
 _REGISTRY_CORE_ACCESS = require_registry_core_access
+_PTL_MARKET_CONTEXT_ACCESS = require_market_environment_page_access(
+    "claim_context",
+    operation_entitlements=(CLAIM_CONTEXT_READ_ENTITLEMENT,),
+    requires_market_data=True,
+    requires_advanced_mode=False,
+)
 _PTL_MARKET_CONTEXT_ACCESS = require_market_environment_page_access(
     "claim_context",
     operation_entitlements=("feature.market_environment.claim_context.read",),
