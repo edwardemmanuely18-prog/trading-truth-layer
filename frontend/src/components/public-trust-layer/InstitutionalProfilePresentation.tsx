@@ -605,7 +605,19 @@ export default function InstitutionalProfilePresentation({
           >
             {account ? (
               <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                <DataField label="Provider / custodian / issuer" value={displayValue(account.provider_name)} />
+                <DataField
+                  label="Provider / custodian / issuer"
+                  value={accountEvidence?.broker.availability === "AVAILABLE"
+                    ? displayValue(accountEvidence.broker.value)
+                    : accountEvidence?.broker.availability === "CONFLICTING_VALUES"
+                      ? "Conflicting evidence"
+                      : displayValue(account.provider_name)}
+                  note={accountEvidence?.broker.availability === "AVAILABLE"
+                    ? `Evidence-backed · ${accountEvidence.broker.record_count} consistent Account snapshots`
+                    : accountEvidence?.broker.availability === "CONFLICTING_VALUES"
+                      ? "Matched Account snapshots contain conflicting broker names."
+                      : "Canonical provider identity; no Account snapshot broker name is available."}
+                />
                 <DataField label="Provider identifier" value={displayValue(account.provider_id)} />
                 <DataField label="Platform" value={displayValue(account.platform)} />
                 <DataField label="Environment" value={formatPtlDisplayLabel(account.environment)} />
@@ -672,11 +684,51 @@ export default function InstitutionalProfilePresentation({
                   <DataField label="Base currency" value={displayValue(account.currency)} />
                   <DataField label="Identity state" value={formatPtlDisplayLabel(account.identity_state)} />
                   <DataField label="Account snapshot evidence" value={accountEvidence ? String(accountEvidence.account_snapshot_evidence_count ?? 0) : "Unavailable"} note="Provider account-state snapshots; not a mandate or ownership declaration." />
-                  <DataField label="Financial snapshot evidence" value={accountEvidence ? String(accountEvidence.financial_snapshot_evidence_count ?? 0) : "Unavailable"} note="Balance, equity, margin and buying-power snapshot records; values are not copied into this identity section." />
+                  <DataField label="Financial snapshot evidence" value={accountEvidence ? String(accountEvidence.financial_snapshot_evidence_count ?? 0) : "Unavailable"} note="Balance, equity, margin and buying-power snapshot records; financial amounts are not copied into this identity section." />
+                  <DataField
+                    label="Margin mode"
+                    value={accountEvidence?.provider_account_configuration.margin_mode.availability === "AVAILABLE"
+                      ? displayValue(accountEvidence.provider_account_configuration.margin_mode.value)
+                      : accountEvidence?.provider_account_configuration.margin_mode.availability === "CONFLICTING_VALUES"
+                        ? "Conflicting evidence" : "Not supplied"}
+                    note="Provider-reported Account snapshot setting."
+                  />
+                  <DataField
+                    label="Leverage"
+                    value={accountEvidence?.provider_account_configuration.leverage.availability === "AVAILABLE"
+                      ? displayValue(accountEvidence.provider_account_configuration.leverage.value)
+                      : accountEvidence?.provider_account_configuration.leverage.availability === "CONFLICTING_VALUES"
+                        ? "Conflicting evidence" : "Not supplied"}
+                    note="Provider-reported Account snapshot setting; not an independent risk-limit assessment."
+                  />
+                  <DataField
+                    label="Limited-risk account"
+                    value={accountEvidence?.provider_account_configuration.limited_risk.availability === "AVAILABLE"
+                      ? (accountEvidence.provider_account_configuration.limited_risk.value === "true" ? "Yes" : "No")
+                      : accountEvidence?.provider_account_configuration.limited_risk.availability === "CONFLICTING_VALUES"
+                        ? "Conflicting evidence" : "Not supplied"}
+                    note="Provider-reported Account snapshot flag."
+                  />
+                  <DataField
+                    label="French-risk classification"
+                    value={accountEvidence?.provider_account_configuration.french_risk.availability === "AVAILABLE"
+                      ? (accountEvidence.provider_account_configuration.french_risk.value === "true" ? "Yes" : "No")
+                      : accountEvidence?.provider_account_configuration.french_risk.availability === "CONFLICTING_VALUES"
+                        ? "Conflicting evidence" : "Not supplied"}
+                    note="Provider-reported Account snapshot flag; does not establish legal or regulatory classification by TTL."
+                  />
+                  <DataField
+                    label="Provider account access rights"
+                    value={accountEvidence?.provider_account_configuration.provider_access_rights.availability === "AVAILABLE"
+                      ? displayValue(accountEvidence.provider_account_configuration.provider_access_rights.value)
+                      : accountEvidence?.provider_account_configuration.provider_access_rights.availability === "CONFLICTING_VALUES"
+                        ? "Conflicting evidence" : "Not supplied"}
+                    note="Provider-reported access-rights attribute only. It is not a TTL workspace role, authorized user or ownership declaration."
+                  />
                 </>
               ) : null}
               <MissingContract
-                title="Mandate and permission details not present in matched evidence"
+                title="Formal mandate and permission declarations not present in matched evidence"
                 detail={accountEvidence
                   ? `The exact Account evidence match contains ${accountEvidence.section_coverage.account_mandate_and_configuration?.record_count ?? 0} records with explicit mandate, investment-permission, trading-restriction, purpose or delegation fields. Provider account type is displayed separately in Section 01 and does not establish a trading mandate.`
                   : "The exact Account evidence coverage could not be read. No trading permissions or mandate are inferred from financial snapshots."}
