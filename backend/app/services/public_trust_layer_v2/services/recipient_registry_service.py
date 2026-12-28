@@ -849,7 +849,7 @@ def attest_recipient_registration_for_grant(
             row.identity_assurance_level = "APPROVER_ATTESTED"
             row.evidence_source_type = "APPROVER_ATTESTATION"
             row.evidence_reference = attestation_sha256
-            row.evidence_version = 1
+            row.evidence_version = attested_registration_version
             row.evidence_sha256 = attestation_sha256
             row.verified_by_user_id = int(actor_user_id)
             row.verified_at = _utcnow()
