@@ -209,10 +209,7 @@ BEGIN
       AND l.source_entity_type='feedback_item'
     ON CONFLICT DO NOTHING;
 
-    -- The shared trigger below becomes the sole publisher. The legacy table,
-    -- rows, policies and old function remain for historical inspection.
-    DROP TRIGGER IF EXISTS trg_ttl_feedback_notifications_after_submission_v2
-      ON public.ttl_feedback_events_v1;
+    -- The legacy table, rows, policies and old function remain for historical inspection.
   END IF;
 END
 $platform_legacy_copy$;
@@ -347,6 +344,12 @@ $function$;
 ALTER FUNCTION public.ttl_notifications_after_feedback_submission_v2() OWNER TO neondb_owner;
 REVOKE ALL ON FUNCTION public.ttl_notifications_after_feedback_submission_v2() FROM PUBLIC,ttl_app_runtime;
 
+DROP TRIGGER IF EXISTS trg_ttl_notifications_after_feedback_submission_v2
+  ON public.ttl_feedback_events_v1;
+-- Retire the obsolete dedicated-table trigger even if the historical
+-- projection was removed manually after a prior migration.
+DROP TRIGGER IF EXISTS trg_ttl_feedback_notifications_after_submission_v2
+  ON public.ttl_feedback_events_v1;
 DROP TRIGGER IF EXISTS trg_ttl_notifications_after_feedback_submission_v2
   ON public.ttl_feedback_events_v1;
 CREATE TRIGGER trg_ttl_notifications_after_feedback_submission_v2
