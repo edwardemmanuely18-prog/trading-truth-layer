@@ -108,7 +108,10 @@ string JsonValue(const string json,const string key)
    }
    int end=start;
    while(end<StringLen(json) && StringSubstr(json,end,1)!="," && StringSubstr(json,end,1)!="}") end++;
-   return StringTrim(StringSubstr(json,start,end-start));
+   string value=StringSubstr(json,start,end-start);
+   StringTrimLeft(value);
+   StringTrimRight(value);
+   return value;
 }
 
 string ResponseData(const string response)
@@ -282,6 +285,84 @@ string DealsData()
    return out+"]";
 }
 
+string HistoryData()
+{
+   datetime from=TimeCurrent()-86400*3650;
+   HistorySelect(from,TimeCurrent());
+   ulong exits[];
+   int total=HistoryDealsTotal();
+   for(int i=0;i<total;i++)
+   {
+      ulong ticket=HistoryDealGetTicket(i);
+      if(ticket==0) continue;
+      ENUM_DEAL_TYPE type=(ENUM_DEAL_TYPE)HistoryDealGetInteger(ticket,DEAL_TYPE);
+      ENUM_DEAL_ENTRY entry=(ENUM_DEAL_ENTRY)HistoryDealGetInteger(ticket,DEAL_ENTRY);
+      if((type==DEAL_TYPE_BUY || type==DEAL_TYPE_SELL) &&
+         (entry==DEAL_ENTRY_OUT || entry==DEAL_ENTRY_OUT_BY || entry==DEAL_ENTRY_INOUT))
+      {
+         ulong position_id=(ulong)HistoryDealGetInteger(ticket,DEAL_POSITION_ID);
+         bool seen=false;
+         for(int j=0;j<ArraySize(exits);j++) if(exits[j]==position_id) { seen=true; break; }
+         if(!seen) { int n=ArraySize(exits); ArrayResize(exits,n+1); exits[n]=position_id; }
+      }
+   }
+   string out="["; bool first=true;
+   for(int p=0;p<ArraySize(exits);p++)
+   {
+      ulong position_id=exits[p];
+      if(!HistorySelectByPosition(position_id)) continue;
+      datetime opened=0,closed=0;
+      double open_price=0,close_price=0,volume=0,profit=0,commission=0,swap=0;
+      ENUM_DEAL_TYPE direction=DEAL_TYPE_BUY;
+      ulong first_ticket=0;
+      for(int j=0;j<HistoryDealsTotal();j++)
+      {
+         ulong deal=HistoryDealGetTicket(j); if(deal==0) continue;
+         ENUM_DEAL_TYPE type=(ENUM_DEAL_TYPE)HistoryDealGetInteger(deal,DEAL_TYPE);
+         ENUM_DEAL_ENTRY entry=(ENUM_DEAL_ENTRY)HistoryDealGetInteger(deal,DEAL_ENTRY);
+         datetime deal_time=(datetime)HistoryDealGetInteger(deal,DEAL_TIME);
+         if(entry==DEAL_ENTRY_IN || entry==DEAL_ENTRY_INOUT)
+         {
+            if(opened==0 || deal_time<opened)
+            {
+               opened=deal_time;
+               open_price=HistoryDealGetDouble(deal,DEAL_PRICE);
+               direction=type;
+               volume=HistoryDealGetDouble(deal,DEAL_VOLUME);
+               first_ticket=deal;
+            }
+         }
+         if(entry==DEAL_ENTRY_OUT || entry==DEAL_ENTRY_OUT_BY || entry==DEAL_ENTRY_INOUT)
+         {
+            if(deal_time>=closed)
+            {
+               closed=deal_time;
+               close_price=HistoryDealGetDouble(deal,DEAL_PRICE);
+            }
+         }
+         profit+=HistoryDealGetDouble(deal,DEAL_PROFIT);
+         commission+=HistoryDealGetDouble(deal,DEAL_COMMISSION);
+         swap+=HistoryDealGetDouble(deal,DEAL_SWAP);
+      }
+      if(opened==0 || closed==0 || first_ticket==0) continue;
+      if(!first) out+=",";
+      first=false;
+      out+="{"+JsonQuote("ticket")+":"+JsonQuote(IntegerToString((long)position_id))+
+         ","+JsonQuote("order_id")+":"+JsonQuote(IntegerToString((long)position_id))+
+         ","+JsonQuote("symbol")+":"+JsonQuote(HistoryDealGetString(first_ticket,DEAL_SYMBOL))+
+         ","+JsonQuote("order_type")+":"+IntegerToString(direction==DEAL_TYPE_BUY ? 0 : 1)+
+         ","+JsonQuote("volume")+":"+DoubleToString(volume,4)+
+         ","+JsonQuote("open_price")+":"+DoubleToString(open_price,10)+
+         ","+JsonQuote("close_price")+":"+DoubleToString(close_price,10)+
+         ","+JsonQuote("profit")+":"+DoubleToString(profit,2)+
+         ","+JsonQuote("commission")+":"+DoubleToString(commission,2)+
+         ","+JsonQuote("swap")+":"+DoubleToString(swap,2)+
+         ","+JsonQuote("open_time")+":"+IntegerToString((long)opened)+
+         ","+JsonQuote("close_time")+":"+IntegerToString((long)closed)+"}";
+   }
+   return out+"]";
+}
+
 string ExecuteOperation(const string operation)
 {
    if(operation=="handshake" || operation=="heartbeat")
@@ -300,7 +381,8 @@ string ExecuteOperation(const string operation)
    if(operation=="orders") return OrdersData();
    if(operation=="positions") return PositionsData();
    if(operation=="deals" || operation=="executions") return DealsData();
-   if(operation=="history" || operation=="trades" || operation=="activity") return "[]";
+   if(operation=="history") return HistoryData();
+   if(operation=="trades" || operation=="activity") return "[]";
    return "{}";
 }
 
