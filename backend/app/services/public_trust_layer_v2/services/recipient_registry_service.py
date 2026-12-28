@@ -780,11 +780,15 @@ def attest_recipient_registration_for_grant(
         if entity is None:
             raise PTLGovernanceNotFound("The canonical recipient identity was not found in this workspace context.")
 
+        attested_registration_version = int(row.version_number) + (
+            1 if row.lifecycle_state == "PENDING_VERIFICATION" else 0
+        )
         attestation_document = {
             "schema_version": 1,
             "attestation_type": "PTL_RECIPIENT_GRANT_IDENTITY",
             "workspace_id": int(workspace_id),
             "registration_id": str(parsed),
+            "registration_version": attested_registration_version,
             "recipient_entity_id": str(entity.recipient_entity_id),
             "recipient_reference": entity.recipient_reference,
             "legal_name": entity.legal_name,
