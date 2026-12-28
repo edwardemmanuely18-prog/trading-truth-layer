@@ -146,8 +146,8 @@ export default function DesktopProviderConnectionPage() {
           description={isCTrader
             ? "Connect directly through Spotware OAuth. No local desktop runtime or terminal bridge is required."
             : isMT5
-              ? "Connect your already-authenticated MT5 terminal with a personalized, read-only MQL5 Expert Advisor. No TTL Windows Agent or broker credentials are required."
-              : "Connect an already-authenticated MT4 terminal using a personalized, read-only MQL4 Expert Advisor. No TTL Windows Agent or broker credentials are required."}
+              ? "Connect your already-authenticated MT5 terminal using a personalized, read-only MQL5 Expert Advisor. Broker credentials remain inside MT5."
+              : "Connect your already-authenticated MT4 terminal using a personalized, read-only MQL4 Expert Advisor. Broker credentials remain inside MT4."}
           backHref={backHref}
           steps={isCTrader ? [
             { title: "Connection details", instruction: "Name the connection and choose Demo or Live." },
