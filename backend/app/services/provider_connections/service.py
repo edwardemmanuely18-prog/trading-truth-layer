@@ -389,18 +389,10 @@ def _require_hosted_desktop_agent(
     provider_key = " ".join(str(provider or "").strip().lower().split())
     secure_transport_required = False
     if provider_key in {"metatrader 5", "metatrader5", "mt5"}:
-        raise ProviderRuntimeUnavailable(
-            provider="MetaTrader 5",
-            runtime="Windows MetaTrader 5 terminal runtime",
-            reason=(
-                "MetaTrader 5 uses the official Windows MetaTrader5 Python API "
-                "and a terminal installed on the same machine. The hosted TTL "
-                "API cannot operate a customer's Windows terminal through a "
-                "host/port setting. Run acquisition on a supported Windows "
-                "desktop runtime; no remote MT5 agent transport is currently "
-                "configured for this connection."
-            ),
-        )
+        endpoint = credentials.get("bridge_endpoint")
+        runtime = "MT5 connection-scoped native Expert Advisor HTTPS endpoint"
+        secure_transport_required = True
+        host = _endpoint_hostname(endpoint)
     elif provider_key in {"metatrader 4", "metatrader4", "mt4"}:
         endpoint = credentials.get("bridge_endpoint")
         runtime = "MT4 connection-scoped native Expert Advisor HTTPS endpoint"
