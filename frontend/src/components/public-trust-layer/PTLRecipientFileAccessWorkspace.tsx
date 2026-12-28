@@ -407,7 +407,7 @@ export default function PTLRecipientFileAccessWorkspace({ workspaceId }: Props) 
       </section>
 
       <div className="flex items-start gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-[10px] leading-5 text-slate-600">
-        <LockKeyhole className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+        <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0" />
         <p>Evidence Bundles are not part of this published-report register. They remain unpublished private packages with their own component-manifest, AIV2 and recipient-readiness controls. The original source PDF remains private even when its public verification summary is published.</p>
       </div>
     </div>
