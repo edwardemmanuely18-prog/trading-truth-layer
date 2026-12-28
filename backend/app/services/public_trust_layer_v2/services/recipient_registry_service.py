@@ -431,6 +431,7 @@ def _resolve_verification_evidence(
     evidence_version: int,
     evidence_sha256: str,
     actor_user_id: int,
+    documentary_identity_attested: bool = False,
     integrity_runtime: Any = None,
 ) -> dict[str, Any]:
     source_type = str(evidence_source_type or "").strip().upper()
@@ -438,6 +439,8 @@ def _resolve_verification_evidence(
     digest = str(evidence_sha256 or "").strip().lower()
     assurance = str(identity_assurance_level or "").strip().upper()
     if source_type == "DOCUMENTARY_EVIDENCE":
+        if documentary_identity_attested is not True:
+            raise PTLGovernanceValidationError("The independent reviewer must explicitly attest that the inspected document identifies the exact registered recipient.")
         if assurance != "DOCUMENTED":
             raise PTLGovernanceValidationError(
                 "Uploaded documentary evidence may establish DOCUMENTED assurance only; REGISTRY_CONFIRMED requires an independently verified authoritative registry source."
@@ -475,17 +478,17 @@ def _resolve_verification_evidence(
             or int(source_document.get("schema_version") or 0) != 1
         ):
             raise PTLGovernanceConflict("The immutable documentary evidence is not bound to this exact workspace recipient registration and canonical entity.")
-        source_fields = metadata.get("institutional_source_fields")
-        if not isinstance(source_fields, Mapping):
-            raise PTLGovernanceConflict("The documentary Evidence Registry record has no structured legal-entity identity projection.")
+        identity_context = metadata.get("documentary_recipient_identity_context")
+        if not isinstance(identity_context, Mapping):
+            raise PTLGovernanceConflict("The documentary Evidence Registry record has no canonical recipient identity context.")
         if str(metadata.get("institutional_source_record_type") or "").strip().upper() != "LEGAL_ENTITY":
-            raise PTLGovernanceConflict("The documentary evidence is not classified as a legal-entity identity record.")
+            raise PTLGovernanceConflict("The documentary evidence is not classified for legal-entity identity review.")
         if str(metadata.get("identity_evidence_mode") or "").strip().upper() != "DOCUMENTARY":
             raise PTLGovernanceConflict("The Evidence Registry record is not registered through governed documentary intake.")
-        if not _same_identity_text(source_fields.get("legal_name"), entity.legal_name):
-            raise PTLGovernanceConflict("The documentary evidence legal name does not match the registered recipient identity.")
-        if entity.jurisdiction and not _same_identity_text(source_fields.get("jurisdiction"), entity.jurisdiction):
-            raise PTLGovernanceConflict("The documentary evidence jurisdiction does not match the registered recipient identity.")
+        if not _same_identity_text(identity_context.get("legal_name"), entity.legal_name):
+            raise PTLGovernanceConflict("The recorded recipient legal name context no longer matches the canonical entity.")
+        if entity.jurisdiction and not _same_identity_text(identity_context.get("jurisdiction"), entity.jurisdiction):
+            raise PTLGovernanceConflict("The recorded recipient jurisdiction context no longer matches the canonical entity.")
 
         inspected_event = (
             db.query(PTLWorkspaceRecipientEventV2)
@@ -623,6 +626,7 @@ def verify_recipient_registration(
     evidence_version: int,
     evidence_sha256: str,
     reason: str,
+    documentary_identity_attested: bool = False,
     integrity_runtime: Any = None,
 ) -> dict[str, Any]:
     assurance = str(identity_assurance_level or "").strip().upper()
@@ -655,6 +659,7 @@ def verify_recipient_registration(
             evidence_version=evidence_version,
             evidence_sha256=evidence_sha256,
             actor_user_id=actor_user_id,
+            documentary_identity_attested=documentary_identity_attested,
             integrity_runtime=integrity_runtime,
         )
         if row.lifecycle_state == "VERIFIED":
@@ -701,7 +706,11 @@ def verify_recipient_registration(
             event_type=event_type,
             previous_state=previous_state,
             new_state="VERIFIED",
-            reason=reason_value,
+            reason=(
+                f"DOCUMENTARY_IDENTITY_ATTESTED: {reason_value}"
+                if evidence["source_type"] == "DOCUMENTARY_EVIDENCE"
+                else reason_value
+            ),
             evidence_source_type=evidence["source_type"],
             evidence_reference=evidence["reference"],
             evidence_version=evidence["version"],
