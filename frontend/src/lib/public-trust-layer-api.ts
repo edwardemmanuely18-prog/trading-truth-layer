@@ -3145,68 +3145,6 @@ export type PTLArtifactFileAccessRequestList = {
   workspace_id: number;
 };
 
-export type PTLArtifactFileAccessRequestCreate = {
-  artifact_id: string;
-  artifact_version: number;
-  recipient_registration_id: string;
-  purpose: string;
-};
-
-export type PTLArtifactFileAccessDecisionResult = {
-  request_id: string;
-  request_status: "APPROVED" | "REJECTED";
-  grant_id?: string;
-  recipient_file_token?: string;
-  recipient_reference?: string;
-  token_expires_in_seconds?: number;
-  delivery_notice?: string;
-};
-
-export function listPTLArtifactFileAccessRequests(
-  workspaceId: number,
-  options: { requestStatus?: string; limit?: number } = {},
-): Promise<PTLArtifactFileAccessRequestList> {
-  const query = new URLSearchParams({ limit: String(options.limit ?? 100) });
-  if (options.requestStatus) query.set("request_status", options.requestStatus);
-  return apiFetch<PTLArtifactFileAccessRequestList>(
-    `${workspaceRoot(workspaceId)}/recipient-file-access/requests?${query.toString()}`,
-    { method: "GET", cache: "no-store" },
-  );
-}
-
-export function createPTLArtifactFileAccessRequest(
-  workspaceId: number,
-  payload: PTLArtifactFileAccessRequestCreate,
-): Promise<{ request_id: string; request_status: "PENDING_APPROVAL"; artifact_id: string; artifact_version: number }> {
-  return apiFetch(
-    `${workspaceRoot(workspaceId)}/recipient-file-access/requests`,
-    { method: "POST", body: JSON.stringify(payload) },
-  );
-}
-
-export function decidePTLArtifactFileAccessRequest(
-  workspaceId: number,
-  requestId: string,
-  payload: { decision: "APPROVED" | "REJECTED"; reason: string },
-): Promise<PTLArtifactFileAccessDecisionResult> {
-  return apiFetch(
-    `${workspaceRoot(workspaceId)}/recipient-file-access/requests/${encodeURIComponent(requestId)}/decision`,
-    { method: "POST", body: JSON.stringify(payload) },
-  );
-}
-
-export function revokePTLArtifactFileAccessGrant(
-  workspaceId: number,
-  grantId: string,
-  payload: { reason: string },
-): Promise<{ grant_id: string; revoked: true }> {
-  return apiFetch(
-    `${workspaceRoot(workspaceId)}/recipient-file-access/grants/${encodeURIComponent(grantId)}/revoke`,
-    { method: "POST", body: JSON.stringify(payload) },
-  );
-}
-
-
 export type PTLPrivateDistributionEligibleReport = {
   publication_review_id: string;
   public_report_id: string;
