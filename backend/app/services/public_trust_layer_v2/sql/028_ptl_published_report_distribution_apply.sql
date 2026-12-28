@@ -132,6 +132,18 @@ ALTER TABLE public.ttl_ptl_artifact_access_events_v2
 
 -- New direct-distribution requests must be backed by the already completed
 -- disclosure review, publication authorization and live public PUBLISHED event.
+-- All request rows become immutable audit records. Direct distribution
+-- starts DIRECT_AUTHORIZED and is never advanced through a second approval.
+CREATE OR REPLACE FUNCTION public.ttl_ptl_file_access_request_guard_v2()
+RETURNS trigger LANGUAGE plpgsql SET search_path='pg_catalog','public' AS $fn$
+BEGIN
+    IF TG_OP='DELETE' THEN
+        RAISE EXCEPTION 'PTL_FILE_ACCESS_REQUEST_DELETE_FORBIDDEN';
+    END IF;
+    RAISE EXCEPTION 'PTL_FILE_ACCESS_REQUEST_RECORD_IMMUTABLE';
+END;
+$fn$;
+
 CREATE OR REPLACE FUNCTION public.ttl_ptl_file_access_request_insert_guard_v2()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path='pg_catalog','public' AS $fn$
 BEGIN
