@@ -95,9 +95,9 @@ export default function PTLRecipientFileAccessWorkspace({ workspaceId }: Props) 
   const [notice, setNotice] = useState<Notice | null>(null);
   const [issuedCredential, setIssuedCredential] = useState<PTLPrivateReportDistributionGrantIssue | null>(null);
 
-  const refresh = useCallback(async (showLoading = true) => {
+  const refresh = useCallback(async (showLoading = true, clearNotice = true) => {
     if (showLoading) setLoading(true);
-    setNotice(null);
+    if (clearNotice) setNotice(null);
     try {
       const [reportResult, recipientResult, grantResult] = await Promise.all([
         listPTLPrivateDistributionEligibleReports(workspaceId),
@@ -134,7 +134,7 @@ export default function PTLRecipientFileAccessWorkspace({ workspaceId }: Props) 
     try {
       await operation();
       setNotice({ tone: "success", message: label });
-      await refresh(false);
+      await refresh(false, false);
     } catch (error) {
       setNotice({ tone: "error", message: error instanceof Error ? error.message : label + " failed." });
     } finally {
