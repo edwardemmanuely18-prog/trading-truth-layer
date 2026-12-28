@@ -3170,6 +3170,7 @@ export type PTLRecipientRegistrationVerify = {
   evidence_reference: string;
   evidence_version: number;
   evidence_sha256: string;
+  documentary_identity_attested?: boolean;
   reason: string;
 };
 
