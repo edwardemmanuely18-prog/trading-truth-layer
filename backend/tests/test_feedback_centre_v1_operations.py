@@ -181,3 +181,15 @@ def test_operations_detail_projection_includes_versioned_customer_form_labels_an
     assert '"form_answers": dict(item.form_answers_json or {})' in projection
     assert '"form_answer_labels": {field["key"]: field["label"] for field in form_fields}' in projection
     assert '"positive_feedback"' in forms and '"What worked well?"' in forms
+
+
+
+def test_platform_feedback_audit_write_uses_one_shot_scoped_rls_flag():
+    service = (BACKEND_ROOT / "app/services/feedback_centre_v1/service.py").read_text(encoding="utf-8")
+    start = service.index("def _audit_platform_feedback_action(")
+    end = service.index("\n\ndef get_platform_feedback_item(", start)
+    writer = service[start:end]
+    assert "set_rls_feedback_platform_audit_context(db, event_type=event_type, enabled=True)" in writer
+    assert "provenance_scope=\"PLATFORM\"" in writer
+    assert "set_rls_feedback_platform_audit_context(db, event_type=event_type, enabled=False)" in writer
+    assert "finally:" in writer
