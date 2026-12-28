@@ -44,6 +44,7 @@ import {
   type PTLAccountClaimVersionAnalytics,
   type PTLAccountClaimVersionEvidenceDependencies,
   type PTLAccountClaimVersionTimeline,
+  type PTLAccountClaimVersionMarketContext,
   type PTLAccountClaimVersionInvestigations,
   type PTLAccountClaimVersionAssurance,
   type PTLAccountClaimVersionGovernance,
@@ -1778,7 +1779,7 @@ function PTLAccountPillarProfileWorkspace({
     loading: boolean;
     analytics: PTLAccountClaimVersionAnalytics | null;
     dependencies: PTLAccountClaimVersionEvidenceDependencies | null;
-    market: Record<string, unknown> | null;
+    market: PTLAccountClaimVersionMarketContext | null;
     events: PTLAccountClaimVersionTimeline | null;
     investigations: PTLAccountClaimVersionInvestigations | null;
     investigationTimeline: PTLAccountClaimVersionInvestigations | null;
