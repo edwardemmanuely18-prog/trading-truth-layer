@@ -127,11 +127,21 @@ BEGIN
     RAISE EXCEPTION 'NOTIFICATIONS_PLATFORM_PROJECTOR_POSTCHECK_FUNCTION_OWNERSHIP_INVALID';
   END IF;
 
-  IF has_function_privilege('PUBLIC','public.ttl_notifications_feedback_append_submission_v2(uuid,uuid,timestamptz)','EXECUTE')
+  IF EXISTS (
+       SELECT 1 FROM pg_proc p
+       CROSS JOIN LATERAL aclexplode(COALESCE(p.proacl,acldefault('f',p.proowner))) a
+        WHERE p.oid=to_regprocedure('public.ttl_notifications_feedback_append_submission_v2(uuid,uuid,timestamptz)')
+          AND a.grantee=0 AND a.privilege_type='EXECUTE'
+     )
      OR has_function_privilege('ttl_app_runtime','public.ttl_notifications_feedback_append_submission_v2(uuid,uuid,timestamptz)','EXECUTE')
      OR has_function_privilege('ttl_notifications_source_projector_worker','public.ttl_notifications_feedback_append_submission_v2(uuid,uuid,timestamptz)','EXECUTE')
      OR has_function_privilege('ttl_notifications_dispatcher_worker','public.ttl_notifications_feedback_append_submission_v2(uuid,uuid,timestamptz)','EXECUTE')
-     OR has_function_privilege('PUBLIC','public.ttl_notifications_feedback_after_submission_v2()','EXECUTE')
+     OR EXISTS (
+       SELECT 1 FROM pg_proc p
+       CROSS JOIN LATERAL aclexplode(COALESCE(p.proacl,acldefault('f',p.proowner))) a
+        WHERE p.oid=to_regprocedure('public.ttl_notifications_feedback_after_submission_v2()')
+          AND a.grantee=0 AND a.privilege_type='EXECUTE'
+     )
      OR has_function_privilege('ttl_app_runtime','public.ttl_notifications_feedback_after_submission_v2()','EXECUTE')
      OR has_function_privilege('ttl_notifications_source_projector_worker','public.ttl_notifications_feedback_after_submission_v2()','EXECUTE')
      OR has_function_privilege('ttl_notifications_dispatcher_worker','public.ttl_notifications_feedback_after_submission_v2()','EXECUTE') THEN
@@ -139,7 +149,12 @@ BEGIN
   END IF;
 
   IF NOT has_function_privilege('ttl_notifications_source_projector_worker','public.ttl_notifications_platform_grant_is_current_v2(uuid,integer,integer)','EXECUTE')
-     OR has_function_privilege('PUBLIC','public.ttl_notifications_platform_grant_is_current_v2(uuid,integer,integer)','EXECUTE')
+     OR EXISTS (
+       SELECT 1 FROM pg_proc p
+       CROSS JOIN LATERAL aclexplode(COALESCE(p.proacl,acldefault('f',p.proowner))) a
+        WHERE p.oid=to_regprocedure('public.ttl_notifications_platform_grant_is_current_v2(uuid,integer,integer)')
+          AND a.grantee=0 AND a.privilege_type='EXECUTE'
+     )
      OR has_function_privilege('ttl_app_runtime','public.ttl_notifications_platform_grant_is_current_v2(uuid,integer,integer)','EXECUTE')
      OR has_function_privilege('ttl_notifications_dispatcher_worker','public.ttl_notifications_platform_grant_is_current_v2(uuid,integer,integer)','EXECUTE')
      OR NOT has_function_privilege('ttl_notifications_source_projector_worker','public.ttl_notifications_source_projector_next_recipient_batch_v2(uuid,uuid,bigint,integer)','EXECUTE')
