@@ -24,7 +24,7 @@ BEGIN
      OR EXISTS (
        SELECT 1 FROM pg_policies
         WHERE schemaname='public'
-          AND tablename IN ('ttl_feedback_items_v1','ttl_feedback_events_v1')
+          AND tablename IN ('ttl_feedback_items_v1','ttl_feedback_events_v1','ttl_feedback_platform_access_grants_v1')
           AND policyname IN (
             'ttl_feedback_platform_notifications_owner_read_items_v2',
             'ttl_feedback_platform_notifications_owner_read_events_v2',
