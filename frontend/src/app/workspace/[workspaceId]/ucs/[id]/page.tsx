@@ -243,7 +243,7 @@ function contractSourceTreatment(
       .map((engine) => displayValue(engine));
     const hasIecRoute = adapterFamilies.includes("INSTITUTIONAL_SOURCE_ADAPTER");
     const treatmentLabels = [
-      providerEngines.length ? "PROVIDER ENGINE ELIGIBILITY" : null,
+      providerEngines.length ? "PROVIDER CONNECTIONS · ENGINE ELIGIBILITY" : null,
       hasIecRoute ? "IEC MAPPING CANDIDATE" : null,
       !providerEngines.length && !hasIecRoute && additionalEngines.length ? "DECLARED ACQUISITION ENGINE" : null,
     ].filter((value): value is string => Boolean(value));
