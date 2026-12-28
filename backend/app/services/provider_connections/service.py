@@ -6629,6 +6629,7 @@ class ProviderConnectionsService:
         # resolve to the hosted process's own 127.0.0.1 endpoint.
         provider_aliases = {
             "metatrader 4", "metatrader4", "mt4",
+            "metatrader 5", "metatrader5", "mt5",
         }
         if provider_key in provider_aliases:
             # Newly created connections always supply their exact
@@ -6657,10 +6658,11 @@ class ProviderConnectionsService:
             if provider_key in provider_aliases:
                 endpoint = adapter_credentials.get("bridge_endpoint")
                 if not endpoint or urlsplit(str(endpoint)).scheme.lower() != "https":
+                    provider_name = "MetaTrader 5" if provider_key in {"metatrader 5", "metatrader5", "mt5"} else "MetaTrader 4"
                     raise ProviderRuntimeUnavailable(
-                        provider="MetaTrader 4",
+                        provider=provider_name,
                         runtime="connection-scoped native Expert Advisor endpoint",
-                        reason="The MT4 compatibility endpoint must use HTTPS.",
+                        reason=f"The {provider_name} Expert Advisor endpoint must use HTTPS.",
                     )
             elif provider_key == "motivewave":
                 requested_mode = str(
