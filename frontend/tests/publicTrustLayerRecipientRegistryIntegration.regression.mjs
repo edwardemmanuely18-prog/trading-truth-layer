@@ -26,7 +26,7 @@ assert(manager.includes("registration.audience_class === audienceClass"), "selec
 assert(manager.includes("onRegistrationSelectRef.current?.(selected)"), "selector must return the exact workspace registration to the grant approver");
 assert(workspace.includes("recipient_identity_attested: true"), "external grant must submit approver attestation");
 assert(workspace.includes("recipient_attestation_reason"), "external grant must submit an attestation reason");
-assert(manager.includes("Optional evidence exception"), "standalone evidence review must remain an exception path");
+assert(manager.includes("Supporting evidence exception review"), "standalone evidence review must remain an exception path");
 assert(manager.includes("event_chain_integrity") && manager.includes("event_count"), "registry governance integrity metadata must be displayed");
 assert(manager.includes("No manual or unverified-reference fallback"), "registry read failure must fail closed");
 
