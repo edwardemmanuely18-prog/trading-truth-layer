@@ -57,7 +57,7 @@ export default function MT5EnrollmentDesktopPanel({
     if (!created || busy) return;
     setBusy(true); setError(""); setNotice("Preparing your private TTLBridge.mq5 artifact…");
     try {
-      await downloadDesktopBridge(workspaceId, created.id, created.bridge_download_url ?? undefined);
+      await downloadDesktopBridge(workspaceId, created.id, created.bridge_download_url ?? undefined, "TTLBridge.mq5");
       setDownloaded(true);
       setNotice("Personalized MQL5 Expert Advisor download started. Install it in MetaTrader 5, allow the TTL HTTPS origin in WebRequest, then attach it to the chart.");
     } catch (caught) {
