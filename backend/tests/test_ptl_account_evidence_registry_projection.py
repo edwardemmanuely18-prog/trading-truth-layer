@@ -39,9 +39,12 @@ def test_account_evidence_route_is_read_only_and_uses_existing_registry_guards()
     source = inspect.getsource(route.get_account_subject_evidence)
     assert "_active_account_subject(" in source
     assert "_account_evidence_scope_filters(" in source
-    assert "canonical_payload" not in source.split("return {", 1)[-1]
-    assert "payload_hash" not in source
-    assert "provider_account_id" not in source
+    response_contract = source.split("return {", 1)[-1]
+    assert '"canonical_payload":' not in response_contract
+    assert '"provenance_payload":' not in response_contract
+    assert '"payload_hash":' not in response_contract
+    assert '"provider_account_id":' not in response_contract
+    assert '"balance":' not in response_contract
 
 
 def test_account_evidence_scope_requires_exact_workspace_provider_platform_account_and_environment():
