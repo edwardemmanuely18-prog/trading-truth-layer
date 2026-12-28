@@ -973,6 +973,81 @@ def set_rls_feedback_access_audit_context(
     return value
 
 
+_FEEDBACK_PLATFORM_AUDIT_EVENT_TYPES = frozenset({
+    "FEEDBACK_TRIAGED",
+    "FEEDBACK_ASSIGNED",
+    "FEEDBACK_INTERNAL_NOTE_ADDED",
+    "FEEDBACK_CUSTOMER_RESPONSE_SENT",
+    "FEEDBACK_DECISION_RECORDED",
+    "FEEDBACK_STATUS_CHANGED",
+    "FEEDBACK_AI_ASSESSMENT_CREATED",
+    "FEEDBACK_AI_ASSESSMENT_REVIEWED",
+    "FEEDBACK_IMPROVEMENT_LINK_CREATED",
+    "FEEDBACK_IMPROVEMENT_LINK_RETIRED",
+})
+
+
+def set_rls_feedback_platform_audit_context(
+    session: Session,
+    *,
+    event_type: str,
+    enabled: bool = True,
+) -> str:
+    """Temporarily permit one allow-listed Feedback Operations PLATFORM audit INSERT.
+
+    The general platform-audit policy is intentionally broader and reserved for
+    platform-owner operations. Feedback staff instead receive this one-shot
+    bridge only after the request has verified the Feedback Centre grant and
+    established the exact operation context. The flag is not stored in
+    Session.info, is never reapplied after transaction rollover, and must be
+    cleared immediately after the single audit row is flushed.
+    """
+    normalized_event_type = str(event_type or "").strip().upper()
+    if normalized_event_type not in _FEEDBACK_PLATFORM_AUDIT_EVENT_TYPES:
+        raise RuntimeError("FEEDBACK_PLATFORM_AUDIT_EVENT_NOT_ALLOWED")
+
+    bind = session.get_bind()
+    if getattr(getattr(bind, "dialect", None), "name", None) != "postgresql":
+        return ""
+
+    if enabled:
+        values = context_values(session)
+        if not values.get("user_id"):
+            raise RuntimeError("FEEDBACK_PLATFORM_AUDIT_REQUIRES_VERIFIED_USER")
+        if values.get("api_client_id"):
+            raise RuntimeError("FEEDBACK_PLATFORM_AUDIT_REQUIRES_INTERNAL_USER")
+        if values.get("feedback_platform_access") != "true":
+            raise RuntimeError("FEEDBACK_PLATFORM_AUDIT_REQUIRES_FEEDBACK_PLATFORM_GRANT")
+        if (
+            values.get("feedback_record_manage") != "true"
+            and values.get("feedback_investigate_access") != "true"
+        ):
+            raise RuntimeError("FEEDBACK_PLATFORM_AUDIT_REQUIRES_OPERATION_GRANT")
+        if (
+            normalized_event_type == "FEEDBACK_CUSTOMER_RESPONSE_SENT"
+            and values.get("feedback_respond_access") != "true"
+        ):
+            raise RuntimeError("FEEDBACK_PLATFORM_AUDIT_REQUIRES_RESPONSE_GRANT")
+        if (
+            normalized_event_type in {
+                "FEEDBACK_AI_ASSESSMENT_CREATED",
+                "FEEDBACK_AI_ASSESSMENT_REVIEWED",
+                "FEEDBACK_INTERNAL_NOTE_ADDED",
+            }
+            and values.get("feedback_investigate_access") != "true"
+        ):
+            raise RuntimeError("FEEDBACK_PLATFORM_AUDIT_REQUIRES_INVESTIGATION_GRANT")
+        if values.get("platform_audit_access") == "true":
+            raise RuntimeError("FEEDBACK_PLATFORM_AUDIT_CANNOT_OVERLAP_PLATFORM_OWNER_AUDIT")
+
+    value = "true" if enabled else ""
+    session.execute(
+        text("SELECT set_config('ttl.platform_audit_access', :value, true)"),
+        {"value": value},
+    )
+    return value
+
+
 def set_rls_platform_user_directory_context(session: Session) -> dict[str, str]:
     """Enable the platform user-directory scope after platform-owner authorization."""
     if not context_values(session).get("user_id"):
