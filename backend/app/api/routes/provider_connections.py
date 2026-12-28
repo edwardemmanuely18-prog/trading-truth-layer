@@ -2000,16 +2000,7 @@ def synchronize_connection(
     )
     operation_id = str(uuid4())
 
-    provider_key = str(connection_context.get("provider") or "").strip().casefold()
-    if provider_key in {"metatrader 5", "metatrader5", "mt5"} and not configuration.get("credential_reference"):
-        return _enqueue_mt5_agent_acquisition(
-            workspace_id=int(workspace_id),
-            connection_id=str(connection_id),
-            connection=persisted_connection,
-            service=service,
-            db=db,
-            actor_user_id=int(current_user.id),
-        )
+
 
     if entitlements_v2_enabled():
         _ensure_connection_engine(db, workspace_id, service, connection_id)
