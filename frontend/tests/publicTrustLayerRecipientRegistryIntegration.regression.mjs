@@ -21,7 +21,7 @@ assert(workspace.includes("issuePTLRecipientGrant"), "existing internal and exte
 assert(api.includes("recipient_user_id") && api.includes("recipient_reference"), "grant API contract must continue distinguishing internal user IDs from external references");
 assert(workspace.includes("recipient_reference: externalReference"), "external grant must remain canonical-reference-bound");
 assert(workspace.includes("hasValidRecipientSelection"), "existing grant eligibility guard must remain");
-assert(manager.includes('["PENDING_VERIFICATION", "VERIFIED"].includes(registration.lifecycle_state)'), "selector must allow pending and verified registrations");
+assert(manager.includes('registration.lifecycle_state === "PENDING_VERIFICATION" || registration.lifecycle_state === "VERIFIED"'), "selector must allow pending and verified registrations");
 assert(manager.includes("registration.audience_class === audienceClass"), "selector must enforce exact audience match");
 assert(manager.includes("onRegistrationSelectRef.current?.(selected)"), "selector must return the exact workspace registration to the grant approver");
 assert(workspace.includes("recipient_identity_attested: true"), "external grant must submit approver attestation");
