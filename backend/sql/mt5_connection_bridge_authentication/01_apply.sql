@@ -19,7 +19,7 @@ AS $function$
        AND p_token_hash IS NOT NULL AND p_token_hash ~ '^[0-9a-f]{64}$'
        AND pc.workspace_id = p_workspace_id
        AND pc.id = p_connection_id
-       AND lower(regexp_replace(btrim(pc.provider), '\\s+', ' ', 'g'))
+       AND lower(regexp_replace(btrim(pc.provider), '[[:space:]]+', ' ', 'g'))
             IN ('metatrader 5', 'metatrader5', 'mt5')
        AND COALESCE(pc.configuration #>> '{bridge,pairing_state}', 'pending')
             NOT IN ('expired', 'revoked', 'not_applicable')
