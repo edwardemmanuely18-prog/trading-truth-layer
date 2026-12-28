@@ -1944,7 +1944,6 @@ def _enqueue_mt5_agent_acquisition(
     )
 
 
-@with_workspace_rls_context
 def _provider_sync_root_cause(exc: BaseException) -> BaseException:
     """Unwrap UEA synchronization wrappers to the original provider failure."""
     current: BaseException = exc
@@ -2001,6 +2000,7 @@ def _provider_sync_http_exception(exc: BaseException) -> HTTPException:
     )
 
 
+@with_workspace_rls_context
 @router.post(
     "/{connection_id}/synchronize",
     dependencies=[Depends(_require_workspace_operator), Depends(require_v2_capability_and_optional_entitlement(EVIDENCE_ACQUISITION_MANAGE, "feature.evidence.acquisition.provider_connections.manage"))],
