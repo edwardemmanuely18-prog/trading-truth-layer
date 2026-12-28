@@ -191,8 +191,7 @@ export default function PublicationGovernanceWorkspace({ workspaceId }: Props) {
       && selectedExternalRegistration.recipient_reference === recipientReference
       && selectedExternalRegistration.audience_class === selectedDisclosure?.audience_class
       && ["PENDING_VERIFICATION", "VERIFIED"].includes(selectedExternalRegistration.lifecycle_state));
-  const recipientAttestationRequired = !isInternalRecipient
-    && selectedExternalRegistration?.lifecycle_state === "PENDING_VERIFICATION";
+  const recipientAttestationRequired = !isInternalRecipient && Boolean(selectedExternalRegistration);
   const recipientAttestationReady = !recipientAttestationRequired
     || (recipientIdentityAttested && recipientAttestationReason.trim().length >= 6);
 
@@ -766,7 +765,7 @@ export default function PublicationGovernanceWorkspace({ workspaceId }: Props) {
                         }
                         if (selectedExternalRegistration.lifecycle_state === "PENDING_VERIFICATION"
                           && (!recipientIdentityAttested || recipientAttestationReason.trim().length < 6)) {
-                          throw new Error("An independent approver attestation and rationale of at least six characters are required for a pending recipient.");
+                          throw new Error("An independent approver attestation and rationale of at least six characters are required for every external recipient grant.");
                         }
                         issued = await issuePTLRecipientGrant(workspaceId, publication.publication_id, {
                           ...grantBase,
