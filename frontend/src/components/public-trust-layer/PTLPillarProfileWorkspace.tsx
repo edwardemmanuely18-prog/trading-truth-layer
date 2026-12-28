@@ -2042,7 +2042,7 @@ function PTLAccountPillarProfileWorkspace({
             <div className="flex flex-wrap items-center justify-between gap-2"><strong className="text-xs">{formatPresentationText(claim.name)}</strong><span className="text-[9px] text-slate-500">Claim {claim.claim_number ?? claim.claim_id} · v{claim.version_number}</span></div>
             <div className="mt-1 flex flex-wrap gap-1.5"><StatusPill>{formatPresentationText(claim.lifecycle)}</StatusPill><StatusPill>{formatPresentationText(claim.visibility)}</StatusPill><StatusPill>{formatPresentationText(claim.account_scope_attribution)}</StatusPill></div>
             <p className="mt-1 text-[10px] text-slate-500">{formatPresentationText(claim.claim_type)} · {formatPresentationText(claim.mapping_basis)}</p>
-            {claim.mapping_evidence_types?.length ? <p className="mt-1 text-[10px] text-slate-600">Required evidence: {claim.mapping_evidence_types.map(formatPresentationText).join(", ")}</p> : null}
+            {claim.mapping_evidence_types?.length ? <p className="mt-1 text-[10px] text-slate-600">Required evidence: {claim.mapping_evidence_types.map((value) => formatPresentationText(value)).join(", ")}</p> : null}
             {claim.mapping_assertion_terms?.length ? <p className="mt-1 text-[10px] text-slate-600">Assertion match: {claim.mapping_assertion_terms.join(", ")}</p> : null}
           </button>
         ))}
