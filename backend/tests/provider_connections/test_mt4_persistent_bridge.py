@@ -276,6 +276,7 @@ input string Environment = "";
 input string BridgeToken = "";
 input string WorkspaceId = "";
 input string ConnectionId = "";
+input string ConnectionName = "";
 """
     rendered = render_mql4_bridge(
         template=template,
@@ -284,12 +285,14 @@ input string ConnectionId = "";
         endpoint="https://trading-truth-layer.onrender.com/api/evidence-acquisition/mt4-bridge",
         workspace_id=41,
         connection_id="41:MetaTrader 4:Live Main",
+        connection_name="MT4 Live",
     )
 
     assert 'input string BridgeURL = "https://trading-truth-layer.onrender.com/api/evidence-acquisition/mt4-bridge";' in rendered
     assert 'input string Environment = "production";' in rendered
     assert 'input string WorkspaceId = "41";' in rendered
     assert 'input string ConnectionId = "41:MetaTrader 4:Live Main";' in rendered
+    assert 'input string ConnectionName = "MT4 Live";' in rendered
     assert 'input string BridgeToken = "pairing-token-with-more-than-thirty-two-characters";' in rendered
     assert "password" not in rendered.lower()
 
