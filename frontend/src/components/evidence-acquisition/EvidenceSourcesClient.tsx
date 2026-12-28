@@ -315,11 +315,21 @@ function ProviderCard({
           <h3 className="mt-1 break-words text-sm font-semibold text-slate-950">{providerLabel(source.name)}</h3>
           <p className="mt-0.5 text-[10px] text-slate-500">{source.provider_type || "Provider type not reported"}</p>
         </div>
-        <StatusPill label={source.registry_registered ? "Runtime registered" : "Not runtime-registered"} tone={source.registry_registered ? "success" : "warning"} />
+        <StatusPill
+          label={source.catalogue_registered ? "Catalogue supported" : "Outside catalogue"}
+          tone={source.catalogue_registered ? "info" : "neutral"}
+        />
       </div>
 
       <div className="mt-3 flex flex-wrap gap-2">
-        <StatusPill label={source.certified ? "Adapter certified" : "Not certified"} tone={source.certified ? "info" : "neutral"} />
+        <StatusPill
+          label={source.registry_registered ? "Runtime registered" : "Runtime not registered"}
+          tone={source.registry_registered ? "success" : "warning"}
+        />
+        <StatusPill
+          label={source.certified ? "Adapter certified" : "Certification not recorded"}
+          tone={source.certified ? "success" : "neutral"}
+        />
         <StatusPill label={connectionDescription} tone={connectionTone} />
       </div>
 
