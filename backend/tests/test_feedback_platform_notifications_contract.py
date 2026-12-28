@@ -13,6 +13,7 @@ def test_platform_feedback_notification_migration_is_additive_and_recipient_scop
     assert "CREATE TABLE public.ttl_platform_notifications_v2" in apply
     assert "ttl_feedback_platform_notifications_owner_read_items_v2" in apply
     assert "ttl_feedback_platform_notifications_owner_read_events_v2" in apply
+    assert "ttl_feedback_platform_notifications_owner_read_grants_v2" in apply
     assert "ENABLE ROW LEVEL SECURITY" in apply
     assert "FORCE ROW LEVEL SECURITY" in apply
     assert "recipient_user_id = NULLIF(current_setting('ttl.user_id', true),'')::integer" in apply
