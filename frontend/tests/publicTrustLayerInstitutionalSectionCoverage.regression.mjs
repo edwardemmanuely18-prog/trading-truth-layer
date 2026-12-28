@@ -61,6 +61,11 @@ assert.ok(presentation.includes('label="Leverage"'));
 assert.ok(presentation.includes('label="Limited-risk account"'));
 assert.ok(presentation.includes('label="French-risk classification"'));
 assert.ok(presentation.includes('label="Provider account access rights"'));
+const accountAccessRightsField = presentation.slice(
+  presentation.indexOf('label="Provider account access rights"'),
+  presentation.indexOf('title="Formal mandate and permission declarations not present in matched evidence"'),
+);
+assert.ok(accountAccessRightsField.includes('.replaceAll("_", " ")'), "provider account access-rights values render spaces instead of underscores");
 assert.ok(presentation.includes("It is not a TTL workspace role, authorized user or ownership declaration."));
 assert.ok(!presentation.includes('<DataField label="Subject record version"'));
 
