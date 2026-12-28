@@ -70,10 +70,10 @@ def issue_published_report_file_grant(
             _validate_workspace_actor,
         )
 
+        _validate_workspace_actor(db, workspace_id=workspace_id, actor_user_id=issuer_user_id)
         binding = get_published_report_distribution_binding_v2(
             db, workspace_id=workspace_id, review_id=publication_review_id,
         )
-        _validate_workspace_actor(db, workspace_id=workspace_id, actor_user_id=issuer_user_id)
         if (
             getattr(assessment, "source_type", None) != "ALLOCATOR_DUE_DILIGENCE_REPORT"
             or getattr(assessment, "aiv2_verification_status", None) != "VERIFIED"
