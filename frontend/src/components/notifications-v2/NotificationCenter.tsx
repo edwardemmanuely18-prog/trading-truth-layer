@@ -30,7 +30,7 @@ import type {
   NotificationSeverity,
 } from "../../lib/notifications-v2-api";
 import { ApiError } from "../../lib/api";
-import { formatWorkspaceDateTime } from "../../lib/workspace-time";
+import { formatNotificationUtcTimestamp } from "../../lib/notifications-v2-time";
 import { useWorkspaceTime } from "../WorkspaceTimeProvider";
 
 type Props = { workspaceId: number };
@@ -68,14 +68,7 @@ function severityClass(value: NotificationSeverity | null): string {
 }
 
 function formatTimestamp(value: string, locale: string, dateFormat: string): string {
-  const formatted = formatWorkspaceDateTime(
-    value,
-    "UTC",
-    { dateStyle: "medium", timeStyle: "short" },
-    locale,
-    dateFormat,
-  );
-  return `${formatted} UTC`;
+  return formatNotificationUtcTimestamp(value, locale, dateFormat);
 }
 
 function errorMessage(error: unknown): string {
