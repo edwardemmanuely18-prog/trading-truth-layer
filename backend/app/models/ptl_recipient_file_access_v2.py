@@ -13,7 +13,7 @@ from app.core.db import Base
 
 
 class PTLArtifactAccessRequestV2(Base):
-    """Immutable request binding one verified recipient to one artifact version."""
+    """Immutable request or distribution authorization bound to one recipient and exact artifact version."""
 
     __tablename__ = "ttl_ptl_artifact_access_requests_v2"
     __table_args__ = (
