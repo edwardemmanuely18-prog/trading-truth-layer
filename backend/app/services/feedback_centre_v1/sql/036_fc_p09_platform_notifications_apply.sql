@@ -20,7 +20,16 @@ BEGIN
     RAISE EXCEPTION 'FC_P09_REQUIRED_OBJECT_OR_SAFE_RUNTIME_ROLE_MISSING';
   END IF;
   IF to_regclass('public.ttl_platform_notifications_v2') IS NOT NULL
-     OR to_regprocedure('public.ttl_feedback_notifications_publish_submission_v2(uuid)') IS NOT NULL THEN
+     OR to_regprocedure('public.ttl_feedback_notifications_publish_submission_v2(uuid)') IS NOT NULL
+     OR EXISTS (
+       SELECT 1 FROM pg_policies
+        WHERE schemaname='public'
+          AND tablename IN ('ttl_feedback_items_v1','ttl_feedback_events_v1')
+          AND policyname IN (
+            'ttl_feedback_platform_notifications_owner_read_items_v2',
+            'ttl_feedback_platform_notifications_owner_read_events_v2'
+          )
+     ) THEN
     RAISE EXCEPTION 'FC_P09_PARTIAL_OR_PRIOR_INSTALLATION_FOUND_RECONCILE_FIRST';
   END IF;
 END
@@ -75,6 +84,19 @@ CREATE INDEX ix_ttl_platform_notifications_recipient_created_v2
 CREATE INDEX ix_ttl_platform_notifications_recipient_unread_v2
   ON public.ttl_platform_notifications_v2(recipient_user_id, created_at DESC)
   WHERE recipient_state='UNREAD';
+
+-- FORCE RLS also applies to table owners. The SECURITY DEFINER publisher
+-- therefore receives explicit SELECT-only owner policies on its two canonical
+-- source tables; application roles receive no additional source-table access.
+CREATE POLICY ttl_feedback_platform_notifications_owner_read_items_v2
+ON public.ttl_feedback_items_v1
+FOR SELECT TO neondb_owner
+USING (true);
+
+CREATE POLICY ttl_feedback_platform_notifications_owner_read_events_v2
+ON public.ttl_feedback_events_v1
+FOR SELECT TO neondb_owner
+USING (true);
 
 ALTER TABLE public.ttl_platform_notifications_v2 ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.ttl_platform_notifications_v2 FORCE ROW LEVEL SECURITY;
