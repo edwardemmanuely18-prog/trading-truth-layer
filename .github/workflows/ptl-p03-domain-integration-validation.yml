@@ -23,6 +23,8 @@ on:
       - "frontend/src/lib/ptl-pillar-profiles.ts"
       - "frontend/src/components/public-trust-layer/PTLPillarProfileWorkspace.tsx"
       - "frontend/src/lib/public-trust-layer-api.ts"
+      - "frontend/src/app/workspace/**/ucs/**/page.tsx"
+      - "frontend/tests/ucsClaimQuestionsAndEvidenceSourceAttribution.regression.mjs"
       - "frontend/tests/ptlPillarProfiles.regression.mjs"
       - ".github/workflows/ptl-p03-domain-integration-validation.yml"
 
@@ -113,6 +115,9 @@ jobs:
 
       - name: Run twelve-pillar profile and P03 integration regression
         run: node tests/ptlPillarProfiles.regression.mjs
+
+      - name: Run UCS claim question and evidence-source attribution regression
+        run: node tests/ucsClaimQuestionsAndEvidenceSourceAttribution.regression.mjs
 
       - name: Build Next.js production application
         run: npm run build
