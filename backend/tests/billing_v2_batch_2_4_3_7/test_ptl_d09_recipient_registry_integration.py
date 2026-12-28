@@ -205,3 +205,25 @@ def test_controlled_writer_sql_is_workspace_actor_bound_and_removes_direct_runti
     assert "SET TRANSACTION READ ONLY" in postcheck
     assert "has_any_column_privilege" in postcheck
     assert "pg_trigger" in postcheck and "v_resolver_owner" in postcheck
+
+def test_recipient_grant_idempotency_uses_portable_json_string_accessor():
+    from sqlalchemy import Column, JSON, MetaData, Table, select
+    from sqlalchemy.dialects import postgresql
+    from sqlalchemy.dialects.postgresql import JSONB
+
+    json_type = JSON().with_variant(JSONB, "postgresql")
+    events = Table(
+        "ttl_ptl_publication_governance_events_v2",
+        MetaData(),
+        Column("event_payload", json_type),
+    )
+    statement = select(events).where(
+        events.c.event_payload["request_fingerprint"].as_string() == "fingerprint"
+    )
+    compiled = str(statement.compile(dialect=postgresql.dialect()))
+    assert "->>" in compiled
+
+    service = _read("backend/app/services/public_trust_layer_v2/services/publication_governance_service.py")
+    issue = service.split("def issue_recipient_grant(", 1)[1].split("def revoke_recipient_grant(", 1)[0]
+    assert issue.count('.as_string() == request_fingerprint') == 2
+    assert ".astext" not in issue
