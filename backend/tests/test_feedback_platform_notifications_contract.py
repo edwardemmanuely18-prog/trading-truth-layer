@@ -116,3 +116,71 @@ def test_platform_audience_preflight_fails_closed_before_partial_or_unsafe_apply
     assert "CREATE TABLE" not in preflight.upper()
     assert "ALTER TABLE" not in preflight.upper()
     assert "CREATE POLICY" not in preflight.upper()
+
+
+
+def test_customer_visible_staff_replies_publish_safe_workspace_notifications():
+    preflight = (FC_SQL / "038_fc_p10_customer_reply_notifications_preflight_read_only.sql").read_text()
+    apply = (FC_SQL / "039_fc_p10_customer_reply_notifications_apply.sql").read_text()
+    postcheck = (FC_SQL / "040_fc_p10_customer_reply_notifications_postcheck_read_only.sql").read_text()
+
+    # Preflight and postcheck are inspection-only and require the shared inbox.
+    assert "FC_P10_CUSTOMER_REPLY_NOTIFICATION_PREFLIGHT=PASS" in preflight
+    assert "CREATE " not in preflight.upper()
+    assert "ALTER " not in preflight.upper()
+    assert "INSERT " not in preflight.upper()
+    assert "UPDATE " not in preflight.upper()
+    assert "FC_P10_CUSTOMER_REPLY_NOTIFICATION_POSTCHECK=PASS" in postcheck
+    assert "CREATE " not in postcheck.upper()
+    assert "ALTER " not in postcheck.upper()
+    assert "GRANT " not in postcheck.upper()
+
+    # The publisher is a fixed-search-path SECURITY DEFINER owned by the DB owner.
+    assert "CREATE OR REPLACE FUNCTION public.ttl_notifications_publish_feedback_customer_response_v2" in apply
+    assert "SECURITY DEFINER" in apply
+    assert "SET search_path TO 'pg_catalog','public'" in apply
+    assert "ALTER FUNCTION public.ttl_notifications_publish_feedback_customer_response_v2" in apply
+    assert "FROM PUBLIC,ttl_app_runtime" in apply
+    assert "CREATE TRIGGER trg_ttl_notifications_after_feedback_staff_response_v2" in apply
+    assert "WHEN (NEW.author_kind='TTL_STAFF' AND NEW.visibility_class='CUSTOMER_VISIBLE')" in apply
+
+    # Recipient identity and content classification come only from the source item/message.
+    assert "i.submitter_user_id" in apply
+    assert "m.author_user_id" in apply
+    assert "m.author_kind" in apply
+    assert "m.visibility_class" in apply
+    assert "m.created_at" in apply
+    assert "v_author_kind IS DISTINCT FROM 'TTL_STAFF'" in apply
+    assert "v_visibility_class IS DISTINCT FROM 'CUSTOMER_VISIBLE'" in apply
+    assert "v_submitter_user_id=p_actor_user_id" in apply
+
+    # The receipt is deterministic and the inbox targets only the original submitter.
+    assert "'feedback-response:' || p_message_id::text" in apply
+    assert "'FEEDBACK_CUSTOMER_RESPONSE_SENT'" in apply
+    assert "'INTERNAL_USER',p_actor_user_id::text" in apply
+    assert "nobody" not in apply.lower()
+    assert "v_submitter_user_id" in apply
+    assert "m.user_id=v_submitter_user_id" in apply
+    assert "COALESCE(wp.notifications_enabled,true)" in apply
+    assert "COALESCE(wp.in_app_enabled,true)" in apply
+    assert "COALESCE(up.in_app_enabled,true)" in apply
+    assert "'TTL staff replied to your feedback'" in apply
+    assert "A reply is available for feedback " in apply
+
+    # Message bodies never enter notification receipt or inbox content, and no
+    # email outbox is written by this in-app-only notification contract.
+    assert "body_text" not in apply.lower()
+    assert "ttl_notification_delivery_outbox_v2" not in apply
+    assert "email_delivery" not in apply.lower()
+    assert "INTO public.ttl_notifications_inbox_v2" in apply
+    assert "ON CONFLICT (workspace_id,receipt_id,recipient_user_id) DO NOTHING" in apply
+
+    # Existing customer-visible TTL staff replies are backfilled through the
+    # same idempotent publisher before the transaction commits.
+    assert "DO $fc_p10_backfill$" in apply
+    assert "WHERE m.author_kind='TTL_STAFF'" in apply
+    assert "AND m.visibility_class='CUSTOMER_VISIBLE'" in apply
+    assert "PERFORM public.ttl_notifications_publish_feedback_customer_response_v2(" in apply
+    assert "v_missing_receipts<>0" in postcheck
+    assert "v_missing_inbox<>0" in postcheck
+    assert "ttl.notifications_inbox_v2" not in postcheck.lower() or "ttl_notifications_inbox_v2" in postcheck
