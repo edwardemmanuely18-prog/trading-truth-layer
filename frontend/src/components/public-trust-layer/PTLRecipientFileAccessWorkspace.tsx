@@ -324,7 +324,7 @@ export default function PTLRecipientFileAccessWorkspace({ workspaceId }: Props) 
               This action uses the existing Workspace Owner and report-publication permission. It does not create another approval workflow, modify the published summary, or enable public PDF access.
             </div>
             <div className="mt-3">
-              <EntitlementActionGate workspaceId={workspaceId} entitlementKey="feature.public_trust.page.publication_sharing_disclosure_governance.access">
+              <EntitlementActionGate workspaceId={workspaceId} entitlementKey="feature.public_trust.institutional_reports.publish">
                 <button type="button" className={primaryClass} onClick={issueGrant} disabled={submitting || !selectedRegistrationId || !purpose.trim()}>
                   <ShieldCheck className="h-3.5 w-3.5" /> Authorize private download
                 </button>
