@@ -1,101 +1,64 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
-
 import pytest
 
-from app.services.evidence_acquisition.desktop_trading_engine.adapters import mt5_adapter
-from app.services.provider_connections.models import (
-    ConnectionEnvironment,
-    ConnectionHealth,
-    ConnectionStatus,
-    ProviderConnection,
-)
-from app.services.provider_connections.persistence.memory import MemoryConnectionPersistence
-from app.services.provider_connections.registry import ConnectionRegistry
-from app.services.provider_connections.service import ProviderConnectionsService
+from app.services.evidence_acquisition.desktop_trading_engine.adapters.mt5_adapter import MT5Adapter
 
 
-def _mt5_connection() -> ProviderConnection:
-    return ProviderConnection(
-        id="mt5-hosted-runtime-test",
-        workspace_id=41,
-        connection_name="MT5 desktop account",
-        provider="MetaTrader 5",
-        engine="desktop_trading_engine",
-        environment=ConnectionEnvironment.LIVE,
-        configuration={"provider_source_context_id": "psc-existing"},
-        status=ConnectionStatus.DISCONNECTED,
-        health=ConnectionHealth.UNKNOWN,
-        verified=False,
-        connected=False,
+def test_mt5_adapter_builds_connection_scoped_https_bridge_without_broker_credentials():
+    adapter = MT5Adapter.from_connection_config(
+        credentials={
+            "bridge_endpoint": "https://www.tradingtruthlayer.com/api/evidence-acquisition/mt5-bridge",
+            "pairing_token": "x" * 48,
+            "mt5_workspace_id": "41",
+            "mt5_connection_id": "41:MetaTrader 5:Demo",
+        },
+        environment="demo",
     )
-
-
-def test_provider_connection_read_paths_hydrate_without_native_mt5(monkeypatch):
-    monkeypatch.setattr(mt5_adapter, "mt5", None)
-
-    persistence = MemoryConnectionPersistence()
-    persistence.save(_mt5_connection())
-    registry = ConnectionRegistry()
-    service = ProviderConnectionsService(
-        registry=registry,
-        persistence=persistence,
-    )
-
-    rows = service.connections(41)
-    assert len(rows) == 1
-    assert rows[0]["provider"] == "MetaTrader 5"
-    assert rows[0]["connected"] is False
-
-    assert service.activity(41) == {
-        "total": 1,
-        "connected": 0,
-        "disconnected": 1,
-        "failed": 0,
-        "synchronizing": 0,
-    }
-
-    overview = service.overview(41)
-    assert overview.summary["configured_connections"] == 1
-    assert overview.summary["healthy_connections"] == 0
-    assert overview.engines["desktop"].configured_connections == 1
-
-    runtime = registry.get("mt5-hosted-runtime-test")
-    assert runtime.provider.connected is False
-
-    # Explicit operational use still fails closed with the supported-platform
-    # message. The read-only list/overview hydration must not initialize MT5.
-    with pytest.raises(RuntimeError, match="MetaTrader 5 desktop integration is unavailable"):
-        service._load_workspace_connections(41, connect=True)
-
-
-def test_mt5_adapter_defers_unavailable_runtime_error_until_operation(monkeypatch):
-    monkeypatch.setattr(mt5_adapter, "mt5", None)
-
-    adapter = mt5_adapter.MT5Adapter(
-        login=123456,
-        password="not-used-in-this-test",
-        server="test-server",
-    )
-
     assert adapter.provider_name == "MetaTrader 5"
-    assert adapter.provider_version == "unavailable"
-    assert adapter.is_connected() is False
-    adapter.disconnect()  # Cleanup is harmless when the native runtime is absent.
+    assert adapter.bridge.endpoint.endswith("/mt5-bridge")
+    assert adapter.bridge.workspace_id == 41
+    assert adapter.bridge.connection_id == "41:MetaTrader 5:Demo"
+    assert adapter.bridge.pairing_token == "x" * 48
+    assert adapter.login_id is None
+    assert adapter.password is None
 
-    with pytest.raises(RuntimeError, match="MetaTrader 5 desktop integration is unavailable"):
-        adapter.connect()
 
-    with pytest.raises(RuntimeError, match="MetaTrader 5 desktop integration is unavailable"):
-        adapter.get_verification_snapshot()
-
-    with pytest.raises(RuntimeError, match="MetaTrader 5 desktop integration is unavailable"):
-        adapter.acquire()
-
-    with pytest.raises(RuntimeError, match="MetaTrader 5 desktop integration is unavailable"):
-        adapter.acquire_scoped_deals(
-            account_id="123456",
-            start_time=datetime(2025, 1, 1, tzinfo=UTC),
-            end_time=datetime(2025, 1, 2, tzinfo=UTC),
+@pytest.mark.parametrize(
+    "forbidden",
+    [
+        {"login": "12345678"},
+        {"password": "broker-secret"},
+        {"account": "12345678"},
+        {"account_id": "12345678"},
+        {"server": "Broker-Live"},
+        {"terminal_path": "C:/Program Files/MetaTrader 5/terminal64.exe"},
+    ],
+)
+def test_mt5_adapter_rejects_broker_credentials_and_terminal_paths(forbidden):
+    with pytest.raises(ValueError, match="must remain inside the authenticated terminal"):
+        MT5Adapter.from_connection_config(
+            credentials={
+                "bridge_endpoint": "https://www.tradingtruthlayer.com/api/evidence-acquisition/mt5-bridge",
+                "pairing_token": "x" * 48,
+                "mt5_workspace_id": "41",
+                "mt5_connection_id": "41:MetaTrader 5:Demo",
+                **forbidden,
+            },
+            environment="demo",
         )
+
+
+def test_mt5_adapter_does_not_connect_until_explicit_lifecycle_call():
+    adapter = MT5Adapter.from_connection_config(
+        credentials={
+            "bridge_endpoint": "https://www.tradingtruthlayer.com/api/evidence-acquisition/mt5-bridge",
+            "pairing_token": "x" * 48,
+            "mt5_workspace_id": "41",
+            "mt5_connection_id": "41:MetaTrader 5:Demo",
+        },
+        environment="demo",
+    )
+    assert adapter.is_connected() is False
+    adapter.disconnect()
+    assert adapter.is_connected() is False
