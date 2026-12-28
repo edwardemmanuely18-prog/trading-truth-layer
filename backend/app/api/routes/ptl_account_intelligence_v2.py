@@ -1565,6 +1565,7 @@ def get_account_claim_version_evidence_assurance(
     db: Session = Depends(get_db), ucs: Any = Depends(get_ucs_service),
     _ptl_access: Any = Depends(_PTL_SUBJECT_READ),
     _ptl_page_access: Any = Depends(_PTL_PROFILE_PAGE),
+    _claims_page_access: Any = Depends(_PTL_CLAIMS_PAGE),
     _claims_access: Any = Depends(_CLAIMS_READ),
 ) -> dict[str, Any]:
     claim, _account, verified = _account_exact_claim_version(
