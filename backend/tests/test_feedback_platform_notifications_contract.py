@@ -56,7 +56,9 @@ def test_shared_feedback_publisher_uses_the_canonical_submission_event_and_safe_
     assert "ttl_notifications_publish_feedback_submission_v2" in apply_shared
     assert "e.event_id=p_event_id" in apply_shared
     assert "e.event_code='SUBMITTED'" in apply_shared
+    assert "SELECT i.feedback_id,i.workspace_id,i.submitter_user_id" in apply_shared
     assert "e.actor_kind='CUSTOMER'" in apply_shared
+    assert "e.actor_user_id=v_item.submitter_user_id" in apply_shared
     assert "e.visibility_class='CUSTOMER_VISIBLE'" in apply_shared
     assert "v_item.workflow_status <> 'RECEIVED'" in apply_shared
     assert "SECURITY DEFINER" in apply_shared
