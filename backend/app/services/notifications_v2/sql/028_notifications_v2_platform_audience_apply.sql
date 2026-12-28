@@ -204,40 +204,72 @@ BEGIN
       actor_kind,actor_id,severity,visibility_class,correlation_id,causation_id,
       safe_context_json,payload_sha256
     )
-    SELECT DISTINCT ON (l.source_domain,l.source_event_id)
-      'PLATFORM',NULL,l.source_domain,l.source_event_id,1,
-      l.source_event_type,l.source_entity_type,l.source_entity_id,l.occurred_at,
+    SELECT DISTINCT ON (
+      l.source_domain,
+      COALESCE('feedback-submitted:' || submitted.event_id::text,l.source_event_id)
+    )
+      'PLATFORM',NULL,l.source_domain,
+      COALESCE('feedback-submitted:' || submitted.event_id::text,l.source_event_id),
+      1,l.source_event_type,l.source_entity_type,l.source_entity_id,
+      COALESCE(submitted.occurred_at,l.occurred_at),
       'SERVICE','feedback_centre_legacy_migration','INFO','PLATFORM_INTERNAL',
       l.source_entity_id,l.source_event_id,'{}'::jsonb,
       encode(sha256(convert_to(
-        l.source_domain || '|' || l.source_event_id || '|' ||
-        l.source_entity_id || '|' || l.occurred_at::text,'UTF8'
+        l.source_domain || '|' ||
+        COALESCE('feedback-submitted:' || submitted.event_id::text,l.source_event_id) || '|' ||
+        l.source_entity_id || '|' ||
+        COALESCE(submitted.occurred_at,l.occurred_at)::text,'UTF8'
       )),'hex')
     FROM public.ttl_platform_notifications_v2 l
+    LEFT JOIN LATERAL (
+      SELECT e.event_id,e.occurred_at
+        FROM public.ttl_feedback_events_v1 e
+       WHERE e.feedback_id::text=l.source_entity_id
+         AND e.event_code='SUBMITTED'
+         AND e.actor_kind='CUSTOMER'
+         AND e.visibility_class='CUSTOMER_VISIBLE'
+       ORDER BY e.occurred_at,e.event_id
+       LIMIT 1
+    ) submitted ON true
     WHERE l.source_domain='feedback_centre'
       AND l.source_event_type='FEEDBACK_SUBMITTED'
       AND l.source_entity_type='feedback_item'
-    ORDER BY l.source_domain,l.source_event_id,l.created_at
+    ORDER BY
+      l.source_domain,
+      COALESCE('feedback-submitted:' || submitted.event_id::text,l.source_event_id),
+      l.created_at
     ON CONFLICT (source_domain,source_event_id) WHERE scope_kind='PLATFORM' DO NOTHING;
 
     INSERT INTO public.ttl_notifications_inbox_v2 (
-      notification_id,scope_kind,workspace_id,receipt_id,recipient_user_id,
+      scope_kind,workspace_id,receipt_id,recipient_user_id,
       template_key,title_text,summary_text,in_app_visible,recipient_state,
       created_at,read_at,archived_at,updated_at
     )
     SELECT
-      l.notification_id,'PLATFORM',NULL,r.receipt_id,l.recipient_user_id,
+      'PLATFORM',NULL,r.receipt_id,l.recipient_user_id,
       'platform_notice_v1',l.title_text,l.summary_text,true,l.recipient_state,
       l.created_at,l.read_at,l.archived_at,l.updated_at
     FROM public.ttl_platform_notifications_v2 l
+    LEFT JOIN LATERAL (
+      SELECT e.event_id
+        FROM public.ttl_feedback_events_v1 e
+       WHERE e.feedback_id::text=l.source_entity_id
+         AND e.event_code='SUBMITTED'
+         AND e.actor_kind='CUSTOMER'
+         AND e.visibility_class='CUSTOMER_VISIBLE'
+       ORDER BY e.occurred_at,e.event_id
+       LIMIT 1
+    ) submitted ON true
     JOIN public.ttl_notification_event_receipts_v2 r
       ON r.scope_kind='PLATFORM'
      AND r.source_domain=l.source_domain
-     AND r.source_event_id=l.source_event_id
+     AND r.source_event_id=COALESCE(
+       'feedback-submitted:' || submitted.event_id::text,l.source_event_id
+     )
     WHERE l.source_domain='feedback_centre'
       AND l.source_event_type='FEEDBACK_SUBMITTED'
       AND l.source_entity_type='feedback_item'
-    ON CONFLICT DO NOTHING;
+    ON CONFLICT (receipt_id,recipient_user_id) WHERE scope_kind='PLATFORM' DO NOTHING;
 
     -- The legacy table, rows, policies and old function remain for historical inspection.
   END IF;
