@@ -168,10 +168,10 @@ def _claim_assertion_text(claim: Any) -> str:
 def account_pillar_mappings_for_claim(claim: Any) -> tuple[dict[str, Any], ...]:
     """Return assertion- and requirement-specific Account pillar relevance.
 
-    Claim type is a candidate filter only. A mapping requires at least one
-    declared evidence requirement in the pillar's domain evidence class, or
-    explicit assertion language in the canonical claim. This is relevance
-    routing, not evidence eligibility, sufficiency, verification or assessment.
+    Claim type is a candidate filter only. A mapping requires BOTH an explicit
+    assertion match and at least one REQUIRED+PRIMARY evidence requirement in
+    the pillar's domain evidence class. This is relevance routing, not evidence
+    eligibility, sufficiency, verification or assessment.
     """
     specification = getattr(claim, "specification", None)
     claim_type = _token(getattr(specification, "claim_type", None))
@@ -185,7 +185,7 @@ def account_pillar_mappings_for_claim(claim: Any) -> tuple[dict[str, Any], ...]:
             continue
         matched_evidence = sorted(evidence_types.intersection(contract["evidence_types"]))
         matched_terms = sorted(term for term in contract["terms"] if term in assertion_text)
-        if not matched_evidence and not matched_terms:
+        if not matched_evidence or not matched_terms:
             continue
         mappings.append({
             "pillar_number": pillar_number,
