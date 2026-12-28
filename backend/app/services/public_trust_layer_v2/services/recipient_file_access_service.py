@@ -300,84 +300,7 @@ def decide_file_access_request(db: Session, *, workspace_id: int, request_id: UU
         raise
 
 
-def _verified_published_report_rows(
-    db: Session,
-    *,
-    integrity_session: Session,
-    workspace_id: int,
-) -> list[dict[str, Any]]:
-    """Return exact allocator PDF versions whose publication ledger and AIV2 proof are valid."""
-    rows = db.execute(text("""
-        SELECT
-            r.review_id,
-            r.public_report_id,
-            r.ptl_artifact_id,
-            r.ptl_artifact_version,
-            r.source_classification,
-            r.integrity_artifact_id,
-            r.integrity_artifact_version,
-            r.integrity_manifest_sha256,
-            a.artifact_type,
-            a.title,
-            a.classification,
-            a.file_name,
-            a.media_type,
-            a.content_sha256,
-            a.byte_length
-        FROM public.ttl_ptl_report_publication_reviews_v2 r
-        JOIN public.ttl_ptl_report_publication_review_events_v2 e1
-          ON e1.workspace_id=r.workspace_id AND e1.review_id=r.review_id AND e1.event_sequence=1
-        JOIN public.ttl_ptl_report_publication_review_events_v2 e2
-          ON e2.workspace_id=r.workspace_id AND e2.review_id=r.review_id AND e2.event_sequence=2
-        JOIN public.ttl_ptl_report_publication_review_events_v2 e3
-          ON e3.workspace_id=r.workspace_id AND e3.review_id=r.review_id AND e3.event_sequence=3
-        JOIN public.ttl_ptl_artifacts_v2 a
-          ON a.workspace_id=r.workspace_id
-         AND a.artifact_id=r.ptl_artifact_id
-         AND a.artifact_version=r.ptl_artifact_version
-        WHERE r.workspace_id=:workspace_id
-          AND r.source_type='ALLOCATOR_DUE_DILIGENCE_REPORT'
-          AND r.report_type='ALLOCATOR_DUE_DILIGENCE_REPORT'
-          AND r.ptl_artifact_id IS NOT NULL
-          AND r.ptl_artifact_version IS NOT NULL
-          AND r.source_classification=a.classification
-          AND r.integrity_artifact_id=a.integrity_artifact_id
-          AND r.integrity_artifact_version=a.integrity_artifact_version
-          AND r.integrity_manifest_sha256=a.integrity_manifest_sha256
-          AND e1.event_type='SUBMITTED'
-          AND e1.actor_user_id=r.submitted_by_user_id
-          AND e2.event_type='DECISION_RECORDED'
-          AND e2.approval_stage='DISCLOSURE_REVIEW'
-          AND e2.decision='APPROVED'
-          AND e3.event_type='DECISION_RECORDED'
-          AND e3.approval_stage='PUBLICATION_AUTHORIZATION'
-          AND e3.decision='APPROVED'
-          AND e2.actor_user_id<>r.submitted_by_user_id
-          AND e3.actor_user_id<>r.submitted_by_user_id
-          AND e3.actor_user_id<>e2.actor_user_id
-          AND (SELECT count(*) FROM public.ttl_ptl_report_publication_review_events_v2 ev
-                WHERE ev.workspace_id=r.workspace_id AND ev.review_id=r.review_id)=3
-          AND EXISTS (
-              SELECT 1 FROM public.ttl_public_report_registry_events_v2 p
-               WHERE p.workspace_id=r.workspace_id
-                 AND p.report_id=r.public_report_id AND p.event_type='PUBLISHED'
-          )
-          AND NOT EXISTS (
-              SELECT 1 FROM public.ttl_public_report_registry_events_v2 p
-               WHERE p.workspace_id=r.workspace_id
-                 AND p.report_id=r.public_report_id AND p.event_type='REVOKED'
-          )
-          AND a.artifact_type='ALLOCATOR_DUE_DILIGENCE_REPORT'
-          AND a.intended_audience='ALLOCATOR'
-          AND a.purpose_code='ALLOCATOR_DUE_DILIGENCE'
-          AND a.classification IN ('CONFIDENTIAL','RESTRICTED')
-          AND a.artifact_status='GENERATED_INTERNAL_PREVIEW'
-          AND a.publication_authorized IS FALSE
-          AND a.external_access_enabled IS FALSE
-          AND a.media_type='application/pdf'
-          AND lower(a.file_name) LIKE '%.pdf'
-          AND a.integrity_artifact_id IS NOT NULL
-          AND a.integrity_manifest_sha256 ~ '^[0-9a-f]{64}
+def revoke_file_access_grant(db: Session, *, workspace_id: int, grant_id: UUID,
                              actor_user_id: int, reason: str) -> dict[str, Any]:
     reason = str(reason or "").strip()
     if not reason or len(reason) > 2000:
@@ -432,27 +355,102 @@ def consume_file_access_token(
         db.rollback()
         raise
 
+_PRIVATE_REPORT_DISTRIBUTION_ELIGIBILITY_SQL = text("""
+SELECT
+    r.review_id,
+    r.public_report_id,
+    r.ptl_artifact_id,
+    r.ptl_artifact_version,
+    r.source_classification,
+    r.integrity_artifact_id,
+    r.integrity_artifact_version,
+    r.integrity_manifest_sha256,
+    a.artifact_type,
+    a.title,
+    a.classification,
+    a.file_name,
+    a.media_type,
+    a.content_sha256,
+    a.byte_length
+FROM public.ttl_ptl_report_publication_reviews_v2 r
+JOIN public.ttl_ptl_report_publication_review_events_v2 e1
+  ON e1.workspace_id=r.workspace_id AND e1.review_id=r.review_id AND e1.event_sequence=1
+JOIN public.ttl_ptl_report_publication_review_events_v2 e2
+  ON e2.workspace_id=r.workspace_id AND e2.review_id=r.review_id AND e2.event_sequence=2
+JOIN public.ttl_ptl_report_publication_review_events_v2 e3
+  ON e3.workspace_id=r.workspace_id AND e3.review_id=r.review_id AND e3.event_sequence=3
+JOIN public.ttl_ptl_artifacts_v2 a
+  ON a.workspace_id=r.workspace_id
+ AND a.artifact_id=r.ptl_artifact_id
+ AND a.artifact_version=r.ptl_artifact_version
+WHERE r.workspace_id=:workspace_id
+  AND r.source_type='ALLOCATOR_DUE_DILIGENCE_REPORT'
+  AND r.report_type='ALLOCATOR_DUE_DILIGENCE_REPORT'
+  AND r.ptl_artifact_id IS NOT NULL
+  AND r.ptl_artifact_version IS NOT NULL
+  AND r.source_classification=a.classification
+  AND r.integrity_artifact_id=a.integrity_artifact_id
+  AND r.integrity_artifact_version=a.integrity_artifact_version
+  AND r.integrity_manifest_sha256=a.integrity_manifest_sha256
+  AND e1.event_type='SUBMITTED'
+  AND e1.actor_user_id=r.submitted_by_user_id
+  AND e2.event_type='DECISION_RECORDED'
+  AND e2.approval_stage='DISCLOSURE_REVIEW'
+  AND e2.decision='APPROVED'
+  AND e3.event_type='DECISION_RECORDED'
+  AND e3.approval_stage='PUBLICATION_AUTHORIZATION'
+  AND e3.decision='APPROVED'
+  AND e2.actor_user_id<>r.submitted_by_user_id
+  AND e3.actor_user_id<>r.submitted_by_user_id
+  AND e3.actor_user_id<>e2.actor_user_id
+  AND (
+      SELECT count(*)
+      FROM public.ttl_ptl_report_publication_review_events_v2 ev
+      WHERE ev.workspace_id=r.workspace_id AND ev.review_id=r.review_id
+  )=3
+  AND EXISTS (
+      SELECT 1
+      FROM public.ttl_public_report_registry_events_v2 p
+      WHERE p.workspace_id=r.workspace_id
+        AND p.report_id=r.public_report_id
+        AND p.event_type='PUBLISHED'
+  )
+  AND NOT EXISTS (
+      SELECT 1
+      FROM public.ttl_public_report_registry_events_v2 p
+      WHERE p.workspace_id=r.workspace_id
+        AND p.report_id=r.public_report_id
+        AND p.event_type='REVOKED'
+  )
+  AND a.artifact_type='ALLOCATOR_DUE_DILIGENCE_REPORT'
+  AND a.intended_audience='ALLOCATOR'
+  AND a.purpose_code='ALLOCATOR_DUE_DILIGENCE'
+  AND a.classification IN ('CONFIDENTIAL','RESTRICTED')
+  AND a.artifact_status='GENERATED_INTERNAL_PREVIEW'
+  AND a.publication_authorized IS FALSE
+  AND a.external_access_enabled IS FALSE
+  AND a.media_type='application/pdf'
+  AND lower(a.file_name) LIKE '%.pdf'
+  AND a.integrity_artifact_id IS NOT NULL
+  AND a.integrity_manifest_sha256 ~ '^[0-9a-f]{64}$'
+ORDER BY a.title, r.ptl_artifact_version DESC
+""")
 
-__all__ = [
-    "PTLFileAccessError",
-    "create_file_access_request",
-    "list_file_access_requests",
-    "decide_file_access_request",
-    "list_private_report_distribution_eligible_reports",
-    "list_private_report_distribution_grants",
-    "issue_private_report_distribution_grant",
-    "revoke_file_access_grant",
-    "consume_file_access_token",
-]
 
-        ORDER BY a.title, r.ptl_artifact_version DESC
-    """), {"workspace_id": int(workspace_id)}).mappings().all()
+def _verified_published_report_rows(
+    db: Session,
+    *,
+    integrity_session: Session,
+    workspace_id: int,
+) -> list[dict[str, Any]]:
+    """Return exact allocator PDF versions whose publication ledger and AIV2 proof are valid."""
+    rows = db.execute(
+        _PRIVATE_REPORT_DISTRIBUTION_ELIGIBILITY_SQL,
+        {"workspace_id": int(workspace_id)},
+    ).mappings().all()
 
     eligible: list[dict[str, Any]] = []
     for row in rows:
-        # Reuse the canonical publication-ledger hash-chain verifier. The SQL
-        # filters below narrow candidates, but they are not a substitute for
-        # authenticating the complete immutable three-event approval chain.
         try:
             review_ledger, review_events = _load_review(
                 db,
@@ -461,6 +459,7 @@ __all__ = [
             )
         except (PTLReportReviewConflict, PTLReportReviewNotFound):
             continue
+
         if (
             len(review_events) != 3
             or _status_from_events(review_events) != "APPROVED_FOR_PUBLICATION"
@@ -472,9 +471,11 @@ __all__ = [
             or str(review_ledger["source_classification"]) != str(row["source_classification"])
             or str(review_ledger["integrity_artifact_id"]) != str(row["integrity_artifact_id"])
             or int(review_ledger["integrity_artifact_version"]) != int(row["integrity_artifact_version"])
-            or str(review_ledger["integrity_manifest_sha256"]).lower() != str(row["integrity_manifest_sha256"]).lower()
+            or str(review_ledger["integrity_manifest_sha256"]).lower()
+                != str(row["integrity_manifest_sha256"]).lower()
         ):
             continue
+
         try:
             proof = verify_registered_artifact(
                 integrity_session,
@@ -498,15 +499,19 @@ __all__ = [
             )
         except ArtifactIntegrityVerificationError:
             continue
+
         if (
             proof.get("verification_status") != "VERIFIED"
             or proof.get("signature_valid") is not True
             or proof.get("signing_key_trusted_at_issuance") is not True
-            or str(proof.get("manifest_sha256") or "").lower() != str(row["integrity_manifest_sha256"]).lower()
-            or str(proof.get("content_sha256") or "").lower() != str(row["content_sha256"]).lower()
+            or str(proof.get("manifest_sha256") or "").lower()
+                != str(row["integrity_manifest_sha256"]).lower()
+            or str(proof.get("content_sha256") or "").lower()
+                != str(row["content_sha256"]).lower()
             or int(proof.get("byte_length") or -1) != int(row["byte_length"])
         ):
             continue
+
         eligible.append({
             "publication_review_id": str(row["review_id"]),
             "public_report_id": str(row["public_report_id"]),
@@ -533,6 +538,7 @@ __all__ = [
                 "signing_key_trusted_at_issuance": True,
             },
         })
+
     return eligible
 
 
@@ -543,9 +549,15 @@ def list_private_report_distribution_eligible_reports(
     workspace_id: int,
 ) -> dict[str, Any]:
     reports = _verified_published_report_rows(
-        db, integrity_session=integrity_session, workspace_id=workspace_id
+        db,
+        integrity_session=integrity_session,
+        workspace_id=workspace_id,
     )
-    return {"workspace_id": int(workspace_id), "items": reports, "count": len(reports)}
+    return {
+        "workspace_id": int(workspace_id),
+        "items": reports,
+        "count": len(reports),
+    }
 
 
 def list_private_report_distribution_grants(
@@ -555,7 +567,10 @@ def list_private_report_distribution_grants(
     limit: int = 200,
 ) -> dict[str, Any]:
     return list_file_access_requests(
-        db, workspace_id=workspace_id, request_status="DIRECT_AUTHORIZED", limit=limit
+        db,
+        workspace_id=workspace_id,
+        request_status="DIRECT_AUTHORIZED",
+        limit=limit,
     )
 
 
@@ -575,13 +590,21 @@ def issue_private_report_distribution_grant(
         raise PTLFileAccessError("A distribution purpose of 1–1,000 characters is required.")
     if isinstance(validity_minutes, bool) or not 1 <= int(validity_minutes) <= 15:
         raise PTLFileAccessError("Grant validity must be between 1 and 15 minutes.")
+
     try:
         reports = _verified_published_report_rows(
-            db, integrity_session=integrity_session, workspace_id=workspace_id
+            db,
+            integrity_session=integrity_session,
+            workspace_id=workspace_id,
         )
-        report = next((item for item in reports if item["publication_review_id"] == str(review_id)), None)
+        report = next(
+            (item for item in reports if item["publication_review_id"] == str(review_id)),
+            None,
+        )
         if report is None:
-            raise PTLFileAccessError("The exact report is not currently cleared for private distribution.")
+            raise PTLFileAccessError(
+                "The exact report is not currently cleared for private distribution."
+            )
         artifact = report["artifact"]
 
         registration = (
@@ -604,7 +627,10 @@ def issue_private_report_distribution_grant(
             or not registration.evidence_reference
             or not re.fullmatch(r"[0-9a-f]{64}", str(registration.evidence_sha256 or "").lower())
         ):
-            raise PTLFileAccessError("Recipient identity is not independently verified and active.")
+            raise PTLFileAccessError(
+                "Recipient identity is not independently verified and active."
+            )
+
         entity = (
             db.query(PTLRecipientEntityV2)
             .filter(PTLRecipientEntityV2.recipient_entity_id == registration.recipient_entity_id)
@@ -661,6 +687,7 @@ def issue_private_report_distribution_grant(
             payload={"expires_at": expires_at.isoformat()},
         )
         db.commit()
+
         return {
             "request_id": str(request_id),
             "request_status": "DIRECT_AUTHORIZED",
@@ -670,67 +697,24 @@ def issue_private_report_distribution_grant(
             "token_expires_in_seconds": int(validity_minutes) * 60,
             "publication_review": report["publication_review"],
             "artifact": artifact,
-            "delivery_notice": "Send the one-time token and registered recipient reference through an approved out-of-band channel. The token is shown only once.",
+            "delivery_notice": (
+                "Send the one-time token and registered recipient reference through an "
+                "approved out-of-band channel. The token is shown only once."
+            ),
         }
     except Exception:
         db.rollback()
         raise
 
 
-def revoke_file_access_grant(db: Session, *, workspace_id: int, grant_id: UUID,
-                             actor_user_id: int, reason: str) -> dict[str, Any]:
-    reason = str(reason or "").strip()
-    if not reason or len(reason) > 2000:
-        raise PTLFileAccessError("A revocation reason is required.")
-    try:
-        # The database function locks the request before the grant, updates
-        # only an unused capability, and appends the immutable audit event.
-        result = db.execute(
-            text("SELECT public.ttl_ptl_revoke_recipient_file_grant_v2(:workspace_id,:grant_id,:actor_user_id,:reason)"),
-            {"workspace_id": workspace_id, "grant_id": str(grant_id),
-             "actor_user_id": actor_user_id, "reason": reason},
-        ).scalar_one_or_none()
-        if result is not True and str(result).lower() not in {"true", "1"}:
-            raise PTLFileAccessError("File access grant was not found or is already terminal.")
-        db.commit()
-        return {"grant_id": str(grant_id), "revoked": True}
-    except Exception:
-        db.rollback()
-        raise
-
-
-def consume_file_access_token(
-    db: Session, *, token: str, recipient_reference: str
-) -> dict[str, Any] | None:
-    raw = str(token or "").strip()
-    if len(raw) < 40 or len(raw) > 256:
-        return None
-    try:
-        normalized_reference = normalize_recipient_reference(
-            recipient_reference, audience_class="ALLOCATOR"
-        )
-    except Exception:
-        return None
-    try:
-        # The database hashes both raw values inside SECURITY DEFINER code.
-        # The runtime role never submits a stored token hash as a bearer.
-        value = db.execute(
-            text("SELECT public.ttl_ptl_consume_recipient_file_grant_v2(:recipient_file_token,:recipient_reference)"),
-            {"recipient_file_token": raw, "recipient_reference": normalized_reference},
-        ).scalar_one_or_none()
-        if value is None:
-            db.rollback()
-            return None
-        row = value if isinstance(value, dict) else json.loads(value)
-        if not isinstance(row, dict):
-            db.rollback()
-            return None
-        # Deliberately leave this transaction open. The caller must establish
-        # workspace RLS scope, read and hash-check the exact file, then commit.
-        return row
-    except Exception:
-        db.rollback()
-        raise
-
-
-__all__ = ["PTLFileAccessError", "create_file_access_request", "list_file_access_requests", "decide_file_access_request", "revoke_file_access_grant", "consume_file_access_token"]
+__all__ = [
+    "PTLFileAccessError",
+    "create_file_access_request",
+    "list_file_access_requests",
+    "decide_file_access_request",
+    "list_private_report_distribution_eligible_reports",
+    "list_private_report_distribution_grants",
+    "issue_private_report_distribution_grant",
+    "revoke_file_access_grant",
+    "consume_file_access_token",
+]
