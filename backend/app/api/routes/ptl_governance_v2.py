@@ -558,6 +558,7 @@ def get_ptl_recipient_identity_documents(
     registration_id: UUID,
     db: Session = Depends(get_db),
     access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.recipient_registry.registrations.list")),
+    _page_gate=Depends(_PTL_GOVERNANCE_PAGE),
 ):
     """List metadata only; never expose storage references or original bytes."""
     try:
