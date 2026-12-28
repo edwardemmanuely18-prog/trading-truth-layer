@@ -105,6 +105,12 @@ jobs:
           python -m pip install -r requirements.txt
           python -m pip install pytest
 
+      - name: Prepare desktop adapter test environment
+        run: |
+          # Desktop adapter conftest requires an environment file even when
+          # the selected tests use deterministic fake bridges and no live MT5.
+          touch .env.testing
+
       - name: Run Provider Connections regression tests
         run: |
           python -m pytest \
