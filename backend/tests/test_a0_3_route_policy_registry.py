@@ -955,7 +955,7 @@ def test_feedback_centre_routes_are_feature_gated_and_inventoried():
         row for row in inventory["routes"]
         if row.get("module") == "app.api.routes.feedback_centre_v1"
     ]
-    assert len(feedback) == 37
+    assert len(feedback) == 39
 
     customer = [row for row in feedback if row["security_class"] == "workspace_user"]
     platform = [row for row in feedback if row["authorization_scope"] == "platform_feedback_manage_grant"]
@@ -964,6 +964,9 @@ def test_feedback_centre_routes_are_feature_gated_and_inventoried():
     assert all(row["coverage_status"] == "existing_v2_dependency_review" for row in customer)
     assert all(row["resolved_dependency_names"] == ["require_v2_workspace_access"] for row in customer)
     assert all(row["coverage_status"] == "auth_route_contract_review_required" for row in platform)
+    notification_routes = [row for row in platform if "/notifications" in row["path"]]
+    assert len(notification_routes) == 2
+    assert all(row["authorization_scope"] == "platform_feedback_triage_grant" for row in notification_routes)
     p05 = [row for row in feedback if "/intelligence/" in row["path"]]
     assert len(p05) == 6
     by_path = {row["path"]: row for row in p05}
@@ -989,8 +992,8 @@ def test_feedback_centre_routes_are_feature_gated_and_inventoried():
     }
     actual_operations = {(row["method"], row["path"]) for row in platform}
     assert expected_operations.issubset(actual_operations)
-    assert inventory["route_registration_count"] == 779
-    assert inventory["unique_method_path_count"] == 775
+    assert inventory["route_registration_count"] == 781
+    assert inventory["unique_method_path_count"] == 777
 
 
 def test_fc_p06_product_improvement_routes_are_submitter_or_grant_scoped():
@@ -1009,8 +1012,8 @@ def test_fc_p06_product_improvement_routes_are_submitter_or_grant_scoped():
     assert next(row for row in staff if row["method"] == "GET")["authorization_scope"] == "platform_feedback_investigate_grant"
     assert all(row["authorization_scope"] == "platform_feedback_investigate_grant+platform_feedback_manage_grant"
                for row in staff if row["method"] == "POST")
-    assert inventory["route_registration_count"] == 779
-    assert inventory["unique_method_path_count"] == 775
+    assert inventory["route_registration_count"] == 781
+    assert inventory["unique_method_path_count"] == 777
 
 
 def test_ptl_recipient_file_access_route_inventory_keeps_workspace_and_bearer_boundaries():
