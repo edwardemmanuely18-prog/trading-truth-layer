@@ -3132,6 +3132,7 @@ export type PTLRecipientRegistration = {
   lifecycle_state: PTLRecipientRegistrationState;
   identity_assurance_level: "DECLARED" | "DOCUMENTED" | "REGISTRY_CONFIRMED";
   evidence_source_type: string | null;
+  evidence_version: number | null;
   evidence_reference_fingerprint: string | null;
   evidence_sha256: string | null;
   created_by_user_id: number;
