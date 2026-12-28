@@ -362,6 +362,7 @@ export default function RecipientRegistryManager({
       if (!providerSourceContextId) {
         throw new Error("The selected evidence has no linked Provider Source Context. It cannot be used for recipient verification.");
       }
+      setDocumentIdentityAttested(false);
       setSelectedEvidence({
         canonicalEvidenceId: reference,
         evidenceVersion: version,
@@ -435,6 +436,7 @@ export default function RecipientRegistryManager({
       setDocumentReason("");
       setEvidenceMode("DOCUMENTARY_EVIDENCE");
       setAssurance("DOCUMENTED");
+      setDocumentIdentityAttested(false);
       setSelectedEvidence({
         canonicalEvidenceId: result.canonical_evidence_id,
         evidenceVersion: result.evidence_version,
@@ -504,6 +506,7 @@ export default function RecipientRegistryManager({
     if (document.lifecycle !== "REGISTERED") return;
     setAssurance("DOCUMENTED");
     setEvidenceMode("DOCUMENTARY_EVIDENCE");
+    setDocumentIdentityAttested(false);
     setSelectedEvidence({
       canonicalEvidenceId: document.canonical_evidence_id,
       evidenceVersion: document.evidence_version,
@@ -890,6 +893,7 @@ export default function RecipientRegistryManager({
                                   className={evidenceMode === "EVIDENCE_REGISTRY" ? primaryButtonClass : buttonClass}
                                   onClick={() => {
                                     setEvidenceMode("EVIDENCE_REGISTRY");
+                                    setDocumentIdentityAttested(false);
                                     clearEvidenceSelection();
                                     setAssurance(registration.registry_authority?.trim() && registration.external_registry_reference?.trim() ? "REGISTRY_CONFIRMED" : "DOCUMENTED");
                                     void searchEvidenceForRegistration(registration);
@@ -903,6 +907,7 @@ export default function RecipientRegistryManager({
                                   className={evidenceMode === "DOCUMENTARY_EVIDENCE" ? primaryButtonClass : buttonClass}
                                   onClick={() => {
                                     setEvidenceMode("DOCUMENTARY_EVIDENCE");
+                                    setDocumentIdentityAttested(false);
                                     setAssurance("DOCUMENTED");
                                     clearEvidenceSelection();
                                     void loadRecipientDocuments(registration);
