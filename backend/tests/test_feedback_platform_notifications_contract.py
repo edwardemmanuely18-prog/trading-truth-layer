@@ -33,7 +33,10 @@ def test_feedback_alerts_use_shared_notifications_v2_storage():
 
     # If the legacy projection exists, import its recipient state and keep it.
     assert "INSERT INTO public.ttl_notifications_inbox_v2" in apply_shared
-    assert "l.notification_id" in apply_shared
+    # Allocate new shared inbox IDs rather than copying legacy UUIDs into the
+    # globally keyed Notifications V2 table; preserve recipient state/timestamps.
+    assert "l.notification_id" not in apply_shared
+    assert "notification_id,scope_kind" not in apply_shared
     assert "l.recipient_state" in apply_shared
     assert "DROP TABLE" not in apply_shared.upper()
     assert "DROP TRIGGER IF EXISTS trg_ttl_feedback_notifications_after_submission_v2" in apply_shared
