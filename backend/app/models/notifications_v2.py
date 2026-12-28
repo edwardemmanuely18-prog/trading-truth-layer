@@ -65,8 +65,8 @@ class NotificationEventReceiptV2(Base):
             name="ck_ttl_notification_event_source_entity_id_v2",
         ),
         CheckConstraint(
-            "(scope_kind='WORKSPACE' AND visibility_class='WORKSPACE_INTERNAL') OR "
-            "(scope_kind='PLATFORM' AND visibility_class='PLATFORM_INTERNAL')",
+            "(scope_kind='WORKSPACE' AND workspace_id IS NOT NULL AND visibility_class='WORKSPACE_INTERNAL') OR "
+            "(scope_kind='PLATFORM' AND workspace_id IS NULL AND visibility_class='PLATFORM_INTERNAL')",
             name="ck_ttl_notification_event_visibility_v2",
         ),
         CheckConstraint(
