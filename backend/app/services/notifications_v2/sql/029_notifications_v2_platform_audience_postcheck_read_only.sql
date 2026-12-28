@@ -11,6 +11,8 @@ DECLARE
   v_trigger_count integer;
   v_old_trigger_count integer;
   v_publisher_owner text;
+  v_visibility_owner text;
+  v_platform_visibility_execute boolean;
   v_platform_receipt_policy boolean;
   v_platform_inbox_select_policy boolean;
   v_platform_inbox_update_policy boolean;
@@ -83,6 +85,16 @@ BEGIN
    WHERE p.oid=to_regprocedure(
      'public.ttl_notifications_publish_feedback_submission_v2(uuid,uuid,timestamptz)'
    );
+  SELECT pg_get_userbyid(p.proowner) INTO v_visibility_owner
+    FROM pg_proc p
+   WHERE p.oid=to_regprocedure(
+     'public.ttl_notifications_platform_receipt_visible_to_current_user_v2(uuid)'
+   );
+  SELECT has_function_privilege(
+    'ttl_app_runtime',
+    'public.ttl_notifications_platform_receipt_visible_to_current_user_v2(uuid)',
+    'EXECUTE'
+  ) INTO v_platform_visibility_execute;
 
   IF NOT COALESCE(v_receipt_rls,false) OR NOT COALESCE(v_receipt_force_rls,false)
      OR NOT COALESCE(v_inbox_rls,false) OR NOT COALESCE(v_inbox_force_rls,false)
@@ -94,6 +106,13 @@ BEGIN
      OR v_trigger_count <> 1
      OR v_old_trigger_count <> 0
      OR v_publisher_owner IS DISTINCT FROM 'neondb_owner'
+     OR v_visibility_owner IS DISTINCT FROM 'neondb_owner'
+     OR NOT v_platform_visibility_execute
+     OR has_function_privilege(
+       'PUBLIC',
+       'public.ttl_notifications_platform_receipt_visible_to_current_user_v2(uuid)',
+       'EXECUTE'
+     )
      OR NOT has_table_privilege('ttl_app_runtime','public.ttl_notification_event_receipts_v2','SELECT')
      OR NOT has_table_privilege('ttl_app_runtime','public.ttl_notifications_inbox_v2','SELECT')
      OR NOT has_column_privilege('ttl_app_runtime','public.ttl_notifications_inbox_v2','recipient_state','UPDATE')
