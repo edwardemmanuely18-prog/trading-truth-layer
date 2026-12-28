@@ -29,7 +29,7 @@ from app.services.institutional_source_topology.persistence import (
     WorkspaceAccountSourceBindingModel,
 )
 from app.services.public_trust_layer_v2.account_intelligence import (
-    account_pillar_numbers_for_claim_type,
+    account_pillar_mappings_for_claim,
     canonical_account_pillars,
     classify_account_claim_scope,
     safe_account_claim_projection,
@@ -603,10 +603,8 @@ def get_account_subject_claims(
         if attribution is None:
             continue
 
-        pillar_numbers = account_pillar_numbers_for_claim_type(
-            claim.specification.claim_type
-        )
-        if not pillar_numbers:
+        pillar_mappings = account_pillar_mappings_for_claim(claim)
+        if not pillar_mappings:
             continue
 
         is_direct = attribution in {
@@ -614,11 +612,13 @@ def get_account_subject_claims(
             "DIRECT_ACCOUNT_SCOPE_LEGACY_UNIQUE",
         }
         projection_target = direct_by_pillar if is_direct else contextual_by_pillar
-        for pillar_number in pillar_numbers:
+        for mapping in pillar_mappings:
+            pillar_number = int(mapping["pillar_number"])
             projected = safe_account_claim_projection(
                 claim,
                 attribution=attribution,
                 account_pillar_number=pillar_number,
+                mapping=mapping,
             )
             projection_target[pillar_number].append(projected)
 
