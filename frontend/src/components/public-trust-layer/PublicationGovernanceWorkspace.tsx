@@ -35,6 +35,7 @@ import {
   type PTLPublicationGovernanceDetail,
   type PTLPurposeCode,
   type PTLRecipientGrantIssueResult,
+  type PTLRecipientRegistration,
 } from "@/lib/public-trust-layer-api";
 // TTL-PTL-RECIPIENT-REGISTRY-WORKSPACE-V5
 import RecipientRegistryManager from "./RecipientRegistryManager";
@@ -144,6 +145,9 @@ export default function PublicationGovernanceWorkspace({ workspaceId }: Props) {
   const [purpose, setPurpose] = useState<PTLPurposeCode>("ALLOCATOR_DUE_DILIGENCE");
   const [permittedFields, setPermittedFields] = useState<string[]>(["display_name"]);
   const [recipientReference, setRecipientReference] = useState("");
+  const [selectedExternalRegistration, setSelectedExternalRegistration] = useState<PTLRecipientRegistration | null>(null);
+  const [recipientIdentityAttested, setRecipientIdentityAttested] = useState(false);
+  const [recipientAttestationReason, setRecipientAttestationReason] = useState("");
   const [selectedRecipientUserId, setSelectedRecipientUserId] = useState("");
   const [workspaceMembers, setWorkspaceMembers] = useState<WorkspaceMemberV2[]>([]);
   const [membersLoading, setMembersLoading] = useState(false);
@@ -183,7 +187,14 @@ export default function PublicationGovernanceWorkspace({ workspaceId }: Props) {
   );
   const hasValidRecipientSelection = isInternalRecipient
     ? Boolean(selectedInternalMember && !membersLoading && !memberLoadError)
-    : /^PTLR-[A-F0-9]{24}$/i.test(recipientReference.trim());
+    : Boolean(selectedExternalRegistration
+      && selectedExternalRegistration.recipient_reference === recipientReference
+      && selectedExternalRegistration.audience_class === selectedDisclosure?.audience_class
+      && ["PENDING_VERIFICATION", "VERIFIED"].includes(selectedExternalRegistration.lifecycle_state));
+  const recipientAttestationRequired = !isInternalRecipient
+    && selectedExternalRegistration?.lifecycle_state === "PENDING_VERIFICATION";
+  const recipientAttestationReady = !recipientAttestationRequired
+    || (recipientIdentityAttested && recipientAttestationReason.trim().length >= 6);
 
   useEffect(() => {
     let cancelled = false;
@@ -694,10 +705,39 @@ export default function PublicationGovernanceWorkspace({ workspaceId }: Props) {
                     value={recipientReference}
                     onChange={(nextReference) => {
                       setRecipientReference(nextReference);
+                      setSelectedExternalRegistration(null);
+                      setRecipientIdentityAttested(false);
+                      setRecipientAttestationReason("");
+                      setGrantResult(null);
+                      setGrantReferenceToDeliver("");
+                    }}
+                    onRegistrationSelect={(registration) => {
+                      setSelectedExternalRegistration(registration);
+                      setRecipientIdentityAttested(false);
+                      setRecipientAttestationReason("");
                       setGrantResult(null);
                       setGrantReferenceToDeliver("");
                     }}
                   />
+                )}
+                {!isInternalRecipient && selectedExternalRegistration && (
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                    <div className="text-xs font-semibold text-slate-800">Recipient identity attestation</div>
+                    {recipientAttestationRequired ? (
+                      <div className="mt-2 space-y-2">
+                        <p className="text-[11px] leading-5 text-slate-600">Confirm that the registered institution is the exact intended recipient for this audience and disclosure. Your authenticated approver identity and rationale will be bound to the immutable grant and recipient event. The registration creator cannot attest their own entry.</p>
+                        <label className="flex items-start gap-2 text-xs leading-5 text-slate-800">
+                          <input type="checkbox" checked={recipientIdentityAttested} onChange={(event) => setRecipientIdentityAttested(event.target.checked)} className="mt-1 h-4 w-4 rounded border-slate-300" />
+                          I attest that I have independently checked the legal identity, audience classification and intended disclosure recipient.
+                        </label>
+                        <label className="block text-xs font-medium text-slate-700">Attestation rationale
+                          <textarea rows={2} maxLength={2000} value={recipientAttestationReason} onChange={(event) => setRecipientAttestationReason(event.target.value)} className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs" placeholder="State the basis for identifying this registered institution as the intended recipient." />
+                        </label>
+                      </div>
+                    ) : (
+                      <p className="mt-1 text-[11px] leading-5 text-slate-600">This registration is already verified. The grant remains bound to its current registration version and existing verification evidence.</p>
+                    )}
+                  </div>
                 )}
                 <label className="block text-xs font-medium text-slate-700">Grant expiry
                   <input type="datetime-local" value={grantExpiry} onChange={(event) => setGrantExpiry(event.target.value)} className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 px-3 text-sm" />
@@ -721,19 +761,27 @@ export default function PublicationGovernanceWorkspace({ workspaceId }: Props) {
                         referenceToDeliver = `TTL-INTERNAL-USER:${workspaceId}:${selectedInternalMember.user_id}`;
                       } else {
                         const externalReference = recipientReference.trim().toUpperCase();
-                        if (!/^PTLR-[A-F0-9]{24}$/.test(externalReference)) {
-                          throw new Error("Select an active, independently verified Recipient Registry entry matching this disclosure audience.");
+                        if (!selectedExternalRegistration || selectedExternalRegistration.recipient_reference !== externalReference) {
+                          throw new Error("Select a current recipient registration from the workspace Recipient Registry.");
+                        }
+                        if (selectedExternalRegistration.lifecycle_state === "PENDING_VERIFICATION"
+                          && (!recipientIdentityAttested || recipientAttestationReason.trim().length < 6)) {
+                          throw new Error("An independent approver attestation and rationale of at least six characters are required for a pending recipient.");
                         }
                         issued = await issuePTLRecipientGrant(workspaceId, publication.publication_id, {
                           ...grantBase,
                           recipient_reference: externalReference,
+                          ...(selectedExternalRegistration.lifecycle_state === "PENDING_VERIFICATION" ? {
+                            recipient_identity_attested: recipientIdentityAttested,
+                            recipient_attestation_reason: recipientAttestationReason.trim(),
+                          } : {}),
                         });
                         referenceToDeliver = externalReference;
                       }
                       setGrantResult(issued);
                       setGrantReferenceToDeliver(referenceToDeliver);
                     }, "recipientGrant")}
-                    disabled={busy || !isPublished || !selectedDisclosure || !grantExpiry || !hasValidRecipientSelection}
+                    disabled={busy || !isPublished || !selectedDisclosure || !grantExpiry || !hasValidRecipientSelection || !recipientAttestationReady}
                   >
                     {disclosureActionFeedback?.action === "recipientGrant" && disclosureActionFeedback.tone === "info" ? (
                       <><RefreshCw className="mr-2 h-3.5 w-3.5 animate-spin" /> Issuing recipient grant...</>
@@ -750,7 +798,7 @@ export default function PublicationGovernanceWorkspace({ workspaceId }: Props) {
                 )}
                 {isPublished && !isInternalRecipient && !hasValidRecipientSelection && (
                   <p role="note" className="text-[11px] leading-5 text-slate-500">
-                    External recipient grants require an active, independently verified Recipient Registry entry matching this disclosure audience. Manual or unverified references are not accepted.
+                    Select an active workspace registration matching this disclosure audience. Pending registrations are attested by a different authorized approver as part of this grant decision; manual references are not accepted.
                   </p>
                 )}
                 {grantResult && (
