@@ -10,7 +10,7 @@ BEGIN
     IF current_database() <> 'neondb'
        OR current_user <> 'neondb_owner'
        OR session_user <> 'neondb_owner'
-       OR current_setting('neon.branch_id', true) IS DISTINCT FROM 'br-round-dust-al1pfdjf'
+       OR current_setting('neon.branch_id', true) IS DISTINCT FROM 'br-wandering-sky-alilqrvr'
        OR current_setting('neon.project_id', true) IS DISTINCT FROM 'delicate-cake-62865462' THEN
         RAISE EXCEPTION 'PTL_RECIPIENT_DOCUMENTARY_APPLY_TARGET_OR_ROLE_MISMATCH';
     END IF;
