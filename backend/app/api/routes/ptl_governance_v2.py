@@ -474,6 +474,7 @@ def post_ptl_recipient_registration_verify_documentary(
             evidence_version=payload.evidence_version,
             evidence_sha256=payload.evidence_sha256,
             reason=payload.reason,
+            documentary_identity_attested=payload.documentary_identity_attested,
             integrity_runtime=integrity_runtime,
         )
     except (PTLGovernanceNotFound, PTLGovernanceConflict, PTLGovernanceValidationError) as exc:
