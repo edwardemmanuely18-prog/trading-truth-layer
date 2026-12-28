@@ -800,6 +800,8 @@ def post_ptl_private_report_distribution_grant(
         raise HTTPException(status_code=409, detail={"code": "ptl_distribution_publication_conflict", "message": str(exc)}) from exc
     except PTLReportReviewError as exc:
         raise HTTPException(status_code=503, detail={"code": "ptl_distribution_review_unavailable", "message": "The published-report authorization ledger is temporarily unavailable."}) from exc
+    except PublicReportSourceUnavailable as exc:
+        raise HTTPException(status_code=503, detail={"code": "ptl_distribution_aiv2_unavailable", "message": "The exact AIV2 record could not be verified at this time."}) from exc
     except PublicReportSourceAdapterError as exc:
         raise HTTPException(status_code=409, detail={"code": "ptl_distribution_source_rejected", "message": str(exc)}) from exc
     except PTLGovernanceConflict as exc:
