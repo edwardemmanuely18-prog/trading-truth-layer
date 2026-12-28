@@ -537,6 +537,8 @@ def reject_recipient_identity_document(
     )
     if registration is None:
         raise PTLGovernanceNotFound("Recipient registration was not found in this workspace.")
+    if int(registration.created_by_user_id) == int(actor_user_id):
+        raise PTLGovernanceConflict("The recipient registration creator cannot independently reject its identity documents.")
     evidence = (
         db.query(EvidenceRegistryModel)
         .filter(
@@ -558,6 +560,22 @@ def reject_recipient_identity_document(
         raise PTLGovernanceNotFound("The document is not attached to this recipient registration.")
     if int(document.get("uploaded_by_user_id") or 0) in {0, int(actor_user_id)}:
         raise PTLGovernanceConflict("The uploader cannot review or reject their own documentary evidence.")
+    inspected = (
+        db.query(PTLWorkspaceRecipientEventV2)
+        .filter(
+            PTLWorkspaceRecipientEventV2.workspace_id == workspace_id,
+            PTLWorkspaceRecipientEventV2.registration_id == registration_id,
+            PTLWorkspaceRecipientEventV2.actor_user_id == actor_user_id,
+            PTLWorkspaceRecipientEventV2.event_type == "EVIDENCE_ACCESSED",
+            PTLWorkspaceRecipientEventV2.evidence_source_type == "DOCUMENTARY_EVIDENCE",
+            PTLWorkspaceRecipientEventV2.evidence_reference == canonical_evidence_id,
+            PTLWorkspaceRecipientEventV2.evidence_version == int(evidence.evidence_version),
+            PTLWorkspaceRecipientEventV2.evidence_sha256 == str(evidence.evidence_hash).lower(),
+        )
+        .first()
+    )
+    if inspected is None:
+        raise PTLGovernanceConflict("An independent reviewer must retrieve and inspect this exact document before rejecting it.")
     if str(evidence.lifecycle or "").upper() == "ARCHIVED":
         return {"workspace_id": workspace_id, "registration_id": str(registration_id), "canonical_evidence_id": canonical_evidence_id, "lifecycle": "ARCHIVED", "idempotent_replay": True}
     if str(evidence.lifecycle or "").upper() != "REGISTERED":
@@ -607,6 +625,8 @@ def load_recipient_identity_document(
     )
     if registration is None:
         raise PTLGovernanceNotFound("Recipient registration was not found in this workspace.")
+    if int(registration.created_by_user_id) == int(actor_user_id):
+        raise PTLGovernanceConflict("The recipient registration creator cannot independently inspect its identity documents.")
     entity = (
         db.query(PTLRecipientEntityV2)
         .filter(PTLRecipientEntityV2.recipient_entity_id == registration.recipient_entity_id)
