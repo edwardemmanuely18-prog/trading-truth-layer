@@ -135,6 +135,11 @@ function MiniMetric({ label, value }: { label: string; value: string | number })
     );
 }
 
+function isMt5(provider: string): boolean {
+    const normalized = provider.trim().toLowerCase().replace(/[\\s_-]+/g, "");
+    return normalized === "metatrader5" || normalized === "mt5";
+}
+
 function isMt4(provider: string): boolean {
     const value = provider.trim().toLowerCase();
     return value === "mt4" || value === "metatrader 4" || value === "metatrader4";
