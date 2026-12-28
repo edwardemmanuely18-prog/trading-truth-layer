@@ -2297,6 +2297,8 @@ export type UCSClaimDefinition = {
       role: string;
       origin: string;
       source_engines: string[];
+      source_adapter_families?: string[];
+      source_metric_keys?: string[];
       authority: string;
       min_independent_sources: number;
       coverage_required: boolean;
