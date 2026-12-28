@@ -205,12 +205,21 @@ class WorkspaceAccountRepository:
         offset: int = 0,
         limit: int | None = None,
         workspace_account_id: str | None = None,
+        db: Session | None = None,
     ) -> list[WorkspaceAccount]:
+        """Read workspace accounts, optionally using the caller's authorized Session.
+
+        Claim materialization may already hold a verified workspace-scoped
+        SQLAlchemy Session. Reusing it keeps this topology lookup inside the
+        same RLS context instead of opening an unscoped repository Session.
+        The caller retains ownership when db is supplied.
+        """
         if offset < 0 or (limit is not None and limit < 1):
             raise ValueError("Workspace account pagination values are invalid.")
-        db = self._session()
+        owns_session = db is None
+        session = db or self._session()
         try:
-            query = db.query(WorkspaceAccountModel).filter(
+            query = session.query(WorkspaceAccountModel).filter(
                 WorkspaceAccountModel.workspace_id == workspace_id
             )
             if workspace_account_id:
@@ -227,17 +236,22 @@ class WorkspaceAccountRepository:
             rows = query.all()
             return [self._account_from_model(row) for row in rows]
         finally:
-            db.close()
+            if owns_session:
+                session.close()
 
     def list_bindings(
         self,
         workspace_id: int,
         workspace_account_id: str | None = None,
         workspace_account_ids: list[str] | None = None,
+        *,
+        db: Session | None = None,
     ) -> list[AccountSourceBinding]:
-        db = self._session()
+        """Read source bindings using an optional caller-owned authorized Session."""
+        owns_session = db is None
+        session = db or self._session()
         try:
-            query = db.query(WorkspaceAccountSourceBindingModel).filter(
+            query = session.query(WorkspaceAccountSourceBindingModel).filter(
                 WorkspaceAccountSourceBindingModel.workspace_id == workspace_id
             )
             if workspace_account_id:
@@ -255,7 +269,8 @@ class WorkspaceAccountRepository:
             ).all()
             return [self._binding_from_model(row) for row in rows]
         finally:
-            db.close()
+            if owns_session:
+                session.close()
 
     def upsert_observation(
         self,
