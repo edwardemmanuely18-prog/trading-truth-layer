@@ -57,6 +57,12 @@ class NotificationInboxItemV2(Base):
             name="fk_ttl_notifications_inbox_membership_v2",
             ondelete="CASCADE",
         ),
+        ForeignKeyConstraint(
+            ["recipient_user_id"],
+            ["users.id"],
+            name="fk_ttl_notifications_inbox_recipient_user_v2",
+            ondelete="CASCADE",
+        ),
         CheckConstraint(
             "(scope_kind='WORKSPACE' AND workspace_id IS NOT NULL AND template_key='workspace_notice_v1') OR "
             "(scope_kind='PLATFORM' AND workspace_id IS NULL AND template_key='platform_notice_v1')",
