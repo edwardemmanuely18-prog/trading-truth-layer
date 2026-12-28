@@ -66,6 +66,8 @@ from app.schemas.feedback_centre_v1 import (
     FeedbackStaffAccessRequestCreate,
     FeedbackStaffAccessDecision,
     FeedbackStaffAccessRevocation,
+    PlatformFeedbackNotificationListResponse,
+    PlatformFeedbackNotificationStateUpdate,
 )
 from app.services.authorization_v2.capabilities import FEEDBACK_SHARED_READ
 from app.services.feedback_centre_v1.forms import validate_form_version
@@ -114,6 +116,13 @@ from app.services.feedback_centre_v1.service import (
     run_feedback_sentiment_assessments,
     list_pending_feedback_assessments,
     review_feedback_intelligence_assessment,
+)
+
+from app.services.feedback_centre_v1.notifications import (
+    PlatformFeedbackNotificationConflict,
+    PlatformFeedbackNotificationNotFound,
+    list_platform_feedback_notifications,
+    update_platform_feedback_notification_state,
 )
 
 from app.services.feedback_centre_v1.staff_access import (
@@ -1190,3 +1199,58 @@ def retire_feedback_improvement_link_route(
     except (FeedbackAccessDenied, FeedbackNotFound, FeedbackConflict, ValueError) as exc:
         raise _platform_feedback_http_error(exc) from exc
 
+
+@router.get(
+    "/platform/feedback/v1/notifications",
+    response_model=PlatformFeedbackNotificationListResponse,
+)
+def read_platform_feedback_notifications_route(
+    limit: int = Query(8, ge=1, le=25),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Read the authenticated TTL staff member's platform feedback alerts."""
+    try:
+        require_active_platform_feedback_grant(
+            db, user_id=current_user.id, capability_code="feedback.triage"
+        )
+        set_rls_feedback_context(db, platform_access=True)
+        return list_platform_feedback_notifications(
+            db, recipient_user_id=current_user.id, limit=limit
+        )
+    except (FeedbackAccessDenied, ValueError) as exc:
+        raise _platform_feedback_http_error(exc) from exc
+
+
+@router.patch(
+    "/platform/feedback/v1/notifications/{notification_id}",
+    response_model=PlatformFeedbackNotificationItemResponse,
+)
+def update_platform_feedback_notification_route(
+    notification_id: UUID,
+    payload: PlatformFeedbackNotificationStateUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Change only the authenticated recipient's copy of a platform alert."""
+    try:
+        require_active_platform_feedback_grant(
+            db, user_id=current_user.id, capability_code="feedback.triage"
+        )
+        set_rls_feedback_context(db, platform_access=True)
+        return update_platform_feedback_notification_state(
+            db,
+            recipient_user_id=current_user.id,
+            notification_id=notification_id,
+            expected_updated_at=payload.expected_updated_at,
+            recipient_state=payload.recipient_state,
+        )
+    except PlatformFeedbackNotificationNotFound as exc:
+        raise HTTPException(status_code=404, detail={"code": str(exc)}) from exc
+    except PlatformFeedbackNotificationConflict as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "platform_feedback_notification_conflict", "message": str(exc)},
+        ) from exc
+    except (FeedbackAccessDenied, ValueError) as exc:
+        raise _platform_feedback_http_error(exc) from exc
