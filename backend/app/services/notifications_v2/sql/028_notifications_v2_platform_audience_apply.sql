@@ -102,6 +102,36 @@ CREATE INDEX ix_ttl_notifications_inbox_platform_recipient_created_v2
 
 -- Platform access is added as a separate permissive RLS branch. Existing
 -- workspace policies remain unchanged and still require the workspace/user pair.
+-- A narrow SECURITY DEFINER predicate avoids recursive RLS: receipt
+-- visibility is established by checking the caller's own inbox copy while
+-- executing as the trusted owner, which bypasses RLS on that lookup.
+CREATE FUNCTION public.ttl_notifications_platform_receipt_visible_to_current_user_v2(
+  p_receipt_id uuid
+) RETURNS boolean
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path TO 'pg_catalog','public'
+AS $function$
+  SELECT session_user='ttl_app_runtime'
+     AND EXISTS (
+       SELECT 1
+         FROM public.ttl_notifications_inbox_v2 i
+        WHERE i.receipt_id=p_receipt_id
+          AND i.scope_kind='PLATFORM'
+          AND i.workspace_id IS NULL
+          AND i.recipient_user_id=NULLIF(current_setting('ttl.user_id',true),'')::integer
+          AND i.in_app_visible=true
+          AND i.template_key='platform_notice_v1'
+     )
+$function$;
+ALTER FUNCTION public.ttl_notifications_platform_receipt_visible_to_current_user_v2(uuid)
+  OWNER TO neondb_owner;
+REVOKE ALL ON FUNCTION public.ttl_notifications_platform_receipt_visible_to_current_user_v2(uuid)
+  FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.ttl_notifications_platform_receipt_visible_to_current_user_v2(uuid)
+  TO ttl_app_runtime;
+
 CREATE POLICY ttl_notification_event_receipts_platform_select_v2
 ON public.ttl_notification_event_receipts_v2
 FOR SELECT TO ttl_app_runtime
@@ -109,15 +139,7 @@ USING (
   scope_kind='PLATFORM'
   AND workspace_id IS NULL
   AND COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true'
-  AND EXISTS (
-    SELECT 1
-      FROM public.ttl_notifications_inbox_v2 i
-     WHERE i.receipt_id=ttl_notification_event_receipts_v2.receipt_id
-       AND i.scope_kind='PLATFORM'
-       AND i.workspace_id IS NULL
-       AND i.recipient_user_id=NULLIF(current_setting('ttl.user_id',true),'')::integer
-       AND i.in_app_visible=true
-  )
+  AND public.ttl_notifications_platform_receipt_visible_to_current_user_v2(receipt_id)
 );
 
 CREATE POLICY ttl_notifications_inbox_platform_recipient_select_v2
