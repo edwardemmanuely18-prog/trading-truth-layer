@@ -41,6 +41,9 @@ export type FeedbackOperationsQueueItem = {
 export type FeedbackOperationsItem = FeedbackOperationsQueueItem & {
   submitter_user_id: number;
   description: string;
+  form_display_name: string | null;
+  form_answers: Record<string, string>;
+  form_answer_labels: Record<string, string>;
   expected_outcome: string | null;
   actual_outcome: string | null;
   reproduction_steps: string | null;
