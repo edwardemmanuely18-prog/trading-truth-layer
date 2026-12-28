@@ -42,7 +42,6 @@ from app.services.public_trust_layer_v2.services.profile_snapshot_projection imp
 )
 from app.services.public_trust_layer_v2.services.claim_evidence_intelligence_projection import (
     get_public_claim_cei_detail,
-    load_claim_cei_summaries,
 )
 from app.services.public_trust_layer_v2.services.public_claims_service import (
     get_institutional_claim_tvs_detail,
@@ -850,6 +849,13 @@ def _load_exact_account_claim_version(
     }
 
 
+def _account_claim_lifecycle_visibility(claim: Any) -> tuple[str, str]:
+    lifecycle_object = getattr(claim, "lifecycle", None)
+    lifecycle = _token(getattr(lifecycle_object, "lifecycle", lifecycle_object))
+    visibility = _token(getattr(lifecycle_object, "visibility", getattr(claim, "visibility", None)))
+    return lifecycle, visibility
+
+
 def _account_claim_identity(
     *,
     workspace_id: int,
@@ -875,8 +881,8 @@ def _account_claim_identity(
             "pillar_number": int(pillar_number),
             "pillar_key": str(mapping["pillar_key"]),
             "version_number": int(version_number),
-            "lifecycle": _token(getattr(getattr(claim, "lifecycle", None), "lifecycle", None)),
-            "visibility": _token(getattr(getattr(claim, "lifecycle", None), "visibility", None)),
+            "lifecycle": _account_claim_lifecycle_visibility(claim)[0],
+            "visibility": _account_claim_lifecycle_visibility(claim)[1],
             "claim_hash": getattr(getattr(claim, "lineage", None), "claim_hash", None),
             "account_scope_attribution": attribution,
         },
@@ -1293,11 +1299,22 @@ def get_account_claim_version_events(
         raise HTTPException(status_code=503, detail={"code": "temporal_trust_source_unavailable", "message": "The Temporal Trust event ledger is temporarily unavailable."}) from exc
     except Exception as exc:
         raise HTTPException(status_code=503, detail={"code": "temporal_trust_source_unavailable", "message": "The Temporal Trust event ledger is temporarily unavailable."}) from exc
-    projected = [
-        profile_safe_value(item)
-        for item in (events or [])
-    ]
-    projected = [item for item in projected if isinstance(item, dict)]
+    event_fields = (
+        "event_type", "source_type", "materiality", "effective_at", "observed_at",
+        "timestamp_basis", "affected_pillars", "revalidation_scope", "trigger_family",
+        "state_observation",
+    )
+    projected = []
+    for raw in events or ():
+        if not isinstance(raw, dict):
+            continue
+        item = {
+            key: profile_safe_value(raw.get(key))
+            for key in event_fields
+            if raw.get(key) is not None
+        }
+        if item:
+            projected.append(item)
     return {
         **identity,
         "count": len(projected),
@@ -1529,9 +1546,20 @@ def get_account_claim_version_evidence_assurance(
         claim_id=claim_id, version_number=version_number, pillar_number=pillar_number,
         mapping=verified["mapping"], attribution=verified["attribution"],
     )
-    cei = get_public_claim_cei_detail(
-        db, workspace_id=workspace_id, claim_id=claim_id, version_number=version_number
-    )
+    lifecycle, visibility = _account_claim_lifecycle_visibility(claim)
+    if lifecycle == "LOCKED" and visibility == "PUBLIC":
+        cei = get_public_claim_cei_detail(
+            db, workspace_id=workspace_id, claim_id=claim_id, version_number=version_number
+        )
+    else:
+        cei = {
+            "availability": "NOT_IN_LOCKED_PUBLIC_SCOPE",
+            "workspace_id": workspace_id,
+            "claim_id": claim_id,
+            "version_number": version_number,
+            "groups": {},
+            "notice": "This exact claim version is outside the LOCKED/PUBLIC CEI detail scope. This is not a negative evidence or verification result.",
+        }
     tvs = get_institutional_claim_tvs_detail(
         db,
         workspace_id=workspace_id,
@@ -1539,8 +1567,8 @@ def get_account_claim_version_evidence_assurance(
             "id": claim_id,
             "version_number": version_number,
             "claim_hash": getattr(getattr(claim, "lineage", None), "claim_hash", None),
-            "lifecycle": _token(getattr(getattr(claim, "lifecycle", None), "lifecycle", None)),
-            "visibility": _token(getattr(getattr(claim, "lifecycle", None), "visibility", None)),
+            "lifecycle": lifecycle,
+            "visibility": visibility,
             "claim_type": _token(getattr(claim.specification, "claim_type", None)),
             "pillar_number": int(pillar_number),
         },
