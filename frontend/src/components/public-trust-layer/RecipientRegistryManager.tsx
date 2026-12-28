@@ -25,6 +25,7 @@ type Props = {
   audienceClass: string | null;
   value: string;
   onChange: (value: string) => void;
+  onRegistrationSelect?: (registration: PTLRecipientRegistration | null) => void;
 };
 
 const AUDIENCES: PTLRecipientRegistryAudienceClass[] = [
@@ -91,6 +92,7 @@ export default function RecipientRegistryManager({
   audienceClass,
   value,
   onChange,
+  onRegistrationSelect,
 }: Props) {
   const [registrations, setRegistrations] = useState<PTLRecipientRegistration[]>([]);
   const [loading, setLoading] = useState(true);
@@ -147,6 +149,7 @@ export default function RecipientRegistryManager({
     setRegistrations([]);
     setLoadError(null);
     onChangeRef.current("");
+    onRegistrationSelect?.(null);
     try {
       const result = await listPTLRecipientRegistrations(workspaceId);
       setRegistrations(Array.isArray(result.items) ? result.items : []);
@@ -161,7 +164,7 @@ export default function RecipientRegistryManager({
     } finally {
       setLoading(false);
     }
-  }, [workspaceId]);
+  }, [workspaceId, onRegistrationSelect]);
 
   useEffect(() => {
     void refresh();
@@ -197,8 +200,9 @@ export default function RecipientRegistryManager({
   useEffect(() => {
     if (value && (!registryAvailable || !eligible.some((registration) => registration.recipient_reference === value))) {
       onChangeRef.current("");
+      onRegistrationSelect?.(null);
     }
-  }, [eligible, registryAvailable, value]);
+  }, [eligible, registryAvailable, value, onRegistrationSelect]);
 
   const registrationCountLabel = loading
     ? "Loading registrations..."
@@ -602,10 +606,15 @@ export default function RecipientRegistryManager({
     <div className="space-y-3">
       <div>
         <label className="block text-xs font-medium text-slate-700">
-          Verified registered recipient
+          Registered institutional recipient
           <select
             value={value}
-            onChange={(event) => onChange(event.target.value)}
+            onChange={(event) => {
+              const nextReference = event.target.value;
+              const selected = eligible.find((registration) => registration.recipient_reference === nextReference) ?? null;
+              onChange(nextReference);
+              onRegistrationSelect?.(selected);
+            }}
             disabled={!registryAvailable || loading || !audienceClass || audienceClass === "INTERNAL_USER"}
             className={inputClass}
           >
@@ -613,28 +622,33 @@ export default function RecipientRegistryManager({
               {!audienceClass
                 ? "Select a disclosure snapshot first"
                 : loading
-                  ? "Loading verified registrations..."
-                  : "Select an active verified recipient matching this audience"}
+                  ? "Loading recipient registrations..."
+                  : "Select a pending or verified recipient matching this audience"}
             </option>
             {eligible.map((registration) => (
               <option key={registration.registration_id} value={registration.recipient_reference}>
-                {registration.legal_name} · {registration.recipient_reference}
+                {registration.legal_name} · {registration.lifecycle_state === "VERIFIED" ? "verified" : "pending approver attestation"} · {registration.recipient_reference}
               </option>
             ))}
           </select>
         </label>
         {eligible.find((registration) => registration.recipient_reference === value) && (
-          <div className="mt-2 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-[11px] text-emerald-950">
-            <div className="flex items-center gap-2 font-semibold">
-              <CheckCircle2 className="h-3.5 w-3.5" /> Verified registration selected
-            </div>
+          <div className="mt-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-[11px] text-slate-800">
             {(() => {
               const selected = eligible.find((registration) => registration.recipient_reference === value)!;
               return (
                 <>
-                  <div className="mt-1 font-mono">{selected.recipient_reference}</div>
-                  <div className="mt-1">{selected.legal_name} · {readable(selected.audience_class)} · {readable(selected.identity_assurance_level)}</div>
-                  <div className="mt-1">Evidence: {selected.evidence_source_type} · {selected.event_count} lifecycle events · Chain {selected.event_chain_integrity}</div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold">{selected.legal_name}</span>
+                    <span className={`rounded-full px-2 py-1 text-[10px] font-semibold ${selected.lifecycle_state === "VERIFIED" ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-900"}`}>
+                      {selected.lifecycle_state === "VERIFIED" ? "Previously verified" : "Pending approver attestation"}
+                    </span>
+                  </div>
+                  <div className="mt-1 font-mono text-slate-600">{selected.recipient_reference}</div>
+                  <div className="mt-1">{readable(selected.audience_class)} · {selected.jurisdiction ?? "Jurisdiction not recorded"}</div>
+                  {selected.lifecycle_state === "VERIFIED" && (
+                    <div className="mt-1 text-[10px] text-slate-500">Existing assurance: {readable(selected.identity_assurance_level)} · {selected.event_count} lifecycle events · Chain {selected.event_chain_integrity}</div>
+                  )}
                 </>
               );
             })()}
@@ -642,8 +656,7 @@ export default function RecipientRegistryManager({
         )}
         {registryAvailable && !loading && eligible.length === 0 && audienceClass !== "INTERNAL_USER" && (
           <p role="note" className="mt-2 text-[11px] leading-5 text-amber-800">
-            No independently verified, active Evidence Registry-backed registration currently matches {readable(audienceClass)}.
-            Register and independently verify the recipient before issuing an external grant.
+            No active or pending recipient registrations currently match {readable(audienceClass)}. Register the institution first; identity attestation is recorded by the independent approver when issuing its grant.
           </p>
         )}
       </div>
@@ -669,7 +682,7 @@ export default function RecipientRegistryManager({
         <div className="mt-3 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-[11px] text-slate-600">
-              Workspace-scoped canonical identities, independent evidence verification and append-only lifecycle governance.
+              Workspace-scoped canonical identities, approver-attested grant authorization and append-only lifecycle governance.
             </p>
             <button type="button" className={buttonClass} onClick={() => void refresh()} disabled={loading}>
               <RefreshCw className="mr-1 inline h-3.5 w-3.5" /> Refresh registry
