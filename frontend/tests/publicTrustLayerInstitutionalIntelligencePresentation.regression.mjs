@@ -105,7 +105,7 @@ for (const invariant of [
   "broker_account_reconciliation.notice",
   "Account-holder relationship not present in matched evidence",
   "Ownership and authorised-party declarations not present in matched evidence",
-  "Mandate and permission details not present in matched evidence",
+  "Formal mandate and permission declarations not present in matched evidence",
   "Account agreements and document references not present in matched evidence",
   "Account access-role and administration records not present in matched evidence",
 ]) {
