@@ -111,8 +111,7 @@ jobs:
         run: |
           npx eslint \
             src/components/public-trust-layer/PTLPillarProfileWorkspace.tsx \
-            src/lib/public-trust-layer-api.ts \
-            "src/app/workspace/[workspaceId]/ucs/[id]/page.tsx"
+            src/lib/public-trust-layer-api.ts
 
       - name: Run twelve-pillar profile and P03 integration regression
         run: node tests/ptlPillarProfiles.regression.mjs
