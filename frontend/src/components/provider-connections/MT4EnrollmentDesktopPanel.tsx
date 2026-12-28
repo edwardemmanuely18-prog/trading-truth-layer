@@ -153,10 +153,10 @@ export default function MT4EnrollmentDesktopPanel({
   return (
     <section className="space-y-4">
       <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-4 sm:p-5">
-        <p className="text-[9px] font-bold uppercase tracking-[0.16em] text-blue-800">Native MT4 bridge · no Windows Agent</p>
+        <p className="text-[9px] font-bold uppercase tracking-[0.16em] text-blue-800">Native MT4 bridge</p>
         <h2 className="mt-1 text-sm font-semibold text-slate-950">Use your already-authenticated MetaTrader 4 terminal</h2>
         <p className="mt-2 text-xs leading-5 text-slate-700">
-          TTL creates a unique, connection-scoped Expert Advisor. Broker login, password and trading session remain entirely inside MT4. No TTL Windows Agent pairing or broker credential entry is involved.
+          TTL creates a unique, connection-scoped Expert Advisor. Broker login, password and trading session remain entirely inside MT4.
         </p>
       </div>
 
