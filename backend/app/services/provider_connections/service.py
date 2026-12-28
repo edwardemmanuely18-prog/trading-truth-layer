@@ -5537,12 +5537,12 @@ class ProviderConnectionsService:
                 )
             if token:
                 credentials["pairing_token"] = token
-            credentials["bridge_endpoint"] = str(
-                bridge.get("endpoint")
-                or _mt5_connection_bridge_endpoint(
-                    workspace_id=int(connection.workspace_id),
-                    connection_id=str(connection.id),
-                )
+            # Always derive the canonical public endpoint. Persisted bridge
+            # endpoints may predate the apex-to-www redirect normalization.
+            # Do not keep using the stale apex URL for hosted verification.
+            credentials["bridge_endpoint"] = _mt5_connection_bridge_endpoint(
+                workspace_id=int(connection.workspace_id),
+                connection_id=str(connection.id),
             )
             credentials["mt5_workspace_id"] = str(int(connection.workspace_id))
             credentials["mt5_connection_id"] = str(connection.id)
@@ -8652,9 +8652,9 @@ class ProviderConnectionsService:
                     workspace_id=int(workspace_id), connection_id=str(runtime_connection.id),
                 ))
                 if provider_key in {"metatrader 4", "metatrader4", "mt4"}
-                else str(bridge_configuration.get("endpoint") or _mt5_connection_bridge_endpoint(
+                else _mt5_connection_bridge_endpoint(
                     workspace_id=int(workspace_id), connection_id=str(runtime_connection.id),
-                ))
+                )
                 if provider_key in {"metatrader 5", "metatrader5", "mt5"}
                 else None
             ),
