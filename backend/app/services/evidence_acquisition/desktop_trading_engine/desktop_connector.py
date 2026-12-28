@@ -114,9 +114,10 @@ class DesktopConnector(BaseConnector):
 
         try:
             return super().synchronize()
-        except UEAConnectionError:
+        except UEAConnectionError as exc:
             provider = "".join(str(self.provider_name or "").casefold().split())
-            if provider not in {"metatrader5", "mt5"}:
+            stale_preflight = str(exc) == f"{self.provider_name} connector is not connected."
+            if provider not in {"metatrader5", "mt5"} or not stale_preflight:
                 raise
 
             # MT5Bridge.connect() performs a connection-scoped handshake.
