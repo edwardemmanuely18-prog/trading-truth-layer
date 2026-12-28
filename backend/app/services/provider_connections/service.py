@@ -3095,45 +3095,6 @@ class ProviderConnectionsService:
 
             return runtime
 
-        if provider_key in {"metatrader 5", "metatrader5", "mt5"}:
-            configuration = connection.configuration or {}
-            bridge = configuration.get("bridge") if isinstance(configuration, Mapping) else {}
-            bridge = bridge if isinstance(bridge, Mapping) else {}
-            envelope = bridge.get("pairing_token_envelope")
-            token = None
-            if isinstance(envelope, Mapping):
-                try:
-                    token = open_mt5_bridge_pairing_token(envelope)
-                except CredentialReferenceError:
-                    if connect:
-                        raise
-            if not token:
-                legacy_token = bridge.get("pairing_token")
-                token = str(legacy_token).strip() if legacy_token else None
-            if connect and not token:
-                raise ProviderRuntimeUnavailable(
-                    provider="MetaTrader 5",
-                    runtime="encrypted per-connection MT5 pairing credential",
-                    reason="This MT5 Provider Connection has no usable pairing credential. Recreate its personalized Expert Advisor download.",
-                )
-            if token:
-                credentials["pairing_token"] = token
-            credentials["bridge_endpoint"] = str(
-                bridge.get("endpoint")
-                or _mt5_connection_bridge_endpoint(
-                    workspace_id=int(connection.workspace_id),
-                    connection_id=str(connection.id),
-                )
-            )
-            credentials["mt5_workspace_id"] = str(int(connection.workspace_id))
-            credentials["mt5_connection_id"] = str(connection.id)
-            state = bridge.get("runtime_state")
-            session = state.get("session") if isinstance(state, Mapping) else None
-            if isinstance(session, Mapping):
-                if session.get("account") not in (None, ""):
-                    credentials["mt5_account"] = str(session["account"])
-                if session.get("server") not in (None, ""):
-                    credentials["mt5_server"] = str(session["server"])
         if self._is_ctrader_provider(connection.provider):
             runtime = self._hydrate_runtime_connection(connection, connect=False)
             if connect:
@@ -5513,6 +5474,45 @@ class ProviderConnectionsService:
             )
             credentials["mt4_workspace_id"] = str(int(connection.workspace_id))
             credentials["mt4_connection_id"] = str(connection.id)
+            state = bridge.get("runtime_state")
+            session = state.get("session") if isinstance(state, Mapping) else None
+            if isinstance(session, Mapping):
+                if session.get("account") not in (None, ""):
+                    credentials.setdefault("account_id", str(session["account"]))
+                if session.get("server") not in (None, ""):
+                    credentials.setdefault("server", str(session["server"]))
+        elif provider_key in {"metatrader 5", "metatrader5", "mt5"}:
+            configuration = connection.configuration or {}
+            bridge = configuration.get("bridge") if isinstance(configuration, Mapping) else {}
+            bridge = bridge if isinstance(bridge, Mapping) else {}
+            envelope = bridge.get("pairing_token_envelope")
+            token = None
+            if isinstance(envelope, Mapping):
+                try:
+                    token = open_mt5_bridge_pairing_token(envelope)
+                except CredentialReferenceError:
+                    if connect:
+                        raise
+            if not token:
+                legacy_token = bridge.get("pairing_token")
+                token = str(legacy_token).strip() if legacy_token else None
+            if connect and not token:
+                raise ProviderRuntimeUnavailable(
+                    provider="MetaTrader 5",
+                    runtime="encrypted per-connection MT5 pairing credential",
+                    reason="This MT5 Provider Connection has no usable pairing credential. Recreate its personalized Expert Advisor download.",
+                )
+            if token:
+                credentials["pairing_token"] = token
+            credentials["bridge_endpoint"] = str(
+                bridge.get("endpoint")
+                or _mt5_connection_bridge_endpoint(
+                    workspace_id=int(connection.workspace_id),
+                    connection_id=str(connection.id),
+                )
+            )
+            credentials["mt5_workspace_id"] = str(int(connection.workspace_id))
+            credentials["mt5_connection_id"] = str(connection.id)
             state = bridge.get("runtime_state")
             session = state.get("session") if isinstance(state, Mapping) else None
             if isinstance(session, Mapping):
