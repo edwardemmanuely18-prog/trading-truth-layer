@@ -128,6 +128,7 @@ def test_readonly_overview_includes_canonical_mt5_identity_without_certifying_ad
     )
 
     assert mt5["engine"] == "desktop_trading"
-    assert mt5["registry_registered"] is True
-    assert mt5["registry_state"] == "registered"
+    assert mt5["catalogue_registered"] is True
+    assert mt5["registry_registered"] is False
+    assert mt5["registry_state"] == "catalogue_only"
     assert mt5["certified"] is False
