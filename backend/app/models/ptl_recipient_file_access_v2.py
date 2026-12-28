@@ -31,9 +31,18 @@ class PTLArtifactAccessRequestV2(Base):
         CheckConstraint("artifact_version >= 1", name="ck_ptl_file_request_artifact_version_v2"),
         CheckConstraint("artifact_type IN ('ALLOCATOR_DUE_DILIGENCE_REPORT','EVIDENCE_BUNDLE')", name="ck_ptl_file_request_artifact_type_v2"),
         CheckConstraint("request_status IN ('PENDING_APPROVAL','APPROVED','REJECTED','CANCELLED','DIRECT_AUTHORIZED')", name="ck_ptl_file_request_status_v2"),
+        CheckConstraint(
+            "request_status <> 'DIRECT_AUTHORIZED' OR (publication_review_id IS NOT NULL AND approver_user_id IS NULL AND decided_at IS NULL)",
+            name="ck_ptl_file_request_direct_publication_binding_v2",
+        ),
         CheckConstraint("length(btrim(purpose)) BETWEEN 1 AND 1000", name="ck_ptl_file_request_purpose_v2"),
         CheckConstraint("approver_user_id IS NULL OR approver_user_id <> requester_user_id", name="ck_ptl_file_request_independent_approver_v2"),
         Index("ix_ptl_file_request_workspace_status_v2", "workspace_id", "request_status", "created_at"),
+        Index(
+            "ix_ptl_file_request_publication_review_v2",
+            "workspace_id", "publication_review_id", "created_at",
+            postgresql_where=text("publication_review_id IS NOT NULL"),
+        ),
     )
 
     request_id = Column(PGUUID(as_uuid=True), primary_key=True, default=uuid4, server_default=text("gen_random_uuid()"))
