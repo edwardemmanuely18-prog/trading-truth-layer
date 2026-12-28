@@ -748,10 +748,11 @@ class DesktopPackageRawEvidenceAdapter:
             }
         )
 
-        evidence.timing.observed_at = (
-            user.last_activity
-            or user.login_time
-        )
+        evidence.timing.observed_at = self._coerce_datetime(user.observed_at)
+        if evidence.timing.observed_at is not None:
+            evidence.custom_fields["source_observation_basis"] = (
+                user.source_observation_basis or "PROVIDER_SOURCE_OBSERVATION"
+            )
 
         return [evidence]
 
@@ -834,6 +835,11 @@ class DesktopPackageRawEvidenceAdapter:
         )
 
         evidence.raw_payload = asdict(account)
+        evidence.timing.observed_at = self._coerce_datetime(account.observed_at)
+        if evidence.timing.observed_at is not None:
+            evidence.custom_fields["source_observation_basis"] = (
+                account.source_observation_basis or "PROVIDER_SOURCE_OBSERVATION"
+            )
 
         return [evidence]
 
@@ -1518,7 +1524,26 @@ class DesktopPackageRawEvidenceAdapter:
 
         )
 
-        raw.raw_payload = asdict(package.history)
+        history = package.history
+        raw.raw_payload = asdict(history)
+        period_start = self._coerce_datetime(history.from_time)
+        period_end = self._coerce_datetime(history.to_time)
+        if period_start is not None and period_end is not None:
+            raw.custom_fields.update({
+                "evidence_period_start": period_start,
+                "evidence_period_end": period_end,
+                "evidence_period_basis": (
+                    history.period_basis or "PROVIDER_DECLARED_COVERAGE"
+                ),
+            })
+        query_start = self._coerce_datetime(history.query_start)
+        query_end = self._coerce_datetime(history.query_end)
+        if query_start is not None or query_end is not None:
+            raw.custom_fields.update({
+                "provider_query_interval_start": query_start,
+                "provider_query_interval_end": query_end,
+                "provider_query_interval_basis": history.query_interval_basis,
+            })
 
         return [raw]
 

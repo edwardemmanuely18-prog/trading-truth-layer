@@ -311,6 +311,8 @@ class DesktopEvidenceNormalizer:
             "authenticated": self._get(user, "authenticated"),
             "login_time": self._get(user, "login_time"),
             "last_activity": self._get(user, "last_activity"),
+            "observed_at": self._get(user, "observed_at", "source_observed_at", "snapshot_time"),
+            "source_observation_basis": self._get(user, "source_observation_basis"),
         }
 
     def normalize_broker(
@@ -573,6 +575,9 @@ class DesktopEvidenceNormalizer:
                     "company",
                 )
             ),
+
+            "observed_at": self._get(account, "observed_at", "source_observed_at", "snapshot_time"),
+            "source_observation_basis": self._get(account, "source_observation_basis"),
         }
 
     # ------------------------------------------------------------------
@@ -687,7 +692,12 @@ class DesktopEvidenceNormalizer:
     def normalize_history(
         self,
         history: Any,
-    ) -> list[Any]:
+    ) -> Any:
+        # Preserve provider-declared query/coverage bounds independently from
+        # the synchronization cycle. List-only providers remain unchanged.
+        if isinstance(history, dict) and ("records" in history or "items" in history):
+            records = history.get("records", history.get("items", ()))
+            return {**history, "records": self._normalize_collection(records)}
         return self._normalize_collection(history)
 
     def normalize_activity(

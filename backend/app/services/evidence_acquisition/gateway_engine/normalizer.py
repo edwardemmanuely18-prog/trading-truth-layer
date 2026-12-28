@@ -928,6 +928,13 @@ class AuthenticationNormalizer(
                     obj,
                     "permissions",
                 ),
+
+            "observed_at": self.value_alias(
+                obj,
+                "observed_at",
+                "source_observed_at",
+                "snapshot_time",
+            ),
         }
 
 
@@ -1185,6 +1192,13 @@ class AccountNormalizer(
                 "account_summary",
                 "summary",
             ),
+
+            "observed_at": self.value_alias(
+                obj,
+                "observed_at",
+                "source_observed_at",
+                "snapshot_time",
+            ),
         }
 
 
@@ -1242,6 +1256,7 @@ class BalanceNormalizer(
             "bonus": self.as_float(obj, "bonus"),
             "account_value": self.as_float(obj, "account_value"),
             "snapshot_time": self.value_alias(obj, "snapshot_time", "observed_at", "timestamp"),
+            "observed_at": self.value_alias(obj, "observed_at", "source_observed_at", "snapshot_time", "timestamp"),
             "environment": self._environment(obj),
             "provider_reference": self.as_string_from(
                 obj, "provider_reference", "native_identifier", "balance_id"
@@ -1294,6 +1309,7 @@ class MarginNormalizer(
             "risk_exposure": self.as_float(obj, "risk_exposure"),
             "margin_utilization": self.as_float(obj, "margin_utilization"),
             "snapshot_time": self.value_alias(obj, "snapshot_time", "observed_at", "timestamp"),
+            "observed_at": self.value_alias(obj, "observed_at", "source_observed_at", "snapshot_time", "timestamp"),
             "environment": self._environment(obj),
             "provider_reference": self.as_string_from(
                 obj, "provider_reference", "native_identifier", "margin_id"
@@ -1346,6 +1362,7 @@ class EquityNormalizer(
             "monthly_profit": self.as_float(obj, "monthly_profit"),
             "account_return_pct": self.as_float(obj, "account_return_pct"),
             "snapshot_time": self.value_alias(obj, "snapshot_time", "observed_at", "timestamp"),
+            "observed_at": self.value_alias(obj, "observed_at", "source_observed_at", "snapshot_time", "timestamp"),
             "environment": self._environment(obj),
             "provider_reference": self.as_string_from(
                 obj, "provider_reference", "native_identifier", "equity_id"

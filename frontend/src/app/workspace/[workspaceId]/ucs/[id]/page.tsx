@@ -253,7 +253,6 @@ function contractSourceTreatment(
       hasIecRoute
         ? "The IEC institutional-source adapter family is allow-listed for consideration; actual IEC resolution still requires an approved exact requirement mapping. This declaration does not mean evidence was acquired through IEC."
         : null,
-      "These are declared contract routes, not proof that records were acquired or registered. Actual evidence origin and resolution are reported separately.",
     ].filter((value): value is string => Boolean(value));
 
     return {
@@ -6122,7 +6121,7 @@ function EvidenceRequirementTable({
                 : "Canonical concepts and acquisition resolution"}
             </div>
             <p className="mt-2 max-w-4xl text-xs leading-5 text-slate-300">
-              This profile presents canonical concepts and their observed resolution; it is not a checklist of provider-native field names. Provider acquisition engines and the IEC institutional-source adapter are separate, governed acquisition paths. Contract Treatment reads each requirement’s declared source engines and adapter families to show which paths are eligible; actual IEC resolution still requires an approved exact requirement mapping. The Evidence Registry owns canonical provenance and eligibility. A route or mapping alone is not eligible evidence or proof of sufficiency; the claim lifecycle gate remains authoritative.
+              This profile presents canonical concepts and their observed resolution; it is not a checklist of provider-native field names. Provider acquisition engines and the IEC institutional-source adapter are separate, governed acquisition paths. Declared routes describe where evidence may be acquired; they do not prove that records were acquired, registered, approved, mapped, eligible or sufficient. Actual evidence origin, Registry resolution and the claim lifecycle gate remain authoritative.
             </p>
           </div>
 
@@ -6200,9 +6199,12 @@ function EvidenceRequirementTable({
                     <td className="px-4 py-4">
                       <div className="space-y-2">
                         <Badge value={treatment.label} tone={treatment.tone} />
-                        <div className="text-[11px] leading-4 text-slate-600">
-                          {treatment.detail}
-                        </div>
+                        <details className="group min-w-0 max-w-full text-[11px] leading-4 text-slate-600">
+                          <summary className="cursor-pointer list-none text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-500 marker:hidden focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500">
+                            Route details
+                          </summary>
+                          <p className="mt-2 break-words">{treatment.detail}</p>
+                        </details>
                       </div>
                     </td>
 

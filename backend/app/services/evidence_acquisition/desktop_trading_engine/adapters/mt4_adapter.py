@@ -581,12 +581,17 @@ class MT4Adapter(BaseDesktopAdapter):
         # a historical trade on an instrument must make that instrument
         # eligible for synchronized SYMBOL evidence. Price snapshots never
         # expand the universe.
+        history_records = (
+            history.get("records", history.get("items", ()))
+            if isinstance(history, dict) and ("records" in history or "items" in history)
+            else history
+        )
         for collection in (
             positions,
             orders,
             deals,
             trades,
-            history,
+            history_records,
         ):
             for item in collection or []:
                 name = cls._extract_symbol_name(item)
@@ -997,8 +1002,13 @@ class MT4Adapter(BaseDesktopAdapter):
         }
 
         derived: list[Dict[str, Any]] = []
+        history_records = (
+            history.get("records", history.get("items", ()))
+            if isinstance(history, dict) and ("records" in history or "items" in history)
+            else history
+        )
 
-        for row in cls._to_records(history):
+        for row in cls._to_records(history_records):
             symbol = cls._extract_symbol_name(row)
             if not symbol:
                 # Deposit/balance or other non-market history records.
@@ -1292,10 +1302,34 @@ class MT4Adapter(BaseDesktopAdapter):
     # ------------------------------------------------------------------
 
     def _build_history(self):
-
-        return self._to_records(
-            self.bridge.history()
-        )
+        history = self.bridge.history()
+        if isinstance(history, dict) and ("records" in history or "items" in history):
+            records = history.get("records", history.get("items", ()))
+            coverage_start = self._read_value(
+                history, "evidence_period_start", "coverage_period_start", "period_start"
+            )
+            coverage_end = self._read_value(
+                history, "evidence_period_end", "coverage_period_end", "period_end"
+            )
+            query_start = self._read_value(history, "query_from_time", "from_time")
+            query_end = self._read_value(history, "query_to_time", "to_time")
+            coverage_is_explicit = coverage_start is not None and coverage_end is not None
+            return {
+                "records": self._to_records(records),
+                "evidence_period_start": coverage_start,
+                "evidence_period_end": coverage_end,
+                "period_basis": (
+                    self._read_value(history, "period_basis")
+                    if coverage_is_explicit else None
+                ),
+                "query_from_time": query_start,
+                "query_to_time": query_end,
+                "query_interval_basis": (
+                    self._read_value(history, "query_interval_basis")
+                    or ("PROVIDER_QUERY_INTERVAL" if query_start is not None or query_end is not None else None)
+                ),
+            }
+        return self._to_records(history)
 
     def _build_activity(self):
 

@@ -1223,6 +1223,11 @@ class ClaimMaterializationService:
                 "V2 Evidence Registry returned no claim materialization context."
             )
 
+        registry_context = self._enrich_registry_context_with_canonical_account_identity(
+            registry_context=registry_context,
+            workspace_id=workspace_id,
+        )
+
         # Due Diligence consumes canonical lower-pillar UCS claims as
         # CROSS_PILLAR inputs. They are not provider evidence and therefore
         # must not be fetched by the Evidence Registry evidence-type query.
@@ -5322,6 +5327,320 @@ class ClaimMaterializationService:
                     values.add(str(raw).strip().upper())
         return tuple(sorted(values))
 
+
+    @staticmethod
+    def _enrich_registry_context_with_canonical_account_identity(
+        *,
+        registry_context: Any,
+        workspace_id: int,
+        topology_service: Any | None = None,
+    ) -> Any:
+        """Resolve provider source identity through active Workspace Account bindings.
+
+        A provider-native account reference is not a canonical workspace
+        identity. Only a unique active PROVIDER_SOURCE_CONTEXT or
+        PROVIDER_CONNECTION binding in this workspace can attach
+        workspace_account_id. Ambiguous, inactive, unavailable and conflicting
+        mappings are removed before eligibility, preserving fail-closed scope.
+        """
+        if not isinstance(registry_context, Mapping):
+            return registry_context
+
+        result = dict(registry_context)
+        registry_metadata = dict(result.get("metadata") or {})
+        source_binding_to_accounts: dict[tuple[str, str], set[str]] = {}
+        topology_error: str | None = None
+
+        try:
+            if topology_service is None:
+                from app.services.institutional_source_topology.service import (
+                    institutional_account_topology_service,
+                )
+                topology_service = institutional_account_topology_service
+
+            repository = topology_service.repository
+            accounts = repository.list_workspace_accounts(int(workspace_id))
+            bindings = repository.list_bindings(int(workspace_id))
+            accounts_by_id = {
+                str(getattr(account, "workspace_account_id", "") or "").strip(): account
+                for account in accounts
+                if int(getattr(account, "workspace_id", workspace_id)) == int(workspace_id)
+                and str(getattr(account, "workspace_account_id", "") or "").strip()
+            }
+            canonical_account_ids = set(accounts_by_id)
+
+            for binding in bindings:
+                if int(getattr(binding, "workspace_id", workspace_id)) != int(workspace_id):
+                    continue
+                state = getattr(binding, "state", None)
+                state = str(getattr(state, "value", state) or "").strip().upper()
+                source_type = getattr(binding, "source_type", None)
+                source_type = str(getattr(source_type, "value", source_type) or "").strip().upper()
+                if state != "ACTIVE" or source_type not in {
+                    "PROVIDER_SOURCE_CONTEXT", "PROVIDER_CONNECTION"
+                }:
+                    continue
+                account_id = str(getattr(binding, "workspace_account_id", "") or "").strip()
+                if account_id not in canonical_account_ids:
+                    continue
+                if source_type == "PROVIDER_SOURCE_CONTEXT":
+                    source_binding_id = str(
+                        getattr(binding, "psc_id", None)
+                        or getattr(binding, "source_id", None)
+                        or ""
+                    ).strip()
+                else:
+                    source_binding_id = str(
+                        getattr(binding, "provider_connection_id", None)
+                        or getattr(binding, "source_id", None)
+                        or ""
+                    ).strip()
+                if source_binding_id:
+                    source_binding_to_accounts.setdefault(
+                        (source_type, source_binding_id), set()
+                    ).add(account_id)
+        except Exception as exc:
+            # Unavailable topology must never preserve an untrusted canonical ID.
+            topology_error = type(exc).__name__
+            source_binding_to_accounts = {}
+
+        counts = {"resolved": 0, "ambiguous": 0, "unresolved": 0, "identity_conflict": 0}
+
+        def mapping(value: Any) -> Mapping[str, Any] | None:
+            return value if isinstance(value, Mapping) else None
+
+        def source_binding_ids(item: Mapping[str, Any]) -> dict[str, str]:
+            """Read recorded PSC/connection identity from bounded Registry envelopes."""
+            outer_metadata = mapping(item.get("metadata"))
+            canonical = mapping(item.get("canonical_payload"))
+            canonical_metadata = mapping(canonical.get("metadata")) if canonical else None
+            raw_canonical = (
+                mapping(outer_metadata.get("__ttl_canonical_payload"))
+                if outer_metadata else None
+            )
+            raw_canonical_metadata = (
+                mapping(raw_canonical.get("metadata")) if raw_canonical else None
+            )
+            provenance = mapping(item.get("provenance_payload"))
+            holders = (
+                item, outer_metadata, canonical, canonical_metadata,
+                raw_canonical, raw_canonical_metadata, provenance,
+            )
+            result: dict[str, str] = {}
+            aliases = {
+                "PROVIDER_SOURCE_CONTEXT": (
+                    "provider_source_context_id", "psc_id", "source_context_id"
+                ),
+                "PROVIDER_CONNECTION": (
+                    "provider_connection_id", "source_connection_id", "connection_id"
+                ),
+            }
+            for holder in holders:
+                if not isinstance(holder, Mapping):
+                    continue
+                nested = [holder, mapping(holder.get("custom_fields"))]
+                for container in nested:
+                    if not isinstance(container, Mapping):
+                        continue
+                    for source_type, names in aliases.items():
+                        if source_type in result:
+                            continue
+                        value = next(
+                            (container.get(name) for name in names
+                             if container.get(name) is not None and str(container.get(name)).strip()),
+                            None,
+                        )
+                        if value is not None:
+                            result[source_type] = str(value).strip()
+            return result
+
+        def enrich_item(item: Any) -> Any:
+            if not isinstance(item, Mapping):
+                return item
+
+            clone = dict(item)
+            metadata = dict(mapping(clone.get("metadata")) or {})
+            canonical = mapping(clone.get("canonical_payload"))
+            canonical_payload = dict(canonical) if canonical else None
+            canonical_metadata = (
+                dict(mapping(canonical_payload.get("metadata")) or {})
+                if canonical_payload is not None else None
+            )
+
+            source_ids = source_binding_ids(clone)
+            binding_candidates = [
+                set(source_binding_to_accounts.get((source_type, source_id), set()))
+                for source_type, source_id in source_ids.items()
+            ]
+            if binding_candidates:
+                candidates = set.intersection(*binding_candidates)
+            else:
+                candidates = set()
+
+            # A provider connection or PSC can expose several accounts. Narrow its active bindings
+            # with native account reference, provider and declared environment.
+            # The native ID itself is never promoted into canonical identity.
+            provider = mapping(clone.get("provider")) or {}
+            canonical_provider = mapping(canonical.get("provider")) if canonical else {}
+            canonical_custom_fields = mapping(canonical.get("custom_fields")) if canonical else {}
+            native_account_id = (
+                clone.get("broker_account_id")
+                or provider.get("broker_account_id")
+                or metadata.get("provider_account_id")
+                or metadata.get("broker_account_id")
+                or metadata.get("account_id")
+                or ((canonical_provider or {}).get("broker_account_id"))
+                or ((canonical_custom_fields or {}).get("provider_account_id"))
+                or ((canonical_custom_fields or {}).get("broker_account_id"))
+                or ((canonical_custom_fields or {}).get("account_id"))
+            )
+            if native_account_id is None and canonical_metadata is not None:
+                native_account_id = (
+                    canonical_metadata.get("provider_account_id")
+                    or canonical_metadata.get("broker_account_id")
+                    or canonical_metadata.get("account_id")
+                )
+
+            provider_name = (
+                provider.get("provider_name")
+                or clone.get("provider_name")
+                or metadata.get("provider_name")
+                or (canonical_custom_fields or {}).get("provider_name")
+            )
+            environment = (
+                clone.get("environment")
+                or metadata.get("environment")
+                or metadata.get("account_environment")
+                or provider.get("account_state")
+                or (canonical_metadata or {}).get("environment")
+                or (canonical_custom_fields or {}).get("environment")
+            )
+
+            # Validate every explicit identity dimension even when a source
+            # binding currently has one candidate. A single conflicting match
+            # is unresolved, not proof that the evidence belongs to that account.
+            if native_account_id is not None:
+                candidates = {
+                    account_id for account_id in candidates
+                    if str(getattr(accounts_by_id[account_id], "provider_account_id", "")).strip()
+                    == str(native_account_id).strip()
+                }
+            if provider_name and candidates:
+                try:
+                    from app.services.institutional_source_topology.models import normalize_provider_id
+                    normalized_provider = normalize_provider_id(provider_name)
+                except Exception:
+                    normalized_provider = None
+                if normalized_provider:
+                    candidates = {
+                        account_id for account_id in candidates
+                        if str(getattr(accounts_by_id[account_id], "provider_id", "")).strip().lower()
+                        == normalized_provider
+                    }
+            if environment and candidates:
+                try:
+                    from app.services.institutional_source_topology.models import normalize_environment
+                    normalized_environment = normalize_environment(environment)
+                except Exception:
+                    normalized_environment = None
+                if normalized_environment and normalized_environment != "unknown":
+                    candidates = {
+                        account_id for account_id in candidates
+                        if str(getattr(accounts_by_id[account_id], "environment", "")).strip().lower()
+                        == normalized_environment
+                    }
+
+            supplied_id = (
+                clone.get("workspace_account_id")
+                or metadata.get("workspace_account_id")
+                or (canonical_metadata or {}).get("workspace_account_id")
+            )
+            resolved_id: str | None = None
+
+            if topology_error:
+                status = "TOPOLOGY_BINDING_LOOKUP_UNAVAILABLE"
+                counts["unresolved"] += 1
+            elif not source_ids:
+                status = "PROVIDER_SOURCE_BINDING_ID_NOT_SUPPLIED"
+                counts["unresolved"] += 1
+            elif len(candidates) > 1:
+                status = "AMBIGUOUS_ACTIVE_SOURCE_BINDING"
+                counts["ambiguous"] += 1
+            elif not candidates:
+                status = (
+                    "NO_ACTIVE_BINDING_MATCH_FOR_PROVIDER_ACCOUNT_ID"
+                    if native_account_id is not None and any(
+                        source_binding_to_accounts.get((source_type, source_id))
+                        for source_type, source_id in source_ids.items()
+                    )
+                    else "NO_ACTIVE_SOURCE_BINDING"
+                )
+                counts["unresolved"] += 1
+            else:
+                resolved_id = next(iter(candidates))
+                if supplied_id is not None and str(supplied_id).strip() != resolved_id:
+                    resolved_id = None
+                    status = "EXISTING_CANONICAL_ID_CONFLICTS_WITH_ACTIVE_BINDING"
+                    counts["identity_conflict"] += 1
+                else:
+                    status = "RESOLVED_FROM_ACTIVE_PROVIDER_ACCOUNT_SOURCE_BINDING"
+                    counts["resolved"] += 1
+
+            # Remove any pre-existing, unverified value first. Only the binding
+            # resolver above is allowed to put a canonical ID back on the row.
+            clone.pop("workspace_account_id", None)
+            metadata.pop("workspace_account_id", None)
+            if canonical_metadata is not None:
+                canonical_metadata.pop("workspace_account_id", None)
+
+            if resolved_id:
+                clone["workspace_account_id"] = resolved_id
+                metadata["workspace_account_id"] = resolved_id
+                if canonical_metadata is not None:
+                    canonical_metadata["workspace_account_id"] = resolved_id
+
+            metadata["canonical_account_identity_resolution"] = status
+            clone["metadata"] = metadata
+            if canonical_payload is not None and canonical_metadata is not None:
+                canonical_payload["metadata"] = canonical_metadata
+                clone["canonical_payload"] = canonical_payload
+            return clone
+
+        evidence = result.get("evidence")
+        if isinstance(evidence, Mapping):
+            enriched_evidence: dict[str, Any] = {}
+            for collection_key, collection in evidence.items():
+                if isinstance(collection, tuple):
+                    enriched_evidence[collection_key] = tuple(enrich_item(item) for item in collection)
+                elif isinstance(collection, list):
+                    enriched_evidence[collection_key] = [enrich_item(item) for item in collection]
+                else:
+                    enriched_evidence[collection_key] = enrich_item(collection)
+            result["evidence"] = enriched_evidence
+
+        records = result.get("records")
+        if isinstance(records, tuple):
+            result["records"] = tuple(enrich_item(item) for item in records)
+        elif isinstance(records, list):
+            result["records"] = [enrich_item(item) for item in records]
+
+        total = sum(counts.values())
+        registry_metadata["canonical_account_identity_enrichment"] = {
+            "status": (
+                "UNAVAILABLE" if topology_error
+                else "RESOLVED" if counts["resolved"] and not any(
+                    counts[key] for key in ("ambiguous", "unresolved", "identity_conflict")
+                )
+                else "PARTIAL" if counts["resolved"]
+                else "UNRESOLVED" if total
+                else "NO_CANDIDATE_EVIDENCE"
+            ),
+            "binding_authority": "ACTIVE_PROVIDER_CONNECTION_OR_SOURCE_CONTEXT_BINDING",
+            "counts": counts,
+            "topology_error_type": topology_error,
+        }
+        result["metadata"] = registry_metadata
+        return result
 
     @staticmethod
     def _load_registry_context(

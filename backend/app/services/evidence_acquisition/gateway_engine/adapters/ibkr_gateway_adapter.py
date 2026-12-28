@@ -17,7 +17,7 @@ import time
 from dataclasses import dataclass
 from dataclasses import field
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 from typing import Dict
 from typing import List
@@ -2040,6 +2040,7 @@ class IBKRGatewayAdapter(
     ) -> list[dict[str, Any]]:
 
         observations = []
+        acquisition_observed_at = datetime.now(timezone.utc)
 
         accounts = (
             self.session.managed_accounts
@@ -2058,14 +2059,23 @@ class IBKRGatewayAdapter(
             )
 
             account_currency = None
+            provider_observation_times = []
             for summary_item in summary.values():
                 if not isinstance(summary_item, dict):
                     continue
                 candidate_currency = summary_item.get("currency")
-                if candidate_currency:
+                if candidate_currency and account_currency is None:
                     account_currency = str(candidate_currency)
-                    break
+                observed_value = summary_item.get("observed_at")
+                if isinstance(observed_value, datetime):
+                    provider_observation_times.append(observed_value)
 
+            # Prefer provider-returned observation timestamps on account-summary
+            # values; otherwise record the connector acquisition observation.
+            observed_at = (
+                max(provider_observation_times)
+                if provider_observation_times else acquisition_observed_at
+            )
             observations.append(
                 {
                     "gateway_account_id":
@@ -2085,6 +2095,9 @@ class IBKRGatewayAdapter(
 
                     "currency":
                         account_currency,
+
+                    "observed_at":
+                        observed_at,
 
                     "active":
                         True,
@@ -2489,6 +2502,10 @@ class IBKRGatewayAdapter(
         authentication_observation = {
             "authentication_id":
                 authentication_id,
+
+            # Gateway authentication is acquired independently from Desktop USER.
+            "observed_at":
+                datetime.now(timezone.utc),
 
             # Authentication evidence is an infrastructure identity just like
             # Gateway, Session, Endpoint, and Connection evidence. Preserve
