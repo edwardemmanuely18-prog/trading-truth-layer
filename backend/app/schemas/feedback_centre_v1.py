@@ -597,6 +597,7 @@ class PlatformFeedbackNotificationItemResponse(BaseModel):
     notification_id: str
     source_domain: str
     source_event_type: str
+    source_entity_type: str | None = None
     severity: Literal["INFO", "LOW", "MEDIUM", "HIGH", "CRITICAL"]
     occurred_at: datetime
     title_text: str
