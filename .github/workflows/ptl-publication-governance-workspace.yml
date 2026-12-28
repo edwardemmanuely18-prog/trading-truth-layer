@@ -5,6 +5,16 @@ on:
     branches: [main]
     paths:
       - "backend/app/api/routes/ptl_report_publication_v2.py"
+      - "backend/app/api/routes/ptl_governance_v2.py"
+      - "backend/app/api/routes/ptl_recipient_access_v2.py"
+      - "backend/app/models/ptl_recipient_file_access_v2.py"
+      - "backend/app/services/public_trust_layer_v2/services/recipient_file_access_service.py"
+      - "backend/app/services/public_trust_layer_v2/sql/028_ptl_published_report_distribution_apply.sql"
+      - "backend/app/services/public_trust_layer_v2/sql/029_ptl_published_report_distribution_postcheck_read_only.sql"
+      - "backend/app/services/public_trust_layer_v2/tests/test_ptl_recipient_file_access_governance_contract.py"
+      - "frontend/src/components/public-trust-layer/PTLRecipientFileAccessWorkspace.tsx"
+      - "frontend/src/components/public-trust-layer/PTLRecipientFileDownloadClient.tsx"
+      - "frontend/tests/ptlPrivateReportDistribution.regression.mjs"
       - "backend/app/services/public_report_verification_v2/service.py"
       - "backend/app/services/artifact_integrity_v2/runtime_configuration.py"
       - "backend/app/services/artifact_integrity_v2/verification.py"
@@ -28,6 +38,16 @@ on:
     branches: [main]
     paths:
       - "backend/app/api/routes/ptl_report_publication_v2.py"
+      - "backend/app/api/routes/ptl_governance_v2.py"
+      - "backend/app/api/routes/ptl_recipient_access_v2.py"
+      - "backend/app/models/ptl_recipient_file_access_v2.py"
+      - "backend/app/services/public_trust_layer_v2/services/recipient_file_access_service.py"
+      - "backend/app/services/public_trust_layer_v2/sql/028_ptl_published_report_distribution_apply.sql"
+      - "backend/app/services/public_trust_layer_v2/sql/029_ptl_published_report_distribution_postcheck_read_only.sql"
+      - "backend/app/services/public_trust_layer_v2/tests/test_ptl_recipient_file_access_governance_contract.py"
+      - "frontend/src/components/public-trust-layer/PTLRecipientFileAccessWorkspace.tsx"
+      - "frontend/src/components/public-trust-layer/PTLRecipientFileDownloadClient.tsx"
+      - "frontend/tests/ptlPrivateReportDistribution.regression.mjs"
       - "backend/app/services/public_report_verification_v2/service.py"
       - "backend/app/services/artifact_integrity_v2/runtime_configuration.py"
       - "backend/app/services/artifact_integrity_v2/verification.py"
@@ -74,7 +94,7 @@ jobs:
         env:
           # Import-time settings require a URL, but these policy tests do not connect to a database.
           DATABASE_URL: postgresql+psycopg://ci:ci@127.0.0.1:5432/ttl_ci_test
-        run: python -m pytest -q tests/test_ptl_report_publication_review_v2.py tests/test_public_report_verification_v2.py tests/artifact_integrity_v2/test_signing.py tests/test_a0_3_route_policy_registry.py
+        run: python -m pytest -q tests/test_ptl_report_publication_review_v2.py tests/test_public_report_verification_v2.py tests/artifact_integrity_v2/test_signing.py tests/test_a0_3_route_policy_registry.py app/services/public_trust_layer_v2/tests/test_ptl_recipient_file_access_governance_contract.py
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -93,11 +113,11 @@ jobs:
 
       - name: Run PTL governance workspace regression
         working-directory: frontend
-        run: npm run test:ptl-publication-governance
+        run: npm run test:ptl-publication-governance && node tests/ptlPrivateReportDistribution.regression.mjs
 
       - name: Lint changed PTL components and API
         working-directory: frontend
-        run: npx eslint src/components/public-trust-layer/PublicationGovernanceWorkspace.tsx src/components/public-trust-layer/PTLReportPublicationWorkspace.tsx src/lib/public-trust-layer-api.ts
+        run: npx eslint src/components/public-trust-layer/PublicationGovernanceWorkspace.tsx src/components/public-trust-layer/PTLReportPublicationWorkspace.tsx src/components/public-trust-layer/PTLRecipientFileAccessWorkspace.tsx src/components/public-trust-layer/PTLRecipientFileDownloadClient.tsx src/lib/public-trust-layer-api.ts
 
       - name: Build frontend
         working-directory: frontend
