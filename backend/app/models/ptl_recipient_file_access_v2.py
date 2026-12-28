@@ -27,11 +27,6 @@ class PTLArtifactAccessRequestV2(Base):
             ["ttl_ptl_workspace_recipient_registrations_v2.workspace_id", "ttl_ptl_workspace_recipient_registrations_v2.registration_id"],
             ondelete="RESTRICT", name="fk_ptl_file_request_recipient_registration_v2",
         ),
-        ForeignKeyConstraint(
-            ["workspace_id", "publication_review_id"],
-            ["ttl_ptl_report_publication_reviews_v2.workspace_id", "ttl_ptl_report_publication_reviews_v2.review_id"],
-            ondelete="RESTRICT", name="fk_ptl_file_request_publication_review_v2",
-        ),
         UniqueConstraint("workspace_id", "request_id", name="uq_ptl_file_request_workspace_id_v2"),
         CheckConstraint("artifact_version >= 1", name="ck_ptl_file_request_artifact_version_v2"),
         CheckConstraint("artifact_type IN ('ALLOCATOR_DUE_DILIGENCE_REPORT','EVIDENCE_BUNDLE')", name="ck_ptl_file_request_artifact_type_v2"),
