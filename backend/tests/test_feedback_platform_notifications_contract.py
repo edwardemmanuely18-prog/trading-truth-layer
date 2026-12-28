@@ -45,5 +45,6 @@ def test_platform_feedback_notification_sql_publisher_requires_canonical_submiss
     assert "SECURITY DEFINER" in apply
     assert "SET search_path TO 'pg_catalog', 'public'" in apply
     assert "REVOKE ALL ON FUNCTION public.ttl_feedback_notifications_publish_submission_v2(uuid)" in apply
+    assert "GRANT EXECUTE" not in apply
     assert "CREATE TRIGGER trg_ttl_feedback_notifications_after_submission_v2" in apply
     assert "SECURITY DEFINER" in apply
