@@ -47,7 +47,7 @@ console.log("FC-P04 internal workbench source regression passed.");
 
 assert.ok(staffShell.includes("feedbackWorkflowStatusLabel(item.workflow_status)"), "Sidebar queue statuses must use human-readable labels.");
 assert.ok(staffShell.includes("feedbackPriorityLabel(item.internal_priority)"), "Sidebar queue priorities must not be shown raw.");
-assert.ok(staffShell.includes("aria-label=\\"Operations queue\\""), "The operations queue must be rendered inside the workspace sidebar.");
+assert.ok(staffShell.includes('aria-label="Operations queue"'), "The operations queue must be rendered inside the workspace sidebar.");
 assert.ok(staffShell.includes('Workspace navigation'), "The sidebar queue remains grouped under workspace navigation.");
 assert.ok(component.includes("Feedback description"), "Feedback narrative is displayed under an explicit section heading.");
 assert.ok(component.includes("Additional submitted details"), "Optional diagnostic fields have a titled section.");
