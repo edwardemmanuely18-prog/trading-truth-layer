@@ -30,7 +30,7 @@ class PTLArtifactAccessRequestV2(Base):
         UniqueConstraint("workspace_id", "request_id", name="uq_ptl_file_request_workspace_id_v2"),
         CheckConstraint("artifact_version >= 1", name="ck_ptl_file_request_artifact_version_v2"),
         CheckConstraint("artifact_type IN ('ALLOCATOR_DUE_DILIGENCE_REPORT','EVIDENCE_BUNDLE')", name="ck_ptl_file_request_artifact_type_v2"),
-        CheckConstraint("request_status IN ('PENDING_APPROVAL','APPROVED','REJECTED','CANCELLED')", name="ck_ptl_file_request_status_v2"),
+        CheckConstraint("request_status IN ('PENDING_APPROVAL','APPROVED','REJECTED','CANCELLED','DIRECT_AUTHORIZED')", name="ck_ptl_file_request_status_v2"),
         CheckConstraint("length(btrim(purpose)) BETWEEN 1 AND 1000", name="ck_ptl_file_request_purpose_v2"),
         CheckConstraint("approver_user_id IS NULL OR approver_user_id <> requester_user_id", name="ck_ptl_file_request_independent_approver_v2"),
         Index("ix_ptl_file_request_workspace_status_v2", "workspace_id", "request_status", "created_at"),
@@ -45,6 +45,7 @@ class PTLArtifactAccessRequestV2(Base):
     requester_user_id = Column(Integer, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
     request_status = Column(String(24), nullable=False, server_default=text("'PENDING_APPROVAL'"))
     purpose = Column(String(1000), nullable=False)
+    publication_review_id = Column(PGUUID(as_uuid=True), nullable=True)
     approver_user_id = Column(Integer, ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
     decision_reason = Column(String(2000), nullable=True)
     decided_at = Column(DateTime(timezone=True), nullable=True)
@@ -98,7 +99,7 @@ class PTLArtifactAccessEventV2(Base):
         ),
         UniqueConstraint("workspace_id", "request_id", "event_sequence", name="uq_ptl_file_event_sequence_v2"),
         CheckConstraint("event_sequence >= 1", name="ck_ptl_file_event_sequence_v2"),
-        CheckConstraint("event_type IN ('REQUESTED','APPROVED','REJECTED','CANCELLED','GRANT_ISSUED','GRANT_REVOKED','DOWNLOAD_CONSUMED')", name="ck_ptl_file_event_type_v2"),
+        CheckConstraint("event_type IN ('REQUESTED','DISTRIBUTION_AUTHORIZED','APPROVED','REJECTED','CANCELLED','GRANT_ISSUED','GRANT_REVOKED','DOWNLOAD_CONSUMED')", name="ck_ptl_file_event_type_v2"),
         CheckConstraint("length(event_sha256) = 64", name="ck_ptl_file_event_hash_v2"),
         CheckConstraint("previous_event_sha256 IS NULL OR length(previous_event_sha256) = 64", name="ck_ptl_file_event_previous_hash_v2"),
         Index("ix_ptl_file_event_request_v2", "workspace_id", "request_id", "event_sequence"),
