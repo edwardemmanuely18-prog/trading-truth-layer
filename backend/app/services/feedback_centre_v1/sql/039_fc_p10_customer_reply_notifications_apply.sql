@@ -58,6 +58,7 @@ DECLARE
   v_submitter_user_id integer;
   v_public_reference varchar(40);
   v_allow_contact boolean;
+  v_contact_channel varchar(24);
   v_author_user_id integer;
   v_author_kind varchar(24);
   v_visibility_class varchar(32);
@@ -81,9 +82,9 @@ BEGIN
 
   -- Resolve both sides from the immutable source message and its parent item.
   -- Never accept a recipient ID or customer-authored notification body from the caller.
-  SELECT i.submitter_user_id,i.public_reference,i.allow_contact,
+  SELECT i.submitter_user_id,i.public_reference,i.allow_contact,i.contact_channel,
          m.author_user_id,m.author_kind,m.visibility_class,m.created_at
-    INTO v_submitter_user_id,v_public_reference,v_allow_contact,
+    INTO v_submitter_user_id,v_public_reference,v_allow_contact,v_contact_channel,
          v_author_user_id,v_author_kind,v_visibility_class,v_message_created_at
     FROM public.ttl_feedback_items_v1 i
     JOIN public.ttl_feedback_messages_v1 m
@@ -164,6 +165,7 @@ BEGIN
   -- workspace membership and both workspace/member in-app preferences allow it.
   -- Email remains disabled unless a separate, explicit delivery contract is added.
   IF v_allow_contact
+     AND v_contact_channel='IN_APP'
      AND v_membership_active
      AND v_notifications_enabled
      AND v_workspace_in_app_enabled
