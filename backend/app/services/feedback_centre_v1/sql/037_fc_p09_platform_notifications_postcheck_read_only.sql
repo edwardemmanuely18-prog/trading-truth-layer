@@ -9,6 +9,7 @@ DECLARE
   v_function_owner text;
   v_trigger_count integer;
   v_source_policy_count integer;
+  v_source_rls_count integer;
 BEGIN
   SELECT c.relrowsecurity, c.relforcerowsecurity
     INTO v_rls, v_force_rls
@@ -38,14 +39,24 @@ BEGIN
   SELECT count(*) INTO v_source_policy_count
     FROM pg_policies
    WHERE schemaname='public'
-     AND tablename IN ('ttl_feedback_items_v1','ttl_feedback_events_v1')
+     AND tablename IN ('ttl_feedback_items_v1','ttl_feedback_events_v1','ttl_feedback_platform_access_grants_v1')
      AND policyname IN (
        'ttl_feedback_platform_notifications_owner_read_items_v2',
        'ttl_feedback_platform_notifications_owner_read_events_v2',
        'ttl_feedback_platform_notifications_owner_read_grants_v2'
      );
 
+  SELECT count(*) INTO v_source_rls_count
+    FROM pg_class c
+   WHERE c.oid IN (
+     'public.ttl_feedback_items_v1'::regclass,
+     'public.ttl_feedback_events_v1'::regclass,
+     'public.ttl_feedback_platform_access_grants_v1'::regclass
+   )
+     AND c.relrowsecurity AND c.relforcerowsecurity;
+
   IF NOT COALESCE(v_rls,false) OR NOT COALESCE(v_force_rls,false)
+     OR v_source_rls_count <> 3
      OR v_policies <> 3
      OR v_trigger_count <> 1
      OR v_source_policy_count <> 3
