@@ -21,6 +21,14 @@ from app.services.artifact_integrity_v2.public_verification import (
 )
 from app.core.db import get_db
 from app.api.artifact_integrity_dependencies import get_artifact_integrity_db
+from app.models.workspace_member_access_assignment import WorkspaceMemberAccessAssignment
+from app.services.public_report_verification_v2.report_publication_approval import (
+    _require_workspace_owner_assignment,
+)
+from app.services.public_trust_layer_v2.commercial_entitlements import (
+    PTL_REPORTS_PUBLISH_KEY,
+    require_ptl_feature_entitlement,
+)
 from app.schemas.public_trust_layer_v2 import (
     PTLApprovalDecisionCreate,
     PTLDisclosureSnapshotCreate,
@@ -547,12 +555,6 @@ from app.services.public_trust_layer_v2.services.recipient_file_access_service i
     issue_private_report_distribution_grant,
     revoke_file_access_grant,
 )
-from app.services.public_trust_layer_v2.commercial_entitlements import (
-    PTL_REPORTS_PUBLISH_KEY,
-    require_ptl_feature_entitlement,
-)
-
-
 class PTLPrivateReportDistributionGrantCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     recipient_registration_id: UUID
@@ -600,6 +602,11 @@ def _raise_private_distribution_error(exc: Exception) -> None:
         raise HTTPException(
             status_code=404,
             detail={"code": "ptl_private_distribution_not_found", "message": message},
+        ) from exc
+    if isinstance(exc, PermissionError):
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "ptl_private_distribution_forbidden", "message": message},
         ) from exc
     if isinstance(exc, PTLFileAccessError):
         raise HTTPException(
@@ -665,7 +672,7 @@ def post_ptl_private_report_distribution_grant(
             purpose=payload.purpose,
             validity_minutes=payload.validity_minutes,
         )
-    except (PTLFileAccessError, PTLGovernanceNotFound, PTLGovernanceConflict, PTLGovernanceValidationError) as exc:
+    except (PermissionError, PTLFileAccessError, PTLGovernanceNotFound, PTLGovernanceConflict, PTLGovernanceValidationError) as exc:
         _raise_private_distribution_error(exc)
 
 
