@@ -734,6 +734,150 @@ def verify_recipient_registration(
         raise
 
 
+
+def attest_recipient_registration_for_grant(
+    db: Session,
+    *,
+    workspace_id: int,
+    registration_id: UUID,
+    actor_user_id: int,
+    publication_id: UUID,
+    publication_version: int,
+    disclosure_snapshot_id: UUID,
+    disclosure_sha256: str,
+    purpose_code: str,
+    expires_at: datetime,
+    reason: str,
+) -> dict[str, Any]:
+    """Record an independent, disclosure-bound identity attestation atomically with grant issuance."""
+    reason_value = str(reason or "").strip()
+    if len(reason_value) < 6 or len(reason_value) > 2000:
+        raise PTLGovernanceValidationError(
+            "An approver attestation rationale of 6–2,000 characters is required."
+        )
+    try:
+        parsed = UUID(str(registration_id))
+        publication = UUID(str(publication_id))
+        disclosure = UUID(str(disclosure_snapshot_id))
+    except (TypeError, ValueError) as exc:
+        raise PTLGovernanceValidationError("Recipient attestation identifiers are invalid.") from exc
+
+    try:
+        row = _registration(db, workspace_id, parsed, lock=True)
+        if int(row.created_by_user_id) == int(actor_user_id):
+            raise PTLGovernanceConflict(
+                "The recipient registration creator cannot attest to or issue a grant for their own registration."
+            )
+        if row.lifecycle_state not in {"PENDING_VERIFICATION", "VERIFIED"}:
+            raise PTLGovernanceConflict(
+                "Only pending or currently verified recipient registrations can receive a new grant attestation."
+            )
+        if row.suspended_at is not None or row.revoked_at is not None:
+            raise PTLGovernanceConflict("Suspended or revoked recipient registrations cannot receive grants.")
+        entity = db.query(PTLRecipientEntityV2).filter(
+            PTLRecipientEntityV2.recipient_entity_id == row.recipient_entity_id
+        ).first()
+        if entity is None:
+            raise PTLGovernanceNotFound("The canonical recipient identity was not found in this workspace context.")
+
+        attestation_document = {
+            "schema_version": 1,
+            "attestation_type": "PTL_RECIPIENT_GRANT_IDENTITY",
+            "workspace_id": int(workspace_id),
+            "registration_id": str(parsed),
+            "recipient_entity_id": str(entity.recipient_entity_id),
+            "recipient_reference": entity.recipient_reference,
+            "legal_name": entity.legal_name,
+            "institution_type": entity.institution_type,
+            "jurisdiction": entity.jurisdiction,
+            "audience_class": row.audience_class,
+            "publication_id": str(publication),
+            "publication_version": int(publication_version),
+            "disclosure_snapshot_id": str(disclosure),
+            "disclosure_sha256": str(disclosure_sha256).lower(),
+            "purpose_code": str(purpose_code).strip().upper(),
+            "expires_at": expires_at,
+            "approver_user_id": int(actor_user_id),
+            "reason": reason_value,
+        }
+        attestation_sha256 = hashlib.sha256(
+            _canonical(attestation_document).encode("utf-8")
+        ).hexdigest()
+
+        events = (
+            db.query(PTLWorkspaceRecipientEventV2)
+            .filter(
+                PTLWorkspaceRecipientEventV2.workspace_id == workspace_id,
+                PTLWorkspaceRecipientEventV2.registration_id == parsed,
+            )
+            .order_by(PTLWorkspaceRecipientEventV2.event_sequence)
+            .all()
+        )
+        if not _verify_registration_event_chain(events):
+            raise PTLGovernanceConflict("Recipient registration event-chain integrity verification failed.")
+
+        existing_attestation = next((
+            event for event in events
+            if event.event_type == "GRANT_ATTESTED"
+            and int(event.actor_user_id) == int(actor_user_id)
+            and event.evidence_source_type == "APPROVER_ATTESTATION"
+            and event.evidence_reference == attestation_sha256
+            and event.evidence_sha256 == attestation_sha256
+        ), None)
+        if existing_attestation is not None:
+            if row.lifecycle_state != "VERIFIED":
+                raise PTLGovernanceConflict(
+                    "A prior grant-attestation event exists without its verified registration state."
+                )
+            return {
+                "registration_id": str(parsed),
+                "registration_version": int(row.version_number),
+                "lifecycle_state": row.lifecycle_state,
+                "attestation_sha256": attestation_sha256,
+                "attestation_event_id": str(existing_attestation.event_id),
+                "idempotent_replay": True,
+            }
+
+        previous_state = row.lifecycle_state
+        if previous_state == "PENDING_VERIFICATION":
+            row.lifecycle_state = "VERIFIED"
+            row.identity_assurance_level = "APPROVER_ATTESTED"
+            row.evidence_source_type = "APPROVER_ATTESTATION"
+            row.evidence_reference = attestation_sha256
+            row.evidence_version = 1
+            row.evidence_sha256 = attestation_sha256
+            row.verified_by_user_id = int(actor_user_id)
+            row.verified_at = _utcnow()
+            row.version_number = int(row.version_number) + 1
+            row.updated_at = _utcnow()
+
+        event = _append_registration_event(
+            db,
+            registration=row,
+            actor_user_id=actor_user_id,
+            event_type="GRANT_ATTESTED",
+            previous_state=previous_state,
+            new_state="VERIFIED",
+            reason=f"GRANT_APPROVER_ATTESTED: {reason_value}",
+            evidence_source_type="APPROVER_ATTESTATION",
+            evidence_reference=attestation_sha256,
+            evidence_version=1,
+            evidence_sha256=attestation_sha256,
+        )
+        db.flush()
+        return {
+            "registration_id": str(parsed),
+            "registration_version": int(row.version_number),
+            "lifecycle_state": row.lifecycle_state,
+            "attestation_sha256": attestation_sha256,
+            "attestation_event_id": str(event.event_id),
+            "idempotent_replay": False,
+        }
+    except Exception:
+        db.rollback()
+        raise
+
+
 def suspend_recipient_registration(
     db: Session,
     *,
@@ -848,6 +992,7 @@ __all__ = [
     "list_recipient_registrations",
     "create_recipient_registration",
     "verify_recipient_registration",
+    "attest_recipient_registration_for_grant",
     "suspend_recipient_registration",
     "revoke_recipient_registration",
 ]
