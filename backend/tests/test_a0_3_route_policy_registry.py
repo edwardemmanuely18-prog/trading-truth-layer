@@ -473,12 +473,12 @@ def test_reconciled_inventory_preserves_retired_v1_routes_and_adds_live_routes()
     assert payload["schema_version"] == 2
     assert payload["route_registration_count"] == len(payload["routes"])
     assert payload["unique_method_path_count"] == len({(row["method"], row["path"]) for row in payload["routes"]})
-    assert payload["retired_route_count"] == 21
-    assert len(payload["retired_routes"]) == 21
+    assert payload["retired_route_count"] == 25
+    assert len(payload["retired_routes"]) == 25
     active_ids = {row["route_id"] for row in payload["routes"]}
     retired_ids = {row["route_id"] for row in payload["retired_routes"]}
     assert len(active_ids) == len(payload["routes"])
-    assert len(retired_ids) == 21
+    assert len(retired_ids) == 25
     assert not (active_ids & retired_ids)
     assert sum(row["module"] == "app.api.routes.billing" for row in payload["retired_routes"]) == 15
     import_center_v1_ids = {
@@ -882,7 +882,7 @@ def test_live_route_graph_includes_mt5_agent_and_excludes_generic_native_connect
     assert payload["router_registration_count"] == 66
     assert payload["route_registration_count"] == len(rows) == 780
     assert payload["unique_method_path_count"] == len({(row["method"], row["path"]) for row in rows}) == 776
-    assert payload["retired_route_count"] == 21
+    assert payload["retired_route_count"] == 25
 
 
 
@@ -1013,29 +1013,51 @@ def test_fc_p06_product_improvement_routes_are_submitter_or_grant_scoped():
     assert inventory["unique_method_path_count"] == 776
 
 
-def test_ptl_recipient_file_access_route_inventory_keeps_workspace_and_bearer_boundaries():
+def test_ptl_private_report_distribution_routes_keep_workspace_and_bearer_boundaries():
     inventory = json.loads(
         (BACKEND_ROOT / "app/services/authorization_v2/route_policy_inventory.json").read_text(encoding="utf-8")
     )
-    recipient_routes = [
+    distribution_routes = [
         row for row in inventory["routes"]
-        if "/recipient-file-access/" in row.get("path", "")
+        if "/recipient-file-distribution/" in row.get("path", "")
     ]
-    assert len(recipient_routes) == 4
-    by_endpoint = {row["endpoint"]: row for row in recipient_routes}
+    assert len(distribution_routes) == 4
+    by_endpoint = {row["endpoint"]: row for row in distribution_routes}
     expected_policies = {
-        "get_ptl_recipient_file_access_requests": ("ptl.governance.publications.list", "read_only", None),
-        "post_ptl_recipient_file_access_request": ("ptl.governance.publications.request_approval", "operating", None),
-        "post_ptl_recipient_file_access_decision": ("ptl.governance.publications.approve", "operating", "approve"),
-        "post_ptl_recipient_file_access_grant_revoke": ("ptl.governance.recipient_grants.revoke", "operating", "administer"),
+        "get_ptl_private_distribution_eligible_reports": ("GET", "ptl.governance.publications.list", "read_only", None),
+        "get_ptl_private_report_distribution_grants": ("GET", "ptl.governance.publications.list", "read_only", None),
+        "post_ptl_private_report_distribution_grant": ("POST", "ptl.governance.publications.publish", "operating", "publish"),
+        "post_ptl_private_report_distribution_grant_revoke": ("POST", "ptl.governance.recipient_grants.revoke", "operating", "administer"),
     }
-    for endpoint, (policy_id, minimum_level, elevated_action) in expected_policies.items():
+    for endpoint, (method, policy_id, minimum_level, elevated_action) in expected_policies.items():
         row = by_endpoint[endpoint]
+        assert row["method"] == method
         assert row["policy_id"] == policy_id
         assert row["required_domain"] == "public_trust_layer"
         assert row["scope_kind"] == "workspace"
         assert row["minimum_level"] == minimum_level
         assert row.get("elevated_action") == elevated_action
+
+    assert by_endpoint["post_ptl_private_report_distribution_grant"]["service_gate_constant"] == "PTL_REPORTS_PUBLISH_KEY"
+    assert "workspace owner" in by_endpoint["post_ptl_private_report_distribution_grant"]["commercial_gate_review_note"].lower()
+    assert by_endpoint["post_ptl_private_report_distribution_grant_revoke"]["commercial_gate_status"] == "protective_actor_authorized_without_publisher_entitlement"
+
+    active_legacy = [
+        row for row in inventory["routes"]
+        if "/recipient-file-access/" in row.get("path", "")
+    ]
+    retired_legacy = [
+        row for row in inventory["retired_routes"]
+        if "/recipient-file-access/" in row.get("path", "")
+    ]
+    assert active_legacy == []
+    assert len(retired_legacy) == 4
+    assert {row["endpoint"] for row in retired_legacy} == {
+        "get_ptl_recipient_file_access_requests",
+        "post_ptl_recipient_file_access_request",
+        "post_ptl_recipient_file_access_decision",
+        "post_ptl_recipient_file_access_grant_revoke",
+    }
 
     bearer = [
         row for row in inventory["routes"]
@@ -1049,7 +1071,6 @@ def test_ptl_recipient_file_access_route_inventory_keeps_workspace_and_bearer_bo
         "X-PTL-Recipient-Reference",
     ]
     assert bearer[0]["rate_limit"] == "10/minute"
-
 
 def test_account_intelligence_routes_reuse_existing_ptl_read_policy_and_page_gate():
     rows = {
