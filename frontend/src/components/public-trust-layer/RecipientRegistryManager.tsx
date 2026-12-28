@@ -10,6 +10,11 @@ import {
   revokePTLRecipientRegistration,
   suspendPTLRecipientRegistration,
   verifyPTLRecipientRegistration,
+  uploadPTLRecipientIdentityDocument,
+  listPTLRecipientIdentityDocuments,
+  downloadPTLRecipientIdentityDocument,
+  rejectPTLRecipientIdentityDocument,
+  type PTLRecipientIdentityDocument,
   type PTLRecipientRegistration,
   type PTLRecipientRegistrationCreate,
   type PTLRecipientRegistryAudienceClass,
@@ -48,7 +53,8 @@ type SelectedEvidence = {
   canonicalEvidenceId: string;
   evidenceVersion: number;
   evidenceSha256: string;
-  providerSourceContextId: string;
+  evidenceSourceType: "EVIDENCE_REGISTRY" | "DOCUMENTARY_EVIDENCE";
+  providerSourceContextId: string | null;
 };
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -81,7 +87,7 @@ function isGrantEligible(
     && registration.verified_by_user_id !== null
     && registration.verified_by_user_id !== registration.created_by_user_id
     && Boolean(registration.verified_at)
-    && registration.evidence_source_type === "EVIDENCE_REGISTRY"
+    && (registration.evidence_source_type === "EVIDENCE_REGISTRY" || registration.evidence_source_type === "DOCUMENTARY_EVIDENCE")
     && Boolean(registration.evidence_sha256 && /^[0-9a-f]{64}$/.test(registration.evidence_sha256))
     && !registration.suspended_at
     && !registration.revoked_at;
@@ -119,7 +125,16 @@ export default function RecipientRegistryManager({
   const [evidenceLoading, setEvidenceLoading] = useState(false);
   const [evidenceError, setEvidenceError] = useState<string | null>(null);
   const [selectedEvidence, setSelectedEvidence] = useState<SelectedEvidence | null>(null);
+  const [evidenceMode, setEvidenceMode] = useState<"EVIDENCE_REGISTRY" | "DOCUMENTARY_EVIDENCE">("EVIDENCE_REGISTRY");
+  const [documentFile, setDocumentFile] = useState<File | null>(null);
+  const [documentReason, setDocumentReason] = useState("");
+  const [documentReviewReason, setDocumentReviewReason] = useState("");
+  const [documentUploading, setDocumentUploading] = useState(false);
+  const [documentListLoading, setDocumentListLoading] = useState(false);
+  const [recipientDocuments, setRecipientDocuments] = useState<PTLRecipientIdentityDocument[]>([]);
+  const [documentActionId, setDocumentActionId] = useState<string | null>(null);
   const [verifyReason, setVerifyReason] = useState("");
+  const [documentIdentityAttested, setDocumentIdentityAttested] = useState(false);
   const [transitionReason, setTransitionReason] = useState("");
   const [registryQuery, setRegistryQuery] = useState("");
   const [registryAudienceFilter, setRegistryAudienceFilter] = useState("ALL");
@@ -347,10 +362,12 @@ export default function RecipientRegistryManager({
       if (!providerSourceContextId) {
         throw new Error("The selected evidence has no linked Provider Source Context. It cannot be used for recipient verification.");
       }
+      setDocumentIdentityAttested(false);
       setSelectedEvidence({
         canonicalEvidenceId: reference,
         evidenceVersion: version,
         evidenceSha256: digest,
+        evidenceSourceType: "EVIDENCE_REGISTRY",
         providerSourceContextId,
       });
       setEvidenceReference(reference);
@@ -364,6 +381,145 @@ export default function RecipientRegistryManager({
     }
   };
 
+  const loadRecipientDocuments = async (registration: PTLRecipientRegistration) => {
+    setDocumentListLoading(true);
+    try {
+      const result = await listPTLRecipientIdentityDocuments(workspaceId, registration.registration_id);
+      if (result.workspace_id !== workspaceId || result.registration_id !== registration.registration_id) {
+        throw new Error("The document list did not match the selected workspace registration.");
+      }
+      setRecipientDocuments(Array.isArray(result.items) ? result.items : []);
+    } catch (error) {
+      setEvidenceError(error instanceof Error ? error.message : "The recipient document list could not be loaded.");
+      setRecipientDocuments([]);
+    } finally {
+      setDocumentListLoading(false);
+    }
+  };
+
+  const uploadIdentityDocument = async (registration: PTLRecipientRegistration) => {
+    if (!documentFile || !documentReason.trim()) return;
+    if (documentFile.size <= 0 || documentFile.size > 20 * 1024 * 1024) {
+      setEvidenceError("Choose a non-empty PDF or image document no larger than 20 MiB.");
+      return;
+    }
+    const allowed = new Set(["application/pdf", "image/png", "image/jpeg", "image/webp"]);
+    if (!allowed.has(documentFile.type.toLowerCase())) {
+      setEvidenceError("Only PDF, PNG, JPG, JPEG or WEBP identity documents are accepted.");
+      return;
+    }
+    setDocumentUploading(true);
+    setEvidenceError(null);
+    try {
+      const result = await uploadPTLRecipientIdentityDocument(
+        workspaceId,
+        registration.registration_id,
+        documentFile,
+        documentReason.trim(),
+      );
+      if (
+        result.workspace_id !== workspaceId
+        || result.registration_id !== registration.registration_id
+        || !/^[0-9a-f]{64}$/.test(result.evidence_sha256)
+        || !result.canonical_evidence_id
+        || result.evidence_version !== 1
+      ) {
+        throw new Error("The uploaded document receipt did not match the expected workspace and canonical evidence contract.");
+      }
+      setNotice({
+        tone: "success",
+        message: result.idempotent_replay
+          ? "This exact document was already preserved and registered. A different reviewer must inspect it."
+          : "Document preserved as immutable evidence and registered. A different reviewer must inspect it before verification.",
+      });
+      setDocumentFile(null);
+      setDocumentReason("");
+      setEvidenceMode("DOCUMENTARY_EVIDENCE");
+      setAssurance("DOCUMENTED");
+      setDocumentIdentityAttested(false);
+      setSelectedEvidence({
+        canonicalEvidenceId: result.canonical_evidence_id,
+        evidenceVersion: result.evidence_version,
+        evidenceSha256: result.evidence_sha256,
+        evidenceSourceType: "DOCUMENTARY_EVIDENCE",
+        providerSourceContextId: null,
+      });
+      setEvidenceReference(result.canonical_evidence_id);
+      setEvidenceVersion(String(result.evidence_version));
+      setEvidenceSha256(result.evidence_sha256);
+      await loadRecipientDocuments(registration);
+    } catch (error) {
+      setEvidenceError(error instanceof Error ? error.message : "The identity document could not be uploaded.");
+    } finally {
+      setDocumentUploading(false);
+    }
+  };
+
+  const inspectIdentityDocument = async (registration: PTLRecipientRegistration, document: PTLRecipientIdentityDocument) => {
+    setDocumentActionId(document.canonical_evidence_id);
+    setEvidenceError(null);
+    try {
+      const result = await downloadPTLRecipientIdentityDocument(
+        workspaceId,
+        registration.registration_id,
+        document.canonical_evidence_id,
+      );
+      const objectUrl = URL.createObjectURL(result.blob);
+      const anchor = window.document.createElement("a");
+      anchor.href = objectUrl;
+      anchor.download = result.fileName;
+      anchor.rel = "noopener noreferrer";
+      window.document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
+    } catch (error) {
+      setEvidenceError(error instanceof Error ? error.message : "The document could not be retrieved for independent inspection.");
+    } finally {
+      setDocumentActionId(null);
+    }
+  };
+
+  const rejectIdentityDocument = async (registration: PTLRecipientRegistration, document: PTLRecipientIdentityDocument) => {
+    if (!documentReviewReason.trim()) return;
+    setDocumentActionId(document.canonical_evidence_id);
+    setEvidenceError(null);
+    try {
+      await rejectPTLRecipientIdentityDocument(
+        workspaceId,
+        registration.registration_id,
+        document.canonical_evidence_id,
+        documentReviewReason.trim(),
+      );
+      setNotice({ tone: "success", message: "Document rejected and archived. The immutable original has been retained." });
+      setDocumentReviewReason("");
+      if (selectedEvidence?.canonicalEvidenceId === document.canonical_evidence_id) clearEvidenceSelection();
+      await loadRecipientDocuments(registration);
+    } catch (error) {
+      setEvidenceError(error instanceof Error ? error.message : "The identity document could not be rejected.");
+    } finally {
+      setDocumentActionId(null);
+    }
+  };
+
+  const selectDocumentEvidence = (document: PTLRecipientIdentityDocument) => {
+    if (document.lifecycle !== "REGISTERED") return;
+    setAssurance("DOCUMENTED");
+    setEvidenceMode("DOCUMENTARY_EVIDENCE");
+    setDocumentIdentityAttested(false);
+    setSelectedEvidence({
+      canonicalEvidenceId: document.canonical_evidence_id,
+      evidenceVersion: document.evidence_version,
+      evidenceSha256: document.evidence_sha256,
+      evidenceSourceType: "DOCUMENTARY_EVIDENCE",
+      providerSourceContextId: null,
+    });
+    setEvidenceReference(document.canonical_evidence_id);
+    setEvidenceVersion(String(document.evidence_version));
+    setEvidenceSha256(document.evidence_sha256);
+    setEvidenceError(null);
+  };
+
   const openVerification = (registration: PTLRecipientRegistration) => {
     if (verifyTarget === registration.registration_id) {
       evidenceLookupSequence.current += 1;
@@ -371,12 +527,19 @@ export default function RecipientRegistryManager({
       setEvidenceCandidates([]);
       setEvidenceSearching(false);
       setEvidenceLoading(false);
+      setRecipientDocuments([]);
       clearEvidenceSelection();
       return;
     }
     setVerifyTarget(registration.registration_id);
     setNotice(null);
     setVerifyReason("");
+    setDocumentIdentityAttested(false);
+    setEvidenceMode("EVIDENCE_REGISTRY");
+    setDocumentFile(null);
+    setDocumentReason("");
+    setDocumentReviewReason("");
+    void loadRecipientDocuments(registration);
     setAssurance(registration.registry_authority?.trim() && registration.external_registry_reference?.trim()
       ? "REGISTRY_CONFIRMED"
       : "DOCUMENTED");
@@ -394,8 +557,9 @@ export default function RecipientRegistryManager({
     setNotice(null);
     try {
       await verifyPTLRecipientRegistration(workspaceId, registration.registration_id, {
+        documentary_identity_attested: selectedEvidence.evidenceSourceType === "DOCUMENTARY_EVIDENCE" && documentIdentityAttested,
         identity_assurance_level: assurance,
-        evidence_source_type: "EVIDENCE_REGISTRY",
+        evidence_source_type: selectedEvidence.evidenceSourceType,
         evidence_reference: selectedEvidence.canonicalEvidenceId,
         evidence_version: selectedEvidence.evidenceVersion,
         evidence_sha256: selectedEvidence.evidenceSha256,
@@ -404,6 +568,7 @@ export default function RecipientRegistryManager({
       setNotice({ tone: "success", message: "Independent recipient verification recorded." });
       setVerifyTarget(null);
       setVerifyReason("");
+      setDocumentIdentityAttested(false);
       clearEvidenceSelection();
       setEvidenceCandidates([]);
       await refresh();
@@ -717,59 +882,208 @@ export default function RecipientRegistryManager({
                           <td colSpan={5} className="min-w-0 p-2 sm:p-3">
                             <div className="w-full min-w-0 max-w-full space-y-3 rounded-lg border border-slate-200 bg-white p-3">
                               <div>
-                                <div className="text-xs font-semibold text-slate-800">Independent Evidence Registry verification</div>
-                                <p className="mt-1 text-[10px] leading-4 text-slate-500">TTL searches this workspace for registered institutional source evidence matching {registration.legal_name}. Select the canonical record; its reference, version and SHA-256 are populated automatically.</p>
+                                <div className="text-xs font-semibold text-slate-800">Independent recipient identity verification</div>
+                                <p className="mt-1 text-[10px] leading-4 text-slate-500">
+                                  Select independently established registry evidence or a securely preserved identity document for {registration.legal_name}. The server recomputes document hashes and verifies the signed immutable artifact before accepting documentary evidence.
+                                </p>
+                              </div>
+                              <div className="flex flex-wrap gap-2">
+                                <button
+                                  type="button"
+                                  className={evidenceMode === "EVIDENCE_REGISTRY" ? primaryButtonClass : buttonClass}
+                                  onClick={() => {
+                                    setEvidenceMode("EVIDENCE_REGISTRY");
+                                    setDocumentIdentityAttested(false);
+                                    clearEvidenceSelection();
+                                    setAssurance(registration.registry_authority?.trim() && registration.external_registry_reference?.trim() ? "REGISTRY_CONFIRMED" : "DOCUMENTED");
+                                    void searchEvidenceForRegistration(registration);
+                                  }}
+                                  disabled={evidenceSearching || evidenceLoading || busyId !== null}
+                                >
+                                  Authoritative registry source
+                                </button>
+                                <button
+                                  type="button"
+                                  className={evidenceMode === "DOCUMENTARY_EVIDENCE" ? primaryButtonClass : buttonClass}
+                                  onClick={() => {
+                                    setEvidenceMode("DOCUMENTARY_EVIDENCE");
+                                    setDocumentIdentityAttested(false);
+                                    setAssurance("DOCUMENTED");
+                                    clearEvidenceSelection();
+                                    void loadRecipientDocuments(registration);
+                                  }}
+                                  disabled={documentUploading || evidenceLoading || busyId !== null}
+                                >
+                                  Documentary evidence
+                                </button>
                               </div>
                               <div className="grid min-w-0 gap-2 sm:grid-cols-2">
                                 <div className="rounded-lg border border-slate-200 bg-slate-50 p-2">
                                   <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Identity assurance</div>
                                   <div className="mt-1 text-xs font-semibold text-slate-800">{assurance === "REGISTRY_CONFIRMED" ? "Registry confirmed" : "Documented"}</div>
-                                  <div className="mt-1 text-[10px] text-slate-500">Derived from the registration's recorded registry authority and external reference.</div>
+                                  <div className="mt-1 text-[10px] text-slate-500">
+                                    {assurance === "REGISTRY_CONFIRMED"
+                                      ? "Requires an independently verified external registry authority and production Provider Source Context."
+                                      : "Requires source evidence and a reviewer who is not the registration creator or document uploader."}
+                                  </div>
                                 </div>
                                 <div className="rounded-lg border border-slate-200 bg-slate-50 p-2">
                                   <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Evidence source</div>
-                                  <div className="mt-1 text-xs font-semibold text-slate-800">EVIDENCE_REGISTRY</div>
-                                  <div className="mt-1 text-[10px] text-slate-500">Canonical workspace Evidence Registry</div>
+                                  <div className="mt-1 text-xs font-semibold text-slate-800">{evidenceMode}</div>
+                                  <div className="mt-1 text-[10px] text-slate-500">
+                                    {evidenceMode === "EVIDENCE_REGISTRY"
+                                      ? "Canonical workspace Evidence Registry with established Provider Source Context."
+                                      : "Confidential, immutable AIV2-preserved file plus canonical Evidence Registry record."}
+                                  </div>
                                 </div>
                               </div>
-                              <label className="block text-[11px] font-medium text-slate-700">
-                                Matching Evidence Registry record
-                                <select className={inputClass + " w-full min-w-0 max-w-full"} value={selectedEvidence?.canonicalEvidenceId ?? ""} onChange={(event) => void selectEvidenceRecord(registration, event.target.value)} disabled={evidenceSearching || evidenceLoading || evidenceCandidates.length === 0}>
-                                  <option value="">{evidenceSearching ? "Searching Evidence Registry…" : evidenceCandidates.length ? "Select the matching legal-entity evidence record" : "No eligible search results"}</option>
-                                  {evidenceCandidates.map((candidate) => (
-                                    <option key={candidate.canonical_evidence_id} value={candidate.canonical_evidence_id}>
-                                      {candidate.canonical_evidence_id} · v{candidate.evidence_version} · {candidate.registered_at ?? "Registered date unavailable"}
-                                    </option>
+
+                              {evidenceMode === "EVIDENCE_REGISTRY" ? (
+                                <>
+                                  <label className="block text-[11px] font-medium text-slate-700">
+                                    Matching Evidence Registry record
+                                    <select className={inputClass + " w-full min-w-0 max-w-full"} value={selectedEvidence?.evidenceSourceType === "EVIDENCE_REGISTRY" ? selectedEvidence.canonicalEvidenceId : ""} onChange={(event) => void selectEvidenceRecord(registration, event.target.value)} disabled={evidenceSearching || evidenceLoading || evidenceCandidates.length === 0}>
+                                      <option value="">{evidenceSearching ? "Searching Evidence Registry…" : evidenceCandidates.length ? "Select the matching legal-entity evidence record" : "No eligible search results"}</option>
+                                      {evidenceCandidates.map((candidate) => (
+                                        <option key={candidate.canonical_evidence_id} value={candidate.canonical_evidence_id}>
+                                          {candidate.canonical_evidence_id} · v{candidate.evidence_version} · {candidate.registered_at ?? "Registered date unavailable"}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </label>
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <p className="text-[10px] text-slate-500">Search scope: current workspace · legal name: {registration.legal_name}</p>
+                                    <button type="button" className={buttonClass} onClick={() => void searchEvidenceForRegistration(registration)} disabled={evidenceSearching || evidenceLoading}>
+                                      {evidenceSearching ? "Searching…" : "Refresh evidence matches"}
+                                    </button>
+                                  </div>
+                                  {selectedEvidence?.evidenceSourceType === "EVIDENCE_REGISTRY" && (
+                                    <div className="grid min-w-0 gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-[10px] sm:grid-cols-2">
+                                      <div><div className="font-semibold">Canonical evidence reference</div><div className="mt-1 break-all font-mono">{selectedEvidence.canonicalEvidenceId}</div></div>
+                                      <div><div className="font-semibold">Evidence version</div><div className="mt-1">{selectedEvidence.evidenceVersion}</div></div>
+                                      <div className="sm:col-span-2"><div className="font-semibold">Canonical SHA-256</div><div className="mt-1 break-all font-mono">{selectedEvidence.evidenceSha256}</div></div>
+                                      <div className="sm:col-span-2"><div className="font-semibold">Provider Source Context</div><div className="mt-1 break-all font-mono">{selectedEvidence.providerSourceContextId}</div></div>
+                                    </div>
+                                  )}
+                                </>
+                              ) : (
+                                <>
+                                  <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+                                    <div className="text-[11px] font-semibold text-slate-800">Upload a legal-entity identity document</div>
+                                    <p className="mt-1 text-[10px] leading-4 text-slate-500">
+                                      Accepted: PDF, PNG, JPG, JPEG or WEBP, up to 20 MiB. The server validates file signatures, calculates SHA-256 and preserves the original through the workspace AIV2 immutable storage provider. A different authorized reviewer must inspect it.
+                                    </p>
+                                    <label className="mt-2 block text-[11px] font-medium text-slate-700">
+                                      Identity document
+                                      <input
+                                        type="file"
+                                        accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/png,image/jpeg,image/webp"
+                                        className="mt-1.5 block w-full min-w-0 text-[11px] text-slate-700 file:mr-3 file:rounded-md file:border file:border-slate-300 file:bg-white file:px-3 file:py-2 file:text-[11px] file:font-semibold"
+                                        onChange={(event) => setDocumentFile(event.target.files?.[0] ?? null)}
+                                        disabled={documentUploading}
+                                      />
+                                    </label>
+                                    {documentFile && <p className="mt-1 break-all text-[10px] text-slate-600">{documentFile.name} · {(documentFile.size / (1024 * 1024)).toFixed(2)} MiB</p>}
+                                    <label className="mt-2 block text-[11px] font-medium text-slate-700">
+                                      Upload reason
+                                      <textarea rows={2} maxLength={2000} value={documentReason} onChange={(event) => setDocumentReason(event.target.value)} className={textareaClass} placeholder="Describe the document submitted and why it is relevant to this recipient's legal identity." />
+                                    </label>
+                                    <button type="button" className={primaryButtonClass + " mt-2"} onClick={() => void uploadIdentityDocument(registration)} disabled={!documentFile || !documentReason.trim() || documentUploading || busyId !== null}>
+                                      {documentUploading ? "Preserving and registering document…" : "Upload and preserve document"}
+                                    </button>
+                                  </div>
+                                  <div className="rounded-lg border border-slate-200 bg-white p-3">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <div className="text-[11px] font-semibold text-slate-800">Registered identity documents</div>
+                                      <button type="button" className={buttonClass} onClick={() => void loadRecipientDocuments(registration)} disabled={documentListLoading || documentUploading}>
+                                        {documentListLoading ? "Refreshing…" : "Refresh documents"}
+                                      </button>
+                                    </div>
+                                    {documentListLoading ? (
+                                      <p className="mt-2 text-[10px] text-slate-500">Loading document register…</p>
+                                    ) : recipientDocuments.length === 0 ? (
+                                      <p className="mt-2 text-[10px] text-slate-500">No documentary identity evidence has been registered for this recipient in this workspace.</p>
+                                    ) : (
+                                      <div className="mt-2 space-y-2">
+                                        {recipientDocuments.map((document) => (
+                                          <div key={document.canonical_evidence_id} className="rounded-lg border border-slate-200 p-2">
+                                            <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
+                                              <div className="min-w-0">
+                                                <div className="break-all text-[11px] font-semibold text-slate-800">{document.file_name}</div>
+                                                <div className="mt-1 break-all font-mono text-[9px] text-slate-500">{document.canonical_evidence_id} · v{document.evidence_version}</div>
+                                                <div className="mt-1 text-[9px] text-slate-500">{document.lifecycle} · {(document.byte_length / 1024).toFixed(1)} KiB · uploaded by #{document.uploaded_by_user_id}</div>
+                                              </div>
+                                              {document.lifecycle === "REGISTERED" && (
+                                                <div className="flex flex-wrap gap-1.5">
+                                                  <button type="button" className={buttonClass} onClick={() => void inspectIdentityDocument(registration, document)} disabled={documentActionId !== null}>
+                                                    {documentActionId === document.canonical_evidence_id ? "Retrieving…" : "Download & inspect"}
+                                                  </button>
+                                                  <button type="button" className={buttonClass} onClick={() => selectDocumentEvidence(document)} disabled={documentActionId !== null}>
+                                                    {selectedEvidence?.canonicalEvidenceId === document.canonical_evidence_id ? "Selected" : "Select"}
+                                                  </button>
+                                                </div>
+                                              )}
+                                            </div>
+                                            <div className="mt-1 break-all font-mono text-[9px] text-slate-400">SHA-256 {document.evidence_sha256}</div>
+                                          </div>
+                                        ))}
+                                      </div>
+                                    )}
+                                  </div>
+                                  <label className="block text-[11px] font-medium text-slate-700">
+                                    Reviewer rejection reason
+                                    <textarea rows={2} maxLength={2000} value={documentReviewReason} onChange={(event) => setDocumentReviewReason(event.target.value)} className={textareaClass} placeholder="Required before rejecting an uploaded document. Rejection archives the registry record but retains immutable bytes." />
+                                  </label>
+                                  {recipientDocuments.filter((item) => item.lifecycle === "REGISTERED").map((document) => (
+                                    <div key={"reject-" + document.canonical_evidence_id} className="flex flex-wrap items-center justify-between gap-2">
+                                      <span className="break-all text-[10px] text-slate-500">{document.file_name}</span>
+                                      <button type="button" className={buttonClass} onClick={() => void rejectIdentityDocument(registration, document)} disabled={!documentReviewReason.trim() || documentActionId !== null}>
+                                        Reject and archive
+                                      </button>
+                                    </div>
                                   ))}
-                                </select>
-                              </label>
-                              <div className="flex flex-wrap items-center justify-between gap-2">
-                                <p className="text-[10px] text-slate-500">Search scope: current workspace · recipient legal name: {registration.legal_name}</p>
-                                <button type="button" className={buttonClass} onClick={() => void searchEvidenceForRegistration(registration)} disabled={evidenceSearching || evidenceLoading}>
-                                  {evidenceSearching ? "Searching…" : "Refresh evidence matches"}
-                                </button>
-                              </div>
-                              {evidenceLoading && <p role="status" className="text-[11px] text-slate-500">Retrieving and validating the selected canonical record…</p>}
+                                </>
+                              )}
+
+                              {evidenceLoading && <p role="status" className="text-[11px] text-slate-500">Retrieving and validating the selected canonical evidence…</p>}
                               {evidenceError && <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-2 text-[11px] leading-5 text-amber-900">{evidenceError}</p>}
-                              {selectedEvidence && (
-                                <div className="grid min-w-0 gap-2 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-[10px] text-emerald-950 sm:grid-cols-2">
-                                  <div><div className="font-semibold">Canonical evidence reference</div><div className="mt-1 break-all font-mono">{selectedEvidence.canonicalEvidenceId}</div></div>
+                              {selectedEvidence && selectedEvidence.evidenceSourceType === evidenceMode && (
+                                <div className="grid min-w-0 gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-[10px] sm:grid-cols-2">
+                                  <div><div className="font-semibold">Selected canonical evidence</div><div className="mt-1 break-all font-mono">{selectedEvidence.canonicalEvidenceId}</div></div>
                                   <div><div className="font-semibold">Evidence version</div><div className="mt-1">{selectedEvidence.evidenceVersion}</div></div>
-                                  <div className="sm:col-span-2"><div className="font-semibold">Canonical SHA-256</div><div className="mt-1 break-all font-mono">{selectedEvidence.evidenceSha256}</div></div>
-                                  <div className="sm:col-span-2"><div className="font-semibold">Provider Source Context</div><div className="mt-1 break-all font-mono">{selectedEvidence.providerSourceContextId}</div></div>
+                                  <div className="sm:col-span-2"><div className="font-semibold">Server-registered SHA-256</div><div className="mt-1 break-all font-mono">{selectedEvidence.evidenceSha256}</div></div>
+                                  {selectedEvidence.providerSourceContextId && <div className="sm:col-span-2"><div className="font-semibold">Provider Source Context</div><div className="mt-1 break-all font-mono">{selectedEvidence.providerSourceContextId}</div></div>}
+                                </div>
+                              )}
+                              {evidenceMode === "DOCUMENTARY_EVIDENCE" && selectedEvidence && (
+                                <div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3">
+                                  <p className="text-[10px] leading-4 text-amber-900">
+                                    Documentary evidence can establish DOCUMENTED assurance only. The uploader and registration creator cannot review their own document; another authorized reviewer must inspect the original file.
+                                  </p>
+                                  <label className="flex items-start gap-2 text-[11px] font-medium leading-5 text-slate-800">
+                                    <input
+                                      type="checkbox"
+                                      checked={documentIdentityAttested}
+                                      onChange={(event) => setDocumentIdentityAttested(event.target.checked)}
+                                      className="mt-1 h-4 w-4 rounded border-slate-300"
+                                    />
+                                    I inspected this exact document and attest that it identifies the legal entity and jurisdiction recorded in this recipient registration.
+                                  </label>
                                 </div>
                               )}
                               <label className="block text-[11px] font-medium text-slate-700">
                                 Verification reason
-                                <textarea required minLength={1} maxLength={2000} rows={2} value={verifyReason} onChange={(event) => setVerifyReason(event.target.value)} className={textareaClass} placeholder="Explain why the selected evidence independently substantiates this recipient identity." />
+                                <textarea required minLength={1} maxLength={2000} rows={2} value={verifyReason} onChange={(event) => setVerifyReason(event.target.value)} className={textareaClass} placeholder="Explain why the selected source evidence independently substantiates this recipient identity." />
                               </label>
                               <div className="flex flex-wrap gap-2">
-                                <button type="button" className={primaryButtonClass} onClick={() => void runVerify(registration)} disabled={busyId !== null || evidenceLoading || !selectedEvidence || !verifyReason.trim()}>
+                                <button type="button" className={primaryButtonClass} onClick={() => void runVerify(registration)} disabled={busyId !== null || evidenceLoading || !selectedEvidence || selectedEvidence.evidenceSourceType !== evidenceMode || !verifyReason.trim() || (evidenceMode === "DOCUMENTARY_EVIDENCE" && !documentIdentityAttested)}>
                                   {busyId === registration.registration_id ? "Submitting verification…" : "Submit independent verification"}
                                 </button>
                                 <button type="button" className={buttonClass} onClick={() => openVerification(registration)} disabled={busyId !== null}>Cancel</button>
                               </div>
-                              <p className="text-[10px] leading-4 text-slate-500">The backend independently revalidates workspace, registered lifecycle, legal-entity identity, evidence version and hash, established Provider Source Context, production source environment, assurance requirements and maker-checker separation before accepting verification.</p>
+                              <p className="text-[10px] leading-4 text-slate-500">
+                                The backend revalidates workspace, registration lifecycle, identity match, canonical version and hash, evidence source mode, trusted AIV2 signature and immutable bytes where applicable, registry source authority and maker-checker separation. No user-entered hash is accepted as proof.
+                              </p>
                             </div>
                           </td>
                         </tr>
