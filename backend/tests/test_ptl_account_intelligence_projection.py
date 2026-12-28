@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 from app.services.public_trust_layer_v2.account_intelligence import (
     ACCOUNT_PILLARS,
+    account_pillar_mappings_for_claim,
     account_pillar_numbers_for_claim_type,
     canonical_account_pillars,
     classify_account_claim_scope,
@@ -26,8 +27,13 @@ def _claim(*boundaries, account_ids=(), claim_type="IDENTITY", pillar=1):
                 version_number=3,
             ),
             name="Account-scoped identity claim",
+            purpose="Establish the account identity",
+            institutional_question="Does this account identity reconcile?",
+            business_context=None,
+            decision_context=None,
             claim_type=claim_type,
             pillar_number=pillar,
+            evidence_requirements=SimpleNamespace(requirements=()),
         ),
         lifecycle=SimpleNamespace(lifecycle="DRAFT", visibility="PRIVATE"),
         lineage=SimpleNamespace(claim_hash="a" * 64),
@@ -144,11 +150,117 @@ def test_account_exclusion_boundary_does_not_map_claim_to_excluded_subject():
     assert attribution is None
 
 
-def test_claim_type_mapping_is_relevance_only_and_never_uses_ti_as_account_synthesis():
+def _claim_with_assertion(*, claim_type, name, purpose, evidence_types):
+    claim = _claim(claim_type=claim_type)
+    claim.specification = SimpleNamespace(
+        **{
+            **vars(claim.specification),
+            "name": name,
+            "purpose": purpose,
+            "institutional_question": "What does this account assertion establish?",
+            "evidence_requirements": SimpleNamespace(
+                requirements=tuple(SimpleNamespace(evidence_type=value) for value in evidence_types)
+            ),
+        }
+    )
+    return claim
+
+
+def test_claim_type_mapping_is_only_a_candidate_and_trust_intelligence_is_not_account_synthesis():
     assert account_pillar_numbers_for_claim_type("RISK") == (9,)
     assert account_pillar_numbers_for_claim_type("TRUST_INTELLIGENCE") == ()
     assert account_pillar_numbers_for_claim_type("unknown") == ()
 
+
+def test_claim_mapping_uses_assertion_and_required_evidence_classes_not_claim_type_alone():
+    identity = _claim_with_assertion(
+        claim_type="IDENTITY",
+        name="Account holder identity",
+        purpose="Establish the legal account holder and beneficial owner",
+        evidence_types=("LEGAL_ENTITY", "BENEFICIAL_OWNER"),
+    )
+    mappings = account_pillar_mappings_for_claim(identity)
+    assert [item["pillar_number"] for item in mappings] == [2]
+    assert mappings[0]["pillar_key"] == "ACCOUNT_OWNERSHIP"
+    assert mappings[0]["mapping_evidence_types"] if "mapping_evidence_types" in mappings[0] else mappings[0]["matched_required_evidence_types"]
+
+
+def test_financial_claim_maps_to_funding_not_holdings_without_holdings_assertion():
+    claim = _claim_with_assertion(
+        claim_type="FINANCIAL",
+        name="Account balance and valuation",
+        purpose="Assess cash balances and available funds",
+        evidence_types=("BALANCE", "EQUITY"),
+    )
+    mappings = account_pillar_mappings_for_claim(claim)
+    assert [item["pillar_number"] for item in mappings] == [6]
+
+
+def test_trading_execution_claim_uses_order_and_deal_requirements():
+    claim = _claim_with_assertion(
+        claim_type="TRADING",
+        name="Account execution integrity",
+        purpose="Assess order lifecycle, fills and trade execution",
+        evidence_types=("ORDER", "DEAL"),
+    )
+    mappings = account_pillar_mappings_for_claim(claim)
+    assert [item["pillar_number"] for item in mappings] == [8]
+
+
+def test_trading_claim_is_not_mapped_to_all_candidate_pillars():
+    claim = _claim_with_assertion(
+        claim_type="TRADING",
+        name="Trading operations",
+        purpose="Measure execution records and trade history",
+        evidence_types=("ORDER", "TRADE"),
+    )
+    mappings = account_pillar_mappings_for_claim(claim)
+    assert [item["pillar_number"] for item in mappings] == [8]
+
+
+def test_reputation_and_trust_intelligence_are_not_mapped_without_account_assertion_contract():
+    reputation = _claim_with_assertion(
+        claim_type="REPUTATION",
+        name="General reputation claim",
+        purpose="Assess institutional standing",
+        evidence_types=("NEWS",),
+    )
+    trust = _claim_with_assertion(
+        claim_type="TRUST_INTELLIGENCE",
+        name="Trust intelligence synthesis",
+        purpose="Synthesize institutional pillars",
+        evidence_types=("IDENTITY", "RISK"),
+    )
+    assert account_pillar_mappings_for_claim(reputation) == ()
+    assert account_pillar_mappings_for_claim(trust) == ()
+
+
+def test_account_claim_projection_preserves_mapping_contract_reasons():
+    claim = _claim(_boundary("ACCOUNT", ("workspace-account-1",)))
+    mapping = {
+        "pillar_key": "ACCOUNT_IDENTITY",
+        "mapping_basis": "CLAIM_TYPE_AND_ASSERTION_EVIDENCE_CONTRACT",
+        "matched_required_evidence_types": ["ACCOUNT"],
+        "matched_assertion_terms": ["account identity"],
+    }
+    projection = safe_account_claim_projection(
+        claim,
+        attribution="DIRECT_ACCOUNT_SCOPE",
+        account_pillar_number=1,
+        mapping=mapping,
+    )
+    assert projection["claim_id"] == 901
+    assert projection["version_number"] == 3
+    assert projection["canonical_claim_pillar_number"] == 1
+    assert projection["pillar_number"] == 1
+    assert projection["pillar_key"] == "ACCOUNT_IDENTITY"
+    assert projection["mapping_basis"] == "CLAIM_TYPE_AND_ASSERTION_EVIDENCE_CONTRACT"
+    assert projection["mapping_evidence_types"] == ["ACCOUNT"]
+    assert projection["mapping_assertion_terms"] == ["account identity"]
+    assert projection["direct_account_evidence"] is True
+    assert projection["assessment_status"] == "NOT_ASSESSED_BY_PTL"
+    assert "scope" not in projection
+    assert "canonical_json" not in projection
 
 def test_account_claim_projection_preserves_canonical_identity_and_limits():
     claim = _claim(_boundary("ACCOUNT", ("workspace-account-1",)))
