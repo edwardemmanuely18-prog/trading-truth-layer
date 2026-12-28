@@ -6,6 +6,7 @@ on:
       - main
       - feat/provider-runtime-parity-desktop-gateway-20261212
       - feat/provider-connections-secure-workflow-upgrade-20261213
+      - feat/mt5-native-ea-bridge-no-agent-20261228
     paths:
       - "frontend/src/app/workspace/**/provider-connections/**"
       - "frontend/src/components/provider-connections/**"
@@ -23,6 +24,12 @@ on:
       - "backend/tests/provider_connections/test_mt4_persistent_bridge.py"
       - "backend/tests/provider_connections/test_mt4_desktop_pipeline.py"
       - "backend/tests/provider_connections/test_mt4_bridge_endpoint_response.py"
+      - "backend/tests/provider_connections/test_mt5_hosted_runtime_compatibility.py"
+      - "backend/tests/provider_connections/test_mt5_persistent_bridge.py"
+      - "backend/tests/provider_connections/test_mt5_bridge_artifact_generator.py"
+      - "backend/tests/desktop_trading_engine/test_mt5_native_bridge_pipeline.py"
+      - "backend/app/assets/bridges/mt5/**"
+      - "backend/sql/mt5_connection_bridge_authentication/**"
       - "backend/app/assets/bridges/mt4/**"
       - "backend/sql/mt4_connection_bridge_authentication/**"
       - "backend/app/services/evidence_acquisition/desktop_trading_engine/**"
@@ -113,6 +120,9 @@ jobs:
             tests/provider_connections/test_mt4_persistent_bridge.py \
             tests/provider_connections/test_mt4_desktop_pipeline.py \
             tests/provider_connections/test_mt4_bridge_endpoint_response.py \
+            tests/provider_connections/test_mt5_persistent_bridge.py \
+            tests/provider_connections/test_mt5_bridge_artifact_generator.py \
+            tests/desktop_trading_engine/test_mt5_native_bridge_pipeline.py \
             tests/provider_connections/test_tradestation_desktop_client.py \
             tests/provider_connections/test_provider_enrollment_v2.py \
             tests/provider_connections/test_desktop_agent_binding.py \
