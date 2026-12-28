@@ -29,7 +29,8 @@ assert.ok(panel.includes('Copy BridgeURL'), "MT4 panel must label the full endpo
 assert.ok(panel.includes('navigator.clipboard.writeText(origin)'), "MT4 panel must provide one-click WebRequest origin copy");
 assert.ok(panel.includes('Copy allowlist origin'), "MT4 panel must label the WebRequest origin copy action");
 assert.ok(panel.includes("private pairing token is not displayed"), "MT4 panel must keep the private pairing token hidden");
-assert.ok(panel.includes('result.bridge_pairing_state !== "pending"'), "MT4 panel must require an initial pending pairing state");
+assert.ok(panel.includes('["pending", "paired"].includes(result.bridge_pairing_state)'), "MT4 panel must accept a pending new connection or reuse an already-paired connection");
+assert.ok(panel.includes('created.bridge_pairing_state === "paired"'), "MT4 panel must display the actual paired state");
 assert.ok(panel.includes("Verify"), "MT4 instructions must direct the user to saved-connection verification");
 assert.ok(!panel.includes("DesktopAgentEnrollmentPanel"), "MT4 must not invoke TTL Windows Agent enrollment");
 assert.ok(!panel.includes("DesktopAgentProviderSelectionPanel"), "MT4 must not use Windows Agent inventory selection");
