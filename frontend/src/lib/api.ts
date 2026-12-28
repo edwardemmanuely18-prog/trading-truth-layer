@@ -5010,6 +5010,7 @@ export interface EvidenceAcquisitionProviderDefinition {
     name: string;
     engine: string;
     provider_type: string;
+    catalogue_registered: boolean;
     registry_registered: boolean;
     certified: boolean;
     registry_state: string;
@@ -5101,8 +5102,10 @@ export interface EvidenceAcquisitionSource {
     name: string;
     engine: string;
     provider_type: string;
+    catalogue_registered: boolean;
     registry_registered: boolean;
     certified: boolean;
+    registry_state: string;
     active: boolean;
     connected: boolean;
     state: string;
