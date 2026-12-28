@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 from app.services.public_trust_layer_v2.account_intelligence import (
     ACCOUNT_PILLARS,
+    account_pillar_mappings_for_claim,
     account_pillar_numbers_for_claim_type,
     canonical_account_pillars,
     classify_account_claim_scope,
@@ -165,3 +166,130 @@ def test_account_claim_projection_preserves_canonical_identity_and_limits():
     assert projection["assessment_status"] == "NOT_ASSESSED_BY_PTL"
     assert "scope" not in projection
     assert "canonical_json" not in projection
+
+
+def _claim_with_assertion(*, claim_type, name, purpose, evidence_types, level="REQUIRED", role="PRIMARY"):
+    claim = _claim(claim_type=claim_type)
+    claim.specification = SimpleNamespace(
+        **{
+            **vars(claim.specification),
+            "name": name,
+            "purpose": purpose,
+            "institutional_question": "What does this Account assertion establish?",
+            "business_context": None,
+            "decision_context": None,
+            "evidence_requirements": SimpleNamespace(
+                requirements=tuple(
+                    SimpleNamespace(evidence_type=value, level=level, role=role)
+                    for value in evidence_types
+                )
+            ),
+        }
+    )
+    return claim
+
+
+def test_account_claim_mapping_requires_assertion_and_required_primary_evidence():
+    cases = (
+        (1, "IDENTITY", "Account identity and environment", ("ACCOUNT",)),
+        (2, "IDENTITY", "Legal account holder and beneficial owner", ("LEGAL_ENTITY",)),
+        (3, "INFRASTRUCTURE", "Provider relationship and broker identity", ("PROVIDER",)),
+        (4, "INFRASTRUCTURE", "Account configuration and access rights", ("ACCESS_RIGHTS",)),
+        (5, "GOVERNANCE", "Trading mandate and investment objectives", ("MANDATE",)),
+        (6, "FINANCIAL", "Account funding and cash balance", ("BALANCE",)),
+        (7, "FINANCIAL", "Account holdings and open positions", ("POSITION",)),
+        (8, "TRADING", "Order lifecycle and execution integrity", ("ORDER",)),
+        (9, "RISK", "Account leverage risk and margin exposure", ("LEVERAGE",)),
+        (10, "GOVERNANCE", "Fund and strategy capital allocation", ("FUND",)),
+        (11, "GOVERNANCE", "Account agreement and fee schedule", ("AGREEMENT",)),
+        (12, "INFRASTRUCTURE", "Provider connectivity and source binding", ("CONNECTION",)),
+    )
+    for expected_pillar, claim_type, assertion, evidence_types in cases:
+        claim = _claim_with_assertion(
+            claim_type=claim_type,
+            name=assertion,
+            purpose=assertion,
+            evidence_types=evidence_types,
+        )
+        mappings = account_pillar_mappings_for_claim(claim)
+        assert [item["pillar_number"] for item in mappings] == [expected_pillar], assertion
+        assert mappings[0]["mapping_basis"] == "CLAIM_TYPE_AND_ASSERTION_EVIDENCE_CONTRACT"
+        assert mappings[0]["matched_required_evidence_types"] == list(evidence_types)
+
+
+def test_claim_type_or_assertion_alone_never_creates_account_pillar_mapping():
+    claim = _claim_with_assertion(
+        claim_type="TRADING",
+        name="Generic trading claim",
+        purpose="Trading activity and related matters",
+        evidence_types=(),
+    )
+    assert account_pillar_mappings_for_claim(claim) == ()
+
+    claim = _claim_with_assertion(
+        claim_type="TRADING",
+        name="Generic operations assertion",
+        purpose="A broad operational assertion without a pillar-specific question",
+        evidence_types=("ORDER",),
+    )
+    assert account_pillar_mappings_for_claim(claim) == ()
+
+
+def test_optional_supporting_and_corroborating_requirements_do_not_create_mapping():
+    for level, role in (
+        ("SUPPORTING", "PRIMARY"),
+        ("OPTIONAL", "PRIMARY"),
+        ("REQUIRED", "SUPPORTING"),
+        ("REQUIRED", "CORROBORATING"),
+    ):
+        claim = _claim_with_assertion(
+            claim_type="FINANCIAL",
+            name="Account cash balance",
+            purpose="Assess the Account cash balance",
+            evidence_types=("BALANCE",),
+            level=level,
+            role=role,
+        )
+        assert account_pillar_mappings_for_claim(claim) == (), (level, role)
+
+
+def test_trust_intelligence_and_unmapped_reputation_never_become_account_synthesis():
+    trust = _claim_with_assertion(
+        claim_type="TRUST_INTELLIGENCE",
+        name="Account trust intelligence synthesis",
+        purpose="Synthesize all Account trust domains",
+        evidence_types=("ACCOUNT", "RISK"),
+    )
+    reputation = _claim_with_assertion(
+        claim_type="REPUTATION",
+        name="Institution reputation",
+        purpose="Assess institution-wide standing",
+        evidence_types=("NEWS",),
+    )
+    assert account_pillar_mappings_for_claim(trust) == ()
+    assert account_pillar_mappings_for_claim(reputation) == ()
+
+
+def test_account_claim_projection_preserves_mapping_contract_reasons():
+    claim = _claim(_boundary("ACCOUNT", ("workspace-account-1",)))
+    mapping = {
+        "pillar_key": "ACCOUNT_IDENTITY",
+        "mapping_basis": "CLAIM_TYPE_AND_ASSERTION_EVIDENCE_CONTRACT",
+        "matched_required_evidence_types": ["ACCOUNT"],
+        "matched_assertion_terms": ["account identity"],
+    }
+    projection = safe_account_claim_projection(
+        claim,
+        attribution="DIRECT_ACCOUNT_SCOPE",
+        account_pillar_number=1,
+        mapping=mapping,
+    )
+    assert projection["claim_id"] == 901
+    assert projection["version_number"] == 3
+    assert projection["pillar_number"] == 1
+    assert projection["pillar_key"] == "ACCOUNT_IDENTITY"
+    assert projection["mapping_basis"] == "CLAIM_TYPE_AND_ASSERTION_EVIDENCE_CONTRACT"
+    assert projection["mapping_evidence_types"] == ["ACCOUNT"]
+    assert projection["mapping_assertion_terms"] == ["account identity"]
+    assert projection["direct_account_evidence"] is True
+    assert projection["assessment_status"] == "NOT_ASSESSED_BY_PTL"
