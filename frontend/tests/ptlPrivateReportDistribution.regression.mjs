@@ -28,7 +28,7 @@ for (const fn of [
 ]) {
   assert.ok(api.includes(fn), "missing distribution API method: " + fn);
 }
-assert.match(api, /publication_review\?: \{/);
+assert.match(api, /publication_review:/);
 assert.match(api, /DIRECT_AUTHORIZED/);
 assert.match(api, /DISTRIBUTION_AUTHORIZED/);
 
