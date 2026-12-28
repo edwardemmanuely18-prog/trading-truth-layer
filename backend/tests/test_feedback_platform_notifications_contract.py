@@ -1,0 +1,118 @@
+from pathlib import Path
+
+
+BACKEND_ROOT = Path(__file__).resolve().parents[1]
+FC_SQL = BACKEND_ROOT / "app" / "services" / "feedback_centre_v1" / "sql"
+NOTIFICATIONS_SQL = BACKEND_ROOT / "app" / "services" / "notifications_v2" / "sql"
+
+
+def test_feedback_alerts_use_shared_notifications_v2_storage():
+    preflight = (FC_SQL / "035_fc_p09_platform_notifications_preflight_read_only.sql").read_text()
+    legacy_apply = (FC_SQL / "036_fc_p09_platform_notifications_apply.sql").read_text()
+    postcheck = (FC_SQL / "037_fc_p09_platform_notifications_postcheck_read_only.sql").read_text()
+    preflight_shared = (NOTIFICATIONS_SQL / "027_notifications_v2_platform_audience_preflight_read_only.sql").read_text()
+    apply_shared = (NOTIFICATIONS_SQL / "028_notifications_v2_platform_audience_apply.sql").read_text()
+
+    # The former FC-P09 apply entry point must never create a second inbox table.
+    assert "FC_P09_SHARED_NOTIFICATIONS_V2_028_OWNS_PLATFORM_INBOX" in legacy_apply
+    assert "CREATE TABLE public.ttl_platform_notifications_v2" not in legacy_apply
+    assert "ttl_platform_notifications_v2" not in postcheck or "legacy_projection_retained" in postcheck
+
+    # Platform and workspace audiences share the same receipt and inbox tables.
+    assert "ADD COLUMN scope_kind varchar(16) NOT NULL DEFAULT 'WORKSPACE'" in apply_shared
+    assert "ALTER COLUMN workspace_id DROP NOT NULL" in apply_shared
+    assert "scope_kind='WORKSPACE' AND workspace_id IS NOT NULL" in apply_shared
+    assert "scope_kind='PLATFORM' AND workspace_id IS NULL" in apply_shared
+    assert "template_key='workspace_notice_v1'" in apply_shared
+    assert "template_key='platform_notice_v1'" in apply_shared
+    assert "CREATE POLICY ttl_notifications_inbox_platform_recipient_select_v2" in apply_shared
+    assert "CREATE POLICY ttl_notifications_inbox_platform_recipient_update_v2" in apply_shared
+    assert "recipient_user_id=NULLIF(current_setting('ttl.user_id',true),'')::integer" in apply_shared
+    assert "ttl.feedback_platform_access" in apply_shared
+    assert "uq_ttl_notifications_inbox_platform_recipient_v2" in apply_shared
+
+    # If the legacy projection exists, import its recipient state and keep it.
+    assert "INSERT INTO public.ttl_notifications_inbox_v2" in apply_shared
+    # Allocate new shared inbox IDs rather than copying legacy UUIDs into the
+    # globally keyed Notifications V2 table; preserve recipient state/timestamps.
+    assert "l.notification_id" not in apply_shared
+    assert "notification_id,scope_kind" not in apply_shared
+    assert "l.recipient_state" in apply_shared
+    assert "DROP TABLE" not in apply_shared.upper()
+    assert "DROP TRIGGER IF EXISTS trg_ttl_feedback_notifications_after_submission_v2" in apply_shared
+
+    # FC-P09's replacement preflight/postcheck are read-only and direct operators
+    # to the single shared Notifications V2 migration.
+    assert "NOTIFICATIONS_V2_027_028" in preflight
+    assert "CREATE TABLE" not in preflight.upper()
+    assert "ALTER TABLE" not in preflight.upper()
+    assert "CREATE POLICY" not in postcheck.upper()
+    assert "GRANT " not in postcheck.upper()
+
+
+def test_shared_feedback_publisher_uses_the_canonical_submission_event_and_safe_recipient_scope():
+    apply_shared = (NOTIFICATIONS_SQL / "028_notifications_v2_platform_audience_apply.sql").read_text()
+
+    assert "ttl_notifications_publish_feedback_submission_v2" in apply_shared
+    assert "e.event_id=p_event_id" in apply_shared
+    assert "e.event_code='SUBMITTED'" in apply_shared
+    assert "SELECT i.feedback_id,i.workspace_id,i.submitter_user_id" in apply_shared
+    assert "e.actor_kind='CUSTOMER'" in apply_shared
+    assert "e.actor_user_id=v_item.submitter_user_id" in apply_shared
+    assert "e.visibility_class='CUSTOMER_VISIBLE'" in apply_shared
+    assert "v_item.workflow_status <> 'RECEIVED'" in apply_shared
+    assert "SECURITY DEFINER" in apply_shared
+    assert "SET search_path TO 'pg_catalog','public'" in apply_shared
+    assert "REVOKE ALL ON FUNCTION public.ttl_notifications_publish_feedback_submission_v2" in apply_shared
+    assert "g.capability_code='feedback.triage'" in apply_shared
+    assert "g.grant_status='ACTIVE'" in apply_shared
+    assert "g.effective_from <= transaction_timestamp()" in apply_shared
+    assert "g.revoked_at IS NULL" in apply_shared
+    assert "u.email_verified IS TRUE" in apply_shared
+    assert "feedback_type_code='security_privacy'" in apply_shared
+    assert "'platform_notice_v1'" in apply_shared
+    assert "ON CONFLICT (receipt_id,recipient_user_id) WHERE scope_kind='PLATFORM' DO NOTHING" in apply_shared
+    assert "CREATE TRIGGER trg_ttl_notifications_after_feedback_submission_v2" in apply_shared
+
+
+
+def test_platform_audience_postcheck_verifies_shared_inbox_security_boundary():
+    postcheck = (
+        NOTIFICATIONS_SQL
+        / "029_notifications_v2_platform_audience_postcheck_read_only.sql"
+    ).read_text()
+
+    assert "NOTIFICATIONS_PLATFORM_AUDIENCE_POSTCHECK=PASS" in postcheck
+    assert "relforcerowsecurity" in postcheck
+    assert "ttl_notifications_inbox_platform_recipient_select_v2" in postcheck
+    assert "ttl_notifications_inbox_platform_recipient_update_v2" in postcheck
+    assert "ttl_notifications_platform_receipt_visible_to_current_user_v2" in postcheck
+    assert "fk_ttl_notifications_inbox_recipient_user_v2" in postcheck
+    assert "ck_ttl_notifications_inbox_scope_template_v2" in postcheck
+    assert "obsolete_feedback_trigger_count" in postcheck
+    assert "runtime_direct_insert_denied" in postcheck
+    assert "runtime_delete_denied" in postcheck
+    assert "CREATE POLICY" not in postcheck.upper()
+    assert "ALTER TABLE" not in postcheck.upper()
+    assert "GRANT " not in postcheck.upper()
+
+
+
+def test_platform_audience_preflight_fails_closed_before_partial_or_unsafe_apply():
+    preflight = (
+        NOTIFICATIONS_SQL
+        / "027_notifications_v2_platform_audience_preflight_read_only.sql"
+    ).read_text()
+
+    assert "NOTIFICATIONS_PLATFORM_POSTGRESQL_16_REQUIRED" in preflight
+    assert "email_verified" in preflight
+    assert "NOTIFICATIONS_PLATFORM_SOURCE_COLUMN_CONTRACT_INVALID" in preflight
+    assert "relrowsecurity" in preflight
+    assert "relforcerowsecurity" in preflight
+    assert "scope_kind_columns_already_present" in preflight
+    assert "platform_inbox_constraints_already_present" in preflight
+    assert "platform_inbox_indexes_already_present" in preflight
+    assert "current_user <> 'neondb_owner'" in preflight
+    assert "CREATE TABLE" not in preflight.upper()
+    assert "ALTER TABLE" not in preflight.upper()
+    assert "CREATE POLICY" not in preflight.upper()

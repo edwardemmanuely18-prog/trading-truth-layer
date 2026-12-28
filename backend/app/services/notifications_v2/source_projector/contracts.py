@@ -15,7 +15,7 @@ class ProjectorFailure(RuntimeError):
 @dataclass(frozen=True, slots=True)
 class ClaimedEvent:
     source_outbox_event_id: str
-    workspace_id: int
+    workspace_id: int | None
     source_domain: str
     source_event_id: str
     idempotency_key: str
@@ -42,11 +42,16 @@ class ClaimedEvent:
     lease_token: str
     lease_expires_at: Any
 
+    @property
+    def scope_kind(self) -> str:
+        # A nullable workspace_id is the durable audience discriminator.
+        return "PLATFORM" if self.workspace_id is None else "WORKSPACE"
+
     @classmethod
     def from_mapping(cls, row: Mapping[str, Any]) -> "ClaimedEvent":
         return cls(
             source_outbox_event_id=str(row["source_outbox_event_id"]),
-            workspace_id=int(row["workspace_id"]),
+            workspace_id=(int(row["workspace_id"]) if row.get("workspace_id") is not None else None),
             source_domain=str(row["source_domain"]),
             source_event_id=str(row["source_event_id"]),
             idempotency_key=str(row["idempotency_key"]),
@@ -81,8 +86,8 @@ class ClaimedEvent:
 @dataclass(frozen=True, slots=True)
 class RecipientSnapshot:
     recipient_user_id: int
-    membership_id: int
-    membership_version: int
+    membership_id: int | None
+    membership_version: int | None
     resolver_policy_key: str
     resolver_version: str
     resolution_method: str
@@ -91,13 +96,15 @@ class RecipientSnapshot:
     domain_access_grant_id: int | None
     elevated_permission_grant_id: int | None
     snapshot_sha256: str
+    platform_access_grant_id: str | None = None
+    platform_grant_version: int | None = None
 
     @classmethod
     def from_mapping(cls, row: Mapping[str, Any]) -> "RecipientSnapshot":
         return cls(
             recipient_user_id=int(row["recipient_user_id"]),
-            membership_id=int(row["membership_id"]),
-            membership_version=int(row["membership_version"]),
+            membership_id=(int(row["membership_id"]) if row.get("membership_id") is not None else None),
+            membership_version=(int(row["membership_version"]) if row.get("membership_version") is not None else None),
             resolver_policy_key=str(row["resolver_policy_key"]),
             resolver_version=str(row["resolver_version"]),
             resolution_method=str(row["resolution_method"]),
@@ -106,6 +113,14 @@ class RecipientSnapshot:
             domain_access_grant_id=(int(row["domain_access_grant_id"]) if row.get("domain_access_grant_id") is not None else None),
             elevated_permission_grant_id=(int(row["elevated_permission_grant_id"]) if row.get("elevated_permission_grant_id") is not None else None),
             snapshot_sha256=str(row["snapshot_sha256"]),
+            platform_access_grant_id=(
+                str(row["platform_access_grant_id"])
+                if row.get("platform_access_grant_id") is not None else None
+            ),
+            platform_grant_version=(
+                int(row["platform_grant_version"])
+                if row.get("platform_grant_version") is not None else None
+            ),
         )
 
     @property

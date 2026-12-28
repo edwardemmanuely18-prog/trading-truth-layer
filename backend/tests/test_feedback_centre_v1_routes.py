@@ -70,6 +70,26 @@ def feedback_route_client(monkeypatch):
         staff_access_denied=False,
         staff_access_conflict=False,
         staff_access_not_found=False,
+        notification_list_calls=[],
+        notification_update_calls=[],
+        notification_page={
+            "items": [{
+                "notification_id": "00000000-0000-4000-8000-000000000020",
+                "source_domain": "feedback_centre",
+                "source_event_type": "FEEDBACK_SUBMITTED",
+                "severity": "INFO",
+                "occurred_at": datetime(2026, 12, 28, tzinfo=timezone.utc),
+                "title_text": "New customer feedback submitted",
+                "summary_text": "Feedback TTL-FB-2026-000001 is awaiting triage.",
+                "recipient_state": "UNREAD",
+                "created_at": datetime(2026, 12, 28, tzinfo=timezone.utc),
+                "updated_at": datetime(2026, 12, 28, tzinfo=timezone.utc),
+                "read_at": None,
+                "archived_at": None,
+            }],
+            "unread_count": 1,
+            "limit": 8,
+        },
     )
 
     class V2WorkspaceAuthorization:
@@ -250,6 +270,24 @@ def feedback_route_client(monkeypatch):
         if state.platform_grant_denied or _kwargs.get("capability_code") in state.platform_grant_denied_capabilities:
             raise FeedbackAccessDenied("FEEDBACK_PLATFORM_CAPABILITY_REQUIRED")
 
+    class PlatformFeedbackNotificationNotFound(LookupError):
+        pass
+
+    class PlatformFeedbackNotificationConflict(RuntimeError):
+        pass
+
+    def list_platform_feedback_notifications(_db, **kwargs):
+        state.notification_list_calls.append(dict(kwargs))
+        return dict(state.notification_page)
+
+    def update_platform_feedback_notification_state(_db, **kwargs):
+        state.notification_update_calls.append(dict(kwargs))
+        item = dict(state.notification_page["items"][0])
+        item["recipient_state"] = kwargs["recipient_state"]
+        item["updated_at"] = datetime(2026, 12, 28, 1, tzinfo=timezone.utc)
+        item["read_at"] = item["updated_at"] if kwargs["recipient_state"] == "READ" else None
+        return item
+
     def request_customer_feedback_withdrawal(_db, **kwargs):
         if state.withdrawal_not_found:
             raise FeedbackNotFound("FEEDBACK_NOT_FOUND")
@@ -418,6 +456,13 @@ def feedback_route_client(monkeypatch):
                 "get_customer_feedback_attachment": get_customer_feedback_attachment,
                 "record_customer_feedback_attachment_download": record_customer_feedback_attachment_download,
             },
+        ),
+        "app.services.feedback_centre_v1.notifications": _module(
+            "app.services.feedback_centre_v1.notifications",
+            PlatformFeedbackNotificationNotFound=PlatformFeedbackNotificationNotFound,
+            PlatformFeedbackNotificationConflict=PlatformFeedbackNotificationConflict,
+            list_platform_feedback_notifications=list_platform_feedback_notifications,
+            update_platform_feedback_notification_state=update_platform_feedback_notification_state,
         ),
         "app.services.feedback_centre_v1.staff_access": _module(
             "app.services.feedback_centre_v1.staff_access",
@@ -1050,3 +1095,61 @@ def test_ttl_staff_access_onboarding_remains_available_when_feedback_centre_is_d
     operations_response = feedback_route_client.client.get("/api/platform/feedback/v1/overview")
     assert operations_response.status_code == 404
     assert operations_response.json()["detail"]["code"] == "FEEDBACK_CENTRE_UNAVAILABLE"
+
+
+def test_platform_feedback_notifications_require_triage_grant_and_enable_platform_rls(feedback_route_client):
+    response = feedback_route_client.client.get("/api/platform/feedback/v1/notifications")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["unread_count"] == 1
+    assert body["items"][0]["source_event_type"] == "FEEDBACK_SUBMITTED"
+    assert "source_entity_id" not in body["items"][0]
+    assert feedback_route_client.state.platform_grant_calls[-1] == "feedback.triage"
+    assert feedback_route_client.state.rls_context_calls == [(True, False)]
+    assert feedback_route_client.state.rls_context_args[-1]["platform_access"] is True
+    assert feedback_route_client.state.notification_list_calls == [{"recipient_user_id": 11, "limit": 8}]
+
+
+def test_platform_feedback_notifications_fail_closed_without_active_triage_grant(feedback_route_client):
+    feedback_route_client.state.platform_grant_denied = True
+
+    response = feedback_route_client.client.get("/api/platform/feedback/v1/notifications")
+
+    assert response.status_code == 403
+    assert feedback_route_client.state.rls_context_calls == []
+    assert feedback_route_client.state.notification_list_calls == []
+
+
+def test_platform_feedback_notification_state_update_is_recipient_scoped_and_audits_utc_version(feedback_route_client):
+    notification_id = "00000000-0000-4000-8000-000000000020"
+    response = feedback_route_client.client.patch(
+        f"/api/platform/feedback/v1/notifications/{notification_id}",
+        json={
+            "expected_updated_at": "2026-12-28T00:00:00Z",
+            "recipient_state": "READ",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["recipient_state"] == "READ"
+    assert feedback_route_client.state.platform_grant_calls[-1] == "feedback.triage"
+    assert feedback_route_client.state.rls_context_args[-1]["platform_access"] is True
+    call = feedback_route_client.state.notification_update_calls[-1]
+    assert call["recipient_user_id"] == 11
+    assert call["notification_id"] == UUID(notification_id)
+    assert call["expected_updated_at"] == datetime(2026, 12, 28, tzinfo=timezone.utc)
+    assert call["recipient_state"] == "READ"
+
+
+def test_platform_feedback_notification_rejects_naive_concurrency_timestamp(feedback_route_client):
+    response = feedback_route_client.client.patch(
+        "/api/platform/feedback/v1/notifications/00000000-0000-4000-8000-000000000020",
+        json={
+            "expected_updated_at": "2026-12-28T00:00:00",
+            "recipient_state": "READ",
+        },
+    )
+
+    assert response.status_code == 422
+    assert feedback_route_client.state.notification_update_calls == []
