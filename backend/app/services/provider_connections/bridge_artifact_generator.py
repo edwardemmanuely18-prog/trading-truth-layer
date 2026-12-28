@@ -528,7 +528,7 @@ _DEFAULT_MT5_TEMPLATE = (
 
 _MQL5_INPUT_REPLACEMENTS = {
     name: re.compile(
-        rf'(?m)^(\\s*input\\s+string\\s+{name}\\s*=\\s*)"[^"]*"\\s*;'
+        rf'(?m)^(\s*input\s+string\s+{name}\s*=\s*)"[^"]*"\s*;'
     )
     for name in (
         "BridgeURL", "Environment", "BridgeToken",
@@ -538,7 +538,7 @@ _MQL5_INPUT_REPLACEMENTS = {
 
 
 def _mql5_string(value: str) -> str:
-    return str(value).replace("\\\\", "\\\\\\\\").replace('"', '\\\\"')
+    return str(value).replace("\\", "\\\\").replace('"', '\\"')
 
 
 def render_mql5_bridge(
