@@ -41,13 +41,14 @@ BEGIN
      AND tablename IN ('ttl_feedback_items_v1','ttl_feedback_events_v1')
      AND policyname IN (
        'ttl_feedback_platform_notifications_owner_read_items_v2',
-       'ttl_feedback_platform_notifications_owner_read_events_v2'
+       'ttl_feedback_platform_notifications_owner_read_events_v2',
+       'ttl_feedback_platform_notifications_owner_read_grants_v2'
      );
 
   IF NOT COALESCE(v_rls,false) OR NOT COALESCE(v_force_rls,false)
      OR v_policies <> 3
      OR v_trigger_count <> 1
-     OR v_source_policy_count <> 2
+     OR v_source_policy_count <> 3
      OR v_function_owner <> 'neondb_owner'
      OR NOT has_table_privilege('ttl_app_runtime','public.ttl_platform_notifications_v2','SELECT')
      OR NOT has_column_privilege('ttl_app_runtime','public.ttl_platform_notifications_v2','recipient_state','UPDATE')
