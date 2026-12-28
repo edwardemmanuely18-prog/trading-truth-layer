@@ -130,6 +130,43 @@ def get_ptl_recipient_file(
         if live_state["published"] is not True or live_state["revoked"] is True:
             raise PTLFileAccessError("The report is no longer actively published for private distribution.")
 
+        # Compare the report review's AIV2 binding with the exact source
+        # artifact row as a second check before the independent signature proof.
+        artifact_row = db.execute(text("""
+            SELECT artifact_type, classification, intended_audience, purpose_code,
+                   artifact_status, publication_authorized, external_access_enabled,
+                   integrity_artifact_id, integrity_artifact_version,
+                   integrity_manifest_sha256, media_type, file_name
+              FROM public.ttl_ptl_artifacts_v2
+             WHERE workspace_id=:workspace_id
+               AND artifact_id=:artifact_id
+               AND artifact_version=:artifact_version
+             LIMIT 2
+        """), {
+            "workspace_id": int(grant["workspace_id"]),
+            "artifact_id": str(grant["artifact_id"]),
+            "artifact_version": int(grant["artifact_version"]),
+        }).mappings().all()
+        if len(artifact_row) != 1:
+            raise PTLFileAccessError("The exact PTL artifact version is not available.")
+        artifact = artifact_row[0]
+        if (
+            str(artifact["artifact_type"]) != "ALLOCATOR_DUE_DILIGENCE_REPORT"
+            or str(artifact["classification"]) not in {"CONFIDENTIAL", "RESTRICTED"}
+            or str(artifact["intended_audience"]) != "ALLOCATOR"
+            or str(artifact["purpose_code"]) != "ALLOCATOR_DUE_DILIGENCE"
+            or str(artifact["artifact_status"]) != "GENERATED_INTERNAL_PREVIEW"
+            or artifact["publication_authorized"] is not False
+            or artifact["external_access_enabled"] is not False
+            or str(artifact["media_type"]).lower() != "application/pdf"
+            or not str(artifact["file_name"]).lower().endswith(".pdf")
+            or str(review["source_classification"]) != str(artifact["classification"])
+            or str(review["integrity_artifact_id"]) != str(artifact["integrity_artifact_id"])
+            or int(review["integrity_artifact_version"]) != int(artifact["integrity_artifact_version"])
+            or str(review["integrity_manifest_sha256"]).lower() != str(artifact["integrity_manifest_sha256"]).lower()
+        ):
+            raise PTLFileAccessError("The report artifact no longer matches its approved AIV2 publication binding.")
+
         # AIV2 is stored in its own database. Only after the bearer resolver has
         # authenticated recipient+grant+workspace do we establish that exact
         # workspace as a read-only RLS context in the independent AIV2 session.
