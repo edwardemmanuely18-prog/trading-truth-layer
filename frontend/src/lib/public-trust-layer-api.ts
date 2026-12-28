@@ -3331,3 +3331,105 @@ export function revokePTLArtifactFileAccessGrant(
     { method: "POST", body: JSON.stringify(payload) },
   );
 }
+
+
+export type PTLPrivateDistributionEligibleReport = {
+  publication_review_id: string;
+  public_report_id: string;
+  publication_review: {
+    review_id: string;
+    disclosure_review_status: "APPROVED";
+    publication_authorization_status: "APPROVED";
+    publication_status: "PUBLISHED";
+  };
+  artifact: {
+    artifact_id: string;
+    artifact_version: number;
+    artifact_type: "ALLOCATOR_DUE_DILIGENCE_REPORT";
+    title: string;
+    classification: "CONFIDENTIAL" | "RESTRICTED";
+    file_name: string;
+    media_type: "application/pdf";
+  };
+  aiv2: {
+    verification_status: "VERIFIED";
+    manifest_sha256: string;
+    content_sha256: string;
+    byte_length: number;
+    signing_key_trusted_at_issuance: true;
+  };
+};
+
+export type PTLPrivateDistributionEligibleReportList = {
+  workspace_id: number;
+  items: PTLPrivateDistributionEligibleReport[];
+  count: number;
+};
+
+export type PTLPrivateReportDistributionGrant = PTLArtifactFileAccessRequest & {
+  artifact_title: string;
+  classification: "CONFIDENTIAL" | "RESTRICTED";
+  publication_review_id: string;
+  publication_review: { review_id: string } | null;
+  request_status: "DIRECT_AUTHORIZED";
+};
+
+export type PTLPrivateReportDistributionGrantList = {
+  workspace_id: number;
+  items: PTLPrivateReportDistributionGrant[];
+  count: number;
+};
+
+export type PTLPrivateReportDistributionGrantIssue = {
+  request_id: string;
+  request_status: "DIRECT_AUTHORIZED";
+  grant_id: string;
+  recipient_file_token: string;
+  recipient_reference: string;
+  token_expires_in_seconds: number;
+  publication_review: PTLPrivateDistributionEligibleReport["publication_review"];
+  artifact: PTLPrivateDistributionEligibleReport["artifact"];
+  delivery_notice: string;
+};
+
+export function listPTLPrivateDistributionEligibleReports(
+  workspaceId: number,
+): Promise<PTLPrivateDistributionEligibleReportList> {
+  return apiFetch<PTLPrivateDistributionEligibleReportList>(
+    `${workspaceRoot(workspaceId)}/recipient-file-distribution/eligible-reports`,
+    { method: "GET", cache: "no-store" },
+  );
+}
+
+export function listPTLPrivateReportDistributionGrants(
+  workspaceId: number,
+  limit = 200,
+): Promise<PTLPrivateReportDistributionGrantList> {
+  const query = new URLSearchParams({ limit: String(limit) });
+  return apiFetch<PTLPrivateReportDistributionGrantList>(
+    `${workspaceRoot(workspaceId)}/recipient-file-distribution/grants?${query.toString()}`,
+    { method: "GET", cache: "no-store" },
+  );
+}
+
+export function issuePTLPrivateReportDistributionGrant(
+  workspaceId: number,
+  reviewId: string,
+  payload: { recipient_registration_id: string; purpose: string; validity_minutes: number },
+): Promise<PTLPrivateReportDistributionGrantIssue> {
+  return apiFetch<PTLPrivateReportDistributionGrantIssue>(
+    `${workspaceRoot(workspaceId)}/recipient-file-distribution/reports/${encodeURIComponent(reviewId)}/grants`,
+    { method: "POST", body: JSON.stringify(payload) },
+  );
+}
+
+export function revokePTLPrivateReportDistributionGrant(
+  workspaceId: number,
+  grantId: string,
+  payload: { reason: string },
+): Promise<{ grant_id: string; revoked: true }> {
+  return apiFetch<{ grant_id: string; revoked: true }>(
+    `${workspaceRoot(workspaceId)}/recipient-file-distribution/grants/${encodeURIComponent(grantId)}/revoke`,
+    { method: "POST", body: JSON.stringify(payload) },
+  );
+}
