@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import pytest
+from sqlalchemy import CheckConstraint
 
 from app.models.ptl_recipient_registry_v2 import (
     PTLRecipientEntityV2,
@@ -171,10 +172,12 @@ def test_recipient_attestation_assurance_and_event_types_are_explicit():
     registration_constraints = {
         item.name: str(item.sqltext)
         for item in PTLWorkspaceRecipientRegistrationV2.__table__.constraints
+        if isinstance(item, CheckConstraint)
     }
     event_constraints = {
         item.name: str(item.sqltext)
         for item in PTLWorkspaceRecipientEventV2.__table__.constraints
+        if isinstance(item, CheckConstraint)
     }
     assert "APPROVER_ATTESTED" in registration_constraints["ck_ttl_ptl_recipient_registration_assurance_v2"]
     assert "GRANT_ATTESTED" in event_constraints["ck_ttl_ptl_recipient_event_type_v2"]
@@ -234,6 +237,6 @@ def test_grant_attestation_service_preserves_existing_verified_evidence_and_hash
     assert 'event_type="GRANT_ATTESTED"' in attestation
     assert 'evidence_source_type="APPROVER_ATTESTATION"' in attestation
     assert "_verify_registration_event_chain(events)" in attestation
-    assert "event.event_sha256 == attestation_sha256" in attestation
+    assert "event.evidence_sha256 == attestation_sha256" in attestation
     assert "db.flush()" in attestation and "db.commit()" not in attestation
     assert "db.rollback()" in attestation
