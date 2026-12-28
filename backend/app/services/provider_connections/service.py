@@ -161,6 +161,8 @@ from .credential_references import (
     ensure_provider_credential_override_encryption_ready,
     open_mt4_bridge_pairing_token,
     seal_mt4_bridge_pairing_token,
+    open_mt5_bridge_pairing_token,
+    seal_mt5_bridge_pairing_token,
     open_provider_account_identity,
     persist_provider_credential_overrides,
     prepare_desktop_connection_credentials,
@@ -312,6 +314,34 @@ def _endpoint_hostname(value: Any) -> str | None:
         return None
     parsed = urlsplit(raw if "://" in raw else f"//{raw}")
     return parsed.hostname
+
+
+
+def _mt5_connection_bridge_endpoint(*, workspace_id: int, connection_id: str) -> str:
+    """Build the public, connection-scoped MT5 Expert Advisor HTTPS route."""
+    base = (
+        os.getenv("MT5_BRIDGE_PUBLIC_BASE_URL")
+        or getattr(settings, "FRONTEND_BASE_URL", None)
+        or os.getenv("PUBLIC_BACKEND_URL")
+        or os.getenv("TTL_PUBLIC_API_BASE_URL")
+        or os.getenv("TTL_BASE_URL")
+        or os.getenv("RENDER_EXTERNAL_URL")
+        or "https://www.tradingtruthlayer.com"
+    )
+    parsed = urlsplit(str(base).strip())
+    if not parsed.scheme or not parsed.netloc or parsed.username or parsed.password:
+        raise ProviderRuntimeUnavailable(
+            provider="MetaTrader 5",
+            runtime="public MT5 Expert Advisor HTTPS endpoint",
+            reason="Configure MT5_BRIDGE_PUBLIC_BASE_URL with the public TTL HTTPS origin.",
+        )
+    if parsed.scheme.lower() != "https" and parsed.hostname not in {"localhost", "127.0.0.1"}:
+        raise ProviderRuntimeUnavailable(
+            provider="MetaTrader 5",
+            runtime="public MT5 Expert Advisor HTTPS endpoint",
+            reason="The MT5 Expert Advisor requires a public HTTPS endpoint.",
+        )
+    return f"{parsed.scheme}://{parsed.netloc}/api/evidence-acquisition/mt5-bridge"
 
 
 
