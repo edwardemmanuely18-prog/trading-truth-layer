@@ -56,6 +56,12 @@ BEGIN
      WHERE conrelid='public.ttl_ptl_artifact_access_events_v2'::regclass
        AND pg_get_constraintdef(oid) LIKE '%DISTRIBUTION_AUTHORIZED%'
   ) THEN RAISE EXCEPTION 'PTL_DISTRIBUTION_AUDIT_EVENT_CONSTRAINT_MISSING'; END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_proc
+     WHERE oid='public.ttl_ptl_file_access_request_guard_v2()'::regprocedure
+       AND prosecdef IS FALSE
+       AND pg_get_userbyid(proowner)='ttl_ptl_file_access_definer'
+  ) THEN RAISE EXCEPTION 'PTL_DISTRIBUTION_REQUEST_IMMUTABILITY_GUARD_MISSING'; END IF;
   IF pg_has_role('ttl_app_runtime','ttl_ptl_file_access_definer','MEMBER') THEN
     RAISE EXCEPTION 'PTL_DISTRIBUTION_RUNTIME_DEFiner_MEMBERSHIP_FORBIDDEN';
   END IF;
