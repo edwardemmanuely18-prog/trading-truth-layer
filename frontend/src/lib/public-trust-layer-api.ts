@@ -3250,7 +3250,7 @@ export type PTLArtifactFileAccessRequest = {
   recipient_audience_class: string;
   recipient_lifecycle_state: string;
   requester_user_id: number;
-  request_status: "PENDING_APPROVAL" | "APPROVED" | "REJECTED" | "CANCELLED";
+  request_status: "PENDING_APPROVAL" | "APPROVED" | "REJECTED" | "CANCELLED" | "DIRECT_AUTHORIZED";
   purpose: string;
   approver_user_id: number | null;
   decision_reason: string | null;
