@@ -24,8 +24,8 @@ BEGIN
      WHERE table_schema='public'
        AND ((table_name='ttl_notification_event_receipts_v2' AND column_name='scope_kind')
          OR (table_name='ttl_notifications_inbox_v2' AND column_name='scope_kind'))
-  ) OR to_regclass('public.ttl_platform_notifications_v2') IS NOT NULL THEN
-    RAISE EXCEPTION 'NOTIFICATIONS_PLATFORM_PARTIAL_OR_LEGACY_INSTALLATION_FOUND';
+  ) THEN
+    RAISE EXCEPTION 'NOTIFICATIONS_PLATFORM_PARTIAL_INSTALLATION_FOUND';
   END IF;
   IF NOT EXISTS (
     SELECT 1 FROM pg_roles
@@ -64,10 +64,12 @@ ALTER TABLE public.ttl_notification_event_receipts_v2
   );
 
 ALTER TABLE public.ttl_notifications_inbox_v2
-  ADD CONSTRAINT ck_ttl_notifications_inbox_scope_v2 CHECK (
-    (scope_kind='WORKSPACE' AND workspace_id IS NOT NULL)
+  DROP CONSTRAINT ck_ttl_notifications_inbox_template_v2;
+ALTER TABLE public.ttl_notifications_inbox_v2
+  ADD CONSTRAINT ck_ttl_notifications_inbox_scope_template_v2 CHECK (
+    (scope_kind='WORKSPACE' AND workspace_id IS NOT NULL AND template_key='workspace_notice_v1')
     OR
-    (scope_kind='PLATFORM' AND workspace_id IS NULL)
+    (scope_kind='PLATFORM' AND workspace_id IS NULL AND template_key='platform_notice_v1')
   );
 
 -- The legacy composite receipt FK remains authoritative for workspace rows.
@@ -99,6 +101,15 @@ USING (
   scope_kind='PLATFORM'
   AND workspace_id IS NULL
   AND COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true'
+  AND EXISTS (
+    SELECT 1
+      FROM public.ttl_notifications_inbox_v2 i
+     WHERE i.receipt_id=ttl_notification_event_receipts_v2.receipt_id
+       AND i.scope_kind='PLATFORM'
+       AND i.workspace_id IS NULL
+       AND i.recipient_user_id=NULLIF(current_setting('ttl.user_id',true),'')::integer
+       AND i.in_app_visible=true
+  )
 );
 
 CREATE POLICY ttl_notifications_inbox_platform_recipient_select_v2
@@ -109,6 +120,7 @@ USING (
   AND workspace_id IS NULL
   AND recipient_user_id=NULLIF(current_setting('ttl.user_id',true),'')::integer
   AND in_app_visible=true
+  AND template_key='platform_notice_v1'
   AND COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true'
 );
 
@@ -120,6 +132,7 @@ USING (
   AND workspace_id IS NULL
   AND recipient_user_id=NULLIF(current_setting('ttl.user_id',true),'')::integer
   AND in_app_visible=true
+  AND template_key='platform_notice_v1'
   AND COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true'
 )
 WITH CHECK (
@@ -127,6 +140,7 @@ WITH CHECK (
   AND workspace_id IS NULL
   AND recipient_user_id=NULLIF(current_setting('ttl.user_id',true),'')::integer
   AND in_app_visible=true
+  AND template_key='platform_notice_v1'
   AND COALESCE(NULLIF(current_setting('ttl.feedback_platform_access',true),''),'false')='true'
 );
 
@@ -148,6 +162,62 @@ CREATE POLICY ttl_notifications_inbox_platform_owner_v2
 ON public.ttl_notifications_inbox_v2
 FOR ALL TO neondb_owner
 USING (true) WITH CHECK (true);
+
+-- Import legacy FC-P09 recipient copies, if an earlier acceptance run
+-- installed its dedicated projection. Preserve all old rows and states.
+DO $platform_legacy_copy$
+BEGIN
+  IF to_regclass('public.ttl_platform_notifications_v2') IS NOT NULL THEN
+    INSERT INTO public.ttl_notification_event_receipts_v2 (
+      scope_kind,workspace_id,source_domain,source_event_id,schema_version,
+      source_event_type,source_entity_type,source_entity_id,occurred_at,
+      actor_kind,actor_id,severity,visibility_class,correlation_id,causation_id,
+      safe_context_json,payload_sha256
+    )
+    SELECT DISTINCT ON (l.source_domain,l.source_event_id)
+      'PLATFORM',NULL,l.source_domain,l.source_event_id,1,
+      l.source_event_type,l.source_entity_type,l.source_entity_id,l.occurred_at,
+      'SERVICE','feedback_centre_legacy_migration','INFO','PLATFORM_INTERNAL',
+      l.source_entity_id,l.source_event_id,'{}'::jsonb,
+      encode(sha256(convert_to(
+        l.source_domain || '|' || l.source_event_id || '|' ||
+        l.source_entity_id || '|' || l.occurred_at::text,'UTF8'
+      )),'hex')
+    FROM public.ttl_platform_notifications_v2 l
+    WHERE l.source_domain='feedback_centre'
+      AND l.source_event_type='FEEDBACK_SUBMITTED'
+      AND l.source_entity_type='feedback_item'
+    ORDER BY l.source_domain,l.source_event_id,l.created_at
+    ON CONFLICT (source_domain,source_event_id) WHERE scope_kind='PLATFORM' DO NOTHING;
+
+    INSERT INTO public.ttl_notifications_inbox_v2 (
+      notification_id,scope_kind,workspace_id,receipt_id,recipient_user_id,
+      template_key,title_text,summary_text,in_app_visible,recipient_state,
+      created_at,read_at,archived_at,updated_at
+    )
+    SELECT
+      l.notification_id,'PLATFORM',NULL,r.receipt_id,l.recipient_user_id,
+      'platform_notice_v1',l.title_text,l.summary_text,true,l.recipient_state,
+      l.created_at,l.read_at,l.archived_at,l.updated_at
+    FROM public.ttl_platform_notifications_v2 l
+    JOIN public.ttl_notification_event_receipts_v2 r
+      ON r.scope_kind='PLATFORM'
+     AND r.source_domain=l.source_domain
+     AND r.source_event_id=l.source_event_id
+    WHERE l.source_domain='feedback_centre'
+      AND l.source_event_type='FEEDBACK_SUBMITTED'
+      AND l.source_entity_type='feedback_item'
+    ON CONFLICT DO NOTHING;
+
+    -- The shared trigger below becomes the sole publisher. The legacy table,
+    -- rows, policies and old function remain for historical inspection.
+    DROP TRIGGER IF EXISTS trg_ttl_feedback_notifications_after_submission_v2
+      ON public.ttl_feedback_events_v1;
+  END IF;
+END
+$platform_legacy_copy$;
+
+-- SECURITY DEFINER publisher
 
 CREATE FUNCTION public.ttl_notifications_publish_feedback_submission_v2(
   p_feedback_id uuid,
@@ -231,7 +301,7 @@ BEGIN
     title_text,summary_text,in_app_visible,recipient_state
   )
   SELECT
-    'PLATFORM',NULL,v_receipt_id,g.user_id,'workspace_notice_v1',
+    'PLATFORM',NULL,v_receipt_id,g.user_id,'platform_notice_v1',
     'New customer feedback submitted',
     'Feedback ' || v_item.public_reference || ' is awaiting triage.',
     true,'UNREAD'
@@ -277,6 +347,8 @@ $function$;
 ALTER FUNCTION public.ttl_notifications_after_feedback_submission_v2() OWNER TO neondb_owner;
 REVOKE ALL ON FUNCTION public.ttl_notifications_after_feedback_submission_v2() FROM PUBLIC,ttl_app_runtime;
 
+DROP TRIGGER IF EXISTS trg_ttl_notifications_after_feedback_submission_v2
+  ON public.ttl_feedback_events_v1;
 CREATE TRIGGER trg_ttl_notifications_after_feedback_submission_v2
 AFTER INSERT ON public.ttl_feedback_events_v1
 FOR EACH ROW
