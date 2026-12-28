@@ -6,7 +6,7 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import case, func, or_
+from sqlalchemy import case, func, or_, union_all
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -309,6 +309,21 @@ def get_account_subject_evidence(
             "evidence_type_count": 0,
             "evidence_types": [],
             "section_coverage": {},
+            "account_type": {
+                "availability": "NOT_FOUND_IN_MATCHED_ACCOUNT_EVIDENCE",
+                "value": None,
+                "record_count": 0,
+                "distinct_value_count": 0,
+            },
+            "broker_server": {
+                "availability": "NOT_FOUND_IN_MATCHED_ACCOUNT_EVIDENCE",
+                "value": None,
+                "record_count": 0,
+                "distinct_value_count": 0,
+            },
+            "provider_user_evidence_count": 0,
+            "account_snapshot_evidence_count": 0,
+            "financial_snapshot_evidence_count": 0,
             "first_registered_at": None,
             "last_registered_at": None,
             "scope_basis": "NONE",
