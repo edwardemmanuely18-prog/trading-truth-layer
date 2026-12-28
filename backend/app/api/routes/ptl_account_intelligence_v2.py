@@ -66,7 +66,7 @@ _ACCOUNT_EVIDENCE_DOMAIN_FIELDS = {
         "ownership_percentage", "voting_rights",
     ),
     "account_mandate_and_configuration": (
-        "account_type", "account_mandate", "trading_mandate", "investment_mandate",
+        "account_mandate", "trading_mandate", "investment_mandate",
         "investment_objective", "permitted_activities", "trading_restrictions",
         "account_permissions", "allowed_instruments", "risk_limits", "leverage_limit",
         "delegation_terms", "account_purpose", "mandate_document_id",
@@ -204,6 +204,55 @@ def _account_evidence_scope_filters(
     return filters
 
 
+def _account_evidence_value_projection(
+    db: Session,
+    *,
+    filters: list[Any],
+    candidates: tuple[Any, ...],
+    normalization: str,
+) -> dict[str, Any]:
+    """Return one value only when every matched record agrees."""
+    normalized = tuple(
+        func.nullif(
+            func.btrim(func.upper(candidate) if normalization == "UPPER" else func.lower(candidate)),
+            "",
+        )
+        for candidate in candidates
+    )
+    expression = func.coalesce(*normalized)
+    row = (
+        db.query(
+            func.count(func.distinct(expression)).label("distinct_value_count"),
+            func.min(expression).label("single_value"),
+            func.count(func.distinct(EvidenceRegistryModel.canonical_evidence_id)).label("record_count"),
+        )
+        .filter(*filters, expression.isnot(None))
+        .one()
+    )
+    distinct_count = int(row.distinct_value_count or 0)
+    record_count = int(row.record_count or 0)
+    if distinct_count == 0:
+        return {
+            "availability": "NOT_FOUND_IN_MATCHED_ACCOUNT_EVIDENCE",
+            "value": None,
+            "record_count": 0,
+            "distinct_value_count": 0,
+        }
+    if distinct_count != 1:
+        return {
+            "availability": "CONFLICTING_VALUES",
+            "value": None,
+            "record_count": record_count,
+            "distinct_value_count": distinct_count,
+        }
+    return {
+        "availability": "AVAILABLE",
+        "value": str(row.single_value),
+        "record_count": record_count,
+        "distinct_value_count": 1,
+    }
+
+
 def _account_evidence_field_present(columns: tuple[Any, ...], field_names: tuple[str, ...]) -> Any:
     """Return a SQL predicate for explicit non-empty structured fields only."""
     return or_(
@@ -293,6 +342,29 @@ def get_account_subject_evidence(
             for section_name, field_names in _ACCOUNT_EVIDENCE_DOMAIN_FIELDS.items()
         ]
         coverage_row = db.query(*coverage_columns).filter(*filters).one()
+
+        provider_metadata = EvidenceRegistryModel.metadata_payload
+        provider_payload = EvidenceRegistryModel.canonical_payload["provider"]
+        canonical_metadata = EvidenceRegistryModel.canonical_payload["metadata"]
+        account_type_projection = _account_evidence_value_projection(
+            db,
+            filters=filters,
+            candidates=(
+                provider_metadata["account_type"].as_string(),
+                provider_payload["account_type"].as_string(),
+                canonical_metadata["account_type"].as_string(),
+            ),
+            normalization="UPPER",
+        )
+        broker_server_projection = _account_evidence_value_projection(
+            db,
+            filters=filters,
+            candidates=(
+                provider_metadata["broker_server"].as_string(),
+                provider_payload["broker_server"].as_string(),
+            ),
+            normalization="LOWER",
+        )
     except SQLAlchemyError as exc:
         raise HTTPException(
             status_code=503,
@@ -337,6 +409,8 @@ def get_account_subject_evidence(
         "evidence_type_count": len(evidence_types),
         "evidence_types": evidence_types,
         "section_coverage": coverage,
+        "account_type": account_type_projection,
+        "broker_server": broker_server_projection,
         "provider_user_evidence_count": int(type_counts.get("USER", 0)),
         "account_snapshot_evidence_count": int(type_counts.get("ACCOUNT", 0)),
         "financial_snapshot_evidence_count": sum(
