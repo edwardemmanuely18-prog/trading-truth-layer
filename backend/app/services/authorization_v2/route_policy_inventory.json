@@ -18713,9 +18713,59 @@
     },
     {
       "method": "GET",
-      "path": "/api/workspaces/{workspace_id}/public-trust-layer/recipient-file-access/requests",
+      "path": "/api/workspaces/{workspace_id}/public-trust-layer/recipient-file-distribution/eligible-reports",
       "module": "app.api.routes.ptl_governance_v2",
-      "endpoint": "get_ptl_recipient_file_access_requests",
+      "endpoint": "get_ptl_private_distribution_eligible_reports",
+      "router_alias": "router",
+      "source_file": "app/api/routes/ptl_governance_v2.py",
+      "dependencies": [
+        "get_db",
+        "get_artifact_integrity_db",
+        "get_v2_workspace_authorization",
+        "require_route_policy_ptl_governance_publications_list",
+        "_PTL_GOVERNANCE_PAGE"
+      ],
+      "policy_id": "ptl.governance.publications.list",
+      "required_domain": "public_trust_layer",
+      "minimum_level": "read_only",
+      "security_class": "workspace_user",
+      "coverage_status": "v2_route_policy_registry",
+      "route_id": "GET|/api/workspaces/{workspace_id}/public-trust-layer/recipient-file-distribution/eligible-reports|app.api.routes.ptl_governance_v2.get_ptl_private_distribution_eligible_reports",
+      "scope_kind": "workspace",
+      "elevated_action": null,
+      "commercial_entitlement_key": "feature.public_trust.page.publication_sharing_disclosure_governance.access",
+      "commercial_resource_type": "subdomain",
+      "commercial_resource_key": "public_trust_layer:publication_sharing_disclosure_governance",
+      "commercial_gate_status": "governance_page_entitlement_and_live_publication_aiv2_service_gate",
+      "implementation_status": "published_report_distribution_register_aiv2_verified",
+      "resolved_dependency_names": [
+        "_PTL_GOVERNANCE_PAGE"
+      ],
+      "additional_commercial_entitlement_key": null,
+      "additional_commercial_resource_type": null,
+      "additional_commercial_resource_key": null,
+      "service_entitlement_keys": [
+        "feature.public_trust.page.publication_sharing_disclosure_governance.access"
+      ],
+      "commercial_mapping_is_source_contract_only": true,
+      "commercial_enforcement_layer": "route_and_service",
+      "resolved_commercial_route_dependencies": [
+        "_PTL_GOVERNANCE_PAGE"
+      ],
+      "commercial_expected_resource_mappings": [
+        {
+          "entitlement_key": "feature.public_trust.page.publication_sharing_disclosure_governance.access",
+          "resource_type": "subdomain",
+          "resource_key": "public_trust_layer:publication_sharing_disclosure_governance"
+        }
+      ],
+      "commercial_mapping_validation_status": "not_database_verified_catalogue_reserved"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workspaces/{workspace_id}/public-trust-layer/recipient-file-distribution/grants",
+      "module": "app.api.routes.ptl_governance_v2",
+      "endpoint": "get_ptl_private_report_distribution_grants",
       "router_alias": "router",
       "source_file": "app/api/routes/ptl_governance_v2.py",
       "dependencies": [
@@ -18729,14 +18779,14 @@
       "minimum_level": "read_only",
       "security_class": "workspace_user",
       "coverage_status": "v2_route_policy_registry",
-      "route_id": "GET|/api/workspaces/{workspace_id}/public-trust-layer/recipient-file-access/requests|app.api.routes.ptl_governance_v2.get_ptl_recipient_file_access_requests",
+      "route_id": "GET|/api/workspaces/{workspace_id}/public-trust-layer/recipient-file-distribution/grants|app.api.routes.ptl_governance_v2.get_ptl_private_report_distribution_grants",
       "scope_kind": "workspace",
       "elevated_action": null,
       "commercial_entitlement_key": "feature.public_trust.page.publication_sharing_disclosure_governance.access",
       "commercial_resource_type": "subdomain",
       "commercial_resource_key": "public_trust_layer:publication_sharing_disclosure_governance",
-      "commercial_gate_status": "page_read_service_guard",
-      "implementation_status": "recipient_file_access_governance_source_implemented_acceptance_pending",
+      "commercial_gate_status": "governance_page_entitlement_and_live_publication_aiv2_service_gate",
+      "implementation_status": "published_report_distribution_register_aiv2_verified",
       "resolved_dependency_names": [
         "_PTL_GOVERNANCE_PAGE"
       ],
@@ -18762,99 +18812,67 @@
     },
     {
       "method": "POST",
-      "path": "/api/workspaces/{workspace_id}/public-trust-layer/recipient-file-access/requests",
-      "module": "app.api.routes.ptl_governance_v2",
-      "endpoint": "post_ptl_recipient_file_access_request",
-      "router_alias": "router",
-      "source_file": "app/api/routes/ptl_governance_v2.py",
+      "path": "/api/workspaces/{workspace_id}/public-trust-layer/recipient-file-distribution/reports/{review_id}/grants",
+      "endpoint": "post_ptl_private_report_distribution_grant",
       "dependencies": [
         "get_db",
+        "get_artifact_integrity_db",
         "get_v2_workspace_authorization",
-        "require_route_policy_ptl_governance_publications_request_approval",
-        "_PTL_DISCLOSURE_MANAGE"
+        "require_route_policy_ptl_governance_publications_publish",
+        "_PTL_GOVERNANCE_PAGE"
       ],
-      "policy_id": "ptl.governance.publications.request_approval",
-      "required_domain": "public_trust_layer",
+      "policy_id": "ptl.governance.publications.publish",
       "minimum_level": "operating",
+      "elevated_action": "publish",
+      "module": "app.api.routes.ptl_governance_v2",
+      "router_alias": "router",
+      "source_file": "app/api/routes/ptl_governance_v2.py",
+      "required_domain": "public_trust_layer",
       "security_class": "workspace_user",
       "coverage_status": "v2_route_policy_registry",
-      "route_id": "POST|/api/workspaces/{workspace_id}/public-trust-layer/recipient-file-access/requests|app.api.routes.ptl_governance_v2.post_ptl_recipient_file_access_request",
       "scope_kind": "workspace",
-      "elevated_action": null,
-      "commercial_entitlement_key": "feature.public_trust.disclosure.manage",
+      "commercial_entitlement_key": "feature.public_trust.institutional_reports.publish",
       "commercial_resource_type": "operation",
-      "commercial_resource_key": "public_trust_layer:disclosure.manage",
-      "commercial_gate_status": "service_operation_guard",
-      "implementation_status": "recipient_file_access_governance_source_implemented_acceptance_pending",
-      "resolved_dependency_names": [],
-      "additional_commercial_entitlement_key": null,
-      "additional_commercial_resource_type": null,
-      "additional_commercial_resource_key": null,
+      "commercial_resource_key": "public_trust_layer:institutional_reports.publish",
+      "commercial_gate_status": "workspace_owner_plus_elevated_publish_action_plus_report_publish_entitlement",
+      "implementation_status": "published_report_distribution_direct_grant_aiv2_and_review_bound",
+      "resolved_dependency_names": [
+        "_PTL_GOVERNANCE_PAGE"
+      ],
+      "commercial_gate_review_note": "The route reuses the final PTL report publisher's designated Workspace Owner, elevated publish action and PTL_REPORTS_PUBLISH_KEY; it does not create a second report approval workflow.",
       "service_entitlement_keys": [
-        "feature.public_trust.disclosure.manage"
+        "feature.public_trust.page.publication_sharing_disclosure_governance.access",
+        "feature.public_trust.institutional_reports.publish"
       ],
       "commercial_mapping_is_source_contract_only": true,
       "commercial_enforcement_layer": "route_and_service",
-      "resolved_commercial_route_dependencies": [],
+      "resolved_commercial_route_dependencies": [
+        "_PTL_GOVERNANCE_PAGE"
+      ],
       "commercial_expected_resource_mappings": [
         {
-          "entitlement_key": "feature.public_trust.disclosure.manage",
+          "entitlement_key": "feature.public_trust.page.publication_sharing_disclosure_governance.access",
+          "resource_type": "subdomain",
+          "resource_key": "public_trust_layer:publication_sharing_disclosure_governance"
+        },
+        {
+          "entitlement_key": "feature.public_trust.institutional_reports.publish",
           "resource_type": "operation",
-          "resource_key": "public_trust_layer:disclosure.manage"
+          "resource_key": "public_trust_layer:institutional_reports.publish"
         }
       ],
-      "commercial_mapping_validation_status": "not_database_verified_catalogue_reserved"
+      "commercial_mapping_validation_status": "not_database_verified_catalogue_reserved",
+      "service_gate_constant": "PTL_REPORTS_PUBLISH_KEY",
+      "route_id": "POST|/api/workspaces/{workspace_id}/public-trust-layer/recipient-file-distribution/reports/{review_id}/grants|app.api.routes.ptl_governance_v2.post_ptl_private_report_distribution_grant",
+      "additional_commercial_entitlement_key": "feature.public_trust.institutional_reports.publish",
+      "additional_commercial_resource_type": "operation",
+      "additional_commercial_resource_key": "public_trust_layer:institutional_reports.publish"
     },
     {
       "method": "POST",
-      "path": "/api/workspaces/{workspace_id}/public-trust-layer/recipient-file-access/requests/{request_id}/decision",
+      "path": "/api/workspaces/{workspace_id}/public-trust-layer/recipient-file-distribution/grants/{grant_id}/revoke",
       "module": "app.api.routes.ptl_governance_v2",
-      "endpoint": "post_ptl_recipient_file_access_decision",
-      "router_alias": "router",
-      "source_file": "app/api/routes/ptl_governance_v2.py",
-      "dependencies": [
-        "get_db",
-        "get_v2_workspace_authorization",
-        "require_route_policy_ptl_governance_publications_approve",
-        "_PTL_DISCLOSURE_MANAGE"
-      ],
-      "policy_id": "ptl.governance.publications.approve",
-      "required_domain": "public_trust_layer",
-      "minimum_level": "operating",
-      "security_class": "workspace_user",
-      "coverage_status": "v2_route_policy_registry",
-      "route_id": "POST|/api/workspaces/{workspace_id}/public-trust-layer/recipient-file-access/requests/{request_id}/decision|app.api.routes.ptl_governance_v2.post_ptl_recipient_file_access_decision",
-      "scope_kind": "workspace",
-      "elevated_action": "approve",
-      "commercial_entitlement_key": "feature.public_trust.disclosure.manage",
-      "commercial_resource_type": "operation",
-      "commercial_resource_key": "public_trust_layer:disclosure.manage",
-      "commercial_gate_status": "service_operation_guard",
-      "implementation_status": "recipient_file_access_governance_source_implemented_acceptance_pending",
-      "resolved_dependency_names": [],
-      "additional_commercial_entitlement_key": null,
-      "additional_commercial_resource_type": null,
-      "additional_commercial_resource_key": null,
-      "service_entitlement_keys": [
-        "feature.public_trust.disclosure.manage"
-      ],
-      "commercial_mapping_is_source_contract_only": true,
-      "commercial_enforcement_layer": "route_and_service",
-      "resolved_commercial_route_dependencies": [],
-      "commercial_expected_resource_mappings": [
-        {
-          "entitlement_key": "feature.public_trust.disclosure.manage",
-          "resource_type": "operation",
-          "resource_key": "public_trust_layer:disclosure.manage"
-        }
-      ],
-      "commercial_mapping_validation_status": "not_database_verified_catalogue_reserved"
-    },
-    {
-      "method": "POST",
-      "path": "/api/workspaces/{workspace_id}/public-trust-layer/recipient-file-access/grants/{grant_id}/revoke",
-      "module": "app.api.routes.ptl_governance_v2",
-      "endpoint": "post_ptl_recipient_file_access_grant_revoke",
+      "endpoint": "post_ptl_private_report_distribution_grant_revoke",
       "router_alias": "router",
       "source_file": "app/api/routes/ptl_governance_v2.py",
       "dependencies": [
@@ -18867,14 +18885,14 @@
       "minimum_level": "operating",
       "security_class": "workspace_user",
       "coverage_status": "v2_route_policy_registry",
-      "route_id": "POST|/api/workspaces/{workspace_id}/public-trust-layer/recipient-file-access/grants/{grant_id}/revoke|app.api.routes.ptl_governance_v2.post_ptl_recipient_file_access_grant_revoke",
+      "route_id": "POST|/api/workspaces/{workspace_id}/public-trust-layer/recipient-file-distribution/grants/{grant_id}/revoke|app.api.routes.ptl_governance_v2.post_ptl_private_report_distribution_grant_revoke",
       "scope_kind": "workspace",
       "elevated_action": "administer",
       "commercial_entitlement_key": null,
       "commercial_resource_type": null,
       "commercial_resource_key": null,
       "commercial_gate_status": "protective_actor_authorized_without_publisher_entitlement",
-      "implementation_status": "recipient_file_access_governance_source_implemented_acceptance_pending",
+      "implementation_status": "direct_published_report_grant_protective_revocation",
       "resolved_dependency_names": [],
       "additional_commercial_entitlement_key": null,
       "additional_commercial_resource_type": null,
@@ -19903,9 +19921,197 @@
       "retired_at": "2026-12-26",
       "retirement_reason": "Removed with the PTL-specific member self-request UI. Generic elevated-permission requests are now administered by a member administrator inside Edit identity / access.",
       "retirement_status": "replaced_by_generic_admin_managed_member_elevated_permission"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workspaces/{workspace_id}/public-trust-layer/recipient-file-access/requests",
+      "module": "app.api.routes.ptl_governance_v2",
+      "endpoint": "get_ptl_recipient_file_access_requests",
+      "router_alias": "router",
+      "source_file": "app/api/routes/ptl_governance_v2.py",
+      "dependencies": [
+        "get_db",
+        "get_v2_workspace_authorization",
+        "require_route_policy_ptl_governance_publications_list",
+        "_PTL_GOVERNANCE_PAGE"
+      ],
+      "policy_id": "ptl.governance.publications.list",
+      "required_domain": "public_trust_layer",
+      "minimum_level": "read_only",
+      "security_class": "workspace_user",
+      "coverage_status": "v2_route_policy_registry",
+      "route_id": "GET|/api/workspaces/{workspace_id}/public-trust-layer/recipient-file-access/requests|app.api.routes.ptl_governance_v2.get_ptl_recipient_file_access_requests",
+      "scope_kind": "workspace",
+      "elevated_action": null,
+      "commercial_entitlement_key": "feature.public_trust.page.publication_sharing_disclosure_governance.access",
+      "commercial_resource_type": "subdomain",
+      "commercial_resource_key": "public_trust_layer:publication_sharing_disclosure_governance",
+      "commercial_gate_status": "page_read_service_guard",
+      "implementation_status": "recipient_file_access_governance_source_implemented_acceptance_pending",
+      "resolved_dependency_names": [
+        "_PTL_GOVERNANCE_PAGE"
+      ],
+      "additional_commercial_entitlement_key": null,
+      "additional_commercial_resource_type": null,
+      "additional_commercial_resource_key": null,
+      "service_entitlement_keys": [
+        "feature.public_trust.page.publication_sharing_disclosure_governance.access"
+      ],
+      "commercial_mapping_is_source_contract_only": true,
+      "commercial_enforcement_layer": "route_and_service",
+      "resolved_commercial_route_dependencies": [
+        "_PTL_GOVERNANCE_PAGE"
+      ],
+      "commercial_expected_resource_mappings": [
+        {
+          "entitlement_key": "feature.public_trust.page.publication_sharing_disclosure_governance.access",
+          "resource_type": "subdomain",
+          "resource_key": "public_trust_layer:publication_sharing_disclosure_governance"
+        }
+      ],
+      "commercial_mapping_validation_status": "not_database_verified_catalogue_reserved",
+      "retired_at": "2026-12-28",
+      "retirement_reason": "Replaced by the published-report distribution register. The existing report publication approvals remain authoritative; no separate recipient request/approval workflow is exposed.",
+      "retirement_status": "replaced_by_published_report_direct_distribution"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workspaces/{workspace_id}/public-trust-layer/recipient-file-access/requests",
+      "module": "app.api.routes.ptl_governance_v2",
+      "endpoint": "post_ptl_recipient_file_access_request",
+      "router_alias": "router",
+      "source_file": "app/api/routes/ptl_governance_v2.py",
+      "dependencies": [
+        "get_db",
+        "get_v2_workspace_authorization",
+        "require_route_policy_ptl_governance_publications_request_approval",
+        "_PTL_DISCLOSURE_MANAGE"
+      ],
+      "policy_id": "ptl.governance.publications.request_approval",
+      "required_domain": "public_trust_layer",
+      "minimum_level": "operating",
+      "security_class": "workspace_user",
+      "coverage_status": "v2_route_policy_registry",
+      "route_id": "POST|/api/workspaces/{workspace_id}/public-trust-layer/recipient-file-access/requests|app.api.routes.ptl_governance_v2.post_ptl_recipient_file_access_request",
+      "scope_kind": "workspace",
+      "elevated_action": null,
+      "commercial_entitlement_key": "feature.public_trust.disclosure.manage",
+      "commercial_resource_type": "operation",
+      "commercial_resource_key": "public_trust_layer:disclosure.manage",
+      "commercial_gate_status": "service_operation_guard",
+      "implementation_status": "recipient_file_access_governance_source_implemented_acceptance_pending",
+      "resolved_dependency_names": [],
+      "additional_commercial_entitlement_key": null,
+      "additional_commercial_resource_type": null,
+      "additional_commercial_resource_key": null,
+      "service_entitlement_keys": [
+        "feature.public_trust.disclosure.manage"
+      ],
+      "commercial_mapping_is_source_contract_only": true,
+      "commercial_enforcement_layer": "route_and_service",
+      "resolved_commercial_route_dependencies": [],
+      "commercial_expected_resource_mappings": [
+        {
+          "entitlement_key": "feature.public_trust.disclosure.manage",
+          "resource_type": "operation",
+          "resource_key": "public_trust_layer:disclosure.manage"
+        }
+      ],
+      "commercial_mapping_validation_status": "not_database_verified_catalogue_reserved",
+      "retired_at": "2026-12-28",
+      "retirement_reason": "Replaced by the published-report distribution register. The existing report publication approvals remain authoritative; no separate recipient request/approval workflow is exposed.",
+      "retirement_status": "replaced_by_published_report_direct_distribution"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workspaces/{workspace_id}/public-trust-layer/recipient-file-access/requests/{request_id}/decision",
+      "module": "app.api.routes.ptl_governance_v2",
+      "endpoint": "post_ptl_recipient_file_access_decision",
+      "router_alias": "router",
+      "source_file": "app/api/routes/ptl_governance_v2.py",
+      "dependencies": [
+        "get_db",
+        "get_v2_workspace_authorization",
+        "require_route_policy_ptl_governance_publications_approve",
+        "_PTL_DISCLOSURE_MANAGE"
+      ],
+      "policy_id": "ptl.governance.publications.approve",
+      "required_domain": "public_trust_layer",
+      "minimum_level": "operating",
+      "security_class": "workspace_user",
+      "coverage_status": "v2_route_policy_registry",
+      "route_id": "POST|/api/workspaces/{workspace_id}/public-trust-layer/recipient-file-access/requests/{request_id}/decision|app.api.routes.ptl_governance_v2.post_ptl_recipient_file_access_decision",
+      "scope_kind": "workspace",
+      "elevated_action": "approve",
+      "commercial_entitlement_key": "feature.public_trust.disclosure.manage",
+      "commercial_resource_type": "operation",
+      "commercial_resource_key": "public_trust_layer:disclosure.manage",
+      "commercial_gate_status": "service_operation_guard",
+      "implementation_status": "recipient_file_access_governance_source_implemented_acceptance_pending",
+      "resolved_dependency_names": [],
+      "additional_commercial_entitlement_key": null,
+      "additional_commercial_resource_type": null,
+      "additional_commercial_resource_key": null,
+      "service_entitlement_keys": [
+        "feature.public_trust.disclosure.manage"
+      ],
+      "commercial_mapping_is_source_contract_only": true,
+      "commercial_enforcement_layer": "route_and_service",
+      "resolved_commercial_route_dependencies": [],
+      "commercial_expected_resource_mappings": [
+        {
+          "entitlement_key": "feature.public_trust.disclosure.manage",
+          "resource_type": "operation",
+          "resource_key": "public_trust_layer:disclosure.manage"
+        }
+      ],
+      "commercial_mapping_validation_status": "not_database_verified_catalogue_reserved",
+      "retired_at": "2026-12-28",
+      "retirement_reason": "Replaced by the published-report distribution register. The existing report publication approvals remain authoritative; no separate recipient request/approval workflow is exposed.",
+      "retirement_status": "replaced_by_published_report_direct_distribution"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workspaces/{workspace_id}/public-trust-layer/recipient-file-access/grants/{grant_id}/revoke",
+      "module": "app.api.routes.ptl_governance_v2",
+      "endpoint": "post_ptl_recipient_file_access_grant_revoke",
+      "router_alias": "router",
+      "source_file": "app/api/routes/ptl_governance_v2.py",
+      "dependencies": [
+        "get_db",
+        "get_v2_workspace_authorization",
+        "require_route_policy_ptl_governance_recipient_grants_revoke"
+      ],
+      "policy_id": "ptl.governance.recipient_grants.revoke",
+      "required_domain": "public_trust_layer",
+      "minimum_level": "operating",
+      "security_class": "workspace_user",
+      "coverage_status": "v2_route_policy_registry",
+      "route_id": "POST|/api/workspaces/{workspace_id}/public-trust-layer/recipient-file-access/grants/{grant_id}/revoke|app.api.routes.ptl_governance_v2.post_ptl_recipient_file_access_grant_revoke",
+      "scope_kind": "workspace",
+      "elevated_action": "administer",
+      "commercial_entitlement_key": null,
+      "commercial_resource_type": null,
+      "commercial_resource_key": null,
+      "commercial_gate_status": "protective_actor_authorized_without_publisher_entitlement",
+      "implementation_status": "recipient_file_access_governance_source_implemented_acceptance_pending",
+      "resolved_dependency_names": [],
+      "additional_commercial_entitlement_key": null,
+      "additional_commercial_resource_type": null,
+      "additional_commercial_resource_key": null,
+      "commercial_gate_review_note": "Protective grant revocation is actor-authorized and remains available after publisher entitlement expiry.",
+      "service_entitlement_keys": [],
+      "commercial_mapping_is_source_contract_only": true,
+      "commercial_enforcement_layer": "fail_closed_or_protective",
+      "resolved_commercial_route_dependencies": [],
+      "commercial_expected_resource_mappings": [],
+      "commercial_mapping_validation_status": "not_applicable_actor_authorization_only",
+      "retired_at": "2026-12-28",
+      "retirement_reason": "Replaced by the published-report distribution register. The existing report publication approvals remain authoritative; no separate recipient request/approval workflow is exposed.",
+      "retirement_status": "replaced_by_published_report_direct_distribution"
     }
   ],
-  "retired_route_count": 21,
+  "retired_route_count": 25,
   "reconciliation_history": [
     {
       "date": "2026-11-20",
@@ -22086,6 +22292,42 @@
         "The browser recipient download workflow submits credentials in request headers, does not persist them in URL or browser storage, and downloads the returned file.",
         "No existing publication, public report-verification, QR proof or published report behavior is changed. The new SQL apply migration remains staged and is not applied by this inventory update.",
         "Current main route definitions and Feedback Centre staff-access registrations are preserved; new PTL routes are appended without replacing route records with stale versions."
+      ]
+    },
+    {
+      "date": "2026-12-28",
+      "change": "ptl_published_report_distribution_register_route_reconciliation",
+      "source_artifact": "PTL published-report recipient distribution upgrade",
+      "prior_router_registration_count": 65,
+      "router_registration_count": 65,
+      "prior_route_registration_count": 777,
+      "route_registration_count": 777,
+      "prior_unique_method_path_count": 773,
+      "unique_method_path_count": 773,
+      "known_duplicate_method_path_groups": 4,
+      "removed_active_routes": [
+        "GET|/api/workspaces/{workspace_id}/public-trust-layer/recipient-file-access/requests|app.api.routes.ptl_governance_v2.get_ptl_recipient_file_access_requests",
+        "POST|/api/workspaces/{workspace_id}/public-trust-layer/recipient-file-access/requests|app.api.routes.ptl_governance_v2.post_ptl_recipient_file_access_request",
+        "POST|/api/workspaces/{workspace_id}/public-trust-layer/recipient-file-access/requests/{request_id}/decision|app.api.routes.ptl_governance_v2.post_ptl_recipient_file_access_decision",
+        "POST|/api/workspaces/{workspace_id}/public-trust-layer/recipient-file-access/grants/{grant_id}/revoke|app.api.routes.ptl_governance_v2.post_ptl_recipient_file_access_grant_revoke"
+      ],
+      "added_active_routes": [
+        "GET|/api/workspaces/{workspace_id}/public-trust-layer/recipient-file-distribution/eligible-reports|app.api.routes.ptl_governance_v2.get_ptl_private_distribution_eligible_reports",
+        "GET|/api/workspaces/{workspace_id}/public-trust-layer/recipient-file-distribution/grants|app.api.routes.ptl_governance_v2.get_ptl_private_report_distribution_grants",
+        "POST|/api/workspaces/{workspace_id}/public-trust-layer/recipient-file-distribution/reports/{review_id}/grants|app.api.routes.ptl_governance_v2.post_ptl_private_report_distribution_grant",
+        "POST|/api/workspaces/{workspace_id}/public-trust-layer/recipient-file-distribution/grants/{grant_id}/revoke|app.api.routes.ptl_governance_v2.post_ptl_private_report_distribution_grant_revoke"
+      ],
+      "retired_routes": [
+        "GET|/api/workspaces/{workspace_id}/public-trust-layer/recipient-file-access/requests|app.api.routes.ptl_governance_v2.get_ptl_recipient_file_access_requests",
+        "POST|/api/workspaces/{workspace_id}/public-trust-layer/recipient-file-access/requests|app.api.routes.ptl_governance_v2.post_ptl_recipient_file_access_request",
+        "POST|/api/workspaces/{workspace_id}/public-trust-layer/recipient-file-access/requests/{request_id}/decision|app.api.routes.ptl_governance_v2.post_ptl_recipient_file_access_decision",
+        "POST|/api/workspaces/{workspace_id}/public-trust-layer/recipient-file-access/grants/{grant_id}/revoke|app.api.routes.ptl_governance_v2.post_ptl_recipient_file_access_grant_revoke"
+      ],
+      "notes": [
+        "Replaces the duplicate recipient file-access request and independent decision queue with exact published-report eligibility, distribution grant listing, direct Workspace Owner-authorized grant issuance and grant revocation.",
+        "Grant issuance reuses the existing three-gate PTL report-publication ledger, its Workspace Owner publisher independence rule, elevated publish permission and PTL_REPORTS_PUBLISH_KEY.",
+        "Eligible report listing verifies current publication status and exact AIV2 linkage. Recipient redemption re-verifies the immutable review chain and current published/not-revoked state before private bytes are read.",
+        "The public recipient-file bearer redemption route remains separate and unchanged; legacy request and approval records are retained as retired historical records."
       ]
     }
   ]
