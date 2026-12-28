@@ -75,10 +75,6 @@ _ACCOUNT_EVIDENCE_DOMAIN_FIELDS = {
         "margin_mode", "leverage", "is_limited_risk", "french_risk",
         "access_rights", "access_rights_code",
     ),
-    "provider_account_configuration": (
-        "margin_mode", "leverage", "is_limited_risk", "french_risk",
-        "access_rights", "access_rights_code",
-    ),
     "account_documentation": (
         "document_id", "document_type", "agreement", "agreement_id", "agreement_type",
         "contract_id", "contract_type", "fee_schedule", "fee_schedule_id",
@@ -398,7 +394,11 @@ def get_account_subject_evidence(
             ).label(section_name)
             for section_name, field_names in _ACCOUNT_EVIDENCE_DOMAIN_FIELDS.items()
         ]
-        coverage_row = db.query(*coverage_columns).filter(*filters).one()
+        account_snapshot_filters = [
+            *filters,
+            func.upper(func.btrim(EvidenceRegistryModel.evidence_type)) == "ACCOUNT",
+        ]
+        coverage_row = db.query(*coverage_columns).filter(*account_snapshot_filters).one()
 
         provider_metadata = EvidenceRegistryModel.metadata_payload
         provider_payload = EvidenceRegistryModel.canonical_payload["provider"]
