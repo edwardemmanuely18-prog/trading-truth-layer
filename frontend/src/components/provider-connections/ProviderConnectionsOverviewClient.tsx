@@ -184,8 +184,8 @@ export default function ProviderConnectionsOverviewClient() {
         });
     }, [connections, engineFilter, search]);
 
-    const providerCount = overview?.summary.supported_providers
-        ?? acquisition?.providers.catalogue_total
+    const providerCount = acquisition?.providers.catalogue_total
+        ?? overview?.summary.supported_providers
         ?? 0;
     const failedConnections = connections.filter((connection) => ["failed", "error"].includes(connection.status.toLowerCase())).length;
     const connectedConnections = connections.filter((connection) => connection.connected).length;
