@@ -126,8 +126,8 @@ export default function PTLRecipientFileAccessWorkspace({ workspaceId }: Props) 
     setNotice(null);
     try {
       await operation();
-      setNotice({ tone: "success", message: label });
       await refresh();
+      setNotice({ tone: "success", message: label });
     } catch (error) {
       setNotice({ tone: "error", message: error instanceof Error ? error.message : label + " failed." });
     } finally {
