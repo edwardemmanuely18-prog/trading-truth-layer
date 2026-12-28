@@ -6122,7 +6122,7 @@ function EvidenceRequirementTable({
                 : "Canonical concepts and acquisition resolution"}
             </div>
             <p className="mt-2 max-w-4xl text-xs leading-5 text-slate-300">
-              This profile presents canonical concepts and their observed resolution; it is not a checklist of provider-native field names. Provider acquisition engines and the IEC institutional-source adapter are separate, governed acquisition paths. Contract Treatment reads each requirement's declared source engines and adapter families to show which paths are eligible; actual IEC resolution still requires an approved exact requirement mapping. The Evidence Registry owns canonical provenance and eligibility. A route or mapping alone is not eligible evidence or proof of sufficiency; the claim lifecycle gate remains authoritative.
+              This profile presents canonical concepts and their observed resolution; it is not a checklist of provider-native field names. Provider acquisition engines and the IEC institutional-source adapter are separate, governed acquisition paths. Contract Treatment reads each requirement’s declared source engines and adapter families to show which paths are eligible; actual IEC resolution still requires an approved exact requirement mapping. The Evidence Registry owns canonical provenance and eligibility. A route or mapping alone is not eligible evidence or proof of sufficiency; the claim lifecycle gate remains authoritative.
             </p>
           </div>
 
