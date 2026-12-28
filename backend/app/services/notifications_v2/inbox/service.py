@@ -660,6 +660,7 @@ def list_platform_recipient_inbox(
         .filter(
             NotificationInboxItemV2.scope_kind == "PLATFORM",
             NotificationInboxItemV2.workspace_id.is_(None),
+            NotificationInboxItemV2.template_key == "platform_notice_v1",
             NotificationInboxItemV2.recipient_user_id == recipient_user_id,
             NotificationInboxItemV2.in_app_visible.is_(True),
         )
