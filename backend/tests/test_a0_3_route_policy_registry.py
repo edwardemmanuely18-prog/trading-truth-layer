@@ -879,7 +879,7 @@ def test_live_route_graph_includes_mt5_agent_and_excludes_generic_native_connect
     assert payload["router_registration_count"] == 65
     assert payload["route_registration_count"] == len(rows) == 777
     assert payload["unique_method_path_count"] == len({(row["method"], row["path"]) for row in rows}) == 773
-    assert payload["retired_route_count"] == 21
+    assert payload["retired_route_count"] == 25
 
 
 
