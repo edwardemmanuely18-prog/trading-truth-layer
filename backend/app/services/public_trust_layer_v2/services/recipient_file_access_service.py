@@ -41,52 +41,101 @@ def _event(db: Session, *, workspace_id: int, request_id: UUID, event_type: str,
     db.flush()
 
 
-def create_file_access_request(db: Session, *, workspace_id: int, artifact_id: UUID,
-                               artifact_version: int, registration_id: UUID,
-                               requester_user_id: int, purpose: str) -> dict[str, Any]:
+def issue_published_report_file_grant(
+    db: Session,
+    *,
+    workspace_id: int,
+    publication_review_id: UUID,
+    registration_id: UUID,
+    issuer_user_id: int,
+    purpose: str,
+    assessment: Any,
+    validity_minutes: int = 15,
+) -> dict[str, Any]:
+    """Issue a one-time private-file grant for an already-published exact report.
+
+    This is distribution authorization, not another report approval. The
+    report-review ledger must already contain the three distinct actors and
+    the exact report must still be active in the public registry.
+    """
     purpose = str(purpose or "").strip()
     if not purpose or len(purpose) > 1000:
-        raise PTLFileAccessError("A request purpose of 1–1,000 characters is required.")
+        raise PTLFileAccessError("A distribution purpose of 1–1,000 characters is required.")
+    if isinstance(validity_minutes, bool) or not isinstance(validity_minutes, int) or not 1 <= validity_minutes <= 15:
+        raise PTLFileAccessError("Grant validity must be between 1 and 15 minutes.")
+
     try:
-        artifact = (db.query(PTLArtifactV2).filter_by(
-            workspace_id=workspace_id, artifact_id=artifact_id, artifact_version=artifact_version
-        ).with_for_update().first())
-        if artifact is None:
-            raise PTLFileAccessError("Exact artifact version was not found in this workspace.")
-        if artifact.artifact_type not in {"ALLOCATOR_DUE_DILIGENCE_REPORT", "EVIDENCE_BUNDLE"}:
-            raise PTLFileAccessError("Only eligible due-diligence reports and Evidence Bundles can be requested.")
+        from app.services.public_report_verification_v2.report_publication_approval import (
+            get_published_report_distribution_binding_v2,
+            _validate_workspace_actor,
+        )
+
+        binding = get_published_report_distribution_binding_v2(
+            db, workspace_id=workspace_id, review_id=publication_review_id,
+        )
+        _validate_workspace_actor(db, workspace_id=workspace_id, actor_user_id=issuer_user_id)
         if (
-            artifact.intended_audience != "ALLOCATOR"
+            getattr(assessment, "source_type", None) != "ALLOCATOR_DUE_DILIGENCE_REPORT"
+            or getattr(assessment, "aiv2_verification_status", None) != "VERIFIED"
+            or getattr(assessment, "source_reference", None) != f"PTL_ARTIFACT:{binding['ptl_artifact_id']}"
+            or int(getattr(assessment, "source_version", 0)) != int(binding["ptl_artifact_version"])
+            or str(getattr(assessment, "manifest_sha256", "")).lower() != str(binding["integrity_manifest_sha256"]).lower()
+            or str(getattr(assessment, "artifact_id", "")) != str(binding["integrity_artifact_id"])
+            or int(getattr(assessment, "artifact_version", 0)) != int(binding["integrity_artifact_version"])
+        ):
+            raise PTLFileAccessError("Fresh AIV2 verification does not match the published report binding.")
+
+        artifact_id = UUID(str(binding["ptl_artifact_id"]))
+        artifact_version = int(binding["ptl_artifact_version"])
+        artifact = (
+            db.query(PTLArtifactV2)
+            .filter_by(
+                workspace_id=workspace_id,
+                artifact_id=artifact_id,
+                artifact_version=artifact_version,
+            )
+            .with_for_update()
+            .first()
+        )
+        if artifact is None:
+            raise PTLFileAccessError("The exact published report artifact was not found.")
+        if (
+            binding["report_type"] != "ALLOCATOR_DUE_DILIGENCE_REPORT"
+            or binding["source_type"] != "ALLOCATOR_DUE_DILIGENCE_REPORT"
+            or artifact.artifact_type != "ALLOCATOR_DUE_DILIGENCE_REPORT"
+            or artifact.intended_audience != "ALLOCATOR"
             or artifact.purpose_code != "ALLOCATOR_DUE_DILIGENCE"
             or artifact.classification not in {"CONFIDENTIAL", "RESTRICTED"}
+            or artifact.artifact_status != "GENERATED_INTERNAL_PREVIEW"
             or artifact.publication_authorized is not False
             or artifact.external_access_enabled is not False
-            or artifact.artifact_status != "GENERATED_INTERNAL_PREVIEW"
+            or artifact.media_type != "application/pdf"
+            or not str(artifact.file_name or "").lower().endswith(".pdf")
             or artifact.integrity_artifact_id is None
-            or not re.fullmatch(r"[0-9a-f]{64}", str(artifact.integrity_manifest_sha256 or "").lower())
+            or str(artifact.integrity_artifact_id) != str(binding["integrity_artifact_id"])
+            or int(artifact.integrity_artifact_version or 0) != int(binding["integrity_artifact_version"])
+            or str(artifact.integrity_manifest_sha256 or "").lower() != str(binding["integrity_manifest_sha256"]).lower()
         ):
-            raise PTLFileAccessError("The exact artifact version is not allocator-scoped or AIV2-linked.")
-        if artifact.artifact_type == "ALLOCATOR_DUE_DILIGENCE_REPORT" and (artifact.media_type != "application/pdf" or not str(artifact.file_name or "").lower().endswith(".pdf")):
-            raise PTLFileAccessError("The requested due-diligence report is not a PDF artifact.")
-        if artifact.artifact_type == "EVIDENCE_BUNDLE":
-            metadata = artifact.artifact_metadata_json if isinstance(artifact.artifact_metadata_json, dict) else {}
-            if metadata.get("recipient_access_ready") is not True:
-                raise PTLFileAccessError("This Evidence Bundle was not generated as an allocator recipient-ready package.")
-            if artifact.media_type != "application/zip" or not str(artifact.file_name or "").lower().endswith(".zip"):
-                raise PTLFileAccessError("The requested Evidence Bundle is not a ZIP package.")
-        registration = (db.query(PTLWorkspaceRecipientRegistrationV2).filter_by(
-            workspace_id=workspace_id, registration_id=registration_id
-        ).with_for_update().first())
+            raise PTLFileAccessError(
+                "The exact PDF/AIV2 artifact no longer matches the actively published report version."
+            )
+
+        registration = (
+            db.query(PTLWorkspaceRecipientRegistrationV2)
+            .filter_by(workspace_id=workspace_id, registration_id=registration_id)
+            .with_for_update()
+            .first()
+        )
         if registration is None or registration.lifecycle_state != "VERIFIED" or registration.suspended_at or registration.revoked_at:
             raise PTLFileAccessError("Recipient registration must be currently verified and active.")
         if registration.audience_class != "ALLOCATOR":
-            raise PTLFileAccessError("File access requests require an ALLOCATOR recipient registration.")
+            raise PTLFileAccessError("Private published-report distribution is restricted to ALLOCATOR recipients.")
         if (
             registration.identity_assurance_level not in {"DOCUMENTED", "REGISTRY_CONFIRMED"}
             or registration.verified_by_user_id is None
             or registration.verified_by_user_id == registration.created_by_user_id
             or registration.verified_at is None
-            or not registration.evidence_source_type
+            or registration.evidence_source_type != "EVIDENCE_REGISTRY"
             or not registration.evidence_reference
             or not re.fullmatch(r"[0-9a-f]{64}", str(registration.evidence_sha256 or "").lower())
         ):
@@ -96,30 +145,118 @@ def create_file_access_request(db: Session, *, workspace_id: int, artifact_id: U
         ).first()
         if entity is None:
             raise PTLFileAccessError("Canonical recipient identity was not found.")
-        row = PTLArtifactAccessRequestV2(
-            request_id=uuid4(), workspace_id=workspace_id, artifact_id=artifact_id,
-            artifact_version=artifact_version, artifact_type=artifact.artifact_type,
-            recipient_registration_id=registration_id, requester_user_id=requester_user_id,
-            request_status="PENDING_APPROVAL", purpose=purpose,
+
+        # Do not create overlapping active capabilities for one recipient
+        # and exact published report. Reissue is possible after expiry,
+        # consumption or explicit revocation.
+        db.execute(
+            text("SELECT pg_advisory_xact_lock(hashtextextended(:distribution_key,0))"),
+            {"distribution_key": f"ptl-distribution:{workspace_id}:{publication_review_id}:{registration_id}"},
         )
-        db.add(row)
+        active_existing = (
+            db.query(PTLArtifactAccessRequestV2)
+            .join(
+                PTLArtifactAccessGrantV2,
+                (PTLArtifactAccessGrantV2.workspace_id == PTLArtifactAccessRequestV2.workspace_id)
+                & (PTLArtifactAccessGrantV2.request_id == PTLArtifactAccessRequestV2.request_id),
+            )
+            .filter(
+                PTLArtifactAccessRequestV2.workspace_id == workspace_id,
+                PTLArtifactAccessRequestV2.publication_review_id == publication_review_id,
+                PTLArtifactAccessRequestV2.recipient_registration_id == registration_id,
+                PTLArtifactAccessRequestV2.request_status == "DIRECT_AUTHORIZED",
+                PTLArtifactAccessGrantV2.consumed_at.is_(None),
+                PTLArtifactAccessGrantV2.revoked_at.is_(None),
+                PTLArtifactAccessGrantV2.expires_at > _now(),
+            )
+            .first()
+        )
+        if active_existing is not None:
+            raise PTLFileAccessError(
+                "This recipient already has an active download authorization for this exact report version."
+            )
+
+        request_row = PTLArtifactAccessRequestV2(
+            request_id=uuid4(),
+            workspace_id=workspace_id,
+            artifact_id=artifact_id,
+            artifact_version=artifact_version,
+            artifact_type="ALLOCATOR_DUE_DILIGENCE_REPORT",
+            recipient_registration_id=registration_id,
+            publication_review_id=publication_review_id,
+            requester_user_id=issuer_user_id,
+            request_status="DIRECT_AUTHORIZED",
+            purpose=purpose,
+            approver_user_id=None,
+            decision_reason=None,
+            decided_at=None,
+        )
+        db.add(request_row)
         db.flush()
-        _event(db, workspace_id=workspace_id, request_id=row.request_id,
-               event_type="REQUESTED", actor_user_id=requester_user_id)
+        _event(
+            db,
+            workspace_id=workspace_id,
+            request_id=request_row.request_id,
+            event_type="DISTRIBUTION_AUTHORIZED",
+            actor_user_id=issuer_user_id,
+            payload={
+                "publication_review_id": str(publication_review_id),
+                "public_report_id": binding["public_report_id"],
+                "report_version": binding["report_version"],
+                "artifact_version": artifact_version,
+                "recipient_registration_id": str(registration_id),
+                "purpose": purpose,
+            },
+        )
+
+        token = secrets.token_urlsafe(48)
+        digest = hashlib.sha256(token.encode()).hexdigest()
+        expires = _now() + timedelta(minutes=validity_minutes)
+        grant = PTLArtifactAccessGrantV2(
+            grant_id=uuid4(),
+            workspace_id=workspace_id,
+            request_id=request_row.request_id,
+            token_sha256=digest,
+            expires_at=expires,
+        )
+        db.add(grant)
+        db.flush()
+        _event(
+            db,
+            workspace_id=workspace_id,
+            request_id=request_row.request_id,
+            event_type="GRANT_ISSUED",
+            actor_user_id=issuer_user_id,
+            grant_id=grant.grant_id,
+            payload={"expires_at": expires.isoformat(), "distribution_mode": "PUBLISHED_REPORT_OWNER_AUTHORIZED"},
+        )
         db.commit()
-        return {"request_id": str(row.request_id), "request_status": row.request_status,
-                "artifact_id": str(artifact_id), "artifact_version": artifact_version}
+        return {
+            "request_id": str(request_row.request_id),
+            "grant_id": str(grant.grant_id),
+            "request_status": "DIRECT_AUTHORIZED",
+            "publication_review_id": str(publication_review_id),
+            "public_report_id": binding["public_report_id"],
+            "report_title": binding["report_title"],
+            "report_version": binding["report_version"],
+            "artifact_id": str(artifact_id),
+            "artifact_version": artifact_version,
+            "recipient_file_token": token,
+            "recipient_reference": entity.recipient_reference,
+            "token_expires_in_seconds": validity_minutes * 60,
+            "expires_at": expires.isoformat(),
+            "delivery_notice": "Transmit this one-time credential and exact recipient reference only to the named registered recipient through an approved out-of-band channel. The token is shown only once.",
+        }
     except Exception:
         db.rollback()
         raise
-
 
 
 def list_file_access_requests(
     db: Session, *, workspace_id: int, request_status: str | None = None, limit: int = 100
 ) -> dict[str, Any]:
     status = str(request_status or "").strip().upper() or None
-    if status is not None and status not in {"PENDING_APPROVAL", "APPROVED", "REJECTED", "CANCELLED"}:
+    if status is not None and status not in {"PENDING_APPROVAL", "APPROVED", "REJECTED", "CANCELLED", "DIRECT_AUTHORIZED"}:
         raise PTLFileAccessError("Unsupported file-access request status.")
     bounded_limit = max(1, min(int(limit), 200))
     query = (
@@ -182,12 +319,30 @@ def list_file_access_requests(
             safe_grant = json.loads(safe_grant)
         if not isinstance(safe_grant, dict):
             safe_grant = None
+        publication_review = None
+        if req.publication_review_id is not None:
+            review_row = db.execute(
+                text("""
+                    SELECT public_report_id, report_title, report_version
+                    FROM public.ttl_ptl_report_publication_reviews_v2
+                    WHERE workspace_id=:workspace_id AND review_id=:review_id
+                """),
+                {"workspace_id": workspace_id, "review_id": str(req.publication_review_id)},
+            ).mappings().first()
+            if review_row is not None:
+                publication_review = {
+                    "public_report_id": str(review_row["public_report_id"]),
+                    "report_title": str(review_row["report_title"]),
+                    "report_version": int(review_row["report_version"]),
+                }
         items.append({
             "request_id": str(req.request_id),
             "workspace_id": int(req.workspace_id),
             "artifact_id": str(req.artifact_id),
             "artifact_version": int(req.artifact_version),
             "artifact_type": req.artifact_type,
+            "publication_review_id": str(req.publication_review_id) if req.publication_review_id else None,
+            "publication_review": publication_review,
             "recipient_registration_id": str(registration.registration_id),
             "recipient_reference": entity.recipient_reference,
             "recipient_legal_name": entity.legal_name,
@@ -210,74 +365,6 @@ def list_file_access_requests(
         })
     return {"items": items, "count": len(items), "workspace_id": int(workspace_id)}
 
-
-
-def decide_file_access_request(db: Session, *, workspace_id: int, request_id: UUID,
-                               approver_user_id: int, decision: str, reason: str) -> dict[str, Any]:
-    decision, reason = str(decision).upper(), str(reason or "").strip()
-    if decision not in {"APPROVED", "REJECTED"} or not reason or len(reason) > 2000:
-        raise PTLFileAccessError("A valid approval decision and reason are required.")
-    try:
-        row = (db.query(PTLArtifactAccessRequestV2).filter_by(
-            workspace_id=workspace_id, request_id=request_id
-        ).with_for_update().first())
-        if row is None:
-            raise PTLFileAccessError("File access request was not found.")
-        if row.request_status != "PENDING_APPROVAL":
-            raise PTLFileAccessError("Request is no longer pending approval.")
-        if row.requester_user_id == approver_user_id:
-            raise PTLFileAccessError("The requester cannot approve their own file-access request.")
-        registration = (db.query(PTLWorkspaceRecipientRegistrationV2).filter_by(
-            workspace_id=workspace_id, registration_id=row.recipient_registration_id
-        ).with_for_update().first())
-        if registration is None or registration.lifecycle_state != "VERIFIED" or registration.suspended_at or registration.revoked_at:
-            raise PTLFileAccessError("Recipient registration is no longer verified and active.")
-        if (
-            registration.audience_class != "ALLOCATOR"
-            or registration.identity_assurance_level not in {"DOCUMENTED", "REGISTRY_CONFIRMED"}
-            or registration.verified_by_user_id is None
-            or registration.verified_by_user_id == registration.created_by_user_id
-            or registration.verified_at is None
-            or not registration.evidence_source_type
-            or not registration.evidence_reference
-            or not re.fullmatch(r"[0-9a-f]{64}", str(registration.evidence_sha256 or "").lower())
-        ):
-            raise PTLFileAccessError("Recipient is no longer eligible for allocator file access.")
-        entity = db.query(PTLRecipientEntityV2).filter(PTLRecipientEntityV2.recipient_entity_id == registration.recipient_entity_id).first()
-        if entity is None:
-            raise PTLFileAccessError("Canonical recipient identity was not found.")
-        row.request_status, row.approver_user_id = decision, approver_user_id
-        row.decision_reason, row.decided_at = reason, _now()
-        # Flush the decision before event/grant insert triggers inspect request state.
-        db.flush()
-        _event(db, workspace_id=workspace_id, request_id=request_id,
-               event_type=decision, actor_user_id=approver_user_id, payload={"reason": reason})
-        token = None
-        if decision == "APPROVED":
-            token = secrets.token_urlsafe(48)
-            digest = hashlib.sha256(token.encode()).hexdigest()
-            expires = _now() + timedelta(minutes=14)
-            grant = PTLArtifactAccessGrantV2(
-                grant_id=uuid4(), workspace_id=workspace_id, request_id=request_id,
-                token_sha256=digest, expires_at=expires,
-            )
-            db.add(grant)
-            db.flush()
-            _event(db, workspace_id=workspace_id, request_id=request_id,
-                   event_type="GRANT_ISSUED", actor_user_id=approver_user_id,
-                   grant_id=grant.grant_id, payload={"expires_at": expires.isoformat()})
-        grant_id = grant.grant_id if decision == "APPROVED" else None
-        db.commit()
-        result = {"request_id": str(request_id), "request_status": decision}
-        if token:
-            result.update({"grant_id": str(grant_id), "recipient_file_token": token,
-                           "recipient_reference": entity.recipient_reference,
-                           "token_expires_in_seconds": 840,
-                           "delivery_notice": "Transmit this token and exact recipient reference through an approved out-of-band channel. The token is shown only once."})
-        return result
-    except Exception:
-        db.rollback()
-        raise
 
 
 def revoke_file_access_grant(db: Session, *, workspace_id: int, grant_id: UUID,
@@ -336,4 +423,4 @@ def consume_file_access_token(
         raise
 
 
-__all__ = ["PTLFileAccessError", "create_file_access_request", "list_file_access_requests", "decide_file_access_request", "revoke_file_access_grant", "consume_file_access_token"]
+__all__ = ["PTLFileAccessError", "issue_published_report_file_grant", "list_file_access_requests", "revoke_file_access_grant", "consume_file_access_token"]

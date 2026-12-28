@@ -20,6 +20,7 @@ from app.services.artifact_integrity_v2.public_verification import (
     revoke_public_artifact_verification,
 )
 from app.core.db import get_db
+from app.models.workspace_member_access_assignment import WorkspaceMemberAccessAssignment
 from app.api.artifact_integrity_dependencies import get_artifact_integrity_db
 from app.schemas.public_trust_layer_v2 import (
     PTLApprovalDecisionCreate,
@@ -63,6 +64,32 @@ from app.services.public_trust_layer_v2.services.recipient_registry_service impo
     suspend_recipient_registration,
     revoke_recipient_registration,
 )
+from app.models.public_trust_layer_v2 import PTLArtifactV2
+from app.services.public_report_verification_v2.report_publication_approval import (
+    PTLReportReviewError,
+    PTLReportReviewConflict,
+    get_report_publication_review_v2,
+    _require_workspace_owner_assignment,
+    _require_independent_workspace_owner_publisher,
+    list_report_publication_reviews_v2,
+)
+from app.services.public_report_verification_v2.source_adapters import (
+    PTLNonClaimReportAdapter,
+    PublicReportSourceAdapterError,
+    PublicReportSourceUnavailable,
+)
+from app.services.public_report_verification_v2.service import public_report_verification_enabled
+from app.services.public_trust_layer_v2.commercial_entitlements import (
+    PTL_REPORTS_PUBLISH_KEY,
+    require_ptl_feature_entitlement,
+)
+from app.services.public_trust_layer_v2.services.recipient_file_access_service import (
+    PTLFileAccessError,
+    issue_published_report_file_grant,
+    list_file_access_requests,
+    revoke_file_access_grant,
+)
+
 
 router = APIRouter(prefix="/workspaces/{workspace_id}/public-trust-layer", tags=["Public Trust Layer Governance"])
 
@@ -538,29 +565,15 @@ def delete_ptl_artifact_public_verification(
 from app.api.routes.ptl_report_publication_v2 import router as ptl_report_publication_v2_router
 router.include_router(ptl_report_publication_v2_router)
 
-# Recipient-bound private artifact file access. This workflow is separate from
-# the existing disclosure grant and public summary publication lifecycle.
-from app.services.public_trust_layer_v2.services.recipient_file_access_service import (
-    PTLFileAccessError,
-    create_file_access_request,
-    list_file_access_requests,
-    decide_file_access_request,
-    revoke_file_access_grant,
-)
+# Private report distribution uses the completed report-publication lifecycle.
+# There is no second request/approval queue. Only exact published report versions
+# with a currently verified AIV2 link are presented for direct recipient grants.
 
-
-class PTLArtifactFileAccessRequestCreate(BaseModel):
+class PTLPublishedReportDistributionGrantCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    artifact_id: UUID
-    artifact_version: int = Field(ge=1)
     recipient_registration_id: UUID
     purpose: str = Field(min_length=1, max_length=1000)
-
-
-class PTLArtifactFileAccessDecision(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    decision: str
-    reason: str = Field(min_length=1, max_length=2000)
+    validity_minutes: int = Field(default=15, ge=1, le=15)
 
 
 class PTLArtifactFileAccessGrantRevoke(BaseModel):
@@ -570,74 +583,243 @@ class PTLArtifactFileAccessGrantRevoke(BaseModel):
 
 def _raise_file_access_error(exc: PTLFileAccessError) -> None:
     message = str(exc)
-    if "not found" in message.lower() or "not found in this workspace" in message.lower():
+    if "not found" in message.lower():
         raise HTTPException(status_code=404, detail={"code": "ptl_file_access_not_found", "message": message}) from exc
     raise HTTPException(status_code=409, detail={"code": "ptl_file_access_conflict", "message": message}) from exc
 
 
-@router.get("/recipient-file-access/requests")
-def get_ptl_recipient_file_access_requests(
+@router.get("/recipient-file-distribution/eligible-reports")
+def get_ptl_private_distribution_eligible_reports(
     workspace_id: int,
-    request_status: str | None = None,
-    limit: int = 100,
     db: Session = Depends(get_db),
-    access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.governance.publications.list")),
+    integrity_db: Session = Depends(get_artifact_integrity_db),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.governance.publications.read")),
+    commercial_entitlement_access_1: V2WorkspaceAuthorization = Depends(_PTL_GOVERNANCE_PAGE),
+):
+    """Return only exact PTL allocator report versions with completed publication gates and fresh AIV2 verification."""
+    try:
+        review_items = []
+        offset = 0
+        while True:
+            review_page = list_report_publication_reviews_v2(
+                db, workspace_id=workspace_id, actor_user_id=access.user_id,
+                limit=100, offset=offset,
+            )
+            page_items = review_page.get("items", [])
+            review_items.extend(page_items)
+            offset += len(page_items)
+            if not review_page.get("has_more") or not page_items:
+                break
+
+        candidates = []
+        adapter = PTLNonClaimReportAdapter()
+        for review in review_items:
+            if (
+                review.get("review_status") != "APPROVED_FOR_PUBLICATION"
+                or review.get("publication_status") != "PUBLISHED"
+                or review.get("publication_authorized") is not True
+                or review.get("source_type") != "ALLOCATOR_DUE_DILIGENCE_REPORT"
+                or review.get("report_type") != "ALLOCATOR_DUE_DILIGENCE_REPORT"
+            ):
+                continue
+            artifact_id = UUID(str(review["ptl_artifact_id"]))
+            artifact_version = int(review["ptl_artifact_version"])
+            assessment = adapter.inspect(
+                db, integrity_db, workspace_id=workspace_id,
+                artifact_id=artifact_id, artifact_version=artifact_version,
+            )
+            if (
+                assessment.review_eligible is not True
+                or assessment.aiv2_verification_status != "VERIFIED"
+                or str(assessment.source_reference) != f"PTL_ARTIFACT:{artifact_id}"
+                or str(assessment.source_version) != str(artifact_version)
+                or str(assessment.artifact_id) != str(review["integrity_artifact_id"])
+                or int(assessment.artifact_version) != int(review["integrity_artifact_version"])
+                or str(assessment.manifest_sha256).lower() != str(review["integrity_manifest_sha256"]).lower()
+            ):
+                continue
+            artifact = (
+                db.query(PTLArtifactV2)
+                .filter_by(
+                    workspace_id=workspace_id,
+                    artifact_id=artifact_id,
+                    artifact_version=artifact_version,
+                )
+                .one_or_none()
+            )
+            if artifact is None:
+                continue
+            if (
+                artifact.artifact_type != "ALLOCATOR_DUE_DILIGENCE_REPORT"
+                or artifact.intended_audience != "ALLOCATOR"
+                or artifact.purpose_code != "ALLOCATOR_DUE_DILIGENCE"
+                or artifact.classification not in {"CONFIDENTIAL", "RESTRICTED"}
+                or artifact.artifact_status != "GENERATED_INTERNAL_PREVIEW"
+                or artifact.publication_authorized is not False
+                or artifact.external_access_enabled is not False
+                or artifact.media_type != "application/pdf"
+                or not str(artifact.file_name or "").lower().endswith(".pdf")
+            ):
+                continue
+            candidates.append({
+                "publication_review_id": review["review_id"],
+                "public_report_id": review["public_report_id"],
+                "report_title": review["report_title"],
+                "report_version": int(review["report_version"]),
+                "report_type": review["report_type"],
+                "review_status": review["review_status"],
+                "publication_status": review["publication_status"],
+                "artifact_id": str(artifact.artifact_id),
+                "artifact_version": int(artifact.artifact_version),
+                "artifact_type": artifact.artifact_type,
+                "classification": artifact.classification,
+                "file_name": artifact.file_name,
+                "media_type": artifact.media_type,
+                "byte_length": int(artifact.byte_length),
+                "content_sha256": str(artifact.content_sha256),
+                "integrity_artifact_id": str(artifact.integrity_artifact_id),
+                "integrity_artifact_version": int(artifact.integrity_artifact_version),
+                "integrity_manifest_sha256": str(artifact.integrity_manifest_sha256),
+                "aiv2_verification_status": "VERIFIED",
+                "approval_stages": [
+                    {
+                        "stage": event["approval_stage"],
+                        "decision": event["decision"],
+                        "actor_user_id": event["actor_user_id"],
+                        "created_at": event["created_at"],
+                    }
+                    for event in review.get("events", [])
+                    if event.get("event_type") == "DECISION_RECORDED"
+                ],
+            })
+        return {
+            "items": candidates,
+            "count": len(candidates),
+            "workspace_id": workspace_id,
+            "eligibility_basis": "THREE_GATE_REPORT_PUBLICATION_AND_CURRENT_AIV2_VERIFICATION",
+        }
+    except PTLReportReviewError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "ptl_distribution_review_unavailable", "message": "The report-publication approval ledger is temporarily unavailable."},
+        ) from exc
+    except PublicReportSourceUnavailable as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "ptl_distribution_aiv2_unavailable", "message": "The exact AIV2 record could not be verified at this time."},
+        ) from exc
+    except PublicReportSourceAdapterError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "ptl_distribution_source_rejected", "message": str(exc)},
+        ) from exc
+
+
+@router.get("/recipient-file-distribution/grants")
+def get_ptl_private_report_distribution_grants(
+    workspace_id: int,
+    limit: int = 200,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.governance.publications.read")),
     commercial_entitlement_access_1: V2WorkspaceAuthorization = Depends(_PTL_GOVERNANCE_PAGE),
 ):
     try:
         return list_file_access_requests(
-            db, workspace_id=workspace_id, request_status=request_status, limit=limit
+            db, workspace_id=workspace_id,
+            request_status="DIRECT_AUTHORIZED", limit=limit,
         )
     except PTLFileAccessError as exc:
         _raise_file_access_error(exc)
 
 
-@router.post("/recipient-file-access/requests", status_code=201)
-def post_ptl_recipient_file_access_request(
+@router.post("/recipient-file-distribution/reports/{review_id}/grants", status_code=201)
+def post_ptl_private_report_distribution_grant(
     workspace_id: int,
-    payload: PTLArtifactFileAccessRequestCreate,
+    review_id: UUID,
+    payload: PTLPublishedReportDistributionGrantCreate,
     db: Session = Depends(get_db),
-    access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.governance.publications.request_approval")),
-    commercial_entitlement_access_1: V2WorkspaceAuthorization = Depends(_PTL_DISCLOSURE_MANAGE),
+    integrity_db: Session = Depends(get_artifact_integrity_db),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.governance.publications.publish")),
+    commercial_entitlement_access_1: V2WorkspaceAuthorization = Depends(_PTL_GOVERNANCE_PAGE),
 ):
     try:
-        return create_file_access_request(
+        # Private distribution uses the same designated Workspace Owner and
+        # report-publication entitlement as final report publication. It does
+        # not repeat or bypass either independent review stage.
+        owner_assignment = (
+            db.query(WorkspaceMemberAccessAssignment)
+            .filter(
+                WorkspaceMemberAccessAssignment.id == access.effective_access.assignment_id,
+                WorkspaceMemberAccessAssignment.workspace_id == workspace_id,
+                WorkspaceMemberAccessAssignment.membership_id == access.membership.id,
+                WorkspaceMemberAccessAssignment.status == "active",
+            )
+            .one_or_none()
+        )
+        _require_workspace_owner_assignment(
+            owner_assignment,
+            workspace_id=workspace_id,
+            membership_id=access.membership.id,
+            assignment_id=access.effective_access.assignment_id,
+        )
+        require_ptl_feature_entitlement(
+            db, workspace_id=workspace_id,
+            entitlement_key=PTL_REPORTS_PUBLISH_KEY,
+        )
+        if not public_report_verification_enabled():
+            raise PTLGovernanceConflict("V2 public report verification is disabled; private report distribution is unavailable.")
+
+        review = get_report_publication_review_v2(
+            db, workspace_id=workspace_id,
+            review_id=review_id, actor_user_id=access.user_id,
+        )
+        if (
+            review.get("review_status") != "APPROVED_FOR_PUBLICATION"
+            or review.get("publication_status") != "PUBLISHED"
+            or review.get("publication_authorized") is not True
+        ):
+            raise PTLGovernanceConflict("Only an actively published report with both approved publication gates can be distributed.")
+        # Reuse the existing final Workspace Owner publisher-independence rule.
+        # The distribution action is not a new approval stage or a new actor.
+        _require_independent_workspace_owner_publisher(
+            review, review.get("events", []), actor_user_id=access.user_id,
+        )
+        assessment = PTLNonClaimReportAdapter().inspect(
+            db, integrity_db, workspace_id=workspace_id,
+            artifact_id=UUID(str(review["ptl_artifact_id"])),
+            artifact_version=int(review["ptl_artifact_version"]),
+        )
+        result = issue_published_report_file_grant(
             db,
             workspace_id=workspace_id,
-            artifact_id=payload.artifact_id,
-            artifact_version=payload.artifact_version,
+            publication_review_id=review_id,
             registration_id=payload.recipient_registration_id,
-            requester_user_id=access.user_id,
+            issuer_user_id=access.user_id,
             purpose=payload.purpose,
+            assessment=assessment,
+            validity_minutes=payload.validity_minutes,
         )
+        return result
     except PTLFileAccessError as exc:
         _raise_file_access_error(exc)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail={"code": "ptl_distribution_forbidden", "message": str(exc)}) from exc
+    except PTLReportReviewConflict as exc:
+        raise HTTPException(status_code=409, detail={"code": "ptl_distribution_publication_conflict", "message": str(exc)}) from exc
+    except PTLReportReviewError as exc:
+        raise HTTPException(status_code=503, detail={"code": "ptl_distribution_review_unavailable", "message": "The published-report authorization ledger is temporarily unavailable."}) from exc
+    except PublicReportSourceUnavailable as exc:
+        raise HTTPException(status_code=503, detail={"code": "ptl_distribution_aiv2_unavailable", "message": "The exact AIV2 record could not be verified at this time."}) from exc
+    except PublicReportSourceAdapterError as exc:
+        raise HTTPException(status_code=409, detail={"code": "ptl_distribution_source_rejected", "message": str(exc)}) from exc
+    except PTLGovernanceConflict as exc:
+        _raise_governance_error(exc)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail={"code": "ptl_distribution_unavailable", "message": "Private report distribution is temporarily unavailable."}) from exc
 
 
-@router.post("/recipient-file-access/requests/{request_id}/decision")
-def post_ptl_recipient_file_access_decision(
-    workspace_id: int,
-    request_id: UUID,
-    payload: PTLArtifactFileAccessDecision,
-    db: Session = Depends(get_db),
-    access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.governance.publications.approve")),
-    commercial_entitlement_access_1: V2WorkspaceAuthorization = Depends(_PTL_DISCLOSURE_MANAGE),
-):
-    try:
-        return decide_file_access_request(
-            db,
-            workspace_id=workspace_id,
-            request_id=request_id,
-            approver_user_id=access.user_id,
-            decision=payload.decision,
-            reason=payload.reason,
-        )
-    except PTLFileAccessError as exc:
-        _raise_file_access_error(exc)
-
-
-@router.post("/recipient-file-access/grants/{grant_id}/revoke")
-def post_ptl_recipient_file_access_grant_revoke(
+@router.post("/recipient-file-distribution/grants/{grant_id}/revoke")
+def post_ptl_private_report_distribution_grant_revoke(
     workspace_id: int,
     grant_id: UUID,
     payload: PTLArtifactFileAccessGrantRevoke,
@@ -646,11 +828,8 @@ def post_ptl_recipient_file_access_grant_revoke(
 ):
     try:
         return revoke_file_access_grant(
-            db,
-            workspace_id=workspace_id,
-            grant_id=grant_id,
-            actor_user_id=access.user_id,
-            reason=payload.reason,
+            db, workspace_id=workspace_id, grant_id=grant_id,
+            actor_user_id=access.user_id, reason=payload.reason,
         )
     except PTLFileAccessError as exc:
         _raise_file_access_error(exc)

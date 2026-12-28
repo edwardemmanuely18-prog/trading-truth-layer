@@ -2648,6 +2648,7 @@ export type PTLReportPublicationReview = {
   source_version: string;
   ptl_artifact_id: string;
   ptl_artifact_version: number;
+  integrity_artifact_id: string;
   integrity_artifact_version: number;
   integrity_manifest_sha256: string;
   source_classification: string;
@@ -3180,13 +3181,19 @@ export type PTLArtifactFileAccessRequest = {
   artifact_id: string;
   artifact_version: number;
   artifact_type: "ALLOCATOR_DUE_DILIGENCE_REPORT" | "EVIDENCE_BUNDLE";
+  publication_review_id: string | null;
+  publication_review?: {
+    public_report_id: string;
+    report_title: string;
+    report_version: number;
+  } | null;
   recipient_registration_id: string;
   recipient_reference: string;
   recipient_legal_name: string;
   recipient_audience_class: string;
   recipient_lifecycle_state: string;
   requester_user_id: number;
-  request_status: "PENDING_APPROVAL" | "APPROVED" | "REJECTED" | "CANCELLED";
+  request_status: "PENDING_APPROVAL" | "APPROVED" | "REJECTED" | "CANCELLED" | "DIRECT_AUTHORIZED";
   purpose: string;
   approver_user_id: number | null;
   decision_reason: string | null;
@@ -3207,63 +3214,102 @@ export type PTLArtifactFileAccessRequestList = {
   workspace_id: number;
 };
 
-export type PTLArtifactFileAccessRequestCreate = {
+export type PTLPrivateDistributionEligibleReport = {
+  publication_review_id: string;
+  public_report_id: string;
+  report_title: string;
+  report_version: number;
+  report_type: "ALLOCATOR_DUE_DILIGENCE_REPORT";
+  review_status: "APPROVED_FOR_PUBLICATION";
+  publication_status: "PUBLISHED";
   artifact_id: string;
   artifact_version: number;
+  artifact_type: "ALLOCATOR_DUE_DILIGENCE_REPORT";
+  classification: "CONFIDENTIAL" | "RESTRICTED";
+  file_name: string;
+  media_type: "application/pdf";
+  byte_length: number;
+  content_sha256: string;
+  integrity_artifact_id: string;
+  integrity_artifact_version: number;
+  integrity_manifest_sha256: string;
+  aiv2_verification_status: "VERIFIED";
+  approval_stages: Array<{
+    stage: "DISCLOSURE_REVIEW" | "PUBLICATION_AUTHORIZATION";
+    decision: "APPROVED";
+    actor_user_id: number;
+    created_at: string;
+  }>;
+};
+
+export type PTLPrivateDistributionEligibleReportList = {
+  items: PTLPrivateDistributionEligibleReport[];
+  count: number;
+  workspace_id: number;
+  eligibility_basis: "THREE_GATE_REPORT_PUBLICATION_AND_CURRENT_AIV2_VERIFICATION";
+};
+
+export type PTLPrivateReportDistributionGrantCreate = {
   recipient_registration_id: string;
   purpose: string;
+  validity_minutes: number;
 };
 
-export type PTLArtifactFileAccessDecisionResult = {
+export type PTLPrivateReportDistributionGrantResult = {
   request_id: string;
-  request_status: "APPROVED" | "REJECTED";
-  grant_id?: string;
-  recipient_file_token?: string;
-  recipient_reference?: string;
-  token_expires_in_seconds?: number;
-  delivery_notice?: string;
+  grant_id: string;
+  request_status: "DIRECT_AUTHORIZED";
+  publication_review_id: string;
+  public_report_id: string;
+  report_title: string;
+  report_version: number;
+  artifact_id: string;
+  artifact_version: number;
+  recipient_file_token: string;
+  recipient_reference: string;
+  token_expires_in_seconds: number;
+  expires_at: string;
+  delivery_notice: string;
 };
 
-export function listPTLArtifactFileAccessRequests(
+export function listPTLPrivateDistributionEligibleReports(
   workspaceId: number,
-  options: { requestStatus?: string; limit?: number } = {},
-): Promise<PTLArtifactFileAccessRequestList> {
-  const query = new URLSearchParams({ limit: String(options.limit ?? 100) });
-  if (options.requestStatus) query.set("request_status", options.requestStatus);
-  return apiFetch<PTLArtifactFileAccessRequestList>(
-    `${workspaceRoot(workspaceId)}/recipient-file-access/requests?${query.toString()}`,
+): Promise<PTLPrivateDistributionEligibleReportList> {
+  return apiFetch(
+    `${workspaceRoot(workspaceId)}/recipient-file-distribution/eligible-reports`,
     { method: "GET", cache: "no-store" },
   );
 }
 
-export function createPTLArtifactFileAccessRequest(
+export function listPTLPrivateReportDistributionGrants(
   workspaceId: number,
-  payload: PTLArtifactFileAccessRequestCreate,
-): Promise<{ request_id: string; request_status: "PENDING_APPROVAL"; artifact_id: string; artifact_version: number }> {
+  limit = 200,
+): Promise<PTLArtifactFileAccessRequestList> {
+  const query = new URLSearchParams({ limit: String(limit) });
   return apiFetch(
-    `${workspaceRoot(workspaceId)}/recipient-file-access/requests`,
+    `${workspaceRoot(workspaceId)}/recipient-file-distribution/grants?${query.toString()}`,
+    { method: "GET", cache: "no-store" },
+  );
+}
+
+export function issuePTLPrivateReportDistributionGrant(
+  workspaceId: number,
+  reviewId: string,
+  payload: PTLPrivateReportDistributionGrantCreate,
+): Promise<PTLPrivateReportDistributionGrantResult> {
+  return apiFetch(
+    `${workspaceRoot(workspaceId)}/recipient-file-distribution/reports/${encodeURIComponent(reviewId)}/grants`,
     { method: "POST", body: JSON.stringify(payload) },
   );
 }
 
-export function decidePTLArtifactFileAccessRequest(
-  workspaceId: number,
-  requestId: string,
-  payload: { decision: "APPROVED" | "REJECTED"; reason: string },
-): Promise<PTLArtifactFileAccessDecisionResult> {
-  return apiFetch(
-    `${workspaceRoot(workspaceId)}/recipient-file-access/requests/${encodeURIComponent(requestId)}/decision`,
-    { method: "POST", body: JSON.stringify(payload) },
-  );
-}
-
-export function revokePTLArtifactFileAccessGrant(
+export function revokePTLPrivateReportDistributionGrant(
   workspaceId: number,
   grantId: string,
   payload: { reason: string },
 ): Promise<{ grant_id: string; revoked: true }> {
   return apiFetch(
-    `${workspaceRoot(workspaceId)}/recipient-file-access/grants/${encodeURIComponent(grantId)}/revoke`,
+    `${workspaceRoot(workspaceId)}/recipient-file-distribution/grants/${encodeURIComponent(grantId)}/revoke`,
     { method: "POST", body: JSON.stringify(payload) },
   );
 }

@@ -658,6 +658,7 @@ def get_report_publication_review_v2(
         "source_version": review["source_version"],
         "ptl_artifact_id": str(review["ptl_artifact_id"]),
         "ptl_artifact_version": int(review["ptl_artifact_version"]),
+        "integrity_artifact_id": str(review["integrity_artifact_id"]),
         "integrity_artifact_version": int(review["integrity_artifact_version"]),
         "integrity_manifest_sha256": review["integrity_manifest_sha256"],
         "source_classification": review["source_classification"],
@@ -675,6 +676,69 @@ def get_report_publication_review_v2(
             "event_sha256": e["event_sha256"],
             "created_at": e["created_at"].isoformat() if hasattr(e["created_at"], "isoformat") else str(e["created_at"]),
         } for e in events],
+    }
+
+
+def get_published_report_distribution_binding_v2(
+    session: Session, *, workspace_id: int, review_id: UUID | str,
+) -> dict[str, Any]:
+    """Resolve the immutable report approval ledger and current publication state for a redeemed file grant.
+
+    This deliberately does not require an authenticated workspace actor: it is
+    called only after the recipient bearer capability has been atomically
+    redeemed and the database has installed that exact grant's workspace RLS
+    context. It still verifies the full review event hash chain and the live
+    public-report registry state on every download.
+    """
+    try:
+        parsed = UUID(str(review_id))
+    except (TypeError, ValueError) as exc:
+        raise PTLReportReviewValidationError("review_id is invalid") from exc
+
+    review, events = _load_review(session, workspace_id=workspace_id, review_id=parsed)
+    review_status = _status_from_events(events)
+    state = _first_row(
+        session.execute(_SELECT_REPORT_PUBLICATION_STATE, {
+            "workspace_id": workspace_id,
+            "public_report_id": str(review["public_report_id"]),
+        }),
+        label="public report publication state",
+    ) or {}
+
+    if (
+        review_status != "APPROVED_FOR_PUBLICATION"
+        or len(events) != 3
+        or state.get("published") is not True
+        or state.get("revoked") is True
+    ):
+        raise PTLReportReviewConflict(
+            "The exact report is no longer approved and actively published for recipient distribution."
+        )
+    if (
+        str(review["source_type"]).upper() != "ALLOCATOR_DUE_DILIGENCE_REPORT"
+        or str(review["report_type"]).upper() != "ALLOCATOR_DUE_DILIGENCE_REPORT"
+    ):
+        raise PTLReportReviewConflict(
+            "This report source type is not enabled for private allocator PDF distribution."
+        )
+
+    return {
+        "workspace_id": int(workspace_id),
+        "review_id": str(review["review_id"]),
+        "public_report_id": str(review["public_report_id"]),
+        "report_type": str(review["report_type"]),
+        "report_title": str(review["report_title"]),
+        "report_version": int(review["report_version"]),
+        "source_type": str(review["source_type"]),
+        "ptl_artifact_id": str(review["ptl_artifact_id"]),
+        "ptl_artifact_version": int(review["ptl_artifact_version"]),
+        "integrity_artifact_id": str(review["integrity_artifact_id"]),
+        "integrity_artifact_version": int(review["integrity_artifact_version"]),
+        "integrity_manifest_sha256": str(review["integrity_manifest_sha256"]).strip().lower(),
+        "source_classification": str(review["source_classification"]).strip().upper(),
+        "review_status": review_status,
+        "publication_status": "PUBLISHED",
+        "approval_ledger_sha256": str(events[-1]["event_sha256"]).strip().lower(),
     }
 
 
@@ -804,6 +868,7 @@ __all__ = [
     "create_report_publication_review_v2",
     "record_report_publication_review_decision_v2",
     "get_report_publication_review_v2",
+    "get_published_report_distribution_binding_v2",
     "list_report_publication_reviews_v2",
     "get_approved_report_authorization_decision_v2",
     "verify_report_publication_decision_v2",
