@@ -225,7 +225,7 @@ function ConnectionRow({
                     {connection.connection_name}
                 </Link>
                 <p className="mt-1 text-[9px] text-slate-500">{humanize(connection.provider)}</p>
-                <p className="mt-1 font-mono text-[8px] text-slate-400">{connection.id}</p>
+                <p className="mt-1 font-mono text-[8px] text-slate-400">Record key · {connection.id}</p>
             </td>
             <td className="px-3 py-3">
                 <p className="text-[10px] font-medium text-slate-700">{humanize(connection.engine)}</p>
