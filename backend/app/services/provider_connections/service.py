@@ -3095,12 +3095,30 @@ class ProviderConnectionsService:
 
                 # Gateway providers expose connection state through their
                 # connector/adapter lifecycle rather than `provider.connected`.
-                elif hasattr(
-                    provider,
-                    "is_connected",
-                ):
-                    if not provider.is_connected:
-                        provider.connect()
+                elif hasattr(provider, "is_connected"):
+                    connection_probe = getattr(provider, "is_connected", None)
+                    currently_connected = bool(
+                        connection_probe() if callable(connection_probe) else connection_probe
+                    )
+                    if not currently_connected:
+                        try:
+                            provider.connect()
+                        except Exception:
+                            # Do not keep a stale green Provider Connection
+                            # when a remote desktop session has expired.
+                            connection.connected = False
+                            connection.status = ConnectionStatus.FAILED
+                            connection.health = ConnectionHealth.ERROR
+                            connection.updated_at = datetime.utcnow()
+                            try:
+                                self.persistence.update(connection)
+                                runtime.connection = connection
+                            except Exception:
+                                _LOGGER.exception(
+                                    "Failed to persist disconnected desktop Provider Connection state: connection_id=%s",
+                                    connection.id,
+                                )
+                            raise
 
                 elif hasattr(
                     provider,

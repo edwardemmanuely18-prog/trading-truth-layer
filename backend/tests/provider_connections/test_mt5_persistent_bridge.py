@@ -163,3 +163,60 @@ def test_mt5_bridge_rejects_revoked_pairing_before_state_mutation():
     assert response["ok"] is False
     assert response["error"]["code"] == "MT5_BRIDGE_UNAUTHORIZED"
     assert db.rollbacks >= 1
+
+
+def test_authenticated_idle_terminal_poll_refreshes_session_liveness(monkeypatch):
+    store, db, record = _store()
+    monkeypatch.setattr(bridge.time, "time", lambda: 1000.0)
+    heartbeat = bridge._terminal_heartbeat(_heartbeat(), store, "heartbeat-1")
+    assert heartbeat["ok"] is True
+
+    session = record.configuration["bridge"]["runtime_state"]["session"]
+    session["last_seen"] = 984.0
+    monotonic_values = iter([0.0, 9.0])
+    monkeypatch.setattr(bridge.time, "monotonic", lambda: next(monotonic_values))
+    monkeypatch.setattr(bridge.time, "sleep", lambda _seconds: None)
+
+    poll = {
+        "protocol_version": "1.0",
+        "role": "terminal",
+        "request_id": "poll-1",
+        "operation": "poll",
+        "session_id": session["session_id"],
+        "payload": {},
+    }
+    result = bridge._terminal_poll(poll, store, "poll-1")
+
+    assert result["ok"] is True
+    assert result["data"] is None
+    refreshed = record.configuration["bridge"]["runtime_state"]["session"]
+    assert refreshed["last_seen"] == 1000.0
+    assert db.flushes == 2
+
+
+def test_authenticated_idle_terminal_poll_throttles_liveness_writes(monkeypatch):
+    store, db, record = _store()
+    monkeypatch.setattr(bridge.time, "time", lambda: 1000.0)
+    heartbeat = bridge._terminal_heartbeat(_heartbeat(), store, "heartbeat-1")
+    assert heartbeat["ok"] is True
+
+    session = record.configuration["bridge"]["runtime_state"]["session"]
+    session["last_seen"] = 990.0
+    monotonic_values = iter([0.0, 9.0])
+    monkeypatch.setattr(bridge.time, "monotonic", lambda: next(monotonic_values))
+    monkeypatch.setattr(bridge.time, "sleep", lambda _seconds: None)
+
+    poll = {
+        "protocol_version": "1.0",
+        "role": "terminal",
+        "request_id": "poll-2",
+        "operation": "poll",
+        "session_id": session["session_id"],
+        "payload": {},
+    }
+    result = bridge._terminal_poll(poll, store, "poll-2")
+
+    assert result["ok"] is True
+    retained = record.configuration["bridge"]["runtime_state"]["session"]
+    assert retained["last_seen"] == 990.0
+    assert db.flushes == 1
