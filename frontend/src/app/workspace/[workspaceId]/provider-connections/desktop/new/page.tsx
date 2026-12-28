@@ -74,7 +74,7 @@ export default function DesktopProviderConnectionPage() {
   const isMT5 = providerKey === "metatrader5" || providerKey === "mt5";
   const isMT4 = providerKey === "metatrader4" || providerKey === "mt4";
 
-  const [connectionName, setConnectionName] = useState("");
+  const [connectionName, setConnectionName] = useState(isMT4 ? "MT4 Demo" : "");
   const [environment, setEnvironment] = useState<Environment>("demo");
   const [synchronizationProfile, setSynchronizationProfile] =
     useState<SynchronizationProfile>("complete_verification");
@@ -84,6 +84,16 @@ export default function DesktopProviderConnectionPage() {
     ));
 
   const backHref = "/workspace/" + encodeURIComponent(String(workspaceId)) + "/provider-connections";
+
+  function changeEnvironment(value: Environment) {
+    if (isMT4) {
+      const currentName = connectionName.trim().toLowerCase();
+      if (currentName === "mt4 demo" || currentName === "mt4 live") {
+        setConnectionName(value === "demo" ? "MT4 Demo" : "MT4 Live");
+      }
+    }
+    setEnvironment(value);
+  }
 
   function changeProfile(value: SynchronizationProfile) {
     setSynchronizationProfile(value);
@@ -168,7 +178,7 @@ export default function DesktopProviderConnectionPage() {
                 type="text"
                 value={connectionName}
                 onChange={(event) => setConnectionName(event.target.value)}
-                placeholder={isCTrader ? "Example: cTrader Primary Demo" : isMT5 ? "Example: MT5 Primary Demo" : "Example: MT4 Primary Demo"}
+                placeholder={isCTrader ? "Example: cTrader Primary Demo" : isMT5 ? "Example: MT5 Primary Demo" : environment === "demo" ? "MT4 Demo" : "MT4 Live"}
                 maxLength={160}
                 className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
               />
@@ -177,12 +187,12 @@ export default function DesktopProviderConnectionPage() {
               <legend className="mb-2 block text-xs font-semibold text-slate-700">Provider environment</legend>
               <div className="grid grid-cols-2 gap-2">
                 <label className={"cursor-pointer rounded-lg border p-3 text-xs " + (environment === "demo" ? "border-blue-300 bg-blue-50" : "border-slate-200 bg-white")}>
-                  <input type="radio" name={isCTrader ? "ctrader-environment" : isMT5 ? "mt5-environment" : "mt4-environment"} checked={environment === "demo"} onChange={() => setEnvironment("demo")} className="mr-2" />
+                  <input type="radio" name={isCTrader ? "ctrader-environment" : isMT5 ? "mt5-environment" : "mt4-environment"} checked={environment === "demo"} onChange={() => changeEnvironment("demo")} className="mr-2" />
                   <span className="font-semibold text-slate-900">Demo</span>
                   <span className="mt-1 block pl-5 text-[10px] text-slate-500">Test account</span>
                 </label>
                 <label className={"cursor-pointer rounded-lg border p-3 text-xs " + (environment === "live" ? "border-blue-300 bg-blue-50" : "border-slate-200 bg-white")}>
-                  <input type="radio" name={isCTrader ? "ctrader-environment" : isMT5 ? "mt5-environment" : "mt4-environment"} checked={environment === "live"} onChange={() => setEnvironment("live")} className="mr-2" />
+                  <input type="radio" name={isCTrader ? "ctrader-environment" : isMT5 ? "mt5-environment" : "mt4-environment"} checked={environment === "live"} onChange={() => changeEnvironment("live")} className="mr-2" />
                   <span className="font-semibold text-slate-900">Live</span>
                   <span className="mt-1 block pl-5 text-[10px] text-slate-500">Production account</span>
                 </label>
