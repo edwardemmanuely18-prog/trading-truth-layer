@@ -311,7 +311,11 @@ class DesktopEvidenceNormalizer:
             "authenticated": self._get(user, "authenticated"),
             "login_time": self._get(user, "login_time"),
             "last_activity": self._get(user, "last_activity"),
-            "observed_at": self._get(user, "observed_at", "source_observed_at", "snapshot_time"),
+            "observed_at": (
+                self._get(user, "observed_at")
+                or self._get(user, "source_observed_at")
+                or self._get(user, "snapshot_time")
+            ),
             "source_observation_basis": self._get(user, "source_observation_basis"),
         }
 
@@ -576,7 +580,11 @@ class DesktopEvidenceNormalizer:
                 )
             ),
 
-            "observed_at": self._get(account, "observed_at", "source_observed_at", "snapshot_time"),
+            "observed_at": (
+                self._get(account, "observed_at")
+                or self._get(account, "source_observed_at")
+                or self._get(account, "snapshot_time")
+            ),
             "source_observation_basis": self._get(account, "source_observation_basis"),
         }
 
