@@ -236,7 +236,7 @@ def _terminal_heartbeat(
     supplied_session_id = message.get("session_id")
 
     def apply(state: dict[str, Any], configuration: dict[str, Any], record: ProviderConnectionModel):
-        expected_environment = normalize_mt5_environment(record.environment)
+        expected_environment = normalize_mt5_environment(getattr(record.environment, "value", record.environment))
         account, server, error = _validate_terminal_identity(payload, configuration, expected_environment)
         if error:
             return (_error(request_id, "heartbeat", error.split(":", 1)[0], error.split(":", 1)[1].strip()), False)
