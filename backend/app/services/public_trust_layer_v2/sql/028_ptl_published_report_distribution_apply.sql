@@ -20,6 +20,56 @@ BEGIN
     END IF;
     GRANT REFERENCES ON TABLE public.ttl_ptl_report_publication_reviews_v2
         TO ttl_ptl_file_access_definer;
+    GRANT SELECT ON TABLE
+        public.ttl_ptl_report_publication_reviews_v2,
+        public.ttl_ptl_report_publication_review_events_v2,
+        public.ttl_public_report_registry_events_v2,
+        public.ttl_ptl_artifacts_v2
+        TO ttl_ptl_file_access_definer;
+    -- Existing report-review listing reads registry events as ttl_app_runtime.
+    -- The table already has a workspace-scoped SELECT policy.
+    GRANT SELECT ON TABLE public.ttl_public_report_registry_events_v2 TO ttl_app_runtime;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_policies WHERE schemaname='public'
+         AND tablename='ttl_ptl_report_publication_reviews_v2'
+         AND policyname='ttl_ptl_distribution_definer_review_read_v2'
+    ) THEN
+        EXECUTE 'CREATE POLICY ttl_ptl_distribution_definer_review_read_v2
+                 ON public.ttl_ptl_report_publication_reviews_v2
+                 FOR SELECT TO ttl_ptl_file_access_definer
+                 USING (workspace_id=NULLIF(current_setting(''ttl.workspace_id'',true),'''')::integer)';
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_policies WHERE schemaname='public'
+         AND tablename='ttl_ptl_report_publication_review_events_v2'
+         AND policyname='ttl_ptl_distribution_definer_review_event_read_v2'
+    ) THEN
+        EXECUTE 'CREATE POLICY ttl_ptl_distribution_definer_review_event_read_v2
+                 ON public.ttl_ptl_report_publication_review_events_v2
+                 FOR SELECT TO ttl_ptl_file_access_definer
+                 USING (workspace_id=NULLIF(current_setting(''ttl.workspace_id'',true),'''')::integer)';
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_policies WHERE schemaname='public'
+         AND tablename='ttl_public_report_registry_events_v2'
+         AND policyname='ttl_ptl_distribution_definer_registry_event_read_v2'
+    ) THEN
+        EXECUTE 'CREATE POLICY ttl_ptl_distribution_definer_registry_event_read_v2
+                 ON public.ttl_public_report_registry_events_v2
+                 FOR SELECT TO ttl_ptl_file_access_definer
+                 USING (workspace_id=NULLIF(current_setting(''ttl.workspace_id'',true),'''')::integer)';
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_policies WHERE schemaname='public'
+         AND tablename='ttl_ptl_artifacts_v2'
+         AND policyname='ttl_ptl_distribution_definer_artifact_read_v2'
+    ) THEN
+        EXECUTE 'CREATE POLICY ttl_ptl_distribution_definer_artifact_read_v2
+                 ON public.ttl_ptl_artifacts_v2
+                 FOR SELECT TO ttl_ptl_file_access_definer
+                 USING (workspace_id=NULLIF(current_setting(''ttl.workspace_id'',true),'''')::integer)';
+    END IF;
 END;
 $preflight$;
 
@@ -83,7 +133,7 @@ ALTER TABLE public.ttl_ptl_artifact_access_events_v2
 -- New direct-distribution requests must be backed by the already completed
 -- disclosure review, publication authorization and live public PUBLISHED event.
 CREATE OR REPLACE FUNCTION public.ttl_ptl_file_access_request_insert_guard_v2()
-RETURNS trigger LANGUAGE plpgsql SET search_path='pg_catalog','public' AS $fn$
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path='pg_catalog','public' AS $fn$
 BEGIN
     IF NEW.requester_user_id IS DISTINCT FROM NULLIF(current_setting('ttl.user_id',true),'')::integer
        OR NEW.workspace_id IS DISTINCT FROM NULLIF(current_setting('ttl.workspace_id',true),'')::integer THEN
@@ -330,7 +380,7 @@ END;
 $fn$;
 
 CREATE OR REPLACE FUNCTION public.ttl_ptl_file_access_grant_insert_guard_v2()
-RETURNS trigger LANGUAGE plpgsql SET search_path='pg_catalog','public' AS $fn$
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path='pg_catalog','public' AS $fn$
 BEGIN
     IF NEW.expires_at<=clock_timestamp()
        OR NEW.expires_at>NEW.created_at+interval '15 minutes' THEN
