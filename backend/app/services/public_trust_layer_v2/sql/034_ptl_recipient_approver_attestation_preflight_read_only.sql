@@ -32,7 +32,7 @@ BEGIN
     OR pg_has_role('ttl_app_runtime','neondb_owner','MEMBER') THEN
   RAISE EXCEPTION 'PTL_RECIPIENT_ATTESTATION_PREFLIGHT_ROLE_SECURITY_INVALID';
  END IF;
- IF to_regprocedure('public.ttl_ptl_issue_recipient_grant_v2(p_grant_id uuid,p_workspace_id integer,p_publication_id uuid,p_publication_version integer,p_disclosure_snapshot_id uuid,p_disclosure_sha256 text,p_audience_class text,p_purpose_code text,p_recipient_reference_sha256 text,p_recipient_registration_id uuid,p_registration_version integer,p_attestation_sha256 text,p_attestation_event_id uuid,p_token_sha256 text,p_actor_user_id integer,p_request_fingerprint text,p_expires_at timestamptz)') IS NOT NULL
+ IF to_regprocedure('public.ttl_ptl_issue_recipient_grant_v2(uuid,integer,uuid,integer,uuid,text,text,text,text,uuid,integer,text,uuid,text,integer,text,timestamptz)') IS NOT NULL
     OR to_regprocedure('public.ttl_ptl_revoke_recipient_grant_v2(integer,uuid,integer,text)') IS NOT NULL THEN
   RAISE EXCEPTION 'PTL_RECIPIENT_ATTESTATION_PREFLIGHT_WRITER_EXISTS_RECONCILE';
  END IF;
