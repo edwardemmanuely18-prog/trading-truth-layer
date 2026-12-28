@@ -826,6 +826,7 @@ def attest_recipient_registration_for_grant(
             and int(event.actor_user_id) == int(actor_user_id)
             and event.evidence_source_type == "APPROVER_ATTESTATION"
             and event.evidence_reference == attestation_sha256
+            and event.evidence_version == attested_registration_version
             and event.evidence_sha256 == attestation_sha256
         ), None)
         if existing_attestation is not None:
@@ -865,7 +866,7 @@ def attest_recipient_registration_for_grant(
             reason=f"GRANT_APPROVER_ATTESTED: {reason_value}",
             evidence_source_type="APPROVER_ATTESTATION",
             evidence_reference=attestation_sha256,
-            evidence_version=1,
+            evidence_version=attested_registration_version,
             evidence_sha256=attestation_sha256,
         )
         db.flush()
