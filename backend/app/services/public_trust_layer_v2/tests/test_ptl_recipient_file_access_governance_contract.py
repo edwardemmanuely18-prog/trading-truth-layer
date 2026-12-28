@@ -105,6 +105,7 @@ def test_distribution_migration_is_additive_and_fail_closed():
     assert "'DIRECT_AUTHORIZED'" in apply
     assert "'DISTRIBUTION_AUTHORIZED'" in apply
     assert "PTL_LEGACY_FILE_ACCESS_REQUEST_CREATION_RETIRED" in apply
+    assert "PTL_FILE_ACCESS_REQUEST_RECORD_IMMUTABLE" in apply
     assert "e2.approval_stage='DISCLOSURE_REVIEW'" in apply
     assert "e3.approval_stage='PUBLICATION_AUTHORIZATION'" in apply
     assert "e2.decision='APPROVED'" in apply
