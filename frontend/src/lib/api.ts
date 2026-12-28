@@ -5409,6 +5409,7 @@ export async function downloadDesktopBridge(
     workspaceId: number,
     connectionId: string,
     bridgeDownloadUrl?: string,
+    filename = "TTLBridge.mq4",
 ): Promise<void> {
     const path =
         bridgeDownloadUrl ||
@@ -5418,7 +5419,7 @@ export async function downloadDesktopBridge(
 
     await apiDownload(
         path,
-        "TTLBridge.mq4",
+        filename,
     );
 }
 
