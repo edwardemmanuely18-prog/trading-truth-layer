@@ -363,6 +363,7 @@ def sources(
             ),
         })
 
+    return result
 
 
 # Synchronization
