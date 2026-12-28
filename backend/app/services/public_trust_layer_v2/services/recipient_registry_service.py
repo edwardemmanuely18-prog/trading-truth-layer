@@ -423,6 +423,7 @@ def _resolve_verification_evidence(
     db: Session,
     *,
     workspace_id: int,
+    registration_id: UUID,
     entity: PTLRecipientEntityV2,
     identity_assurance_level: str,
     evidence_source_type: str,
@@ -478,6 +479,25 @@ def _resolve_verification_evidence(
             raise PTLGovernanceConflict("The documentary evidence legal name does not match the registered recipient identity.")
         if entity.jurisdiction and not _same_identity_text(source_fields.get("jurisdiction"), entity.jurisdiction):
             raise PTLGovernanceConflict("The documentary evidence jurisdiction does not match the registered recipient identity.")
+
+        inspected_event = (
+            db.query(PTLWorkspaceRecipientEventV2)
+            .filter(
+                PTLWorkspaceRecipientEventV2.workspace_id == workspace_id,
+                PTLWorkspaceRecipientEventV2.registration_id == registration_id,
+                PTLWorkspaceRecipientEventV2.actor_user_id == actor_user_id,
+                PTLWorkspaceRecipientEventV2.event_type == "EVIDENCE_ACCESSED",
+                PTLWorkspaceRecipientEventV2.evidence_source_type == "DOCUMENTARY_EVIDENCE",
+                PTLWorkspaceRecipientEventV2.evidence_reference == reference,
+                PTLWorkspaceRecipientEventV2.evidence_version == evidence_version,
+                PTLWorkspaceRecipientEventV2.evidence_sha256 == digest,
+            )
+            .first()
+        )
+        if inspected_event is None:
+            raise PTLGovernanceConflict(
+                "An independent reviewer must retrieve and inspect this exact immutable document before verification."
+            )
 
         from app.services.public_trust_layer_v2.services.recipient_registry_evidence_service import (
             verify_documentary_evidence,
@@ -620,6 +640,7 @@ def verify_recipient_registration(
         evidence = _resolve_verification_evidence(
             db,
             workspace_id=workspace_id,
+            registration_id=parsed,
             entity=entity,
             identity_assurance_level=assurance,
             evidence_source_type=evidence_source_type,
