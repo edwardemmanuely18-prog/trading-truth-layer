@@ -22,6 +22,11 @@ from app.services.artifact_integrity_v2.verification import (
     ArtifactIntegrityVerificationError,
     verify_registered_artifact,
 )
+from app.services.public_report_verification_v2.report_publication_approval import (
+    PTLReportReviewConflict,
+    _load_review,
+    _status_from_events,
+)
 
 
 class PTLFileAccessError(RuntimeError):
@@ -444,6 +449,31 @@ __all__ = [
 
     eligible: list[dict[str, Any]] = []
     for row in rows:
+        # Reuse the canonical publication-ledger hash-chain verifier. The SQL
+        # filters below narrow candidates, but they are not a substitute for
+        # authenticating the complete immutable three-event approval chain.
+        try:
+            review_ledger, review_events = _load_review(
+                db,
+                workspace_id=int(workspace_id),
+                review_id=UUID(str(row["review_id"])),
+            )
+        except PTLReportReviewConflict:
+            continue
+        if (
+            len(review_events) != 3
+            or _status_from_events(review_events) != "APPROVED_FOR_PUBLICATION"
+            or str(review_ledger["public_report_id"]) != str(row["public_report_id"])
+            or str(review_ledger["source_type"]) != "ALLOCATOR_DUE_DILIGENCE_REPORT"
+            or str(review_ledger["report_type"]) != "ALLOCATOR_DUE_DILIGENCE_REPORT"
+            or str(review_ledger["ptl_artifact_id"]) != str(row["ptl_artifact_id"])
+            or int(review_ledger["ptl_artifact_version"]) != int(row["ptl_artifact_version"])
+            or str(review_ledger["source_classification"]) != str(row["source_classification"])
+            or str(review_ledger["integrity_artifact_id"]) != str(row["integrity_artifact_id"])
+            or int(review_ledger["integrity_artifact_version"]) != int(row["integrity_artifact_version"])
+            or str(review_ledger["integrity_manifest_sha256"]).lower() != str(row["integrity_manifest_sha256"]).lower()
+        ):
+            continue
         try:
             proof = verify_registered_artifact(
                 integrity_session,
