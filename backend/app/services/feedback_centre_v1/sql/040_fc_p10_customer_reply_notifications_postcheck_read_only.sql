@@ -46,6 +46,7 @@ BEGIN
    WHERE m.author_kind='TTL_STAFF'
      AND m.visibility_class='CUSTOMER_VISIBLE'
      AND m.author_user_id<>i.submitter_user_id
+     AND i.allow_contact IS TRUE
      AND NOT EXISTS (
        SELECT 1 FROM public.ttl_notification_event_receipts_v2 r
         WHERE r.scope_kind='WORKSPACE'
