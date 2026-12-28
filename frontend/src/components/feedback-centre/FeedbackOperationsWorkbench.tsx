@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { formatFeedbackUtcDateTime } from "@/lib/feedback-centre-time";
+import { useFeedbackStaffWorkspace } from "@/components/feedback-centre/FeedbackStaffWorkspaceShell";
 import {
   feedbackDecisionLabel,
   feedbackPriorityLabel,
@@ -14,29 +15,13 @@ import {
   retireFeedbackImprovementLink,
   getFeedbackOperationsItem,
   getFeedbackOperationsOverview,
-  listFeedbackOperationsQueue,
   recordFeedbackOperationsDecision,
   sendFeedbackOperationsResponse,
   transitionFeedbackOperationsItem,
   updateFeedbackOperationsTriage,
   type FeedbackOperationsItem,
   type FeedbackOperationsOverview,
-  type FeedbackOperationsQueueKey,
-  type FeedbackOperationsQueueItem,
 } from "@/lib/platform-feedback-operations-api";
-
-const QUEUES: Array<{ key: FeedbackOperationsQueueKey; label: string }> = [
-  { key: "new", label: "New" },
-  { key: "triage", label: "Triage" },
-  { key: "under-review", label: "Under review" },
-  { key: "investigation", label: "Investigation" },
-  { key: "awaiting-submitter", label: "Awaiting submitter" },
-  { key: "action-tracking", label: "Action tracking" },
-  { key: "unassigned", label: "Unassigned" },
-  { key: "priority", label: "Priority" },
-  { key: "resolved", label: "Resolved" },
-  { key: "all", label: "All" },
-];
 
 const PRIORITIES = ["P0", "P1", "P2", "P3"];
 const DECISIONS = ["UNDECIDED", "ACCEPTED", "PLANNED", "DEFERRED", "DECLINED", "CANNOT_REPRODUCE", "OUT_OF_SCOPE", "DUPLICATE"];
@@ -67,10 +52,13 @@ function messageOf(error: unknown) {
 }
 
 export default function FeedbackOperationsWorkbench() {
-  const [queueKey, setQueueKey] = useState<FeedbackOperationsQueueKey>("new");
-  const [queue, setQueue] = useState<FeedbackOperationsQueueItem[]>([]);
+  const {
+    operationsQueueKey,
+    selectedFeedbackId: selectedId,
+    setSelectedFeedbackId: setSelectedId,
+    refreshQueue,
+  } = useFeedbackStaffWorkspace();
   const [overview, setOverview] = useState<FeedbackOperationsOverview | null>(null);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selected, setSelected] = useState<FeedbackOperationsItem | null>(null);
   const [loading, setLoading] = useState(true);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -110,11 +98,6 @@ export default function FeedbackOperationsWorkbench() {
     setOverview(next);
   }, []);
 
-  const loadQueue = useCallback(async () => {
-    const next = await listFeedbackOperationsQueue(queueKey);
-    setQueue(next);
-  }, [queueKey]);
-
   const loadDetail = useCallback(async (id: string) => {
     setDetailLoading(true);
     try {
@@ -135,13 +118,13 @@ export default function FeedbackOperationsWorkbench() {
     setLoading(true);
     setError(null);
     try {
-      await Promise.all([loadOverview(), loadQueue()]);
+      await Promise.all([loadOverview(), refreshQueue()]);
     } catch (cause) {
       setError(messageOf(cause));
     } finally {
       setLoading(false);
     }
-  }, [loadOverview, loadQueue]);
+  }, [loadOverview, refreshQueue]);
 
   useEffect(() => { void refresh(); }, [refresh]);
   useEffect(() => {
@@ -167,7 +150,7 @@ export default function FeedbackOperationsWorkbench() {
       } else {
         await loadDetail(selected.feedback_id);
       }
-      await Promise.all([loadOverview(), loadQueue()]);
+      await Promise.all([loadOverview(), refreshQueue()]);
       setNotice(label + " saved.");
       return true;
     } catch (cause) {
@@ -270,7 +253,7 @@ export default function FeedbackOperationsWorkbench() {
         target_uri: linkUri.trim() || null,
       });
       await loadDetail(selected.feedback_id);
-      await Promise.all([loadOverview(), loadQueue()]);
+      await Promise.all([loadOverview(), refreshQueue()]);
       setLinkReference("");
       setLinkUri("");
       setNotice("Product improvement link saved.");
@@ -289,7 +272,7 @@ export default function FeedbackOperationsWorkbench() {
     try {
       await retireFeedbackImprovementLink(selected.feedback_id, linkId, selected.row_version);
       await loadDetail(selected.feedback_id);
-      await Promise.all([loadOverview(), loadQueue()]);
+      await Promise.all([loadOverview(), refreshQueue()]);
       setNotice("Product improvement link retired.");
     } catch (cause) {
       setError(messageOf(cause));
@@ -298,7 +281,28 @@ export default function FeedbackOperationsWorkbench() {
     }
   }
 
-  const queueTitle = QUEUES.find((entry) => entry.key === queueKey)?.label || queueKey;
+  const queueTitle = titleCase(operationsQueueKey);
+  const submittedContextFields = selected ? [
+    { label: "Expected result", value: selected.expected_outcome },
+    { label: "Observed result", value: selected.actual_outcome },
+    { label: "Steps to reproduce", value: selected.reproduction_steps },
+    { label: "Frequency", value: selected.frequency_code ? titleCase(selected.frequency_code) : null },
+    { label: "Impact level", value: selected.user_reported_impact },
+    { label: "Impact details", value: selected.user_impact },
+  ].filter((field): field is { label: string; value: string } =>
+    typeof field.value === "string" && field.value.trim().length > 0
+  ) : [];
+  const submittedFormAnswers = selected
+    ? Object.entries(selected.form_answers || {})
+      .filter((entry): entry is [string, string] =>
+        typeof entry[1] === "string" && entry[1].trim().length > 0
+      )
+      .map(([key, value]) => ({
+        key,
+        label: selected.form_answer_labels?.[key] || titleCase(key),
+        value,
+      }))
+    : [];
 
   return (
     <main className="min-h-screen bg-slate-50 text-slate-950">
@@ -326,24 +330,8 @@ export default function FeedbackOperationsWorkbench() {
           ].map(([label, value]) => <div key={label} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"><div className="text-xs font-medium text-slate-500">{label}</div><div className="mt-2 text-2xl font-semibold tabular-nums">{value}</div></div>)}
         </section>
 
-        <div className="mt-6 grid gap-5 xl:grid-cols-[minmax(320px,0.82fr)_minmax(0,1.8fr)]">
-          <section className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div><h2 className="text-base font-semibold">Operations queue</h2><p className="mt-1 text-xs text-slate-500">{queue.length} item(s) · most recently updated first</p></div>
-              <select aria-label="Queue" className={INPUT + " w-auto"} value={queueKey} onChange={(event) => setQueueKey(event.target.value as FeedbackOperationsQueueKey)}>{QUEUES.map((entry) => <option key={entry.key} value={entry.key}>{entry.label}</option>)}</select>
-            </div>
-            <div className="mt-4 space-y-2">
-              {queue.map((row) => <button key={row.feedback_id} type="button" onClick={() => setSelectedId(row.feedback_id)} className={"w-full rounded-xl border p-3 text-left transition " + (selectedId === row.feedback_id ? "border-slate-900 bg-slate-50" : "border-slate-200 hover:border-slate-400 hover:bg-slate-50")}>
-                <div className="flex flex-wrap items-center justify-between gap-2"><span className="text-[11px] font-bold uppercase tracking-[0.1em] text-slate-500">{row.public_reference}</span><span className="rounded-full bg-slate-100 px-2 py-1 text-[10px] font-semibold text-slate-700">{feedbackWorkflowStatusLabel(row.workflow_status)}</span></div>
-                <div className="mt-2 text-sm font-semibold text-slate-950">{row.title}</div>
-                <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-500"><span>{titleCase(row.feedback_type_code)}</span><span>{feedbackPriorityLabel(row.internal_priority)}</span><span>{assignmentLabel(row.assigned_team_code, row.assigned_user_id)}</span></div>
-              </button>)}
-              {!loading && !queue.length ? <div className="rounded-xl border border-dashed border-slate-300 px-4 py-8 text-center text-sm text-slate-500">No feedback items in this queue.</div> : null}
-              {loading ? <div className="py-6 text-center text-sm text-slate-500">Loading queue…</div> : null}
-            </div>
-          </section>
-
-          <section className="min-w-0 space-y-5">
+        <div className="mt-6 min-w-0">
+<section className="min-w-0 space-y-5">
             {!selectedId ? <div className="flex min-h-64 items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-center text-sm text-slate-500">Choose an item to inspect its history and operations.</div> : null}
             {selectedId && detailLoading ? <div className="flex min-h-64 items-center justify-center rounded-2xl border border-slate-200 bg-white text-sm text-slate-500">Loading detail…</div> : null}
             {selected && !detailLoading ? <>
@@ -352,7 +340,10 @@ export default function FeedbackOperationsWorkbench() {
                   <div><div className="text-[11px] font-bold uppercase tracking-[0.13em] text-slate-500">{selected.public_reference} · {titleCase(selected.feedback_type_code)}</div><h2 className="mt-2 text-xl font-semibold">{selected.title}</h2><p className="mt-1 text-xs text-slate-500">Workspace #{selected.workspace_id} · Submitter #{selected.submitter_user_id} · Version {selected.row_version}</p></div>
                   <span className="rounded-full border border-slate-200 bg-slate-100 px-3 py-1.5 text-xs font-semibold">{feedbackWorkflowStatusLabel(selected.workflow_status)}</span>
                 </div>
-                <p className="mt-4 whitespace-pre-wrap text-sm leading-6 text-slate-700">{selected.description}</p>
+                <section className="mt-5 border-t border-slate-100 pt-4">
+                  <h3 className="text-sm font-semibold text-slate-900">Feedback description</h3>
+                  <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-slate-700">{selected.description}</p>
+                </section>
                 <div className="mt-4 grid gap-3 sm:grid-cols-3">
                   {[
                     ["Severity", feedbackPriorityLabel(selected.internal_severity)],
@@ -362,13 +353,35 @@ export default function FeedbackOperationsWorkbench() {
                 </div>
                 {selected.customer_status_summary ? <div className="mt-4 rounded-xl border border-blue-100 bg-blue-50 px-3 py-2.5 text-sm text-blue-900"><strong>Customer status:</strong> {selected.customer_status_label} — {selected.customer_status_summary}</div> : null}
                 {selected.customer_decision_code ? <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-slate-700"><strong>Published decision:</strong> {feedbackDecisionLabel(selected.customer_decision_code)} — {selected.customer_decision_rationale}</div> : null}
-                <div className="mt-4 grid gap-3 sm:grid-cols-2">
-                  {[
-                    ["Expected outcome",selected.expected_outcome],
-                    ["Actual outcome",selected.actual_outcome],
-                    ["Reproduction steps",selected.reproduction_steps],
-                    ["Reported impact",selected.user_reported_impact || selected.user_impact],
-                  ].map(([label,value]) => <div key={label} className="rounded-xl border border-slate-100 p-3"><div className="text-[10px] font-bold uppercase tracking-wide text-slate-500">{label}</div><p className="mt-1 whitespace-pre-wrap text-sm text-slate-700">{value || "—"}</p></div>)}
+                {submittedContextFields.length ? (
+                  <section className="mt-5 border-t border-slate-100 pt-4">
+                    <h3 className="text-sm font-semibold text-slate-900">Additional submitted details</h3>
+                    <dl className="mt-3 grid gap-3 sm:grid-cols-2">
+                      {submittedContextFields.map((field) => (
+                        <div key={field.label} className="rounded-xl border border-slate-100 bg-slate-50 p-3">
+                          <dt className="text-[10px] font-bold uppercase tracking-wide text-slate-500">{field.label}</dt>
+                          <dd className="mt-1 whitespace-pre-wrap text-sm leading-6 text-slate-700">{field.value}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  </section>
+                ) : null}
+                {submittedFormAnswers.length ? (
+                  <section className="mt-5 border-t border-slate-100 pt-4">
+                    <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">
+                      {selected.form_display_name || titleCase(selected.feedback_type_code)}
+                    </div>
+                    <h3 className="mt-1 text-sm font-semibold text-slate-900">Submitted answers</h3>
+                    <dl className="mt-3 grid gap-3 sm:grid-cols-2">
+                      {submittedFormAnswers.map((field) => (
+                        <div key={field.key} className="rounded-xl border border-slate-100 bg-white p-3">
+                          <dt className="text-xs font-semibold text-slate-600">{field.label}</dt>
+                          <dd className="mt-1 whitespace-pre-wrap text-sm leading-6 text-slate-800">{field.value}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  </section>
+                ) : null}
                 </div>
               </div>
 
