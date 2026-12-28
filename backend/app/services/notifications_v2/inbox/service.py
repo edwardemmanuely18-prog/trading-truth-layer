@@ -1,8 +1,9 @@
-"""Workspace-scoped Notifications V2 recipient inbox and policy services.
+"""Scope-aware Notifications V2 recipient inbox and policy services.
 
-All recipient reads and writes are filtered by the verified workspace/user pair.
-Database RLS remains mandatory defense in depth; these service filters do not
-replace Authorization V2 or active-membership verification.
+Workspace reads remain filtered by the verified workspace/user pair. Platform
+reads use the independently authorized TTL staff user and platform RLS scope.
+Database RLS remains mandatory defense in depth; service filters do not replace
+route authorization or active membership/grant verification.
 """
 from __future__ import annotations
 
@@ -133,6 +134,7 @@ def list_recipient_inbox(
             ),
         )
         .filter(
+            NotificationInboxItemV2.scope_kind == "WORKSPACE",
             NotificationInboxItemV2.workspace_id == workspace_id,
             NotificationInboxItemV2.recipient_user_id == recipient_user_id,
             NotificationInboxItemV2.in_app_visible.is_(True),
@@ -178,6 +180,7 @@ def list_recipient_inbox(
     unread_count = (
         db.query(func.count(NotificationInboxItemV2.notification_id))
         .filter(
+            NotificationInboxItemV2.scope_kind == "WORKSPACE",
             NotificationInboxItemV2.workspace_id == workspace_id,
             NotificationInboxItemV2.recipient_user_id == recipient_user_id,
             NotificationInboxItemV2.in_app_visible.is_(True),
@@ -213,6 +216,7 @@ def get_recipient_inbox_item(
             ),
         )
         .filter(
+            NotificationInboxItemV2.scope_kind == "WORKSPACE",
             NotificationInboxItemV2.workspace_id == int(workspace_id),
             NotificationInboxItemV2.recipient_user_id == int(recipient_user_id),
             NotificationInboxItemV2.notification_id == notification_id,
@@ -248,6 +252,7 @@ def list_recipient_notification_updates(
     position = decode_inbox_cursor(cursor)
 
     base_filters = (
+        NotificationInboxItemV2.scope_kind == "WORKSPACE",
         NotificationInboxItemV2.workspace_id == workspace_id,
         NotificationInboxItemV2.recipient_user_id == recipient_user_id,
         NotificationInboxItemV2.in_app_visible.is_(True),
@@ -357,6 +362,7 @@ def update_recipient_inbox_state(
         item = (
             db.query(NotificationInboxItemV2)
             .filter(
+                NotificationInboxItemV2.scope_kind == "WORKSPACE",
                 NotificationInboxItemV2.workspace_id == int(workspace_id),
                 NotificationInboxItemV2.recipient_user_id == int(recipient_user_id),
                 NotificationInboxItemV2.notification_id == notification_id,
@@ -625,6 +631,117 @@ def update_workspace_notification_policy(
             "policy_version": int(row.policy_version),
             "updated_at": row.updated_at,
         }
+    except Exception:
+        db.rollback()
+        raise
+
+
+def list_platform_recipient_inbox(
+    db: Session,
+    *,
+    recipient_user_id: int,
+    limit: int = 8,
+) -> dict[str, Any]:
+    """List the authenticated staff member's platform-scope inbox copies.
+
+    Platform rows live in the same Notifications V2 inbox and immutable receipt
+    tables as workspace rows, but never inherit a customer workspace identity.
+    Authorization and platform RLS context must already be established by the
+    calling route.
+    """
+    recipient_user_id = int(recipient_user_id)
+    if isinstance(limit, bool) or not 1 <= int(limit) <= 25:
+        raise ValueError("Platform inbox limit must be between 1 and 25.")
+
+    base = (
+        db.query(NotificationInboxItemV2, NotificationEventReceiptV2)
+        .join(
+            NotificationEventReceiptV2,
+            and_(
+                NotificationEventReceiptV2.receipt_id == NotificationInboxItemV2.receipt_id,
+                NotificationEventReceiptV2.scope_kind == "PLATFORM",
+                NotificationEventReceiptV2.workspace_id.is_(None),
+            ),
+        )
+        .filter(
+            NotificationInboxItemV2.scope_kind == "PLATFORM",
+            NotificationInboxItemV2.workspace_id.is_(None),
+            NotificationInboxItemV2.template_key == "platform_notice_v1",
+            NotificationInboxItemV2.recipient_user_id == recipient_user_id,
+            NotificationInboxItemV2.in_app_visible.is_(True),
+        )
+    )
+    unread_count = base.filter(
+        NotificationInboxItemV2.recipient_state == "UNREAD"
+    ).count()
+    rows = (
+        base.order_by(
+            desc(NotificationInboxItemV2.created_at),
+            desc(NotificationInboxItemV2.notification_id),
+        )
+        .limit(int(limit))
+        .all()
+    )
+    return {
+        "items": [_inbox_item(item, receipt) for item, receipt in rows],
+        "unread_count": int(unread_count or 0),
+        "limit": int(limit),
+    }
+
+
+def update_platform_recipient_inbox_state(
+    db: Session,
+    *,
+    recipient_user_id: int,
+    notification_id: UUID,
+    expected_updated_at: datetime,
+    recipient_state: str,
+) -> dict[str, Any]:
+    """Update only a recipient's platform-scope copy using optimistic locking."""
+    recipient_user_id = int(recipient_user_id)
+    target_state = str(recipient_state or "").upper()
+    if target_state not in {"UNREAD", "READ", "ARCHIVED"}:
+        raise ValueError("Platform inbox state is invalid.")
+    if expected_updated_at.tzinfo is None or expected_updated_at.utcoffset() is None:
+        raise ValueError("Platform inbox version must include a timezone offset.")
+
+    try:
+        row = (
+            db.query(NotificationInboxItemV2, NotificationEventReceiptV2)
+            .join(
+                NotificationEventReceiptV2,
+                and_(
+                    NotificationEventReceiptV2.receipt_id == NotificationInboxItemV2.receipt_id,
+                    NotificationEventReceiptV2.scope_kind == "PLATFORM",
+                    NotificationEventReceiptV2.workspace_id.is_(None),
+                ),
+            )
+            .filter(
+                NotificationInboxItemV2.notification_id == notification_id,
+                NotificationInboxItemV2.scope_kind == "PLATFORM",
+                NotificationInboxItemV2.workspace_id.is_(None),
+                NotificationInboxItemV2.recipient_user_id == recipient_user_id,
+                NotificationInboxItemV2.in_app_visible.is_(True),
+            )
+            .with_for_update(of=NotificationInboxItemV2)
+            .one_or_none()
+        )
+        if row is None:
+            raise NotificationNotFound("Notification not found.")
+        item, receipt = row
+        if _utc(item.updated_at) != _utc(expected_updated_at):
+            raise NotificationConflict("Notification changed after it was loaded. Refresh and retry.")
+
+        now = datetime.now(timezone.utc)
+        item.recipient_state = target_state
+        item.read_at = now if target_state == "READ" else (
+            item.read_at if target_state == "ARCHIVED" else None
+        )
+        item.archived_at = now if target_state == "ARCHIVED" else None
+        item.updated_at = now
+        db.commit()
+        db.refresh(item)
+        return _inbox_item(item, receipt)
     except Exception:
         db.rollback()
         raise

@@ -380,6 +380,18 @@ def _assert_p0b_database_schema_ready() -> None:
         "email_verified", "email_verification_token", "email_verification_expires_at",
         "password_reset_token", "password_reset_expires_at",
     })
+    # Platform Feedback Centre notifications are a PLATFORM audience in the
+    # shared Notifications V2 receipt/inbox tables. The migration is additive;
+    # existing workspace rows and workspace-scoped delivery remain unchanged.
+    if (
+        getattr(engine.dialect, "name", None) == "postgresql"
+        and bool(getattr(settings, "TTL_FEEDBACK_CENTRE_V1_ENABLED", False))
+    ):
+        required_columns.setdefault("ttl_notification_event_receipts_v2", set()).add("scope_kind")
+        required_columns.setdefault("ttl_notifications_inbox_v2", set()).update({
+            "scope_kind", "workspace_id", "receipt_id", "recipient_user_id", "template_key",
+        })
+
     # workspace_founder_bootstraps_v2 is intentionally not required until the
     # separately controlled founder-bootstrap database integration is approved.
 

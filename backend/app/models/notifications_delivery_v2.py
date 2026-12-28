@@ -46,12 +46,28 @@ class NotificationInboxItemV2(Base):
             ondelete="CASCADE",
         ),
         ForeignKeyConstraint(
+            ["receipt_id"],
+            ["ttl_notification_event_receipts_v2.receipt_id"],
+            name="fk_ttl_notifications_inbox_receipt_global_v2",
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
             ["workspace_id", "recipient_user_id"],
             ["workspace_memberships.workspace_id", "workspace_memberships.user_id"],
             name="fk_ttl_notifications_inbox_membership_v2",
             ondelete="CASCADE",
         ),
-        CheckConstraint("template_key = 'workspace_notice_v1'", name="ck_ttl_notifications_inbox_template_v2"),
+        ForeignKeyConstraint(
+            ["recipient_user_id"],
+            ["users.id"],
+            name="fk_ttl_notifications_inbox_recipient_user_v2",
+            ondelete="CASCADE",
+        ),
+        CheckConstraint(
+            "(scope_kind='WORKSPACE' AND workspace_id IS NOT NULL AND template_key='workspace_notice_v1') OR "
+            "(scope_kind='PLATFORM' AND workspace_id IS NULL AND template_key='platform_notice_v1')",
+            name="ck_ttl_notifications_inbox_scope_template_v2",
+        ),
         CheckConstraint("length(btrim(title_text)) BETWEEN 1 AND 160 AND title_text !~ '[[:cntrl:]]'", name="ck_ttl_notifications_inbox_title_v2"),
         CheckConstraint("length(btrim(summary_text)) BETWEEN 1 AND 1000", name="ck_ttl_notifications_inbox_summary_v2"),
         CheckConstraint("recipient_state IN ('UNREAD','READ','ARCHIVED')", name="ck_ttl_notifications_inbox_state_v2"),
@@ -69,10 +85,22 @@ class NotificationInboxItemV2(Base):
             "ix_ttl_notifications_inbox_workspace_receipt_v2",
             "workspace_id", "receipt_id",
         ),
+        Index(
+            "uq_ttl_notifications_inbox_platform_recipient_v2",
+            "receipt_id", "recipient_user_id",
+            unique=True,
+            postgresql_where=text("scope_kind='PLATFORM'"),
+        ),
+        Index(
+            "ix_ttl_notifications_inbox_platform_recipient_created_v2",
+            "recipient_user_id", text("created_at DESC"),
+            postgresql_where=text("scope_kind='PLATFORM' AND in_app_visible=true"),
+        ),
     )
 
     notification_id = Column(UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()"), nullable=False)
-    workspace_id = Column(Integer, nullable=False)
+    scope_kind = Column(String(16), nullable=False, server_default=text("'WORKSPACE'"))
+    workspace_id = Column(Integer, nullable=True)
     receipt_id = Column(UUID(as_uuid=True), nullable=False)
     recipient_user_id = Column(Integer, nullable=False)
     template_key = Column(String(64), nullable=False, server_default=text("'workspace_notice_v1'"))

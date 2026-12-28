@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { Bell, Check, ChevronRight, X } from "lucide-react";
 import {
   createContext,
   useCallback,
@@ -15,6 +16,11 @@ import {
   getMyTTLStaffAccess,
   type TTLMyStaffAccess,
 } from "@/lib/platform-ttl-staff-access-api";
+import {
+  getPlatformFeedbackNotifications,
+  updatePlatformFeedbackNotification,
+  type PlatformFeedbackNotification,
+} from "@/lib/platform-feedback-notifications-api";
 
 const BASE = "/internal/feedback-operations";
 
@@ -155,6 +161,72 @@ export default function FeedbackStaffWorkspaceShell({ children }: Props) {
     [access, refresh],
   );
   const activeCount = (access?.capabilities || []).filter((item) => item.active).length;
+  const [feedbackAlerts, setFeedbackAlerts] = useState<PlatformFeedbackNotification[]>([]);
+  const [feedbackUnreadCount, setFeedbackUnreadCount] = useState(0);
+  const [feedbackAlertsOpen, setFeedbackAlertsOpen] = useState(false);
+  const [feedbackAlertsError, setFeedbackAlertsError] = useState<string | null>(null);
+  const canReceiveFeedbackAlerts = activeCodes.has("feedback.triage");
+
+  useEffect(() => {
+    if (!canReceiveFeedbackAlerts) {
+      setFeedbackAlerts([]);
+      setFeedbackUnreadCount(0);
+      setFeedbackAlertsError(null);
+      return;
+    }
+
+    let active = true;
+    const load = async () => {
+      try {
+        const page = await getPlatformFeedbackNotifications(8);
+        if (!active) return;
+        setFeedbackAlerts(page.items);
+        setFeedbackUnreadCount(page.unread_count);
+        setFeedbackAlertsError(null);
+      } catch (cause) {
+        if (!active) return;
+        setFeedbackAlertsError(
+          cause instanceof Error ? cause.message : "Feedback notifications are temporarily unavailable.",
+        );
+      }
+    };
+
+    void load();
+    const interval = window.setInterval(() => void load(), 30000);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+    };
+  }, [canReceiveFeedbackAlerts]);
+
+  const markFeedbackAlertRead = async (item: PlatformFeedbackNotification) => {
+    if (item.recipient_state === "READ") return;
+    try {
+      const updated = await updatePlatformFeedbackNotification(item.notification_id, {
+        expected_updated_at: item.updated_at,
+        recipient_state: "READ",
+      });
+      setFeedbackAlerts((current) => current.map((candidate) =>
+        candidate.notification_id === updated.notification_id ? updated : candidate,
+      ));
+      setFeedbackUnreadCount((current) => Math.max(0, current - 1));
+    } catch (cause) {
+      setFeedbackAlertsError(
+        cause instanceof Error ? cause.message : "The notification could not be updated. Refresh and retry.",
+      );
+    }
+  };
+
+  const formatFeedbackAlertTime = (value: string) => {
+    const parsed = new Date(value);
+    if (Number.isNaN(parsed.getTime())) return "Time unavailable";
+    return new Intl.DateTimeFormat("en-GB", {
+      dateStyle: "medium",
+      timeStyle: "short",
+      timeZone: "UTC",
+      timeZoneName: "short",
+    }).format(parsed);
+  };
 
   return (
     <StaffWorkspaceContext.Provider value={contextValue as StaffWorkspaceContextValue}>
@@ -171,6 +243,110 @@ export default function FeedbackStaffWorkspaceShell({ children }: Props) {
             <div className="flex items-center gap-2">
               {access ? (
                 <>
+                  {canReceiveFeedbackAlerts ? (
+                    <div className="relative">
+                      <button
+                        type="button"
+                        aria-label={feedbackUnreadCount > 0
+                          ? `Feedback notifications, ${feedbackUnreadCount} unread`
+                          : "Feedback notifications"}
+                        aria-expanded={feedbackAlertsOpen}
+                        aria-haspopup="dialog"
+                        onClick={() => setFeedbackAlertsOpen((current) => !current)}
+                        className="relative inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-950"
+                      >
+                        <Bell size={17} aria-hidden="true" />
+                        {feedbackUnreadCount > 0 ? (
+                          <span className="absolute -right-1 -top-1 min-w-[19px] rounded-full bg-rose-600 px-1 py-0.5 text-[9px] font-bold leading-4 text-white">
+                            {feedbackUnreadCount > 99 ? "99+" : feedbackUnreadCount}
+                          </span>
+                        ) : null}
+                      </button>
+                      {feedbackAlertsOpen ? (
+                        <section
+                          role="dialog"
+                          aria-label="TTL feedback notifications"
+                          className="absolute right-0 top-12 z-[150] w-[min(25rem,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-slate-200 bg-white text-left shadow-2xl"
+                        >
+                          <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
+                            <div>
+                              <h2 className="text-sm font-semibold text-slate-950">Feedback notifications</h2>
+                              <p className="mt-0.5 text-[10px] text-slate-500">
+                                {feedbackUnreadCount} unread · Platform staff alerts
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setFeedbackAlertsOpen(false)}
+                              aria-label="Close feedback notifications"
+                              className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
+                            >
+                              <X size={15} />
+                            </button>
+                          </div>
+                          {feedbackAlertsError ? (
+                            <div role="alert" className="px-4 py-3 text-xs text-rose-700">{feedbackAlertsError}</div>
+                          ) : feedbackAlerts.length === 0 ? (
+                            <div className="px-4 py-8 text-center">
+                              <Bell className="mx-auto text-slate-300" size={22} />
+                              <p className="mt-2 text-xs font-semibold text-slate-700">No feedback alerts</p>
+                              <p className="mt-1 text-[10px] text-slate-500">New eligible submissions will appear here.</p>
+                            </div>
+                          ) : (
+                            <div className="max-h-[24rem] divide-y divide-slate-100 overflow-y-auto">
+                              {feedbackAlerts.map((item) => (
+                                <div
+                                  key={item.notification_id}
+                                  className={`px-4 py-3 ${item.recipient_state === "UNREAD" ? "bg-slate-50/80" : "bg-white"}`}
+                                >
+                                  <div className="flex items-start gap-2">
+                                    <span className={`mt-1 h-2 w-2 shrink-0 rounded-full ${item.recipient_state === "UNREAD" ? "bg-blue-600" : "bg-slate-200"}`} />
+                                    <div className="min-w-0 flex-1">
+                                      <p className="text-xs font-semibold text-slate-900">{item.title_text}</p>
+                                      <p className="mt-1 text-[11px] leading-5 text-slate-600">{item.summary_text}</p>
+                                      <p className="mt-1.5 text-[10px] text-slate-400">
+                                        {formatFeedbackAlertTime(item.occurred_at)} · UTC
+                                      </p>
+                                      <div className="mt-2 flex items-center gap-3">
+                                        <Link
+                                          href={BASE + "/operations"}
+                                          onClick={() => {
+                                            setFeedbackAlertsOpen(false);
+                                            void markFeedbackAlertRead(item);
+                                          }}
+                                          className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-800 hover:underline"
+                                        >
+                                          Open feedback queue <ChevronRight size={12} />
+                                        </Link>
+                                        {item.recipient_state !== "READ" ? (
+                                          <button
+                                            type="button"
+                                            onClick={() => void markFeedbackAlertRead(item)}
+                                            className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-500 hover:text-slate-900"
+                                          >
+                                            <Check size={12} /> Mark read
+                                          </button>
+                                        ) : null}
+                                      </div>
+                                    </div>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                          <div className="border-t border-slate-200 px-4 py-2">
+                            <Link
+                              href={BASE + "/operations"}
+                              onClick={() => setFeedbackAlertsOpen(false)}
+                              className="text-[10px] font-semibold text-slate-700 hover:underline"
+                            >
+                              Open Feedback Operations
+                            </Link>
+                          </div>
+                        </section>
+                      ) : null}
+                    </div>
+                  ) : null}
                   <span className="hidden rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-600 sm:inline-flex">
                     {activeCount} active {activeCount === 1 ? "capability" : "capabilities"}
                   </span>

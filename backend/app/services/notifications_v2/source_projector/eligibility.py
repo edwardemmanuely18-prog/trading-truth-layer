@@ -52,6 +52,34 @@ _UNRESOLVED_SOURCE_ASSIGNMENT_KEYS = frozenset({"assigned_reviewer", "designated
 
 
 def validate_event_envelope(event: ClaimedEvent) -> None:
+    if event.scope_kind == "PLATFORM":
+        if (
+            event.source_domain != "feedback_centre"
+            or event.source_event_type != "FEEDBACK_SUBMITTED"
+            or event.source_entity_type != "feedback_item"
+            or event.recipient_policy_key != "active_feedback_triage_grants"
+            or event.resolver_version != "feedback_platform_grants_v1"
+            or event.actor_kind != "SERVICE"
+            or event.actor_id != "feedback_centre_notification_publisher"
+            or event.severity != "INFO"
+            or event.workspace_id is not None
+            or not re.fullmatch(r"feedback-submitted:[0-9a-fA-F-]{36}", event.source_event_id)
+            or event.idempotency_key != event.source_event_id
+            or event.causation_id != event.source_event_id.split(":", 1)[1]
+            or event.correlation_id != event.source_entity_id
+            or not re.fullmatch(r"[0-9a-fA-F-]{36}", event.source_entity_id)
+            or event.recipient_snapshot_count < 0
+            or event.schema_version != 1
+            or not _SHA256_RE.fullmatch(event.payload_sha256)
+            or not _SHA256_RE.fullmatch(event.recipient_snapshot_sha256)
+            or event.safe_context_json != {}
+            or not event.lease_token
+            or event.fencing_token <= 0
+        ):
+            raise ProjectorFailure("SOURCE_EVENT_INVALID")
+        return
+    if event.workspace_id is None:
+        raise ProjectorFailure("SOURCE_EVENT_INVALID")
     contract = _EVENT_CONTRACTS.get((event.source_domain, event.source_event_type))
     if contract is None:
         raise ProjectorFailure("SOURCE_EVENT_INVALID")
@@ -59,7 +87,8 @@ def validate_event_envelope(event: ClaimedEvent) -> None:
     if event.source_entity_type != expected_entity or event.recipient_policy_key not in policies:
         raise ProjectorFailure("SOURCE_EVENT_INVALID")
     expected_resolver_version = (
-        "me_original_requester_v1" if event.source_domain == "market_environment"
+        "feedback_platform_grants_v1" if event.scope_kind == "PLATFORM"
+        else "me_original_requester_v1" if event.source_domain == "market_environment"
         else "iean_request_owner_v1" if event.source_event_type.startswith("EVIDENCE_")
         else "administration_membership_roles_v2"
     )
@@ -68,7 +97,11 @@ def validate_event_envelope(event: ClaimedEvent) -> None:
     # Zero-recipient source snapshots are valid for source events whose event-time
     # requester no longer had an eligible membership. They must still be claimed,
     # sealed, and terminally projected as SUPPRESSED by the database function.
-    if event.workspace_id <= 0 or event.schema_version != 1 or event.recipient_snapshot_count < 0:
+    if (
+        (event.workspace_id is not None and event.workspace_id <= 0)
+        or event.schema_version != 1
+        or event.recipient_snapshot_count < 0
+    ):
         raise ProjectorFailure("SOURCE_EVENT_INVALID")
     if not _SHA256_RE.fullmatch(event.payload_sha256) or not _SHA256_RE.fullmatch(event.recipient_snapshot_sha256):
         raise ProjectorFailure("PAYLOAD_CONFLICT")
@@ -76,6 +109,8 @@ def validate_event_envelope(event: ClaimedEvent) -> None:
         # Current source-event contract accepts only an empty safe context.
         raise ProjectorFailure("SOURCE_EVENT_INVALID")
     if not event.source_event_id or not event.idempotency_key or not event.resolver_version:
+        raise ProjectorFailure("SOURCE_EVENT_INVALID")
+    if event.scope_kind != "WORKSPACE" or event.workspace_id is None:
         raise ProjectorFailure("SOURCE_EVENT_INVALID")
     if event.source_domain == "market_environment":
         if event.actor_kind != "SERVICE" or event.actor_id != "market_environment_worker":
@@ -146,7 +181,30 @@ def validate_recipient_page(
         raise ProjectorFailure("RECIPIENT_SNAPSHOT_INVALID")
     if event.last_projected_recipient_user_id is not None and user_ids[0] <= event.last_projected_recipient_user_id:
         raise ProjectorFailure("RECIPIENT_SNAPSHOT_INVALID")
-    if any(item.membership_id <= 0 or item.membership_version <= 0 for item in snapshots):
+    if event.scope_kind == "PLATFORM":
+        for item in snapshots:
+            if (
+                item.membership_id is not None
+                or item.membership_version is not None
+                or item.platform_access_grant_id is None
+                or not re.fullmatch(r"[0-9a-fA-F-]{36}", item.platform_access_grant_id)
+                or item.platform_grant_version is None
+                or item.platform_grant_version <= 0
+                or item.resolver_policy_key != "active_feedback_triage_grant"
+                or item.resolver_version != "feedback_platform_grants_v1"
+                or item.resolution_method != "active_feedback_triage_grant"
+                or any(value is not None for value in item.authorization_ids)
+            ):
+                raise ProjectorFailure("RECIPIENT_SNAPSHOT_INVALID")
+        return snapshots
+
+    if any(
+        item.membership_id is None or item.membership_id <= 0
+        or item.membership_version is None or item.membership_version <= 0
+        or item.platform_access_grant_id is not None
+        or item.platform_grant_version is not None
+        for item in snapshots
+    ):
         raise ProjectorFailure("RECIPIENT_SNAPSHOT_INVALID")
 
     expected_resolution_method = {
@@ -194,6 +252,8 @@ def validate_recipient_page(
 
 
 def _load_membership(db: Any, event: ClaimedEvent, snapshot: RecipientSnapshot) -> Any | None:
+    if event.workspace_id is None or snapshot.membership_id is None:
+        raise ProjectorFailure("RECIPIENT_SNAPSHOT_INVALID")
     from app.models.workspace_membership import WorkspaceMembership
 
     membership = (
@@ -323,6 +383,16 @@ def _canonical_admin_access(db: Any, event: ClaimedEvent, snapshot: RecipientSna
 def _source_recipient_matches(db: Any, event: ClaimedEvent, snapshot: RecipientSnapshot) -> bool:
     """Validate the source-owned identity for the event-specific recipient branch."""
     key = snapshot.resolver_policy_key
+    if event.scope_kind == "PLATFORM":
+        # The append function seals one canonical SUBMITTED event. This worker
+        # validates only that event contract; grant authority is checked separately.
+        return bool(
+            event.source_domain == "feedback_centre"
+            and event.source_event_type == "FEEDBACK_SUBMITTED"
+            and key == "active_feedback_triage_grant"
+            and snapshot.platform_access_grant_id
+            and snapshot.platform_grant_version
+        )
     if key in _UNRESOLVED_SOURCE_ASSIGNMENT_KEYS:
         # No stable IEAN reviewer/designated-owner assignment reference is currently
         # established in the source contract. Never infer it from workspace roles.
@@ -696,6 +766,25 @@ def recipient_is_authorized(event: ClaimedEvent, snapshot: RecipientSnapshot) ->
 
     db = SessionLocal()
     try:
+        if event.scope_kind == "PLATFORM":
+            if snapshot.platform_access_grant_id is None or snapshot.platform_grant_version is None:
+                raise ProjectorFailure("RECIPIENT_SNAPSHOT_INVALID")
+            set_rls_context(db, user_id=snapshot.recipient_user_id)
+            grant_is_current = bool(db.execute(
+                text(
+                    "SELECT public.ttl_notifications_platform_grant_is_current_v2("
+                    "CAST(:grant_id AS uuid),:recipient_user_id,:row_version)"
+                ),
+                {
+                    "grant_id": snapshot.platform_access_grant_id,
+                    "recipient_user_id": snapshot.recipient_user_id,
+                    "row_version": snapshot.platform_grant_version,
+                },
+            ).scalar_one())
+            return grant_is_current and _source_recipient_matches(db, event, snapshot)
+
+        if event.workspace_id is None:
+            raise ProjectorFailure("SOURCE_EVENT_INVALID")
         set_rls_context(db, workspace_id=event.workspace_id, user_id=snapshot.recipient_user_id)
         membership = _load_membership(db, event, snapshot)
         if membership is None:
