@@ -570,7 +570,19 @@ export default function InstitutionalProfilePresentation({
               <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
                 <DataField label="Account name" value={displayValue(account.account_name ?? subject.display_name)} />
                 <DataField label="Account reference" value={displayValue(account.provider_account_id_masked)} note="Masked provider reference only." />
-                <DataField label="Account type" value={displayValue(account.account_type)} />
+                <DataField
+                  label="Account type"
+                  value={accountEvidence?.account_type.availability === "AVAILABLE"
+                    ? displayValue(accountEvidence.account_type.value)
+                    : accountEvidence?.account_type.availability === "CONFLICTING_VALUES"
+                      ? "Conflicting evidence"
+                      : displayValue(account.account_type)}
+                  note={accountEvidence?.account_type.availability === "AVAILABLE"
+                    ? `Evidence-backed · ${accountEvidence.account_type.record_count} consistent records`
+                    : accountEvidence?.account_type.availability === "CONFLICTING_VALUES"
+                      ? `${accountEvidence.account_type.distinct_value_count} different values across matched records; no value selected.`
+                      : "Canonical Account identity value; no matching evidence value is available."}
+                />
                 <DataField label="Platform" value={displayValue(account.platform)} />
                 <DataField label="Currency" value={displayValue(account.currency)} />
                 <DataField label="Identity state" value={formatPtlDisplayLabel(account.identity_state)} />
@@ -597,6 +609,19 @@ export default function InstitutionalProfilePresentation({
                 <DataField label="Provider identifier" value={displayValue(account.provider_id)} />
                 <DataField label="Platform" value={displayValue(account.platform)} />
                 <DataField label="Environment" value={formatPtlDisplayLabel(account.environment)} />
+                <DataField
+                  label="Broker server"
+                  value={accountEvidence?.broker_server.availability === "AVAILABLE"
+                    ? displayValue(accountEvidence.broker_server.value)
+                    : accountEvidence?.broker_server.availability === "CONFLICTING_VALUES"
+                      ? "Conflicting evidence"
+                      : "Not found in matched evidence"}
+                  note={accountEvidence?.broker_server.availability === "AVAILABLE"
+                    ? `Evidence-backed · ${accountEvidence.broker_server.record_count} consistent records`
+                    : accountEvidence?.broker_server.availability === "CONFLICTING_VALUES"
+                      ? `${accountEvidence.broker_server.distinct_value_count} different values across matched records; no value selected.`
+                      : "No server value is recorded in the exact matched Account evidence."}
+                />
                 <DataField label="Account reference" value={displayValue(account.provider_account_id_masked)} note="Masked provider reference only." />
               </div>
             ) : (
@@ -644,7 +669,6 @@ export default function InstitutionalProfilePresentation({
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
               {account ? (
                 <>
-                  <DataField label="Account type" value={displayValue(account.account_type)} />
                   <DataField label="Base currency" value={displayValue(account.currency)} />
                   <DataField label="Identity state" value={formatPtlDisplayLabel(account.identity_state)} />
                   <DataField label="Account snapshot evidence" value={accountEvidence ? String(accountEvidence.account_snapshot_evidence_count ?? 0) : "Unavailable"} note="Provider account-state snapshots; not a mandate or ownership declaration." />
@@ -654,7 +678,7 @@ export default function InstitutionalProfilePresentation({
               <MissingContract
                 title="Mandate and permission details not present in matched evidence"
                 detail={accountEvidence
-                  ? `The exact Account evidence match contains ${accountEvidence.section_coverage.account_mandate_and_configuration?.record_count ?? 0} records with explicit mandate, investment-permission, trading-restriction, purpose or delegation fields. Account type remains not supplied.`
+                  ? `The exact Account evidence match contains ${accountEvidence.section_coverage.account_mandate_and_configuration?.record_count ?? 0} records with explicit mandate, investment-permission, trading-restriction, purpose or delegation fields. Provider account type is displayed separately in Section 01 and does not establish a trading mandate.`
                   : "The exact Account evidence coverage could not be read. No trading permissions or mandate are inferred from financial snapshots."}
               />
             </div>
