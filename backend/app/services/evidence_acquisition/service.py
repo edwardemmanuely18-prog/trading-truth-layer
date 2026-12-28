@@ -57,7 +57,7 @@ from .runtime import (
 from app.services.provider_connections.service import (
     provider_connections_service,
 )
-from .desktop_provider_catalogue import DESKTOP_PROVIDER_NAMES
+from .desktop_provider_catalogue import PROVIDER_NAMES_BY_ENGINE
 
 
 # ============================================================================
@@ -143,22 +143,35 @@ class EvidenceAcquisitionService:
         if isinstance(workspace_id, bool) or not isinstance(workspace_id, int) or workspace_id <= 0:
             raise ValueError("A positive integer workspace_id is required.")
 
-        # Provider registry metadata and persisted workspace connections are
-        # separate facts. Merge them without adapter construction or hydration.
+        # Catalogue identity, process-local runtime registration, adapter
+        # certification and persisted connections are distinct facts.
+        catalogue_entries = [
+            (engine, name)
+            for engine, names in PROVIDER_NAMES_BY_ENGINE.items()
+            for name in names
+        ]
+        catalogue_keys = {
+            (engine, name.strip().casefold())
+            for engine, name in catalogue_entries
+            if str(name).strip()
+        }
         provider_registry: dict[tuple[str, str], dict[str, Any]] = {}
-        # Runtime catalogue metadata is optional. It must never prevent durable
-        # workspace connections from appearing after a process restart or when
-        # an optional adapter package cannot be initialized.
+
+        # Process-local provider registry is the authority for actual runtime
+        # registration and certification. Do not infer either from a catalogue
+        # entry or from the presence of a provider-specific adapter module.
         try:
             provider_records = self.runtime.providers.providers()
         except Exception:
             provider_records = ()
+
         for provider in provider_records:
             name = str(getattr(provider, "name", "") or "").strip()
             engine = self._overview_engine_key(getattr(provider, "engine", None))
             if not name:
                 continue
-            provider_registry[(engine, name.casefold())] = {
+            key = (engine, name.casefold())
+            provider_registry[key] = {
                 "name": name,
                 "engine": engine,
                 "provider_type": str(
@@ -166,6 +179,7 @@ class EvidenceAcquisitionService:
                     if isinstance(getattr(provider, "metadata", {}), dict)
                     else "Trading provider"
                 ),
+                "catalogue_registered": key in catalogue_keys,
                 "registry_registered": True,
                 "certified": bool(getattr(provider, "certified", False)),
                 "registry_state": str(
@@ -173,26 +187,30 @@ class EvidenceAcquisitionService:
                 ),
             }
 
-        # The Desktop engine's canonical directory describes supported provider
-        # identities independently of the API process' operational runtime.
-        # Project those identities into the read-only catalogue so Windows-Agent
-        # providers remain discoverable on the hosted Linux API. Descriptor
-        # presence is registration only; it never conveys adapter certification.
-        for provider_name in DESKTOP_PROVIDER_NAMES:
-            name = str(provider_name or "").strip()
-            if not name:
-                continue
-            provider_registry.setdefault(
-                ("desktop_trading", name.casefold()),
-                {
-                    "name": name,
-                    "engine": "desktop_trading",
-                    "provider_type": "Trading provider",
-                    "registry_registered": True,
-                    "certified": False,
-                    "registry_state": "registered",
-                },
-            )
+        # Complete supported-identity directory across all three engines.
+        # Catalogue presence is not runtime registration or certification.
+        for engine, names in PROVIDER_NAMES_BY_ENGINE.items():
+            for provider_name in names:
+                name = str(provider_name or "").strip()
+                if not name:
+                    continue
+                key = (engine, name.casefold())
+                provider_registry.setdefault(
+                    key,
+                    {
+                        "name": name,
+                        "engine": engine,
+                        "provider_type": (
+                            "Trading provider" if engine == "desktop_trading"
+                            else "Gateway provider" if engine == "gateway"
+                            else "Financial provider"
+                        ),
+                        "catalogue_registered": True,
+                        "registry_registered": False,
+                        "certified": False,
+                        "registry_state": "catalogue_only",
+                    },
+                )
 
         connection_rows = provider_connections_service.workspace_connection_summary_readonly(
             workspace_id,
@@ -209,14 +227,16 @@ class EvidenceAcquisitionService:
                 "name": provider_name,
                 "engine": engine,
                 "provider_type": "Trading provider",
+                "catalogue_registered": False,
                 "registry_registered": False,
                 "certified": False,
-                "registry_state": "not_registered",
+                "registry_state": "persisted_only",
             })
             normalized_connections.append({
                 "engine": engine,
                 "provider": provider_name,
                 "provider_type": str(definition.get("provider_type") or "Trading provider"),
+                "catalogue_registered": bool(definition.get("catalogue_registered", False)),
                 "registry_registered": bool(definition.get("registry_registered", False)),
                 "certified": bool(definition.get("certified", False)),
                 "registry_state": str(definition.get("registry_state") or "not_registered"),
