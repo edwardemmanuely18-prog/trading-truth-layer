@@ -26,10 +26,10 @@ def _utcnow() -> datetime:
 
 
 class NotificationEventReceiptV2(Base):
-    """Immutable, workspace-scoped receipt for an approved source-domain event.
+    """Immutable event receipt with an explicit WORKSPACE or PLATFORM audience.
 
-    This is the event identity/idempotency record, not the source event of truth,
-    the recipient inbox item, or a delivery attempt.
+    The source domain remains the source of truth. The receipt supplies
+    idempotency and an immutable event projection for recipient inbox copies.
     """
 
     __tablename__ = "ttl_notification_event_receipts_v2"
@@ -85,6 +85,12 @@ class NotificationEventReceiptV2(Base):
         CheckConstraint(
             "payload_sha256 ~ '^[0-9a-f]{64}$'",
             name="ck_ttl_notification_event_payload_sha256_v2",
+        ),
+        Index(
+            "uq_ttl_notification_event_receipt_platform_idempotency_v2",
+            "source_domain", "source_event_id",
+            unique=True,
+            postgresql_where=text("scope_kind='PLATFORM'"),
         ),
         Index(
             "ix_ttl_notification_event_receipts_workspace_received_v2",
