@@ -472,7 +472,9 @@ export type PTLAccountClaim = PTLInstitutionalClaim & {
   canonical_claim_pillar_number: number;
   account_scope_attribution: string;
   direct_account_evidence: boolean;
-  mapping_basis: "CANONICAL_CLAIM_TYPE_RELEVANCE_ONLY";
+  mapping_basis: "CLAIM_TYPE_AND_ASSERTION_EVIDENCE_CONTRACT";
+  mapping_evidence_types: string[];
+  mapping_assertion_terms: string[];
   assessment_status: "NOT_ASSESSED_BY_PTL";
 };
 
@@ -1075,6 +1077,19 @@ export type PTLAccountEvidenceProjection = {
     first_registered_at: string | null;
     last_registered_at: string | null;
   }>;
+  evidence_references?: Array<{
+    canonical_evidence_id: string;
+    evidence_type: string;
+    evidence_version: number;
+    evidence_hash: string;
+    lifecycle: string;
+    registered_at: string | null;
+    provider_name: string;
+    provider_platform: string;
+    broker_server: string | null;
+  }>;
+  evidence_reference_sample_limit?: number;
+  evidence_references_truncated?: boolean;
   section_coverage: Partial<Record<PTLAccountEvidenceSectionKey, PTLAccountEvidenceSectionCoverage>>;
   account_type: PTLAccountEvidenceValue;
   broker: PTLAccountEvidenceValue;
@@ -1095,6 +1110,189 @@ export type PTLAccountEvidenceProjection = {
   mapping_notice: string;
   generated_at: string;
 };
+
+export type PTLAccountClaimVersionIdentity = {
+  workspace_id: number;
+  subject_id: string;
+  claim: {
+    claim_id: number;
+    claim_number: number | null;
+    name: string;
+    claim_type: string;
+    canonical_claim_pillar_number: number;
+    pillar_number: number;
+    pillar_key: string;
+    version_number: number;
+    lifecycle: string;
+    visibility: string;
+    claim_hash: string | null;
+    account_scope_attribution: string;
+  };
+};
+
+export type PTLAccountClaimVersionAnalytics = PTLAccountClaimVersionIdentity & {
+  availability: string;
+  analytics: Record<string, unknown> | null;
+  performance: Record<string, unknown> | null;
+  provenance: Record<string, unknown> | null;
+  read_mode?: string;
+  notice?: string;
+};
+
+export type PTLAccountClaimVersionEvidenceDependencies = PTLAccountClaimVersionIdentity & {
+  availability: string;
+  evidence: Record<string, unknown>;
+  market_context: Record<string, unknown>;
+  dependencies: Record<string, unknown>;
+  provenance: Record<string, unknown> | null;
+  read_mode: string;
+};
+
+export type PTLAccountClaimVersionMarketContext = PTLAccountClaimVersionIdentity & {
+  availability: string;
+  owner: string;
+  market_context: Record<string, unknown> | null;
+  notice: string;
+  read_mode?: string;
+};
+
+export type PTLAccountClaimVersionTimeline = PTLAccountClaimVersionIdentity & {
+  count: number;
+  limit: number;
+  may_be_truncated: boolean;
+  events: Array<Record<string, unknown>>;
+  source: string;
+  owner: string;
+  read_mode: string;
+  historical_state_preserved: boolean;
+};
+
+export type PTLAccountClaimVersionInvestigations = PTLAccountClaimVersionIdentity & {
+  availability: string;
+  investigation_count: number;
+  investigations: Array<Record<string, unknown>>;
+  candidate_limit: number;
+  may_have_more: boolean;
+  generated_at: string;
+  notice: string;
+};
+
+export type PTLAccountClaimVersionAssurance = PTLAccountClaimVersionIdentity & {
+  availability: string;
+  claim_evidence_intelligence: Record<string, unknown>;
+  tvs_verification: Record<string, unknown>;
+  assurance: Record<string, unknown>;
+  read_mode: string;
+};
+
+export type PTLAccountClaimVersionGovernance = PTLAccountClaimVersionIdentity & {
+  availability: string;
+  audit_timeline: Array<Record<string, unknown>>;
+  governance_records: Array<Record<string, unknown>>;
+  read_mode: string;
+};
+
+function accountClaimVersionPath(
+  workspaceId: number,
+  subjectId: string,
+  pillarNumber: number,
+  claimId: number,
+  versionNumber: number,
+  section: string,
+): string {
+  if (!subjectId.trim()) throw new Error("An Account PTL subject ID is required.");
+  if (!Number.isSafeInteger(pillarNumber) || pillarNumber < 1 || pillarNumber > 12) {
+    throw new Error("A valid Account pillar number from 1 to 12 is required.");
+  }
+  if (!Number.isSafeInteger(claimId) || claimId < 1 || !Number.isSafeInteger(versionNumber) || versionNumber < 1) {
+    throw new Error("A positive canonical Account claim ID and version are required.");
+  }
+  return `${accountIntelligencePath(workspaceId, subjectId, `pillars/${pillarNumber}/claims/${claimId}/versions/${versionNumber}`)}/${section}`;
+}
+
+export function getPTLAccountClaimVersionAnalytics(
+  workspaceId: number, subjectId: string, pillarNumber: number, claimId: number, versionNumber: number,
+): Promise<PTLAccountClaimVersionAnalytics> {
+  return apiFetch<PTLAccountClaimVersionAnalytics>(
+    accountClaimVersionPath(workspaceId, subjectId, pillarNumber, claimId, versionNumber, "analytics"),
+    { method: "GET", cache: "no-store" },
+  );
+}
+
+export function getPTLAccountClaimVersionEvidenceDependencies(
+  workspaceId: number, subjectId: string, pillarNumber: number, claimId: number, versionNumber: number,
+): Promise<PTLAccountClaimVersionEvidenceDependencies> {
+  return apiFetch<PTLAccountClaimVersionEvidenceDependencies>(
+    accountClaimVersionPath(workspaceId, subjectId, pillarNumber, claimId, versionNumber, "evidence-market-dependencies"),
+    { method: "GET", cache: "no-store" },
+  );
+}
+
+export function getPTLAccountClaimVersionMarketContext(
+  workspaceId: number, subjectId: string, pillarNumber: number, claimId: number, versionNumber: number,
+): Promise<PTLAccountClaimVersionMarketContext> {
+  return apiFetch<PTLAccountClaimVersionMarketContext>(
+    accountClaimVersionPath(workspaceId, subjectId, pillarNumber, claimId, versionNumber, "market-context"),
+    { method: "GET", cache: "no-store" },
+  );
+}
+
+export function getPTLAccountClaimVersionEventsTimeline(
+  workspaceId: number, subjectId: string, pillarNumber: number, claimId: number, versionNumber: number, limit = 100,
+): Promise<PTLAccountClaimVersionTimeline> {
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+    throw new Error("The event timeline limit must be between 1 and 100.");
+  }
+  const query = new URLSearchParams({ limit: String(limit) });
+  return apiFetch<PTLAccountClaimVersionTimeline>(
+    `${accountClaimVersionPath(workspaceId, subjectId, pillarNumber, claimId, versionNumber, "events-timeline")}?${query.toString()}`,
+    { method: "GET", cache: "no-store" },
+  );
+}
+
+export function getPTLAccountClaimVersionInvestigations(
+  workspaceId: number, subjectId: string, pillarNumber: number, claimId: number, versionNumber: number, accessPurpose: string,
+): Promise<PTLAccountClaimVersionInvestigations> {
+  const normalizedPurpose = normalizeIISAccessPurposeHeaderValue(accessPurpose);
+  if (normalizedPurpose.length < 8 || normalizedPurpose.length > 2_000 || !isIISAccessPurposeHeaderByteSafe(normalizedPurpose)) {
+    throw new Error("A valid applied IIS access purpose between 8 and 2,000 header-safe characters is required.");
+  }
+  return apiFetch<PTLAccountClaimVersionInvestigations>(
+    accountClaimVersionPath(workspaceId, subjectId, pillarNumber, claimId, versionNumber, "investigations"),
+    { method: "GET", cache: "no-store", headers: { "X-IIS-Access-Purpose": normalizedPurpose } },
+  );
+}
+
+export function getPTLAccountClaimVersionInvestigationTimeline(
+  workspaceId: number, subjectId: string, pillarNumber: number, claimId: number, versionNumber: number, accessPurpose: string,
+): Promise<PTLAccountClaimVersionInvestigations> {
+  const normalizedPurpose = normalizeIISAccessPurposeHeaderValue(accessPurpose);
+  if (normalizedPurpose.length < 8 || normalizedPurpose.length > 2_000 || !isIISAccessPurposeHeaderByteSafe(normalizedPurpose)) {
+    throw new Error("A valid applied IIS temporal access purpose between 8 and 2,000 header-safe characters is required.");
+  }
+  return apiFetch<PTLAccountClaimVersionInvestigations>(
+    accountClaimVersionPath(workspaceId, subjectId, pillarNumber, claimId, versionNumber, "investigation-timeline"),
+    { method: "GET", cache: "no-store", headers: { "X-IIS-Access-Purpose": normalizedPurpose } },
+  );
+}
+
+export function getPTLAccountClaimVersionAssurance(
+  workspaceId: number, subjectId: string, pillarNumber: number, claimId: number, versionNumber: number,
+): Promise<PTLAccountClaimVersionAssurance> {
+  return apiFetch<PTLAccountClaimVersionAssurance>(
+    accountClaimVersionPath(workspaceId, subjectId, pillarNumber, claimId, versionNumber, "evidence-assurance-detail"),
+    { method: "GET", cache: "no-store" },
+  );
+}
+
+export function getPTLAccountClaimVersionGovernance(
+  workspaceId: number, subjectId: string, pillarNumber: number, claimId: number, versionNumber: number,
+): Promise<PTLAccountClaimVersionGovernance> {
+  return apiFetch<PTLAccountClaimVersionGovernance>(
+    accountClaimVersionPath(workspaceId, subjectId, pillarNumber, claimId, versionNumber, "governance"),
+    { method: "GET", cache: "no-store" },
+  );
+}
 
 export function getPTLAccountEvidence(
   workspaceId: number,

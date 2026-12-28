@@ -78,7 +78,7 @@ check(directory.includes("getPTLSubject(workspaceId, subjectId)"), "directory re
 check(directory.includes('loadedSubject.subject_type === "ACCOUNT"') && directory.includes("getPTLAccountClaims(workspaceId, subjectId)"), "directory uses the exact Account claim projection for Account subjects");
 check(directory.includes("Account-specific assessment domains are shown below.") && directory.includes("All twelve Account pillars are domain assessments."), "directory presents the dedicated twelve-pillar Account assessment model");
 check(workspace.includes("This profile does not inherit institutional claims or provider data from another subject."), "Account profile explicitly prevents cross-subject claim and provider inheritance");
-check(directory.includes("Subject claims not mapped"), "directory surfaces the missing account claim mapping without fabricating counts");
+check(directory.includes("Claims projection unavailable"), "directory distinguishes a failed claim projection from an empty mapping");
 check(directory.includes("loadedSubject.profile_status !== \"ACTIVE\""), "directory denies non-ACTIVE subjects");
 check(directory.includes("loadedSubject.workspace_id !== workspaceId"), "directory verifies workspace identity");
 check(directory.includes("loadedSubject.subject_id !== subjectId"), "directory verifies subject identity");
@@ -93,7 +93,15 @@ check(workspace.includes("getPTLSubject(workspaceId, subjectId)"), "profile shel
 check(workspace.includes("getPTLInstitutionalClaims(workspaceId, subjectId)"), "profile shell reads the exact-subject claims projection");
 check(workspace.includes("selected.workspace_id !== workspaceId") && workspace.includes("selected.subject_id !== subjectId"), "profile shell rejects a cross-workspace or cross-subject projection");
 check(workspace.includes('selected.subject_type === "ACCOUNT"'), "pillar workspace branches explicitly for Account subjects");
-check(workspace.includes("Account-scoped Claim Operations, CEI, TVS, Trust Intelligence and Temporal Trust integrations are not yet mapped"), "Account pillar shells disclose the remaining account-specific intelligence integrations");
+check(workspace.includes("getPTLAccountEvidence(workspaceId, subjectId)"), "Account pillar overview and evidence sections read the exact Account Evidence Registry projection");
+check(workspace.includes("getPTLAccountClaimVersionAnalytics("), "Account Analytics uses an exact Account claim-version projection");
+check(workspace.includes("getPTLAccountClaimVersionEvidenceDependencies("), "Account Evidence and Dependencies uses the exact claim-version snapshot projection");
+check(workspace.includes("getPTLAccountClaimVersionEventsTimeline("), "Account Events Timeline uses Temporal Trust exact-version events");
+check(workspace.includes("getPTLAccountClaimVersionInvestigations(") && workspace.includes("getPTLAccountClaimVersionInvestigationTimeline("), "Account Investigations uses IIS purpose-gated case and temporal projections");
+check(workspace.includes("getPTLAccountClaimVersionAssurance("), "Account Claim Governance reads exact-version CEI and TVS assurance");
+check(workspace.includes("getPTLAccountClaimVersionGovernance("), "Account Claim Governance reads exact-version audit and governance history");
+check(workspace.includes("Apply purpose and load authorised cases"), "Account IIS details require an explicitly applied access purpose");
+check(workspace.includes("No direct Account-scoped claims are currently mapped"), "Account pillar clearly distinguishes an empty claim mapping from a failed projection");
 check(workspace.includes("loadedClaimsUnavailable = true"), "Account pillar loader leaves institutional claims unavailable without calling the institution-bound projection");
 check(workspace.includes("selected.profile_status !== \"ACTIVE\""), "profile shell requires ACTIVE subject");
 check(workspace.includes("PTL_PILLAR_PROFILE_SECTIONS.map"), "profile shell renders shared section navigation");

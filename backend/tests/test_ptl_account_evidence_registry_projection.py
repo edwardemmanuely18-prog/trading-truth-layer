@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import inspect
+import json
 from types import SimpleNamespace
 
 from fastapi.routing import APIRoute
 from sqlalchemy import and_
 from sqlalchemy.dialects import postgresql
+from sqlalchemy.sql import column
 
 from app.api.routes import ptl_account_intelligence_v2 as route
 
@@ -34,9 +36,9 @@ def test_account_evidence_route_is_read_only_and_uses_existing_registry_guards()
     assert "require_route_policy_ptl_subjects_read" in dependencies
     assert "require_v2_domain_evidence_registry_read_only" in dependencies
     assert "require_registry_core_access" in dependencies
-    assert "with_workspace_rls_context" in dependencies
 
     source = inspect.getsource(route.get_account_subject_evidence)
+    assert "@with_workspace_rls_context" in source
     assert "_active_account_subject(" in source
     assert "_account_evidence_scope_filters(" in source
     response_contract = source.split("return {", 1)[-1]
@@ -58,28 +60,24 @@ def test_account_evidence_scope_requires_exact_workspace_provider_platform_accou
     filters = route._account_evidence_scope_filters(1, account)
     assert filters is not None
 
-    statement = str(
-        and_(*filters).compile(
-            dialect=postgresql.dialect(),
-            compile_kwargs={"literal_binds": False},
-        )
-    )
-    lowered = statement.lower()
-    assert "workspace_id" in lowered
-    assert "broker_account_id" in lowered
-    assert "provider_name" in lowered
-    assert "provider_platform" in lowered
-    assert "account_state" in lowered
-    assert "lifecycle" in lowered
+    compiled = and_(*filters).compile(dialect=postgresql.dialect())
+    statement = str(compiled).lower()
+    parameter_values = json.dumps(list(compiled.params.values()), default=str).lower()
+    assert "workspace_id" in statement
+    assert "broker_account_id" in statement
+    assert "provider_name" in statement
+    assert "provider_platform" in statement
+    assert "account_state" in statement
+    assert "lifecycle" in statement
     assert "registered" in str(and_(*filters).compile(
         dialect=postgresql.dialect(),
         compile_kwargs={"literal_binds": True},
     )).lower()
-    assert "institutional_profile_id" in lowered
-    assert "institutional_source_connection_id" in lowered
-    assert "source_node_id" in lowered
-    assert "psc_id" in lowered
-    assert "'environment'" in lowered
+    assert "institutional_profile_id" in parameter_values
+    assert "institutional_source_connection_id" in parameter_values
+    assert "source_node_id" in parameter_values
+    assert "psc_id" in parameter_values
+    assert "environment" in parameter_values
     assert "48298956" in str(and_(*filters).compile(
         dialect=postgresql.dialect(),
         compile_kwargs={"literal_binds": True},
@@ -116,7 +114,9 @@ def test_account_evidence_value_projection_returns_available_conflict_and_missin
 
     class FakeUnion:
         def subquery(self):
-            return object()
+            return SimpleNamespace(
+                c=SimpleNamespace(candidate_value=column("candidate_value"), canonical_evidence_id=column("canonical_evidence_id"))
+            )
 
     class FinalQuery:
         def __init__(self, row):
