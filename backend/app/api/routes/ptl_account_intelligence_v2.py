@@ -70,6 +70,11 @@ _PTL_PROFILE_PAGE = require_v2_optional_mapped_entitlement(
     _PTL_PROFILE_PAGE_KEY,
     *PTL_ENTITLEMENT_RESOURCE_MAPPINGS[_PTL_PROFILE_PAGE_KEY],
 )
+_PTL_CLAIMS_PAGE_KEY = "feature.public_trust.page.public_claims_verification_records.access"
+_PTL_CLAIMS_PAGE = require_v2_optional_mapped_entitlement(
+    _PTL_CLAIMS_PAGE_KEY,
+    *PTL_ENTITLEMENT_RESOURCE_MAPPINGS[_PTL_CLAIMS_PAGE_KEY],
+)
 _CLAIMS_READ = require_v2_capability_and_optional_entitlement(
     CLAIMS_READ,
     "feature.claim_operations.access",
