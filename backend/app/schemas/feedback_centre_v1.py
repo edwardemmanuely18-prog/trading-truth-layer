@@ -590,3 +590,39 @@ class FeedbackStaffAccessRevocation(BaseModel):
         if len(normalized) < 10:
             raise ValueError("A staff access revocation reason must contain at least 10 characters.")
         return normalized
+
+
+class PlatformFeedbackNotificationItemResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    notification_id: str
+    source_domain: str
+    source_event_type: str
+    severity: Literal["INFO", "LOW", "MEDIUM", "HIGH", "CRITICAL"]
+    occurred_at: datetime
+    title_text: str
+    summary_text: str
+    recipient_state: Literal["UNREAD", "READ", "ARCHIVED"]
+    created_at: datetime
+    updated_at: datetime
+    read_at: datetime | None
+    archived_at: datetime | None
+
+
+class PlatformFeedbackNotificationListResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    items: list[PlatformFeedbackNotificationItemResponse]
+    unread_count: int = Field(ge=0)
+    limit: int = Field(ge=1, le=25)
+
+
+class PlatformFeedbackNotificationStateUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_updated_at: datetime
+    recipient_state: Literal["UNREAD", "READ", "ARCHIVED"]
+
+    @field_validator("expected_updated_at")
+    @classmethod
+    def require_timezone_aware_feedback_notification_version(cls, value: datetime) -> datetime:
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("expected_updated_at must include a timezone offset.")
+        return value
