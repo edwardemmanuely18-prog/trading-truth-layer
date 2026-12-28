@@ -53,6 +53,15 @@ BEGIN
     RAISE EXCEPTION 'FC_P09_VERIFIED_USER_COLUMN_MISSING';
   END IF;
 
+  IF EXISTS (
+    SELECT required.table_name
+      FROM (VALUES ('ttl_feedback_items_v1'),('ttl_feedback_events_v1')) AS required(table_name)
+      JOIN pg_class c ON c.oid=to_regclass('public.'||required.table_name)
+     WHERE NOT c.relrowsecurity OR NOT c.relforcerowsecurity
+  ) THEN
+    RAISE EXCEPTION 'FC_P09_SOURCE_TABLE_RLS_NOT_ENABLED_AND_FORCED';
+  END IF;
+
   RAISE NOTICE 'FC_P09_PLATFORM_NOTIFICATIONS_PREFLIGHT=PASS';
 END
 $fc_p09_preflight$;
