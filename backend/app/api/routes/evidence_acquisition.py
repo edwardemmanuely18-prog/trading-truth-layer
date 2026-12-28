@@ -316,21 +316,43 @@ def sources(
     projection = _workspace_projection(workspace_id, service=service, db=db)
     connections = projection.get("workspace_connections", [])
     definitions = projection.get("provider_definitions", [])
+
+    def normalized_engine(value: Any) -> str:
+        key = str(value or "").strip().lower().replace("-", "_").replace(" ", "_")
+        return {
+            "desktop": "desktop_trading",
+            "desktop_trading_engine": "desktop_trading",
+            "gateway_engine": "gateway",
+            "gateway_trading_engine": "gateway",
+            "financial_engine": "financial",
+        }.get(key, key)
+
+    def normalized_provider(value: Any) -> str:
+        key = "".join(character for character in str(value or "").casefold() if character.isalnum())
+        return {
+            "mt4": "metatrader4",
+            "mt5": "metatrader5",
+            "ibkr": "interactivebrokers",
+        }.get(key, key)
+
     connection_by_key = {
         (
-            str(item.get("engine") or "").strip().lower(),
-            str(item.get("provider") or "").strip().casefold(),
+            normalized_engine(item.get("engine")),
+            normalized_provider(item.get("provider")),
         ): item
         for item in connections
     }
 
     result: list[dict[str, Any]] = []
     for definition in definitions:
-        engine = str(definition.get("engine") or "").strip().lower()
+        engine = normalized_engine(definition.get("engine"))
         name = str(definition.get("name") or "").strip()
         if not name:
             continue
-        aggregate = connection_by_key.get((engine, name.casefold()), {})
+        aggregate = connection_by_key.get(
+            (engine, normalized_provider(name)),
+            {},
+        )
         configured = int(aggregate.get("configured_connections") or 0)
         connected = int(aggregate.get("connected_connections") or 0)
         healthy = int(aggregate.get("healthy_connections") or 0)
