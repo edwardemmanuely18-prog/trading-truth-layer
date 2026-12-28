@@ -243,15 +243,15 @@ function contractSourceTreatment(
       .map((engine) => displayValue(engine));
     const hasIecRoute = adapterFamilies.includes("INSTITUTIONAL_SOURCE_ADAPTER");
     const treatmentLabels = [
-      providerEngines.length ? "PROVIDER CONNECTIONS" : null,
-      hasIecRoute ? "IEC INSTITUTIONAL SOURCES" : null,
+      providerEngines.length ? "PROVIDER CONNECTIONS ELIGIBLE" : null,
+      hasIecRoute ? "IEC ADAPTER ELIGIBLE" : null,
       !providerEngines.length && !hasIecRoute && additionalEngines.length ? "DECLARED ACQUISITION ENGINE" : null,
     ].filter((value): value is string => Boolean(value));
     const details = [
-      providerEngines.length ? `Provider acquisition engines: ${providerEngines.join(", ")}.` : null,
+      providerEngines.length ? `Declared provider engine eligibility: ${providerEngines.join(", ")}.` : null,
       additionalEngines.length ? `Additional declared engines: ${additionalEngines.join(", ")}.` : null,
       hasIecRoute
-        ? "The institutional-source adapter is eligible for consideration; actual IEC resolution still requires an approved exact requirement mapping."
+        ? "The IEC institutional-source adapter family is allow-listed for consideration; actual IEC resolution still requires an approved exact requirement mapping. This declaration does not mean evidence was acquired through IEC."
         : null,
     ].filter((value): value is string => Boolean(value));
 
@@ -259,7 +259,7 @@ function contractSourceTreatment(
       label: treatmentLabels.length ? treatmentLabels.join(" + ") : "ACQUISITION SOURCE NOT DECLARED",
       detail: details.length
         ? details.join(" ")
-        : "Neither a provider acquisition engine nor the IEC institutional-source adapter family is declared. Do not infer an acquisition route.",
+        : "No provider acquisition engine or IEC institutional-source adapter family is declared. Do not infer an acquisition route or actual evidence acquisition.",
       tone: hasIecRoute ? "info" : providerEngines.length ? "neutral" : "warning",
     };
   }
@@ -6150,7 +6150,7 @@ function EvidenceRequirementTable({
               <tr className="border-b border-slate-300">
                 {[
                   "Canonical Concept",
-                  "Contract Treatment",
+                  "Source / Processing Route",
                   "Evidence Role",
                   "Evidence Origin",
                   "Evidence Resolution State",
@@ -6228,7 +6228,7 @@ function EvidenceRequirementTable({
                           {displayValue(item.origin)}
                         </div>
                         <div className="mt-2 text-[10px] leading-4 text-slate-500">
-                          Declared evidence-source boundary.
+                          Declared evidence-origin category; the acquisition route is shown separately.
                         </div>
                       </div>
                     </td>
