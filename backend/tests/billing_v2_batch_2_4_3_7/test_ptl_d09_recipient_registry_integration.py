@@ -54,6 +54,8 @@ def test_external_grant_issue_requires_independent_attestation_and_exact_workspa
     assert 'PTLWorkspaceRecipientRegistrationV2.lifecycle_state.in_(("PENDING_VERIFICATION", "VERIFIED"))' in issue
     assert 'PTLWorkspaceRecipientRegistrationV2.audience_class == snapshot.audience_class' in issue
     assert "attest_recipient_registration_for_grant(" in issue
+    assert ".with_for_update(of=PTLWorkspaceRecipientRegistrationV2)" in issue
+    assert ".with_for_update()" not in issue.split("candidate_registration = (", 1)[1].split("if candidate_registration is None:", 1)[0]
     assert "recipient_identity_attested is not True" in issue
     assert "recipient_attestation_reason" in issue
     assert "attestation_sha256" in issue and "attestation_event_id" in issue
