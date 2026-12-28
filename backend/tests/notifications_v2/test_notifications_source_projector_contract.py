@@ -265,7 +265,6 @@ def test_platform_feedback_migration_has_one_complete_trigger_and_worker_acl():
     assert migration.count(
         "CREATE TRIGGER trg_ttl_notifications_feedback_after_submission_v2"
     ) == 1
-    assert migration.count("\\nCOMMIT;") == 0  # exactly one terminal COMMIT below
     assert migration.rstrip().endswith("COMMIT;")
     assert migration.count("COMMIT;") == 1
     assert "REVOKE ALL ON FUNCTION public.ttl_notifications_feedback_after_submission_v2()" in migration
