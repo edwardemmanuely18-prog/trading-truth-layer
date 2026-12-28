@@ -882,3 +882,102 @@ def test_shared_account_enrichment_preserves_ctrader_mt4_separation_for_all_clai
         )
         assert result.records[0].eligible is True
         assert result.records[0].excluded_reasons == ()
+
+
+
+def test_workspace_topology_repository_reuses_caller_session_without_closing_it():
+    from app.services.institutional_source_topology.persistence import (
+        WorkspaceAccountRepository,
+    )
+
+    class QuerySpy:
+        def __init__(self):
+            self.calls = []
+
+        def filter(self, *args):
+            self.calls.append(("filter", args))
+            return self
+
+        def order_by(self, *args):
+            self.calls.append(("order_by", args))
+            return self
+
+        def offset(self, value):
+            self.calls.append(("offset", value))
+            return self
+
+        def limit(self, value):
+            self.calls.append(("limit", value))
+            return self
+
+        def all(self):
+            return []
+
+    class SessionSpy:
+        def __init__(self):
+            self.queries = []
+            self.close_calls = 0
+
+        def query(self, model):
+            query = QuerySpy()
+            self.queries.append((model, query))
+            return query
+
+        def close(self):
+            self.close_calls += 1
+
+    session = SessionSpy()
+
+    def unexpected_new_session():
+        raise AssertionError("A caller-owned topology Session must be reused.")
+
+    repository = WorkspaceAccountRepository(session_factory=unexpected_new_session)
+    assert repository.list_workspace_accounts(41, db=session) == []
+    assert repository.list_bindings(41, db=session) == []
+    assert len(session.queries) == 2
+    assert session.close_calls == 0
+
+
+def test_workspace_topology_repository_closes_only_sessions_it_owns():
+    from app.services.institutional_source_topology.persistence import (
+        WorkspaceAccountRepository,
+    )
+
+    class QuerySpy:
+        def filter(self, *args):
+            return self
+
+        def order_by(self, *args):
+            return self
+
+        def offset(self, value):
+            return self
+
+        def limit(self, value):
+            return self
+
+        def all(self):
+            return []
+
+    class SessionSpy:
+        def __init__(self):
+            self.close_calls = 0
+
+        def query(self, model):
+            return QuerySpy()
+
+        def close(self):
+            self.close_calls += 1
+
+    sessions = []
+
+    def make_session():
+        session = SessionSpy()
+        sessions.append(session)
+        return session
+
+    repository = WorkspaceAccountRepository(session_factory=make_session)
+    assert repository.list_workspace_accounts(41) == []
+    assert repository.list_bindings(41) == []
+    assert len(sessions) == 2
+    assert all(session.close_calls == 1 for session in sessions)
