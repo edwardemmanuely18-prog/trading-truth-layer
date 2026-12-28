@@ -125,7 +125,8 @@ def test_detail_endpoint_service_returns_only_recipient_scoped_safe_projection()
     assert result["source_domain"] == "claim_operations"
     assert "source_entity_id" not in result
     assert "safe_context_json" not in result
-    assert len(db.queries[0][1].filters) == 4
+    # Scope, workspace, recipient, notification ID, and in-app visibility are all enforced.
+    assert len(db.queries[0][1].filters) == 5
     assert len(db.queries[0][1].joins) == 1
     assert len(db.queries[0][1].joins[0]) == 2
 
