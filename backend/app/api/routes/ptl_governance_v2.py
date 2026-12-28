@@ -420,8 +420,48 @@ def post_ptl_recipient_registration_verify(
     payload: PTLRecipientRegistrationVerify,
     db: Session = Depends(get_db),
     access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.recipient_registry.registrations.verify")),
+):
+    if payload.evidence_source_type != "EVIDENCE_REGISTRY":
+        raise HTTPException(
+            status_code=422,
+            detail="Use the documentary verification operation for uploaded identity documents.",
+        )
+    try:
+        return verify_recipient_registration(
+            db,
+            workspace_id=workspace_id,
+            registration_id=registration_id,
+            actor_user_id=access.user_id,
+            identity_assurance_level=payload.identity_assurance_level,
+            evidence_source_type=payload.evidence_source_type,
+            evidence_reference=payload.evidence_reference,
+            evidence_version=payload.evidence_version,
+            evidence_sha256=payload.evidence_sha256,
+            reason=payload.reason,
+        )
+    except (PTLGovernanceNotFound, PTLGovernanceConflict, PTLGovernanceValidationError) as exc:
+        _raise_governance_error(exc)
+
+
+@router.post("/recipient-registry/registrations/{registration_id}/verify-documentary")
+def post_ptl_recipient_registration_verify_documentary(
+    workspace_id: int,
+    registration_id: UUID,
+    payload: PTLRecipientRegistrationVerify,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.recipient_registry.registrations.verify")),
     integrity_runtime=Depends(get_ptl_artifact_integrity_runtime),
 ):
+    if payload.evidence_source_type != "DOCUMENTARY_EVIDENCE":
+        raise HTTPException(
+            status_code=422,
+            detail="This operation accepts only governed documentary identity evidence.",
+        )
+    if payload.identity_assurance_level != "DOCUMENTED":
+        raise HTTPException(
+            status_code=422,
+            detail="Uploaded documentary evidence may establish DOCUMENTED assurance only.",
+        )
     try:
         return verify_recipient_registration(
             db,
