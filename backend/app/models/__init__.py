@@ -406,12 +406,13 @@ from app.models.feedback_centre_v1 import (
     FeedbackPlatformAccessGrantV1,
     FeedbackSecurityPayloadV1,
     FeedbackAIAssessmentV1,
+    PlatformFeedbackNotificationV2,
 )
 __all__ += [
     "FeedbackCategoryV1", "FeedbackItemV1", "FeedbackMessageV1", "FeedbackEventV1",
     "FeedbackAssignmentV1", "FeedbackDecisionV1", "FeedbackLinkV1",
     "FeedbackAttachmentV1", "FeedbackPlatformAccessGrantV1",
-    "FeedbackSecurityPayloadV1", "FeedbackAIAssessmentV1",
+    "FeedbackSecurityPayloadV1", "FeedbackAIAssessmentV1", "PlatformFeedbackNotificationV2",
 ]
 
 
