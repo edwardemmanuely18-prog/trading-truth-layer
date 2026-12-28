@@ -393,6 +393,22 @@ def list_file_access_requests(
             safe_grant = json.loads(safe_grant)
         if not isinstance(safe_grant, dict):
             safe_grant = None
+        publication_review = None
+        if req.publication_review_id is not None:
+            review_row = db.execute(
+                text("""
+                    SELECT public_report_id, report_title, report_version
+                    FROM public.ttl_ptl_report_publication_reviews_v2
+                    WHERE workspace_id=:workspace_id AND review_id=:review_id
+                """),
+                {"workspace_id": workspace_id, "review_id": str(req.publication_review_id)},
+            ).mappings().first()
+            if review_row is not None:
+                publication_review = {
+                    "public_report_id": str(review_row["public_report_id"]),
+                    "report_title": str(review_row["report_title"]),
+                    "report_version": int(review_row["report_version"]),
+                }
         items.append({
             "request_id": str(req.request_id),
             "workspace_id": int(req.workspace_id),
@@ -400,6 +416,7 @@ def list_file_access_requests(
             "artifact_version": int(req.artifact_version),
             "artifact_type": req.artifact_type,
             "publication_review_id": str(req.publication_review_id) if req.publication_review_id else None,
+            "publication_review": publication_review,
             "recipient_registration_id": str(registration.registration_id),
             "recipient_reference": entity.recipient_reference,
             "recipient_legal_name": entity.legal_name,
