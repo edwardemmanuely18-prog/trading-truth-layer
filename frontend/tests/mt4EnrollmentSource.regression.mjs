@@ -12,9 +12,12 @@ for (const providerKey of ['"metatrader4"', '"mt4"']) {
 }
 assert.ok(page.includes('providerKey === "metatrader4" || providerKey === "mt4"'), "setup route must accept canonical MT4 and MT4 alias");
 assert.ok(page.includes("<MT4EnrollmentDesktopPanel"), "MT4 setup route must render the dedicated native bridge panel");
-assert.ok(page.includes("<MT5EnrollmentDesktopPanel"), "MT5 setup must retain its separate Windows Agent panel");
+assert.ok(page.includes("<MT5EnrollmentDesktopPanel"), "MT5 setup must render its dedicated native Expert Advisor panel");
 assert.ok(page.includes('title={isCTrader ? "Create cTrader connection" : isMT5 ? "Create MetaTrader 5 connection" : "Create MetaTrader 4 connection"}'), "setup title must distinguish all supported desktop paths");
 assert.ok(page.includes('useState(isMT4 ? "MT4 Demo" : "")'), "MT4 Demo must be the default connection label");
+assert.ok(page.includes('useState(isMT4 ? "MT4 Demo" : isMT5 ? "MT5 Demo" : "")'), "MT5 Demo must be the default connection label");
+assert.ok(page.includes('const prefix = isMT5 ? "mt5" : "mt4";'), "MT5 and MT4 suggested connection names must update with the environment");
+assert.ok(page.includes('`${label} Demo` : `${label} Live`'), "MT5 and MT4 name suggestions must switch together with Demo/Live");
 assert.ok(page.includes('currentName === "mt4 demo" || currentName === "mt4 live"'), "environment changes must only adjust an untouched suggested MT4 label");
 assert.ok(page.includes('value === "demo" ? "MT4 Demo" : "MT4 Live"'), "MT4 environment selection must keep suggested names in sync");
 assert.ok(page.includes('onChange={() => changeEnvironment("demo")}'), "Demo selection must use the name-aware environment handler");
@@ -41,7 +44,15 @@ assert.ok(!panel.includes("DesktopAgentEnrollmentPanel"), "MT4 must not invoke T
 assert.ok(!panel.includes("DesktopAgentProviderSelectionPanel"), "MT4 must not use Windows Agent inventory selection");
 assert.ok(mt5Panel.includes('provider: "MetaTrader 5"'), "MT5 must create its own canonical Provider Connection");
 assert.ok(mt5Panel.includes("TTLBridge.mq5"), "MT5 must download a personalized MQL5 Expert Advisor");
-assert.ok(mt5Panel.includes("connection-scoped HTTPS credential"), "MT5 must explain its per-connection secure pairing");
+assert.ok(mt5Panel.includes("connection-scoped MT5 bridge credential"), "MT5 must explain its per-connection secure pairing");
+assert.ok(mt5Panel.includes("Copy BridgeURL"), "MT5 must offer one-click BridgeURL copy");
+assert.ok(mt5Panel.includes("Copy allowlist origin"), "MT5 must offer one-click WebRequest origin copy");
+assert.ok(mt5Panel.includes('navigator.clipboard.writeText(bridgeUrl)'), "MT5 BridgeURL copy must use the clipboard API");
+assert.ok(mt5Panel.includes('navigator.clipboard.writeText(origin)'), "MT5 allowlist origin copy must use the clipboard API");
+assert.ok(mt5Panel.includes("Bridge paired"), "MT5 must display the real pairing state");
+assert.ok(mt5Panel.includes("Open saved connection"), "MT5 must link to the canonical saved connection");
+assert.ok(mt5Panel.includes("MQL5/Experts"), "MT5 instructions must use the correct installation folder");
+assert.ok(mt5Panel.includes("MT5 Demo") || page.includes('isMT5 ? "MT5 Demo"'), "MT5 Demo must be the suggested connection name");
 assert.ok(!mt5Panel.includes("DesktopAgentProviderSelectionPanel"), "MT5 must not depend on Windows Agent inventory selection");
 assert.ok(!mt5Panel.includes("mt5.acquire"), "MT5 acquisition must not queue retired Windows Agent commands");
 
