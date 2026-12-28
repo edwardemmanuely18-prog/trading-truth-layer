@@ -220,14 +220,23 @@ def _account_evidence_value_projection(
         )
         for candidate in candidates
     )
-    expression = func.coalesce(*normalized)
+    # Keep every explicit source field as a separate value candidate. COALESCE
+    # would hide disagreements between metadata and canonical provider payloads.
+    candidate_queries = [
+        db.query(
+            EvidenceRegistryModel.canonical_evidence_id.label("canonical_evidence_id"),
+            candidate.label("candidate_value"),
+        ).filter(*filters, candidate.isnot(None))
+        for candidate in normalized
+    ]
+    candidate_values = union_all(*candidate_queries).subquery()
     row = (
         db.query(
-            func.count(func.distinct(expression)).label("distinct_value_count"),
-            func.min(expression).label("single_value"),
-            func.count(func.distinct(EvidenceRegistryModel.canonical_evidence_id)).label("record_count"),
+            func.count(func.distinct(candidate_values.c.candidate_value)).label("distinct_value_count"),
+            func.min(candidate_values.c.candidate_value).label("single_value"),
+            func.count(func.distinct(candidate_values.c.canonical_evidence_id)).label("record_count"),
         )
-        .filter(*filters, expression.isnot(None))
+        .select_from(candidate_values)
         .one()
     )
     distinct_count = int(row.distinct_value_count or 0)
@@ -361,6 +370,7 @@ def get_account_subject_evidence(
             db,
             filters=filters,
             candidates=(
+                EvidenceRegistryModel.broker_server,
                 provider_metadata["broker_server"].as_string(),
                 provider_payload["broker_server"].as_string(),
             ),
