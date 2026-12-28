@@ -386,7 +386,8 @@ END;
 $fn$;
 
 CREATE OR REPLACE FUNCTION public.ttl_ptl_file_access_grant_insert_guard_v2()
-RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path='pg_catalog','public' AS $fn$
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+SET search_path='pg_catalog','public' AS $fn$
 BEGIN
     IF NEW.expires_at<=clock_timestamp()
        OR NEW.expires_at>NEW.created_at+interval '15 minutes' THEN
@@ -397,8 +398,18 @@ BEGIN
           FROM public.ttl_ptl_artifact_access_requests_v2 r
           JOIN public.ttl_ptl_workspace_recipient_registrations_v2 rr
             ON rr.workspace_id=r.workspace_id AND rr.registration_id=r.recipient_registration_id
+          JOIN public.ttl_ptl_report_publication_reviews_v2 pr
+            ON pr.workspace_id=r.workspace_id AND pr.review_id=r.publication_review_id
          WHERE r.workspace_id=NEW.workspace_id AND r.request_id=NEW.request_id
-           AND rr.audience_class='ALLOCATOR' AND rr.lifecycle_state='VERIFIED'
+           AND r.request_status='DIRECT_AUTHORIZED'
+           AND r.publication_review_id IS NOT NULL
+           AND r.requester_user_id IS NOT DISTINCT FROM NULLIF(current_setting('ttl.user_id',true),'')::integer
+           AND r.workspace_id IS NOT DISTINCT FROM NULLIF(current_setting('ttl.workspace_id',true),'')::integer
+           AND pr.ptl_artifact_id=r.artifact_id
+           AND pr.ptl_artifact_version=r.artifact_version
+           AND pr.report_type='ALLOCATOR_DUE_DILIGENCE_REPORT'
+           AND rr.audience_class='ALLOCATOR'
+           AND rr.lifecycle_state='VERIFIED'
            AND rr.suspended_at IS NULL AND rr.revoked_at IS NULL
            AND rr.identity_assurance_level IN ('DOCUMENTED','REGISTRY_CONFIRMED')
            AND rr.verified_by_user_id IS NOT NULL
@@ -407,34 +418,15 @@ BEGIN
            AND rr.evidence_source_type='EVIDENCE_REGISTRY'
            AND rr.evidence_reference IS NOT NULL
            AND rr.evidence_sha256 ~ '^[0-9a-f]{64}$'
-           AND (
-             (r.request_status='APPROVED'
-              AND r.approver_user_id IS NOT NULL
-              AND r.approver_user_id<>r.requester_user_id
-              AND r.approver_user_id IS NOT DISTINCT FROM NULLIF(current_setting('ttl.user_id',true),'')::integer
-              AND r.workspace_id IS NOT DISTINCT FROM NULLIF(current_setting('ttl.workspace_id',true),'')::integer)
-             OR
-             (r.request_status='DIRECT_AUTHORIZED'
-              AND r.publication_review_id IS NOT NULL
-              AND r.requester_user_id IS NOT DISTINCT FROM NULLIF(current_setting('ttl.user_id',true),'')::integer
-              AND r.workspace_id IS NOT DISTINCT FROM NULLIF(current_setting('ttl.workspace_id',true),'')::integer
-              AND EXISTS (
-                 SELECT 1 FROM public.ttl_ptl_report_publication_reviews_v2 pr
-                  WHERE pr.workspace_id=r.workspace_id AND pr.review_id=r.publication_review_id
-                    AND pr.ptl_artifact_id=r.artifact_id
-                    AND pr.ptl_artifact_version=r.artifact_version
-                    AND pr.report_type='ALLOCATOR_DUE_DILIGENCE_REPORT'
-                    AND EXISTS (
-                      SELECT 1 FROM public.ttl_public_report_registry_events_v2 p
-                       WHERE p.workspace_id=pr.workspace_id AND p.report_id=pr.public_report_id AND p.event_type='PUBLISHED'
-                    )
-                    AND NOT EXISTS (
-                      SELECT 1 FROM public.ttl_public_report_registry_events_v2 p
-                       WHERE p.workspace_id=pr.workspace_id AND p.report_id=pr.public_report_id AND p.event_type='REVOKED'
-                    )
-              ))
+           AND EXISTS (
+             SELECT 1 FROM public.ttl_public_report_registry_events_v2 p
+              WHERE p.workspace_id=pr.workspace_id AND p.report_id=pr.public_report_id AND p.event_type='PUBLISHED'
            )
-    ) THEN RAISE EXCEPTION 'PTL_FILE_ACCESS_GRANT_REQUIRES_VALID_PUBLISHED_REPORT_AND_VERIFIED_RECIPIENT'; END IF;
+           AND NOT EXISTS (
+             SELECT 1 FROM public.ttl_public_report_registry_events_v2 p
+              WHERE p.workspace_id=pr.workspace_id AND p.report_id=pr.public_report_id AND p.event_type='REVOKED'
+           )
+    ) THEN RAISE EXCEPTION 'PTL_FILE_ACCESS_GRANT_REQUIRES_PUBLISHED_REPORT_AND_VERIFIED_RECIPIENT'; END IF;
     RETURN NEW;
 END;
 $fn$;
@@ -536,10 +528,10 @@ BEGIN
            v_request_status,v_publication_review_id
       FROM public.ttl_ptl_artifact_access_requests_v2
      WHERE workspace_id=v_workspace_id AND request_id=v_request_id
-       AND request_status IN ('APPROVED','DIRECT_AUTHORIZED')
+       AND request_status='DIRECT_AUTHORIZED'
+       AND publication_review_id IS NOT NULL
      FOR UPDATE;
     IF NOT FOUND THEN RETURN NULL; END IF;
-    IF v_request_status='DIRECT_AUTHORIZED' AND v_publication_review_id IS NULL THEN RETURN NULL; END IF;
 
     SELECT true INTO v_verified
       FROM public.ttl_ptl_workspace_recipient_registrations_v2 rr
