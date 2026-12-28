@@ -66,6 +66,7 @@ BEGIN
       FROM (VALUES
         ('ttl_feedback_items_v1','feedback_id'),
         ('ttl_feedback_items_v1','workspace_id'),
+        ('ttl_feedback_items_v1','submitter_user_id'),
         ('ttl_feedback_items_v1','public_reference'),
         ('ttl_feedback_items_v1','feedback_type_code'),
         ('ttl_feedback_items_v1','workflow_status'),
