@@ -211,7 +211,7 @@ def test_registry_inventory_covers_every_registered_endpoint_and_records_securit
             "public_bearer_contract_verified",
         }
         for row in ROUTE_INVENTORY
-    ) == 446  # Includes FC-P06 submitter/investigator routes, live MT5 Agent review surface, and five TTL staff-access routes.
+    ) == 448  # Includes FC-P06 submitter/investigator routes, live MT5 Agent review surface, TTL staff access, and FC-P09 platform notification routes.
 
 
 def test_workspace_settings_routes_are_accounted_for_without_rewriting_their_current_rollout_status():
@@ -964,7 +964,7 @@ def test_feedback_centre_routes_are_feature_gated_and_inventoried():
     assert all(row["coverage_status"] == "existing_v2_dependency_review" for row in customer)
     assert all(row["resolved_dependency_names"] == ["require_v2_workspace_access"] for row in customer)
     assert all(row["coverage_status"] == "auth_route_contract_review_required" for row in platform)
-    notification_routes = [row for row in platform if "/notifications" in row["path"]]
+    notification_routes = [row for row in feedback if "/notifications" in row["path"]]
     assert len(notification_routes) == 2
     assert all(row["authorization_scope"] == "platform_feedback_triage_grant" for row in notification_routes)
     p05 = [row for row in feedback if "/intelligence/" in row["path"]]
