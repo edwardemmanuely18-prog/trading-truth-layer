@@ -3277,6 +3277,8 @@ export function issuePTLRecipientGrant(
     | {
         disclosure_snapshot_id: string;
         recipient_reference: string;
+        recipient_identity_attested: true;
+        recipient_attestation_reason: string;
         recipient_user_id?: never;
         expires_at: string;
       }
