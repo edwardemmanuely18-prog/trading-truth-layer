@@ -1081,10 +1081,13 @@ class ProviderConnectionsService:
         provider_key = " ".join(str(connection.provider or "").strip().lower().split())
         bridge_endpoint = (
             _mt4_connection_bridge_endpoint(
-                workspace_id=int(workspace_id),
-                connection_id=str(connection.id),
+                workspace_id=int(workspace_id), connection_id=str(connection.id),
             )
             if provider_key in {"metatrader 4", "metatrader4", "mt4"}
+            else _mt5_connection_bridge_endpoint(
+                workspace_id=int(workspace_id), connection_id=str(connection.id),
+            )
+            if provider_key in {"metatrader 5", "metatrader5", "mt5"}
             else None
         )
         bridge_required = mode in {
