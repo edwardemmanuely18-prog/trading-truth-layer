@@ -303,7 +303,7 @@ function ProviderCard({
     : source.configured_connections > 0
       ? "warning"
       : "neutral";
-  const detailHref = detailRoute
+  const detailHref = detailRoute && source.configured_connections > 0
     ? "/workspace/" + workspaceId + "/sources/" + detailRoute + "/" + encodeURIComponent(source.name.toLowerCase())
     : null;
 
@@ -369,7 +369,7 @@ function ProviderCard({
             Open provider <span aria-hidden="true" className="ml-1">→</span>
           </Link>
         ) : (
-          <span className="text-[9px] text-slate-400">No detail route available</span>
+          <span className="text-[9px] text-slate-400">{source.configured_connections > 0 ? "No detail route available" : "Configure a connection to open details"}</span>
         )}
       </div>
     </article>
