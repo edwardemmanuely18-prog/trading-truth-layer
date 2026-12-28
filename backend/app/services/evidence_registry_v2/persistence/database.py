@@ -575,9 +575,16 @@ class DatabaseEvidenceRegistryPersistence(
         provenance_payload: dict[str, Any] | None = None,
         payload_hash: str | None = None,
         evidence_payload_size: int | None = None,
+        db_session: Session | None = None,
     ) -> None:
+        """Persist one canonical record, optionally within an owning request transaction.
 
-        db = self._session()
+        The caller-supplied session is never committed, rolled back or closed here.
+        This lets governed domain services append their own audit event in the same
+        PostgreSQL transaction without resetting workspace RLS context.
+        """
+        owns_session = db_session is None
+        db = db_session or self._session()
 
         try:
             existing = (
@@ -626,14 +633,17 @@ class DatabaseEvidenceRegistryPersistence(
                     "registered_at": model.registered_at,
                 }],
             )
-            db.commit()
+            if owns_session:
+                db.commit()
 
         except Exception:
-            db.rollback()
+            if owns_session:
+                db.rollback()
             raise
 
         finally:
-            db.close()
+            if owns_session:
+                db.close()
 
     def save_many(
         self,
