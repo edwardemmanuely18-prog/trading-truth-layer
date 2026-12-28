@@ -43,6 +43,9 @@ from app.services.evidence_acquisition.desktop_trading_engine.adapters.bridges.m
 from app.services.evidence_acquisition.desktop_trading_engine.adapters.bridges.mt4_persistent_bridge import (
     handle_mt4_persistent_bridge_message,
 )
+from app.services.evidence_acquisition.desktop_trading_engine.adapters.bridges.mt5_persistent_bridge import (
+    handle_mt5_persistent_bridge_message,
+)
 
 from app.services.evidence_acquisition.desktop_trading_engine.adapters.bridges.motivewave_bridge import (
     handle_motivewave_bridge_message,
@@ -517,6 +520,72 @@ def mt4_bridge_transport(
 
     # Backward-compatible transport for already-installed legacy bridges.
     return handle_mt4_bridge_message(message, authorization=authorization)
+
+
+@bridge_router.post(
+    "/mt5-bridge",
+    summary="MT5 Desktop Bridge Transport",
+)
+def mt5_bridge_transport(
+    message: dict,
+    authorization: str | None = Header(default=None, alias="Authorization"),
+    db: Session = Depends(get_db),
+):
+    """Connection-scoped MT5 EA transport; authentication precedes workspace RLS."""
+    if not isinstance(message, dict):
+        return {
+            "protocol_version": "1.0", "request_id": "", "operation": "unknown",
+            "ok": False, "data": None,
+            "error": {"code": "MT5_REQUEST_INVALID", "message": "MT5 bridge request must be a JSON object."},
+        }
+
+    request_id = str(message.get("request_id") or "")
+    operation = str(message.get("operation") or "unknown")
+    header = str(authorization or "").strip()
+    token = header[7:].strip() if header.lower().startswith("bearer ") else ""
+    try:
+        workspace_id = int(message.get("workspace_id"))
+    except (TypeError, ValueError, OverflowError):
+        workspace_id = 0
+    connection_id = str(message.get("connection_id") or "").strip()
+    if workspace_id <= 0 or not connection_id or not 32 <= len(token) <= 256:
+        db.rollback()
+        return {
+            "protocol_version": "1.0", "request_id": request_id, "operation": operation,
+            "ok": False, "data": None,
+            "error": {"code": "MT5_BRIDGE_UNAUTHORIZED", "message": "The MT5 bridge credential or connection identity is invalid."},
+        }
+
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    verified = db.execute(
+        text("""
+            SELECT workspace_id, connection_id
+              FROM public.ttl_mt5_connection_bridge_authenticate_v1(
+                    CAST(:workspace_id AS integer),
+                    CAST(:connection_id AS varchar),
+                    CAST(:token_hash AS varchar(64))
+              )
+        """),
+        {"workspace_id": workspace_id, "connection_id": connection_id, "token_hash": token_hash},
+    ).mappings().first()
+    if (
+        not verified
+        or int(verified["workspace_id"]) != workspace_id
+        or str(verified["connection_id"]) != connection_id
+    ):
+        db.rollback()
+        return {
+            "protocol_version": "1.0", "request_id": request_id, "operation": operation,
+            "ok": False, "data": None,
+            "error": {"code": "MT5_BRIDGE_UNAUTHORIZED", "message": "The MT5 bridge credential or connection identity is invalid."},
+        }
+
+    set_rls_context(db, workspace_id=int(verified["workspace_id"]))
+    return handle_mt5_persistent_bridge_message(
+        message, authorization=authorization, db=db,
+        workspace_id=int(verified["workspace_id"]),
+        connection_id=str(verified["connection_id"]),
+    )
 
 
 @bridge_router.post(
