@@ -168,3 +168,16 @@ def test_internal_operations_migration_does_not_enable_attachment_uploads():
     context = (BACKEND_ROOT / "app/core/rls_context.py").read_text()
     assert "feedback_investigate_access" in context
     assert "feedback_investigate_access=investigate_access" in context
+
+
+def test_operations_detail_projection_includes_versioned_customer_form_labels_and_answers():
+    service = (BACKEND_ROOT / "app/services/feedback_centre_v1/service.py").read_text(encoding="utf-8")
+    forms = (BACKEND_ROOT / "app/services/feedback_centre_v1/forms.py").read_text(encoding="utf-8")
+    start = service.index("def get_platform_feedback_item(")
+    end = service.index("\\ndef update_platform_feedback_triage(", start)
+    projection = service[start:end]
+    assert "get_feedback_form_catalogue(active_type_codes={item.feedback_type_code})" in projection
+    assert '"form_display_name": form["display_name"] if form else None' in projection
+    assert '"form_answers": dict(item.form_answers_json or {})' in projection
+    assert '"form_answer_labels": {field["key"]: field["label"] for field in form_fields}' in projection
+    assert '"positive_feedback"' in forms and '"What worked well?"' in forms
