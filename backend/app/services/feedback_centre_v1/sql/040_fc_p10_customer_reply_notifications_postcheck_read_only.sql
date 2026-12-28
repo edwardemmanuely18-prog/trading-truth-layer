@@ -47,6 +47,7 @@ BEGIN
      AND m.visibility_class='CUSTOMER_VISIBLE'
      AND m.author_user_id<>i.submitter_user_id
      AND i.allow_contact IS TRUE
+     AND i.contact_channel='IN_APP'
      AND NOT EXISTS (
        SELECT 1 FROM public.ttl_notification_event_receipts_v2 r
         WHERE r.scope_kind='WORKSPACE'
@@ -71,6 +72,7 @@ BEGIN
      AND m.visibility_class='CUSTOMER_VISIBLE'
      AND m.author_user_id<>i.submitter_user_id
      AND i.allow_contact IS TRUE
+     AND i.contact_channel='IN_APP'
      AND COALESCE(wp.notifications_enabled,true)
      AND COALESCE(wp.in_app_enabled,true)
      AND COALESCE(up.in_app_enabled,true)
