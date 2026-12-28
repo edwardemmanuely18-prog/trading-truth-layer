@@ -75,6 +75,7 @@ from app.services.public_report_verification_v2.report_publication_approval impo
 from app.services.public_report_verification_v2.source_adapters import (
     PTLNonClaimReportAdapter,
     PublicReportSourceAdapterError,
+    PublicReportSourceUnavailable,
 )
 from app.services.public_report_verification_v2.service import public_report_verification_enabled
 from app.services.public_trust_layer_v2.commercial_entitlements import (
@@ -687,8 +688,21 @@ def get_ptl_private_distribution_eligible_reports(
             "workspace_id": workspace_id,
             "eligibility_basis": "THREE_GATE_REPORT_PUBLICATION_AND_CURRENT_AIV2_VERIFICATION",
         }
-    except (PTLReportReviewError, PublicReportSourceAdapterError) as exc:
-        _raise_governance_error(exc)
+    except PTLReportReviewError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "ptl_distribution_review_unavailable", "message": "The report-publication approval ledger is temporarily unavailable."},
+        ) from exc
+    except PublicReportSourceUnavailable as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "ptl_distribution_aiv2_unavailable", "message": "The exact AIV2 record could not be verified at this time."},
+        ) from exc
+    except PublicReportSourceAdapterError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "ptl_distribution_source_rejected", "message": str(exc)},
+        ) from exc
 
 
 @router.get("/recipient-file-distribution/grants")
