@@ -17,6 +17,7 @@ from .connectors import (
     BaseConnector,
     ConnectorConfiguration,
 )
+from .exceptions import ConnectionError as UEAConnectionError
 from .translators import BaseTranslator
 
 
@@ -94,6 +95,38 @@ class DesktopConnector(BaseConnector):
         """
 
         return self.adapter.acquire()
+
+    def synchronize(self):
+        """
+        Synchronize with one bounded MT5 stale-session recovery.
+
+        BaseConnector checks liveness immediately before acquisition. A
+        transiently stale MT5 heartbeat clears the bridge's cached session
+        and causes that preflight check to raise ConnectionError. For MT5
+        only, perform one fresh client handshake using the adapter's existing
+        connection-scoped bridge credential, then retry synchronization once.
+
+        The bridge handshake can only reattach to an already-active EA session
+        for this Provider Connection. It does not create a terminal session,
+        perform broker login, or accept/store broker credentials. All other
+        providers and all non-liveness failures retain the base behavior.
+        """
+
+        try:
+            return super().synchronize()
+        except UEAConnectionError as exc:
+            provider = "".join(str(self.provider_name or "").casefold().split())
+            stale_preflight = str(exc) == f"{self.provider_name} connector is not connected."
+            if provider not in {"metatrader5", "mt5"} or not stale_preflight:
+                raise
+
+            # MT5Bridge.connect() performs a connection-scoped handshake.
+            # The server returns the existing live EA session, if available.
+            self.connect()
+
+            # Deliberately outside the try block: no second reconnect attempt
+            # is possible if the retried preflight check still reports stale.
+            return super().synchronize()
 
     # ==============================================================
     # Convenience
