@@ -1374,7 +1374,15 @@ int OnInit()
        );
 
     Print(
-       "[TTL MT4 BRIDGE] Starting. heartbeat=",
+       "[TTL MT4 BRIDGE] Starting connection=",
+       (
+          StringLen(ConnectionName) > 0
+          ? ConnectionName
+          : ConnectionId
+       ),
+       " environment=",
+       Environment,
+       " heartbeat=",
        effective_heartbeat_seconds,
        "s poll=",
        effective_poll_seconds,
