@@ -208,12 +208,18 @@ export default function EvidenceAcquisitionDiagnosticsPage() {
           <div className="mb-3">
             <p className="text-[9px] font-bold uppercase tracking-[0.18em] text-slate-400">Runtime components</p>
             <h2 className="mt-1 text-base font-semibold tracking-tight text-slate-950">Engine registration and readiness</h2>
-            <p className="mt-1 text-xs leading-5 text-slate-500">Supported identity counts describe catalogues. Registered and healthy flags describe process-local engine state.</p>
+            <p className="mt-1 text-xs leading-5 text-slate-500">Catalogue support, engine-native registry entries, central runtime records and workspace connections are separate signals.</p>
           </div>
           <div className="grid gap-3 lg:grid-cols-3">
             {ENGINES.map((engine) => {
               const check = diagnostics?.engine_checks.find((item) => item.engine === engine.key);
               const summary = overview?.engines[engine.key];
+              const engineRows = (overview?.provider_definitions ?? []).filter((item) => {
+                const normalized = item.engine.toLowerCase();
+                if (engine.key === "desktop") return ["desktop", "desktop_trading", "desktop_trading_engine"].includes(normalized);
+                if (engine.key === "gateway") return ["gateway", "gateway_engine", "gateway_trading_engine"].includes(normalized);
+                return ["financial", "financial_engine"].includes(normalized);
+              });
               return (
                 <article key={engine.key} className="flex min-w-0 flex-col rounded-xl border border-slate-200 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
                   <div className="flex flex-wrap items-start justify-between gap-2">
@@ -226,7 +232,10 @@ export default function EvidenceAcquisitionDiagnosticsPage() {
                   <p className="mt-2 min-h-8 text-[10px] leading-4 text-slate-500">{engine.description}</p>
                   <div className="mt-4 grid grid-cols-2 gap-2">
                     <MiniMetric label="Supported identities" value={count(catalogueByEngine[engine.key])} />
-                    <MiniMetric label="Runtime providers" value={count(check?.provider_count)} />
+                    <MiniMetric label="Engine registry entries" value={count(engineRows.filter((item) => item.engine_registry_registered).length)} />
+                    <MiniMetric label="Central runtime records" value={count(engineRows.filter((item) => item.registry_registered).length)} />
+                    <MiniMetric label="Certified adapters" value={count(engineRows.filter((item) => item.certified).length)} />
+                    <MiniMetric label="Engine health providers" value={count(check?.provider_count)} />
                     <MiniMetric label="Configured connections" value={count(summary?.configured_connections)} />
                     <MiniMetric label="Connected" value={count(summary?.connected_connections)} />
                     <MiniMetric label="Healthy" value={count(summary?.healthy_connections)} />
