@@ -53,9 +53,14 @@ BEGIN
      OR NOT has_column_privilege('ttl_app_runtime','public.ttl_platform_notifications_v2','recipient_state','UPDATE')
      OR has_table_privilege('ttl_app_runtime','public.ttl_platform_notifications_v2','INSERT')
      OR has_table_privilege('ttl_app_runtime','public.ttl_platform_notifications_v2','DELETE')
-     OR NOT has_function_privilege(
+     OR has_function_privilege(
        'ttl_app_runtime',
        'public.ttl_feedback_notifications_publish_submission_v2(uuid)',
+       'EXECUTE'
+     )
+     OR has_function_privilege(
+       'ttl_app_runtime',
+       'public.ttl_feedback_notifications_after_event_v2()',
        'EXECUTE'
      ) THEN
     RAISE EXCEPTION 'FC_P09_PLATFORM_NOTIFICATIONS_POSTCHECK_FAILED';
