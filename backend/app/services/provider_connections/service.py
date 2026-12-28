@@ -8574,6 +8574,7 @@ class ProviderConnectionsService:
             ),
             workspace_id=int(workspace_id),
             connection_id=str(connection.id),
+            connection_name=str(connection.connection_name),
             template_path=definition.template_path,
         )
         safe_name = "".join(
