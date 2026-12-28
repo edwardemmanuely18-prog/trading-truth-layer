@@ -198,8 +198,36 @@ $function$;
 
 ALTER FUNCTION public.ttl_feedback_notifications_publish_submission_v2(uuid)
   OWNER TO neondb_owner;
-REVOKE ALL ON FUNCTION public.ttl_feedback_notifications_publish_submission_v2(uuid) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.ttl_feedback_notifications_publish_submission_v2(uuid)
-  TO ttl_app_runtime;
+REVOKE ALL ON FUNCTION public.ttl_feedback_notifications_publish_submission_v2(uuid)
+  FROM PUBLIC, ttl_app_runtime;
+
+-- Bind publication to the canonical submission event in the same database
+-- transaction. A later application failure cannot strand a committed feedback
+-- record without its staff inbox notifications.
+CREATE FUNCTION public.ttl_feedback_notifications_after_event_v2()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path TO 'pg_catalog', 'public'
+SET statement_timeout TO '10s'
+AS $function$
+BEGIN
+  IF NEW.event_code='SUBMITTED' THEN
+    PERFORM public.ttl_feedback_notifications_publish_submission_v2(NEW.feedback_id);
+  END IF;
+  RETURN NEW;
+END
+$function$;
+
+ALTER FUNCTION public.ttl_feedback_notifications_after_event_v2()
+  OWNER TO neondb_owner;
+REVOKE ALL ON FUNCTION public.ttl_feedback_notifications_after_event_v2()
+  FROM PUBLIC, ttl_app_runtime;
+
+CREATE TRIGGER trg_ttl_feedback_notifications_after_submission_v2
+AFTER INSERT ON public.ttl_feedback_events_v1
+FOR EACH ROW
+WHEN (NEW.event_code='SUBMITTED')
+EXECUTE FUNCTION public.ttl_feedback_notifications_after_event_v2();
 
 COMMIT;
