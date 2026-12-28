@@ -50,9 +50,19 @@ assert.ok(presentation.includes("Registered addresses and official contacts not 
 assert.ok(presentation.includes("Regulatory registration identifiers not available"));
 assert.ok(presentation.includes("Institution-scoped document register not integrated"));
 assert.ok(presentation.includes("Subject-scoped access-role contract not integrated"));
-assert.ok(presentation.includes("Account-holder relationship contract not integrated"));
-assert.ok(presentation.includes("Account configuration contract not integrated"));
-assert.ok(presentation.includes("Account document register not integrated"));
+assert.ok(presentation.includes("Account-holder relationship not present in matched evidence"));
+assert.ok(presentation.includes("Ownership and authorised-party declarations not present in matched evidence"));
+assert.ok(presentation.includes("Formal mandate and permission declarations not present in matched evidence"));
+assert.ok(presentation.includes("Account agreements and document references not present in matched evidence"));
+assert.ok(presentation.includes("Account access-role and administration records not present in matched evidence"));
+assert.ok(presentation.includes("getPTLAccountEvidence(workspaceId, match.subject_id)"));
+assert.ok(presentation.includes('label="Margin mode"'));
+assert.ok(presentation.includes('label="Leverage"'));
+assert.ok(presentation.includes('label="Limited-risk account"'));
+assert.ok(presentation.includes('label="French-risk classification"'));
+assert.ok(presentation.includes('label="Provider account access rights"'));
+assert.ok(presentation.includes("It is not a TTL workspace role, authorized user or ownership declaration."));
+assert.ok(!presentation.includes('<DataField label="Subject record version"'));
 
 assert.ok(presentation.includes("not automatically a legal parent, subsidiary, ownership or control finding"));
 assert.ok(presentation.includes("Independent verification not established"));
