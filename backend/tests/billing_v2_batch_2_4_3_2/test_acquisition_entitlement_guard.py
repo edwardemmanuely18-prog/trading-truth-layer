@@ -47,6 +47,41 @@ def test_adapter_mapping_key_is_engine_scoped():
     assert guard.adapter_resource_key("gateway", "mt5_adapter") == "gateway:mt5_adapter"
 
 
+def test_mt4_requires_exact_source_attested_desktop_adapter_mapping(monkeypatch):
+    monkeypatch.setattr(guard.settings, "TTL_ENTITLEMENTS_V2_ENABLED", True, raising=False)
+    _install_allow_entitlement(monkeypatch)
+    db = MagicMock()
+    db.execute.side_effect = [
+        _Result(first={
+            "engine_key": "desktop_trading",
+            "validation_status": "validated",
+        }),
+        _Result(all_rows=[{
+            "adapter_key": "mt4_adapter",
+            "provider_code": "MetaTrader 4",
+        }]),
+    ]
+
+    result = guard.ensure_acquisition_adapter_access(
+        db,
+        workspace_id=2,
+        engine_key="desktop_trading_engine",
+        provider_code="MetaTrader 4",
+        adapter_key="mt4_adapter",
+    )
+
+    assert result == {
+        "engine_key": "desktop_trading",
+        "adapter_key": "mt4_adapter",
+        "provider_code": "mt4",
+    }
+    assert db.execute.call_args_list[1].args[1] == {
+        "entitlement_key": "feature.evidence.acquisition.engine.desktop_trading",
+        "engine_key": "desktop_trading",
+        "adapter_resource_key": "desktop_trading:mt4_adapter",
+    }
+
+
 def test_ctrader_requires_exact_source_attested_desktop_adapter_mapping(monkeypatch):
     monkeypatch.setattr(guard.settings, "TTL_ENTITLEMENTS_V2_ENABLED", True, raising=False)
     _install_allow_entitlement(monkeypatch)
