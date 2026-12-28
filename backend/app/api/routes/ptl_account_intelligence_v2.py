@@ -1457,11 +1457,67 @@ def get_account_claim_version_investigation_timeline(
                 "episode_windows": [], "temporal_records": [],
             })
             continue
+        safe_window_fields = (
+            "window_type", "starts_at", "ends_at", "timezone", "calendar_code",
+            "boundary_semantics", "methodology_name", "methodology_version",
+            "allow_overlap", "overlap_reason",
+        )
+        safe_record_fields = (
+            "record_type", "title", "description", "source_domain", "source_timezone",
+            "event_time_precision", "epistemic_support", "evidence_condition", "processing_lifecycle",
+        )
+        timestamp_fields = (
+            "event_occurred_at", "effective_from", "effective_to",
+            "observation_period_start", "observation_period_end", "source_published_at",
+            "source_as_of_at", "source_vintage_date", "acquired_at", "registered_at",
+            "processed_at", "analyzed_at",
+        )
+        safe_context_fields = {
+            "calendar_code", "event_category", "market_scope_code", "dimension_code",
+            "methodology_name", "methodology_version", "engine_version", "time_source",
+            "source_timezone", "availability_basis", "revision_number",
+        }
+        windows: list[dict[str, Any]] = []
+        raw_windows = timeline.get("episode_windows", [])
+        for raw in raw_windows[:200] if isinstance(raw_windows, (list, tuple)) else ():
+            if not isinstance(raw, dict):
+                continue
+            item: dict[str, Any] = {}
+            for key in safe_window_fields:
+                value = raw.get(key)
+                if value is not None:
+                    item[key] = value.isoformat() if key in {"starts_at", "ends_at"} and hasattr(value, "isoformat") else _account_safe_value(value)
+            if item.get("window_type") in {"PRE_EVENT", "DURING_EVENT", "POST_EVENT"}:
+                windows.append(item)
+
+        records: list[dict[str, Any]] = []
+        raw_records = timeline.get("temporal_records", [])
+        for raw in raw_records[:200] if isinstance(raw_records, (list, tuple)) else ():
+            if not isinstance(raw, dict):
+                continue
+            item: dict[str, Any] = {}
+            for key in safe_record_fields:
+                if raw.get(key) is not None:
+                    item[key] = _account_safe_value(raw.get(key))
+            for key in timestamp_fields:
+                value = raw.get(key)
+                if value is not None:
+                    item[key] = value.isoformat() if hasattr(value, "isoformat") else _account_safe_value(value)
+            context = raw.get("safe_context_json")
+            if isinstance(context, dict):
+                item["safe_context"] = {
+                    key: _account_safe_value(value)
+                    for key, value in context.items()
+                    if key in safe_context_fields and value is not None and isinstance(value, (str, int, float, bool))
+                }
+            if item:
+                records.append(item)
         output.append({
             "case": case,
-            "temporal_availability": "AVAILABLE" if timeline.get("episode_windows") or timeline.get("temporal_records") else "NO_CANONICAL_TEMPORAL_RECORDS",
-            "episode_windows": _account_safe_value(timeline.get("episode_windows"), max_items=100),
-            "temporal_records": _account_safe_value(timeline.get("temporal_records"), max_items=100),
+            "temporal_availability": "AVAILABLE" if windows or records else "NO_CANONICAL_TEMPORAL_RECORDS",
+            "episode_windows": windows,
+            "temporal_records": records,
+            "notice": "IIS owns episode windows and temporal reconstruction; PTL returns only allowlisted source-owned records and does not infer phases, timestamps or causal relationships.",
         })
     return {
         **identity,
