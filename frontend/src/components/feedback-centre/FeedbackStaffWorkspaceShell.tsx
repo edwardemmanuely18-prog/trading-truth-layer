@@ -10,6 +10,8 @@ import {
   useEffect,
   useMemo,
   useState,
+  type Dispatch,
+  type SetStateAction,
   type ReactNode,
 } from "react";
 import {
@@ -34,8 +36,9 @@ const BASE = "/internal/feedback-operations";
 type StaffWorkspaceContextValue = {
   access: TTLMyStaffAccess;
   refresh: () => Promise<void>;
+  operationsQueueKey: FeedbackOperationsQueueKey;
   selectedFeedbackId: string | null;
-  setSelectedFeedbackId: (feedbackId: string) => void;
+  setSelectedFeedbackId: Dispatch<SetStateAction<string | null>>;
   refreshQueue: () => Promise<void>;
 };
 
@@ -203,11 +206,12 @@ export default function FeedbackStaffWorkspaceShell({ children }: Props) {
     () => access ? {
       access,
       refresh,
+      operationsQueueKey,
       selectedFeedbackId,
       setSelectedFeedbackId,
       refreshQueue,
     } : null,
-    [access, refresh, selectedFeedbackId, refreshQueue],
+    [access, refresh, operationsQueueKey, selectedFeedbackId, refreshQueue],
   );
   const activeCount = (access?.capabilities || []).filter((item) => item.active).length;
   const [feedbackAlerts, setFeedbackAlerts] = useState<PlatformFeedbackNotification[]>([]);
