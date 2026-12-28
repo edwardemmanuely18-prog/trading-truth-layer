@@ -720,7 +720,7 @@ export default function InstitutionalProfilePresentation({
                   <DataField
                     label="Provider account access rights"
                     value={accountEvidence?.provider_account_configuration.provider_access_rights.availability === "AVAILABLE"
-                      ? displayValue(accountEvidence.provider_account_configuration.provider_access_rights.value)
+                      ? displayValue(accountEvidence.provider_account_configuration.provider_access_rights.value).replaceAll("_", " ")
                       : accountEvidence?.provider_account_configuration.provider_access_rights.availability === "CONFLICTING_VALUES"
                         ? "Conflicting evidence" : "Not supplied"}
                     note="Provider-reported access-rights attribute only. It is not a TTL workspace role, authorized user or ownership declaration."
