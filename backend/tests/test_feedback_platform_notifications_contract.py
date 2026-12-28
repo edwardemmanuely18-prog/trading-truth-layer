@@ -189,32 +189,31 @@ def test_customer_visible_staff_replies_publish_safe_workspace_notifications():
 
 
 
-def test_customer_reply_notification_postcheck_accounts_for_contact_consent_and_self_replies():
+def test_customer_reply_notification_postcheck_accounts_for_contact_consent_self_replies_and_channel():
     apply = (FC_SQL / "039_fc_p10_customer_reply_notifications_apply.sql").read_text()
     postcheck = (FC_SQL / "040_fc_p10_customer_reply_notifications_postcheck_read_only.sql").read_text()
     preflight = (FC_SQL / "038_fc_p10_customer_reply_notifications_preflight_read_only.sql").read_text()
 
     assert "i.allow_contact" in apply
-    assert "IF v_allow_contact" in apply
+    assert "v_contact_channel" in apply
+    assert "v_contact_channel='IN_APP'" in apply
     assert "allow_contact" in preflight
-    assert "m.author_user_id<>i.submitter_user_id" in postcheck
+    assert "contact_channel" in preflight
     assert "i.allow_contact IS TRUE" in postcheck
-
-
-
-def test_customer_reply_notification_postcheck_accounts_for_contact_consent_and_self_replies():
-    apply = (FC_SQL / "039_fc_p10_customer_reply_notifications_apply.sql").read_text()
-    postcheck = (FC_SQL / "040_fc_p10_customer_reply_notifications_postcheck_read_only.sql").read_text()
-    preflight = (FC_SQL / "038_fc_p10_customer_reply_notifications_preflight_read_only.sql").read_text()
-
-    assert "i.allow_contact" in apply
-    assert "IF v_allow_contact" in apply
-    assert "allow_contact" in preflight
-    assert "i.allow_contact IS TRUE" in postcheck
+    assert "i.contact_channel='IN_APP'" in postcheck
     assert "m.author_user_id<>i.submitter_user_id" in postcheck
 
     missing_receipts = postcheck.split("SELECT count(*) INTO v_missing_receipts", 1)[1].split(
         "SELECT count(*) INTO v_missing_inbox", 1
     )[0]
-    assert "i.allow_contact IS TRUE" in missing_receipts
-    assert "m.author_user_id<>i.submitter_user_id" in missing_receipts
+    missing_inbox = postcheck.split("SELECT count(*) INTO v_missing_inbox", 1)[1].split(
+        "IF v_trigger_count", 1
+    )[0]
+    for query in (missing_receipts, missing_inbox):
+        assert "i.allow_contact IS TRUE" in query
+        assert "i.contact_channel='IN_APP'" in query
+        assert "m.author_user_id<>i.submitter_user_id" in query
+    assert "wm.membership_status='active'" in missing_inbox
+    assert "COALESCE(wp.notifications_enabled,true)" in missing_inbox
+    assert "COALESCE(wp.in_app_enabled,true)" in missing_inbox
+    assert "COALESCE(up.in_app_enabled,true)" in missing_inbox
