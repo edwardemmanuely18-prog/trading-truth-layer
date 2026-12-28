@@ -28,6 +28,8 @@ import {
   getPTLAccountClaimVersionAssurance,
   getPTLAccountClaimVersionGovernance,
   type PTLAccountEvidenceProjection,
+  type PTLAccountEvidenceSectionCoverage,
+  type PTLAccountEvidenceSectionKey,
   type PTLAccountClaimVersionAnalytics,
   type PTLAccountClaimVersionEvidenceDependencies,
   type PTLAccountClaimVersionTimeline,
@@ -1948,7 +1950,7 @@ function PTLAccountPillarProfileWorkspace({
   const claimEvidenceReferences = Array.isArray(dependencyEvidence.references)
     ? dependencyEvidence.references as Array<Record<string, unknown>>
     : [];
-  const coverageLabel = (key: string) => {
+  const coverageLabel = (key: PTLAccountEvidenceSectionKey) => {
     const item = detailRecord(coverage[key]);
     return `${Number(item.record_count ?? 0)} records · ${item.availability === "AVAILABLE" ? "Available" : "Not found"}`;
   };
@@ -2054,7 +2056,7 @@ function PTLAccountPillarProfileWorkspace({
         </div>
         {Object.keys(coverage).length ? (
           <div className="mt-4 grid gap-2 sm:grid-cols-2">
-            {Object.keys(coverage).map((key) => <div key={key} className="rounded-lg bg-slate-50 p-2"><div className="text-[9px] font-semibold text-slate-600">{formatPresentationText(key)}</div><div className="mt-1 text-[10px]">{coverageLabel(key)}</div></div>)}
+            {(Object.entries(coverage) as Array<[PTLAccountEvidenceSectionKey, PTLAccountEvidenceSectionCoverage]>).map(([key]) => <div key={key} className="rounded-lg bg-slate-50 p-2"><div className="text-[9px] font-semibold text-slate-600">{formatPresentationText(key)}</div><div className="mt-1 text-[10px]">{coverageLabel(key)}</div></div>)}
           </div>
         ) : null}
         {providerSettingRows.length ? (
