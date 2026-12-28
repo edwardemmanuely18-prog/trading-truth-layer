@@ -1077,7 +1077,15 @@ export type PTLAccountEvidenceProjection = {
   }>;
   section_coverage: Partial<Record<PTLAccountEvidenceSectionKey, PTLAccountEvidenceSectionCoverage>>;
   account_type: PTLAccountEvidenceValue;
+  broker: PTLAccountEvidenceValue;
   broker_server: PTLAccountEvidenceValue;
+  provider_account_configuration: {
+    margin_mode: PTLAccountEvidenceValue;
+    leverage: PTLAccountEvidenceValue;
+    limited_risk: PTLAccountEvidenceValue;
+    french_risk: PTLAccountEvidenceValue;
+    provider_access_rights: PTLAccountEvidenceValue;
+  };
   provider_user_evidence_count?: number;
   account_snapshot_evidence_count?: number;
   financial_snapshot_evidence_count?: number;
