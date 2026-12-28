@@ -52,6 +52,34 @@ _UNRESOLVED_SOURCE_ASSIGNMENT_KEYS = frozenset({"assigned_reviewer", "designated
 
 
 def validate_event_envelope(event: ClaimedEvent) -> None:
+    if event.scope_kind == "PLATFORM":
+        if (
+            event.source_domain != "feedback_centre"
+            or event.source_event_type != "FEEDBACK_SUBMITTED"
+            or event.source_entity_type != "feedback_item"
+            or event.recipient_policy_key != "active_feedback_triage_grants"
+            or event.resolver_version != "feedback_platform_grants_v1"
+            or event.actor_kind != "SERVICE"
+            or event.actor_id != "feedback_centre_notification_publisher"
+            or event.severity != "INFO"
+            or event.workspace_id is not None
+            or not re.fullmatch(r"feedback-submitted:[0-9a-fA-F-]{36}", event.source_event_id)
+            or event.idempotency_key != event.source_event_id
+            or event.causation_id != event.source_event_id.split(":", 1)[1]
+            or event.correlation_id != event.source_entity_id
+            or not re.fullmatch(r"[0-9a-fA-F-]{36}", event.source_entity_id)
+            or event.recipient_snapshot_count < 0
+            or event.schema_version != 1
+            or not _SHA256_RE.fullmatch(event.payload_sha256)
+            or not _SHA256_RE.fullmatch(event.recipient_snapshot_sha256)
+            or event.safe_context_json != {}
+            or not event.lease_token
+            or event.fencing_token <= 0
+        ):
+            raise ProjectorFailure("SOURCE_EVENT_INVALID")
+        return
+    if event.workspace_id is None:
+        raise ProjectorFailure("SOURCE_EVENT_INVALID")
     contract = _EVENT_CONTRACTS.get((event.source_domain, event.source_event_type))
     if contract is None:
         raise ProjectorFailure("SOURCE_EVENT_INVALID")
@@ -82,27 +110,6 @@ def validate_event_envelope(event: ClaimedEvent) -> None:
         raise ProjectorFailure("SOURCE_EVENT_INVALID")
     if not event.source_event_id or not event.idempotency_key or not event.resolver_version:
         raise ProjectorFailure("SOURCE_EVENT_INVALID")
-    if event.scope_kind == "PLATFORM":
-        if (
-            event.source_domain != "feedback_centre"
-            or event.source_event_type != "FEEDBACK_SUBMITTED"
-            or event.source_entity_type != "feedback_item"
-            or event.recipient_policy_key != "active_feedback_triage_grants"
-            or event.resolver_version != "feedback_platform_grants_v1"
-            or event.actor_kind != "SERVICE"
-            or event.actor_id != "feedback_centre_notification_publisher"
-            or event.severity != "INFO"
-            or event.workspace_id is not None
-            or not re.fullmatch(r"feedback-submitted:[0-9a-fA-F-]{36}", event.source_event_id)
-            or event.idempotency_key != event.source_event_id
-            or event.causation_id != event.source_event_id.split(":", 1)[1]
-            or event.correlation_id != event.source_entity_id
-            or not re.fullmatch(r"[0-9a-fA-F-]{36}", event.source_entity_id)
-        ):
-            raise ProjectorFailure("SOURCE_EVENT_INVALID")
-        if not event.lease_token or event.fencing_token <= 0:
-            raise ProjectorFailure("SOURCE_EVENT_INVALID")
-        return
     if event.scope_kind != "WORKSPACE" or event.workspace_id is None:
         raise ProjectorFailure("SOURCE_EVENT_INVALID")
     if event.source_domain == "market_environment":
