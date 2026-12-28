@@ -13,7 +13,12 @@ DECLARE
     v_engine_status text;
     v_entitlement_status text;
     v_engine_mapping_status text;
-    v_expected_source_reference text := "Source: https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/185b5c94c0610f4c7ef553f34bd200faa972879e/backend/app/services/evidence_acquisition/desktop_trading_engine/adapters/mt4_adapter.py\nSHA-256: 78aed16c1a7ec124cac46691584c90f82ce4031d14c8fbff8adde64d32ffcc5f\nCI: https://github.com/edwardemmanuely18-prog/trading-truth-layer/actions/runs/52249146890\nEvidence: 232/232 Provider Connections regression tests passed, including test_mt4_adapter_completes_desktop_to_uea_pipeline_without_persisting. The deterministic MT4 bridge fixture traversed MT4Adapter, DesktopEvidencePackage validation, RawEvidence adaptation, UEA registry, provenance, canonicalization, validation and publication. Fixture persistence was disabled (persist=False).\nOwner authorization: formal MT4 adapter certification and additive Desktop Trading Engine commercial adapter mapping approved 2026-12-28.\nLive-domain acceptance: pending; first production synchronization remains a separate operational acceptance check.";
+    v_expected_source_reference text := $mt4_source$Source: https://github.com/edwardemmanuely18-prog/trading-truth-layer/blob/185b5c94c0610f4c7ef553f34bd200faa972879e/backend/app/services/evidence_acquisition/desktop_trading_engine/adapters/mt4_adapter.py
+SHA-256: 78aed16c1a7ec124cac46691584c90f82ce4031d14c8fbff8adde64d32ffcc5f
+CI: https://github.com/edwardemmanuely18-prog/trading-truth-layer/actions/runs/52249146890
+Evidence: 232/232 Provider Connections regression tests passed, including test_mt4_adapter_completes_desktop_to_uea_pipeline_without_persisting. The deterministic MT4 bridge fixture traversed MT4Adapter, DesktopEvidencePackage validation, RawEvidence adaptation, UEA registry, provenance, canonicalization, validation and publication. Fixture persistence was disabled (persist=False).
+Owner authorization: formal MT4 adapter certification and additive Desktop Trading Engine commercial adapter mapping approved 2026-12-28.
+Live-domain acceptance: pending; first production synchronization remains a separate operational acceptance check.$mt4_source$;
     v_adapter_id uuid;
 BEGIN
     SELECT validation_status
@@ -49,6 +54,19 @@ BEGIN
         RAISE EXCEPTION
             'MT4 certification blocked: existing desktop_trading engine resource mapping is not validated (status=%).',
             v_engine_mapping_status;
+    END IF;
+
+    -- Refuse a second provider-code alias under this engine. This keeps
+    -- automatic adapter resolution unambiguous and leaves existing rows alone.
+    IF EXISTS (
+        SELECT 1
+          FROM public.ttl_acquisition_adapters_v2
+         WHERE engine_key = 'desktop_trading'
+           AND provider_code = 'mt4'
+           AND adapter_key <> 'mt4_adapter'
+    ) THEN
+        RAISE EXCEPTION
+            'MT4 certification blocked: a different adapter key already claims provider_code=mt4. No existing row was changed.';
     END IF;
 
     -- Refuse to overwrite any existing row with a different provider,
