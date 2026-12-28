@@ -263,6 +263,7 @@ BEGIN
           AND e.workspace_id=v_item.workspace_id
           AND e.event_code='SUBMITTED'
           AND e.actor_kind='CUSTOMER'
+          AND e.actor_user_id=v_item.submitter_user_id
           AND e.visibility_class='CUSTOMER_VISIBLE'
      ) THEN
     RAISE EXCEPTION 'NOTIFICATIONS_PLATFORM_CANONICAL_SUBMISSION_EVENT_NOT_FOUND' USING ERRCODE='23514';
