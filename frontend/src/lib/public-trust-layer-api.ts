@@ -3330,7 +3330,7 @@ export type PTLRecipientRegistration = {
   external_registry_reference: string | null;
   audience_class: PTLRecipientRegistryAudienceClass;
   lifecycle_state: PTLRecipientRegistrationState;
-  identity_assurance_level: "DECLARED" | "DOCUMENTED" | "REGISTRY_CONFIRMED";
+  identity_assurance_level: "DECLARED" | "DOCUMENTED" | "REGISTRY_CONFIRMED" | "APPROVER_ATTESTED";
   evidence_source_type: string | null;
   evidence_version: number | null;
   evidence_reference_fingerprint: string | null;
