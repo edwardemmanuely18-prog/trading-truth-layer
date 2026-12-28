@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 from datetime import datetime
+import re
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, File, Form, UploadFile
+from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
@@ -21,6 +23,7 @@ from app.services.artifact_integrity_v2.public_verification import (
 )
 from app.core.db import get_db
 from app.api.artifact_integrity_dependencies import get_artifact_integrity_db
+from app.services.artifact_integrity_v2.request_bootstrap import get_ptl_artifact_integrity_runtime
 from app.models.workspace_member_access_assignment import WorkspaceMemberAccessAssignment
 from app.services.public_report_verification_v2.report_publication_approval import (
     _require_workspace_owner_assignment,
@@ -70,6 +73,14 @@ from app.services.public_trust_layer_v2.services.recipient_registry_service impo
     verify_recipient_registration,
     suspend_recipient_registration,
     revoke_recipient_registration,
+)
+
+from app.services.public_trust_layer_v2.services.recipient_registry_evidence_service import (
+    MAX_RECIPIENT_IDENTITY_DOCUMENT_BYTES,
+    register_recipient_identity_document,
+    list_recipient_identity_documents,
+    load_recipient_identity_document,
+    reject_recipient_identity_document,
 )
 
 router = APIRouter(prefix="/workspaces/{workspace_id}/public-trust-layer", tags=["Public Trust Layer Governance"])
@@ -410,6 +421,11 @@ def post_ptl_recipient_registration_verify(
     db: Session = Depends(get_db),
     access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.recipient_registry.registrations.verify")),
 ):
+    if payload.evidence_source_type != "EVIDENCE_REGISTRY":
+        raise HTTPException(
+            status_code=422,
+            detail="Use the documentary verification operation for uploaded identity documents.",
+        )
     try:
         return verify_recipient_registration(
             db,
@@ -422,6 +438,44 @@ def post_ptl_recipient_registration_verify(
             evidence_version=payload.evidence_version,
             evidence_sha256=payload.evidence_sha256,
             reason=payload.reason,
+        )
+    except (PTLGovernanceNotFound, PTLGovernanceConflict, PTLGovernanceValidationError) as exc:
+        _raise_governance_error(exc)
+
+
+@router.post("/recipient-registry/registrations/{registration_id}/verify-documentary")
+def post_ptl_recipient_registration_verify_documentary(
+    workspace_id: int,
+    registration_id: UUID,
+    payload: PTLRecipientRegistrationVerify,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.recipient_registry.registrations.verify")),
+    integrity_runtime=Depends(get_ptl_artifact_integrity_runtime),
+):
+    if payload.evidence_source_type != "DOCUMENTARY_EVIDENCE":
+        raise HTTPException(
+            status_code=422,
+            detail="This operation accepts only governed documentary identity evidence.",
+        )
+    if payload.identity_assurance_level != "DOCUMENTED":
+        raise HTTPException(
+            status_code=422,
+            detail="Uploaded documentary evidence may establish DOCUMENTED assurance only.",
+        )
+    try:
+        return verify_recipient_registration(
+            db,
+            workspace_id=workspace_id,
+            registration_id=registration_id,
+            actor_user_id=access.user_id,
+            identity_assurance_level=payload.identity_assurance_level,
+            evidence_source_type=payload.evidence_source_type,
+            evidence_reference=payload.evidence_reference,
+            evidence_version=payload.evidence_version,
+            evidence_sha256=payload.evidence_sha256,
+            reason=payload.reason,
+            documentary_identity_attested=payload.documentary_identity_attested,
+            integrity_runtime=integrity_runtime,
         )
     except (PTLGovernanceNotFound, PTLGovernanceConflict, PTLGovernanceValidationError) as exc:
         _raise_governance_error(exc)
@@ -465,6 +519,116 @@ def post_ptl_recipient_registration_revoke(
         )
     except (PTLGovernanceNotFound, PTLGovernanceConflict, PTLGovernanceValidationError) as exc:
         _raise_governance_error(exc)
+
+
+@router.post("/recipient-registry/registrations/{registration_id}/documents", status_code=201)
+async def post_ptl_recipient_identity_document(
+    workspace_id: int,
+    registration_id: UUID,
+    file: UploadFile = File(...),
+    reason: str = Form(..., min_length=1, max_length=2000),
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.recipient_registry.registrations.create")),
+    integrity_runtime=Depends(get_ptl_artifact_integrity_runtime),
+):
+    """Preserve one recipient identity document as immutable, hash-verified evidence."""
+    try:
+        content = await file.read(MAX_RECIPIENT_IDENTITY_DOCUMENT_BYTES + 1)
+        if len(content) > MAX_RECIPIENT_IDENTITY_DOCUMENT_BYTES:
+            raise PTLGovernanceValidationError("The identity document exceeds the 20 MiB upload limit.")
+        return register_recipient_identity_document(
+            db,
+            workspace_id=workspace_id,
+            registration_id=registration_id,
+            actor_user_id=access.user_id,
+            file_name=str(file.filename or ""),
+            media_type=str(file.content_type or ""),
+            content=content,
+            reason=reason,
+            integrity_runtime=integrity_runtime,
+        )
+    except (PTLGovernanceNotFound, PTLGovernanceConflict, PTLGovernanceValidationError) as exc:
+        _raise_governance_error(exc)
+    finally:
+        await file.close()
+
+
+@router.get("/recipient-registry/registrations/{registration_id}/documents")
+def get_ptl_recipient_identity_documents(
+    workspace_id: int,
+    registration_id: UUID,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.recipient_registry.registrations.list")),
+    _page_gate=Depends(_PTL_GOVERNANCE_PAGE),
+):
+    """List metadata only; never expose storage references or original bytes."""
+    try:
+        return list_recipient_identity_documents(
+            db, workspace_id=workspace_id, registration_id=registration_id
+        )
+    except (PTLGovernanceNotFound, PTLGovernanceConflict, PTLGovernanceValidationError) as exc:
+        _raise_governance_error(exc)
+
+
+@router.get("/recipient-registry/registrations/{registration_id}/documents/{canonical_evidence_id}/download")
+def download_ptl_recipient_identity_document(
+    workspace_id: int,
+    registration_id: UUID,
+    canonical_evidence_id: str,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.recipient_registry.registrations.verify")),
+    integrity_runtime=Depends(get_ptl_artifact_integrity_runtime),
+):
+    """Reviewer-only document inspection; bytes are returned after signed-manifest and hash verification."""
+    try:
+        artifact = load_recipient_identity_document(
+            db,
+            workspace_id=workspace_id,
+            registration_id=registration_id,
+            canonical_evidence_id=canonical_evidence_id,
+            integrity_runtime=integrity_runtime,
+            actor_user_id=access.user_id,
+        )
+    except (PTLGovernanceNotFound, PTLGovernanceConflict, PTLGovernanceValidationError) as exc:
+        _raise_governance_error(exc)
+
+    safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", artifact["file_name"])[:160] or "identity-document"
+    return Response(
+        content=artifact["content"],
+        media_type=artifact["media_type"],
+        headers={
+            "Content-Disposition": f'attachment; filename="{safe_name}"',
+            "Cache-Control": "private, no-store, max-age=0",
+            "Pragma": "no-cache",
+            "X-Content-Type-Options": "nosniff",
+            "X-PTL-Document-Integrity": "VERIFIED",
+            "X-PTL-External-Access": "disabled",
+        },
+    )
+
+
+@router.post("/recipient-registry/registrations/{registration_id}/documents/{canonical_evidence_id}/reject")
+def post_ptl_recipient_identity_document_reject(
+    workspace_id: int,
+    registration_id: UUID,
+    canonical_evidence_id: str,
+    payload: PTLRecipientRegistrationTransition,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.recipient_registry.registrations.verify")),
+):
+    """Archive an unsuitable registry projection; preserved original bytes are never deleted."""
+    try:
+        return reject_recipient_identity_document(
+            db,
+            workspace_id=workspace_id,
+            registration_id=registration_id,
+            canonical_evidence_id=canonical_evidence_id,
+            actor_user_id=access.user_id,
+            reason=payload.reason,
+        )
+    except (PTLGovernanceNotFound, PTLGovernanceConflict, PTLGovernanceValidationError) as exc:
+        _raise_governance_error(exc)
+
 
 class PTLArtifactPublicVerificationIssue(BaseModel):
     model_config = ConfigDict(extra="forbid")
