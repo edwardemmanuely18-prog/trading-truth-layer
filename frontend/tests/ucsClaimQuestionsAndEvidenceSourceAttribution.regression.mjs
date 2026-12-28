@@ -89,21 +89,21 @@ const requirement = (overrides = {}) => ({
 const providerOnly = contractSourceTreatment(requirement({
   source_engines: ["DESKTOP_TRADING_ENGINE", "GATEWAY_ENGINE"],
 }));
-check(providerOnly.label === "PROVIDER CONNECTIONS ELIGIBLE", "provider engine eligibility is attributed to Provider Connections");
+check(providerOnly.label === "PROVIDER ENGINE ELIGIBILITY", "provider engine eligibility is identified independently");
 check(providerOnly.detail.includes("Desktop Trading Engine") && providerOnly.detail.includes("Gateway Engine"), "provider source-engine names are shown");
 check(!providerOnly.label.includes("IEC"), "provider-only requirements are not attributed to IEC");
 
 const iecOnly = contractSourceTreatment(requirement({
   source_adapter_families: ["INSTITUTIONAL_SOURCE_ADAPTER"],
 }));
-check(iecOnly.label === "IEC ADAPTER ELIGIBLE", "IEC-only adapter eligibility is identified independently");
+check(iecOnly.label === "IEC MAPPING CANDIDATE", "IEC-only adapter eligibility is identified independently");
 check(iecOnly.detail.includes("approved exact requirement mapping"), "IEC route description retains the approved exact mapping guard");
 
 const dualRoute = contractSourceTreatment(requirement({
   source_engines: ["FINANCIAL_ENGINE"],
   source_adapter_families: ["INSTITUTIONAL_SOURCE_ADAPTER"],
 }));
-check(dualRoute.label === "PROVIDER CONNECTIONS ELIGIBLE + IEC ADAPTER ELIGIBLE", "a requirement eligible through both acquisition paths shows both paths");
+check(dualRoute.label === "PROVIDER ENGINE ELIGIBILITY + IEC MAPPING CANDIDATE", "a requirement with both declared paths shows both paths");
 check(dualRoute.detail.includes("does not mean evidence was acquired through IEC"), "dual-route eligibility is not confused with actual acquisition");
 
 const noRoute = contractSourceTreatment(requirement({ source_engines: [], source_adapter_families: [] }));
