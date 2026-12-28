@@ -724,9 +724,10 @@ def get_ptl_private_report_distribution_grants(
     commercial_entitlement_access_1: V2WorkspaceAuthorization = Depends(_PTL_GOVERNANCE_PAGE),
 ):
     try:
+        # Keep legacy request/approval rows visible as retired audit history.
+        # Only DIRECT_AUTHORIZED records are valid under the post-cutover consumer.
         return list_file_access_requests(
-            db, workspace_id=workspace_id,
-            request_status="DIRECT_AUTHORIZED", limit=limit,
+            db, workspace_id=workspace_id, limit=limit,
         )
     except PTLFileAccessError as exc:
         _raise_file_access_error(exc)
