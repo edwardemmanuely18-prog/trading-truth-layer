@@ -382,7 +382,6 @@ export default function FeedbackOperationsWorkbench() {
                     </dl>
                   </section>
                 ) : null}
-                </div>
               </div>
 
               <div className="grid gap-5 lg:grid-cols-2">
