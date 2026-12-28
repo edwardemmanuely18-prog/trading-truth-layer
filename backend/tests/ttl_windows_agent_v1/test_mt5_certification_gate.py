@@ -131,15 +131,19 @@ def test_live_provider_connections_uses_native_mt5_bridge_without_removing_share
         Path(__file__).resolve().parents[2] / "app" / "main.py"
     ).read_text(encoding="utf-8")
     assert "ttl_windows_agent_mt5_live_router" not in main_source
-    assert '"/mt5-bridge"' in Path(
-        __file__).resolve().parents[2] / "app" / "api" / "routes" / "evidence_acquisition.py"
+    evidence_route_source = (
+        Path(__file__).resolve().parents[2]
+        / "app" / "api" / "routes" / "evidence_acquisition.py"
     ).read_text(encoding="utf-8")
+    assert '"/mt5-bridge"' in evidence_route_source
     assert "handle_mt5_persistent_bridge_message" in evidence_acquisition.__dict__
     assert "Windows Agent" not in main_source
     assert "WindowsAgent" not in main_source
-    assert "desktop-agent-binding" in Path(
-        __file__).resolve().parents[2] / "app" / "api" / "routes" / "provider_connections.py"
+    provider_route_source = (
+        Path(__file__).resolve().parents[2]
+        / "app" / "api" / "routes" / "provider_connections.py"
     ).read_text(encoding="utf-8")
+    assert "desktop-agent-binding" in provider_route_source
     # Shared Windows Agent endpoints remain mounted for providers that use them.
     assert "ttl_windows_agent_v1" in main_source or "windows_agent" in main_source.lower()
 
