@@ -193,3 +193,26 @@ def test_platform_feedback_audit_write_uses_one_shot_scoped_rls_flag():
     assert "provenance_scope=\"PLATFORM\"" in writer
     assert "set_rls_feedback_platform_audit_context(db, event_type=event_type, enabled=False)" in writer
     assert "finally:" in writer
+
+
+
+def test_platform_audit_service_writer_does_not_require_audit_select_policy():
+    audit_service = (BACKEND_ROOT / "app/services/audit_service.py").read_text(encoding="utf-8")
+    start = audit_service.index("def log_audit_event_without_returning(")
+    writer = audit_service[start:]
+    assert "INSERT INTO public.audit_events" in writer
+    assert "db.execute(" in writer
+    sql_start = writer.index("INSERT INTO public.audit_events")
+    sql_end = writer.index('"""', sql_start)
+    sql_statement = writer[sql_start:sql_end]
+    assert "RETURNING" not in sql_statement.upper()
+    assert "provenance_scope" in writer
+    assert "_resolve_provenance_scope(workspace_id, provenance_scope)" in writer
+    assert "_safe_json(metadata)" in writer
+
+    service = (BACKEND_ROOT / "app/services/feedback_centre_v1/service.py").read_text(encoding="utf-8")
+    start = service.index("def _audit_platform_feedback_action(")
+    end = service.index("\ndef get_platform_feedback_item(", start)
+    operation_audit = service[start:end]
+    assert "log_audit_event_without_returning(" in operation_audit
+    assert "log_audit_event(" not in operation_audit
