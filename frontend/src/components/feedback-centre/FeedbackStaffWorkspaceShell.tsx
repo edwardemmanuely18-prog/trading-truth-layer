@@ -18,6 +18,12 @@ import {
 } from "@/lib/platform-ttl-staff-access-api";
 import { formatFeedbackUtcDateTime } from "@/lib/feedback-centre-time";
 import {
+  listFeedbackOperationsQueue,
+  type FeedbackOperationsQueueItem,
+  type FeedbackOperationsQueueKey,
+} from "@/lib/platform-feedback-operations-api";
+import { feedbackPriorityLabel, feedbackWorkflowStatusLabel } from "@/lib/feedback-centre-presentation";
+import {
   getPlatformFeedbackNotifications,
   updatePlatformFeedbackNotification,
   type PlatformFeedbackNotification,
@@ -28,6 +34,9 @@ const BASE = "/internal/feedback-operations";
 type StaffWorkspaceContextValue = {
   access: TTLMyStaffAccess;
   refresh: () => Promise<void>;
+  selectedFeedbackId: string | null;
+  setSelectedFeedbackId: (feedbackId: string) => void;
+  refreshQueue: () => Promise<void>;
 };
 
 const StaffWorkspaceContext = createContext<StaffWorkspaceContextValue | null>(null);
@@ -142,6 +151,39 @@ export default function FeedbackStaffWorkspaceShell({ children }: Props) {
   ];
 
   const normalizedPath = pathname.replace(/\/$/, "") || BASE;
+  const isOperationsPath = normalizedPath === BASE + "/operations" || normalizedPath.startsWith(BASE + "/operations/");
+  const [operationsQueueKey, setOperationsQueueKey] = useState<FeedbackOperationsQueueKey>("new");
+  const [operationsQueue, setOperationsQueue] = useState<FeedbackOperationsQueueItem[]>([]);
+  const [operationsQueueLoading, setOperationsQueueLoading] = useState(false);
+  const [operationsQueueError, setOperationsQueueError] = useState<string | null>(null);
+  const [selectedFeedbackId, setSelectedFeedbackId] = useState<string | null>(null);
+  const refreshQueue = useCallback(async () => {
+    if (!canOpenOperations || !isOperationsPath) return;
+    setOperationsQueueLoading(true);
+    setOperationsQueueError(null);
+    try {
+      const rows = await listFeedbackOperationsQueue(operationsQueueKey);
+      setOperationsQueue(rows);
+      setSelectedFeedbackId((current) =>
+        current && rows.some((row) => row.feedback_id === current) ? current : null,
+      );
+    } catch (cause) {
+      setOperationsQueueError(
+        cause instanceof Error ? cause.message : "The feedback queue could not be loaded.",
+      );
+    } finally {
+      setOperationsQueueLoading(false);
+    }
+  }, [canOpenOperations, isOperationsPath, operationsQueueKey]);
+  useEffect(() => {
+    if (isOperationsPath && canOpenOperations) {
+      void refreshQueue();
+    } else {
+      setOperationsQueue([]);
+      setSelectedFeedbackId(null);
+    }
+  }, [canOpenOperations, isOperationsPath, refreshQueue]);
+
   let sectionAllowed = true;
   let blockedSection = "";
   if (normalizedPath === BASE + "/operations" || normalizedPath.startsWith(BASE + "/operations/")) {
@@ -158,8 +200,14 @@ export default function FeedbackStaffWorkspaceShell({ children }: Props) {
   }
 
   const contextValue = useMemo(
-    () => access ? { access, refresh } : null,
-    [access, refresh],
+    () => access ? {
+      access,
+      refresh,
+      selectedFeedbackId,
+      setSelectedFeedbackId,
+      refreshQueue,
+    } : null,
+    [access, refresh, selectedFeedbackId, refreshQueue],
   );
   const activeCount = (access?.capabilities || []).filter((item) => item.active).length;
   const [feedbackAlerts, setFeedbackAlerts] = useState<PlatformFeedbackNotification[]>([]);
@@ -361,7 +409,7 @@ export default function FeedbackStaffWorkspaceShell({ children }: Props) {
 
         <div className="mx-auto grid max-w-[1680px] gap-5 px-4 py-5 sm:px-7 lg:grid-cols-[250px_minmax(0,1fr)] lg:gap-7 lg:px-10 lg:py-7">
           <aside className="min-w-0">
-            <div className="rounded-2xl border border-slate-200 bg-white p-3 shadow-sm lg:sticky lg:top-5">
+            <div className="rounded-2xl border border-slate-200 bg-white p-3 shadow-sm lg:sticky lg:top-5 lg:max-h-[calc(100vh-2.5rem)] lg:overflow-y-auto">
               <div className="px-3 pb-2 pt-1 text-[10px] font-bold uppercase tracking-[0.16em] text-slate-400">
                 Workspace navigation
               </div>
@@ -387,8 +435,93 @@ export default function FeedbackStaffWorkspaceShell({ children }: Props) {
                   );
                 })}
               </nav>
+              {isOperationsPath && canOpenOperations ? (
+                <section aria-label="Operations queue" className="mt-4 border-t border-slate-200 pt-4">
+                  <div className="flex items-start justify-between gap-2 px-2">
+                    <div className="min-w-0">
+                      <h2 className="text-sm font-semibold text-slate-900">Feedback queue</h2>
+                      <p className="mt-0.5 text-[10px] leading-4 text-slate-500">
+                        {operationsQueue.length} item(s) · latest updates
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void refreshQueue()}
+                      disabled={operationsQueueLoading}
+                      aria-label="Refresh feedback queue"
+                      className="rounded-lg border border-slate-200 px-2 py-1 text-[10px] font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-50"
+                    >
+                      {operationsQueueLoading ? "…" : "Refresh"}
+                    </button>
+                  </div>
+                  <label className="mt-3 block px-1 text-[10px] font-semibold text-slate-500">
+                    Queue
+                    <select
+                      aria-label="Feedback queue"
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-800"
+                      value={operationsQueueKey}
+                      onChange={(event) => setOperationsQueueKey(event.target.value as FeedbackOperationsQueueKey)}
+                    >
+                      {[
+                        ["new", "New"],
+                        ["triage", "Triage"],
+                        ["under-review", "Under review"],
+                        ["investigation", "Investigation"],
+                        ["awaiting-submitter", "Awaiting submitter"],
+                        ["action-tracking", "Action tracking"],
+                        ["unassigned", "Unassigned"],
+                        ["priority", "Priority"],
+                        ["resolved", "Resolved"],
+                        ["all", "All"],
+                      ].map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                    </select>
+                  </label>
+                  {operationsQueueError ? (
+                    <p role="alert" className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-[10px] leading-4 text-rose-700">
+                      {operationsQueueError}
+                    </p>
+                  ) : null}
+                  <div className="mt-3 max-h-[34vh] space-y-2 overflow-y-auto pr-0.5 lg:max-h-[calc(100vh-25rem)]">
+                    {operationsQueue.map((item) => {
+                      const selected = selectedFeedbackId === item.feedback_id;
+                      return (
+                        <button
+                          key={item.feedback_id}
+                          type="button"
+                          aria-pressed={selected}
+                          onClick={() => setSelectedFeedbackId(item.feedback_id)}
+                          className={"w-full rounded-xl border p-2.5 text-left transition " + (
+                            selected
+                              ? "border-slate-900 bg-slate-50 shadow-sm"
+                              : "border-slate-200 bg-white hover:border-slate-400 hover:bg-slate-50"
+                          )}
+                        >
+                          <span className="flex items-center justify-between gap-2">
+                            <span className="truncate text-[9px] font-bold uppercase tracking-[0.08em] text-slate-500">{item.public_reference}</span>
+                            <span className="shrink-0 rounded-full bg-slate-100 px-1.5 py-0.5 text-[9px] font-semibold text-slate-700">{feedbackWorkflowStatusLabel(item.workflow_status)}</span>
+                          </span>
+                          <span className="mt-1.5 block text-xs font-semibold leading-4 text-slate-950">{item.title}</span>
+                          <span className="mt-1 flex flex-wrap gap-x-2 gap-y-0.5 text-[9px] text-slate-500">
+                            <span>{item.feedback_type_code.replace(/[_-]+/g, " ")}</span>
+                            <span>{feedbackPriorityLabel(item.internal_priority)}</span>
+                            <span>{item.assigned_team_code || (item.assigned_user_id ? "Assigned" : "Unassigned")}</span>
+                          </span>
+                        </button>
+                      );
+                    })}
+                    {operationsQueueLoading && !operationsQueue.length ? (
+                      <p className="py-5 text-center text-xs text-slate-500">Loading queue…</p>
+                    ) : null}
+                    {!operationsQueueLoading && !operationsQueueError && !operationsQueue.length ? (
+                      <p className="rounded-xl border border-dashed border-slate-300 px-3 py-5 text-center text-[10px] text-slate-500">
+                        No feedback items in this queue.
+                      </p>
+                    ) : null}
+                  </div>
+                </section>
+              ) : null}
               {access ? (
-                <div className="mt-3 hidden rounded-xl bg-slate-50 p-3 lg:block">
+                <div className="mt-4 hidden rounded-xl bg-slate-50 p-3 lg:block">
                   <div className="text-[10px] font-bold uppercase tracking-[0.14em] text-slate-500">Access posture</div>
                   <div className="mt-1 text-sm font-semibold text-slate-900">{activeCount} active capabilities</div>
                   <p className="mt-1 text-[11px] leading-5 text-slate-500">
