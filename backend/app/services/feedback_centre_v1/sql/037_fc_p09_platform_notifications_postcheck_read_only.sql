@@ -7,6 +7,8 @@ DECLARE
   v_rls boolean;
   v_force_rls boolean;
   v_function_owner text;
+  v_trigger_count integer;
+  v_source_policy_count integer;
 BEGIN
   SELECT c.relrowsecurity, c.relforcerowsecurity
     INTO v_rls, v_force_rls
@@ -27,8 +29,25 @@ BEGIN
      'public.ttl_feedback_notifications_publish_submission_v2(uuid)'
    );
 
+  SELECT count(*) INTO v_trigger_count
+    FROM pg_trigger t
+   WHERE t.tgrelid='public.ttl_feedback_events_v1'::regclass
+     AND t.tgname='trg_ttl_feedback_notifications_after_submission_v2'
+     AND NOT t.tgisinternal;
+
+  SELECT count(*) INTO v_source_policy_count
+    FROM pg_policies
+   WHERE schemaname='public'
+     AND tablename IN ('ttl_feedback_items_v1','ttl_feedback_events_v1')
+     AND policyname IN (
+       'ttl_feedback_platform_notifications_owner_read_items_v2',
+       'ttl_feedback_platform_notifications_owner_read_events_v2'
+     );
+
   IF NOT COALESCE(v_rls,false) OR NOT COALESCE(v_force_rls,false)
      OR v_policies <> 3
+     OR v_trigger_count <> 1
+     OR v_source_policy_count <> 2
      OR v_function_owner <> 'neondb_owner'
      OR NOT has_table_privilege('ttl_app_runtime','public.ttl_platform_notifications_v2','SELECT')
      OR NOT has_column_privilege('ttl_app_runtime','public.ttl_platform_notifications_v2','recipient_state','UPDATE')
