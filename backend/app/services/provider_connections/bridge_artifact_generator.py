@@ -516,3 +516,95 @@ def build_mql4_reporting_artifact(
         provider="MetaTrader 4",
         bridge_version="1.3",
     )
+
+
+# ============================================================================
+# MQL5 Template Rendering
+# ============================================================================
+
+_DEFAULT_MT5_TEMPLATE = (
+    _APP_ROOT / "assets" / "bridges" / "mt5" / "TTLBridge.mq5"
+)
+
+_MQL5_INPUT_REPLACEMENTS = {
+    name: re.compile(
+        rf'(?m)^(\\s*input\\s+string\\s+{name}\\s*=\\s*)"[^"]*"\\s*;'
+    )
+    for name in (
+        "BridgeURL", "Environment", "BridgeToken",
+        "WorkspaceId", "ConnectionId", "ConnectionName",
+    )
+}
+
+
+def _mql5_string(value: str) -> str:
+    return str(value).replace("\\\\", "\\\\\\\\").replace('"', '\\\\"')
+
+
+def render_mql5_bridge(
+    *,
+    template: str,
+    token: str,
+    environment: str,
+    endpoint: str,
+    workspace_id: int,
+    connection_id: str,
+    connection_name: str = "",
+) -> str:
+    """Render a connection-specific MQL5 EA without broker credentials."""
+    values = {
+        "BridgeURL": endpoint,
+        "Environment": _normalize_bridge_environment(environment),
+        "BridgeToken": token,
+        "WorkspaceId": str(int(workspace_id)),
+        "ConnectionId": connection_id,
+        "ConnectionName": connection_name or connection_id,
+    }
+    for name, pattern in _MQL5_INPUT_REPLACEMENTS.items():
+        rendered, count = pattern.subn(
+            lambda match, value=values[name]: f'{match.group(1)}"{_mql5_string(value)}";',
+            template,
+            count=1,
+        )
+        if count != 1:
+            raise ValueError(f"MQL5 bridge template is missing the expected '{name}' input.")
+        template = rendered
+    return template
+
+
+def build_mql5_artifact(
+    *,
+    definition: DesktopBridgeDefinition,
+    template_path: str | Path | None,
+    token: str,
+    environment: str,
+    workspace_id: int,
+    connection_id: str,
+    connection_name: str = "",
+    endpoint_override: str | None = None,
+    filename: str = "TTLBridge.mq5",
+) -> BridgeArtifact:
+    if definition is None or definition.provider.strip().lower() not in {"metatrader 5", "mt5"}:
+        raise ValueError("The MQL5 artifact builder is only supported for MetaTrader 5.")
+    if not str(token or "").strip():
+        raise ValueError("A non-empty MT5 pairing token is required.")
+    endpoint = str(endpoint_override or "").strip()
+    if not endpoint:
+        raise ValueError("A public MT5 bridge endpoint is required.")
+    path = Path(template_path) if template_path else _DEFAULT_MT5_TEMPLATE
+    if not path.is_file() and _DEFAULT_MT5_TEMPLATE.is_file():
+        path = _DEFAULT_MT5_TEMPLATE
+    if not path.is_file():
+        raise FileNotFoundError(f"MT5 bridge template not found: {path}")
+    template = path.read_text(encoding="utf-8")
+    rendered = render_mql5_bridge(
+        template=template, token=token, environment=environment,
+        endpoint=endpoint, workspace_id=workspace_id,
+        connection_id=connection_id, connection_name=connection_name,
+    )
+    if not rendered.strip():
+        raise ValueError("Rendered MT5 bridge artifact is empty.")
+    return BridgeArtifact(
+        filename=filename, content=rendered.encode("utf-8"),
+        provider=definition.provider, bridge_version=definition.bridge_version or "unknown",
+    )
