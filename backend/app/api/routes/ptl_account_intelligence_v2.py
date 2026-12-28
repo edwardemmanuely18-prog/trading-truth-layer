@@ -171,6 +171,7 @@ def _account_evidence_scope_filters(
 
     filters: list[Any] = [
         EvidenceRegistryModel.workspace_id == int(workspace_id),
+        func.upper(func.btrim(EvidenceRegistryModel.lifecycle)) == "REGISTERED",
         func.lower(func.btrim(EvidenceRegistryModel.provider_name)) == provider_name,
         func.lower(func.btrim(EvidenceRegistryModel.provider_platform)) == platform,
         EvidenceRegistryModel.broker_account_id == native_account_id,
