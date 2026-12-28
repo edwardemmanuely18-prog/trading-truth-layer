@@ -763,17 +763,14 @@ export default function PublicationGovernanceWorkspace({ workspaceId }: Props) {
                         if (!selectedExternalRegistration || selectedExternalRegistration.recipient_reference !== externalReference) {
                           throw new Error("Select a current recipient registration from the workspace Recipient Registry.");
                         }
-                        if (selectedExternalRegistration.lifecycle_state === "PENDING_VERIFICATION"
-                          && (!recipientIdentityAttested || recipientAttestationReason.trim().length < 6)) {
+                        if (!recipientIdentityAttested || recipientAttestationReason.trim().length < 6) {
                           throw new Error("An independent approver attestation and rationale of at least six characters are required for every external recipient grant.");
                         }
                         issued = await issuePTLRecipientGrant(workspaceId, publication.publication_id, {
                           ...grantBase,
                           recipient_reference: externalReference,
-                          ...(selectedExternalRegistration.lifecycle_state === "PENDING_VERIFICATION" ? {
-                            recipient_identity_attested: recipientIdentityAttested,
-                            recipient_attestation_reason: recipientAttestationReason.trim(),
-                          } : {}),
+                          recipient_identity_attested: true,
+                          recipient_attestation_reason: recipientAttestationReason.trim(),
                         });
                         referenceToDeliver = externalReference;
                       }
