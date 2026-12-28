@@ -849,7 +849,10 @@ def issue_recipient_grant(
                 PTLWorkspaceRecipientRegistrationV2.revoked_at.is_(None),
                 PTLRecipientEntityV2.recipient_reference == normalized_reference,
             )
-            .with_for_update()
+            # The query joins recipient registrations to canonical recipient entities.
+            # Lock only the mutable registration row: the runtime DB role intentionally
+            # has no UPDATE/row-lock privilege on the read-only entity table.
+            .with_for_update(of=PTLWorkspaceRecipientRegistrationV2)
             .first()
         )
         if candidate_registration is None:
