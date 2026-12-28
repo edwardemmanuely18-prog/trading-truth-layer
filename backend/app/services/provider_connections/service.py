@@ -318,10 +318,36 @@ def _endpoint_hostname(value: Any) -> str | None:
 
 
 
+def _canonical_public_bridge_origin(parsed) -> str:
+    """Return the canonical public host used by MetaTrader terminal clients.
+
+    The apex domain redirects POST requests to the www host with HTTP 307.
+    urllib-based MT5 verification deliberately does not follow that redirect,
+    so generated EA and hosted-client URLs must target the canonical host
+    directly.
+    """
+    scheme = str(parsed.scheme or "").strip().lower()
+    hostname = str(parsed.hostname or "").strip().lower()
+    if not scheme or not hostname:
+        raise ValueError("A valid public bridge URL is required.")
+    if hostname == "tradingtruthlayer.com":
+        try:
+            port = parsed.port
+        except ValueError as exc:
+            raise ValueError("The public bridge URL contains an invalid port.") from exc
+        netloc = "www.tradingtruthlayer.com"
+        if port is not None:
+            netloc = f"{netloc}:{port}"
+    else:
+        netloc = parsed.netloc
+    return f"{scheme}://{netloc}"
+
+
 def _mt5_connection_bridge_endpoint(*, workspace_id: int, connection_id: str) -> str:
     """Build the public, connection-scoped MT5 Expert Advisor HTTPS route."""
     base = (
         os.getenv("MT5_BRIDGE_PUBLIC_BASE_URL")
+        or os.getenv("MT4_BRIDGE_PUBLIC_BASE_URL")
         or getattr(settings, "FRONTEND_BASE_URL", None)
         or os.getenv("PUBLIC_BACKEND_URL")
         or os.getenv("TTL_PUBLIC_API_BASE_URL")
@@ -342,7 +368,11 @@ def _mt5_connection_bridge_endpoint(*, workspace_id: int, connection_id: str) ->
             runtime="public MT5 Expert Advisor HTTPS endpoint",
             reason="The hosted MT5 Expert Advisor endpoint must use HTTPS.",
         )
-    return f"{parsed.scheme}://{parsed.netloc}/api/evidence-acquisition/mt5-bridge"
+    try:
+        origin = _canonical_public_bridge_origin(parsed)
+    except ValueError as exc:
+        raise ProviderRuntimeUnavailable(provider="MetaTrader 5", runtime="public MT5 Expert Advisor HTTPS endpoint", reason=str(exc)) from exc
+    return f"{origin}/api/evidence-acquisition/mt5-bridge"
 
 
 
@@ -374,7 +404,10 @@ def _mt4_connection_bridge_endpoint(*, workspace_id: int, connection_id: str) ->
             runtime="public MT4 Expert Advisor HTTPS endpoint",
             reason="The hosted MT4 bridge endpoint must use HTTPS.",
         )
-    origin = f"{parsed.scheme.lower()}://{parsed.netloc}"
+    try:
+        origin = _canonical_public_bridge_origin(parsed)
+    except ValueError as exc:
+        raise ProviderRuntimeUnavailable(provider="MetaTrader 4", runtime="public MT4 Expert Advisor HTTPS endpoint", reason=str(exc)) from exc
     return f"{origin}/api/evidence-acquisition/mt4-bridge"
 
 
@@ -5504,12 +5537,12 @@ class ProviderConnectionsService:
                 )
             if token:
                 credentials["pairing_token"] = token
-            credentials["bridge_endpoint"] = str(
-                bridge.get("endpoint")
-                or _mt5_connection_bridge_endpoint(
-                    workspace_id=int(connection.workspace_id),
-                    connection_id=str(connection.id),
-                )
+            # Always derive the canonical public endpoint. Persisted bridge
+            # endpoints may predate the apex-to-www redirect normalization.
+            # Do not keep using the stale apex URL for hosted verification.
+            credentials["bridge_endpoint"] = _mt5_connection_bridge_endpoint(
+                workspace_id=int(connection.workspace_id),
+                connection_id=str(connection.id),
             )
             credentials["mt5_workspace_id"] = str(int(connection.workspace_id))
             credentials["mt5_connection_id"] = str(connection.id)
@@ -8619,9 +8652,9 @@ class ProviderConnectionsService:
                     workspace_id=int(workspace_id), connection_id=str(runtime_connection.id),
                 ))
                 if provider_key in {"metatrader 4", "metatrader4", "mt4"}
-                else str(bridge_configuration.get("endpoint") or _mt5_connection_bridge_endpoint(
+                else _mt5_connection_bridge_endpoint(
                     workspace_id=int(workspace_id), connection_id=str(runtime_connection.id),
-                ))
+                )
                 if provider_key in {"metatrader 5", "metatrader5", "mt5"}
                 else None
             ),

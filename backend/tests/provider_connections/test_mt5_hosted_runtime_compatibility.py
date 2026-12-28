@@ -62,3 +62,53 @@ def test_mt5_adapter_does_not_connect_until_explicit_lifecycle_call():
     assert adapter.is_connected() is False
     adapter.disconnect()
     assert adapter.is_connected() is False
+
+
+def test_mt5_bridge_endpoint_normalizes_apex_domain_to_canonical_www_origin(monkeypatch):
+    from app.services.provider_connections.service import _mt5_connection_bridge_endpoint
+
+    monkeypatch.setenv("RENDER_SERVICE_ID", "srv-test")
+    monkeypatch.setenv("MT5_BRIDGE_PUBLIC_BASE_URL", "https://tradingtruthlayer.com")
+    monkeypatch.delenv("MT4_BRIDGE_PUBLIC_BASE_URL", raising=False)
+    monkeypatch.delenv("PUBLIC_BACKEND_URL", raising=False)
+    monkeypatch.delenv("TTL_PUBLIC_API_BASE_URL", raising=False)
+    monkeypatch.delenv("TTL_BASE_URL", raising=False)
+    monkeypatch.delenv("RENDER_EXTERNAL_URL", raising=False)
+
+    assert _mt5_connection_bridge_endpoint(
+        workspace_id=41,
+        connection_id="41:MetaTrader 5:Demo",
+    ) == "https://www.tradingtruthlayer.com/api/evidence-acquisition/mt5-bridge"
+
+
+def test_mt5_bridge_endpoint_uses_existing_mt4_branded_override_when_mt5_override_is_unset(monkeypatch):
+    from app.services.provider_connections.service import _mt5_connection_bridge_endpoint
+
+    monkeypatch.setenv("RENDER_SERVICE_ID", "srv-test")
+    monkeypatch.delenv("MT5_BRIDGE_PUBLIC_BASE_URL", raising=False)
+    monkeypatch.setenv("MT4_BRIDGE_PUBLIC_BASE_URL", "https://tradingtruthlayer.com")
+    monkeypatch.setenv("PUBLIC_BACKEND_URL", "https://trading-truth-layer.onrender.com")
+    monkeypatch.delenv("TTL_PUBLIC_API_BASE_URL", raising=False)
+    monkeypatch.delenv("TTL_BASE_URL", raising=False)
+    monkeypatch.delenv("RENDER_EXTERNAL_URL", raising=False)
+
+    assert _mt5_connection_bridge_endpoint(
+        workspace_id=41,
+        connection_id="41:MetaTrader 5:Demo",
+    ) == "https://www.tradingtruthlayer.com/api/evidence-acquisition/mt5-bridge"
+
+
+def test_mt4_bridge_endpoint_also_normalizes_apex_domain_to_avoid_post_redirects(monkeypatch):
+    from app.services.provider_connections.service import _mt4_connection_bridge_endpoint
+
+    monkeypatch.setenv("RENDER_SERVICE_ID", "srv-test")
+    monkeypatch.setenv("MT4_BRIDGE_PUBLIC_BASE_URL", "https://tradingtruthlayer.com")
+    monkeypatch.delenv("PUBLIC_BACKEND_URL", raising=False)
+    monkeypatch.delenv("TTL_PUBLIC_API_BASE_URL", raising=False)
+    monkeypatch.delenv("TTL_BASE_URL", raising=False)
+    monkeypatch.delenv("RENDER_EXTERNAL_URL", raising=False)
+
+    assert _mt4_connection_bridge_endpoint(
+        workspace_id=41,
+        connection_id="41:MetaTrader 4:Demo",
+    ) == "https://www.tradingtruthlayer.com/api/evidence-acquisition/mt4-bridge"

@@ -7,6 +7,7 @@ on:
       - feat/provider-runtime-parity-desktop-gateway-20261212
       - feat/provider-connections-secure-workflow-upgrade-20261213
       - feat/mt5-native-ea-bridge-no-agent-20261228
+      - fix/mt5-webrequest-origin-and-form
     paths:
       - "frontend/src/app/workspace/**/provider-connections/**"
       - "frontend/src/components/provider-connections/**"
