@@ -72,7 +72,7 @@ export default function MT4EnrollmentDesktopPanel({
       }
       if (
         !result.bridge_required ||
-        !["pending", "paired"].includes(result.bridge_pairing_state) ||
+        !(result.bridge_pairing_state === "pending" || result.bridge_pairing_state === "paired") ||
         !result.bridge_download_url
       ) {
         throw new Error(
