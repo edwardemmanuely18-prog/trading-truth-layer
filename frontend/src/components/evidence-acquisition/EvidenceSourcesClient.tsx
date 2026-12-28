@@ -323,8 +323,12 @@ function ProviderCard({
 
       <div className="mt-3 flex flex-wrap gap-2">
         <StatusPill
-          label={source.registry_registered ? "Runtime registered" : "Runtime not registered"}
-          tone={source.registry_registered ? "success" : "warning"}
+          label={source.engine_registry_registered ? "Engine registry entry" : "No engine registry entry"}
+          tone={source.engine_registry_registered ? "success" : "neutral"}
+        />
+        <StatusPill
+          label={source.registry_registered ? "Central runtime record" : "No central runtime record"}
+          tone={source.registry_registered ? "info" : "neutral"}
         />
         <StatusPill
           label={source.certified ? "Adapter certified" : "Certification not recorded"}
