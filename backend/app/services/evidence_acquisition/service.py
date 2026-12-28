@@ -628,12 +628,19 @@ class EvidenceAcquisitionService:
 
                         # Gateway health exposes its registered provider count
                         # under engine.provider_count and provider detail rows
-                        # under providers. Prefer the explicit engine counter.
+                        # under providers.
                         engine_snapshot = snapshot.get("engine")
                         if isinstance(engine_snapshot, dict):
                             provider_count = int(
                                 engine_snapshot.get("provider_count") or provider_count
                             )
+                            if "healthy" in snapshot:
+                                healthy = bool(snapshot.get("healthy"))
+                            else:
+                                engine_state = enum_value(engine_snapshot.get("state"))
+                                healthy = engine_state in {"running", "healthy"}
+                        elif "healthy" in snapshot:
+                            healthy = bool(snapshot.get("healthy"))
                 except Exception:
                     # A failed component health read is represented as an
                     # attention state; diagnostic collection must remain safe.
@@ -672,6 +679,10 @@ class EvidenceAcquisitionService:
             **asdict(bridge_statistics),
             **asdict(bridge_health),
         }
+        registered_health = [
+            item["healthy"] for item in engine_checks if item["registered"]
+        ]
+        bridge_snapshot["healthy"] = bool(registered_health) and all(registered_health)
 
         return {
             "runtime_state": enum_value(runtime_information.state),
