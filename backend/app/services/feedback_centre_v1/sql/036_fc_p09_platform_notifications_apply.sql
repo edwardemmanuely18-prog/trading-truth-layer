@@ -27,7 +27,8 @@ BEGIN
           AND tablename IN ('ttl_feedback_items_v1','ttl_feedback_events_v1')
           AND policyname IN (
             'ttl_feedback_platform_notifications_owner_read_items_v2',
-            'ttl_feedback_platform_notifications_owner_read_events_v2'
+            'ttl_feedback_platform_notifications_owner_read_events_v2',
+            'ttl_feedback_platform_notifications_owner_read_grants_v2'
           )
      ) THEN
     RAISE EXCEPTION 'FC_P09_PARTIAL_OR_PRIOR_INSTALLATION_FOUND_RECONCILE_FIRST';
@@ -95,6 +96,11 @@ USING (true);
 
 CREATE POLICY ttl_feedback_platform_notifications_owner_read_events_v2
 ON public.ttl_feedback_events_v1
+FOR SELECT TO neondb_owner
+USING (true);
+
+CREATE POLICY ttl_feedback_platform_notifications_owner_read_grants_v2
+ON public.ttl_feedback_platform_access_grants_v1
 FOR SELECT TO neondb_owner
 USING (true);
 
