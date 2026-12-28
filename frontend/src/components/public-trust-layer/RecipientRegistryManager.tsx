@@ -76,19 +76,12 @@ function readable(value: string | null | undefined): string {
   return String(value ?? "").toLowerCase().replace(/_/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
-function isGrantEligible(
+function isGrantSelectable(
   registration: PTLRecipientRegistration,
   audienceClass: PTLRecipientRegistryAudienceClass,
 ): boolean {
   return registration.audience_class === audienceClass
-    && registration.lifecycle_state === "VERIFIED"
-    && (registration.identity_assurance_level === "DOCUMENTED"
-      || registration.identity_assurance_level === "REGISTRY_CONFIRMED")
-    && registration.verified_by_user_id !== null
-    && registration.verified_by_user_id !== registration.created_by_user_id
-    && Boolean(registration.verified_at)
-    && (registration.evidence_source_type === "EVIDENCE_REGISTRY" || registration.evidence_source_type === "DOCUMENTARY_EVIDENCE")
-    && Boolean(registration.evidence_sha256 && /^[0-9a-f]{64}$/.test(registration.evidence_sha256))
+    && (registration.lifecycle_state === "PENDING_VERIFICATION" || registration.lifecycle_state === "VERIFIED")
     && !registration.suspended_at
     && !registration.revoked_at;
 }
@@ -183,7 +176,7 @@ export default function RecipientRegistryManager({
   const eligible = useMemo(() => {
     if (!audienceClass || !AUDIENCES.includes(audienceClass as PTLRecipientRegistryAudienceClass)) return [];
     return registrations.filter((registration) =>
-      isGrantEligible(registration, audienceClass as PTLRecipientRegistryAudienceClass),
+      isGrantSelectable(registration, audienceClass as PTLRecipientRegistryAudienceClass),
     );
   }, [audienceClass, registrations]);
 
@@ -769,7 +762,7 @@ export default function RecipientRegistryManager({
                 <textarea required minLength={1} maxLength={2000} rows={2} value={createReason} onChange={(event) => setCreateReason(event.target.value)} className={textareaClass} />
               </label>
               <p className="text-[11px] leading-5 text-slate-500">
-                New registrations begin in PENDING VERIFICATION. The creating actor cannot verify their own registration.
+                New registrations are eligible for the normal grant workflow after a different authorized approver attests to the exact recipient identity. Supporting evidence review remains available only as an exception.
               </p>              {createBlockMessage && !creating && (
                 <p
                   id="recipient-registration-create-hint"
@@ -847,7 +840,7 @@ export default function RecipientRegistryManager({
                           <div className="min-w-0 break-words font-semibold text-slate-900 [overflow-wrap:anywhere]">{registration.legal_name}</div>
                           <div className="mt-1 text-[10px] text-slate-500">
                             Created by #{registration.created_by_user_id}
-                            {registration.verified_by_user_id !== null ? ` · Verified by #${registration.verified_by_user_id}` : " · Awaiting independent verification"}
+                            {registration.verified_by_user_id !== null ? ` · Verified by #${registration.verified_by_user_id}` : " · Awaiting grant approver attestation"}
                             {" · "}{registration.event_count} events · Chain {registration.event_chain_integrity}
                           </div>
                         </td>
@@ -865,7 +858,7 @@ export default function RecipientRegistryManager({
                           <div className="flex min-w-0 flex-wrap gap-1.5">
                             {(registration.lifecycle_state === "PENDING_VERIFICATION" || registration.lifecycle_state === "SUSPENDED") && (
                               <button type="button" className={`${buttonClass} max-w-full whitespace-normal break-words`} onClick={() => openVerification(registration)} disabled={!registryAvailable || busyId !== null || evidenceSearching || evidenceLoading}>
-                                <ShieldCheck className="mr-1 inline h-3.5 w-3.5" />{registration.lifecycle_state === "SUSPENDED" ? "Reverify" : "Verify"}
+                                <ShieldCheck className="mr-1 inline h-3.5 w-3.5" />{registration.lifecycle_state === "SUSPENDED" ? "Review exception evidence" : "Identity evidence exception"}
                               </button>
                             )}
                             {registration.lifecycle_state === "VERIFIED" && (
@@ -882,9 +875,9 @@ export default function RecipientRegistryManager({
                           <td colSpan={5} className="min-w-0 p-2 sm:p-3">
                             <div className="w-full min-w-0 max-w-full space-y-3 rounded-lg border border-slate-200 bg-white p-3">
                               <div>
-                                <div className="text-xs font-semibold text-slate-800">Independent recipient identity verification</div>
+                                <div className="text-xs font-semibold text-slate-800">Supporting evidence exception review</div>
                                 <p className="mt-1 text-[10px] leading-4 text-slate-500">
-                                  Select independently established registry evidence or a securely preserved identity document for {registration.legal_name}. The server recomputes document hashes and verifies the signed immutable artifact before accepting documentary evidence.
+                                  Optional exception path only. The normal workflow records approver identity attestation during grant issuance; use this review when stronger external registry or documentary evidence is required for {registration.legal_name}.
                                 </p>
                               </div>
                               <div className="flex flex-wrap gap-2">
@@ -1082,7 +1075,7 @@ export default function RecipientRegistryManager({
                                 <button type="button" className={buttonClass} onClick={() => openVerification(registration)} disabled={busyId !== null}>Cancel</button>
                               </div>
                               <p className="text-[10px] leading-4 text-slate-500">
-                                The backend revalidates workspace, registration lifecycle, identity match, canonical version and hash, evidence source mode, trusted AIV2 signature and immutable bytes where applicable, registry source authority and maker-checker separation. No user-entered hash is accepted as proof.
+                                This optional exception path revalidates workspace, registration lifecycle, identity match, canonical version and hash, evidence source mode, trusted AIV2 signature and immutable bytes where applicable, registry source authority and maker-checker separation. No user-entered hash is accepted as proof.
                               </p>
                             </div>
                           </td>
