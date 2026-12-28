@@ -386,6 +386,7 @@ class PTLRecipientRegistrationVerify(BaseModel):
     evidence_reference: str = Field(min_length=2, max_length=256, pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{1,255}$")
     evidence_version: int = Field(ge=1)
     evidence_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    documentary_identity_attested: bool = False
     reason: str = Field(min_length=1, max_length=2000)
 
 
