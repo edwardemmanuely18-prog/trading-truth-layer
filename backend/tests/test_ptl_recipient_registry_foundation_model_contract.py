@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from app.models.ptl_recipient_registry_v2 import (
     PTLRecipientEntityV2,
     PTLWorkspaceRecipientEventV2,
@@ -23,7 +25,7 @@ def test_recipient_verification_is_workspace_scoped_and_independently_attested()
     assert {
         "workspace_id", "recipient_entity_id", "audience_class", "lifecycle_state",
         "identity_assurance_level", "evidence_source_type", "evidence_reference",
-        "evidence_sha256", "created_by_user_id", "verified_by_user_id", "verified_at",
+        "evidence_version", "evidence_sha256", "created_by_user_id", "verified_by_user_id", "verified_at",
         "version_number",
     } <= columns
     constraints = {constraint.name for constraint in PTLWorkspaceRecipientRegistrationV2.__table__.constraints}
@@ -54,3 +56,106 @@ def test_recipient_entity_reads_require_origin_or_workspace_registration():
     assert "registration.recipient_entity_id = ttl_ptl_recipient_entities_v2.recipient_entity_id" in sql
     assert "registration.workspace_id = nullif(current_setting('ttl.workspace_id', true), '')::integer" in sql
     assert "using (nullif(current_setting('ttl.workspace_id', true), '') is not null)" not in sql
+
+
+def test_recipient_event_model_allows_documentary_evidence_audit_events_and_versions():
+    columns = set(PTLWorkspaceRecipientEventV2.__table__.columns.keys())
+    assert {"evidence_source_type", "evidence_reference", "evidence_version", "evidence_sha256"} <= columns
+    constraints = {constraint.name: constraint for constraint in PTLWorkspaceRecipientEventV2.__table__.constraints}
+    event_type = constraints["ck_ttl_ptl_recipient_event_type_v2"]
+    sql = str(event_type.sqltext)
+    for event_type_name in ("EVIDENCE_ATTACHED", "EVIDENCE_ACCESSED", "EVIDENCE_REJECTED"):
+        assert event_type_name in sql
+
+
+def test_recipient_document_upload_validates_extension_mime_and_magic_bytes():
+    from app.services.public_trust_layer_v2.services.recipient_registry_evidence_service import (
+        MAX_RECIPIENT_IDENTITY_DOCUMENT_BYTES,
+        inspect_recipient_identity_document,
+    )
+    from app.services.public_trust_layer_v2.services.publication_governance_service import (
+        PTLGovernanceValidationError,
+    )
+
+    valid_pdf = b"%PDF-1.7\nminimal-registry-document\n%%EOF"
+    result = inspect_recipient_identity_document(
+        file_name="registry-extract.pdf",
+        media_type="application/pdf",
+        content=valid_pdf,
+    )
+    assert result["file_name"] == "registry-extract.pdf"
+    assert result["media_type"] == "application/pdf"
+    assert result["byte_length"] == len(valid_pdf)
+    assert len(result["content_sha256"]) == 64
+
+    with pytest.raises(PTLGovernanceValidationError, match="signature"):
+        inspect_recipient_identity_document(
+            file_name="registry-extract.pdf",
+            media_type="application/pdf",
+            content=b"not-a-pdf",
+        )
+    with pytest.raises(PTLGovernanceValidationError, match="media type"):
+        inspect_recipient_identity_document(
+            file_name="registry-extract.png",
+            media_type="application/pdf",
+            content=b"\\x89PNG\\r\\n\\x1a\\n",
+        )
+    with pytest.raises(PTLGovernanceValidationError, match="20 MiB"):
+        inspect_recipient_identity_document(
+            file_name="too-large.pdf",
+            media_type="application/pdf",
+            content=b"%PDF-1.7" + (b"x" * (MAX_RECIPIENT_IDENTITY_DOCUMENT_BYTES + 1)),
+        )
+
+
+def test_documentary_verification_contract_requires_explicit_human_attestation():
+    from app.schemas.public_trust_layer_v2 import PTLRecipientRegistrationVerify
+
+    base = {
+        "identity_assurance_level": "DOCUMENTED",
+        "evidence_source_type": "DOCUMENTARY_EVIDENCE",
+        "evidence_reference": "CE-0123456789ABCDEF0123456789ABCDEF",
+        "evidence_version": 1,
+        "evidence_sha256": "a" * 64,
+        "reason": "The original document was inspected and matched to the registered legal entity.",
+    }
+    defaulted = PTLRecipientRegistrationVerify(**base)
+    assert defaulted.documentary_identity_attested is False
+    attested = PTLRecipientRegistrationVerify(**base, documentary_identity_attested=True)
+    assert attested.documentary_identity_attested is True
+
+    with pytest.raises(Exception):
+        PTLRecipientRegistrationVerify(
+            **{**base, "evidence_source_type": "USER_SUPPLIED_HASH"},
+            documentary_identity_attested=True,
+        )
+
+
+def test_recipient_documentary_schema_migration_is_additive_and_legacy_safe():
+    sql_path = (
+        Path(__file__).resolve().parents[1]
+        / "app"
+        / "services"
+        / "public_trust_layer_v2"
+        / "sql"
+        / "030_ptl_recipient_documentary_evidence_apply.sql"
+    )
+    sql = " ".join(sql_path.read_text(encoding="utf-8").lower().split())
+    assert "add column if not exists evidence_version integer" in sql
+    assert "evidence_attached" in sql
+    assert "evidence_accessed" in sql
+    assert "evidence_rejected" in sql
+    assert "historical verified registrations may predate the evidence_version column" in sql
+    assert "drop constraint if exists ck_ttl_ptl_recipient_registration_verified_evidence_v2" not in sql
+    assert "delete from" not in sql
+    assert "truncate" not in sql
+
+    postcheck_path = sql_path.with_name("031_ptl_recipient_documentary_evidence_postcheck_read_only.sql")
+    postcheck = " ".join(postcheck_path.read_text(encoding="utf-8").lower().split())
+    assert "begin transaction read only" in postcheck
+    assert "evidence_version" in postcheck
+    assert "ck_ttl_ptl_recipient_event_type_v2" in postcheck
+    assert "insert into" not in postcheck
+    assert "update " not in postcheck
+    assert "alter table" not in postcheck
+
