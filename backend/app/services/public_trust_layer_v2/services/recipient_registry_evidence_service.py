@@ -139,6 +139,7 @@ def verify_documentary_evidence(
     metadata: Mapping[str, Any],
     evidence_sha256: str,
     integrity_runtime: Any,
+    actor_user_id: int,
 ) -> dict[str, Any]:
     """Reverify the signed AIV2 manifest and reread the exact immutable bytes."""
     document = _mapping(metadata.get("documentary_evidence"))
@@ -156,6 +157,9 @@ def verify_documentary_evidence(
     if integrity_session is None or integrity_session is request_session or not callable(getattr(storage, "get", None)):
         raise PTLGovernanceConflict("Documentary evidence requires a separate, workspace-bound AIV2 session and immutable storage.")
 
+    uploader_id = int(document.get("uploaded_by_user_id") or 0)
+    if uploader_id <= 0 or uploader_id == int(actor_user_id):
+        raise PTLGovernanceConflict("The document uploader cannot independently review or retrieve the same identity document.")
     artifact_id, artifact_version, expected_fields = _artifact_contract(document)
     try:
         verified = verify_registered_artifact(
@@ -405,6 +409,7 @@ def register_recipient_identity_document(
     persistence = DatabaseEvidenceRegistryPersistence(session_factory=lambda: db)
     persistence.save(
         evidence_record,
+        db_session=db,
         canonical_payload={
             "documentary_evidence": {
                 "file_name": normalized["file_name"],
@@ -422,6 +427,28 @@ def register_recipient_identity_document(
         payload_hash=digest,
         evidence_payload_size=normalized["byte_length"],
     )
+    try:
+        from app.services.public_trust_layer_v2.services.recipient_registry_service import (
+            _append_registration_event,
+        )
+        _append_registration_event(
+            db,
+            registration=registration,
+            actor_user_id=actor_user_id,
+            event_type="EVIDENCE_ATTACHED",
+            previous_state=registration.lifecycle_state,
+            new_state=registration.lifecycle_state,
+            reason=reason_value,
+            evidence_source_type="DOCUMENTARY_EVIDENCE",
+            evidence_reference=canonical_evidence_id,
+            evidence_version=1,
+            evidence_sha256=digest,
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+
     return {
         "workspace_id": workspace_id,
         "registration_id": str(registration_id),
@@ -435,6 +462,131 @@ def register_recipient_identity_document(
     }
 
 
+def list_recipient_identity_documents(
+    db: Session,
+    *,
+    workspace_id: int,
+    registration_id: UUID,
+) -> dict[str, Any]:
+    """List document metadata for one exact workspace registration."""
+    registration = (
+        db.query(PTLWorkspaceRecipientRegistrationV2)
+        .filter(
+            PTLWorkspaceRecipientRegistrationV2.workspace_id == workspace_id,
+            PTLWorkspaceRecipientRegistrationV2.registration_id == registration_id,
+        )
+        .first()
+    )
+    if registration is None:
+        raise PTLGovernanceNotFound("Recipient registration was not found in this workspace.")
+    rows = (
+        db.query(EvidenceRegistryModel)
+        .filter(
+            EvidenceRegistryModel.workspace_id == workspace_id,
+            EvidenceRegistryModel.evidence_type == "INSTITUTIONAL_SOURCE_RECORD",
+        )
+        .order_by(EvidenceRegistryModel.registered_at.desc())
+        .limit(500)
+        .all()
+    )
+    items: list[dict[str, Any]] = []
+    for row in rows:
+        metadata = _mapping(row.metadata_payload)
+        document = _mapping(metadata.get("documentary_evidence"))
+        if (
+            str(metadata.get("identity_evidence_mode") or "").upper() != DOCUMENTARY_EVIDENCE_MODE
+            or str(document.get("recipient_registration_id") or "") != str(registration_id)
+        ):
+            continue
+        items.append({
+            "canonical_evidence_id": str(row.canonical_evidence_id),
+            "evidence_version": int(row.evidence_version),
+            "evidence_sha256": str(row.evidence_hash).lower(),
+            "lifecycle": str(row.lifecycle).upper(),
+            "file_name": str(document.get("file_name") or ""),
+            "media_type": str(document.get("media_type") or ""),
+            "byte_length": int(document.get("byte_length") or 0),
+            "uploaded_by_user_id": int(document.get("uploaded_by_user_id") or 0),
+            "uploaded_at": document.get("uploaded_at"),
+            "aiv2_manifest_sha256": str(document.get("aiv2_manifest_sha256") or ""),
+        })
+    return {"workspace_id": workspace_id, "registration_id": str(registration_id), "items": items, "count": len(items)}
+
+
+def reject_recipient_identity_document(
+    db: Session,
+    *,
+    workspace_id: int,
+    registration_id: UUID,
+    canonical_evidence_id: str,
+    actor_user_id: int,
+    reason: str,
+) -> dict[str, Any]:
+    """Reject, rather than delete, one document. Immutable bytes are retained."""
+    reason_value = str(reason or "").strip()
+    if not reason_value or len(reason_value) > 2000:
+        raise PTLGovernanceValidationError("A document rejection reason of 1–2,000 characters is required.")
+    registration = (
+        db.query(PTLWorkspaceRecipientRegistrationV2)
+        .filter(
+            PTLWorkspaceRecipientRegistrationV2.workspace_id == workspace_id,
+            PTLWorkspaceRecipientRegistrationV2.registration_id == registration_id,
+        )
+        .with_for_update()
+        .first()
+    )
+    if registration is None:
+        raise PTLGovernanceNotFound("Recipient registration was not found in this workspace.")
+    evidence = (
+        db.query(EvidenceRegistryModel)
+        .filter(
+            EvidenceRegistryModel.workspace_id == workspace_id,
+            EvidenceRegistryModel.canonical_evidence_id == canonical_evidence_id,
+            EvidenceRegistryModel.evidence_type == "INSTITUTIONAL_SOURCE_RECORD",
+        )
+        .with_for_update()
+        .first()
+    )
+    if evidence is None:
+        raise PTLGovernanceNotFound("The documentary Evidence Registry record was not found in this workspace.")
+    metadata = _mapping(evidence.metadata_payload)
+    document = _mapping(metadata.get("documentary_evidence"))
+    if (
+        str(metadata.get("identity_evidence_mode") or "").upper() != DOCUMENTARY_EVIDENCE_MODE
+        or str(document.get("recipient_registration_id") or "") != str(registration_id)
+    ):
+        raise PTLGovernanceNotFound("The document is not attached to this recipient registration.")
+    if int(document.get("uploaded_by_user_id") or 0) in {0, int(actor_user_id)}:
+        raise PTLGovernanceConflict("The uploader cannot review or reject their own documentary evidence.")
+    if str(evidence.lifecycle or "").upper() == "ARCHIVED":
+        return {"workspace_id": workspace_id, "registration_id": str(registration_id), "canonical_evidence_id": canonical_evidence_id, "lifecycle": "ARCHIVED", "idempotent_replay": True}
+    if str(evidence.lifecycle or "").upper() != "REGISTERED":
+        raise PTLGovernanceConflict("Only currently registered documentary evidence may be rejected.")
+    evidence.lifecycle = "ARCHIVED"
+    try:
+        from app.services.public_trust_layer_v2.services.recipient_registry_service import (
+            _append_registration_event,
+        )
+        _append_registration_event(
+            db,
+            registration=registration,
+            actor_user_id=actor_user_id,
+            event_type="EVIDENCE_REJECTED",
+            previous_state=registration.lifecycle_state,
+            new_state=registration.lifecycle_state,
+            reason=reason_value,
+            evidence_source_type="DOCUMENTARY_EVIDENCE",
+            evidence_reference=canonical_evidence_id,
+            evidence_version=int(evidence.evidence_version),
+            evidence_sha256=str(evidence.evidence_hash).lower(),
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return {"workspace_id": workspace_id, "registration_id": str(registration_id), "canonical_evidence_id": canonical_evidence_id, "lifecycle": "ARCHIVED", "idempotent_replay": False}
+
+
 def load_recipient_identity_document(
     db: Session,
     *,
@@ -442,6 +594,7 @@ def load_recipient_identity_document(
     registration_id: UUID,
     canonical_evidence_id: str,
     integrity_runtime: Any,
+    actor_user_id: int,
 ) -> dict[str, Any]:
     """Return original bytes only after revalidating the AIV2 signature and CAS hash."""
     registration = (
@@ -487,7 +640,29 @@ def load_recipient_identity_document(
         metadata=metadata,
         evidence_sha256=str(evidence.evidence_hash or ""),
         integrity_runtime=integrity_runtime,
+        actor_user_id=actor_user_id,
     )
+    try:
+        from app.services.public_trust_layer_v2.services.recipient_registry_service import (
+            _append_registration_event,
+        )
+        _append_registration_event(
+            db,
+            registration=registration,
+            actor_user_id=actor_user_id,
+            event_type="EVIDENCE_ACCESSED",
+            previous_state=registration.lifecycle_state,
+            new_state=registration.lifecycle_state,
+            reason="Independent reviewer accessed the immutable recipient identity document.",
+            evidence_source_type="DOCUMENTARY_EVIDENCE",
+            evidence_reference=canonical_evidence_id,
+            evidence_version=int(evidence.evidence_version),
+            evidence_sha256=str(evidence.evidence_hash).lower(),
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
     return {
         "file_name": verified["file_name"],
         "media_type": verified["media_type"],
@@ -503,5 +678,7 @@ __all__ = [
     "inspect_recipient_identity_document",
     "verify_documentary_evidence",
     "register_recipient_identity_document",
+    "list_recipient_identity_documents",
+    "reject_recipient_identity_document",
     "load_recipient_identity_document",
 ]
