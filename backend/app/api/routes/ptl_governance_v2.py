@@ -70,6 +70,7 @@ from app.services.public_report_verification_v2.report_publication_approval impo
     PTLReportReviewConflict,
     get_report_publication_review_v2,
     _require_workspace_owner_assignment,
+    _require_independent_workspace_owner_publisher,
     list_report_publication_reviews_v2,
 )
 from app.services.public_report_verification_v2.source_adapters import (
@@ -769,6 +770,11 @@ def post_ptl_private_report_distribution_grant(
             or review.get("publication_authorized") is not True
         ):
             raise PTLGovernanceConflict("Only an actively published report with both approved publication gates can be distributed.")
+        # Reuse the existing final Workspace Owner publisher-independence rule.
+        # The distribution action is not a new approval stage or a new actor.
+        _require_independent_workspace_owner_publisher(
+            review, review.get("events", []), actor_user_id=access.user_id,
+        )
         assessment = PTLNonClaimReportAdapter().inspect(
             db, integrity_db, workspace_id=workspace_id,
             artifact_id=UUID(str(review["ptl_artifact_id"])),
