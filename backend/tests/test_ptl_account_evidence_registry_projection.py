@@ -34,7 +34,7 @@ def test_account_evidence_route_is_read_only_and_uses_existing_registry_guards()
     assert "require_route_policy_ptl_subjects_read" in dependencies
     assert "require_v2_domain_evidence_registry_read_only" in dependencies
     assert "require_registry_core_access" in dependencies
-    assert "with_workspace_rls_context" in dependencies
+    assert "@with_workspace_rls_context" in source
 
     source = inspect.getsource(route.get_account_subject_evidence)
     assert "_active_account_subject(" in source
@@ -64,7 +64,14 @@ def test_account_evidence_scope_requires_exact_workspace_provider_platform_accou
             compile_kwargs={"literal_binds": False},
         )
     )
+    literal_statement = str(
+        and_(*filters).compile(
+            dialect=postgresql.dialect(),
+            compile_kwargs={"literal_binds": True},
+        )
+    )
     lowered = statement.lower()
+    literal_lowered = literal_statement.lower()
     assert "workspace_id" in lowered
     assert "broker_account_id" in lowered
     assert "provider_name" in lowered
@@ -75,11 +82,11 @@ def test_account_evidence_scope_requires_exact_workspace_provider_platform_accou
         dialect=postgresql.dialect(),
         compile_kwargs={"literal_binds": True},
     )).lower()
-    assert "institutional_profile_id" in lowered
-    assert "institutional_source_connection_id" in lowered
-    assert "source_node_id" in lowered
-    assert "psc_id" in lowered
-    assert "'environment'" in lowered
+    assert "institutional_profile_id" in literal_lowered
+    assert "institutional_source_connection_id" in literal_lowered
+    assert "source_node_id" in literal_lowered
+    assert "psc_id" in literal_lowered
+    assert "'environment'" in literal_lowered
     assert "48298956" in str(and_(*filters).compile(
         dialect=postgresql.dialect(),
         compile_kwargs={"literal_binds": True},
@@ -116,7 +123,9 @@ def test_account_evidence_value_projection_returns_available_conflict_and_missin
 
     class FakeUnion:
         def subquery(self):
-            return object()
+            return SimpleNamespace(
+                c=SimpleNamespace(candidate_value=object(), canonical_evidence_id=object())
+            )
 
     class FinalQuery:
         def __init__(self, row):
