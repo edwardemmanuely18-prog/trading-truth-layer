@@ -28,7 +28,8 @@
     "test:active-workspace-landing": "tsc --target ES2020 --lib ES2020,DOM --module commonjs --strict --skipLibCheck --outDir node_modules/.cache/ttl-active-workspace-landing-tests src/lib/active-workspace-context.ts tests/activeWorkspaceLanding.regression.ts && node node_modules/.cache/ttl-active-workspace-landing-tests/tests/activeWorkspaceLanding.regression.js && node tests/activeWorkspaceContext.regression.mjs",
     "test:provider-connection-catalogue": "tsc --target ES2020 --module commonjs --strict --skipLibCheck --outDir node_modules/.cache/ttl-provider-connection-catalogue-tests src/lib/providerConnectionCatalogue.ts tests/providerConnectionCatalogue.regression.ts && node node_modules/.cache/ttl-provider-connection-catalogue-tests/tests/providerConnectionCatalogue.regression.js",
     "test:mt4-enrollment-source": "node tests/mt4EnrollmentSource.regression.mjs",
-    "test:notifications-v2-utc": "tsc --target ES2020 --lib ES2020,DOM,ESNext.Intl --module commonjs --strict --skipLibCheck --outDir node_modules/.cache/ttl-notifications-v2-utc-tests src/lib/workspace-time.ts src/lib/notifications-v2-time.ts tests/notificationsV2UtcTimestamps.regression.ts && node node_modules/.cache/ttl-notifications-v2-utc-tests/tests/notificationsV2UtcTimestamps.regression.js"
+    "test:notifications-v2-utc": "tsc --target ES2020 --lib ES2020,DOM,ESNext.Intl --module commonjs --strict --skipLibCheck --outDir node_modules/.cache/ttl-notifications-v2-utc-tests src/lib/workspace-time.ts src/lib/notifications-v2-time.ts tests/notificationsV2UtcTimestamps.regression.ts && node node_modules/.cache/ttl-notifications-v2-utc-tests/tests/notificationsV2UtcTimestamps.regression.js",
+    "test:notifications-v2-utc-source": "node tests/notificationsV2UtcTimestampSource.regression.mjs"
   },
   "dependencies": {
     "@sentry/nextjs": "^10.53.1",
