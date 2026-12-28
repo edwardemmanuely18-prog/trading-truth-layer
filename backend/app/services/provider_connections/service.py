@@ -8261,6 +8261,7 @@ class ProviderConnectionsService:
             desktop_credentials.update(token_bundle)
         connection_name = " ".join(connection_name.strip().split())
         if native_bridge_mt5:
+            bridge_definition = get_bridge_definition(provider)
             # MT5 uses its own provider-native MQL5 EA and a durable,
             # workspace-scoped HTTPS pairing credential. No Windows Agent
             # enrollment or broker credentials are required.
