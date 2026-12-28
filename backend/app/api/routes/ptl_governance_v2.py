@@ -598,13 +598,22 @@ def get_ptl_private_distribution_eligible_reports(
 ):
     """Return only exact PTL allocator report versions with completed publication gates and fresh AIV2 verification."""
     try:
-        reviews = list_report_publication_reviews_v2(
-            db, workspace_id=workspace_id, actor_user_id=access.user_id,
-            limit=100, offset=0,
-        )
+        review_items = []
+        offset = 0
+        while True:
+            review_page = list_report_publication_reviews_v2(
+                db, workspace_id=workspace_id, actor_user_id=access.user_id,
+                limit=100, offset=offset,
+            )
+            page_items = review_page.get("items", [])
+            review_items.extend(page_items)
+            offset += len(page_items)
+            if not review_page.get("has_more") or not page_items:
+                break
+
         candidates = []
         adapter = PTLNonClaimReportAdapter()
-        for review in reviews.get("items", []):
+        for review in review_items:
             if (
                 review.get("review_status") != "APPROVED_FOR_PUBLICATION"
                 or review.get("publication_status") != "PUBLISHED"
