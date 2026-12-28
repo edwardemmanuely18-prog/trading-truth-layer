@@ -24,6 +24,7 @@ from app.services.artifact_integrity_v2.verification import (
 )
 from app.services.public_report_verification_v2.report_publication_approval import (
     PTLReportReviewConflict,
+    PTLReportReviewNotFound,
     _load_review,
     _status_from_events,
 )
@@ -458,7 +459,7 @@ __all__ = [
                 workspace_id=int(workspace_id),
                 review_id=UUID(str(row["review_id"])),
             )
-        except PTLReportReviewConflict:
+        except (PTLReportReviewConflict, PTLReportReviewNotFound):
             continue
         if (
             len(review_events) != 3
