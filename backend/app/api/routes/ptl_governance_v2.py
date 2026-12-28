@@ -20,6 +20,7 @@ from app.services.artifact_integrity_v2.public_verification import (
     revoke_public_artifact_verification,
 )
 from app.core.db import get_db
+from app.models.workspace_member_access_assignment import WorkspaceMemberAccessAssignment
 from app.api.artifact_integrity_dependencies import get_artifact_integrity_db
 from app.schemas.public_trust_layer_v2 import (
     PTLApprovalDecisionCreate,
