@@ -1,9 +1,9 @@
 {
   "schema_version": 2,
-  "source": "Source-controlled inventory updated for Batch 2.4.4-A2-B Provider Connections Authorization V2 route-policy binding and governed deletion. All fifteen Provider Connections operations now bind one workspace-scoped policy; the existing workspace membership, operator, capability, page-entitlement and engine-entitlement guards remain additional controls. Provider quota enforcement remains gated pending draft catalogue definition, validated resource mapping and plan grants. Notifications V2 01D-01 adds six recipient-self and Settings-policy API operations; every route remains pending acceptance and deployment is deferred. Batch 2.4.4 B2B2 adds one workspace-scoped shared billing-account workspace creation operation requiring Administration Operating and a separately approved administer action. Workspace quota remains fail-closed until the approved catalogue grant and production activation gates are completed. Derived Artifact approval access now supports case-scoped elevated IIS approval requests and independent Reviewer access projection The 26 November 2026 live FastAPI graph reconciliation adds eighteen already-mounted Public Trust Layer route handlers to the inventory. Their observed workspace and domain dependencies are recorded, but all eighteen remain in existing dependency-review debt; no route-policy grants or authorization-ready status are inferred. The 26 November 2026 live FastAPI graph reconciliation also adds four already-mounted Public Trust Layer artifact handlers (list, create, detail and download). Their exact observed dependency sets are recorded; artifact list and detail reads are read-only, while download retains its elevated Publish gate; all four remain in existing dependency-review debt with policy_id null and no new authorization grant. PTL-08 route-inventory reconciliation on 2026-11-27 preserves the four existing PTL-07 artifact registrations and adds seventeen PTL-08 governance and recipient-access registrations. PTL-01 IEC institutional identity-link route registration on 2026-11-27 adds one workspace-scoped linked-institution creation operation. Pre-DG03 totals: 60 router registrations, 600 route registrations and 596 unique method/path pairs. DG-03 adds four Settings V2 Data Governance routes; current totals: 60 router registrations, 604 route registrations and 600 unique method/path pairs. The four established legacy duplicate exemptions remain unchanged. Batch 2.4.3.7 adds staged PTL commercial guard metadata to 39 internal PTL routes; recipient bearer and standalone verification paths remain separate. DG-03 adds four Data Governance registry and retention draft Settings V2 operations guarded by dedicated Authorization V2 capabilities and the existing Settings page entitlement. Provider Connections now has nineteen route records across fifteen unique policy IDs; the four cTrader OAuth routes deliberately reuse the existing verify.manage policy. 30 November 2026 live-route reconciliation adds two already-mounted IIS report verification/recovery handlers and four already-mounted cTrader OAuth handlers. The four OAuth handlers retain the existing workspace.provider_connections.verify.manage policy dependency as a shared policy contract; the registry validates that all routes sharing a policy have identical domain, minimum-level and workspace-scope requirements. Current totals: 60 router registrations, 610 route registrations and 606 unique method/path pairs. The four legacy duplicate exemptions are unchanged. WLC-01 Batch 1 adds two workspace-scoped read-only lifecycle status/history routes guarded by the Administration read-only route policy; lifecycle mutation remains deferred to WLC Batch 2. Batch 3.1 Public Artifact Verification adds two workspace-scoped, elevated PTL proof-grant issue/revocation operations. The grant authorizes only a sanitized integrity-verification projection for an exact locked/public TVS certificate; it does not publish, share, or download the PTL preview document.\n B4.3 Operations Batch 2 adds four workspace-scoped assurance review, disposition proposal, independent disposition decision and case-closure routes. All reuse artifact_integrity.assurance.operate in the existing evidence_registry domain; actor identity is resolved from Authorization V2 and the assurance service enforces opener/reviewer/proposer/approver independence. No new permission catalogue entry or automatic object disposition is introduced. B4.3 Operations Batch 3 adds workspace-scoped event-chain verification and canonical assurance report snapshot list/create/read operations. Reports remain immutable JSON snapshots; PDF rendering and Artifact Integrity provider registration are deferred because the production provider/reader runtime is not configured. Existing evidence_registry read_only/operating policies are reused; no permission catalogue or B1-B4.2 foundation is changed. PTL Entity Discovery B2 adds five workspace-scoped, policy-bound Registry-only run and candidate API operations. These routes reuse the existing PTL profile page and IEC Evidence Acquisition read gates; they do not introduce provider acquisition, IEC grant mutation, canonical subject creation, or accepted relationship creation. PTL Subject Activation Fix 1.0.0 adds one workspace-scoped operating DRAFT-to-ACTIVE subject activation route, reusing the existing Profile Foundation page entitlement and adding no router registration. This reconciled state retains the ten B2.4.4-B2B2 API-client management routes; totals are 63 router registrations, 648 route registrations and 644 unique method/path pairs. Domain 03 Dashboard upgrade adds one workspace-scoped, read-only Claims & Verification Oversight projection route under the existing workspace.dashboard.read policy and Claims read capability/feature entitlement; current logical-claim identity and persisted current hash-matched TVS projections only. PTL-01-B1 adds three workspace-scoped read-only institutional intelligence projections for evidence, explicitly IEC-source-connection-scoped canonical claims and case-authorized IIS investigations. All three reuse ptl.subjects.read and retain their own domain authorization/entitlement guards; the IIS route also retains X-IIS-Access-Purpose and case-level READ checks. No schema migration or data mutation is introduced. The 8 December 2026 live FastAPI route-graph reconciliation adds seven already-mounted handlers omitted from the prior inventory snapshot: two DG-04 bounded source-acquisition read routes, four PTL report-publication review routes under the existing PTL governance router, and the public report-verification QR locator. The PTL child router is already included by ptl_governance_v2; router registration count remains 65. No route handlers, authorization dependencies, or production configuration were changed. The 9 December 2026 PTL B3.1 route-contract correction adds the already-mounted IIS case-events GET route to close the live route-inventory gap and reconciles the two finding/conclusion decision records to their actual _IIS_FINDING_APPROVAL_ACCESS dependency. Final decision endpoints retain the IIS read_only domain guard, existing IIS feature entitlements and service-owned exact case-scoped APPROVER control; no independent-review capability or workspace-wide IIS approve elevation is added. No route handlers, authorization code, router registrations, formal route-policy grants or database objects are changed. Updated totals: 65 router registrations, 680 route registrations and 676 unique method/path pairs; the four legacy duplicate exemptions remain unchanged. Domain 05 Market Environment Context Dashboard adds one workspace-scoped read-only source-attributed projection route under the existing workspace.dashboard.read policy, preserving the canonical Market Environment overview page and analytics-core entitlements. It separates platform-global catalogue/observation/release measures, GLOBAL dimension-state snapshots and workspace-scoped acquisition runs; no new route-policy grant or domain entitlement is introduced. PTL Ownership & Structure V1.0.0 adds five source-mapped ownership API routes using existing ptl.subjects.read and ptl.subjects.update policies; no new policy ID, capability, grant, or entitlement is added. 26 December 2026 route-graph reconciliation adds the already-mounted PTL report-publication review listing GET operation. It reuses ptl.governance.publications.read and the existing publication-governance page entitlement; no new policy or permission grant is introduced. On 26 December 2026, the PTL-specific member self-elevated-approval request routes were removed and replaced with one generic administrator-managed member elevated-permission request route. Requests require an active member assignment, an exact active Operating domain grant and its resource scope, a valid shared-catalogue domain/action pair, bounded expiry and no pending/live duplicate. The request creates only a pending elevated grant, preserves the member's base assignment, and requires independent approval. IIS is excluded from this generic path; investigation-specific reviewer, authority and case-level permissions remain unchanged. PTL report-publication submission remains Operating-level; independent Approve and Publish continue to require their own gates. FC-P02/FC-P03 adds twelve feature-gated Feedback Centre routes while retaining current-main administrator-managed elevated permissions and retiring the older PTL self-request routes. Provider Enrollment V2 adds twenty already-mounted provider enrollment and connector lifecycle handlers. Human enrollment routes retain existing workspace membership/operator/capability/entitlement gates; native connector routes remain explicit connector-identity security-review debt; the global enrollment flag stays disabled until rollout acceptance. FC-P04 adds eight feature-gated internal Feedback Operations routes. Platform reads and mutations validate their operation-specific platform grants before establishing platform RLS context; investigation, response, and security access remain separately scoped. The production route graph excludes the Windows Agent control plane, the headless provider-connector Agent API, the legacy desktop-agent binding endpoint and native connector enrollment commands. The cTrader direct OAuth/account-enrollment flow remains mounted. Windows Agent implementation and acceptance work remain on their dedicated Git branches. FC-P05 Feedback Intelligence adds six feature-gated internal analytics and investigator operations: aggregate overview/product-area reporting, investigator-scoped recurring-theme detection and human-reviewed sentiment assessments. Security/privacy submissions are excluded; aggregate buckets below three are suppressed; machine suggestions never overwrite submitter-reported sentiment. FC-P06 Product Improvement Integration adds two submitter-bound post-resolution satisfaction routes and three investigator/manager-gated engineering, roadmap, pull-request, deployment and release relationship routes. Satisfaction is one-shot and append-only; feedback links are target-immutable except retirement. FC-P07 security and production acceptance runs read-only postchecks across forced RLS, tenant scoping, attachment lifecycle and audit controls. FC-UI customer Feedback Centre refinement adds a workspace-member overview endpoint and server-side submitter/workspace-scoped status/search/filter/sort cursor pagination. No platform, attachment or sharing permissions are broadened. PTL recipient-specific private file access on 27 December 2026 adds four workspace-scoped request, independent decision and grant-revocation operations plus one public bearer redemption endpoint requiring dedicated request headers. Recipient download is bound to the exact artifact and registered recipient, checks AIV2 trust/signature and private-file SHA-256/byte length, and does not change public publication or external-access state. PTL Account Profile implementation on 27 December 2026 adds two workspace-scoped read-only Account Intelligence routes. Both reuse ptl.subjects.read and the existing PTL profile-page entitlement; the canonical Account claim projection additionally requires Claims read. The routes preserve Account identity boundaries and distinguish direct Account-mapped evidence from aggregate/mixed context. No Trust Intelligence synthesis, new commercial operation key, schema migration or data mutation is introduced. PTL Account Profile evidence coverage projection on 28 December 2026 adds one workspace-scoped read-only Account Evidence Registry summary route. The route requires an exact canonical workspace Account with full native provider Account ID, matching provider/platform/account-state and explicit environment markers; only REGISTERED records without IEC/institutional identity markers are counted. Existing ptl.subjects.read, PTL profile page, Evidence Registry read_only and Registry Core access guards are retained. Only safe evidence counts, types, dates and explicit metadata coverage are returned. No raw evidence payload, credential, financial amount, ownership inference or data mutation is introduced. December 28 2026 Account PTL P01-P12 claim-version integration adds eight workspace-scoped GET routes for exact Account claim analytics, Evidence Registry dependencies, Market Environment context, Temporal Trust events, IIS cases and temporal reconstruction, CEI/TVS assurance and exact-version governance. All routes require the established PTL subject-read policy and Account profile page entitlement; claims-read, Evidence Registry, IIS, Market Environment and public-verification guards are retained as applicable. Account-only subject/version checks are enforced at runtime; no data or claim mutations are introduced. Feedback Centre platform-scoped notification API routes are additionally registered with authenticated-user route contracts; staff notifications use shared Notifications V2 PLATFORM scope.",
+  "source": "Source-controlled inventory updated for Batch 2.4.4-A2-B Provider Connections Authorization V2 route-policy binding and governed deletion. All fifteen Provider Connections operations now bind one workspace-scoped policy; the existing workspace membership, operator, capability, page-entitlement and engine-entitlement guards remain additional controls. Provider quota enforcement remains gated pending draft catalogue definition, validated resource mapping and plan grants. Notifications V2 01D-01 adds six recipient-self and Settings-policy API operations; every route remains pending acceptance and deployment is deferred. Batch 2.4.4 B2B2 adds one workspace-scoped shared billing-account workspace creation operation requiring Administration Operating and a separately approved administer action. Workspace quota remains fail-closed until the approved catalogue grant and production activation gates are completed. Derived Artifact approval access now supports case-scoped elevated IIS approval requests and independent Reviewer access projection The 26 November 2026 live FastAPI graph reconciliation adds eighteen already-mounted Public Trust Layer route handlers to the inventory. Their observed workspace and domain dependencies are recorded, but all eighteen remain in existing dependency-review debt; no route-policy grants or authorization-ready status are inferred. The 26 November 2026 live FastAPI graph reconciliation also adds four already-mounted Public Trust Layer artifact handlers (list, create, detail and download). Their exact observed dependency sets are recorded; artifact list and detail reads are read-only, while download retains its elevated Publish gate; all four remain in existing dependency-review debt with policy_id null and no new authorization grant. PTL-08 route-inventory reconciliation on 2026-11-27 preserves the four existing PTL-07 artifact registrations and adds seventeen PTL-08 governance and recipient-access registrations. PTL-01 IEC institutional identity-link route registration on 2026-11-27 adds one workspace-scoped linked-institution creation operation. Pre-DG03 totals: 60 router registrations, 600 route registrations and 596 unique method/path pairs. DG-03 adds four Settings V2 Data Governance routes; current totals: 60 router registrations, 604 route registrations and 600 unique method/path pairs. The four established legacy duplicate exemptions remain unchanged. Batch 2.4.3.7 adds staged PTL commercial guard metadata to 39 internal PTL routes; recipient bearer and standalone verification paths remain separate. DG-03 adds four Data Governance registry and retention draft Settings V2 operations guarded by dedicated Authorization V2 capabilities and the existing Settings page entitlement. Provider Connections now has nineteen route records across fifteen unique policy IDs; the four cTrader OAuth routes deliberately reuse the existing verify.manage policy. 30 November 2026 live-route reconciliation adds two already-mounted IIS report verification/recovery handlers and four already-mounted cTrader OAuth handlers. The four OAuth handlers retain the existing workspace.provider_connections.verify.manage policy dependency as a shared policy contract; the registry validates that all routes sharing a policy have identical domain, minimum-level and workspace-scope requirements. Current totals: 60 router registrations, 610 route registrations and 606 unique method/path pairs. The four legacy duplicate exemptions are unchanged. WLC-01 Batch 1 adds two workspace-scoped read-only lifecycle status/history routes guarded by the Administration read-only route policy; lifecycle mutation remains deferred to WLC Batch 2. Batch 3.1 Public Artifact Verification adds two workspace-scoped, elevated PTL proof-grant issue/revocation operations. The grant authorizes only a sanitized integrity-verification projection for an exact locked/public TVS certificate; it does not publish, share, or download the PTL preview document.\n B4.3 Operations Batch 2 adds four workspace-scoped assurance review, disposition proposal, independent disposition decision and case-closure routes. All reuse artifact_integrity.assurance.operate in the existing evidence_registry domain; actor identity is resolved from Authorization V2 and the assurance service enforces opener/reviewer/proposer/approver independence. No new permission catalogue entry or automatic object disposition is introduced. B4.3 Operations Batch 3 adds workspace-scoped event-chain verification and canonical assurance report snapshot list/create/read operations. Reports remain immutable JSON snapshots; PDF rendering and Artifact Integrity provider registration are deferred because the production provider/reader runtime is not configured. Existing evidence_registry read_only/operating policies are reused; no permission catalogue or B1-B4.2 foundation is changed. PTL Entity Discovery B2 adds five workspace-scoped, policy-bound Registry-only run and candidate API operations. These routes reuse the existing PTL profile page and IEC Evidence Acquisition read gates; they do not introduce provider acquisition, IEC grant mutation, canonical subject creation, or accepted relationship creation. PTL Subject Activation Fix 1.0.0 adds one workspace-scoped operating DRAFT-to-ACTIVE subject activation route, reusing the existing Profile Foundation page entitlement and adding no router registration. This reconciled state retains the ten B2.4.4-B2B2 API-client management routes; totals are 63 router registrations, 648 route registrations and 644 unique method/path pairs. Domain 03 Dashboard upgrade adds one workspace-scoped, read-only Claims & Verification Oversight projection route under the existing workspace.dashboard.read policy and Claims read capability/feature entitlement; current logical-claim identity and persisted current hash-matched TVS projections only. PTL-01-B1 adds three workspace-scoped read-only institutional intelligence projections for evidence, explicitly IEC-source-connection-scoped canonical claims and case-authorized IIS investigations. All three reuse ptl.subjects.read and retain their own domain authorization/entitlement guards; the IIS route also retains X-IIS-Access-Purpose and case-level READ checks. No schema migration or data mutation is introduced. The 8 December 2026 live FastAPI route-graph reconciliation adds seven already-mounted handlers omitted from the prior inventory snapshot: two DG-04 bounded source-acquisition read routes, four PTL report-publication review routes under the existing PTL governance router, and the public report-verification QR locator. The PTL child router is already included by ptl_governance_v2; router registration count remains 65. No route handlers, authorization dependencies, or production configuration were changed. The 9 December 2026 PTL B3.1 route-contract correction adds the already-mounted IIS case-events GET route to close the live route-inventory gap and reconciles the two finding/conclusion decision records to their actual _IIS_FINDING_APPROVAL_ACCESS dependency. Final decision endpoints retain the IIS read_only domain guard, existing IIS feature entitlements and service-owned exact case-scoped APPROVER control; no independent-review capability or workspace-wide IIS approve elevation is added. No route handlers, authorization code, router registrations, formal route-policy grants or database objects are changed. Updated totals: 65 router registrations, 680 route registrations and 676 unique method/path pairs; the four legacy duplicate exemptions remain unchanged. Domain 05 Market Environment Context Dashboard adds one workspace-scoped read-only source-attributed projection route under the existing workspace.dashboard.read policy, preserving the canonical Market Environment overview page and analytics-core entitlements. It separates platform-global catalogue/observation/release measures, GLOBAL dimension-state snapshots and workspace-scoped acquisition runs; no new route-policy grant or domain entitlement is introduced. PTL Ownership & Structure V1.0.0 adds five source-mapped ownership API routes using existing ptl.subjects.read and ptl.subjects.update policies; no new policy ID, capability, grant, or entitlement is added. 26 December 2026 route-graph reconciliation adds the already-mounted PTL report-publication review listing GET operation. It reuses ptl.governance.publications.read and the existing publication-governance page entitlement; no new policy or permission grant is introduced. On 26 December 2026, the PTL-specific member self-elevated-approval request routes were removed and replaced with one generic administrator-managed member elevated-permission request route. Requests require an active member assignment, an exact active Operating domain grant and its resource scope, a valid shared-catalogue domain/action pair, bounded expiry and no pending/live duplicate. The request creates only a pending elevated grant, preserves the member's base assignment, and requires independent approval. IIS is excluded from this generic path; investigation-specific reviewer, authority and case-level permissions remain unchanged. PTL report-publication submission remains Operating-level; independent Approve and Publish continue to require their own gates. FC-P02/FC-P03 adds twelve feature-gated Feedback Centre routes while retaining current-main administrator-managed elevated permissions and retiring the older PTL self-request routes. Provider Enrollment V2 adds twenty already-mounted provider enrollment and connector lifecycle handlers. Human enrollment routes retain existing workspace membership/operator/capability/entitlement gates; native connector routes remain explicit connector-identity security-review debt; the global enrollment flag stays disabled until rollout acceptance. FC-P04 adds eight feature-gated internal Feedback Operations routes. Platform reads and mutations validate their operation-specific platform grants before establishing platform RLS context; investigation, response, and security access remain separately scoped. The production route graph excludes the Windows Agent control plane, the headless provider-connector Agent API, the legacy desktop-agent binding endpoint and native connector enrollment commands. The cTrader direct OAuth/account-enrollment flow remains mounted. Windows Agent implementation and acceptance work remain on their dedicated Git branches. FC-P05 Feedback Intelligence adds six feature-gated internal analytics and investigator operations: aggregate overview/product-area reporting, investigator-scoped recurring-theme detection and human-reviewed sentiment assessments. Security/privacy submissions are excluded; aggregate buckets below three are suppressed; machine suggestions never overwrite submitter-reported sentiment. FC-P06 Product Improvement Integration adds two submitter-bound post-resolution satisfaction routes and three investigator/manager-gated engineering, roadmap, pull-request, deployment and release relationship routes. Satisfaction is one-shot and append-only; feedback links are target-immutable except retirement. FC-P07 security and production acceptance runs read-only postchecks across forced RLS, tenant scoping, attachment lifecycle and audit controls. FC-UI customer Feedback Centre refinement adds a workspace-member overview endpoint and server-side submitter/workspace-scoped status/search/filter/sort cursor pagination. No platform, attachment or sharing permissions are broadened. PTL recipient-specific private file access on 27 December 2026 adds four workspace-scoped request, independent decision and grant-revocation operations plus one public bearer redemption endpoint requiring dedicated request headers. Recipient download is bound to the exact artifact and registered recipient, checks AIV2 trust/signature and private-file SHA-256/byte length, and does not change public publication or external-access state. PTL Account Profile implementation on 27 December 2026 adds two workspace-scoped read-only Account Intelligence routes. Both reuse ptl.subjects.read and the existing PTL profile-page entitlement; the canonical Account claim projection additionally requires Claims read. The routes preserve Account identity boundaries and distinguish direct Account-mapped evidence from aggregate/mixed context. No Trust Intelligence synthesis, new commercial operation key, schema migration or data mutation is introduced. PTL Account Profile evidence coverage projection on 28 December 2026 adds one workspace-scoped read-only Account Evidence Registry summary route. The route requires an exact canonical workspace Account with full native provider Account ID, matching provider/platform/account-state and explicit environment markers; only REGISTERED records without IEC/institutional identity markers are counted. Existing ptl.subjects.read, PTL profile page, Evidence Registry read_only and Registry Core access guards are retained. Only safe evidence counts, types, dates and explicit metadata coverage are returned. No raw evidence payload, credential, financial amount, ownership inference or data mutation is introduced. December 28 2026 Account PTL P01-P12 claim-version integration adds eight workspace-scoped GET routes for exact Account claim analytics, Evidence Registry dependencies, Market Environment context, Temporal Trust events, IIS cases and temporal reconstruction, CEI/TVS assurance and exact-version governance. All routes require the established PTL subject-read policy and Account profile page entitlement; claims-read, Evidence Registry, IIS, Market Environment and public-verification guards are retained as applicable. Account-only subject/version checks are enforced at runtime; no data or claim mutations are introduced. Feedback Centre platform-scoped notification API routes are additionally registered with authenticated-user route contracts; staff notifications use shared Notifications V2 PLATFORM scope. A 28 December 2026 live route-graph reconciliation retires fourteen unmounted Windows Agent control-plane records and inventories the mounted connection-scoped MT5 bridge transport; its external protocol acceptance remains review debt.",
   "router_registration_count": 66,
-  "route_registration_count": 790,
-  "unique_method_path_count": 786,
+  "route_registration_count": 777,
+  "unique_method_path_count": 773,
   "routes": [
     {
       "method": "GET",
@@ -962,6 +962,33 @@
       "security_class": "no_declared_auth",
       "coverage_status": "no_explicit_route_auth_review_required",
       "route_id": "POST|/api/evidence-acquisition/mt4-bridge|app.api.routes.evidence_acquisition.mt4_bridge_transport"
+    },
+    {
+      "method": "POST",
+      "path": "/api/evidence-acquisition/mt5-bridge",
+      "module": "app.api.routes.evidence_acquisition",
+      "endpoint": "mt5_bridge_transport",
+      "router_alias": "bridge_router",
+      "source_file": "app/api/routes/evidence_acquisition.py",
+      "dependencies": [
+        "get_db"
+      ],
+      "policy_id": null,
+      "required_domain": "evidence_acquisition",
+      "minimum_level": "operating",
+      "security_class": "connection_scoped_bearer",
+      "coverage_status": "external_contract_review_required",
+      "route_id": "POST|/api/evidence-acquisition/mt5-bridge|app.api.routes.evidence_acquisition.mt5_bridge_transport",
+      "authorization_scope": "connection_scoped_bearer",
+      "dependency_scope": "workspace_provider_connection",
+      "source_guards": [
+        "ttl_mt5_connection_bridge_authenticate_v1"
+      ],
+      "header_aliases": [
+        "Authorization"
+      ],
+      "query_aliases": [],
+      "review_note": "The bearer credential is hashed and validated against the exact workspace and Provider Connection before RLS context is set. External protocol replay, credential rotation, connection revocation and transport acceptance remain under review."
     },
     {
       "method": "GET",
@@ -18203,372 +18230,6 @@
       "inventory_purpose": "FC-P06 append-only link retirement; feedback.investigate plus feedback.manage grants; only link_status and retired_at are mutable"
     },
     {
-      "method": "GET",
-      "path": "/api/ttl-windows-agent/v1/agents/{agent_id}/challenge",
-      "module": "app.api.routes.ttl_windows_agent_v1",
-      "endpoint": "issue_agent_stream_challenge",
-      "router_alias": "router",
-      "source_file": "app/api/routes/ttl_windows_agent_v1.py",
-      "dependencies": [
-        "get_db"
-      ],
-      "policy_id": null,
-      "required_domain": null,
-      "minimum_level": null,
-      "security_class": "agent_bearer_token",
-      "coverage_status": "external_contract_review_required",
-      "route_id": "GET|/api/ttl-windows-agent/v1/agents/{agent_id}/challenge|app.api.routes.ttl_windows_agent_v1.issue_agent_stream_challenge",
-      "authorization_scope": "agent_identity_bearer",
-      "source_guards": [
-        "_require_agent_bearer"
-      ],
-      "review_note": "Agent bearer authentication and database-backed challenge lifecycle; external review remains open for replay, expiry and agent revocation semantics."
-    },
-    {
-      "method": "POST",
-      "path": "/api/ttl-windows-agent/v1/agents/{agent_id}/commands/{command_id}/result",
-      "module": "app.api.routes.ttl_windows_agent_v1",
-      "endpoint": "submit_agent_command_result",
-      "router_alias": "router",
-      "source_file": "app/api/routes/ttl_windows_agent_v1.py",
-      "dependencies": [
-        "get_db"
-      ],
-      "policy_id": null,
-      "required_domain": null,
-      "minimum_level": null,
-      "security_class": "agent_bearer_token",
-      "coverage_status": "external_contract_review_required",
-      "route_id": "POST|/api/ttl-windows-agent/v1/agents/{agent_id}/commands/{command_id}/result|app.api.routes.ttl_windows_agent_v1.submit_agent_command_result",
-      "authorization_scope": "agent_identity_bearer",
-      "source_guards": [
-        "_require_agent_bearer"
-      ],
-      "review_note": "Agent bearer authentication, claimed-command lookup, result contract checks and database-backed completion; external review remains open for proof-of-possession and replay acceptance."
-    },
-    {
-      "method": "GET",
-      "path": "/api/ttl-windows-agent/v1/agents/{agent_id}/commands/next",
-      "module": "app.api.routes.ttl_windows_agent_v1",
-      "endpoint": "get_next_agent_command",
-      "router_alias": "router",
-      "source_file": "app/api/routes/ttl_windows_agent_v1.py",
-      "dependencies": [
-        "get_db"
-      ],
-      "policy_id": null,
-      "required_domain": null,
-      "minimum_level": null,
-      "security_class": "agent_bearer_token",
-      "coverage_status": "external_contract_review_required",
-      "route_id": "GET|/api/ttl-windows-agent/v1/agents/{agent_id}/commands/next|app.api.routes.ttl_windows_agent_v1.get_next_agent_command",
-      "authorization_scope": "agent_identity_bearer",
-      "source_guards": [
-        "_require_agent_bearer"
-      ],
-      "review_note": "Agent bearer authentication and database-backed command-claim function; external review remains open for command claim, ownership and replay semantics."
-    },
-    {
-      "method": "POST",
-      "path": "/api/ttl-windows-agent/v1/device-authorizations",
-      "module": "app.api.routes.ttl_windows_agent_v1",
-      "endpoint": "begin_device_authorization",
-      "router_alias": "router",
-      "source_file": "app/api/routes/ttl_windows_agent_v1.py",
-      "dependencies": [
-        "get_db"
-      ],
-      "policy_id": null,
-      "required_domain": null,
-      "minimum_level": null,
-      "security_class": "agent_device_code",
-      "coverage_status": "external_contract_review_required",
-      "route_id": "POST|/api/ttl-windows-agent/v1/device-authorizations|app.api.routes.ttl_windows_agent_v1.begin_device_authorization",
-      "authorization_scope": "short_lived_device_code",
-      "source_guards": [],
-      "review_note": "Public device authorization initiation uses hashed device/user codes, requester binding, expiry and database rate-limit decisions; external enrollment-abuse review remains open."
-    },
-    {
-      "method": "POST",
-      "path": "/api/ttl-windows-agent/v1/device-authorizations/poll",
-      "module": "app.api.routes.ttl_windows_agent_v1",
-      "endpoint": "poll_device_authorization",
-      "router_alias": "router",
-      "source_file": "app/api/routes/ttl_windows_agent_v1.py",
-      "dependencies": [
-        "get_db"
-      ],
-      "policy_id": null,
-      "required_domain": null,
-      "minimum_level": null,
-      "security_class": "agent_device_code",
-      "coverage_status": "external_contract_review_required",
-      "route_id": "POST|/api/ttl-windows-agent/v1/device-authorizations/poll|app.api.routes.ttl_windows_agent_v1.poll_device_authorization",
-      "authorization_scope": "short_lived_device_code",
-      "source_guards": [],
-      "review_note": "Public device authorization polling is keyed by a hashed device code and returns a bounded authorization state; external polling-abuse and token-disclosure review remains open."
-    },
-    {
-      "method": "POST",
-      "path": "/api/ttl-windows-agent/v1/pair",
-      "module": "app.api.routes.ttl_windows_agent_v1",
-      "endpoint": "redeem_agent_pairing_code",
-      "router_alias": "router",
-      "source_file": "app/api/routes/ttl_windows_agent_v1.py",
-      "dependencies": [
-        "get_db"
-      ],
-      "policy_id": null,
-      "required_domain": null,
-      "minimum_level": null,
-      "security_class": "agent_device_code",
-      "coverage_status": "external_contract_review_required",
-      "route_id": "POST|/api/ttl-windows-agent/v1/pair|app.api.routes.ttl_windows_agent_v1.redeem_agent_pairing_code",
-      "authorization_scope": "single_use_pairing_code",
-      "source_guards": [],
-      "review_note": "Public pairing redemption hashes the supplied pairing code and delegates redemption/device-key binding to a database function; external enrollment and replay review remains open."
-    },
-    {
-      "method": "GET",
-      "path": "/api/ttl-windows-agent/v1/workspaces/{workspace_id}/agents",
-      "module": "app.api.routes.ttl_windows_agent_v1",
-      "endpoint": "list_workspace_agents",
-      "router_alias": "router",
-      "source_file": "app/api/routes/ttl_windows_agent_v1.py",
-      "dependencies": [
-        "get_current_user",
-        "get_db",
-        "get_v2_workspace_authorization",
-        "_AGENT_MANAGE",
-        "require_v2_capability_identity_manage_and_optional_mapped_entitlement_feature_administration_page_settings_access"
-      ],
-      "policy_id": null,
-      "required_domain": "administration",
-      "minimum_level": "read_only",
-      "security_class": "v2_dependency_alias_review_required",
-      "coverage_status": "v2_dependency_alias_resolved_review_required",
-      "route_id": "GET|/api/ttl-windows-agent/v1/workspaces/{workspace_id}/agents|app.api.routes.ttl_windows_agent_v1.list_workspace_agents",
-      "dependency_aliases": [
-        "_AGENT_MANAGE"
-      ],
-      "resolved_dependency_names": [
-        "require_v2_capability_identity_manage_and_optional_mapped_entitlement_feature_administration_page_settings_access"
-      ],
-      "dependency_scope": "workspace",
-      "authorization_scope": "workspace",
-      "review_note": "Workspace authorization plus identity-management capability and exact Administration Settings page entitlement; query is workspace-scoped."
-    },
-    {
-      "method": "GET",
-      "path": "/api/ttl-windows-agent/v1/workspaces/{workspace_id}/agents/{agent_id}/inventory",
-      "module": "app.api.routes.ttl_windows_agent_v1",
-      "endpoint": "get_workspace_agent_inventory",
-      "router_alias": "router",
-      "source_file": "app/api/routes/ttl_windows_agent_v1.py",
-      "dependencies": [
-        "get_current_user",
-        "get_db",
-        "get_v2_workspace_authorization",
-        "_DESKTOP_AGENT_MANAGE",
-        "require_v2_capability_evidence_acquisition_manage_and_optional_entitlement_feature_evidence_acquisition_engine_desktop_trading"
-      ],
-      "policy_id": null,
-      "required_domain": "evidence_acquisition",
-      "minimum_level": "read_only",
-      "security_class": "v2_dependency_alias_review_required",
-      "coverage_status": "v2_dependency_alias_resolved_review_required",
-      "route_id": "GET|/api/ttl-windows-agent/v1/workspaces/{workspace_id}/agents/{agent_id}/inventory|app.api.routes.ttl_windows_agent_v1.get_workspace_agent_inventory",
-      "dependency_aliases": [
-        "_DESKTOP_AGENT_MANAGE"
-      ],
-      "resolved_dependency_names": [
-        "require_v2_capability_evidence_acquisition_manage_and_optional_entitlement_feature_evidence_acquisition_engine_desktop_trading"
-      ],
-      "dependency_scope": "workspace",
-      "authorization_scope": "workspace",
-      "review_note": "Workspace authorization plus Desktop Trading engine entitlement; handler checks the resolved workspace and scopes inventory by workspace and agent."
-    },
-    {
-      "method": "GET",
-      "path": "/api/ttl-windows-agent/v1/workspaces/{workspace_id}/agents/{agent_id}/mt5-commands/{command_id}",
-      "module": "app.api.routes.ttl_windows_agent_v1",
-      "endpoint": "get_workspace_mt5_agent_command_status",
-      "router_alias": "router",
-      "source_file": "app/api/routes/ttl_windows_agent_v1.py",
-      "dependencies": [
-        "get_current_user",
-        "get_db",
-        "get_v2_workspace_authorization",
-        "_DESKTOP_AGENT_MANAGE",
-        "require_v2_capability_evidence_acquisition_manage_and_optional_entitlement_feature_evidence_acquisition_engine_desktop_trading"
-      ],
-      "policy_id": null,
-      "required_domain": "evidence_acquisition",
-      "minimum_level": "read_only",
-      "security_class": "v2_dependency_alias_review_required",
-      "coverage_status": "v2_dependency_alias_resolved_review_required",
-      "route_id": "GET|/api/ttl-windows-agent/v1/workspaces/{workspace_id}/agents/{agent_id}/mt5-commands/{command_id}|app.api.routes.ttl_windows_agent_v1.get_workspace_mt5_agent_command_status",
-      "dependency_aliases": [
-        "_DESKTOP_AGENT_MANAGE"
-      ],
-      "resolved_dependency_names": [
-        "require_v2_capability_evidence_acquisition_manage_and_optional_entitlement_feature_evidence_acquisition_engine_desktop_trading"
-      ],
-      "dependency_scope": "workspace",
-      "authorization_scope": "workspace",
-      "review_note": "Workspace authorization plus Desktop Trading engine entitlement; command status is bound to workspace, user, agent and command identifiers."
-    },
-    {
-      "method": "POST",
-      "path": "/api/ttl-windows-agent/v1/workspaces/{workspace_id}/agents/{agent_id}/mt5-commands/{operation}",
-      "module": "app.api.routes.ttl_windows_agent_v1",
-      "endpoint": "enqueue_workspace_mt5_agent_command",
-      "router_alias": "router",
-      "source_file": "app/api/routes/ttl_windows_agent_v1.py",
-      "dependencies": [
-        "get_current_user",
-        "get_db",
-        "get_v2_workspace_authorization",
-        "_DESKTOP_AGENT_MANAGE",
-        "require_v2_capability_evidence_acquisition_manage_and_optional_entitlement_feature_evidence_acquisition_engine_desktop_trading"
-      ],
-      "policy_id": null,
-      "required_domain": "evidence_acquisition",
-      "minimum_level": "operating",
-      "security_class": "v2_dependency_alias_review_required",
-      "coverage_status": "v2_dependency_alias_resolved_review_required",
-      "route_id": "POST|/api/ttl-windows-agent/v1/workspaces/{workspace_id}/agents/{agent_id}/mt5-commands/{operation}|app.api.routes.ttl_windows_agent_v1.enqueue_workspace_mt5_agent_command",
-      "dependency_aliases": [
-        "_DESKTOP_AGENT_MANAGE"
-      ],
-      "resolved_dependency_names": [
-        "require_v2_capability_evidence_acquisition_manage_and_optional_entitlement_feature_evidence_acquisition_engine_desktop_trading"
-      ],
-      "dependency_scope": "workspace",
-      "authorization_scope": "workspace",
-      "review_note": "Workspace authorization plus Desktop Trading entitlement; command is tied to live Agent inventory, consented native session, Provider Connection and active Provider Source Context binding."
-    },
-    {
-      "method": "POST",
-      "path": "/api/ttl-windows-agent/v1/workspaces/{workspace_id}/agents/{agent_id}/revoke",
-      "module": "app.api.routes.ttl_windows_agent_v1",
-      "endpoint": "revoke_workspace_agent",
-      "router_alias": "router",
-      "source_file": "app/api/routes/ttl_windows_agent_v1.py",
-      "dependencies": [
-        "get_current_user",
-        "get_db",
-        "get_v2_workspace_authorization",
-        "_AGENT_MANAGE",
-        "require_v2_capability_identity_manage_and_optional_mapped_entitlement_feature_administration_page_settings_access"
-      ],
-      "policy_id": null,
-      "required_domain": "administration",
-      "minimum_level": "operating",
-      "security_class": "v2_dependency_alias_review_required",
-      "coverage_status": "v2_dependency_alias_resolved_review_required",
-      "route_id": "POST|/api/ttl-windows-agent/v1/workspaces/{workspace_id}/agents/{agent_id}/revoke|app.api.routes.ttl_windows_agent_v1.revoke_workspace_agent",
-      "dependency_aliases": [
-        "_AGENT_MANAGE"
-      ],
-      "resolved_dependency_names": [
-        "require_v2_capability_identity_manage_and_optional_mapped_entitlement_feature_administration_page_settings_access"
-      ],
-      "dependency_scope": "workspace",
-      "authorization_scope": "workspace",
-      "review_note": "Workspace identity-management capability and Settings page entitlement; revocation binds workspace, agent, actor and reason."
-    },
-    {
-      "method": "POST",
-      "path": "/api/ttl-windows-agent/v1/workspaces/{workspace_id}/device-authorizations/approve",
-      "module": "app.api.routes.ttl_windows_agent_v1",
-      "endpoint": "approve_device_authorization",
-      "router_alias": "router",
-      "source_file": "app/api/routes/ttl_windows_agent_v1.py",
-      "dependencies": [
-        "get_current_user",
-        "get_db",
-        "get_v2_workspace_authorization",
-        "_DESKTOP_AGENT_MANAGE",
-        "require_v2_capability_evidence_acquisition_manage_and_optional_entitlement_feature_evidence_acquisition_engine_desktop_trading"
-      ],
-      "policy_id": null,
-      "required_domain": "evidence_acquisition",
-      "minimum_level": "operating",
-      "security_class": "v2_dependency_alias_review_required",
-      "coverage_status": "v2_dependency_alias_resolved_review_required",
-      "route_id": "POST|/api/ttl-windows-agent/v1/workspaces/{workspace_id}/device-authorizations/approve|app.api.routes.ttl_windows_agent_v1.approve_device_authorization",
-      "dependency_aliases": [
-        "_DESKTOP_AGENT_MANAGE"
-      ],
-      "resolved_dependency_names": [
-        "require_v2_capability_evidence_acquisition_manage_and_optional_entitlement_feature_evidence_acquisition_engine_desktop_trading"
-      ],
-      "dependency_scope": "workspace",
-      "authorization_scope": "workspace",
-      "review_note": "Workspace authorization plus Desktop Trading entitlement; approval uses workspace/user-bound, expiring and rate-limited device authorization codes."
-    },
-    {
-      "method": "POST",
-      "path": "/api/ttl-windows-agent/v1/workspaces/{workspace_id}/device-authorizations/lookup",
-      "module": "app.api.routes.ttl_windows_agent_v1",
-      "endpoint": "lookup_device_authorization",
-      "router_alias": "router",
-      "source_file": "app/api/routes/ttl_windows_agent_v1.py",
-      "dependencies": [
-        "get_current_user",
-        "get_db",
-        "get_v2_workspace_authorization",
-        "_DESKTOP_AGENT_MANAGE",
-        "require_v2_capability_evidence_acquisition_manage_and_optional_entitlement_feature_evidence_acquisition_engine_desktop_trading"
-      ],
-      "policy_id": null,
-      "required_domain": "evidence_acquisition",
-      "minimum_level": "read_only",
-      "security_class": "v2_dependency_alias_review_required",
-      "coverage_status": "v2_dependency_alias_resolved_review_required",
-      "route_id": "POST|/api/ttl-windows-agent/v1/workspaces/{workspace_id}/device-authorizations/lookup|app.api.routes.ttl_windows_agent_v1.lookup_device_authorization",
-      "dependency_aliases": [
-        "_DESKTOP_AGENT_MANAGE"
-      ],
-      "resolved_dependency_names": [
-        "require_v2_capability_evidence_acquisition_manage_and_optional_entitlement_feature_evidence_acquisition_engine_desktop_trading"
-      ],
-      "dependency_scope": "workspace",
-      "authorization_scope": "workspace",
-      "review_note": "Workspace authorization plus Desktop Trading entitlement; lookup uses workspace/user-bound, expiring and rate-limited device authorization codes."
-    },
-    {
-      "method": "POST",
-      "path": "/api/ttl-windows-agent/v1/workspaces/{workspace_id}/pairing-codes",
-      "module": "app.api.routes.ttl_windows_agent_v1",
-      "endpoint": "create_agent_pairing_code",
-      "router_alias": "router",
-      "source_file": "app/api/routes/ttl_windows_agent_v1.py",
-      "dependencies": [
-        "get_current_user",
-        "get_db",
-        "get_v2_workspace_authorization",
-        "_AGENT_MANAGE",
-        "require_v2_capability_identity_manage_and_optional_mapped_entitlement_feature_administration_page_settings_access"
-      ],
-      "policy_id": null,
-      "required_domain": "administration",
-      "minimum_level": "operating",
-      "security_class": "v2_dependency_alias_review_required",
-      "coverage_status": "v2_dependency_alias_resolved_review_required",
-      "route_id": "POST|/api/ttl-windows-agent/v1/workspaces/{workspace_id}/pairing-codes|app.api.routes.ttl_windows_agent_v1.create_agent_pairing_code",
-      "dependency_aliases": [
-        "_AGENT_MANAGE"
-      ],
-      "resolved_dependency_names": [
-        "require_v2_capability_identity_manage_and_optional_mapped_entitlement_feature_administration_page_settings_access"
-      ],
-      "dependency_scope": "workspace",
-      "authorization_scope": "workspace",
-      "review_note": "Workspace identity-management capability and Settings page entitlement; pairing code is a short-lived single-use secret tied to workspace and actor."
-    },
-    {
       "method": "POST",
       "path": "/api/workspaces/{workspace_id}/provider-connections/{connection_id}/desktop-agent-binding",
       "module": "app.api.routes.provider_connections",
@@ -20119,6 +19780,292 @@
       "retirement_status": "removed_from_active_route_graph"
     },
     {
+      "method": "GET",
+      "path": "/api/ttl-windows-agent/v1/agents/{agent_id}/challenge",
+      "module": "app.api.routes.ttl_windows_agent_v1",
+      "endpoint": "issue_agent_stream_challenge",
+      "router_alias": "router",
+      "source_file": "app/api/routes/ttl_windows_agent_v1.py",
+      "dependencies": [
+        "get_db"
+      ],
+      "policy_id": null,
+      "required_domain": null,
+      "minimum_level": null,
+      "security_class": "agent_bearer_token",
+      "coverage_status": "external_contract_review_required",
+      "route_id": "GET|/api/ttl-windows-agent/v1/agents/{agent_id}/challenge|app.api.routes.ttl_windows_agent_v1.issue_agent_stream_challenge",
+      "authorization_scope": "agent_identity_bearer",
+      "source_guards": [
+        "_require_agent_bearer"
+      ],
+      "review_note": "Agent bearer authentication and database-backed challenge lifecycle; external review remains open for replay, expiry and agent revocation semantics.",
+      "retired_at": "2026-12-28",
+      "retirement_reason": "The current production FastAPI main no longer mounts the Windows Agent control-plane router. Native MT5 transport now uses the connection-scoped /api/evidence-acquisition/mt5-bridge endpoint; historical implementation and records remain retained.",
+      "retirement_status": "removed_from_active_route_graph"
+    },
+    {
+      "method": "GET",
+      "path": "/api/ttl-windows-agent/v1/agents/{agent_id}/commands/next",
+      "module": "app.api.routes.ttl_windows_agent_v1",
+      "endpoint": "get_next_agent_command",
+      "router_alias": "router",
+      "source_file": "app/api/routes/ttl_windows_agent_v1.py",
+      "dependencies": [
+        "get_db"
+      ],
+      "policy_id": null,
+      "required_domain": null,
+      "minimum_level": null,
+      "security_class": "agent_bearer_token",
+      "coverage_status": "external_contract_review_required",
+      "route_id": "GET|/api/ttl-windows-agent/v1/agents/{agent_id}/commands/next|app.api.routes.ttl_windows_agent_v1.get_next_agent_command",
+      "authorization_scope": "agent_identity_bearer",
+      "source_guards": [
+        "_require_agent_bearer"
+      ],
+      "review_note": "Agent bearer authentication and database-backed command-claim function; external review remains open for command claim, ownership and replay semantics.",
+      "retired_at": "2026-12-28",
+      "retirement_reason": "The current production FastAPI main no longer mounts the Windows Agent control-plane router. Native MT5 transport now uses the connection-scoped /api/evidence-acquisition/mt5-bridge endpoint; historical implementation and records remain retained.",
+      "retirement_status": "removed_from_active_route_graph"
+    },
+    {
+      "method": "GET",
+      "path": "/api/ttl-windows-agent/v1/workspaces/{workspace_id}/agents/{agent_id}/inventory",
+      "module": "app.api.routes.ttl_windows_agent_v1",
+      "endpoint": "get_workspace_agent_inventory",
+      "router_alias": "router",
+      "source_file": "app/api/routes/ttl_windows_agent_v1.py",
+      "dependencies": [
+        "get_current_user",
+        "get_db",
+        "get_v2_workspace_authorization",
+        "_DESKTOP_AGENT_MANAGE",
+        "require_v2_capability_evidence_acquisition_manage_and_optional_entitlement_feature_evidence_acquisition_engine_desktop_trading"
+      ],
+      "policy_id": null,
+      "required_domain": "evidence_acquisition",
+      "minimum_level": "read_only",
+      "security_class": "v2_dependency_alias_review_required",
+      "coverage_status": "v2_dependency_alias_resolved_review_required",
+      "route_id": "GET|/api/ttl-windows-agent/v1/workspaces/{workspace_id}/agents/{agent_id}/inventory|app.api.routes.ttl_windows_agent_v1.get_workspace_agent_inventory",
+      "dependency_aliases": [
+        "_DESKTOP_AGENT_MANAGE"
+      ],
+      "resolved_dependency_names": [
+        "require_v2_capability_evidence_acquisition_manage_and_optional_entitlement_feature_evidence_acquisition_engine_desktop_trading"
+      ],
+      "dependency_scope": "workspace",
+      "authorization_scope": "workspace",
+      "review_note": "Workspace authorization plus Desktop Trading engine entitlement; handler checks the resolved workspace and scopes inventory by workspace and agent.",
+      "retired_at": "2026-12-28",
+      "retirement_reason": "The current production FastAPI main no longer mounts the Windows Agent control-plane router. Native MT5 transport now uses the connection-scoped /api/evidence-acquisition/mt5-bridge endpoint; historical implementation and records remain retained.",
+      "retirement_status": "removed_from_active_route_graph"
+    },
+    {
+      "method": "GET",
+      "path": "/api/ttl-windows-agent/v1/workspaces/{workspace_id}/agents/{agent_id}/mt5-commands/{command_id}",
+      "module": "app.api.routes.ttl_windows_agent_v1",
+      "endpoint": "get_workspace_mt5_agent_command_status",
+      "router_alias": "router",
+      "source_file": "app/api/routes/ttl_windows_agent_v1.py",
+      "dependencies": [
+        "get_current_user",
+        "get_db",
+        "get_v2_workspace_authorization",
+        "_DESKTOP_AGENT_MANAGE",
+        "require_v2_capability_evidence_acquisition_manage_and_optional_entitlement_feature_evidence_acquisition_engine_desktop_trading"
+      ],
+      "policy_id": null,
+      "required_domain": "evidence_acquisition",
+      "minimum_level": "read_only",
+      "security_class": "v2_dependency_alias_review_required",
+      "coverage_status": "v2_dependency_alias_resolved_review_required",
+      "route_id": "GET|/api/ttl-windows-agent/v1/workspaces/{workspace_id}/agents/{agent_id}/mt5-commands/{command_id}|app.api.routes.ttl_windows_agent_v1.get_workspace_mt5_agent_command_status",
+      "dependency_aliases": [
+        "_DESKTOP_AGENT_MANAGE"
+      ],
+      "resolved_dependency_names": [
+        "require_v2_capability_evidence_acquisition_manage_and_optional_entitlement_feature_evidence_acquisition_engine_desktop_trading"
+      ],
+      "dependency_scope": "workspace",
+      "authorization_scope": "workspace",
+      "review_note": "Workspace authorization plus Desktop Trading engine entitlement; command status is bound to workspace, user, agent and command identifiers.",
+      "retired_at": "2026-12-28",
+      "retirement_reason": "The current production FastAPI main no longer mounts the Windows Agent control-plane router. Native MT5 transport now uses the connection-scoped /api/evidence-acquisition/mt5-bridge endpoint; historical implementation and records remain retained.",
+      "retirement_status": "removed_from_active_route_graph"
+    },
+    {
+      "method": "GET",
+      "path": "/api/ttl-windows-agent/v1/workspaces/{workspace_id}/agents",
+      "module": "app.api.routes.ttl_windows_agent_v1",
+      "endpoint": "list_workspace_agents",
+      "router_alias": "router",
+      "source_file": "app/api/routes/ttl_windows_agent_v1.py",
+      "dependencies": [
+        "get_current_user",
+        "get_db",
+        "get_v2_workspace_authorization",
+        "_AGENT_MANAGE",
+        "require_v2_capability_identity_manage_and_optional_mapped_entitlement_feature_administration_page_settings_access"
+      ],
+      "policy_id": null,
+      "required_domain": "administration",
+      "minimum_level": "read_only",
+      "security_class": "v2_dependency_alias_review_required",
+      "coverage_status": "v2_dependency_alias_resolved_review_required",
+      "route_id": "GET|/api/ttl-windows-agent/v1/workspaces/{workspace_id}/agents|app.api.routes.ttl_windows_agent_v1.list_workspace_agents",
+      "dependency_aliases": [
+        "_AGENT_MANAGE"
+      ],
+      "resolved_dependency_names": [
+        "require_v2_capability_identity_manage_and_optional_mapped_entitlement_feature_administration_page_settings_access"
+      ],
+      "dependency_scope": "workspace",
+      "authorization_scope": "workspace",
+      "review_note": "Workspace authorization plus identity-management capability and exact Administration Settings page entitlement; query is workspace-scoped.",
+      "retired_at": "2026-12-28",
+      "retirement_reason": "The current production FastAPI main no longer mounts the Windows Agent control-plane router. Native MT5 transport now uses the connection-scoped /api/evidence-acquisition/mt5-bridge endpoint; historical implementation and records remain retained.",
+      "retirement_status": "removed_from_active_route_graph"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workspaces/{workspace_id}/import-center/v2/artifacts/{artifact_id}",
+      "module": "app.api.routes.import_center_v2",
+      "endpoint": "get_imported_artifact",
+      "router_alias": "router",
+      "source_file": "app/api/routes/import_center_v2.py",
+      "dependencies": [
+        "get_db",
+        "require_v2_workspace_operator_or_owner"
+      ],
+      "policy_id": null,
+      "required_domain": "evidence_acquisition",
+      "minimum_level": "read_only",
+      "security_class": "workspace_user",
+      "coverage_status": "existing_v2_dependency_review",
+      "route_id": "GET|/api/workspaces/{workspace_id}/import-center/v2/artifacts/{artifact_id}|app.api.routes.import_center_v2.get_imported_artifact",
+      "retired_at": "2026-12-19",
+      "retirement_reason": "V1 Import Center compatibility implementation is no longer mounted in the active FastAPI route graph. Retained as historical inventory metadata only; excluded from V2 route coverage and acceptance.",
+      "retirement_status": "v1_compatibility_removed_from_active_route_graph"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workspaces/{workspace_id}/import-center/v2/artifacts",
+      "module": "app.api.routes.import_center_v2",
+      "endpoint": "list_imported_artifacts",
+      "router_alias": "router",
+      "source_file": "app/api/routes/import_center_v2.py",
+      "dependencies": [
+        "get_db",
+        "require_v2_workspace_operator_or_owner"
+      ],
+      "policy_id": null,
+      "required_domain": "evidence_acquisition",
+      "minimum_level": "read_only",
+      "security_class": "workspace_user",
+      "coverage_status": "existing_v2_dependency_review",
+      "route_id": "GET|/api/workspaces/{workspace_id}/import-center/v2/artifacts|app.api.routes.import_center_v2.list_imported_artifacts",
+      "retired_at": "2026-12-19",
+      "retirement_reason": "V1 Import Center compatibility implementation is no longer mounted in the active FastAPI route graph. Retained as historical inventory metadata only; excluded from V2 route coverage and acceptance.",
+      "retirement_status": "v1_compatibility_removed_from_active_route_graph"
+    },
+    {
+      "module": "app.api.routes.members_v2",
+      "path": "/api/workspaces/{workspace_id}/members/me/elevated-permissions",
+      "router_alias": "router",
+      "source_file": "app/api/routes/members_v2.py",
+      "dependencies": [
+        "get_current_user",
+        "get_db",
+        "get_v2_workspace_authorization",
+        "require_v2_domain_public_trust_layer_operating"
+      ],
+      "policy_id": null,
+      "required_domain": "public_trust_layer",
+      "minimum_level": "operating",
+      "security_class": "workspace_user",
+      "coverage_status": "existing_v2_dependency_review",
+      "method": "GET",
+      "endpoint": "get_self_ptl_approval_status_v2",
+      "route_id": "GET|/api/workspaces/{workspace_id}/members/me/elevated-permissions|app.api.routes.members_v2.get_self_ptl_approval_status_v2",
+      "retired_at": "2026-12-26",
+      "retirement_reason": "Removed with the PTL-specific member self-request UI. Generic elevated-permission requests are now administered by a member administrator inside Edit identity / access.",
+      "retirement_status": "replaced_by_generic_admin_managed_member_elevated_permission"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workspaces/{workspace_id}/public-trust-layer/recipient-file-access/requests",
+      "module": "app.api.routes.ptl_governance_v2",
+      "endpoint": "get_ptl_recipient_file_access_requests",
+      "router_alias": "router",
+      "source_file": "app/api/routes/ptl_governance_v2.py",
+      "dependencies": [
+        "get_db",
+        "get_v2_workspace_authorization",
+        "require_route_policy_ptl_governance_publications_list",
+        "_PTL_GOVERNANCE_PAGE"
+      ],
+      "policy_id": "ptl.governance.publications.list",
+      "required_domain": "public_trust_layer",
+      "minimum_level": "read_only",
+      "security_class": "workspace_user",
+      "coverage_status": "v2_route_policy_registry",
+      "route_id": "GET|/api/workspaces/{workspace_id}/public-trust-layer/recipient-file-access/requests|app.api.routes.ptl_governance_v2.get_ptl_recipient_file_access_requests",
+      "scope_kind": "workspace",
+      "elevated_action": null,
+      "commercial_entitlement_key": "feature.public_trust.page.publication_sharing_disclosure_governance.access",
+      "commercial_resource_type": "subdomain",
+      "commercial_resource_key": "public_trust_layer:publication_sharing_disclosure_governance",
+      "commercial_gate_status": "page_read_service_guard",
+      "implementation_status": "recipient_file_access_governance_source_implemented_acceptance_pending",
+      "resolved_dependency_names": [
+        "_PTL_GOVERNANCE_PAGE"
+      ],
+      "additional_commercial_entitlement_key": null,
+      "additional_commercial_resource_type": null,
+      "additional_commercial_resource_key": null,
+      "service_entitlement_keys": [
+        "feature.public_trust.page.publication_sharing_disclosure_governance.access"
+      ],
+      "commercial_mapping_is_source_contract_only": true,
+      "commercial_enforcement_layer": "route_and_service",
+      "resolved_commercial_route_dependencies": [
+        "_PTL_GOVERNANCE_PAGE"
+      ],
+      "commercial_expected_resource_mappings": [
+        {
+          "entitlement_key": "feature.public_trust.page.publication_sharing_disclosure_governance.access",
+          "resource_type": "subdomain",
+          "resource_key": "public_trust_layer:publication_sharing_disclosure_governance"
+        }
+      ],
+      "commercial_mapping_validation_status": "not_database_verified_catalogue_reserved",
+      "retired_at": "2026-12-28",
+      "retirement_reason": "Replaced by the published-report distribution register. New file-access request and decision actions are retired; existing request and audit records remain retained for historical traceability.",
+      "retirement_status": "removed_from_active_route_graph"
+    },
+    {
+      "method": "GET",
+      "path": "/dashboard-summary/{workspace_id}",
+      "module": "app.api.routes.dashboard_summary",
+      "endpoint": "get_dashboard_summary",
+      "router_alias": "router",
+      "source_file": "app/api/routes/dashboard_summary.py",
+      "dependencies": [
+        "get_db"
+      ],
+      "policy_id": null,
+      "required_domain": "dashboard",
+      "minimum_level": "read_only",
+      "security_class": "no_declared_auth",
+      "coverage_status": "no_explicit_route_auth_review_required",
+      "route_id": "GET|/dashboard-summary/{workspace_id}|app.api.routes.dashboard_summary.get_dashboard_summary",
+      "retired_at": "2026-12-24",
+      "retirement_reason": "The platform's same-origin API client prefixes non-authenticated requests with /api. The non-/api alias had no active frontend caller; the canonical /api/dashboard-summary/{workspace_id} registration remains active.",
+      "retirement_status": "redundant_non_api_alias_removed_from_active_route_graph"
+    },
+    {
       "method": "POST",
       "path": "/api/billing/stripe/webhooks",
       "module": "app.api.routes.billing",
@@ -20224,6 +20171,265 @@
     },
     {
       "method": "POST",
+      "path": "/api/ttl-windows-agent/v1/agents/{agent_id}/commands/{command_id}/result",
+      "module": "app.api.routes.ttl_windows_agent_v1",
+      "endpoint": "submit_agent_command_result",
+      "router_alias": "router",
+      "source_file": "app/api/routes/ttl_windows_agent_v1.py",
+      "dependencies": [
+        "get_db"
+      ],
+      "policy_id": null,
+      "required_domain": null,
+      "minimum_level": null,
+      "security_class": "agent_bearer_token",
+      "coverage_status": "external_contract_review_required",
+      "route_id": "POST|/api/ttl-windows-agent/v1/agents/{agent_id}/commands/{command_id}/result|app.api.routes.ttl_windows_agent_v1.submit_agent_command_result",
+      "authorization_scope": "agent_identity_bearer",
+      "source_guards": [
+        "_require_agent_bearer"
+      ],
+      "review_note": "Agent bearer authentication, claimed-command lookup, result contract checks and database-backed completion; external review remains open for proof-of-possession and replay acceptance.",
+      "retired_at": "2026-12-28",
+      "retirement_reason": "The current production FastAPI main no longer mounts the Windows Agent control-plane router. Native MT5 transport now uses the connection-scoped /api/evidence-acquisition/mt5-bridge endpoint; historical implementation and records remain retained.",
+      "retirement_status": "removed_from_active_route_graph"
+    },
+    {
+      "method": "POST",
+      "path": "/api/ttl-windows-agent/v1/device-authorizations/poll",
+      "module": "app.api.routes.ttl_windows_agent_v1",
+      "endpoint": "poll_device_authorization",
+      "router_alias": "router",
+      "source_file": "app/api/routes/ttl_windows_agent_v1.py",
+      "dependencies": [
+        "get_db"
+      ],
+      "policy_id": null,
+      "required_domain": null,
+      "minimum_level": null,
+      "security_class": "agent_device_code",
+      "coverage_status": "external_contract_review_required",
+      "route_id": "POST|/api/ttl-windows-agent/v1/device-authorizations/poll|app.api.routes.ttl_windows_agent_v1.poll_device_authorization",
+      "authorization_scope": "short_lived_device_code",
+      "source_guards": [],
+      "review_note": "Public device authorization polling is keyed by a hashed device code and returns a bounded authorization state; external polling-abuse and token-disclosure review remains open.",
+      "retired_at": "2026-12-28",
+      "retirement_reason": "The current production FastAPI main no longer mounts the Windows Agent control-plane router. Native MT5 transport now uses the connection-scoped /api/evidence-acquisition/mt5-bridge endpoint; historical implementation and records remain retained.",
+      "retirement_status": "removed_from_active_route_graph"
+    },
+    {
+      "method": "POST",
+      "path": "/api/ttl-windows-agent/v1/device-authorizations",
+      "module": "app.api.routes.ttl_windows_agent_v1",
+      "endpoint": "begin_device_authorization",
+      "router_alias": "router",
+      "source_file": "app/api/routes/ttl_windows_agent_v1.py",
+      "dependencies": [
+        "get_db"
+      ],
+      "policy_id": null,
+      "required_domain": null,
+      "minimum_level": null,
+      "security_class": "agent_device_code",
+      "coverage_status": "external_contract_review_required",
+      "route_id": "POST|/api/ttl-windows-agent/v1/device-authorizations|app.api.routes.ttl_windows_agent_v1.begin_device_authorization",
+      "authorization_scope": "short_lived_device_code",
+      "source_guards": [],
+      "review_note": "Public device authorization initiation uses hashed device/user codes, requester binding, expiry and database rate-limit decisions; external enrollment-abuse review remains open.",
+      "retired_at": "2026-12-28",
+      "retirement_reason": "The current production FastAPI main no longer mounts the Windows Agent control-plane router. Native MT5 transport now uses the connection-scoped /api/evidence-acquisition/mt5-bridge endpoint; historical implementation and records remain retained.",
+      "retirement_status": "removed_from_active_route_graph"
+    },
+    {
+      "method": "POST",
+      "path": "/api/ttl-windows-agent/v1/pair",
+      "module": "app.api.routes.ttl_windows_agent_v1",
+      "endpoint": "redeem_agent_pairing_code",
+      "router_alias": "router",
+      "source_file": "app/api/routes/ttl_windows_agent_v1.py",
+      "dependencies": [
+        "get_db"
+      ],
+      "policy_id": null,
+      "required_domain": null,
+      "minimum_level": null,
+      "security_class": "agent_device_code",
+      "coverage_status": "external_contract_review_required",
+      "route_id": "POST|/api/ttl-windows-agent/v1/pair|app.api.routes.ttl_windows_agent_v1.redeem_agent_pairing_code",
+      "authorization_scope": "single_use_pairing_code",
+      "source_guards": [],
+      "review_note": "Public pairing redemption hashes the supplied pairing code and delegates redemption/device-key binding to a database function; external enrollment and replay review remains open.",
+      "retired_at": "2026-12-28",
+      "retirement_reason": "The current production FastAPI main no longer mounts the Windows Agent control-plane router. Native MT5 transport now uses the connection-scoped /api/evidence-acquisition/mt5-bridge endpoint; historical implementation and records remain retained.",
+      "retirement_status": "removed_from_active_route_graph"
+    },
+    {
+      "method": "POST",
+      "path": "/api/ttl-windows-agent/v1/workspaces/{workspace_id}/agents/{agent_id}/mt5-commands/{operation}",
+      "module": "app.api.routes.ttl_windows_agent_v1",
+      "endpoint": "enqueue_workspace_mt5_agent_command",
+      "router_alias": "router",
+      "source_file": "app/api/routes/ttl_windows_agent_v1.py",
+      "dependencies": [
+        "get_current_user",
+        "get_db",
+        "get_v2_workspace_authorization",
+        "_DESKTOP_AGENT_MANAGE",
+        "require_v2_capability_evidence_acquisition_manage_and_optional_entitlement_feature_evidence_acquisition_engine_desktop_trading"
+      ],
+      "policy_id": null,
+      "required_domain": "evidence_acquisition",
+      "minimum_level": "operating",
+      "security_class": "v2_dependency_alias_review_required",
+      "coverage_status": "v2_dependency_alias_resolved_review_required",
+      "route_id": "POST|/api/ttl-windows-agent/v1/workspaces/{workspace_id}/agents/{agent_id}/mt5-commands/{operation}|app.api.routes.ttl_windows_agent_v1.enqueue_workspace_mt5_agent_command",
+      "dependency_aliases": [
+        "_DESKTOP_AGENT_MANAGE"
+      ],
+      "resolved_dependency_names": [
+        "require_v2_capability_evidence_acquisition_manage_and_optional_entitlement_feature_evidence_acquisition_engine_desktop_trading"
+      ],
+      "dependency_scope": "workspace",
+      "authorization_scope": "workspace",
+      "review_note": "Workspace authorization plus Desktop Trading entitlement; command is tied to live Agent inventory, consented native session, Provider Connection and active Provider Source Context binding.",
+      "retired_at": "2026-12-28",
+      "retirement_reason": "The current production FastAPI main no longer mounts the Windows Agent control-plane router. Native MT5 transport now uses the connection-scoped /api/evidence-acquisition/mt5-bridge endpoint; historical implementation and records remain retained.",
+      "retirement_status": "removed_from_active_route_graph"
+    },
+    {
+      "method": "POST",
+      "path": "/api/ttl-windows-agent/v1/workspaces/{workspace_id}/agents/{agent_id}/revoke",
+      "module": "app.api.routes.ttl_windows_agent_v1",
+      "endpoint": "revoke_workspace_agent",
+      "router_alias": "router",
+      "source_file": "app/api/routes/ttl_windows_agent_v1.py",
+      "dependencies": [
+        "get_current_user",
+        "get_db",
+        "get_v2_workspace_authorization",
+        "_AGENT_MANAGE",
+        "require_v2_capability_identity_manage_and_optional_mapped_entitlement_feature_administration_page_settings_access"
+      ],
+      "policy_id": null,
+      "required_domain": "administration",
+      "minimum_level": "operating",
+      "security_class": "v2_dependency_alias_review_required",
+      "coverage_status": "v2_dependency_alias_resolved_review_required",
+      "route_id": "POST|/api/ttl-windows-agent/v1/workspaces/{workspace_id}/agents/{agent_id}/revoke|app.api.routes.ttl_windows_agent_v1.revoke_workspace_agent",
+      "dependency_aliases": [
+        "_AGENT_MANAGE"
+      ],
+      "resolved_dependency_names": [
+        "require_v2_capability_identity_manage_and_optional_mapped_entitlement_feature_administration_page_settings_access"
+      ],
+      "dependency_scope": "workspace",
+      "authorization_scope": "workspace",
+      "review_note": "Workspace identity-management capability and Settings page entitlement; revocation binds workspace, agent, actor and reason.",
+      "retired_at": "2026-12-28",
+      "retirement_reason": "The current production FastAPI main no longer mounts the Windows Agent control-plane router. Native MT5 transport now uses the connection-scoped /api/evidence-acquisition/mt5-bridge endpoint; historical implementation and records remain retained.",
+      "retirement_status": "removed_from_active_route_graph"
+    },
+    {
+      "method": "POST",
+      "path": "/api/ttl-windows-agent/v1/workspaces/{workspace_id}/device-authorizations/approve",
+      "module": "app.api.routes.ttl_windows_agent_v1",
+      "endpoint": "approve_device_authorization",
+      "router_alias": "router",
+      "source_file": "app/api/routes/ttl_windows_agent_v1.py",
+      "dependencies": [
+        "get_current_user",
+        "get_db",
+        "get_v2_workspace_authorization",
+        "_DESKTOP_AGENT_MANAGE",
+        "require_v2_capability_evidence_acquisition_manage_and_optional_entitlement_feature_evidence_acquisition_engine_desktop_trading"
+      ],
+      "policy_id": null,
+      "required_domain": "evidence_acquisition",
+      "minimum_level": "operating",
+      "security_class": "v2_dependency_alias_review_required",
+      "coverage_status": "v2_dependency_alias_resolved_review_required",
+      "route_id": "POST|/api/ttl-windows-agent/v1/workspaces/{workspace_id}/device-authorizations/approve|app.api.routes.ttl_windows_agent_v1.approve_device_authorization",
+      "dependency_aliases": [
+        "_DESKTOP_AGENT_MANAGE"
+      ],
+      "resolved_dependency_names": [
+        "require_v2_capability_evidence_acquisition_manage_and_optional_entitlement_feature_evidence_acquisition_engine_desktop_trading"
+      ],
+      "dependency_scope": "workspace",
+      "authorization_scope": "workspace",
+      "review_note": "Workspace authorization plus Desktop Trading entitlement; approval uses workspace/user-bound, expiring and rate-limited device authorization codes.",
+      "retired_at": "2026-12-28",
+      "retirement_reason": "The current production FastAPI main no longer mounts the Windows Agent control-plane router. Native MT5 transport now uses the connection-scoped /api/evidence-acquisition/mt5-bridge endpoint; historical implementation and records remain retained.",
+      "retirement_status": "removed_from_active_route_graph"
+    },
+    {
+      "method": "POST",
+      "path": "/api/ttl-windows-agent/v1/workspaces/{workspace_id}/device-authorizations/lookup",
+      "module": "app.api.routes.ttl_windows_agent_v1",
+      "endpoint": "lookup_device_authorization",
+      "router_alias": "router",
+      "source_file": "app/api/routes/ttl_windows_agent_v1.py",
+      "dependencies": [
+        "get_current_user",
+        "get_db",
+        "get_v2_workspace_authorization",
+        "_DESKTOP_AGENT_MANAGE",
+        "require_v2_capability_evidence_acquisition_manage_and_optional_entitlement_feature_evidence_acquisition_engine_desktop_trading"
+      ],
+      "policy_id": null,
+      "required_domain": "evidence_acquisition",
+      "minimum_level": "read_only",
+      "security_class": "v2_dependency_alias_review_required",
+      "coverage_status": "v2_dependency_alias_resolved_review_required",
+      "route_id": "POST|/api/ttl-windows-agent/v1/workspaces/{workspace_id}/device-authorizations/lookup|app.api.routes.ttl_windows_agent_v1.lookup_device_authorization",
+      "dependency_aliases": [
+        "_DESKTOP_AGENT_MANAGE"
+      ],
+      "resolved_dependency_names": [
+        "require_v2_capability_evidence_acquisition_manage_and_optional_entitlement_feature_evidence_acquisition_engine_desktop_trading"
+      ],
+      "dependency_scope": "workspace",
+      "authorization_scope": "workspace",
+      "review_note": "Workspace authorization plus Desktop Trading entitlement; lookup uses workspace/user-bound, expiring and rate-limited device authorization codes.",
+      "retired_at": "2026-12-28",
+      "retirement_reason": "The current production FastAPI main no longer mounts the Windows Agent control-plane router. Native MT5 transport now uses the connection-scoped /api/evidence-acquisition/mt5-bridge endpoint; historical implementation and records remain retained.",
+      "retirement_status": "removed_from_active_route_graph"
+    },
+    {
+      "method": "POST",
+      "path": "/api/ttl-windows-agent/v1/workspaces/{workspace_id}/pairing-codes",
+      "module": "app.api.routes.ttl_windows_agent_v1",
+      "endpoint": "create_agent_pairing_code",
+      "router_alias": "router",
+      "source_file": "app/api/routes/ttl_windows_agent_v1.py",
+      "dependencies": [
+        "get_current_user",
+        "get_db",
+        "get_v2_workspace_authorization",
+        "_AGENT_MANAGE",
+        "require_v2_capability_identity_manage_and_optional_mapped_entitlement_feature_administration_page_settings_access"
+      ],
+      "policy_id": null,
+      "required_domain": "administration",
+      "minimum_level": "operating",
+      "security_class": "v2_dependency_alias_review_required",
+      "coverage_status": "v2_dependency_alias_resolved_review_required",
+      "route_id": "POST|/api/ttl-windows-agent/v1/workspaces/{workspace_id}/pairing-codes|app.api.routes.ttl_windows_agent_v1.create_agent_pairing_code",
+      "dependency_aliases": [
+        "_AGENT_MANAGE"
+      ],
+      "resolved_dependency_names": [
+        "require_v2_capability_identity_manage_and_optional_mapped_entitlement_feature_administration_page_settings_access"
+      ],
+      "dependency_scope": "workspace",
+      "authorization_scope": "workspace",
+      "review_note": "Workspace identity-management capability and Settings page entitlement; pairing code is a short-lived single-use secret tied to workspace and actor.",
+      "retired_at": "2026-12-28",
+      "retirement_reason": "The current production FastAPI main no longer mounts the Windows Agent control-plane router. Native MT5 transport now uses the connection-scoped /api/evidence-acquisition/mt5-bridge endpoint; historical implementation and records remain retained.",
+      "retirement_status": "removed_from_active_route_graph"
+    },
+    {
+      "method": "POST",
       "path": "/api/workspaces/{workspace_id}/import-center/v2/acquire",
       "module": "app.api.routes.import_center_v2",
       "endpoint": "acquire_imported_artifact",
@@ -20242,91 +20448,6 @@
       "retired_at": "2026-12-19",
       "retirement_reason": "V1 Import Center compatibility implementation is no longer mounted in the active FastAPI route graph. Retained as historical inventory metadata only; excluded from V2 route coverage and acceptance.",
       "retirement_status": "v1_compatibility_removed_from_active_route_graph"
-    },
-    {
-      "method": "GET",
-      "path": "/api/workspaces/{workspace_id}/import-center/v2/artifacts/{artifact_id}",
-      "module": "app.api.routes.import_center_v2",
-      "endpoint": "get_imported_artifact",
-      "router_alias": "router",
-      "source_file": "app/api/routes/import_center_v2.py",
-      "dependencies": [
-        "get_db",
-        "require_v2_workspace_operator_or_owner"
-      ],
-      "policy_id": null,
-      "required_domain": "evidence_acquisition",
-      "minimum_level": "read_only",
-      "security_class": "workspace_user",
-      "coverage_status": "existing_v2_dependency_review",
-      "route_id": "GET|/api/workspaces/{workspace_id}/import-center/v2/artifacts/{artifact_id}|app.api.routes.import_center_v2.get_imported_artifact",
-      "retired_at": "2026-12-19",
-      "retirement_reason": "V1 Import Center compatibility implementation is no longer mounted in the active FastAPI route graph. Retained as historical inventory metadata only; excluded from V2 route coverage and acceptance.",
-      "retirement_status": "v1_compatibility_removed_from_active_route_graph"
-    },
-    {
-      "method": "GET",
-      "path": "/api/workspaces/{workspace_id}/import-center/v2/artifacts",
-      "module": "app.api.routes.import_center_v2",
-      "endpoint": "list_imported_artifacts",
-      "router_alias": "router",
-      "source_file": "app/api/routes/import_center_v2.py",
-      "dependencies": [
-        "get_db",
-        "require_v2_workspace_operator_or_owner"
-      ],
-      "policy_id": null,
-      "required_domain": "evidence_acquisition",
-      "minimum_level": "read_only",
-      "security_class": "workspace_user",
-      "coverage_status": "existing_v2_dependency_review",
-      "route_id": "GET|/api/workspaces/{workspace_id}/import-center/v2/artifacts|app.api.routes.import_center_v2.list_imported_artifacts",
-      "retired_at": "2026-12-19",
-      "retirement_reason": "V1 Import Center compatibility implementation is no longer mounted in the active FastAPI route graph. Retained as historical inventory metadata only; excluded from V2 route coverage and acceptance.",
-      "retirement_status": "v1_compatibility_removed_from_active_route_graph"
-    },
-    {
-      "method": "GET",
-      "path": "/dashboard-summary/{workspace_id}",
-      "module": "app.api.routes.dashboard_summary",
-      "endpoint": "get_dashboard_summary",
-      "router_alias": "router",
-      "source_file": "app/api/routes/dashboard_summary.py",
-      "dependencies": [
-        "get_db"
-      ],
-      "policy_id": null,
-      "required_domain": "dashboard",
-      "minimum_level": "read_only",
-      "security_class": "no_declared_auth",
-      "coverage_status": "no_explicit_route_auth_review_required",
-      "route_id": "GET|/dashboard-summary/{workspace_id}|app.api.routes.dashboard_summary.get_dashboard_summary",
-      "retired_at": "2026-12-24",
-      "retirement_reason": "The platform's same-origin API client prefixes non-authenticated requests with /api. The non-/api alias had no active frontend caller; the canonical /api/dashboard-summary/{workspace_id} registration remains active.",
-      "retirement_status": "redundant_non_api_alias_removed_from_active_route_graph"
-    },
-    {
-      "module": "app.api.routes.members_v2",
-      "path": "/api/workspaces/{workspace_id}/members/me/elevated-permissions",
-      "router_alias": "router",
-      "source_file": "app/api/routes/members_v2.py",
-      "dependencies": [
-        "get_current_user",
-        "get_db",
-        "get_v2_workspace_authorization",
-        "require_v2_domain_public_trust_layer_operating"
-      ],
-      "policy_id": null,
-      "required_domain": "public_trust_layer",
-      "minimum_level": "operating",
-      "security_class": "workspace_user",
-      "coverage_status": "existing_v2_dependency_review",
-      "method": "GET",
-      "endpoint": "get_self_ptl_approval_status_v2",
-      "route_id": "GET|/api/workspaces/{workspace_id}/members/me/elevated-permissions|app.api.routes.members_v2.get_self_ptl_approval_status_v2",
-      "retired_at": "2026-12-26",
-      "retirement_reason": "Removed with the PTL-specific member self-request UI. Generic elevated-permission requests are now administered by a member administrator inside Edit identity / access.",
-      "retirement_status": "replaced_by_generic_admin_managed_member_elevated_permission"
     },
     {
       "module": "app.api.routes.members_v2",
@@ -20352,101 +20473,41 @@
       "retirement_status": "replaced_by_generic_admin_managed_member_elevated_permission"
     },
     {
-      "method": "GET",
-      "path": "/api/workspaces/{workspace_id}/public-trust-layer/recipient-file-access/requests",
-      "module": "app.api.routes.ptl_governance_v2",
-      "endpoint": "get_ptl_recipient_file_access_requests",
-      "router_alias": "router",
-      "source_file": "app/api/routes/ptl_governance_v2.py",
-      "dependencies": [
-        "get_db",
-        "get_v2_workspace_authorization",
-        "require_route_policy_ptl_governance_publications_list",
-        "_PTL_GOVERNANCE_PAGE"
-      ],
-      "policy_id": "ptl.governance.publications.list",
-      "required_domain": "public_trust_layer",
-      "minimum_level": "read_only",
-      "security_class": "workspace_user",
-      "coverage_status": "v2_route_policy_registry",
-      "route_id": "GET|/api/workspaces/{workspace_id}/public-trust-layer/recipient-file-access/requests|app.api.routes.ptl_governance_v2.get_ptl_recipient_file_access_requests",
-      "scope_kind": "workspace",
-      "elevated_action": null,
-      "commercial_entitlement_key": "feature.public_trust.page.publication_sharing_disclosure_governance.access",
-      "commercial_resource_type": "subdomain",
-      "commercial_resource_key": "public_trust_layer:publication_sharing_disclosure_governance",
-      "commercial_gate_status": "page_read_service_guard",
-      "implementation_status": "recipient_file_access_governance_source_implemented_acceptance_pending",
-      "resolved_dependency_names": [
-        "_PTL_GOVERNANCE_PAGE"
-      ],
-      "additional_commercial_entitlement_key": null,
-      "additional_commercial_resource_type": null,
-      "additional_commercial_resource_key": null,
-      "service_entitlement_keys": [
-        "feature.public_trust.page.publication_sharing_disclosure_governance.access"
-      ],
-      "commercial_mapping_is_source_contract_only": true,
-      "commercial_enforcement_layer": "route_and_service",
-      "resolved_commercial_route_dependencies": [
-        "_PTL_GOVERNANCE_PAGE"
-      ],
-      "commercial_expected_resource_mappings": [
-        {
-          "entitlement_key": "feature.public_trust.page.publication_sharing_disclosure_governance.access",
-          "resource_type": "subdomain",
-          "resource_key": "public_trust_layer:publication_sharing_disclosure_governance"
-        }
-      ],
-      "commercial_mapping_validation_status": "not_database_verified_catalogue_reserved",
-      "retired_at": "2026-12-28",
-      "retirement_reason": "Replaced by the published-report distribution register. New file-access request and decision actions are retired; existing request and audit records remain retained for historical traceability.",
-      "retirement_status": "removed_from_active_route_graph"
-    },
-    {
       "method": "POST",
-      "path": "/api/workspaces/{workspace_id}/public-trust-layer/recipient-file-access/requests",
+      "path": "/api/workspaces/{workspace_id}/public-trust-layer/recipient-file-access/grants/{grant_id}/revoke",
       "module": "app.api.routes.ptl_governance_v2",
-      "endpoint": "post_ptl_recipient_file_access_request",
+      "endpoint": "post_ptl_recipient_file_access_grant_revoke",
       "router_alias": "router",
       "source_file": "app/api/routes/ptl_governance_v2.py",
       "dependencies": [
         "get_db",
         "get_v2_workspace_authorization",
-        "require_route_policy_ptl_governance_publications_request_approval",
-        "_PTL_DISCLOSURE_MANAGE"
+        "require_route_policy_ptl_governance_recipient_grants_revoke"
       ],
-      "policy_id": "ptl.governance.publications.request_approval",
+      "policy_id": "ptl.governance.recipient_grants.revoke",
       "required_domain": "public_trust_layer",
       "minimum_level": "operating",
       "security_class": "workspace_user",
       "coverage_status": "v2_route_policy_registry",
-      "route_id": "POST|/api/workspaces/{workspace_id}/public-trust-layer/recipient-file-access/requests|app.api.routes.ptl_governance_v2.post_ptl_recipient_file_access_request",
+      "route_id": "POST|/api/workspaces/{workspace_id}/public-trust-layer/recipient-file-access/grants/{grant_id}/revoke|app.api.routes.ptl_governance_v2.post_ptl_recipient_file_access_grant_revoke",
       "scope_kind": "workspace",
-      "elevated_action": null,
-      "commercial_entitlement_key": "feature.public_trust.disclosure.manage",
-      "commercial_resource_type": "operation",
-      "commercial_resource_key": "public_trust_layer:disclosure.manage",
-      "commercial_gate_status": "service_operation_guard",
+      "elevated_action": "administer",
+      "commercial_entitlement_key": null,
+      "commercial_resource_type": null,
+      "commercial_resource_key": null,
+      "commercial_gate_status": "protective_actor_authorized_without_publisher_entitlement",
       "implementation_status": "recipient_file_access_governance_source_implemented_acceptance_pending",
       "resolved_dependency_names": [],
       "additional_commercial_entitlement_key": null,
       "additional_commercial_resource_type": null,
       "additional_commercial_resource_key": null,
-      "service_entitlement_keys": [
-        "feature.public_trust.disclosure.manage"
-      ],
+      "commercial_gate_review_note": "Protective grant revocation is actor-authorized and remains available after publisher entitlement expiry.",
+      "service_entitlement_keys": [],
       "commercial_mapping_is_source_contract_only": true,
-      "commercial_enforcement_layer": "route_and_service",
+      "commercial_enforcement_layer": "fail_closed_or_protective",
       "resolved_commercial_route_dependencies": [],
-      "commercial_expected_resource_mappings": [
-        {
-          "entitlement_key": "feature.public_trust.disclosure.manage",
-          "resource_type": "operation",
-          "resource_key": "public_trust_layer:disclosure.manage"
-        }
-      ],
-      "commercial_mapping_validation_status": "not_database_verified_catalogue_reserved",
+      "commercial_expected_resource_mappings": [],
+      "commercial_mapping_validation_status": "not_applicable_actor_authorization_only",
       "retired_at": "2026-12-28",
       "retirement_reason": "Replaced by the published-report distribution register. New file-access request and decision actions are retired; existing request and audit records remain retained for historical traceability.",
       "retirement_status": "removed_from_active_route_graph"
@@ -20501,46 +20562,54 @@
     },
     {
       "method": "POST",
-      "path": "/api/workspaces/{workspace_id}/public-trust-layer/recipient-file-access/grants/{grant_id}/revoke",
+      "path": "/api/workspaces/{workspace_id}/public-trust-layer/recipient-file-access/requests",
       "module": "app.api.routes.ptl_governance_v2",
-      "endpoint": "post_ptl_recipient_file_access_grant_revoke",
+      "endpoint": "post_ptl_recipient_file_access_request",
       "router_alias": "router",
       "source_file": "app/api/routes/ptl_governance_v2.py",
       "dependencies": [
         "get_db",
         "get_v2_workspace_authorization",
-        "require_route_policy_ptl_governance_recipient_grants_revoke"
+        "require_route_policy_ptl_governance_publications_request_approval",
+        "_PTL_DISCLOSURE_MANAGE"
       ],
-      "policy_id": "ptl.governance.recipient_grants.revoke",
+      "policy_id": "ptl.governance.publications.request_approval",
       "required_domain": "public_trust_layer",
       "minimum_level": "operating",
       "security_class": "workspace_user",
       "coverage_status": "v2_route_policy_registry",
-      "route_id": "POST|/api/workspaces/{workspace_id}/public-trust-layer/recipient-file-access/grants/{grant_id}/revoke|app.api.routes.ptl_governance_v2.post_ptl_recipient_file_access_grant_revoke",
+      "route_id": "POST|/api/workspaces/{workspace_id}/public-trust-layer/recipient-file-access/requests|app.api.routes.ptl_governance_v2.post_ptl_recipient_file_access_request",
       "scope_kind": "workspace",
-      "elevated_action": "administer",
-      "commercial_entitlement_key": null,
-      "commercial_resource_type": null,
-      "commercial_resource_key": null,
-      "commercial_gate_status": "protective_actor_authorized_without_publisher_entitlement",
+      "elevated_action": null,
+      "commercial_entitlement_key": "feature.public_trust.disclosure.manage",
+      "commercial_resource_type": "operation",
+      "commercial_resource_key": "public_trust_layer:disclosure.manage",
+      "commercial_gate_status": "service_operation_guard",
       "implementation_status": "recipient_file_access_governance_source_implemented_acceptance_pending",
       "resolved_dependency_names": [],
       "additional_commercial_entitlement_key": null,
       "additional_commercial_resource_type": null,
       "additional_commercial_resource_key": null,
-      "commercial_gate_review_note": "Protective grant revocation is actor-authorized and remains available after publisher entitlement expiry.",
-      "service_entitlement_keys": [],
+      "service_entitlement_keys": [
+        "feature.public_trust.disclosure.manage"
+      ],
       "commercial_mapping_is_source_contract_only": true,
-      "commercial_enforcement_layer": "fail_closed_or_protective",
+      "commercial_enforcement_layer": "route_and_service",
       "resolved_commercial_route_dependencies": [],
-      "commercial_expected_resource_mappings": [],
-      "commercial_mapping_validation_status": "not_applicable_actor_authorization_only",
+      "commercial_expected_resource_mappings": [
+        {
+          "entitlement_key": "feature.public_trust.disclosure.manage",
+          "resource_type": "operation",
+          "resource_key": "public_trust_layer:disclosure.manage"
+        }
+      ],
+      "commercial_mapping_validation_status": "not_database_verified_catalogue_reserved",
       "retired_at": "2026-12-28",
       "retirement_reason": "Replaced by the published-report distribution register. New file-access request and decision actions are retired; existing request and audit records remain retained for historical traceability.",
       "retirement_status": "removed_from_active_route_graph"
     }
   ],
-  "retired_route_count": 25,
+  "retired_route_count": 39,
   "reconciliation_history": [
     {
       "date": "2026-11-20",
@@ -22813,6 +22882,43 @@
         "Both endpoints require an active feedback.triage platform grant before the platform feedback RLS context is enabled; reads and updates remain recipient-self scoped.",
         "The notification publisher is invoked only by the canonical FeedbackEventV1 SUBMITTED trigger. General staff notifications omit security/privacy submissions and do not include customer-provided content.",
         "The database migration remains additive and must be applied to the production database before the application release is deployed."
+      ]
+    },
+    {
+      "date": "2026-12-28",
+      "change": "current_main_mt5_connection_bridge_route_inventory_reconciliation",
+      "source_artifact": "Live FastAPI route graph on merged main: connection-scoped MT5 bridge authentication in evidence_acquisition.py and no ttl_windows_agent_v1 router registration",
+      "prior_router_registration_count": 66,
+      "router_registration_count": 66,
+      "prior_route_registration_count": 790,
+      "route_registration_count": 777,
+      "prior_unique_method_path_count": 786,
+      "unique_method_path_count": 773,
+      "known_duplicate_method_path_groups": 4,
+      "added_active_routes": [
+        "POST|/api/evidence-acquisition/mt5-bridge|app.api.routes.evidence_acquisition.mt5_bridge_transport"
+      ],
+      "retired_active_routes": [
+        "GET|/api/ttl-windows-agent/v1/agents/{agent_id}/challenge|app.api.routes.ttl_windows_agent_v1.issue_agent_stream_challenge",
+        "GET|/api/ttl-windows-agent/v1/agents/{agent_id}/commands/next|app.api.routes.ttl_windows_agent_v1.get_next_agent_command",
+        "GET|/api/ttl-windows-agent/v1/workspaces/{workspace_id}/agents/{agent_id}/inventory|app.api.routes.ttl_windows_agent_v1.get_workspace_agent_inventory",
+        "GET|/api/ttl-windows-agent/v1/workspaces/{workspace_id}/agents/{agent_id}/mt5-commands/{command_id}|app.api.routes.ttl_windows_agent_v1.get_workspace_mt5_agent_command_status",
+        "GET|/api/ttl-windows-agent/v1/workspaces/{workspace_id}/agents|app.api.routes.ttl_windows_agent_v1.list_workspace_agents",
+        "POST|/api/ttl-windows-agent/v1/agents/{agent_id}/commands/{command_id}/result|app.api.routes.ttl_windows_agent_v1.submit_agent_command_result",
+        "POST|/api/ttl-windows-agent/v1/device-authorizations/poll|app.api.routes.ttl_windows_agent_v1.poll_device_authorization",
+        "POST|/api/ttl-windows-agent/v1/device-authorizations|app.api.routes.ttl_windows_agent_v1.begin_device_authorization",
+        "POST|/api/ttl-windows-agent/v1/pair|app.api.routes.ttl_windows_agent_v1.redeem_agent_pairing_code",
+        "POST|/api/ttl-windows-agent/v1/workspaces/{workspace_id}/agents/{agent_id}/mt5-commands/{operation}|app.api.routes.ttl_windows_agent_v1.enqueue_workspace_mt5_agent_command",
+        "POST|/api/ttl-windows-agent/v1/workspaces/{workspace_id}/agents/{agent_id}/revoke|app.api.routes.ttl_windows_agent_v1.revoke_workspace_agent",
+        "POST|/api/ttl-windows-agent/v1/workspaces/{workspace_id}/device-authorizations/approve|app.api.routes.ttl_windows_agent_v1.approve_device_authorization",
+        "POST|/api/ttl-windows-agent/v1/workspaces/{workspace_id}/device-authorizations/lookup|app.api.routes.ttl_windows_agent_v1.lookup_device_authorization",
+        "POST|/api/ttl-windows-agent/v1/workspaces/{workspace_id}/pairing-codes|app.api.routes.ttl_windows_agent_v1.create_agent_pairing_code"
+      ],
+      "notes": [
+        "The production main application mounts the connection-scoped POST /api/evidence-acquisition/mt5-bridge transport, which hashes the bearer credential and validates the exact workspace/Provider Connection before setting workspace RLS context.",
+        "The fourteen Windows Agent control-plane route records are moved from the active inventory to retired history because ttl_windows_agent_v1 is no longer registered by main.py. Historical implementation branches and database records are not deleted.",
+        "The MT5 bridge remains external-contract security-review debt; inventorying the mounted route does not mark its replay, credential-rotation or revocation protocol as fully accepted.",
+        "No runtime handler, authorization policy, production database object, or customer data is changed by this route-inventory reconciliation."
       ]
     }
   ]
