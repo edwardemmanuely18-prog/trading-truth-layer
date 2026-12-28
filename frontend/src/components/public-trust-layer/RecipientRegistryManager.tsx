@@ -134,6 +134,7 @@ export default function RecipientRegistryManager({
   const [recipientDocuments, setRecipientDocuments] = useState<PTLRecipientIdentityDocument[]>([]);
   const [documentActionId, setDocumentActionId] = useState<string | null>(null);
   const [verifyReason, setVerifyReason] = useState("");
+  const [documentIdentityAttested, setDocumentIdentityAttested] = useState(false);
   const [transitionReason, setTransitionReason] = useState("");
   const [registryQuery, setRegistryQuery] = useState("");
   const [registryAudienceFilter, setRegistryAudienceFilter] = useState("ALL");
@@ -530,6 +531,7 @@ export default function RecipientRegistryManager({
     setVerifyTarget(registration.registration_id);
     setNotice(null);
     setVerifyReason("");
+    setDocumentIdentityAttested(false);
     setEvidenceMode("EVIDENCE_REGISTRY");
     setDocumentFile(null);
     setDocumentReason("");
@@ -552,6 +554,7 @@ export default function RecipientRegistryManager({
     setNotice(null);
     try {
       await verifyPTLRecipientRegistration(workspaceId, registration.registration_id, {
+        documentary_identity_attested: selectedEvidence.evidenceSourceType === "DOCUMENTARY_EVIDENCE" && documentIdentityAttested,
         identity_assurance_level: assurance,
         evidence_source_type: selectedEvidence.evidenceSourceType,
         evidence_reference: selectedEvidence.canonicalEvidenceId,
@@ -562,6 +565,7 @@ export default function RecipientRegistryManager({
       setNotice({ tone: "success", message: "Independent recipient verification recorded." });
       setVerifyTarget(null);
       setVerifyReason("");
+      setDocumentIdentityAttested(false);
       clearEvidenceSelection();
       setEvidenceCandidates([]);
       await refresh();
@@ -1047,16 +1051,27 @@ export default function RecipientRegistryManager({
                                 </div>
                               )}
                               {evidenceMode === "DOCUMENTARY_EVIDENCE" && selectedEvidence && (
-                                <p className="text-[10px] leading-4 text-amber-800">
-                                  Documentary evidence can establish DOCUMENTED assurance only. The uploader cannot inspect, reject or verify their own document; another authorized reviewer must perform those actions.
-                                </p>
+                                <div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3">
+                                  <p className="text-[10px] leading-4 text-amber-900">
+                                    Documentary evidence can establish DOCUMENTED assurance only. The uploader and registration creator cannot review their own document; another authorized reviewer must inspect the original file.
+                                  </p>
+                                  <label className="flex items-start gap-2 text-[11px] font-medium leading-5 text-slate-800">
+                                    <input
+                                      type="checkbox"
+                                      checked={documentIdentityAttested}
+                                      onChange={(event) => setDocumentIdentityAttested(event.target.checked)}
+                                      className="mt-1 h-4 w-4 rounded border-slate-300"
+                                    />
+                                    I inspected this exact document and attest that it identifies the legal entity and jurisdiction recorded in this recipient registration.
+                                  </label>
+                                </div>
                               )}
                               <label className="block text-[11px] font-medium text-slate-700">
                                 Verification reason
                                 <textarea required minLength={1} maxLength={2000} rows={2} value={verifyReason} onChange={(event) => setVerifyReason(event.target.value)} className={textareaClass} placeholder="Explain why the selected source evidence independently substantiates this recipient identity." />
                               </label>
                               <div className="flex flex-wrap gap-2">
-                                <button type="button" className={primaryButtonClass} onClick={() => void runVerify(registration)} disabled={busyId !== null || evidenceLoading || !selectedEvidence || selectedEvidence.evidenceSourceType !== evidenceMode || !verifyReason.trim()}>
+                                <button type="button" className={primaryButtonClass} onClick={() => void runVerify(registration)} disabled={busyId !== null || evidenceLoading || !selectedEvidence || selectedEvidence.evidenceSourceType !== evidenceMode || !verifyReason.trim() || (evidenceMode === "DOCUMENTARY_EVIDENCE" && !documentIdentityAttested)}>
                                   {busyId === registration.registration_id ? "Submitting verification…" : "Submit independent verification"}
                                 </button>
                                 <button type="button" className={buttonClass} onClick={() => openVerification(registration)} disabled={busyId !== null}>Cancel</button>
