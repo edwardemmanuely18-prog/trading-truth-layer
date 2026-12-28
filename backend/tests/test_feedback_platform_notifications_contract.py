@@ -93,3 +93,24 @@ def test_platform_audience_postcheck_verifies_shared_inbox_security_boundary():
     assert "CREATE POLICY" not in postcheck.upper()
     assert "ALTER TABLE" not in postcheck.upper()
     assert "GRANT " not in postcheck.upper()
+
+
+
+def test_platform_audience_preflight_fails_closed_before_partial_or_unsafe_apply():
+    preflight = (
+        NOTIFICATIONS_SQL
+        / "027_notifications_v2_platform_audience_preflight_read_only.sql"
+    ).read_text()
+
+    assert "NOTIFICATIONS_PLATFORM_POSTGRESQL_16_REQUIRED" in preflight
+    assert "email_verified" in preflight
+    assert "NOTIFICATIONS_PLATFORM_SOURCE_COLUMN_CONTRACT_INVALID" in preflight
+    assert "relrowsecurity" in preflight
+    assert "relforcerowsecurity" in preflight
+    assert "scope_kind_columns_already_present" in preflight
+    assert "platform_inbox_constraints_already_present" in preflight
+    assert "platform_inbox_indexes_already_present" in preflight
+    assert "current_user <> 'neondb_owner'" in preflight
+    assert "CREATE TABLE" not in preflight.upper()
+    assert "ALTER TABLE" not in preflight.upper()
+    assert "CREATE POLICY" not in preflight.upper()
