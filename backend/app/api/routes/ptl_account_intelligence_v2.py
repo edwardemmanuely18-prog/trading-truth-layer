@@ -477,6 +477,41 @@ def get_account_subject_evidence(
     evidence_count = sum(item["record_count"] for item in evidence_types)
     first_values = [row.first_registered_at for row in grouped if row.first_registered_at is not None]
     last_values = [row.last_registered_at for row in grouped if row.last_registered_at is not None]
+    reference_limit = 25
+    reference_rows = (
+        db.query(
+            EvidenceRegistryModel.canonical_evidence_id,
+            EvidenceRegistryModel.evidence_type,
+            EvidenceRegistryModel.evidence_version,
+            EvidenceRegistryModel.evidence_hash,
+            EvidenceRegistryModel.lifecycle,
+            EvidenceRegistryModel.registered_at,
+            EvidenceRegistryModel.provider_name,
+            EvidenceRegistryModel.provider_platform,
+            EvidenceRegistryModel.broker_server,
+        )
+        .filter(*filters)
+        .order_by(
+            EvidenceRegistryModel.registered_at.desc(),
+            EvidenceRegistryModel.canonical_evidence_id.desc(),
+        )
+        .limit(reference_limit + 1)
+        .all()
+    )
+    evidence_references = [
+        {
+            "canonical_evidence_id": str(row.canonical_evidence_id),
+            "evidence_type": str(getattr(row.evidence_type, "value", row.evidence_type)),
+            "evidence_version": int(row.evidence_version),
+            "evidence_hash": str(row.evidence_hash),
+            "lifecycle": str(getattr(row.lifecycle, "value", row.lifecycle)),
+            "registered_at": row.registered_at.isoformat() if row.registered_at else None,
+            "provider_name": str(row.provider_name),
+            "provider_platform": str(row.provider_platform),
+            "broker_server": str(row.broker_server) if row.broker_server else None,
+        }
+        for row in reference_rows[:reference_limit]
+    ]
     coverage = {
         section_name: {
             "record_count": int(getattr(coverage_row, section_name) or 0),
@@ -499,6 +534,9 @@ def get_account_subject_evidence(
         "evidence_count": evidence_count,
         "evidence_type_count": len(evidence_types),
         "evidence_types": evidence_types,
+        "evidence_references": evidence_references,
+        "evidence_reference_sample_limit": reference_limit,
+        "evidence_references_truncated": len(reference_rows) > reference_limit,
         "section_coverage": coverage,
         "account_type": account_type_projection,
         "broker": broker_projection,
