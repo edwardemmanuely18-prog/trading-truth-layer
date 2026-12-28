@@ -46,7 +46,8 @@ BEGIN
                 AND pg_get_constraintdef(oid) LIKE '%REGISTRY_CONFIRMED%')
     OR NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='public.ttl_ptl_workspace_recipient_events_v2'::regclass
                 AND conname='ck_ttl_ptl_recipient_event_type_v2' AND convalidated
-                AND pg_get_constraintdef(oid) LIKE '%EVIDENCE_REJECTED%') THEN
+                AND pg_get_constraintdef(oid) LIKE '%REGISTERED%'
+                AND pg_get_constraintdef(oid) LIKE '%REVOKED%') THEN
   RAISE EXCEPTION 'PTL_RECIPIENT_ATTESTATION_PREFLIGHT_BASE_CONSTRAINTS_INVALID';
  END IF;
  IF NOT EXISTS (SELECT 1 FROM pg_class WHERE oid='public.ttl_ptl_recipient_grants_v2'::regclass
