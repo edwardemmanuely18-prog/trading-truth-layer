@@ -594,3 +594,77 @@ def test_verification_maps_missing_provider_runtimes_to_structured_503():
     assert '"code": "ctrader_sdk_unavailable"' in verify_source
     assert '"code": "mt5_desktop_runtime_unavailable"' in verify_source
 
+
+
+
+def test_mt4_sync_resolves_exact_certified_native_adapter(monkeypatch):
+    captured = {}
+
+    class _Service:
+        def get_connection(self, *, workspace_id, connection_id, db):
+            assert workspace_id == 2
+            assert connection_id == "2:MetaTrader 4:MT4 Demo P"
+            assert db is marker_db
+            return {
+                "provider": "MetaTrader 4",
+                "engine": "desktop_trading_engine",
+            }
+
+    marker_db = object()
+
+    def _ensure(db, *, workspace_id, engine_key, provider_code=None, adapter_key=None):
+        captured.update(
+            db=db,
+            workspace_id=workspace_id,
+            engine_key=engine_key,
+            provider_code=provider_code,
+            adapter_key=adapter_key,
+        )
+        return {
+            "engine_key": engine_key,
+            "provider_code": "mt4",
+            "adapter_key": adapter_key,
+        }
+
+    monkeypatch.setattr(provider_routes, "ensure_acquisition_adapter_access", _ensure)
+
+    result = provider_routes._ensure_connection_engine(
+        marker_db,
+        2,
+        _Service(),
+        "2:MetaTrader 4:MT4 Demo P",
+    )
+
+    assert result["provider"] == "MetaTrader 4"
+    assert captured == {
+        "db": marker_db,
+        "workspace_id": 2,
+        "engine_key": "desktop_trading",
+        "provider_code": "MetaTrader 4",
+        "adapter_key": "mt4_adapter",
+    }
+
+
+def test_non_mt4_desktop_sync_keeps_provider_specific_adapter_resolution(monkeypatch):
+    captured = {}
+
+    class _Service:
+        def get_connection(self, *, workspace_id, connection_id, db):
+            assert workspace_id == 2
+            return {"provider": "cTrader", "engine": "desktop_trading_engine"}
+
+    def _ensure(db, **kwargs):
+        captured.update(kwargs)
+
+    monkeypatch.setattr(provider_routes, "ensure_acquisition_adapter_access", _ensure)
+
+    provider_routes._ensure_connection_engine(
+        object(),
+        2,
+        _Service(),
+        "2:MetaTrader 4:cTrader Demo",
+    )
+
+    assert captured["engine_key"] == "desktop_trading"
+    assert captured["provider_code"] == "cTrader"
+    assert captured["adapter_key"] is None
