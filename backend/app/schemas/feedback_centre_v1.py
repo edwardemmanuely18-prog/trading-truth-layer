@@ -321,6 +321,9 @@ class FeedbackOperationsItemResponse(BaseModel):
     feedback_type_code: str
     title: str
     description: str
+    form_display_name: str | None = None
+    form_answers: dict[str, str] = Field(default_factory=dict)
+    form_answer_labels: dict[str, str] = Field(default_factory=dict)
     workflow_status: str
     row_version: int
     assignments: list[dict[str, Any]] = Field(default_factory=list)

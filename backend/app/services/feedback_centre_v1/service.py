@@ -1449,6 +1449,12 @@ def get_platform_feedback_item(db: Session, *, feedback_id: UUID) -> dict[str, A
         FeedbackLinkV1.workspace_id == item.workspace_id,
     ).order_by(FeedbackLinkV1.created_at.desc()).limit(100).all()
     active_assignment = next((a for a in assignments if a.effective_to is None), None)
+    form_catalogue = get_feedback_form_catalogue(active_type_codes={item.feedback_type_code})
+    form = next(
+        (entry for entry in form_catalogue["forms"] if entry["type_code"] == item.feedback_type_code),
+        None,
+    )
+    form_fields = form["fields"] if form else []
     return {
         "feedback_id": item.feedback_id,
         "workspace_id": item.workspace_id,
@@ -1459,6 +1465,9 @@ def get_platform_feedback_item(db: Session, *, feedback_id: UUID) -> dict[str, A
         "product_area_code": item.product_area_code,
         "title": item.title,
         "description": item.description,
+        "form_display_name": form["display_name"] if form else None,
+        "form_answers": dict(item.form_answers_json or {}),
+        "form_answer_labels": {field["key"]: field["label"] for field in form_fields},
         "expected_outcome": item.expected_outcome,
         "actual_outcome": item.actual_outcome,
         "reproduction_steps": item.reproduction_steps,
