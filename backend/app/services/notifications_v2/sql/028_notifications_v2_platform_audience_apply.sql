@@ -42,6 +42,11 @@ BEGIN
 END
 $platform_audience_guard$;
 
+-- Serialize the cutover with feedback submission writes. This prevents a
+-- submission from landing between the legacy backfill and shared-trigger
+-- replacement, where it could otherwise be published only to the old table.
+LOCK TABLE public.ttl_feedback_events_v1 IN SHARE ROW EXCLUSIVE MODE;
+
 -- Explicit audience scope is independent from workspace identity. Workspace
 -- rows retain their current non-null workspace_id. Platform rows have NULL.
 ALTER TABLE public.ttl_notification_event_receipts_v2
