@@ -366,6 +366,10 @@ class Evidence:
     # never rendered as an account lifecycle state.
     environment: Optional[str] = None
 
+    # Source-side observation timestamp. This is distinct from captured_at,
+    # synchronized_at and Registry registered_at lifecycle timestamps.
+    observed_at: Optional[datetime] = None
+
 
 # ============================================================================
 # Infrastructure Evidence

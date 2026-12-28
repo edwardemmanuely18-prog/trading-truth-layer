@@ -1683,7 +1683,15 @@ class _CTraderOpenApiClient:
         request.toTimestamp = to_timestamp
         response = self._send(request)
 
-        return list(getattr(response, "order", []))
+        return {
+            "records": list(getattr(response, "order", [])),
+            # Query bounds describe the request, not the completeness of the
+            # historical archive returned by the provider. Keep them separate
+            # from evidence coverage so temporal eligibility does not overstate it.
+            "query_from_time": datetime.fromtimestamp(from_timestamp / 1000, tz=UTC),
+            "query_to_time": datetime.fromtimestamp(to_timestamp / 1000, tz=UTC),
+            "query_interval_basis": "PROVIDER_QUERY_INTERVAL",
+        }
 
     def activity(self) -> list[dict[str, Any]]:
         # No single native cTrader activity feed maps cleanly to the current
@@ -3177,7 +3185,17 @@ class CTraderAdapter(BaseDesktopAdapter):
 
     def _build_history(self):
         values = self.client.history()
-
+        if isinstance(values, dict) and ("records" in values or "items" in values):
+            records = values.get("records", values.get("items", ()))
+            return {
+                "records": list(records or []),
+                "from_time": values.get("from_time"),
+                "to_time": values.get("to_time"),
+                "period_basis": values.get("period_basis"),
+                "query_from_time": values.get("query_from_time"),
+                "query_to_time": values.get("query_to_time"),
+                "query_interval_basis": values.get("query_interval_basis"),
+            }
         return list(values or [])
 
     def _build_activity(self):

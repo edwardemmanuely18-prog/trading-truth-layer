@@ -468,6 +468,10 @@ class UserEvidence(InfrastructureEvidence):
 
     last_activity: Optional[datetime] = None
 
+    observed_at: Optional[datetime] = None
+
+    source_observation_basis: Optional[str] = None
+
     locale: Optional[str] = None
 
 
@@ -609,6 +613,10 @@ class AccountEvidence(InfrastructureEvidence):
     created_at: Optional[datetime] = None
 
     last_login: Optional[datetime] = None
+
+    observed_at: Optional[datetime] = None
+
+    source_observation_basis: Optional[str] = None
 
     broker_id: Optional[str] = None
 
@@ -1152,6 +1160,16 @@ class HistoryEvidence(MarketEvidence):
     from_time: Optional[datetime] = None
 
     to_time: Optional[datetime] = None
+
+    period_basis: Optional[str] = None
+
+    # Provider query bounds are diagnostics, not evidence coverage. A query
+    # window must never be treated as proof the returned history is complete.
+    query_start: Optional[datetime] = None
+
+    query_end: Optional[datetime] = None
+
+    query_interval_basis: Optional[str] = None
 
     synchronized_at: Optional[datetime] = None
 

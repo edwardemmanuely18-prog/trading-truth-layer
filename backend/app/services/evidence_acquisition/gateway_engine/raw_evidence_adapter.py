@@ -856,66 +856,17 @@ class GatewayPackageRawEvidenceAdapter:
                 )
 
         timestamp_map = (
-            (
-                "market_timestamp",
-                "observed_at",
-            ),
-            (
-                "quote_timestamp",
-                "observed_at",
-            ),
-            (
-                "execution_time",
-                "executed_at",
-            ),
-            (
-                "trade_time",
-                "executed_at",
-            ),
-            (
-                "created_at",
-                "created_at",
-            ),
-            (
-                "updated_at",
-                "modified_at",
-            ),
-            (
-                "login_time",
-                "observed_at",
-            ),
-            (
-                "logout_time",
-                "observed_at",
-            ),
-            (
-                "connected_at",
-                "observed_at",
-            ),
-            (
-                "disconnected_at",
-                "observed_at",
-            ),
-            (
-                "established_at",
-                "observed_at",
-            ),
-            (
-                "closed_at",
-                "closed_at",
-            ),
-            (
-                "timestamp",
-                "observed_at",
-            ),
-            (
-                "snapshot_time",
-                "observed_at",
-            ),
-            (
-                "observed_at",
-                "observed_at",
-            ),
+            ("created_at", "created_at"),
+            ("opened_at", "opened_at"),
+            ("executed_at", "executed_at"),
+            ("execution_time", "executed_at"),
+            ("trade_time", "executed_at"),
+            ("updated_at", "modified_at"),
+            ("modified_at", "modified_at"),
+            ("closed_at", "closed_at"),
+            ("snapshot_time", "observed_at"),
+            ("source_observed_at", "observed_at"),
+            ("observed_at", "observed_at"),
         )
 
         for source_name, target_name in (
@@ -953,20 +904,16 @@ class GatewayPackageRawEvidenceAdapter:
             self._first_attr(
                 item,
                 "observed_at",
-                "timestamp",
+                "source_observed_at",
+                "snapshot_time",
             )
         )
-        if observed_at is None:
+        # Market/quote timestamps are source observation times. Other generic
+        # timestamps may describe semantic events and are not promoted.
+        if observed_at is None and category in {"market_data", "quotes"}:
             observed_at = self._coerce_datetime(
-                getattr(
-                    package.summary,
-                    "completed_at",
-                    None,
-                )
+                self._first_attr(item, "market_timestamp", "quote_timestamp", "timestamp")
             )
-        if observed_at is None:
-            observed_at = datetime.utcnow()
-
         raw.timing.observed_at = observed_at
 
         return raw

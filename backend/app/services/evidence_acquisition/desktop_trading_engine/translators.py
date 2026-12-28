@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from abc import ABC
 from abc import abstractmethod
-from datetime import datetime
+from datetime import datetime, timezone
 import hashlib
 from typing import Any
 from typing import Dict
@@ -838,6 +838,32 @@ class DesktopTranslator(BaseTranslator):
 
         payload = TranslationHelper.as_dict(source)
 
+        # The connector has just returned this provider snapshot. Capture its
+        # observation time here when the source has not supplied its own
+        # timestamp. This is separate from synchronization/registration time.
+        acquisition_observed_at = datetime.now(timezone.utc)
+        for snapshot_key in ("user", "account"):
+            snapshot = payload.get(snapshot_key)
+            if isinstance(snapshot, dict) and snapshot:
+                explicit_observed_at = self._first_datetime_value(
+                    snapshot, "observed_at", "source_observed_at", "snapshot_time"
+                )
+                if explicit_observed_at is None:
+                    payload[snapshot_key] = {
+                        **snapshot,
+                        "observed_at": acquisition_observed_at,
+                        "source_observation_basis": "CONNECTOR_ACQUISITION_RESULT_CAPTURE",
+                    }
+                else:
+                    payload[snapshot_key] = {
+                        **snapshot,
+                        "observed_at": explicit_observed_at,
+                        "source_observation_basis": (
+                            snapshot.get("source_observation_basis")
+                            or "PROVIDER_SUPPLIED_OBSERVATION_TIME"
+                        ),
+                    }
+
         package = DesktopEvidencePackage()
 
         package.connector_name = TranslationHelper.as_string(
@@ -1159,6 +1185,8 @@ class DesktopTranslator(BaseTranslator):
                 user,
                 "last_activity",
             ),
+            observed_at=self._first_datetime_value(user, "observed_at", "source_observed_at", "snapshot_time"),
+            source_observation_basis=TranslationAccessor.as_string(user, "source_observation_basis"),
             locale=(
                 TranslationAccessor.as_string(user, "locale")
                 or TranslationAccessor.as_string(user, "timezone")
@@ -1366,6 +1394,8 @@ class DesktopTranslator(BaseTranslator):
                 account,
                 "leverage",
             ),
+            observed_at=self._first_datetime_value(account, "observed_at", "source_observed_at", "snapshot_time"),
+            source_observation_basis=TranslationAccessor.as_string(account, "source_observation_basis"),
         )
 
 
@@ -3419,34 +3449,99 @@ class DesktopTranslator(BaseTranslator):
         self,
         values,
     ) -> HistoryEvidence | None:
-
-        values = values or []
-
-        if not values:
+        envelope = values if isinstance(values, dict) else {}
+        records = (
+            envelope.get("records", envelope.get("items", ()))
+            if envelope else (values or [])
+        )
+        records = list(records or [])
+        if not records:
             return None
 
+        # Only provider-declared coverage/reporting bounds become temporal
+        # evidence. A from_time/to_time pair commonly describes the query
+        # window and is retained separately below.
+        period_start = (
+            envelope.get("evidence_period_start")
+            or envelope.get("coverage_period_start")
+            or envelope.get("period_start")
+        )
+        period_end = (
+            envelope.get("evidence_period_end")
+            or envelope.get("coverage_period_end")
+            or envelope.get("period_end")
+        )
+        period_basis = envelope.get("period_basis")
+
+        # Some providers declare the full archive interval on each returned
+        # record. Aggregate only when every returned record carries both bounds;
+        # a partial subset is not evidence that the whole collection is covered.
+        if period_start is None and period_end is None and records:
+            coverage_pairs = []
+            for item in records:
+                start_candidate = self._first_datetime_value(
+                    item, "from_time", "period_start", "coverage_period_start", "history_from"
+                )
+                end_candidate = self._first_datetime_value(
+                    item, "to_time", "period_end", "coverage_period_end", "history_to"
+                )
+                if start_candidate is None or end_candidate is None:
+                    coverage_pairs = []
+                    break
+                coverage_pairs.append((start_candidate, end_candidate))
+
+            def coverage_instant(value: Any) -> datetime:
+                if isinstance(value, datetime):
+                    return value
+                if isinstance(value, str):
+                    return datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+                raise TypeError("Unsupported provider coverage bound")
+
+            if coverage_pairs:
+                try:
+                    starts = [coverage_instant(pair[0]) for pair in coverage_pairs]
+                    ends = [coverage_instant(pair[1]) for pair in coverage_pairs]
+                    period_start = min(starts)
+                    period_end = max(ends)
+                    period_basis = "PROVIDER_DECLARED_RECORD_COVERAGE"
+                except (TypeError, ValueError):
+                    period_start = period_end = None
+
         order_ids: list[str] = []
-
-        for value in values:
+        for item in records:
             identifier = (
-                TranslationAccessor.as_identifier(
-                    value,
-                    "order_id",
-                )
-                or
-                TranslationAccessor.as_identifier(
-                    value,
-                    "ticket",
-                )
+                TranslationAccessor.as_identifier(item, "order_id")
+                or TranslationAccessor.as_identifier(item, "ticket")
             )
-
             if identifier:
                 order_ids.append(identifier)
+
+        has_complete_period = period_start is not None and period_end is not None
+        if has_complete_period and not period_basis:
+            period_basis = "PROVIDER_DECLARED_COVERAGE"
 
         return HistoryEvidence(
             orders=order_ids,
             total_orders=len(order_ids),
             history_status="synchronized",
+            from_time=period_start if has_complete_period else None,
+            to_time=period_end if has_complete_period else None,
+            period_basis=period_basis if has_complete_period else None,
+            query_start=(
+                envelope.get("query_from_time")
+                or envelope.get("from_time")
+            ),
+            query_end=(
+                envelope.get("query_to_time")
+                or envelope.get("to_time")
+            ),
+            query_interval_basis=(
+                envelope.get("query_interval_basis")
+                or ("PROVIDER_QUERY_INTERVAL" if (
+                    envelope.get("query_from_time") is not None
+                    or envelope.get("from_time") is not None
+                ) else None)
+            ),
         )
 
 
