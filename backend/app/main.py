@@ -74,7 +74,6 @@ from app.models import (
     IEANInvitation,
     IEANSubmission,
     IEANSubmissionSession,
-    PlatformFeedbackNotificationV2,
 )
 from app.models.import_job import ImportJob
 
