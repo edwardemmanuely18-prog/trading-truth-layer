@@ -48,6 +48,7 @@ jobs:
           tests/test_feedback_centre_v1_sql_contract.py
           tests/test_feedback_platform_notifications_contract.py
           tests/notifications_v2/test_notifications_source_projector_contract.py
+          tests/notifications_v2/test_notifications_02c_realtime_transport_contract.py
           tests/test_a0_3_route_policy_registry.py
 
   frontend-regressions:
@@ -111,6 +112,16 @@ jobs:
           && node tests/feedbackCentreUtcTimestampSource.regression.mjs
       - name: Notifications V2 explicit UTC timestamp regression
         run: npm run test:notifications-v2-utc
+      - name: Lint Notifications V2 timestamp surfaces
+        run: >-
+          npx eslint
+          src/components/notifications-v2/NotificationCenter.tsx
+          src/components/notifications-v2/NotificationRuntimeProvider.tsx
+          src/lib/notifications-v2-time.ts
+      - name: Notifications V2 explicit UTC timestamp regression
+        run: TZ=America/Los_Angeles npm run test:notifications-v2-utc
+      - name: Notifications V2 UTC source regression
+        run: npm run test:notifications-v2-utc-source
       - name: Lint Notifications V2 timestamp surfaces
         run: >-
           npx eslint
