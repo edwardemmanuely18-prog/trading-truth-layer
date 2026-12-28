@@ -265,8 +265,8 @@ def test_mql4_terminal_envelopes_use_valid_json_field_separators():
 
     # A trailing escaped quote here creates a doubled quote before the next
     # JSON key (e.g. ," "connection_id"), which FastAPI rejects at body[88].
-    assert r'+ "\\",\\""' not in source
-    assert source.count(r'+ "\\","') >= 6
+    assert r'+ "\",\""' not in source
+    assert source.count(r'+ "\","') >= 6
 
 
 def test_personalized_ea_includes_only_connection_scoped_pairing_and_identity():
