@@ -18,17 +18,11 @@ BEGIN
        ) THEN
         RAISE EXCEPTION 'PTL_DISTRIBUTION_DEFINER_ROLE_INVALID';
     END IF;
-    GRANT REFERENCES ON TABLE public.ttl_ptl_report_publication_reviews_v2
-        TO ttl_ptl_file_access_definer;
-    GRANT SELECT ON TABLE
-        public.ttl_ptl_report_publication_reviews_v2,
-        public.ttl_ptl_report_publication_review_events_v2,
-        public.ttl_public_report_registry_events_v2,
-        public.ttl_ptl_artifacts_v2
-        TO ttl_ptl_file_access_definer;
+    EXECUTE 'GRANT REFERENCES ON TABLE public.ttl_ptl_report_publication_reviews_v2 TO ttl_ptl_file_access_definer';
+    EXECUTE 'GRANT SELECT ON TABLE public.ttl_ptl_report_publication_reviews_v2,public.ttl_ptl_report_publication_review_events_v2,public.ttl_public_report_registry_events_v2,public.ttl_ptl_artifacts_v2 TO ttl_ptl_file_access_definer';
     -- Existing report-review listing reads registry events as ttl_app_runtime.
     -- The table already has a workspace-scoped SELECT policy.
-    GRANT SELECT ON TABLE public.ttl_public_report_registry_events_v2 TO ttl_app_runtime;
+    EXECUTE 'GRANT SELECT ON TABLE public.ttl_public_report_registry_events_v2 TO ttl_app_runtime';
 
     IF NOT EXISTS (
         SELECT 1 FROM pg_policies WHERE schemaname='public'
