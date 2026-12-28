@@ -456,7 +456,7 @@ def test_live_fastapi_route_graph_matches_the_source_controlled_inventory():
     assert report.resource_scope_review_required_count == 0
     assert report.policy_bindings_missing == ()
     assert report.legacy_compatibility_route_count == 7
-    assert report.security_review_required_count == 442
+    assert report.security_review_required_count == 444
     assert report.platform_owner_guard_route_count == 1
     assert report.platform_owner_guard_bindings_missing == ()
     assert report.public_verification_access_gate_route_count == 2
@@ -710,7 +710,7 @@ def test_reconciled_route_registry_remains_covered_but_not_authorization_ready()
     assert report.stale_inventory_entries == ()
     assert report.dependency_alias_bindings_missing == ()
     assert report.policy_bindings_missing == ()
-    assert report.security_review_required_count == 442
+    assert report.security_review_required_count == 444
     assert report.authorization_ready is False
 
 
@@ -880,8 +880,8 @@ def test_live_route_graph_includes_mt5_agent_and_excludes_generic_native_connect
     assert "require_v2_domain_claim_operations_read_only" in ti_market["dependencies"]
     assert "require_market_environment_claim_context_read_only" in ti_market["dependencies"]
     assert payload["router_registration_count"] == 66
-    assert payload["route_registration_count"] == len(rows) == 779
-    assert payload["unique_method_path_count"] == len({(row["method"], row["path"]) for row in rows}) == 775
+    assert payload["route_registration_count"] == len(rows) == 781
+    assert payload["unique_method_path_count"] == len({(row["method"], row["path"]) for row in rows}) == 777
     assert payload["retired_route_count"] == 21
 
 
