@@ -21,6 +21,14 @@ from app.services.artifact_integrity_v2.public_verification import (
 )
 from app.core.db import get_db
 from app.api.artifact_integrity_dependencies import get_artifact_integrity_db
+from app.models.workspace_member_access_assignment import WorkspaceMemberAccessAssignment
+from app.services.public_report_verification_v2.report_publication_approval import (
+    _require_workspace_owner_assignment,
+)
+from app.services.public_trust_layer_v2.commercial_entitlements import (
+    PTL_REPORTS_PUBLISH_KEY,
+    require_ptl_feature_entitlement,
+)
 from app.schemas.public_trust_layer_v2 import (
     PTLApprovalDecisionCreate,
     PTLDisclosureSnapshotCreate,
@@ -538,109 +546,141 @@ def delete_ptl_artifact_public_verification(
 from app.api.routes.ptl_report_publication_v2 import router as ptl_report_publication_v2_router
 router.include_router(ptl_report_publication_v2_router)
 
-# Recipient-bound private artifact file access. This workflow is separate from
-# the existing disclosure grant and public summary publication lifecycle.
+# Private distribution is downstream of the report-publication lifecycle.
+# These endpoints never create a second report-review or approval queue.
 from app.services.public_trust_layer_v2.services.recipient_file_access_service import (
     PTLFileAccessError,
-    create_file_access_request,
-    list_file_access_requests,
-    decide_file_access_request,
+    list_private_report_distribution_eligible_reports,
+    list_private_report_distribution_grants,
+    issue_private_report_distribution_grant,
     revoke_file_access_grant,
 )
-
-
-class PTLArtifactFileAccessRequestCreate(BaseModel):
+class PTLPrivateReportDistributionGrantCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    artifact_id: UUID
-    artifact_version: int = Field(ge=1)
     recipient_registration_id: UUID
     purpose: str = Field(min_length=1, max_length=1000)
+    validity_minutes: int = Field(default=14, ge=1, le=15)
 
 
-class PTLArtifactFileAccessDecision(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    decision: str
-    reason: str = Field(min_length=1, max_length=2000)
-
-
-class PTLArtifactFileAccessGrantRevoke(BaseModel):
+class PTLPrivateReportDistributionGrantRevoke(BaseModel):
     model_config = ConfigDict(extra="forbid")
     reason: str = Field(min_length=1, max_length=2000)
 
 
-def _raise_file_access_error(exc: PTLFileAccessError) -> None:
-    message = str(exc)
-    if "not found" in message.lower() or "not found in this workspace" in message.lower():
-        raise HTTPException(status_code=404, detail={"code": "ptl_file_access_not_found", "message": message}) from exc
-    raise HTTPException(status_code=409, detail={"code": "ptl_file_access_conflict", "message": message}) from exc
-
-
-@router.get("/recipient-file-access/requests")
-def get_ptl_recipient_file_access_requests(
+def _require_private_report_distribution_publisher(
+    db: Session,
+    *,
     workspace_id: int,
-    request_status: str | None = None,
-    limit: int = 100,
+    access: V2WorkspaceAuthorization,
+) -> None:
+    assignment = (
+        db.query(WorkspaceMemberAccessAssignment)
+        .filter(
+            WorkspaceMemberAccessAssignment.id == access.effective_access.assignment_id,
+            WorkspaceMemberAccessAssignment.workspace_id == workspace_id,
+            WorkspaceMemberAccessAssignment.membership_id == access.membership.id,
+            WorkspaceMemberAccessAssignment.status == "active",
+        )
+        .one_or_none()
+    )
+    _require_workspace_owner_assignment(
+        assignment,
+        workspace_id=workspace_id,
+        membership_id=access.membership.id,
+        assignment_id=access.effective_access.assignment_id,
+    )
+    require_ptl_feature_entitlement(
+        db,
+        workspace_id=workspace_id,
+        entitlement_key=PTL_REPORTS_PUBLISH_KEY,
+    )
+
+
+def _raise_private_distribution_error(exc: Exception) -> None:
+    message = str(exc)
+    if "not found" in message.lower() or "not currently cleared" in message.lower():
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "ptl_private_distribution_not_found", "message": message},
+        ) from exc
+    if isinstance(exc, PermissionError):
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "ptl_private_distribution_forbidden", "message": message},
+        ) from exc
+    if isinstance(exc, PTLFileAccessError):
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "ptl_private_distribution_conflict", "message": message},
+        ) from exc
+    raise exc
+
+
+@router.get("/recipient-file-distribution/eligible-reports")
+def get_ptl_private_distribution_eligible_reports(
+    workspace_id: int,
+    db: Session = Depends(get_db),
+    integrity_db: Session = Depends(get_artifact_integrity_db),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.governance.publications.list")),
+    commercial_entitlement_access: V2WorkspaceAuthorization = Depends(_PTL_GOVERNANCE_PAGE),
+):
+    try:
+        return list_private_report_distribution_eligible_reports(
+            db, integrity_session=integrity_db, workspace_id=workspace_id
+        )
+    except PTLFileAccessError as exc:
+        _raise_private_distribution_error(exc)
+
+
+@router.get("/recipient-file-distribution/grants")
+def get_ptl_private_report_distribution_grants(
+    workspace_id: int,
+    limit: int = 200,
     db: Session = Depends(get_db),
     access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.governance.publications.list")),
-    commercial_entitlement_access_1: V2WorkspaceAuthorization = Depends(_PTL_GOVERNANCE_PAGE),
+    commercial_entitlement_access: V2WorkspaceAuthorization = Depends(_PTL_GOVERNANCE_PAGE),
 ):
     try:
-        return list_file_access_requests(
-            db, workspace_id=workspace_id, request_status=request_status, limit=limit
+        return list_private_report_distribution_grants(
+            db, workspace_id=workspace_id, limit=limit
         )
     except PTLFileAccessError as exc:
-        _raise_file_access_error(exc)
+        _raise_private_distribution_error(exc)
 
 
-@router.post("/recipient-file-access/requests", status_code=201)
-def post_ptl_recipient_file_access_request(
+@router.post("/recipient-file-distribution/reports/{review_id}/grants", status_code=201)
+def post_ptl_private_report_distribution_grant(
     workspace_id: int,
-    payload: PTLArtifactFileAccessRequestCreate,
+    review_id: UUID,
+    payload: PTLPrivateReportDistributionGrantCreate,
     db: Session = Depends(get_db),
-    access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.governance.publications.request_approval")),
-    commercial_entitlement_access_1: V2WorkspaceAuthorization = Depends(_PTL_DISCLOSURE_MANAGE),
+    integrity_db: Session = Depends(get_artifact_integrity_db),
+    access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.governance.publications.publish")),
+    commercial_entitlement_access: V2WorkspaceAuthorization = Depends(_PTL_GOVERNANCE_PAGE),
 ):
     try:
-        return create_file_access_request(
+        _require_private_report_distribution_publisher(
+            db, workspace_id=workspace_id, access=access
+        )
+        return issue_private_report_distribution_grant(
             db,
+            integrity_session=integrity_db,
             workspace_id=workspace_id,
-            artifact_id=payload.artifact_id,
-            artifact_version=payload.artifact_version,
+            review_id=review_id,
             registration_id=payload.recipient_registration_id,
-            requester_user_id=access.user_id,
+            issuer_user_id=access.user_id,
             purpose=payload.purpose,
+            validity_minutes=payload.validity_minutes,
         )
-    except PTLFileAccessError as exc:
-        _raise_file_access_error(exc)
+    except (PermissionError, PTLFileAccessError, PTLGovernanceNotFound, PTLGovernanceConflict, PTLGovernanceValidationError) as exc:
+        _raise_private_distribution_error(exc)
 
 
-@router.post("/recipient-file-access/requests/{request_id}/decision")
-def post_ptl_recipient_file_access_decision(
-    workspace_id: int,
-    request_id: UUID,
-    payload: PTLArtifactFileAccessDecision,
-    db: Session = Depends(get_db),
-    access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.governance.publications.approve")),
-    commercial_entitlement_access_1: V2WorkspaceAuthorization = Depends(_PTL_DISCLOSURE_MANAGE),
-):
-    try:
-        return decide_file_access_request(
-            db,
-            workspace_id=workspace_id,
-            request_id=request_id,
-            approver_user_id=access.user_id,
-            decision=payload.decision,
-            reason=payload.reason,
-        )
-    except PTLFileAccessError as exc:
-        _raise_file_access_error(exc)
-
-
-@router.post("/recipient-file-access/grants/{grant_id}/revoke")
-def post_ptl_recipient_file_access_grant_revoke(
+@router.post("/recipient-file-distribution/grants/{grant_id}/revoke")
+def post_ptl_private_report_distribution_grant_revoke(
     workspace_id: int,
     grant_id: UUID,
-    payload: PTLArtifactFileAccessGrantRevoke,
+    payload: PTLPrivateReportDistributionGrantRevoke,
     db: Session = Depends(get_db),
     access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.governance.recipient_grants.revoke")),
 ):
@@ -653,4 +693,4 @@ def post_ptl_recipient_file_access_grant_revoke(
             reason=payload.reason,
         )
     except PTLFileAccessError as exc:
-        _raise_file_access_error(exc)
+        _raise_private_distribution_error(exc)
