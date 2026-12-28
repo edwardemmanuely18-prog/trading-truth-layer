@@ -4989,6 +4989,7 @@ export interface EvidenceAcquisitionConnectionAggregate {
     engine: string;
     provider: string;
     provider_type: string;
+    catalogue_registered: boolean;
     registry_registered: boolean;
     certified: boolean;
     registry_state: string;
