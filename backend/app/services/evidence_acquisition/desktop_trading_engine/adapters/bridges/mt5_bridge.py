@@ -927,7 +927,7 @@ class MT5Bridge:
 
     @property
     def connected(self) -> bool:
-        return self._connected
+        return self.is_connected()
 
     @property
     def terminal_identity(self) -> dict[str, Any]:
@@ -1308,7 +1308,21 @@ class MT5Bridge:
         self._last_heartbeat = None
 
     def is_connected(self) -> bool:
-        return self._connected
+        """Check the persisted terminal session, not only the cached client flag."""
+        if not self._connected or not self.session_id:
+            return False
+        try:
+            self.heartbeat()
+            return True
+        except MT5BridgeError:
+            # The remote session may have expired while this API process kept
+            # its adapter in memory. Drop that stale local identity so the
+            # Provider Connections lifecycle can re-establish it cleanly.
+            self.session_id = None
+            self._connected = False
+            self._terminal_identity = {}
+            self._last_heartbeat = None
+            return False
 
     # ------------------------------------------------------------------
     # Heartbeat
@@ -1329,14 +1343,15 @@ class MT5Bridge:
             },
         )
 
-        self._last_heartbeat = (
-            datetime.now(UTC)
-        )
+        if not isinstance(data, dict):
+            raise MT5BridgeProtocolError("MT5 heartbeat response must contain the active session.")
 
-        if isinstance(data, dict):
-            return data
+        returned_session_id = str(data.get("session_id") or "")
+        if not returned_session_id or returned_session_id != str(self.session_id or ""):
+            raise MT5BridgeProtocolError("MT5 heartbeat response does not match the active terminal session.")
 
-        return {}
+        self._last_heartbeat = datetime.now(UTC)
+        return data
 
     # ------------------------------------------------------------------
     # Provider Evidence Operations
