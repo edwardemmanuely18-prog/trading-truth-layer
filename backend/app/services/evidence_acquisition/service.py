@@ -545,9 +545,129 @@ class EvidenceAcquisitionService:
 
         return {}
 
-    def diagnostics(self):
+    def diagnostics(self) -> dict[str, Any]:
+        """
+        Return a read-only, process-local diagnostics snapshot.
 
-        return {}
+        Diagnostics deliberately report runtime/bridge state separately from
+        workspace-persisted provider connections and Evidence Registry
+        records. No provider connection is opened, tested, hydrated or
+        synchronized by this method.
+
+        Only operational metadata is exposed. Provider credentials, account
+        identifiers, connector metadata and exception messages are excluded.
+        """
+
+        runtime_statistics = self.runtime.statistics
+        runtime_information = self.runtime.information
+        bridge_statistics = self.bridge.statistics()
+        bridge_health = self.bridge.health()
+
+        def timestamp_value(value: Any) -> str | None:
+            if value is None:
+                return None
+            isoformat = getattr(value, "isoformat", None)
+            return isoformat() if callable(isoformat) else None
+
+        def enum_value(value: Any) -> str:
+            return str(getattr(value, "value", value) or "unknown")
+
+        engine_checks: list[dict[str, Any]] = []
+        for key, registered, healthy, engine in (
+            (
+                "desktop",
+                bridge_statistics.desktop_registered,
+                bridge_health.desktop,
+                self.bridge.desktop_engine,
+            ),
+            (
+                "gateway",
+                bridge_statistics.gateway_registered,
+                bridge_health.gateway,
+                self.bridge.gateway_engine,
+            ),
+            (
+                "financial",
+                bridge_statistics.financial_registered,
+                bridge_health.financial,
+                self.bridge.financial_engine,
+            ),
+        ):
+            provider_count = 0
+            if engine is not None:
+                try:
+                    snapshot = engine.health()
+                    if isinstance(snapshot, dict):
+                        provider_count = int(snapshot.get("providers") or 0)
+                        gateway_snapshot = snapshot.get("engine")
+                        if isinstance(gateway_snapshot, dict):
+                            provider_count = int(
+                                gateway_snapshot.get("provider_count") or provider_count
+                            )
+                except Exception:
+                    # A failed component health read is represented as an
+                    # attention state; diagnostic collection must remain safe.
+                    healthy = False
+
+            engine_checks.append({
+                "engine": key,
+                "registered": bool(registered),
+                "healthy": bool(healthy) if registered else False,
+                "status": (
+                    "not_registered"
+                    if not registered
+                    else "healthy"
+                    if healthy
+                    else "attention"
+                ),
+                "provider_count": provider_count,
+            })
+
+        health_checks: list[dict[str, Any]] = []
+        health_monitor = getattr(self.runtime, "health", None)
+        if health_monitor is not None:
+            try:
+                for check in health_monitor.checks():
+                    health_checks.append({
+                        "component": str(check.component),
+                        "status": enum_value(check.status),
+                        "checked_at": timestamp_value(check.checked_at),
+                    })
+            except Exception:
+                # The diagnostics endpoint remains available if an optional
+                # health-monitor projection cannot be read.
+                health_checks = []
+
+        bridge_snapshot = {
+            **asdict(bridge_statistics),
+            **asdict(bridge_health),
+        }
+
+        return {
+            "runtime_state": enum_value(runtime_information.state),
+            "runtime_health": enum_value(self.runtime.health.overall()),
+            "registered_engines": int(runtime_statistics.registered_engines or 0),
+            "registered_providers": int(runtime_statistics.registered_providers or 0),
+            "active_connections": int(runtime_statistics.active_connections or 0),
+            "synchronization_jobs": int(runtime_statistics.synchronization_jobs or 0),
+            "running_engines": int(runtime_statistics.running_engines or 0),
+            "failed_engines": int(runtime_statistics.failed_engines or 0),
+            "certified_providers": int(runtime_statistics.certified_providers or 0),
+            "runtime_version": str(runtime_information.version or "unknown"),
+            "started_at": timestamp_value(runtime_information.started_at),
+            "stopped_at": timestamp_value(runtime_information.stopped_at),
+            "last_health_check": timestamp_value(runtime_information.last_health_check),
+            "bridge": bridge_snapshot,
+            "engine_checks": engine_checks,
+            "health_checks": health_checks,
+            "health_check_counts": {
+                "total": len(health_checks),
+                "healthy": sum(item["status"] == "healthy" for item in health_checks),
+                "degraded": sum(item["status"] == "degraded" for item in health_checks),
+                "unhealthy": sum(item["status"] == "unhealthy" for item in health_checks),
+                "unknown": sum(item["status"] == "unknown" for item in health_checks),
+            },
+        }
 
 
 # ============================================================================
