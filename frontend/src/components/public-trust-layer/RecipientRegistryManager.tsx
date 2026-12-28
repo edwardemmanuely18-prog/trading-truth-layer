@@ -87,7 +87,7 @@ function isGrantEligible(
     && registration.verified_by_user_id !== null
     && registration.verified_by_user_id !== registration.created_by_user_id
     && Boolean(registration.verified_at)
-    && registration.evidence_source_type === "EVIDENCE_REGISTRY"
+    && (registration.evidence_source_type === "EVIDENCE_REGISTRY" || registration.evidence_source_type === "DOCUMENTARY_EVIDENCE")
     && Boolean(registration.evidence_sha256 && /^[0-9a-f]{64}$/.test(registration.evidence_sha256))
     && !registration.suspended_at
     && !registration.revoked_at;
