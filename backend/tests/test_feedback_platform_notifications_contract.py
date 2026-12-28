@@ -71,3 +71,25 @@ def test_shared_feedback_publisher_uses_the_canonical_submission_event_and_safe_
     assert "'platform_notice_v1'" in apply_shared
     assert "ON CONFLICT (receipt_id,recipient_user_id) WHERE scope_kind='PLATFORM' DO NOTHING" in apply_shared
     assert "CREATE TRIGGER trg_ttl_notifications_after_feedback_submission_v2" in apply_shared
+
+
+
+def test_platform_audience_postcheck_verifies_shared_inbox_security_boundary():
+    postcheck = (
+        NOTIFICATIONS_SQL
+        / "029_notifications_v2_platform_audience_postcheck_read_only.sql"
+    ).read_text()
+
+    assert "NOTIFICATIONS_PLATFORM_AUDIENCE_POSTCHECK=PASS" in postcheck
+    assert "relforcerowsecurity" in postcheck
+    assert "ttl_notifications_inbox_platform_recipient_select_v2" in postcheck
+    assert "ttl_notifications_inbox_platform_recipient_update_v2" in postcheck
+    assert "ttl_notifications_platform_receipt_visible_to_current_user_v2" in postcheck
+    assert "fk_ttl_notifications_inbox_recipient_user_v2" in postcheck
+    assert "ck_ttl_notifications_inbox_scope_template_v2" in postcheck
+    assert "obsolete_feedback_trigger_count" in postcheck
+    assert "runtime_direct_insert_denied" in postcheck
+    assert "runtime_delete_denied" in postcheck
+    assert "CREATE POLICY" not in postcheck.upper()
+    assert "ALTER TABLE" not in postcheck.upper()
+    assert "GRANT " not in postcheck.upper()
