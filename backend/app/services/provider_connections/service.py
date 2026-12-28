@@ -5513,13 +5513,6 @@ class ProviderConnectionsService:
             )
             credentials["mt5_workspace_id"] = str(int(connection.workspace_id))
             credentials["mt5_connection_id"] = str(connection.id)
-            state = bridge.get("runtime_state")
-            session = state.get("session") if isinstance(state, Mapping) else None
-            if isinstance(session, Mapping):
-                if session.get("account") not in (None, ""):
-                    credentials.setdefault("account_id", str(session["account"]))
-                if session.get("server") not in (None, ""):
-                    credentials.setdefault("server", str(session["server"]))
         if self._is_ctrader_provider(connection.provider):
             configuration = connection.configuration or {}
             selected_account = configuration.get("ctrader_account")
