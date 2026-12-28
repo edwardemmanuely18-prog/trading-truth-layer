@@ -341,6 +341,7 @@ def sources(
             "provider_type": definition.get("provider_type", "Provider"),
             "catalogue_registered": bool(definition.get("catalogue_registered", False)),
             "registry_registered": bool(definition.get("registry_registered", False)),
+            "engine_registry_registered": bool(definition.get("engine_registry_registered", False)),
             "certified": bool(definition.get("certified", False)),
             "registry_state": str(definition.get("registry_state") or "unknown"),
             "configured_connections": configured,
