@@ -53,7 +53,8 @@ function dateLabel(value: string | null | undefined): string {
   return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleString();
 }
 
-function grantState(item: PTLArtifactFileAccessRequest): "ACTIVE" | "DOWNLOADED" | "REVOKED" | "EXPIRED" | "NO_GRANT" {
+function grantState(item: PTLArtifactFileAccessRequest): "ACTIVE" | "DOWNLOADED" | "REVOKED" | "EXPIRED" | "NO_GRANT" | "LEGACY_RETIRED" {
+  if (item.request_status !== "DIRECT_AUTHORIZED") return "LEGACY_RETIRED";
   if (!item.grant) return "NO_GRANT";
   if (item.grant.consumed) return "DOWNLOADED";
   if (item.grant.revoked) return "REVOKED";
@@ -341,7 +342,7 @@ export default function PTLRecipientFileAccessWorkspace({ workspaceId }: Props) 
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h3 className="text-sm font-semibold text-slate-950">Private distribution register</h3>
-            <p className="mt-1 text-[10px] text-slate-500">Published report binding, named recipient, capability state and immutable access audit.</p>
+            <p className="mt-1 text-[10px] text-slate-500">Published report binding, named recipient, active capabilities and retained legacy audit history.</p>
           </div>
           <StateBadge value={`${grants.length} RECORDS`} />
         </div>
@@ -372,6 +373,7 @@ export default function PTLRecipientFileAccessWorkspace({ workspaceId }: Props) 
                     <div className="text-right text-[10px] text-slate-500">
                       <div>Expires {dateLabel(item.grant?.expires_at)}</div>
                       {state === "ACTIVE" && <StateBadge value="ONE-TIME DOWNLOAD" />}
+                      {state === "LEGACY_RETIRED" && <StateBadge value="NOT REDEEMABLE" />}
                     </div>
                   </div>
                   {state === "ACTIVE" && item.grant && (
