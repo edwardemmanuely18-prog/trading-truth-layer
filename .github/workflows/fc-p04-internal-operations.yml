@@ -109,5 +109,13 @@ jobs:
           tests/feedbackCentreUtcTimestamps.regression.ts
           && TZ=America/Los_Angeles node node_modules/.cache/ttl-feedback-centre-utc-tests/tests/feedbackCentreUtcTimestamps.regression.js
           && node tests/feedbackCentreUtcTimestampSource.regression.mjs
+      - name: Notifications V2 explicit UTC timestamp regression
+        run: npm run test:notifications-v2-utc
+      - name: Lint Notifications V2 timestamp surfaces
+        run: >-
+          npx eslint
+          src/components/notifications-v2/NotificationCenter.tsx
+          src/components/notifications-v2/NotificationRuntimeProvider.tsx
+          src/lib/notifications-v2-time.ts
       - name: Production build
         run: npm run build
