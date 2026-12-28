@@ -5,6 +5,7 @@ const page = readFileSync("src/app/workspace/[workspaceId]/provider-connections/
 const catalogue = readFileSync("src/lib/providerConnectionCatalogue.ts", "utf8");
 const panel = readFileSync("src/components/provider-connections/MT4EnrollmentDesktopPanel.tsx", "utf8");
 const mt5Panel = readFileSync("src/components/provider-connections/MT5EnrollmentDesktopPanel.tsx", "utf8");
+const bridgeTemplate = readFileSync("../backend/app/assets/bridges/mt4/TTLBridge.mq4", "utf8");
 
 for (const providerKey of ['"metatrader4"', '"mt4"']) {
   assert.ok(catalogue.includes(providerKey), `MT4 catalogue must expose ${providerKey}`);
@@ -31,6 +32,10 @@ assert.ok(panel.includes('Copy allowlist origin'), "MT4 panel must label the Web
 assert.ok(panel.includes("private pairing token is not displayed"), "MT4 panel must keep the private pairing token hidden");
 assert.ok(panel.includes('["pending", "paired"].includes(result.bridge_pairing_state)'), "MT4 panel must accept a pending new connection or reuse an already-paired connection");
 assert.ok(panel.includes('created.bridge_pairing_state === "paired"'), "MT4 panel must display the actual paired state");
+assert.ok(panel.includes('"Existing connection reused"'), "MT4 panel must describe idempotent paired replay accurately");
+assert.ok(panel.includes('"Bridge paired"'), "MT4 panel must show the actual paired state badge");
+assert.ok(bridgeTemplate.includes('input string ConnectionName = ""'), "canonical MT4 EA template must have a separate human-readable connection label");
+assert.ok(bridgeTemplate.includes('ConnectionName = ""'), "canonical MT4 EA template must declare its display-name input");
 assert.ok(panel.includes("Verify"), "MT4 instructions must direct the user to saved-connection verification");
 assert.ok(!panel.includes("DesktopAgentEnrollmentPanel"), "MT4 must not invoke TTL Windows Agent enrollment");
 assert.ok(!panel.includes("DesktopAgentProviderSelectionPanel"), "MT4 must not use Windows Agent inventory selection");
