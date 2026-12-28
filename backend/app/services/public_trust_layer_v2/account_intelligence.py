@@ -18,7 +18,7 @@ ACCOUNT_PILLAR_CLAIM_CONTRACTS: dict[int, dict[str, Any]] = {
     3: {"key": "ACCOUNT_PROVIDER", "claim_types": {"INFRASTRUCTURE", "COMPLIANCE", "DUE_DILIGENCE"}, "evidence_types": {"BROKER", "PROVIDER", "CUSTODY", "CUSTODIAN", "REGULATORY", "SOURCE_CONNECTION", "PROVIDER_CONNECTION"}, "terms": {"provider relationship", "broker relationship", "custodian", "provider identity", "regulatory status"}},
     4: {"key": "ACCOUNT_CONFIGURATION", "claim_types": {"INFRASTRUCTURE", "GOVERNANCE", "COMPLIANCE"}, "evidence_types": {"ACCOUNT_CONFIGURATION", "PERMISSION", "ACCESS", "ACCESS_RIGHTS", "USER_ROLE", "INSTRUMENT", "SYMBOL"}, "terms": {"account configuration", "access rights", "account permissions", "authorized operations", "authorised operations", "supported instruments"}},
     5: {"key": "ACCOUNT_MANDATE", "claim_types": {"GOVERNANCE", "DUE_DILIGENCE"}, "evidence_types": {"MANDATE", "TRADING_MANDATE", "INVESTMENT_MANDATE", "AUTHORIZATION", "AUTHORITY", "INVESTMENT_POLICY"}, "terms": {"investment mandate", "trading mandate", "permitted activity", "investment objective", "operating restriction"}},
-    6: {"key": "ACCOUNT_FUNDING", "claim_types": {"FINANCIAL"}, "evidence_types": {"FINANCIAL", "ACCOUNT", "BALANCE", "EQUITY", "MARGIN", "BUYING_POWER", "DEPOSIT", "WITHDRAWAL"}, "terms": {"funding", "cash balance", "available funds", "equity valuation", "account valuation"}},
+    6: {"key": "ACCOUNT_FUNDING", "claim_types": {"FINANCIAL"}, "evidence_types": {"FINANCIAL", "BALANCE", "EQUITY", "MARGIN", "BUYING_POWER", "DEPOSIT", "WITHDRAWAL"}, "terms": {"funding", "cash balance", "available funds", "equity valuation", "account valuation"}},
     7: {"key": "ACCOUNT_HOLDINGS", "claim_types": {"FINANCIAL", "TRADING"}, "evidence_types": {"POSITION", "HOLDING", "PORTFOLIO", "ASSET", "INSTRUMENT", "SYMBOL", "EXPOSURE"}, "terms": {"holdings", "portfolio composition", "open positions", "asset allocation", "position exposure"}},
     8: {"key": "ACCOUNT_EXECUTION", "claim_types": {"TRADING", "INTEGRITY"}, "evidence_types": {"ORDER", "DEAL", "TRADE", "EXECUTION", "FILL", "HISTORY", "TRANSACTION"}, "terms": {"trade execution", "order lifecycle", "execution integrity", "fills", "slippage", "trade history"}},
     9: {"key": "ACCOUNT_RISK", "claim_types": {"RISK"}, "evidence_types": {"RISK", "MARGIN", "EQUITY", "POSITION", "EXPOSURE", "RISK_LIMIT", "LEVERAGE"}, "terms": {"risk exposure", "margin risk", "leverage risk", "drawdown", "liquidation exposure", "risk limits"}},
@@ -144,6 +144,8 @@ def _claim_required_evidence_types(claim: Any) -> set[str]:
         _token(getattr(item, "evidence_type", None)).replace("-", "_").replace(" ", "_")
         for item in requirements
         if _token(getattr(item, "evidence_type", None))
+        and _token(getattr(item, "level", None)) == "REQUIRED"
+        and _token(getattr(item, "role", None)) == "PRIMARY"
     }
 
 
