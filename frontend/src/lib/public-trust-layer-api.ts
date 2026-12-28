@@ -1054,6 +1054,13 @@ export type PTLAccountEvidenceSectionKey =
   | "account_documentation"
   | "access_and_administration";
 
+export type PTLAccountEvidenceValue = {
+  availability: "AVAILABLE" | "CONFLICTING_VALUES" | "NOT_FOUND_IN_MATCHED_ACCOUNT_EVIDENCE";
+  value: string | null;
+  record_count: number;
+  distinct_value_count: number;
+};
+
 export type PTLAccountEvidenceProjection = {
   workspace_id: number;
   subject_id: string;
@@ -1069,6 +1076,8 @@ export type PTLAccountEvidenceProjection = {
     last_registered_at: string | null;
   }>;
   section_coverage: Partial<Record<PTLAccountEvidenceSectionKey, PTLAccountEvidenceSectionCoverage>>;
+  account_type: PTLAccountEvidenceValue;
+  broker_server: PTLAccountEvidenceValue;
   provider_user_evidence_count?: number;
   account_snapshot_evidence_count?: number;
   financial_snapshot_evidence_count?: number;
