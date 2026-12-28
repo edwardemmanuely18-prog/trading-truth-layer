@@ -35,7 +35,8 @@ BEGIN
        AND tablename IN ('ttl_feedback_items_v1','ttl_feedback_events_v1')
        AND policyname IN (
          'ttl_feedback_platform_notifications_owner_read_items_v2',
-         'ttl_feedback_platform_notifications_owner_read_events_v2'
+         'ttl_feedback_platform_notifications_owner_read_events_v2',
+         'ttl_feedback_platform_notifications_owner_read_grants_v2'
        )
   ) THEN
     RAISE EXCEPTION 'FC_P09_SOURCE_OWNER_POLICIES_ALREADY_EXIST_RECONCILE_FIRST';
@@ -55,7 +56,7 @@ BEGIN
 
   IF EXISTS (
     SELECT required.table_name
-      FROM (VALUES ('ttl_feedback_items_v1'),('ttl_feedback_events_v1')) AS required(table_name)
+      FROM (VALUES ('ttl_feedback_items_v1'),('ttl_feedback_events_v1'),('ttl_feedback_platform_access_grants_v1')) AS required(table_name)
       JOIN pg_class c ON c.oid=to_regclass('public.'||required.table_name)
      WHERE NOT c.relrowsecurity OR NOT c.relforcerowsecurity
   ) THEN
