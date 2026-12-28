@@ -83,10 +83,8 @@ export default function MT5EnrollmentDesktopPanel({
     if (!created || busy) return;
     setBusy(true); setError(""); setNotice("Running MT5 evidence acquisition through the canonical Desktop/UEA pipeline…");
     try {
-      const result = await synchronizeProviderConnection(workspaceId, created.id);
-      setNotice(result?.successful === true || result?.succeeded === true
-        ? "MT5 synchronization completed successfully. Review the registered evidence and synchronization receipt."
-        : "MT5 synchronization was submitted. Refresh the connection and inspect its synchronization receipt before treating it as accepted.");
+      await synchronizeProviderConnection(workspaceId, created.id);
+      setNotice("MT5 synchronization was submitted. Refresh the connection and inspect its synchronization receipt before treating it as accepted.");
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "MT5 evidence synchronization failed.");
       setNotice("");
