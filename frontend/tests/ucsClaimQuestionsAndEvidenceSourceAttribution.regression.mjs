@@ -12,8 +12,10 @@ const apiPath = path.join(root, "src/lib/api.ts");
 const page = fs.readFileSync(pagePath, "utf8");
 const api = fs.readFileSync(apiPath, "utf8");
 
+let assertions = 0;
 function check(condition, message) {
   assert.ok(condition, message);
+  assertions += 1;
 }
 
 check(page.includes("Canonical TTL assessment standard"), "canonical TTL question remains visible as the shared claim-type standard");
@@ -54,7 +56,7 @@ const transpiled = ts.transpileModule(functionSource, {
 const diagnostics = (transpiled.diagnostics ?? []).filter(
   (item) => item.category === ts.DiagnosticCategory.Error,
 );
-assert.equal(diagnostics.length, 0, "source treatment function transpiles without TypeScript errors");
+check(diagnostics.length === 0, "source treatment function transpiles without TypeScript errors");
 
 const moduleObject = { exports: {} };
 vm.runInNewContext(`
@@ -117,4 +119,4 @@ check(crossPillar.label === "FROM CLAIM OPERATIONS", "cross-pillar treatment rem
 const tvs = contractSourceTreatment(requirement({ origin: "SUBSYSTEM_DERIVED", evidence_type: "verification_result" }));
 check(tvs.label === "FROM TVS", "downstream subsystem treatment remains unchanged");
 
-console.log("UCS claim question and evidence-source attribution regression: PASS (", 34, " assertions)");
+console.log(`UCS claim question and evidence-source attribution regression: PASS (${assertions} assertions)`);
