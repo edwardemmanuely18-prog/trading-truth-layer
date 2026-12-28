@@ -154,6 +154,31 @@ def test_distribution_service_uses_canonical_review_chain_and_trusted_aiv2_proof
     assert 'event_type="GRANT_ISSUED"' in source
     assert '"DIRECT_AUTHORIZED"' in source
 
+def test_distribution_eligibility_sql_is_closed_and_has_only_workspace_bind():
+    from app.services.public_trust_layer_v2.services.recipient_file_access_service import (
+        _PRIVATE_REPORT_DISTRIBUTION_ELIGIBILITY_SQL,
+    )
+
+    sql = str(_PRIVATE_REPORT_DISTRIBUTION_ELIGIBILITY_SQL)
+    assert set(_PRIVATE_REPORT_DISTRIBUTION_ELIGIBILITY_SQL._bindparams) == {"workspace_id"}
+    assert "AND a.integrity_manifest_sha256 ~ '^[0-9a-f]{64}$'" in sql
+    assert "ORDER BY a.title, r.ptl_artifact_version DESC" in sql
+    assert "def revoke_file_access_grant" not in sql
+    assert "def consume_file_access_token" not in sql
+    assert "ttl_ptl_revoke_recipient_file_grant_v2" not in sql
+    assert "grant_id" not in _PRIVATE_REPORT_DISTRIBUTION_ELIGIBILITY_SQL._bindparams
+
+
+def test_distribution_service_definitions_are_unique_and_grant_register_binds_artifact():
+    source = (BACKEND_ROOT / "app/services/public_trust_layer_v2/services/recipient_file_access_service.py").read_text()
+    assert source.count("def consume_file_access_token(") == 1
+    assert source.count("def revoke_file_access_grant(") == 1
+    assert source.count("__all__ =") == 1
+    assert "PTLArtifactV2.artifact_version == PTLArtifactAccessRequestV2.artifact_version" in source
+    assert '"artifact_title": artifact.title' in source
+    assert '"publication_review_id": str(req.publication_review_id)' in source
+
+
 def test_raw_bearer_is_hashed_inside_security_definer_and_single_use_is_atomic():
     apply = (BACKEND_ROOT / "app/services/public_trust_layer_v2/sql/026_ptl_recipient_file_access_governance_apply.sql").read_text()
     consumer = apply[apply.index("CREATE OR REPLACE FUNCTION public.ttl_ptl_consume_recipient_file_grant_v2"):]
