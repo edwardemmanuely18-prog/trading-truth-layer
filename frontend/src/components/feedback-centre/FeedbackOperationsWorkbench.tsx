@@ -128,7 +128,12 @@ export default function FeedbackOperationsWorkbench() {
 
   useEffect(() => { void refresh(); }, [refresh]);
   useEffect(() => {
-    if (selectedId) void loadDetail(selectedId).catch((cause) => setError(messageOf(cause)));
+    if (!selectedId) {
+      setSelected(null);
+      setDetailLoading(false);
+      return;
+    }
+    void loadDetail(selectedId).catch((cause) => setError(messageOf(cause)));
   }, [selectedId, loadDetail]);
 
   async function runMutation(label: string, operation: () => Promise<unknown>) {
