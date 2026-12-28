@@ -542,6 +542,8 @@ def reject_recipient_identity_document(
         raise PTLGovernanceNotFound("Recipient registration was not found in this workspace.")
     if int(registration.created_by_user_id) == int(actor_user_id):
         raise PTLGovernanceConflict("The recipient registration creator cannot independently reject its identity documents.")
+    if registration.lifecycle_state not in {"PENDING_VERIFICATION", "SUSPENDED"}:
+        raise PTLGovernanceConflict("Documentary evidence cannot be rejected after the recipient registration has been verified or revoked.")
     evidence = (
         db.query(EvidenceRegistryModel)
         .filter(
