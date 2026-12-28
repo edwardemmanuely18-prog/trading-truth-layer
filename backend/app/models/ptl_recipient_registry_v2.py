@@ -100,7 +100,7 @@ class PTLWorkspaceRecipientRegistrationV2(Base):
             name="ck_ttl_ptl_recipient_registration_state_v2",
         ),
         CheckConstraint(
-            "identity_assurance_level IN ('DECLARED','DOCUMENTED','REGISTRY_CONFIRMED')",
+            "identity_assurance_level IN ('DECLARED','DOCUMENTED','REGISTRY_CONFIRMED','APPROVER_ATTESTED')",
             name="ck_ttl_ptl_recipient_registration_assurance_v2",
         ),
         CheckConstraint(
@@ -183,7 +183,7 @@ class PTLWorkspaceRecipientEventV2(Base):
         ),
         CheckConstraint("event_sequence >= 1", name="ck_ttl_ptl_recipient_event_sequence_v2"),
         CheckConstraint(
-            "event_type IN ('REGISTERED','VERIFICATION_SUBMITTED','VERIFIED','SUSPENDED','REACTIVATED','REVOKED','EVIDENCE_ATTACHED','EVIDENCE_ACCESSED','EVIDENCE_REJECTED')",
+            "event_type IN ('REGISTERED','VERIFICATION_SUBMITTED','VERIFIED','SUSPENDED','REACTIVATED','REVOKED','EVIDENCE_ATTACHED','EVIDENCE_ACCESSED','EVIDENCE_REJECTED','GRANT_ATTESTED')",
             name="ck_ttl_ptl_recipient_event_type_v2",
         ),
         CheckConstraint("length(event_sha256) = 64", name="ck_ttl_ptl_recipient_event_hash_v2"),

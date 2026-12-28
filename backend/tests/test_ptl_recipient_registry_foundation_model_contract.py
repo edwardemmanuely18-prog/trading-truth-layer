@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import pytest
+from sqlalchemy import CheckConstraint
 
 from app.models.ptl_recipient_registry_v2 import (
     PTLRecipientEntityV2,
@@ -165,3 +166,77 @@ def test_recipient_documentary_schema_migration_is_additive_and_legacy_safe():
     assert "update " not in postcheck
     assert "alter table" not in postcheck
 
+
+
+def test_recipient_attestation_assurance_and_event_types_are_explicit():
+    registration_constraints = {
+        item.name: str(item.sqltext)
+        for item in PTLWorkspaceRecipientRegistrationV2.__table__.constraints
+        if isinstance(item, CheckConstraint)
+    }
+    event_constraints = {
+        item.name: str(item.sqltext)
+        for item in PTLWorkspaceRecipientEventV2.__table__.constraints
+        if isinstance(item, CheckConstraint)
+    }
+    assert "APPROVER_ATTESTED" in registration_constraints["ck_ttl_ptl_recipient_registration_assurance_v2"]
+    assert "GRANT_ATTESTED" in event_constraints["ck_ttl_ptl_recipient_event_type_v2"]
+
+
+def test_external_grant_schema_requires_attestation_and_internal_grants_reject_it():
+    from datetime import datetime, timedelta, timezone
+    from uuid import uuid4
+
+    from pydantic import ValidationError
+
+    from app.schemas.public_trust_layer_v2 import PTLRecipientGrantCreate
+
+    common = {
+        "disclosure_snapshot_id": uuid4(),
+        "expires_at": datetime.now(timezone.utc) + timedelta(minutes=10),
+    }
+    with pytest.raises(ValidationError, match="explicit approver identity attestation"):
+        PTLRecipientGrantCreate(
+            **common,
+            recipient_reference="PTLR-0123456789ABCDEF01234567",
+        )
+
+    attested = PTLRecipientGrantCreate(
+        **common,
+        recipient_reference="PTLR-0123456789ABCDEF01234567",
+        recipient_identity_attested=True,
+        recipient_attestation_reason="I matched the institution against the current registry.",
+    )
+    assert attested.recipient_identity_attested is True
+
+    with pytest.raises(ValidationError, match="cannot carry external recipient identity attestation"):
+        PTLRecipientGrantCreate(
+            **common,
+            recipient_user_id=42,
+            recipient_identity_attested=True,
+            recipient_attestation_reason="Not applicable to an internal member.",
+        )
+
+
+def test_grant_attestation_service_preserves_existing_verified_evidence_and_hash_chain():
+    service = (
+        Path(__file__).resolve().parents[1]
+        / "app"
+        / "services"
+        / "public_trust_layer_v2"
+        / "services"
+        / "recipient_registry_service.py"
+    ).read_text(encoding="utf-8")
+    attestation = service.split("def attest_recipient_registration_for_grant(", 1)[1].split(
+        "def suspend_recipient_registration(", 1
+    )[0]
+    assert "if int(row.created_by_user_id) == int(actor_user_id):" in attestation
+    assert 'row.lifecycle_state not in {"PENDING_VERIFICATION", "VERIFIED"}' in attestation
+    assert 'if previous_state == "PENDING_VERIFICATION":' in attestation
+    assert 'row.identity_assurance_level = "APPROVER_ATTESTED"' in attestation
+    assert 'event_type="GRANT_ATTESTED"' in attestation
+    assert 'evidence_source_type="APPROVER_ATTESTATION"' in attestation
+    assert "_verify_registration_event_chain(events)" in attestation
+    assert "event.evidence_sha256 == attestation_sha256" in attestation
+    assert "db.flush()" in attestation and "db.commit()" not in attestation
+    assert "db.rollback()" in attestation

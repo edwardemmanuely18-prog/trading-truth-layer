@@ -54,9 +54,21 @@ check(
     && !workspace.includes("Enter a canonical PTLR reference containing exactly 24 hexadecimal characters")
 );
 check(
-  "External grants explicitly require a matching verified registry entry",
-  workspace.includes("Select an active, independently verified Recipient Registry entry matching this disclosure audience.")
-    && workspace.includes("Manual or unverified references are not accepted.")
+  "External grants select a pending or verified registration matching the disclosure audience",
+  manager.includes('registration.lifecycle_state === "PENDING_VERIFICATION" || registration.lifecycle_state === "VERIFIED"')
+    && manager.includes("registration.audience_class === audienceClass")
+    && manager.includes("Registered institutional recipient")
+);
+check(
+  "External grants capture explicit approver attestation and a reason",
+  workspace.includes("recipientIdentityAttested")
+    && workspace.includes("recipientAttestationReason")
+    && workspace.includes("I attest that I have independently checked the legal identity")
+);
+check(
+  "The approver attestation is submitted on every external grant request",
+  workspace.includes("recipient_identity_attested: true")
+    && workspace.includes("recipient_attestation_reason: recipientAttestationReason.trim()")
 );
 check(
   "Existing INTERNAL_USER member grant binding remains unchanged",

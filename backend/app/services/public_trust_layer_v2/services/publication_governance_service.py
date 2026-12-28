@@ -781,6 +781,8 @@ def issue_recipient_grant(
     expires_at: datetime,
     actor_user_id: int,
     recipient_user_id: int | None = None,
+    recipient_identity_attested: bool = False,
+    recipient_attestation_reason: str | None = None,
 ) -> dict[str, Any]:
     publication = _publication(db, workspace_id, publication_id, lock=True)
     if publication.lifecycle_state != "PUBLISHED":
@@ -827,9 +829,13 @@ def issue_recipient_grant(
         recipient_binding = {"kind": "INTERNAL_USER", "user_id": int(recipient_user_id), "registration_id": None, "registration_version": None}
     else:
         if recipient_user_id is not None:
-            raise PTLGovernanceValidationError("External institutional grants must use a verified workspace recipient registration.")
+            raise PTLGovernanceValidationError("External institutional grants must use a workspace recipient registration.")
+        if recipient_identity_attested is not True:
+            raise PTLGovernanceValidationError("External recipient grants require an explicit approver identity attestation.")
+        if len(str(recipient_attestation_reason or "").strip()) < 6:
+            raise PTLGovernanceValidationError("An external recipient attestation rationale of at least six characters is required.")
         normalized_reference = normalize_recipient_reference(recipient_reference, audience_class=snapshot.audience_class)
-        registration = (
+        candidate_registration = (
             db.query(PTLWorkspaceRecipientRegistrationV2)
             .join(
                 PTLRecipientEntityV2,
@@ -838,15 +844,7 @@ def issue_recipient_grant(
             .filter(
                 PTLWorkspaceRecipientRegistrationV2.workspace_id == workspace_id,
                 PTLWorkspaceRecipientRegistrationV2.audience_class == snapshot.audience_class,
-                PTLWorkspaceRecipientRegistrationV2.lifecycle_state == "VERIFIED",
-                PTLWorkspaceRecipientRegistrationV2.identity_assurance_level.in_(("DOCUMENTED", "REGISTRY_CONFIRMED")),
-                PTLWorkspaceRecipientRegistrationV2.verified_by_user_id.isnot(None),
-                PTLWorkspaceRecipientRegistrationV2.verified_by_user_id != PTLWorkspaceRecipientRegistrationV2.created_by_user_id,
-                PTLWorkspaceRecipientRegistrationV2.verified_at.isnot(None),
-                PTLWorkspaceRecipientRegistrationV2.evidence_source_type.in_(("EVIDENCE_REGISTRY", "DOCUMENTARY_EVIDENCE")),
-                PTLWorkspaceRecipientRegistrationV2.evidence_reference.isnot(None),
-                PTLWorkspaceRecipientRegistrationV2.evidence_version.isnot(None),
-                PTLWorkspaceRecipientRegistrationV2.evidence_sha256.op("~")(r"^[0-9a-f]{64}$"),
+                PTLWorkspaceRecipientRegistrationV2.lifecycle_state.in_(("PENDING_VERIFICATION", "VERIFIED")),
                 PTLWorkspaceRecipientRegistrationV2.suspended_at.is_(None),
                 PTLWorkspaceRecipientRegistrationV2.revoked_at.is_(None),
                 PTLRecipientEntityV2.recipient_reference == normalized_reference,
@@ -854,12 +852,50 @@ def issue_recipient_grant(
             .with_for_update()
             .first()
         )
+        if candidate_registration is None:
+            raise PTLGovernanceConflict("Recipient grant issuance requires an active workspace registration for the exact recipient and audience.")
+        # Import locally to avoid a module-level cycle: the registry service uses
+        # the canonical governance serializer and conflict types from this module.
+        from app.services.public_trust_layer_v2.services.recipient_registry_service import (
+            attest_recipient_registration_for_grant,
+        )
+        attestation = attest_recipient_registration_for_grant(
+            db,
+            workspace_id=workspace_id,
+            registration_id=candidate_registration.registration_id,
+            actor_user_id=actor_user_id,
+            publication_id=publication.publication_id,
+            publication_version=int(publication.publication_version),
+            disclosure_snapshot_id=snapshot.snapshot_id,
+            disclosure_sha256=snapshot.disclosure_sha256,
+            purpose_code=snapshot.purpose_code,
+            expires_at=expires_at,
+            reason=str(recipient_attestation_reason or ""),
+        )
+        attestation_sha256 = attestation["attestation_sha256"]
+        registration = (
+            db.query(PTLWorkspaceRecipientRegistrationV2)
+            .filter(
+                PTLWorkspaceRecipientRegistrationV2.workspace_id == workspace_id,
+                PTLWorkspaceRecipientRegistrationV2.registration_id == candidate_registration.registration_id,
+                PTLWorkspaceRecipientRegistrationV2.lifecycle_state == "VERIFIED",
+                PTLWorkspaceRecipientRegistrationV2.verified_by_user_id.isnot(None),
+                PTLWorkspaceRecipientRegistrationV2.verified_by_user_id != PTLWorkspaceRecipientRegistrationV2.created_by_user_id,
+                PTLWorkspaceRecipientRegistrationV2.verified_at.isnot(None),
+                PTLWorkspaceRecipientRegistrationV2.suspended_at.is_(None),
+                PTLWorkspaceRecipientRegistrationV2.revoked_at.is_(None),
+            )
+            .with_for_update()
+            .first()
+        )
         if registration is None:
-            raise PTLGovernanceConflict("Recipient grant issuance requires a VERIFIED workspace registration for the exact recipient and audience.")
+            raise PTLGovernanceConflict("Recipient registration did not reach a verified state during approver attestation.")
         recipient_binding = {
             "kind": "EXTERNAL_INSTITUTION",
             "registration_id": str(registration.registration_id),
             "registration_version": int(registration.version_number),
+            "attestation_sha256": attestation_sha256,
+            "attestation_event_id": attestation["attestation_event_id"],
         }
 
     reference_hash = hashlib.sha256(normalized_reference.encode("utf-8")).hexdigest()
@@ -873,6 +909,7 @@ def issue_recipient_grant(
         "purpose_code": snapshot.purpose_code,
         "recipient_reference_sha256": reference_hash,
         "recipient_binding": recipient_binding,
+        "recipient_attestation_sha256": recipient_binding.get("attestation_sha256"),
         "expires_at": expires_at,
     }).encode("utf-8")).hexdigest()
 
@@ -924,7 +961,8 @@ def issue_recipient_grant(
                     :grant_id, :workspace_id, :publication_id, :publication_version,
                     :disclosure_snapshot_id, :disclosure_sha256, :audience_class,
                     :purpose_code, :recipient_reference_sha256, :recipient_registration_id,
-                    :registration_version, :token_sha256, :actor_user_id,
+                    :registration_version, :attestation_sha256, :attestation_event_id,
+                    :token_sha256, :actor_user_id,
                     :request_fingerprint, :expires_at
                 )
             """),
@@ -940,6 +978,8 @@ def issue_recipient_grant(
                 "recipient_reference_sha256": reference_hash,
                 "recipient_registration_id": registration.registration_id if registration is not None else None,
                 "registration_version": recipient_binding.get("registration_version"),
+                "attestation_sha256": recipient_binding.get("attestation_sha256"),
+                "attestation_event_id": UUID(str(recipient_binding["attestation_event_id"])) if recipient_binding.get("attestation_event_id") else None,
                 "token_sha256": token_hash,
                 "actor_user_id": actor_user_id,
                 "request_fingerprint": request_fingerprint,
@@ -1009,6 +1049,8 @@ def issue_recipient_grant(
                 "recipient_registration_id": str(registration.registration_id) if registration is not None else None,
                 "recipient_binding_kind": recipient_binding["kind"],
                 "registration_version": recipient_binding.get("registration_version"),
+                "recipient_attestation_sha256": recipient_binding.get("attestation_sha256"),
+                "recipient_attestation_event_id": recipient_binding.get("attestation_event_id"),
                 "request_fingerprint": request_fingerprint,
             },
             disclosure_snapshot_id=snapshot.snapshot_id,

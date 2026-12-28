@@ -21,10 +21,12 @@ assert(workspace.includes("issuePTLRecipientGrant"), "existing internal and exte
 assert(api.includes("recipient_user_id") && api.includes("recipient_reference"), "grant API contract must continue distinguishing internal user IDs from external references");
 assert(workspace.includes("recipient_reference: externalReference"), "external grant must remain canonical-reference-bound");
 assert(workspace.includes("hasValidRecipientSelection"), "existing grant eligibility guard must remain");
-assert(manager.includes('registration.lifecycle_state === "VERIFIED"'), "selector must require VERIFIED registrations");
+assert(manager.includes('registration.lifecycle_state === "PENDING_VERIFICATION" || registration.lifecycle_state === "VERIFIED"'), "selector must allow pending and verified registrations");
 assert(manager.includes("registration.audience_class === audienceClass"), "selector must enforce exact audience match");
-assert(manager.includes('registration.evidence_source_type === "EVIDENCE_REGISTRY"'), "selector must require Evidence Registry provenance");
-assert(manager.includes("registration.verified_by_user_id !== registration.created_by_user_id"), "selector must require independent verification");
+assert(manager.includes("onRegistrationSelectRef.current?.(selected)"), "selector must return the exact workspace registration to the grant approver");
+assert(workspace.includes("recipient_identity_attested: true"), "external grant must submit approver attestation");
+assert(workspace.includes("recipient_attestation_reason"), "external grant must submit an attestation reason");
+assert(manager.includes("Supporting evidence exception review"), "standalone evidence review must remain an exception path");
 assert(manager.includes("event_chain_integrity") && manager.includes("event_count"), "registry governance integrity metadata must be displayed");
 assert(manager.includes("No manual or unverified-reference fallback"), "registry read failure must fail closed");
 

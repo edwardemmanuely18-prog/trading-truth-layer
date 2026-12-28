@@ -355,6 +355,8 @@ def post_ptl_recipient_grant(
             disclosure_snapshot_id=payload.disclosure_snapshot_id,
             recipient_reference=payload.recipient_reference,
             recipient_user_id=payload.recipient_user_id,
+            recipient_identity_attested=payload.recipient_identity_attested,
+            recipient_attestation_reason=payload.recipient_attestation_reason,
             expires_at=payload.expires_at,
             actor_user_id=access.user_id,
         )
