@@ -210,7 +210,6 @@ BEGIN
     AND (g.expires_at IS NULL OR g.expires_at > transaction_timestamp())
     AND g.revoked_at IS NULL
     AND u.email_verified IS TRUE
-    AND g.user_id <> v_item.submitter_user_id
   ON CONFLICT (source_domain, source_event_id, recipient_user_id) DO NOTHING;
 
   GET DIAGNOSTICS v_inserted = ROW_COUNT;
