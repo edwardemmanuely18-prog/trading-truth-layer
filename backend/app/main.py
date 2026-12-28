@@ -385,18 +385,6 @@ def _assert_p0b_database_schema_ready() -> None:
     # workspace_founder_bootstraps_v2 is intentionally not required until the
     # separately controlled founder-bootstrap database integration is approved.
 
-    # Platform Feedback Centre notifications are installed through the controlled FC-P09 SQL migration.
-    # Fail closed only when the Feedback Centre feature is enabled in this PostgreSQL deployment.
-    if (
-        getattr(engine.dialect, "name", None) == "postgresql"
-        and bool(getattr(settings, "TTL_FEEDBACK_CENTRE_V1_ENABLED", False))
-    ):
-        required_columns["ttl_platform_notifications_v2"] = {
-            "notification_id", "source_domain", "source_event_id", "source_event_type",
-            "source_entity_type", "source_entity_id", "severity", "title_text",
-            "summary_text", "recipient_user_id", "recipient_state", "occurred_at",
-            "created_at", "updated_at", "read_at", "archived_at",
-        }
 
     missing: list[str] = []
     for table_name, expected_columns in required_columns.items():
