@@ -472,7 +472,9 @@ export type PTLAccountClaim = PTLInstitutionalClaim & {
   canonical_claim_pillar_number: number;
   account_scope_attribution: string;
   direct_account_evidence: boolean;
-  mapping_basis: "CANONICAL_CLAIM_TYPE_RELEVANCE_ONLY";
+  mapping_basis: "CLAIM_TYPE_AND_ASSERTION_EVIDENCE_CONTRACT";
+  mapping_evidence_types: string[];
+  mapping_assertion_terms: string[];
   assessment_status: "NOT_ASSESSED_BY_PTL";
 };
 
