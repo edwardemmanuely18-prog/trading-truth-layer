@@ -21,6 +21,7 @@ on:
       - "backend/tests/provider_connections/test_ctrader_token_lifecycle.py"
       - "backend/tests/provider_connections/test_ctrader_desktop_pipeline.py"
       - "backend/tests/provider_connections/test_mt4_persistent_bridge.py"
+      - "backend/tests/provider_connections/test_mt4_desktop_pipeline.py"
       - "backend/tests/provider_connections/test_mt4_bridge_endpoint_response.py"
       - "backend/app/assets/bridges/mt4/**"
       - "backend/sql/mt4_connection_bridge_authentication/**"
@@ -110,6 +111,7 @@ jobs:
             tests/provider_connections/test_credential_references.py \
             tests/provider_connections/test_provider_credential_rotation_persistence.py \
             tests/provider_connections/test_mt4_persistent_bridge.py \
+            tests/provider_connections/test_mt4_desktop_pipeline.py \
             tests/provider_connections/test_mt4_bridge_endpoint_response.py \
             tests/provider_connections/test_tradestation_desktop_client.py \
             tests/provider_connections/test_provider_enrollment_v2.py \
