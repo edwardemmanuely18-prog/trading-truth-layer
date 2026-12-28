@@ -253,6 +253,7 @@ function contractSourceTreatment(
       hasIecRoute
         ? "The IEC institutional-source adapter family is allow-listed for consideration; actual IEC resolution still requires an approved exact requirement mapping. This declaration does not mean evidence was acquired through IEC."
         : null,
+      "These are declared contract routes, not proof that records were acquired or registered. Actual evidence origin and resolution are reported separately.",
     ].filter((value): value is string => Boolean(value));
 
     return {
