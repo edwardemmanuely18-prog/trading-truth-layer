@@ -43,6 +43,7 @@ class NotificationEventReceiptV2(Base):
             name="uq_ttl_notification_event_receipt_workspace_id_v2",
         ),
         CheckConstraint("schema_version >= 1", name="ck_ttl_notification_event_schema_version_v2"),
+        CheckConstraint("scope_kind IN ('WORKSPACE','PLATFORM')", name="ck_ttl_notification_event_scope_kind_v2"),
         CheckConstraint(
             "source_domain ~ '^[a-z][a-z0-9_]{0,63}$'",
             name="ck_ttl_notification_event_source_domain_v2",
@@ -64,7 +65,8 @@ class NotificationEventReceiptV2(Base):
             name="ck_ttl_notification_event_source_entity_id_v2",
         ),
         CheckConstraint(
-            "visibility_class = 'WORKSPACE_INTERNAL'",
+            "(scope_kind='WORKSPACE' AND visibility_class='WORKSPACE_INTERNAL') OR "
+            "(scope_kind='PLATFORM' AND visibility_class='PLATFORM_INTERNAL')",
             name="ck_ttl_notification_event_visibility_v2",
         ),
         CheckConstraint(
@@ -98,9 +100,10 @@ class NotificationEventReceiptV2(Base):
         UUID(as_uuid=True), primary_key=True,
         server_default=text("gen_random_uuid()"), nullable=False,
     )
+    scope_kind = Column(String(16), nullable=False, server_default=text("'WORKSPACE'"))
     workspace_id = Column(
         Integer, ForeignKey("workspaces.id", ondelete="CASCADE"),
-        nullable=False,
+        nullable=True,
     )
     source_domain = Column(String(64), nullable=False)
     source_event_id = Column(String(128), nullable=False)
