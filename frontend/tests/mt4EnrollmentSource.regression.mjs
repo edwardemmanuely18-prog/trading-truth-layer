@@ -30,7 +30,7 @@ assert.ok(panel.includes('Copy BridgeURL'), "MT4 panel must label the full endpo
 assert.ok(panel.includes('navigator.clipboard.writeText(origin)'), "MT4 panel must provide one-click WebRequest origin copy");
 assert.ok(panel.includes('Copy allowlist origin'), "MT4 panel must label the WebRequest origin copy action");
 assert.ok(panel.includes("private pairing token is not displayed"), "MT4 panel must keep the private pairing token hidden");
-assert.ok(panel.includes('["pending", "paired"].includes(result.bridge_pairing_state)'), "MT4 panel must accept a pending new connection or reuse an already-paired connection");
+assert.ok(panel.includes('result.bridge_pairing_state === "pending" || result.bridge_pairing_state === "paired"'), "MT4 panel must accept a pending new connection or reuse an already-paired connection");
 assert.ok(panel.includes('created.bridge_pairing_state === "paired"'), "MT4 panel must display the actual paired state");
 assert.ok(panel.includes('"Existing connection reused"'), "MT4 panel must describe idempotent paired replay accurately");
 assert.ok(panel.includes(">\n                Bridge paired\n"), "MT4 panel must show the actual paired state badge");
