@@ -44,6 +44,69 @@ BEGIN
       array_to_string(v_missing, ',');
   END IF;
 
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+     WHERE table_schema='public' AND table_name='users'
+       AND column_name='email_verified' AND data_type='boolean'
+  ) THEN
+    RAISE EXCEPTION 'NOTIFICATIONS_PLATFORM_VERIFIED_EMAIL_COLUMN_INVALID';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1
+      FROM pg_roles
+     WHERE rolname='neondb_owner'
+       AND (rolsuper OR rolbypassrls)
+  ) OR NOT has_table_privilege('neondb_owner','public.users','SELECT') THEN
+    RAISE EXCEPTION 'NOTIFICATIONS_PLATFORM_OWNER_SOURCE_PRIVILEGE_INVALID';
+  END IF;
+
+  IF EXISTS (
+    SELECT required.table_name, required.column_name
+      FROM (VALUES
+        ('ttl_feedback_items_v1','feedback_id'),
+        ('ttl_feedback_items_v1','workspace_id'),
+        ('ttl_feedback_items_v1','public_reference'),
+        ('ttl_feedback_items_v1','feedback_type_code'),
+        ('ttl_feedback_items_v1','workflow_status'),
+        ('ttl_feedback_events_v1','event_id'),
+        ('ttl_feedback_events_v1','feedback_id'),
+        ('ttl_feedback_events_v1','workspace_id'),
+        ('ttl_feedback_events_v1','event_code'),
+        ('ttl_feedback_events_v1','actor_user_id'),
+        ('ttl_feedback_events_v1','actor_kind'),
+        ('ttl_feedback_events_v1','visibility_class'),
+        ('ttl_feedback_events_v1','occurred_at'),
+        ('ttl_feedback_platform_access_grants_v1','user_id'),
+        ('ttl_feedback_platform_access_grants_v1','capability_code'),
+        ('ttl_feedback_platform_access_grants_v1','grant_status'),
+        ('ttl_feedback_platform_access_grants_v1','effective_from'),
+        ('ttl_feedback_platform_access_grants_v1','expires_at'),
+        ('ttl_feedback_platform_access_grants_v1','revoked_at')
+      ) AS required(table_name,column_name)
+      LEFT JOIN information_schema.columns c
+        ON c.table_schema='public'
+       AND c.table_name=required.table_name
+       AND c.column_name=required.column_name
+     WHERE c.column_name IS NULL
+  ) THEN
+    RAISE EXCEPTION 'NOTIFICATIONS_PLATFORM_SOURCE_COLUMN_CONTRACT_INVALID';
+  END IF;
+
+  IF (
+    SELECT count(*)
+      FROM pg_class c
+     WHERE c.oid IN (
+       'public.ttl_feedback_items_v1'::regclass,
+       'public.ttl_feedback_events_v1'::regclass,
+       'public.ttl_feedback_platform_access_grants_v1'::regclass
+     )
+       AND c.relrowsecurity
+       AND c.relforcerowsecurity
+  ) <> 3 THEN
+    RAISE EXCEPTION 'NOTIFICATIONS_PLATFORM_SOURCE_RLS_POSTURE_INVALID';
+  END IF;
+
   IF EXISTS (
     SELECT 1
       FROM (VALUES
