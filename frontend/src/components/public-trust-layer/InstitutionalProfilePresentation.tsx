@@ -23,11 +23,13 @@ import {
 } from "@/lib/api";
 import {
   getPTLInstitutionalClaims,
+  getPTLAccountEvidence,
   getPTLOwnershipStructure,
   getPTLRelationshipGraph,
   getPTLSubject,
   listPTLPublicationDrafts,
   type PTLInstitutionalClaimsProjection,
+  type PTLAccountEvidenceProjection,
   type PTLOwnershipStructureResponse,
   type PTLPublicationDraft,
   type PTLRelationshipGraph,
@@ -46,7 +48,7 @@ import {
 } from "@/lib/ptl-pillar-profiles";
 
 type ProfileReadErrors = Partial<Record<
-  "relationships" | "claims" | "ownership" | "connections" | "publication",
+  "relationships" | "claims" | "ownership" | "connections" | "publication" | "evidence",
   string
 >>;
 
@@ -195,6 +197,7 @@ export default function InstitutionalProfilePresentation({
   const [ownershipStructure, setOwnershipStructure] = useState<PTLOwnershipStructureResponse | null>(null);
   const [iecTopology, setIecTopology] = useState<IECProfileTopology | null>(null);
   const [publicationDrafts, setPublicationDrafts] = useState<PTLPublicationDraft[] | null>(null);
+  const [accountEvidence, setAccountEvidence] = useState<PTLAccountEvidenceProjection | null>(null);
   const [readErrors, setReadErrors] = useState<ProfileReadErrors>({});
   const [loading, setLoading] = useState(true);
   const [subjectError, setSubjectError] = useState<Error | null>(null);
@@ -211,6 +214,7 @@ export default function InstitutionalProfilePresentation({
     setOwnershipStructure(null);
     setIecTopology(null);
     setPublicationDrafts(null);
+    setAccountEvidence(null);
     setReadErrors({});
 
     async function loadProfile() {
@@ -241,6 +245,9 @@ export default function InstitutionalProfilePresentation({
           ? institutionalEvidenceConnectivityApi.getProfileTopology(workspaceId, match.iec_institutional_profile_id)
           : Promise.resolve(null);
         const publicationRead = listPTLPublicationDrafts(workspaceId, match.subject_id);
+        const accountEvidenceRead = isAccount
+          ? getPTLAccountEvidence(workspaceId, match.subject_id)
+          : Promise.resolve(null);
 
         const [
           relationshipResult,
@@ -248,12 +255,14 @@ export default function InstitutionalProfilePresentation({
           ownershipResult,
           connectionResult,
           publicationResult,
+          accountEvidenceResult,
         ] = await Promise.allSettled([
           relationshipRead,
           claimsRead,
           ownershipRead,
           connectionRead,
           publicationRead,
+          accountEvidenceRead,
         ]);
 
         if (!current) return;
@@ -339,6 +348,24 @@ export default function InstitutionalProfilePresentation({
           nextErrors.publication = publicationResult.reason instanceof Error
             ? publicationResult.reason.message
             : "Internal publication drafts could not be read.";
+        }
+
+        if (accountEvidenceResult.status === "fulfilled" && accountEvidenceResult.value) {
+          const projection = accountEvidenceResult.value;
+          if (
+            isAccount &&
+            projection.workspace_id === workspaceId &&
+            projection.subject_id === match.subject_id &&
+            projection.workspace_account_id === match.workspace_account_id
+          ) {
+            setAccountEvidence(projection);
+          } else {
+            nextErrors.evidence = "The Account Evidence Registry projection did not match the canonical workspace Account identity.";
+          }
+        } else if (accountEvidenceResult.status === "rejected") {
+          nextErrors.evidence = accountEvidenceResult.reason instanceof Error
+            ? accountEvidenceResult.reason.message
+            : "The Account-scoped Evidence Registry coverage could not be read.";
         }
 
         setReadErrors(nextErrors);
@@ -529,6 +556,9 @@ export default function InstitutionalProfilePresentation({
 
       {isAccount ? (
         <>
+          {readErrors.evidence ? (
+            <ReadError label="Account evidence coverage unavailable" message={readErrors.evidence} />
+          ) : null}
           <SectionFrame
             id="account-identity"
             number="01"
@@ -540,12 +570,24 @@ export default function InstitutionalProfilePresentation({
               <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
                 <DataField label="Account name" value={displayValue(account.account_name ?? subject.display_name)} />
                 <DataField label="Account reference" value={displayValue(account.provider_account_id_masked)} note="Masked provider reference only." />
-                <DataField label="Account type" value={displayValue(account.account_type)} />
+                <DataField
+                  label="Account type"
+                  value={accountEvidence?.account_type.availability === "AVAILABLE"
+                    ? displayValue(accountEvidence.account_type.value)
+                    : accountEvidence?.account_type.availability === "CONFLICTING_VALUES"
+                      ? "Conflicting evidence"
+                      : displayValue(account.account_type)}
+                  note={accountEvidence?.account_type.availability === "AVAILABLE"
+                    ? `Evidence-backed · ${accountEvidence.account_type.record_count} consistent records`
+                    : accountEvidence?.account_type.availability === "CONFLICTING_VALUES"
+                      ? `${accountEvidence.account_type.distinct_value_count} different values across matched records; no value selected.`
+                      : "Canonical Account identity value; no matching evidence value is available."}
+                />
                 <DataField label="Platform" value={displayValue(account.platform)} />
                 <DataField label="Currency" value={displayValue(account.currency)} />
                 <DataField label="Identity state" value={formatPtlDisplayLabel(account.identity_state)} />
                 <DataField label="PTL subject code" value={displayValue(subject.subject_code)} />
-                <DataField label="Subject record version" value={profileVersion} />
+                <DataField label="Account evidence snapshots" value={accountEvidence ? String(accountEvidence.account_snapshot_evidence_count ?? 0) : "Unavailable"} note="Exact Account-scoped Evidence Registry records." />
                 <DataField label="First observed" value={displayDate(account.first_seen_at, regionalTime)} />
                 <DataField label="Last observed" value={displayDate(account.last_seen_at, regionalTime)} />
               </div>
@@ -567,6 +609,19 @@ export default function InstitutionalProfilePresentation({
                 <DataField label="Provider identifier" value={displayValue(account.provider_id)} />
                 <DataField label="Platform" value={displayValue(account.platform)} />
                 <DataField label="Environment" value={formatPtlDisplayLabel(account.environment)} />
+                <DataField
+                  label="Broker server"
+                  value={accountEvidence?.broker_server.availability === "AVAILABLE"
+                    ? displayValue(accountEvidence.broker_server.value)
+                    : accountEvidence?.broker_server.availability === "CONFLICTING_VALUES"
+                      ? "Conflicting evidence"
+                      : "Not found in matched evidence"}
+                  note={accountEvidence?.broker_server.availability === "AVAILABLE"
+                    ? `Evidence-backed · ${accountEvidence.broker_server.record_count} consistent records`
+                    : accountEvidence?.broker_server.availability === "CONFLICTING_VALUES"
+                      ? `${accountEvidence.broker_server.distinct_value_count} different values across matched records; no value selected.`
+                      : "No server value is recorded in the exact matched Account evidence."}
+                />
                 <DataField label="Account reference" value={displayValue(account.provider_account_id_masked)} note="Masked provider reference only." />
               </div>
             ) : (
@@ -581,7 +636,12 @@ export default function InstitutionalProfilePresentation({
             title="Account Holder & Associated Institution"
             description="This section is reserved for the legal or declared account holder and its associated institution. Provider identity and workspace ownership are not used as substitutes."
           >
-            <MissingContract title="Account-holder relationship contract not integrated" detail="The current PTL account identity contract does not expose a verified account holder, associated institution, account signatory or effective holder relationship. These fields are not inferred from provider metadata." />
+            <MissingContract
+              title="Account-holder relationship not present in matched evidence"
+              detail={accountEvidence
+                ? `The exact Account evidence match contains ${accountEvidence.section_coverage.holder_relationship?.record_count ?? 0} records with explicit holder, associated-institution or signatory fields. Provider USER snapshots are not treated as legal-holder evidence.`
+                : "The exact Account evidence coverage could not be read. No holder or associated-institution relationship is inferred."}
+            />
           </SectionFrame>
 
           <SectionFrame
@@ -591,7 +651,12 @@ export default function InstitutionalProfilePresentation({
             title="Account Ownership & Authorised Parties"
             description="Beneficial ownership, legal ownership and authorized account parties require an account-scoped, authoritative relationship declaration."
           >
-            <MissingContract title="Account ownership and authorised-party contract not integrated" detail="No account-scoped ownership, beneficial-owner, controller, signatory, trustee, mandate-holder or authorized-party record is currently returned by the PTL account identity contract. No institution-level ownership record is copied into an account." />
+            <MissingContract
+              title="Ownership and authorised-party declarations not present in matched evidence"
+              detail={accountEvidence
+                ? `The exact Account evidence match contains ${accountEvidence.section_coverage.ownership_and_authorised_parties?.record_count ?? 0} records with explicit ownership, beneficial-owner, controller, signatory or authorised-party fields. Institutional ownership is never copied into this Account.`
+                : "The exact Account evidence coverage could not be read. No ownership or authorised-party relationship is inferred."}
+            />
           </SectionFrame>
 
           <SectionFrame
@@ -604,12 +669,18 @@ export default function InstitutionalProfilePresentation({
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
               {account ? (
                 <>
-                  <DataField label="Account type" value={displayValue(account.account_type)} />
                   <DataField label="Base currency" value={displayValue(account.currency)} />
                   <DataField label="Identity state" value={formatPtlDisplayLabel(account.identity_state)} />
+                  <DataField label="Account snapshot evidence" value={accountEvidence ? String(accountEvidence.account_snapshot_evidence_count ?? 0) : "Unavailable"} note="Provider account-state snapshots; not a mandate or ownership declaration." />
+                  <DataField label="Financial snapshot evidence" value={accountEvidence ? String(accountEvidence.financial_snapshot_evidence_count ?? 0) : "Unavailable"} note="Balance, equity, margin and buying-power snapshot records; values are not copied into this identity section." />
                 </>
               ) : null}
-              <MissingContract title="Account configuration contract not integrated" detail="The current account identity projection does not supply an account mandate, investment permissions, trading restrictions, purpose, operating configuration or delegation terms." />
+              <MissingContract
+                title="Mandate and permission details not present in matched evidence"
+                detail={accountEvidence
+                  ? `The exact Account evidence match contains ${accountEvidence.section_coverage.account_mandate_and_configuration?.record_count ?? 0} records with explicit mandate, investment-permission, trading-restriction, purpose or delegation fields. Provider account type is displayed separately in Section 01 and does not establish a trading mandate.`
+                  : "The exact Account evidence coverage could not be read. No trading permissions or mandate are inferred from financial snapshots."}
+              />
             </div>
           </SectionFrame>
 
@@ -627,6 +698,10 @@ export default function InstitutionalProfilePresentation({
                 <DataField label="Active provider connections" value={String(account.active_provider_connection_count)} />
                 <DataField label="Active provider source contexts" value={String(account.active_provider_source_context_count)} />
                 <DataField label="Authoritative source bindings" value={String(account.active_authoritative_binding_count)} />
+                <DataField label="Matched Evidence Registry records" value={accountEvidence ? String(accountEvidence.evidence_count) : "Unavailable"} note="Exact workspace, provider, platform, native Account and environment match." />
+                <DataField label="Matched evidence types" value={accountEvidence ? String(accountEvidence.evidence_type_count) : "Unavailable"} note={accountEvidence ? accountEvidence.evidence_types.map((item) => item.evidence_type).join(", ") : "Evidence coverage unavailable."} />
+                <DataField label="First evidence registered" value={accountEvidence ? displayDate(accountEvidence.first_registered_at, regionalTime) : "Unavailable"} />
+                <DataField label="Last evidence registered" value={accountEvidence ? displayDate(accountEvidence.last_registered_at, regionalTime) : "Unavailable"} />
                 <DataField label="Broker account reconciliation" value="Not reconciled" note={account.broker_account_reconciliation.notice} />
               </div>
             ) : (
@@ -641,7 +716,12 @@ export default function InstitutionalProfilePresentation({
             title="Account Agreements & Documentation"
             description="This register is intended for account agreements and account-level documents, not claim-level evidence or pillar assessment material."
           >
-            <MissingContract title="Account document register not integrated" detail="No account-scoped agreement or document-register contract is currently connected to this profile. Evidence Registry claim records are not copied into this section." />
+            <MissingContract
+              title="Account agreements and document references not present in matched evidence"
+              detail={accountEvidence
+                ? `The exact Account evidence match contains ${accountEvidence.section_coverage.account_documentation?.record_count ?? 0} records with explicit agreement, contract, fee-schedule or document-reference fields. Trading and claim evidence is not substituted for an account agreement register.`
+                : "The exact Account evidence coverage could not be read. No account document is inferred from claim-level or trading evidence."}
+            />
           </SectionFrame>
 
           <SectionFrame
@@ -671,10 +751,22 @@ export default function InstitutionalProfilePresentation({
                     <div className="mt-1 text-[10px] font-semibold text-amber-800">Internal draft · external access disabled</div>
                   </div>
                 )) : !readErrors.publication ? <p className="mt-2 text-[10px] text-slate-500">No internal publication draft is recorded for this account.</p> : null}
+                <div className="mt-3">
+                  <DataField
+                    label="Provider USER evidence snapshots"
+                    value={accountEvidence ? String(accountEvidence.provider_user_evidence_count ?? 0) : "Unavailable"}
+                    note="Provider identity snapshots do not establish workspace users, account permissions or access grants."
+                  />
+                </div>
               </div>
             </div>
             <div className="mt-3">
-              <MissingContract title="Account access-role and administration history not integrated" detail="The current PTL contracts do not expose account profile owners, administrators, authorized users, account-level access restrictions or an account administration audit trail. Opening this profile does not grant account access or external disclosure." />
+              <MissingContract
+                title="Account access-role and administration records not present in matched evidence"
+                detail={accountEvidence
+                  ? `The exact Account evidence match contains ${accountEvidence.section_coverage.access_and_administration?.record_count ?? 0} records with explicit access-role, administrator, user permission or access-history fields. Provider USER snapshots are not treated as user authorizations.`
+                  : "The exact Account evidence coverage could not be read. Opening this profile does not grant account access or external disclosure."}
+              />
             </div>
           </SectionFrame>
         </>
