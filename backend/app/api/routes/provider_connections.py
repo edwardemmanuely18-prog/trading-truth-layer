@@ -2000,7 +2000,6 @@ def _provider_sync_http_exception(exc: BaseException) -> HTTPException:
     )
 
 
-@with_workspace_rls_context
 @router.post(
     "/{connection_id}/synchronize",
     dependencies=[Depends(_require_workspace_operator), Depends(require_v2_capability_and_optional_entitlement(EVIDENCE_ACQUISITION_MANAGE, "feature.evidence.acquisition.provider_connections.manage"))],
