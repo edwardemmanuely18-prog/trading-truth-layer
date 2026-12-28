@@ -55,7 +55,7 @@ check(
 );
 check(
   "External grants select a pending or verified registration matching the disclosure audience",
-  manager.includes('"PENDING_VERIFICATION", "VERIFIED"')
+  manager.includes('registration.lifecycle_state === "PENDING_VERIFICATION" || registration.lifecycle_state === "VERIFIED"')
     && manager.includes("registration.audience_class === audienceClass")
     && manager.includes("Registered institutional recipient")
 );
