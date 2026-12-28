@@ -72,6 +72,14 @@ ALTER TABLE public.ttl_notifications_inbox_v2
     (scope_kind='PLATFORM' AND workspace_id IS NULL AND template_key='platform_notice_v1')
   );
 
+-- Recipient identity is valid for both workspace and platform audience
+-- rows. Keep the existing membership FK for workspace-scoped records.
+ALTER TABLE public.ttl_notifications_inbox_v2
+  ADD CONSTRAINT fk_ttl_notifications_inbox_recipient_user_v2
+  FOREIGN KEY (recipient_user_id)
+  REFERENCES public.users(id)
+  ON DELETE CASCADE;
+
 -- The legacy composite receipt FK remains authoritative for workspace rows.
 -- A receipt_id FK additionally protects platform rows where workspace_id=NULL.
 ALTER TABLE public.ttl_notifications_inbox_v2
