@@ -1107,6 +1107,8 @@ WHEN (NEW.event_code='SUBMITTED' AND NEW.actor_kind='CUSTOMER'
   AND NEW.visibility_class='CUSTOMER_VISIBLE')
 EXECUTE FUNCTION public.ttl_notifications_feedback_after_submission_v2();
 
+REVOKE ALL ON FUNCTION public.ttl_notifications_feedback_after_submission_v2()
+  FROM PUBLIC,ttl_app_runtime,ttl_notifications_source_projector_worker,ttl_notifications_dispatcher_worker;
 REVOKE ALL ON FUNCTION public.ttl_notifications_source_projector_next_recipient_batch_v2(uuid,uuid,bigint,integer)
   FROM PUBLIC,ttl_app_runtime,ttl_notifications_dispatcher_worker;
 GRANT EXECUTE ON FUNCTION public.ttl_notifications_source_projector_next_recipient_batch_v2(uuid,uuid,bigint,integer)
