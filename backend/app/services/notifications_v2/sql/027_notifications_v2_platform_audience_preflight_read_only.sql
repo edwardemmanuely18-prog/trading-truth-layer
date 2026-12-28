@@ -61,8 +61,9 @@ BEGIN
   -- A legacy Feedback Centre projection may exist from an earlier acceptance
   -- run. It is intentionally not a blocker: migration 028 copies its recipient
   -- state into the shared inbox and retains the old table as historical data.
-  IF to_regprocedure('public.ttl_notifications_publish_feedback_submission_v2(uuid)') IS NOT NULL
-     OR to_regprocedure('public.ttl_notifications_after_feedback_submission_v2()') IS NOT NULL THEN
+  IF to_regprocedure('public.ttl_notifications_publish_feedback_submission_v2(uuid,uuid,timestamptz)') IS NOT NULL
+     OR to_regprocedure('public.ttl_notifications_after_feedback_submission_v2()') IS NOT NULL
+     OR to_regprocedure('public.ttl_notifications_platform_receipt_visible_to_current_user_v2(uuid)') IS NOT NULL THEN
     v_collision := array_append(v_collision,'platform_feedback_publisher_already_exists');
   END IF;
   IF EXISTS (
@@ -107,6 +108,10 @@ BEGIN
     SELECT 1 FROM pg_constraint
      WHERE conrelid='public.ttl_notifications_inbox_v2'::regclass
        AND conname='fk_ttl_notifications_inbox_membership_v2'
+  ) OR NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+     WHERE conrelid='public.ttl_notifications_inbox_v2'::regclass
+       AND conname='ck_ttl_notifications_inbox_template_v2'
   ) THEN
     RAISE EXCEPTION 'NOTIFICATIONS_PLATFORM_EXISTING_CONSTRAINT_CONTRACT_INVALID';
   END IF;
