@@ -147,7 +147,7 @@ class MT5BridgeStateStore:
                 raise MT5BridgeAuthorizationError("The MT5 Provider Connection is unavailable.")
 
             provider = " ".join(str(record.provider or "").strip().lower().split())
-            if provider not in {"metatrader 4", "metatrader4", "mt4"}:
+            if provider not in {"metatrader 5", "metatrader5", "mt5"}:
                 raise MT5BridgeAuthorizationError("The credential is not valid for an MT5 connection.")
 
             configuration = record.configuration if isinstance(record.configuration, dict) else {}
