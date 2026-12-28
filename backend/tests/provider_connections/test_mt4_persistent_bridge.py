@@ -314,6 +314,30 @@ def test_mt4_client_transport_carries_exact_connection_identity_without_broker_s
     assert "password" not in message["payload"]
 
 
+
+def test_mt4_display_name_is_separate_from_immutable_connection_identity():
+    template = """#property strict
+input string BridgeURL = "";
+input string Environment = "";
+input string BridgeToken = "";
+input string WorkspaceId = "";
+input string ConnectionId = "";
+input string ConnectionName = "";
+"""
+    rendered = render_mql4_bridge(
+        template=template,
+        token="pairing-token-with-more-than-thirty-two-characters",
+        environment="demo",
+        endpoint="https://www.tradingtruthlayer.com/api/evidence-acquisition/mt4-bridge",
+        workspace_id=2,
+        connection_id="2:MetaTrader 4:MT4 Deno",
+        connection_name="MT4 Demo",
+    )
+
+    assert 'input string Environment = "development";' in rendered
+    assert 'input string ConnectionId = "2:MetaTrader 4:MT4 Deno";' in rendered
+    assert 'input string ConnectionName = "MT4 Demo";' in rendered
+
 def test_public_mt4_bridge_url_is_exposed_without_pairing_secret(monkeypatch):
     from app.services.provider_connections import service as provider_service
 
