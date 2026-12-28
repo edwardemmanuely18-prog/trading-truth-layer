@@ -881,7 +881,7 @@ def test_live_route_graph_includes_mt5_agent_and_excludes_generic_native_connect
     assert "require_market_environment_claim_context_read_only" in ti_market["dependencies"]
     assert payload["router_registration_count"] == 66
     assert payload["route_registration_count"] == len(rows) == 788
-    assert payload["unique_method_path_count"] == len({(row["method"], row["path"]) for row in rows}) == 776
+    assert payload["unique_method_path_count"] == len({(row["method"], row["path"]) for row in rows}) == 784
     assert payload["retired_route_count"] == 25
 
 
@@ -1009,8 +1009,8 @@ def test_fc_p06_product_improvement_routes_are_submitter_or_grant_scoped():
     assert next(row for row in staff if row["method"] == "GET")["authorization_scope"] == "platform_feedback_investigate_grant"
     assert all(row["authorization_scope"] == "platform_feedback_investigate_grant+platform_feedback_manage_grant"
                for row in staff if row["method"] == "POST")
-    assert inventory["route_registration_count"] == 780
-    assert inventory["unique_method_path_count"] == 776
+    assert inventory["route_registration_count"] == 788
+    assert inventory["unique_method_path_count"] == 784
 
 
 def test_ptl_private_report_distribution_routes_keep_workspace_and_bearer_boundaries():
@@ -1106,3 +1106,11 @@ def test_account_intelligence_routes_reuse_existing_ptl_read_policy_and_page_gat
     assert "require_v2_domain_access" in evidence_dependencies
     assert "require_registry_core_access" in evidence_dependencies
     assert "require_v2_capability_claims_read_and_optional_mapped_entitlement_feature_claim_operations_access" not in evidence_dependencies
+    assurance_dependencies = rows["get_account_claim_version_evidence_assurance"]["dependencies"]
+    assert "require_v2_optional_mapped_entitlement_feature_public_trust_page_public_claims_verification_records_access" in assurance_dependencies
+    assert rows["get_account_claim_version_evidence_assurance"]["service_entitlement_keys"] == [
+        "feature.public_trust.page.fund_institution_strategy_profile.access",
+        "feature.public_trust.page.public_claims_verification_records.access",
+    ]
+    assert "X-IIS-Access-Purpose" in rows["get_account_claim_version_investigations"]["required_headers"]
+    assert "X-IIS-Access-Purpose" in rows["get_account_claim_version_investigation_timeline"]["required_headers"]
