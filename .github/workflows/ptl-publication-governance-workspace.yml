@@ -33,6 +33,19 @@ on:
       - "frontend/src/lib/public-trust-layer-api.ts"
       - "frontend/tests/ptlPublicationGovernanceWorkspace.regression.mjs"
       - "frontend/package.json"
+      - "backend/app/api/routes/ptl_governance_v2.py"
+      - "backend/app/models/ptl_recipient_registry_v2.py"
+      - "backend/app/schemas/public_trust_layer_v2.py"
+      - "backend/app/services/public_trust_layer_v2/services/recipient_registry_service.py"
+      - "backend/app/services/public_trust_layer_v2/services/recipient_registry_evidence_service.py"
+      - "backend/app/services/evidence_registry_v2/persistence/database.py"
+      - "backend/app/services/public_trust_layer_v2/services/publication_governance_service.py"
+      - "backend/app/services/public_trust_layer_v2/sql/030_ptl_recipient_documentary_evidence_apply.sql"
+      - "backend/app/services/public_trust_layer_v2/sql/031_ptl_recipient_documentary_evidence_postcheck_read_only.sql"
+      - "backend/tests/test_ptl_recipient_registry_foundation_model_contract.py"
+      - "frontend/src/components/public-trust-layer/RecipientRegistryManager.tsx"
+      - "frontend/src/lib/public-trust-layer-api.ts"
+      - "frontend/tests/recipientRegistryDocumentaryEvidence.regression.mjs"
       - ".github/workflows/ptl-publication-governance-workspace.yml"
   push:
     branches: [main]
@@ -66,6 +79,19 @@ on:
       - "frontend/src/lib/public-trust-layer-api.ts"
       - "frontend/tests/ptlPublicationGovernanceWorkspace.regression.mjs"
       - "frontend/package.json"
+      - "backend/app/api/routes/ptl_governance_v2.py"
+      - "backend/app/models/ptl_recipient_registry_v2.py"
+      - "backend/app/schemas/public_trust_layer_v2.py"
+      - "backend/app/services/public_trust_layer_v2/services/recipient_registry_service.py"
+      - "backend/app/services/public_trust_layer_v2/services/recipient_registry_evidence_service.py"
+      - "backend/app/services/evidence_registry_v2/persistence/database.py"
+      - "backend/app/services/public_trust_layer_v2/services/publication_governance_service.py"
+      - "backend/app/services/public_trust_layer_v2/sql/030_ptl_recipient_documentary_evidence_apply.sql"
+      - "backend/app/services/public_trust_layer_v2/sql/031_ptl_recipient_documentary_evidence_postcheck_read_only.sql"
+      - "backend/tests/test_ptl_recipient_registry_foundation_model_contract.py"
+      - "frontend/src/components/public-trust-layer/RecipientRegistryManager.tsx"
+      - "frontend/src/lib/public-trust-layer-api.ts"
+      - "frontend/tests/recipientRegistryDocumentaryEvidence.regression.mjs"
       - ".github/workflows/ptl-publication-governance-workspace.yml"
 
 permissions:
@@ -94,7 +120,7 @@ jobs:
         env:
           # Import-time settings require a URL, but these policy tests do not connect to a database.
           DATABASE_URL: postgresql+psycopg://ci:ci@127.0.0.1:5432/ttl_ci_test
-        run: python -m pytest -q tests/test_ptl_report_publication_review_v2.py tests/test_public_report_verification_v2.py tests/artifact_integrity_v2/test_signing.py tests/test_a0_3_route_policy_registry.py app/services/public_trust_layer_v2/tests/test_ptl_recipient_file_access_governance_contract.py
+        run: python -m pytest -q tests/test_ptl_report_publication_review_v2.py tests/test_public_report_verification_v2.py tests/artifact_integrity_v2/test_signing.py tests/test_a0_3_route_policy_registry.py tests/test_ptl_recipient_registry_foundation_model_contract.py app/services/public_trust_layer_v2/tests/test_ptl_recipient_file_access_governance_contract.py
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -115,9 +141,13 @@ jobs:
         working-directory: frontend
         run: npm run test:ptl-publication-governance && node tests/ptlPrivateReportDistribution.regression.mjs
 
+      - name: Run recipient documentary evidence frontend regression
+        working-directory: frontend
+        run: node tests/recipientRegistryDocumentaryEvidence.regression.mjs
+
       - name: Lint changed PTL components and API
         working-directory: frontend
-        run: npx eslint src/components/public-trust-layer/PublicationGovernanceWorkspace.tsx src/components/public-trust-layer/PTLReportPublicationWorkspace.tsx src/components/public-trust-layer/PTLRecipientFileAccessWorkspace.tsx src/components/public-trust-layer/PTLRecipientFileDownloadClient.tsx src/lib/public-trust-layer-api.ts
+        run: npx eslint src/components/public-trust-layer/PublicationGovernanceWorkspace.tsx src/components/public-trust-layer/PTLReportPublicationWorkspace.tsx src/components/public-trust-layer/PTLRecipientFileAccessWorkspace.tsx src/components/public-trust-layer/PTLRecipientFileDownloadClient.tsx src/components/public-trust-layer/RecipientRegistryManager.tsx src/lib/public-trust-layer-api.ts
 
       - name: Build frontend
         working-directory: frontend

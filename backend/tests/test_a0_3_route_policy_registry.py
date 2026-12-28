@@ -141,7 +141,7 @@ def test_registry_inventory_covers_every_registered_endpoint_and_records_securit
     assert any(row.get("endpoint") == "reconcile_authority_approver_authorization" for row in iis_rows)
     route_ids = [row["route_id"] for row in ROUTE_INVENTORY]
     assert len(route_ids) == len(set(route_ids))
-    assert sum(row["coverage_status"] == "v2_route_policy_registry" for row in ROUTE_INVENTORY) == 193
+    assert sum(row["coverage_status"] == "v2_route_policy_registry" for row in ROUTE_INVENTORY) == 198
     dashboard_v2_rows = [row for row in ROUTE_INVENTORY if row.get("route_id") == "GET|/api/workspaces/{workspace_id}/dashboard/v2/overview|app.api.routes.dashboard_v2.get_institutional_overview_v2"]
     assert len(dashboard_v2_rows) == 1
     assert dashboard_v2_rows[0]["policy_id"] == "workspace.dashboard.read"
@@ -437,7 +437,7 @@ def test_live_fastapi_route_graph_matches_the_source_controlled_inventory():
     assert len(report.duplicate_method_paths) == 4  # physical legacy collisions remain visible
     assert len(report.legacy_duplicate_exemptions) == 4
     assert report.unresolved_duplicate_method_paths == ()
-    assert report.policy_enforced_route_count == 193
+    assert report.policy_enforced_route_count == 198
     # Four cTrader OAuth operations share their existing policy; the two IIS
     # report operations remain independently measured as capability-alias routes.
     # These coverage counters do not imply authorization readiness.
@@ -960,8 +960,8 @@ def test_feedback_centre_routes_are_feature_gated_and_inventoried():
     assert len(notification_routes) == 2
     assert {row["method"] for row in notification_routes} == {"GET", "PATCH"}
     assert {row["authorization_scope"] for row in notification_routes} == {"platform_feedback_triage_grant"}
-    assert inventory["route_registration_count"] == 777
-    assert inventory["unique_method_path_count"] == 773
+    assert inventory["route_registration_count"] == 782
+    assert inventory["unique_method_path_count"] == 778
 
 
 def test_fc_p06_product_improvement_routes_are_submitter_or_grant_scoped():
@@ -980,8 +980,8 @@ def test_fc_p06_product_improvement_routes_are_submitter_or_grant_scoped():
     assert next(row for row in staff if row["method"] == "GET")["authorization_scope"] == "platform_feedback_investigate_grant"
     assert all(row["authorization_scope"] == "platform_feedback_investigate_grant+platform_feedback_manage_grant"
                for row in staff if row["method"] == "POST")
-    assert inventory["route_registration_count"] == 777
-    assert inventory["unique_method_path_count"] == 773
+    assert inventory["route_registration_count"] == 782
+    assert inventory["unique_method_path_count"] == 778
 
 
 def test_ptl_private_report_distribution_routes_keep_workspace_and_bearer_boundaries():
@@ -1105,6 +1105,51 @@ def test_mt5_bridge_inventory_tracks_the_live_connection_scoped_authentication_b
     )
     assert history["added_active_routes"] == [route_id]
     assert len(history["retired_active_routes"]) == 14
-    assert payload["route_registration_count"] == 777
-    assert payload["unique_method_path_count"] == 773
+    assert payload["route_registration_count"] == 782
+    assert payload["unique_method_path_count"] == 778
     assert payload["retired_route_count"] == 39
+
+
+def test_ptl_recipient_documentary_evidence_routes_reuse_existing_policies():
+    inventory = json.loads(
+        (BACKEND_ROOT / "app/services/authorization_v2/route_policy_inventory.json").read_text(encoding="utf-8")
+    )
+    expected = {
+        ("POST", "/api/workspaces/{workspace_id}/public-trust-layer/recipient-registry/registrations/{registration_id}/documents"): (
+            "post_ptl_recipient_identity_document", "ptl.recipient_registry.registrations.create", "operating", None,
+        ),
+        ("GET", "/api/workspaces/{workspace_id}/public-trust-layer/recipient-registry/registrations/{registration_id}/documents"): (
+            "get_ptl_recipient_identity_documents", "ptl.recipient_registry.registrations.list", "read_only", None,
+        ),
+        ("GET", "/api/workspaces/{workspace_id}/public-trust-layer/recipient-registry/registrations/{registration_id}/documents/{canonical_evidence_id}/download"): (
+            "download_ptl_recipient_identity_document", "ptl.recipient_registry.registrations.verify", "operating", "approve",
+        ),
+        ("POST", "/api/workspaces/{workspace_id}/public-trust-layer/recipient-registry/registrations/{registration_id}/documents/{canonical_evidence_id}/reject"): (
+            "post_ptl_recipient_identity_document_reject", "ptl.recipient_registry.registrations.verify", "operating", "approve",
+        ),
+        ("POST", "/api/workspaces/{workspace_id}/public-trust-layer/recipient-registry/registrations/{registration_id}/verify-documentary"): (
+            "post_ptl_recipient_registration_verify_documentary", "ptl.recipient_registry.registrations.verify", "operating", "approve",
+        ),
+    }
+    by_endpoint = {
+        row["endpoint"]: row for row in inventory["routes"]
+        if row.get("endpoint") in {value[0] for value in expected.values()}
+    }
+    assert set(by_endpoint) == {value[0] for value in expected.values()}
+    for (method, path), (endpoint, policy_id, level, elevated) in expected.items():
+        row = by_endpoint[endpoint]
+        assert row["method"] == method
+        assert row["path"] == path
+        assert row["policy_id"] == policy_id
+        assert row["required_domain"] == "public_trust_layer"
+        assert row["minimum_level"] == level
+        assert row.get("elevated_action") == elevated
+        assert row["scope_kind"] == "workspace"
+        assert row["coverage_status"] == "v2_route_policy_registry"
+        assert get_route_policy(policy_id).scope_kind == "workspace"
+    assert "get_ptl_artifact_integrity_runtime" in by_endpoint["post_ptl_recipient_identity_document"]["dependencies"]
+    assert "get_ptl_artifact_integrity_runtime" in by_endpoint["download_ptl_recipient_identity_document"]["dependencies"]
+    assert "get_ptl_artifact_integrity_runtime" in by_endpoint["post_ptl_recipient_registration_verify_documentary"]["dependencies"]
+    assert inventory["router_registration_count"] == 66
+    assert inventory["route_registration_count"] == 782
+    assert inventory["unique_method_path_count"] == 778

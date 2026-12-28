@@ -843,7 +843,7 @@ def issue_recipient_grant(
                 PTLWorkspaceRecipientRegistrationV2.verified_by_user_id.isnot(None),
                 PTLWorkspaceRecipientRegistrationV2.verified_by_user_id != PTLWorkspaceRecipientRegistrationV2.created_by_user_id,
                 PTLWorkspaceRecipientRegistrationV2.verified_at.isnot(None),
-                PTLWorkspaceRecipientRegistrationV2.evidence_source_type == "EVIDENCE_REGISTRY",
+                PTLWorkspaceRecipientRegistrationV2.evidence_source_type.in_(("EVIDENCE_REGISTRY", "DOCUMENTARY_EVIDENCE")),
                 PTLWorkspaceRecipientRegistrationV2.evidence_reference.isnot(None),
                 PTLWorkspaceRecipientRegistrationV2.evidence_version.isnot(None),
                 PTLWorkspaceRecipientRegistrationV2.evidence_sha256.op("~")(r"^[0-9a-f]{64}$"),

@@ -183,7 +183,7 @@ class PTLWorkspaceRecipientEventV2(Base):
         ),
         CheckConstraint("event_sequence >= 1", name="ck_ttl_ptl_recipient_event_sequence_v2"),
         CheckConstraint(
-            "event_type IN ('REGISTERED','VERIFICATION_SUBMITTED','VERIFIED','SUSPENDED','REACTIVATED','REVOKED')",
+            "event_type IN ('REGISTERED','VERIFICATION_SUBMITTED','VERIFIED','SUSPENDED','REACTIVATED','REVOKED','EVIDENCE_ATTACHED','EVIDENCE_ACCESSED','EVIDENCE_REJECTED')",
             name="ck_ttl_ptl_recipient_event_type_v2",
         ),
         CheckConstraint("length(event_sha256) = 64", name="ck_ttl_ptl_recipient_event_hash_v2"),

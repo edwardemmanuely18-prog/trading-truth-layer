@@ -423,17 +423,115 @@ def _resolve_verification_evidence(
     db: Session,
     *,
     workspace_id: int,
+    registration_id: UUID,
     entity: PTLRecipientEntityV2,
     identity_assurance_level: str,
     evidence_source_type: str,
     evidence_reference: str,
     evidence_version: int,
     evidence_sha256: str,
+    actor_user_id: int,
+    documentary_identity_attested: bool = False,
+    integrity_runtime: Any = None,
 ) -> dict[str, Any]:
     source_type = str(evidence_source_type or "").strip().upper()
     reference = str(evidence_reference or "").strip()
     digest = str(evidence_sha256 or "").strip().lower()
     assurance = str(identity_assurance_level or "").strip().upper()
+    if source_type == "DOCUMENTARY_EVIDENCE":
+        if documentary_identity_attested is not True:
+            raise PTLGovernanceValidationError("The independent reviewer must explicitly attest that the inspected document identifies the exact registered recipient.")
+        if assurance != "DOCUMENTED":
+            raise PTLGovernanceValidationError(
+                "Uploaded documentary evidence may establish DOCUMENTED assurance only; REGISTRY_CONFIRMED requires an independently verified authoritative registry source."
+            )
+        if not reference or len(reference) > 256 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{1,255}", reference):
+            raise PTLGovernanceValidationError("Evidence reference must be a canonical Evidence Registry identifier.")
+        if isinstance(evidence_version, bool) or int(evidence_version) != 1:
+            raise PTLGovernanceValidationError("Documentary evidence must reference its original immutable version 1.")
+        row = db.execute(
+            text("""
+                SELECT e.canonical_evidence_id, e.evidence_type, e.evidence_hash,
+                       e.evidence_version, e.lifecycle, e.metadata
+                FROM public.v2_evidence_registry AS e
+                WHERE e.workspace_id = :workspace_id
+                  AND e.canonical_evidence_id = :evidence_reference
+                  AND upper(e.evidence_type) = 'INSTITUTIONAL_SOURCE_RECORD'
+                LIMIT 1
+            """),
+            {"workspace_id": workspace_id, "evidence_reference": reference},
+        ).mappings().one_or_none()
+        if row is None:
+            raise PTLGovernanceNotFound("The referenced documentary Evidence Registry record does not exist in this workspace.")
+        if str(row["lifecycle"] or "").upper() != "REGISTERED":
+            raise PTLGovernanceConflict("Recipient documentary evidence is not in REGISTERED lifecycle.")
+        if int(row["evidence_version"]) != int(evidence_version):
+            raise PTLGovernanceConflict("The supplied documentary Evidence Registry version does not match the canonical record.")
+        if str(row["evidence_hash"] or "").lower() != digest:
+            raise PTLGovernanceConflict("The supplied documentary hash does not match the canonical Evidence Registry record.")
+
+        metadata = row["metadata"] if isinstance(row["metadata"], Mapping) else {}
+        source_document = metadata.get("documentary_evidence")
+        if not isinstance(source_document, Mapping) or (
+            str(source_document.get("recipient_registration_id") or "") != str(registration_id)
+            or str(source_document.get("recipient_entity_id") or "") != str(entity.recipient_entity_id)
+            or int(source_document.get("schema_version") or 0) != 1
+        ):
+            raise PTLGovernanceConflict("The immutable documentary evidence is not bound to this exact workspace recipient registration and canonical entity.")
+        identity_context = metadata.get("documentary_recipient_identity_context")
+        if not isinstance(identity_context, Mapping):
+            raise PTLGovernanceConflict("The documentary Evidence Registry record has no canonical recipient identity context.")
+        if str(metadata.get("institutional_source_record_type") or "").strip().upper() != "LEGAL_ENTITY":
+            raise PTLGovernanceConflict("The documentary evidence is not classified for legal-entity identity review.")
+        if str(metadata.get("identity_evidence_mode") or "").strip().upper() != "DOCUMENTARY":
+            raise PTLGovernanceConflict("The Evidence Registry record is not registered through governed documentary intake.")
+        if not _same_identity_text(identity_context.get("legal_name"), entity.legal_name):
+            raise PTLGovernanceConflict("The recorded recipient legal name context no longer matches the canonical entity.")
+        if entity.jurisdiction and not _same_identity_text(identity_context.get("jurisdiction"), entity.jurisdiction):
+            raise PTLGovernanceConflict("The recorded recipient jurisdiction context no longer matches the canonical entity.")
+
+        inspected_event = (
+            db.query(PTLWorkspaceRecipientEventV2)
+            .filter(
+                PTLWorkspaceRecipientEventV2.workspace_id == workspace_id,
+                PTLWorkspaceRecipientEventV2.registration_id == registration_id,
+                PTLWorkspaceRecipientEventV2.actor_user_id == actor_user_id,
+                PTLWorkspaceRecipientEventV2.event_type == "EVIDENCE_ACCESSED",
+                PTLWorkspaceRecipientEventV2.evidence_source_type == "DOCUMENTARY_EVIDENCE",
+                PTLWorkspaceRecipientEventV2.evidence_reference == reference,
+                PTLWorkspaceRecipientEventV2.evidence_version == evidence_version,
+                PTLWorkspaceRecipientEventV2.evidence_sha256 == digest,
+            )
+            .first()
+        )
+        if inspected_event is None:
+            raise PTLGovernanceConflict(
+                "An independent reviewer must retrieve and inspect this exact immutable document before verification."
+            )
+
+        from app.services.public_trust_layer_v2.services.recipient_registry_evidence_service import (
+            verify_documentary_evidence,
+        )
+        verified_document = verify_documentary_evidence(
+            workspace_id=workspace_id,
+            metadata=metadata,
+            evidence_sha256=digest,
+            integrity_runtime=integrity_runtime,
+            actor_user_id=actor_user_id,
+        )
+        return {
+            "source_type": "DOCUMENTARY_EVIDENCE",
+            "reference": str(row["canonical_evidence_id"]),
+            "version": int(row["evidence_version"]),
+            "sha256": str(row["evidence_hash"]).lower(),
+            "evidence_type": str(row["evidence_type"]),
+            "provider_source_context_id": None,
+            "artifact_id": verified_document["artifact_id"],
+            "artifact_version": verified_document["artifact_version"],
+            "manifest_sha256": verified_document["manifest_sha256"],
+            "file_name": verified_document["file_name"],
+        }
+
     if source_type != "EVIDENCE_REGISTRY":
         raise PTLGovernanceValidationError("Recipient verification evidence must be sourced from the canonical Evidence Registry.")
     if not reference or len(reference) > 256 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{1,255}", reference):
@@ -486,8 +584,8 @@ def _resolve_verification_evidence(
     context_id = str(row["psc_id"] or "").strip()
     environment = str(row["source_context_environment"] or "").strip().upper()
     context_state = str(row["source_context_state"] or "").strip().upper()
-    if not context_id or context_state != "ESTABLISHED":
-        raise PTLGovernanceConflict("The Evidence Registry source has no established Provider Source Context in this workspace.")
+    if not context_id or context_state != "ACTIVE":
+        raise PTLGovernanceConflict("The Evidence Registry source has no active, live Provider Source Context in this workspace.")
     if environment not in {"PROD", "PRODUCTION", "LIVE"}:
         raise PTLGovernanceConflict("Test, staging, demo, sandbox or unclassified source environments cannot verify recipient identity.")
 
@@ -528,6 +626,8 @@ def verify_recipient_registration(
     evidence_version: int,
     evidence_sha256: str,
     reason: str,
+    documentary_identity_attested: bool = False,
+    integrity_runtime: Any = None,
 ) -> dict[str, Any]:
     assurance = str(identity_assurance_level or "").strip().upper()
     if assurance not in {"DOCUMENTED", "REGISTRY_CONFIRMED"}:
@@ -551,12 +651,16 @@ def verify_recipient_registration(
         evidence = _resolve_verification_evidence(
             db,
             workspace_id=workspace_id,
+            registration_id=parsed,
             entity=entity,
             identity_assurance_level=assurance,
             evidence_source_type=evidence_source_type,
             evidence_reference=evidence_reference,
             evidence_version=evidence_version,
             evidence_sha256=evidence_sha256,
+            actor_user_id=actor_user_id,
+            documentary_identity_attested=documentary_identity_attested,
+            integrity_runtime=integrity_runtime,
         )
         if row.lifecycle_state == "VERIFIED":
             same = (
@@ -602,7 +706,11 @@ def verify_recipient_registration(
             event_type=event_type,
             previous_state=previous_state,
             new_state="VERIFIED",
-            reason=reason_value,
+            reason=(
+                f"DOCUMENTARY_IDENTITY_ATTESTED: {reason_value}"
+                if evidence["source_type"] == "DOCUMENTARY_EVIDENCE"
+                else reason_value
+            ),
             evidence_source_type=evidence["source_type"],
             evidence_reference=evidence["reference"],
             evidence_version=evidence["version"],

@@ -3330,6 +3330,7 @@ export type PTLRecipientRegistration = {
   lifecycle_state: PTLRecipientRegistrationState;
   identity_assurance_level: "DECLARED" | "DOCUMENTED" | "REGISTRY_CONFIRMED";
   evidence_source_type: string | null;
+  evidence_version: number | null;
   evidence_reference_fingerprint: string | null;
   evidence_sha256: string | null;
   created_by_user_id: number;
@@ -3363,14 +3364,112 @@ export type PTLRecipientRegistrationCreate = {
 
 export type PTLRecipientRegistrationVerify = {
   identity_assurance_level: "DOCUMENTED" | "REGISTRY_CONFIRMED";
-  evidence_source_type: "EVIDENCE_REGISTRY";
+  evidence_source_type: "EVIDENCE_REGISTRY" | "DOCUMENTARY_EVIDENCE";
   evidence_reference: string;
   evidence_version: number;
   evidence_sha256: string;
+  documentary_identity_attested?: boolean;
   reason: string;
 };
 
 export type PTLRecipientRegistrationTransition = { reason: string };
+
+export type PTLRecipientIdentityDocument = {
+  canonical_evidence_id: string;
+  evidence_version: number;
+  evidence_sha256: string;
+  lifecycle: "REGISTERED" | "ARCHIVED" | string;
+  file_name: string;
+  media_type: string;
+  byte_length: number;
+  uploaded_by_user_id: number;
+  uploaded_at: string | null;
+  aiv2_manifest_sha256: string;
+};
+
+export type PTLRecipientIdentityDocumentList = {
+  workspace_id: number;
+  registration_id: string;
+  items: PTLRecipientIdentityDocument[];
+  count: number;
+};
+
+export type PTLRecipientIdentityDocumentUpload = {
+  workspace_id: number;
+  registration_id: string;
+  canonical_evidence_id: string;
+  evidence_version: number;
+  evidence_sha256: string;
+  file_name: string;
+  media_type: string;
+  byte_length: number;
+  idempotent_replay: boolean;
+};
+
+export function uploadPTLRecipientIdentityDocument(
+  workspaceId: number,
+  registrationId: string,
+  file: File,
+  reason: string,
+): Promise<PTLRecipientIdentityDocumentUpload> {
+  const form = new FormData();
+  form.set("file", file);
+  form.set("reason", reason);
+  return apiFetch<PTLRecipientIdentityDocumentUpload>(
+    `${workspaceRoot(workspaceId)}/recipient-registry/registrations/${encodeURIComponent(registrationId)}/documents`,
+    { method: "POST", body: form },
+  );
+}
+
+export function listPTLRecipientIdentityDocuments(
+  workspaceId: number,
+  registrationId: string,
+): Promise<PTLRecipientIdentityDocumentList> {
+  return apiFetch<PTLRecipientIdentityDocumentList>(
+    `${workspaceRoot(workspaceId)}/recipient-registry/registrations/${encodeURIComponent(registrationId)}/documents`,
+    { method: "GET", cache: "no-store" },
+  );
+}
+
+export async function downloadPTLRecipientIdentityDocument(
+  workspaceId: number,
+  registrationId: string,
+  canonicalEvidenceId: string,
+): Promise<{ blob: Blob; fileName: string }> {
+  const response = await browserFetch(
+    `/api${workspaceRoot(workspaceId)}/recipient-registry/registrations/${encodeURIComponent(registrationId)}/documents/${encodeURIComponent(canonicalEvidenceId)}/download`,
+    { method: "GET", cache: "no-store" },
+  );
+  if (!response.ok) {
+    let message = `Identity document download failed (${response.status}).`;
+    try {
+      const payload = await response.clone().json() as { detail?: { message?: string } | string };
+      if (typeof payload.detail === "string") message = payload.detail;
+      else if (payload.detail && typeof payload.detail === "object" && payload.detail.message) message = payload.detail.message;
+    } catch {
+      // Keep the response-derived error if the body is not JSON.
+    }
+    throw new Error(message);
+  }
+  if (response.headers.get("X-PTL-Document-Integrity") !== "VERIFIED") {
+    throw new Error("The document did not return a verified Artifact Integrity response.");
+  }
+  const disposition = response.headers.get("Content-Disposition") ?? "";
+  const match = disposition.match(/filename="?([^";]+)"?/i);
+  return { blob: await response.blob(), fileName: match?.[1] ?? "recipient-identity-document" };
+}
+
+export function rejectPTLRecipientIdentityDocument(
+  workspaceId: number,
+  registrationId: string,
+  canonicalEvidenceId: string,
+  reason: string,
+): Promise<{ workspace_id: number; registration_id: string; canonical_evidence_id: string; lifecycle: "ARCHIVED"; idempotent_replay: boolean }> {
+  return apiFetch(
+    `${workspaceRoot(workspaceId)}/recipient-registry/registrations/${encodeURIComponent(registrationId)}/documents/${encodeURIComponent(canonicalEvidenceId)}/reject`,
+    { method: "POST", body: JSON.stringify({ reason }) },
+  );
+}
 
 export function listPTLRecipientRegistrations(
   workspaceId: number,
@@ -3396,8 +3495,11 @@ export function verifyPTLRecipientRegistration(
   registrationId: string,
   payload: PTLRecipientRegistrationVerify,
 ): Promise<Record<string, unknown>> {
+  const operation = payload.evidence_source_type === "DOCUMENTARY_EVIDENCE"
+    ? "verify-documentary"
+    : "verify";
   return apiFetch<Record<string, unknown>>(
-    `${workspaceRoot(workspaceId)}/recipient-registry/registrations/${encodeURIComponent(registrationId)}/verify`,
+    `${workspaceRoot(workspaceId)}/recipient-registry/registrations/${encodeURIComponent(registrationId)}/${operation}`,
     { method: "POST", body: JSON.stringify(payload) },
   );
 }
