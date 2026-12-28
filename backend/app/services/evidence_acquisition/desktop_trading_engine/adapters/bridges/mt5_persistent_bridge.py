@@ -29,6 +29,10 @@ CLIENT_OPERATIONS = frozenset({
     "positions", "history", "activity",
 })
 SESSION_TTL_SECONDS = 45.0
+# A successful authenticated terminal poll is also proof of liveness. Persist
+# it at a bounded cadence so the long-poll channel survives scheduler jitter
+# without writing the connection JSON for every idle poll.
+SESSION_POLL_TOUCH_INTERVAL_SECONDS = 15.0
 COMMAND_LEASE_SECONDS = 12.0
 CLIENT_RESPONSE_TIMEOUT_SECONDS = 18.0
 TERMINAL_POLL_TIMEOUT_SECONDS = 8.0
@@ -322,8 +326,14 @@ def _terminal_poll(
                     session["last_seen"] = now
                     return (_success(request_id, "poll", item.get("request")), True)
 
-            # Heartbeats refresh last_seen on a fixed interval; empty polls
-            # do not mutate JSON state or write the connection row.
+            # The EA long-polls continuously. Treat an authenticated poll
+            # as liveness evidence too, but persist it only at a bounded
+            # cadence. Heartbeat delivery can be delayed by a busy terminal
+            # event loop or a long-running WebRequest.
+            last_seen = float(session.get("last_seen") or 0)
+            if now - last_seen >= SESSION_POLL_TOUCH_INTERVAL_SECONDS:
+                session["last_seen"] = now
+                return (_success(request_id, "poll", None), True)
             return (_success(request_id, "poll", None), False)
 
         result = store.mutate(apply)
