@@ -979,7 +979,7 @@ def issue_recipient_grant(
                 "recipient_registration_id": registration.registration_id if registration is not None else None,
                 "registration_version": recipient_binding.get("registration_version"),
                 "attestation_sha256": recipient_binding.get("attestation_sha256"),
-                "attestation_event_id": recipient_binding.get("attestation_event_id"),
+                "attestation_event_id": UUID(str(recipient_binding["attestation_event_id"])) if recipient_binding.get("attestation_event_id") else None,
                 "token_sha256": token_hash,
                 "actor_user_id": actor_user_id,
                 "request_fingerprint": request_fingerprint,
