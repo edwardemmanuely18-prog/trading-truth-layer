@@ -29,7 +29,7 @@ BEGIN
         (table_name='ttl_feedback_messages_v1' AND column_name IN
           ('message_id','feedback_id','workspace_id','author_user_id','author_kind','visibility_class','created_at'))
         OR (table_name='ttl_feedback_items_v1' AND column_name IN
-          ('feedback_id','workspace_id','submitter_user_id','public_reference'))
+          ('feedback_id','workspace_id','submitter_user_id','public_reference','allow_contact','contact_channel'))
         OR (table_name='ttl_notification_event_receipts_v2' AND column_name IN
           ('receipt_id','scope_kind','workspace_id','source_domain','source_event_id','schema_version',
            'source_event_type','source_entity_type','source_entity_id','occurred_at','actor_kind','actor_id',
