@@ -13,6 +13,11 @@ assert.ok(page.includes('providerKey === "metatrader4" || providerKey === "mt4"'
 assert.ok(page.includes("<MT4EnrollmentDesktopPanel"), "MT4 setup route must render the dedicated native bridge panel");
 assert.ok(page.includes("<MT5EnrollmentDesktopPanel"), "MT5 setup must retain its separate Windows Agent panel");
 assert.ok(page.includes('title={isCTrader ? "Create cTrader connection" : isMT5 ? "Create MetaTrader 5 connection" : "Create MetaTrader 4 connection"}'), "setup title must distinguish all supported desktop paths");
+assert.ok(page.includes('useState(isMT4 ? "MT4 Demo" : "")'), "MT4 Demo must be the default connection label");
+assert.ok(page.includes('currentName === "mt4 demo" || currentName === "mt4 live"'), "environment changes must only adjust an untouched suggested MT4 label");
+assert.ok(page.includes('value === "demo" ? "MT4 Demo" : "MT4 Live"'), "MT4 environment selection must keep suggested names in sync");
+assert.ok(page.includes('onChange={() => changeEnvironment("demo")}'), "Demo selection must use the name-aware environment handler");
+assert.ok(page.includes('onChange={() => changeEnvironment("live")}'), "Live selection must use the name-aware environment handler");
 
 assert.ok(panel.includes('provider: "MetaTrader 4"'), "MT4 creation must use canonical provider identity");
 assert.ok(panel.includes("credentials: {}"), "MT4 creation must not collect or transmit broker credentials");
