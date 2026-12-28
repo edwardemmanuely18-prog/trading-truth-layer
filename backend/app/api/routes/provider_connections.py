@@ -95,6 +95,7 @@ from app.services.evidence_acquisition.desktop_trading_engine.adapters.mt5_adapt
 from app.services.evidence_acquisition.desktop_trading_engine.adapters.bridges.mt5_bridge import MT5BridgeError
 
 from app.services.evidence_acquisition.desktop_trading_engine.adapters.bridges.mt4_bridge import MT4BridgeError
+from app.services.evidence_acquisition.desktop_trading_engine.exceptions import SynchronizationError
 
 from app.services.provider_connections.models import (
     DesktopConnectionCreateResponse,
@@ -1950,6 +1951,62 @@ def _enqueue_mt5_agent_acquisition(
 )
 
 @with_workspace_rls_context
+def _provider_sync_root_cause(exc: BaseException) -> BaseException:
+    """Unwrap UEA synchronization wrappers to the original provider failure."""
+    current: BaseException = exc
+    seen: set[int] = set()
+    for _ in range(6):
+        if id(current) in seen:
+            break
+        seen.add(id(current))
+        cause = getattr(current, "cause", None) or current.__cause__ or current.__context__
+        if not isinstance(cause, BaseException):
+            break
+        current = cause
+    return current
+
+
+def _provider_sync_http_exception(exc: BaseException) -> HTTPException:
+    """Translate a provider/UEA failure into a stable API response."""
+    cause = _provider_sync_root_cause(exc)
+    if isinstance(cause, MT5BridgeError):
+        code = str(cause).split(":", 1)[0].strip()
+        if code == "MT5_TERMINAL_NOT_CONNECTED":
+            return HTTPException(
+                status_code=409,
+                detail={
+                    "code": "mt5_terminal_not_connected",
+                    "message": (
+                        "The MT5 terminal is not currently online for this connection. "
+                        "Keep the authenticated terminal open with its personalized TTLBridge "
+                        "Expert Advisor attached, then retry synchronization."
+                    ),
+                },
+            )
+        return HTTPException(
+            status_code=503,
+            detail={
+                "code": "mt5_bridge_unavailable",
+                "message": "The MT5 bridge could not complete the requested operation. Retry after the terminal reconnects.",
+            },
+        )
+    if isinstance(cause, MT4BridgeError):
+        return HTTPException(
+            status_code=409,
+            detail={
+                "code": "mt4_bridge_unavailable",
+                "message": "The MT4 terminal could not complete the requested operation. Check that the authenticated terminal and Expert Advisor are running.",
+            },
+        )
+    return HTTPException(
+        status_code=503,
+        detail={
+            "code": "provider_synchronization_failed",
+            "message": "Provider synchronization could not complete. Check the connection and retry.",
+        },
+    )
+
+
 def synchronize_connection(
     workspace_id: int,
     connection_id: str,
@@ -2023,10 +2080,7 @@ def synchronize_connection(
             operation_id=operation_id,
             failed=True,
         )
-        raise HTTPException(
-            status_code=503,
-            detail={"code": "mt5_bridge_unavailable", "message": str(exc)},
-        ) from None
+        raise _provider_sync_http_exception(exc) from None
     except MT4BridgeError as exc:
         _record_provider_sync_notification(
             db,
@@ -2037,7 +2091,18 @@ def synchronize_connection(
             operation_id=operation_id,
             failed=True,
         )
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+        raise _provider_sync_http_exception(exc) from None
+    except SynchronizationError as exc:
+        _record_provider_sync_notification(
+            db,
+            workspace_id=workspace_id,
+            connection_id=connection_id,
+            connection_context=connection_context,
+            result={"synchronization_id": operation_id},
+            operation_id=operation_id,
+            failed=True,
+        )
+        raise _provider_sync_http_exception(exc) from None
     except CTraderReauthorizationRequired as exc:
         _record_provider_sync_notification(
             db,
