@@ -5065,6 +5065,8 @@ export interface EvidenceAcquisitionOverview {
     };
     providers: {
         total: number;
+        catalogue_total: number;
+        configured_provider_types: number;
         certified: number;
         active: number;
         synchronizing: number;
