@@ -47,15 +47,20 @@ def test_registry_service_binds_workspace_audience_verification_and_append_only_
     assert "SUSPENDED" in service and "REVOKED" in service
 
 
-def test_grant_issue_requires_exact_verified_workspace_registration_and_is_idempotent():
+def test_external_grant_issue_requires_independent_attestation_and_exact_workspace_registration():
     service = _read("backend/app/services/public_trust_layer_v2/services/publication_governance_service.py")
     issue = service.split("def issue_recipient_grant(", 1)[1].split("def revoke_recipient_grant(", 1)[0]
     assert "PTLWorkspaceRecipientRegistrationV2.workspace_id == workspace_id" in issue
-    assert 'PTLWorkspaceRecipientRegistrationV2.lifecycle_state == "VERIFIED"' in issue
+    assert 'PTLWorkspaceRecipientRegistrationV2.lifecycle_state.in_(("PENDING_VERIFICATION", "VERIFIED"))' in issue
     assert 'PTLWorkspaceRecipientRegistrationV2.audience_class == snapshot.audience_class' in issue
+    assert "attest_recipient_registration_for_grant(" in issue
+    assert "recipient_identity_attested is not True" in issue
+    assert "recipient_attestation_reason" in issue
+    assert "attestation_sha256" in issue and "attestation_event_id" in issue
     assert "verified_by_user_id != PTLWorkspaceRecipientRegistrationV2.created_by_user_id" in issue
-    assert "suspended_at.is_(None)" in issue
-    assert "revoked_at.is_(None)" in issue
+    assert "suspended_at.is_(None)" in issue and "revoked_at.is_(None)" in issue
+    assert '"recipient_attestation_sha256": recipient_binding.get("attestation_sha256")' in issue
+    assert '"recipient_attestation_event_id": recipient_binding.get("attestation_event_id")' in issue
     assert "request_fingerprint" in issue
     assert '"idempotent_replay": True' in issue
     assert '"recipient_token": None' in issue
