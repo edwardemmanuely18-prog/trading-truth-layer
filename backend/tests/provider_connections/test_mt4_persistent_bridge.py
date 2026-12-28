@@ -12,7 +12,10 @@ from app.services.evidence_acquisition.desktop_trading_engine.adapters.bridges i
 from app.services.evidence_acquisition.desktop_trading_engine.adapters.bridges.mt4_bridge import MT4Bridge
 from app.services.provider_connections.bridge_artifact_generator import render_mql4_bridge
 from app.services.provider_connections.models import DesktopConnectionCreateResponse
-from app.services.provider_connections.service import _mt4_connection_bridge_endpoint
+from app.services.provider_connections.service import (
+    ProviderConnectionsService,
+    _mt4_connection_bridge_endpoint,
+)
 
 
 class _Store:
@@ -314,6 +317,46 @@ def test_mt4_client_transport_carries_exact_connection_identity_without_broker_s
     assert "password" not in message["payload"]
 
 
+
+
+def test_mt4_create_replay_resolves_corrected_display_name_to_existing_immutable_id():
+    existing = SimpleNamespace(
+        id="2:MetaTrader 4:MT4 Deno",
+        workspace_id=2,
+        provider="MetaTrader 4",
+        connection_name="MT4 Demo",
+        engine="desktop_trading_engine",
+        environment=SimpleNamespace(value="demo"),
+        configuration={
+            "synchronization_profile": "complete_verification",
+            "evidence_categories": ["trades", "positions", "account"],
+            "provider_source_context_id": "psc:existing-mt4-source",
+        },
+        status="connected",
+    )
+
+    class _Persistence:
+        def workspace_connections(self, workspace_id):
+            assert workspace_id == 2
+            return [existing]
+
+    service = object.__new__(ProviderConnectionsService)
+    service.persistence = _Persistence()
+
+    resolved = service._find_existing_connection_for_create(
+        workspace_id=2,
+        connection_id="2:MetaTrader 4:MT4 Demo",
+        provider="MetaTrader 4",
+        connection_name="MT4 Demo",
+        engine="desktop_trading_engine",
+        environment="demo",
+        synchronization_profile="complete_verification",
+        evidence_categories=["trades", "positions", "account"],
+    )
+
+    assert resolved is existing
+    assert resolved.id == "2:MetaTrader 4:MT4 Deno"
+    assert resolved.connection_name == "MT4 Demo"
 
 def test_mt4_display_name_is_separate_from_immutable_connection_identity():
     template = """#property strict
