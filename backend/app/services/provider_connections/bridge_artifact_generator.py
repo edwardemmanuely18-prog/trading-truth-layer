@@ -284,6 +284,11 @@ def render_mql4_bridge(
         )
 
         if count != 1:
+            # Preserve compatibility with older/custom templates that do
+            # not yet expose the separate human-readable label. The
+            # canonical packaged TTLBridge.mq4 includes this input.
+            if name == "ConnectionName" and count == 0:
+                continue
             raise ValueError(
                 "MT4 bridge template is missing the expected "
                 f"'{name}' input."
