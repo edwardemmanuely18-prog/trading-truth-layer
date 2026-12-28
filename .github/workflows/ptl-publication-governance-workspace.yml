@@ -42,6 +42,14 @@ on:
       - "backend/app/services/public_trust_layer_v2/services/publication_governance_service.py"
       - "backend/app/services/public_trust_layer_v2/sql/030_ptl_recipient_documentary_evidence_apply.sql"
       - "backend/app/services/public_trust_layer_v2/sql/031_ptl_recipient_documentary_evidence_postcheck_read_only.sql"
+      - "backend/app/services/public_trust_layer_v2/sql/034_ptl_recipient_approver_attestation_apply.sql"
+      - "backend/app/services/public_trust_layer_v2/sql/034_ptl_recipient_approver_attestation_preflight_read_only.sql"
+      - "backend/app/services/public_trust_layer_v2/sql/035_ptl_recipient_approver_attestation_postcheck_read_only.sql"
+      - "backend/tests/billing_v2_batch_2_4_3_7/test_ptl_d09_recipient_registry_integration.py"
+      - "frontend/tests/publicTrustLayerRecipientRegistryAcceptance.regression.mjs"
+      - "frontend/tests/publicTrustLayerRecipientRegistryFeedback.regression.mjs"
+      - "frontend/tests/publicTrustLayerRecipientRegistryIntegration.regression.mjs"
+      - "frontend/tests/publicTrustLayerRecipientRegistryUiEnhancement.regression.mjs"
       - "backend/tests/test_ptl_recipient_registry_foundation_model_contract.py"
       - "frontend/src/components/public-trust-layer/RecipientRegistryManager.tsx"
       - "frontend/src/lib/public-trust-layer-api.ts"
@@ -88,6 +96,14 @@ on:
       - "backend/app/services/public_trust_layer_v2/services/publication_governance_service.py"
       - "backend/app/services/public_trust_layer_v2/sql/030_ptl_recipient_documentary_evidence_apply.sql"
       - "backend/app/services/public_trust_layer_v2/sql/031_ptl_recipient_documentary_evidence_postcheck_read_only.sql"
+      - "backend/app/services/public_trust_layer_v2/sql/034_ptl_recipient_approver_attestation_apply.sql"
+      - "backend/app/services/public_trust_layer_v2/sql/034_ptl_recipient_approver_attestation_preflight_read_only.sql"
+      - "backend/app/services/public_trust_layer_v2/sql/035_ptl_recipient_approver_attestation_postcheck_read_only.sql"
+      - "backend/tests/billing_v2_batch_2_4_3_7/test_ptl_d09_recipient_registry_integration.py"
+      - "frontend/tests/publicTrustLayerRecipientRegistryAcceptance.regression.mjs"
+      - "frontend/tests/publicTrustLayerRecipientRegistryFeedback.regression.mjs"
+      - "frontend/tests/publicTrustLayerRecipientRegistryIntegration.regression.mjs"
+      - "frontend/tests/publicTrustLayerRecipientRegistryUiEnhancement.regression.mjs"
       - "backend/tests/test_ptl_recipient_registry_foundation_model_contract.py"
       - "frontend/src/components/public-trust-layer/RecipientRegistryManager.tsx"
       - "frontend/src/lib/public-trust-layer-api.ts"
@@ -120,7 +136,7 @@ jobs:
         env:
           # Import-time settings require a URL, but these policy tests do not connect to a database.
           DATABASE_URL: postgresql+psycopg://ci:ci@127.0.0.1:5432/ttl_ci_test
-        run: python -m pytest -q tests/test_ptl_report_publication_review_v2.py tests/test_public_report_verification_v2.py tests/artifact_integrity_v2/test_signing.py tests/test_a0_3_route_policy_registry.py tests/test_ptl_recipient_registry_foundation_model_contract.py app/services/public_trust_layer_v2/tests/test_ptl_recipient_file_access_governance_contract.py
+        run: python -m pytest -q tests/test_ptl_report_publication_review_v2.py tests/test_public_report_verification_v2.py tests/artifact_integrity_v2/test_signing.py tests/test_a0_3_route_policy_registry.py tests/test_ptl_recipient_registry_foundation_model_contract.py tests/billing_v2_batch_2_4_3_7/test_ptl_d09_recipient_registry_integration.py app/services/public_trust_layer_v2/tests/test_ptl_recipient_file_access_governance_contract.py
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -143,7 +159,12 @@ jobs:
 
       - name: Run recipient documentary evidence frontend regression
         working-directory: frontend
-        run: node tests/recipientRegistryDocumentaryEvidence.regression.mjs
+        run: |
+          node tests/recipientRegistryDocumentaryEvidence.regression.mjs
+          node tests/publicTrustLayerRecipientRegistryAcceptance.regression.mjs
+          node tests/publicTrustLayerRecipientRegistryFeedback.regression.mjs
+          node tests/publicTrustLayerRecipientRegistryIntegration.regression.mjs
+          node tests/publicTrustLayerRecipientRegistryUiEnhancement.regression.mjs
 
       - name: Lint changed PTL components and API
         working-directory: frontend
