@@ -197,11 +197,6 @@ def account_pillar_mappings_for_claim(claim: Any) -> tuple[dict[str, Any], ...]:
     return tuple(mappings)
 
 
-def account_pillar_numbers_for_claim_type(claim_type: Any) -> tuple[int, ...]:
-    """Return potential candidates only; never use for final Account attribution."""
-    return ACCOUNT_CLAIM_TYPE_PILLAR_MAPPING.get(_token(claim_type), ())
-
-
 
 
 def safe_account_claim_projection(
