@@ -306,7 +306,7 @@ BEGIN
     RAISE EXCEPTION 'NOTIFICATIONS_PLATFORM_PUBLISHER_REQUIRED_ID_MISSING' USING ERRCODE='22023';
   END IF;
 
-  SELECT i.feedback_id,i.workspace_id,i.public_reference,i.feedback_type_code,i.workflow_status
+  SELECT i.feedback_id,i.workspace_id,i.submitter_user_id,i.public_reference,i.feedback_type_code,i.workflow_status
     INTO v_item
     FROM public.ttl_feedback_items_v1 i
    WHERE i.feedback_id=p_feedback_id;
