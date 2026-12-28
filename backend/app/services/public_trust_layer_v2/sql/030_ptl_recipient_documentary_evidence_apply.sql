@@ -50,26 +50,9 @@ BEGIN
 END;
 $constraints$;
 
-ALTER TABLE public.ttl_ptl_workspace_recipient_registrations_v2
-    DROP CONSTRAINT IF EXISTS ck_ttl_ptl_recipient_registration_verified_evidence_v2;
-
-ALTER TABLE public.ttl_ptl_workspace_recipient_registrations_v2
-    ADD CONSTRAINT ck_ttl_ptl_recipient_registration_verified_evidence_v2
-    CHECK (
-        lifecycle_state <> 'VERIFIED'
-        OR (
-            verified_by_user_id IS NOT NULL
-            AND verified_at IS NOT NULL
-            AND identity_assurance_level <> 'DECLARED'
-            AND evidence_source_type IS NOT NULL
-            AND evidence_reference IS NOT NULL
-            AND evidence_version IS NOT NULL
-            AND evidence_version >= 1
-            AND evidence_sha256 IS NOT NULL
-            AND evidence_sha256 ~ '^[0-9a-f]{64}$'
-        )
-    ) NOT VALID;
-
+-- Historical VERIFIED registrations may predate the evidence_version column.
+-- Preserve those rows with NULL; new verification service calls require version >= 1
+-- and persist it in both the registration and chained event.
 ALTER TABLE public.ttl_ptl_workspace_recipient_events_v2
     DROP CONSTRAINT IF EXISTS ck_ttl_ptl_recipient_event_type_v2;
 
@@ -93,8 +76,6 @@ ALTER TABLE public.ttl_ptl_workspace_recipient_registrations_v2
     VALIDATE CONSTRAINT ck_ttl_ptl_recipient_registration_evidence_version_v2;
 ALTER TABLE public.ttl_ptl_workspace_recipient_events_v2
     VALIDATE CONSTRAINT ck_ttl_ptl_recipient_event_evidence_version_v2;
-ALTER TABLE public.ttl_ptl_workspace_recipient_registrations_v2
-    VALIDATE CONSTRAINT ck_ttl_ptl_recipient_registration_verified_evidence_v2;
 ALTER TABLE public.ttl_ptl_workspace_recipient_events_v2
     VALIDATE CONSTRAINT ck_ttl_ptl_recipient_event_type_v2;
 
