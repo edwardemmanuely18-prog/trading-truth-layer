@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import inspect
+import json
 from types import SimpleNamespace
 
 from fastapi.routing import APIRoute
 from sqlalchemy import and_
 from sqlalchemy.dialects import postgresql
+from sqlalchemy.sql import column
 
 from app.api.routes import ptl_account_intelligence_v2 as route
 
@@ -58,20 +60,9 @@ def test_account_evidence_scope_requires_exact_workspace_provider_platform_accou
     filters = route._account_evidence_scope_filters(1, account)
     assert filters is not None
 
-    statement = str(
-        and_(*filters).compile(
-            dialect=postgresql.dialect(),
-            compile_kwargs={"literal_binds": False},
-        )
-    )
-    literal_statement = str(
-        and_(*filters).compile(
-            dialect=postgresql.dialect(),
-            compile_kwargs={"literal_binds": True},
-        )
-    )
-    lowered = statement.lower()
-    literal_lowered = literal_statement.lower()
+    compiled = and_(*filters).compile(dialect=postgresql.dialect())
+    statement = str(compiled).lower()
+    parameter_values = json.dumps(list(compiled.params.values()), default=str).lower()
     assert "workspace_id" in lowered
     assert "broker_account_id" in lowered
     assert "provider_name" in lowered
@@ -82,11 +73,11 @@ def test_account_evidence_scope_requires_exact_workspace_provider_platform_accou
         dialect=postgresql.dialect(),
         compile_kwargs={"literal_binds": True},
     )).lower()
-    assert "institutional_profile_id" in literal_lowered
-    assert "institutional_source_connection_id" in literal_lowered
-    assert "source_node_id" in literal_lowered
-    assert "psc_id" in literal_lowered
-    assert "'environment'" in literal_lowered
+    assert "institutional_profile_id" in parameter_values
+    assert "institutional_source_connection_id" in parameter_values
+    assert "source_node_id" in parameter_values
+    assert "psc_id" in parameter_values
+    assert "environment" in parameter_values
     assert "48298956" in str(and_(*filters).compile(
         dialect=postgresql.dialect(),
         compile_kwargs={"literal_binds": True},
@@ -124,7 +115,7 @@ def test_account_evidence_value_projection_returns_available_conflict_and_missin
     class FakeUnion:
         def subquery(self):
             return SimpleNamespace(
-                c=SimpleNamespace(candidate_value=object(), canonical_evidence_id=object())
+                c=SimpleNamespace(candidate_value=column("candidate_value"), canonical_evidence_id=column("canonical_evidence_id"))
             )
 
     class FinalQuery:
