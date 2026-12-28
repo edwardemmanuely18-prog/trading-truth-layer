@@ -138,10 +138,12 @@ export default function RecipientRegistryManager({
   const [busyId, setBusyId] = useState<string | null>(null);  const createInFlightRef = useRef(false);
 
   const onChangeRef = useRef(onChange);
+  const onRegistrationSelectRef = useRef(onRegistrationSelect);
 
   useEffect(() => {
     onChangeRef.current = onChange;
-  }, [onChange]);
+    onRegistrationSelectRef.current = onRegistrationSelect;
+  }, [onChange, onRegistrationSelect]);
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -149,7 +151,7 @@ export default function RecipientRegistryManager({
     setRegistrations([]);
     setLoadError(null);
     onChangeRef.current("");
-    onRegistrationSelect?.(null);
+    onRegistrationSelectRef.current?.(null);
     try {
       const result = await listPTLRecipientRegistrations(workspaceId);
       setRegistrations(Array.isArray(result.items) ? result.items : []);
@@ -164,7 +166,7 @@ export default function RecipientRegistryManager({
     } finally {
       setLoading(false);
     }
-  }, [workspaceId, onRegistrationSelect]);
+  }, [workspaceId]);
 
   useEffect(() => {
     void refresh();
@@ -200,9 +202,9 @@ export default function RecipientRegistryManager({
   useEffect(() => {
     if (value && (!registryAvailable || !eligible.some((registration) => registration.recipient_reference === value))) {
       onChangeRef.current("");
-      onRegistrationSelect?.(null);
+      onRegistrationSelectRef.current?.(null);
     }
-  }, [eligible, registryAvailable, value, onRegistrationSelect]);
+  }, [eligible, registryAvailable, value]);
 
   const registrationCountLabel = loading
     ? "Loading registrations..."
@@ -613,7 +615,7 @@ export default function RecipientRegistryManager({
               const nextReference = event.target.value;
               const selected = eligible.find((registration) => registration.recipient_reference === nextReference) ?? null;
               onChange(nextReference);
-              onRegistrationSelect?.(selected);
+              onRegistrationSelectRef.current?.(selected);
             }}
             disabled={!registryAvailable || loading || !audienceClass || audienceClass === "INTERNAL_USER"}
             className={inputClass}
