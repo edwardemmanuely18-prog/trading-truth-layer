@@ -1753,14 +1753,14 @@ function PTLAccountPillarProfileWorkspace({
   claimsUnavailable: boolean;
 }) {
   const directoryHref = getPTLPillarDirectoryHref(workspaceId, subjectId);
-  const subjectHref = `/workspace/${workspaceId}/public-trust-layer/institutional-profile-access/${encodeURIComponent(subjectId)}`;
+  const subjectHref = \`/workspace/\${workspaceId}/public-trust-layer/institutional-profile-access/\${encodeURIComponent(subjectId)}\`;
   const pillarProjection = projection?.pillars.find((item) => item.pillar_number === pillar.pillar_number) ?? null;
   const directClaims = pillarProjection?.claims ?? [];
   const contextualClaims = pillarProjection?.contextual_claims ?? [];
   const account = projection?.account ?? null;
   const [selectedKey, setSelectedKey] = useState("");
   const selectedClaim = directClaims.find((claim) =>
-    `${claim.claim_id ?? ""}:${claim.version_number}` === selectedKey
+    \`\${claim.claim_id ?? ""}:\${claim.version_number}\` === selectedKey
   ) ?? directClaims[0] ?? null;
   const selectedClaimId = selectedClaim?.claim_id ?? null;
   const selectedVersion = selectedClaim?.version_number ?? null;
@@ -1787,9 +1787,10 @@ function PTLAccountPillarProfileWorkspace({
     governance: PTLAccountClaimVersionGovernance | null;
     errors: string[];
   } | null>(null);
-  const evidenceKey = `${workspaceId}:${subjectId}`;
+
+  const evidenceKey = \`\${workspaceId}:\${subjectId}\`;
   const claimKey = selectedClaimId && selectedVersion
-    ? `${workspaceId}:${subjectId}:${pillar.pillar_number}:${selectedClaimId}:${selectedVersion}`
+    ? \`\${workspaceId}:\${subjectId}:\${pillar.pillar_number}:\${selectedClaimId}:\${selectedVersion}\`
     : "";
 
   useEffect(() => {
@@ -1819,66 +1820,78 @@ function PTLAccountPillarProfileWorkspace({
       setClaimState(null);
       return () => { active = false; };
     }
+
     setClaimState({
-      key: claimKey, loading: true, analytics: null, dependencies: null, market: null,
-      events: null, investigations: null, investigationTimeline: null, assurance: null,
-      governance: null, errors: [],
+      key: claimKey,
+      loading: true,
+      analytics: null,
+      dependencies: null,
+      market: null,
+      events: null,
+      investigations: null,
+      investigationTimeline: null,
+      assurance: null,
+      governance: null,
+      errors: [],
     });
+
+    const tasks = [
+      getPTLAccountClaimVersionAnalytics(workspaceId, subjectId, pillar.pillar_number, selectedClaimId, selectedVersion),
+      getPTLAccountClaimVersionEvidenceDependencies(workspaceId, subjectId, pillar.pillar_number, selectedClaimId, selectedVersion),
+      getPTLAccountClaimVersionMarketContext(workspaceId, subjectId, pillar.pillar_number, selectedClaimId, selectedVersion),
+      getPTLAccountClaimVersionEventsTimeline(workspaceId, subjectId, pillar.pillar_number, selectedClaimId, selectedVersion, 100),
+      getPTLAccountClaimVersionAssurance(workspaceId, subjectId, pillar.pillar_number, selectedClaimId, selectedVersion),
+      getPTLAccountClaimVersionGovernance(workspaceId, subjectId, pillar.pillar_number, selectedClaimId, selectedVersion),
+    ] as const;
 
     void Promise.allSettled(tasks).then((results) => {
       if (!active) return;
       const errors = results.flatMap((result, index) => result.status === "rejected"
-        ? [`Section request ${index + 1}: ${result.reason instanceof Error ? result.reason.message : "unavailable"}`]
+        ? [\`Section request \${index + 1}: \${result.reason instanceof Error ? result.reason.message : "unavailable"}\`]
         : []);
-      const exact = <T extends { workspace_id: number; subject_id: string; claim: { claim_id: number; version_number: number; pillar_number: number } }>(
-        result: PromiseSettledResult<T>,
-      ): T | null => result.status === "fulfilled" &&
-        result.value.workspace_id === workspaceId &&
-        result.value.subject_id === subjectId &&
-        result.value.claim.claim_id === selectedClaimId &&
-        result.value.claim.version_number === selectedVersion &&
-        result.value.claim.pillar_number === pillar.pillar_number
-        ? result.value : null;
-      const events = results[3].status === "fulfilled" &&
-        results[3].value.workspace_id === workspaceId &&
-        results[3].value.subject_id === subjectId &&
-        results[3].value.claim.claim_id === selectedClaimId &&
-        results[3].value.claim.version_number === selectedVersion &&
-        results[3].value.claim.pillar_number === pillar.pillar_number
-        ? results[3].value : null;
+      const isExact = (value: { workspace_id: number; subject_id: string; claim: { claim_id: number; version_number: number; pillar_number: number } }) =>
+        value.workspace_id === workspaceId &&
+        value.subject_id === subjectId &&
+        value.claim.claim_id === selectedClaimId &&
+        value.claim.version_number === selectedVersion &&
+        value.claim.pillar_number === pillar.pillar_number;
+      const analytics = results[0].status === "fulfilled" && isExact(results[0].value) ? results[0].value : null;
+      const dependencies = results[1].status === "fulfilled" && isExact(results[1].value) ? results[1].value : null;
+      const market = results[2].status === "fulfilled" && isExact(results[2].value) ? results[2].value : null;
+      const events = results[3].status === "fulfilled" && isExact(results[3].value) ? results[3].value : null;
+      const assurance = results[4].status === "fulfilled" && isExact(results[4].value) ? results[4].value : null;
+      const governance = results[5].status === "fulfilled" && isExact(results[5].value) ? results[5].value : null;
       setClaimState({
         key: claimKey,
         loading: false,
-        analytics: exact(results[0] as PromiseSettledResult<PTLAccountClaimVersionAnalytics>),
-        dependencies: exact(results[1] as PromiseSettledResult<PTLAccountClaimVersionEvidenceDependencies>),
-        market: results[2].status === "fulfilled" &&
-          results[2].value.workspace_id === workspaceId &&
-          results[2].value.subject_id === subjectId &&
-          results[2].value.claim.claim_id === selectedClaimId &&
-          results[2].value.claim.version_number === selectedVersion &&
-          results[2].value.claim.pillar_number === pillar.pillar_number
-          ? results[2].value : null,
+        analytics,
+        dependencies,
+        market,
         events,
         investigations: null,
         investigationTimeline: null,
-        assurance: exact(results[4] as PromiseSettledResult<PTLAccountClaimVersionAssurance>),
-        governance: exact(results[5] as PromiseSettledResult<PTLAccountClaimVersionGovernance>),
+        assurance,
+        governance,
         errors,
       });
     });
+
     return () => { active = false; };
   }, [workspaceId, subjectId, pillar.pillar_number, selectedClaimId, selectedVersion, claimKey]);
 
   useEffect(() => {
     let active = true;
     if (
-      !selectedClaimId || !selectedVersion || !claimKey ||
+      !selectedClaimId ||
+      !selectedVersion ||
+      !claimKey ||
       !appliedInvestigation ||
       appliedInvestigation.claimKey !== claimKey ||
       appliedInvestigation.purpose.trim().length < 8
     ) {
       return () => { active = false; };
     }
+
     void Promise.allSettled([
       getPTLAccountClaimVersionInvestigations(
         workspaceId, subjectId, pillar.pillar_number, selectedClaimId, selectedVersion, appliedInvestigation.purpose,
@@ -1894,10 +1907,8 @@ function PTLAccountPillarProfileWorkspace({
         value.claim.claim_id === selectedClaimId &&
         value.claim.version_number === selectedVersion &&
         value.claim.pillar_number === pillar.pillar_number;
-      const investigations = casesResult.status === "fulfilled" && isExact(casesResult.value)
-        ? casesResult.value : null;
-      const investigationTimeline = timelineResult.status === "fulfilled" && isExact(timelineResult.value)
-        ? timelineResult.value : null;
+      const investigations = casesResult.status === "fulfilled" && isExact(casesResult.value) ? casesResult.value : null;
+      const investigationTimeline = timelineResult.status === "fulfilled" && isExact(timelineResult.value) ? timelineResult.value : null;
       const errors = [
         ...(casesResult.status === "rejected" ? [
           casesResult.reason instanceof Error ? casesResult.reason.message : "The authorized IIS case projection is unavailable.",
@@ -1910,38 +1921,45 @@ function PTLAccountPillarProfileWorkspace({
         ...current,
         investigations,
         investigationTimeline,
-        errors: [...current.errors, ...errors],
+        errors: uniqueMessages([...current.errors, ...errors]),
       } : current);
     });
-    return () => { active = false; };
-  }, [
-    workspaceId, subjectId, pillar.pillar_number, selectedClaimId, selectedVersion,
-    claimKey, appliedInvestigation,
-  ]);
 
+    return () => { active = false; };
+  }, [workspaceId, subjectId, pillar.pillar_number, selectedClaimId, selectedVersion, claimKey, appliedInvestigation]);
 
   const evidence = evidenceState.key === evidenceKey ? evidenceState.value : null;
   const currentClaimState = claimState?.key === claimKey ? claimState : null;
-  const selectedClaimName = selectedClaim?.name ?? "No direct Account claim selected";
   const evidenceTypes = evidence?.evidence_types ?? [];
   const coverage = evidence?.section_coverage ?? {};
+  const registryReferences = evidence?.evidence_references ?? [];
   const selectedAnalytics = detailRecord(currentClaimState?.analytics?.analytics);
   const das = detailRecord(selectedAnalytics.das);
   const tps = detailRecord(selectedAnalytics.tps);
   const dependencyEvidence = detailRecord(currentClaimState?.dependencies?.evidence);
-  const dependencies = detailRecord(currentClaimState?.dependencies?.dependencies);
   const assurance = detailRecord(currentClaimState?.assurance?.assurance);
   const cei = detailRecord(currentClaimState?.assurance?.claim_evidence_intelligence);
   const tvs = detailRecord(currentClaimState?.assurance?.tvs_verification);
+  const market = detailRecord(currentClaimState?.market?.market_context);
   const governance = currentClaimState?.governance;
   const investigationRows = currentClaimState?.investigations?.investigations ?? [];
   const temporalRows = currentClaimState?.investigationTimeline?.investigations ?? [];
   const eventRows = currentClaimState?.events?.events ?? [];
-  const evidenceRefs = Array.isArray(dependencyEvidence.references) ? dependencyEvidence.references as Array<Record<string, unknown>> : [];
+  const claimEvidenceReferences = Array.isArray(dependencyEvidence.references)
+    ? dependencyEvidence.references as Array<Record<string, unknown>>
+    : [];
   const coverageLabel = (key: string) => {
     const item = detailRecord(coverage[key]);
-    return `${Number(item.record_count ?? 0)} records · ${item.availability === "AVAILABLE" ? "Available" : "Not found"}`;
+    return \`\${Number(item.record_count ?? 0)} records · \${item.availability === "AVAILABLE" ? "Available" : "Not found"}\`;
   };
+  const providerSettings = evidence?.provider_account_configuration ?? null;
+  const providerSettingRows = providerSettings ? [
+    ["Margin mode", providerSettings.margin_mode],
+    ["Leverage", providerSettings.leverage],
+    ["Limited-risk account", providerSettings.limited_risk],
+    ["French-risk flag", providerSettings.french_risk],
+    ["Provider account access rights", providerSettings.provider_access_rights],
+  ] as const : [];
 
   return (
     <div className="space-y-5">
@@ -1974,7 +1992,7 @@ function PTLAccountPillarProfileWorkspace({
 
       <nav aria-label="Six Account pillar profile sections" className="sticky top-0 z-20 flex gap-1 overflow-x-auto rounded-xl border border-slate-200 bg-white/95 p-1.5 shadow-sm backdrop-blur">
         {PTL_PILLAR_PROFILE_SECTIONS.map((section) => (
-          <a key={section.id} href={`#account-${section.id}`} className="shrink-0 rounded-lg px-3 py-2 text-[10px] font-semibold text-slate-600 hover:bg-slate-100 hover:text-slate-950">{section.number} · {section.title}</a>
+          <a key={section.id} href={\`#account-\${section.id}\`} className="shrink-0 rounded-lg px-3 py-2 text-[10px] font-semibold text-slate-600 hover:bg-slate-100 hover:text-slate-950">{section.number} · {section.title}</a>
         ))}
       </nav>
 
@@ -1983,9 +2001,9 @@ function PTLAccountPillarProfileWorkspace({
         <h2 className="mt-1 text-base font-semibold text-slate-950">{pillar.title}</h2>
         <p className="mt-1 text-xs leading-5 text-slate-600">{pillar.example_claim_question}</p>
         <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          <div className="rounded-xl border border-slate-200 p-3"><div className="text-[9px] font-bold uppercase text-slate-500">Account identity</div><div className="mt-1 text-xs font-semibold text-slate-950">{account?.workspace_account_id ?? subject.workspace_account_id ?? "Not linked"}</div></div>
-          <div className="rounded-xl border border-slate-200 p-3"><div className="text-[9px] font-bold uppercase text-slate-500">Provider / platform</div><div className="mt-1 text-xs font-semibold text-slate-950">{account ? `${account.provider_name} · ${account.platform ?? "Platform not reported"}` : "Not reported"}</div></div>
-          <div className="rounded-xl border border-slate-200 p-3"><div className="text-[9px] font-bold uppercase text-slate-500">Environment / identity</div><div className="mt-1 text-xs font-semibold text-slate-950">{account ? `${displayLabel(account.environment)} · ${displayLabel(account.identity_state)}` : "Not reported"}</div></div>
+          <div className="rounded-xl border border-slate-200 p-3"><div className="text-[9px] font-bold uppercase text-slate-500">Canonical Account</div><div className="mt-1 text-xs font-semibold text-slate-950">{account ? "Linked" : subject.workspace_account_id ? "Linked" : "Not linked"}</div></div>
+          <div className="rounded-xl border border-slate-200 p-3"><div className="text-[9px] font-bold uppercase text-slate-500">Provider / platform</div><div className="mt-1 text-xs font-semibold text-slate-950">{account ? \`\${account.provider_name} · \${account.platform ?? "Platform not reported"}\` : "Not reported"}</div></div>
+          <div className="rounded-xl border border-slate-200 p-3"><div className="text-[9px] font-bold uppercase text-slate-500">Environment / identity</div><div className="mt-1 text-xs font-semibold text-slate-950">{account ? \`\${displayLabel(account.environment)} · \${displayLabel(account.identity_state)}\` : "Not reported"}</div></div>
           <div className="rounded-xl border border-slate-200 p-3"><div className="text-[9px] font-bold uppercase text-slate-500">Provider reference</div><div className="mt-1 text-xs font-semibold text-slate-950">{account?.provider_account_reference_masked ?? "Not reported"}</div></div>
         </div>
         <div className="mt-4 grid gap-2 sm:grid-cols-3">
@@ -2000,23 +2018,22 @@ function PTLAccountPillarProfileWorkspace({
       <section id="account-analytics" className="scroll-mt-28 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
         <div className="text-[9px] font-bold uppercase tracking-[0.14em] text-blue-700">02 · Analytics</div>
         <h2 className="mt-1 text-base font-semibold text-slate-950">Account-scoped analytical outputs</h2>
-        {selectedClaim ? <p className="mt-1 text-xs text-slate-600">Canonical claim {selectedClaim.claim_number ?? selectedClaim.claim_id} · {selectedClaimName} · v{selectedVersion}</p> : <p className="mt-2 text-xs text-slate-600">No direct Account-scoped claim is mapped to this pillar yet.</p>}
+        {selectedClaim ? <p className="mt-1 text-xs text-slate-600">Claim {selectedClaim.claim_number ?? selectedClaim.claim_id} · {selectedClaim.name} · v{selectedVersion}</p> : <p className="mt-2 text-xs text-slate-600">No direct Account-scoped claim is mapped to this pillar yet. Analytics appear after a canonical claim version has a current materialization.</p>}
         {currentClaimState?.loading ? <p className="mt-3 text-xs text-slate-500">Loading exact-version DAS/TPS output…</p> : null}
         {selectedClaim ? (
           <div className="mt-3 grid gap-3 md:grid-cols-2">
             <div className="rounded-xl border border-slate-200 p-3">
               <div className="flex items-center justify-between gap-2"><strong className="text-xs">DAS</strong><StatusPill>{String(das.availability ?? "NOT_REPORTED")}</StatusPill></div>
               <p className="mt-1 text-[10px] text-slate-600">{String(das.computed_count ?? 0)} computed · {String(das.unavailable_count ?? 0)} unavailable · {String(das.insufficient_count ?? 0)} insufficient</p>
-              <p className="mt-1 text-[10px] text-slate-600">Coverage: {das.coverage_ratio == null ? "Not reported" : `${Number(das.coverage_ratio) * 100}%`}</p>
+              <p className="mt-1 text-[10px] text-slate-600">Coverage: {das.coverage_ratio == null ? "Not reported" : \`\${Number(das.coverage_ratio) * 100}%\`}</p>
             </div>
             <div className="rounded-xl border border-slate-200 p-3">
               <div className="flex items-center justify-between gap-2"><strong className="text-xs">TPS</strong><StatusPill>{String(tps.availability ?? "NOT_REPORTED")}</StatusPill></div>
-              <p className="mt-1 text-[10px] text-slate-600">Performance outputs are source-owned by TPS and shown only when materialized for this exact claim version.</p>
+              <p className="mt-1 text-[10px] text-slate-600">Source-owned performance is shown only when materialized for this exact claim version.</p>
               <p className="mt-1 text-[10px] text-slate-600">Trade count: {String(detailRecord(tps.performance).trade_count ?? "Not reported")}</p>
             </div>
           </div>
         ) : null}
-        {!currentClaimState && selectedClaim ? <StatusPill tone="amber">Analytics not loaded</StatusPill> : null}
         {Array.isArray(das.outputs) ? null : Object.entries(detailRecord(das.outputs)).slice(0, 12).map(([key, value]) => <div key={key} className="mt-2 flex justify-between gap-3 rounded-lg bg-slate-50 p-2 text-[10px]"><span>{formatPresentationText(key)}</span><strong>{summaryValue(value)}</strong></div>)}
         {Array.isArray(tps.metrics) ? tps.metrics.slice(0, 12).map((metric, index) => <div key={index} className="mt-2 flex justify-between gap-3 rounded-lg bg-slate-50 p-2 text-[10px]"><span>{summaryValue(detailRecord(metric).label ?? detailRecord(metric).name ?? detailRecord(metric).metric)}</span><strong>{summaryValue(detailRecord(metric).value)}</strong></div>) : null}
       </section>
@@ -2025,32 +2042,46 @@ function PTLAccountPillarProfileWorkspace({
         <div className="text-[9px] font-bold uppercase tracking-[0.14em] text-blue-700">03 · Events Timeline</div>
         <h2 className="mt-1 text-base font-semibold text-slate-950">Account event history</h2>
         {selectedClaim ? <StatusPill>{eventRows.length} exact claim-version events</StatusPill> : <p className="mt-2 text-xs text-slate-600">Temporal Trust events become claim-version-addressable after an Account-scoped claim is created and materialized.</p>}
-        {eventRows.slice(0, 30).map((event, index) => <div key={String(event.event_id ?? index)} className="mt-2 rounded-lg border border-slate-100 p-2"><div className="flex justify-between gap-3 text-[10px]"><strong>{formatPresentationText(event.event_type)}</strong><span>{formatPresentationText(event.timestamp_basis)}</span></div><p className="mt-1 text-[10px] text-slate-600">{formatPresentationText(event.effective_at ?? event.observed_at ?? "Time unavailable")}</p></div>)}
-        {selectedClaim && !currentClaimState?.loading && !eventRows.length ? <p className="mt-2 text-xs text-slate-500">No exact claim-version events are currently reported.</p> : null}
+        {eventRows.slice(0, 30).map((event, index) => <div key={index} className="mt-2 rounded-lg border border-slate-100 p-2"><div className="flex justify-between gap-3 text-[10px]"><strong>{formatPresentationText(event.event_type)}</strong><span>{formatPresentationText(event.timestamp_basis)}</span></div><p className="mt-1 text-[10px] text-slate-600">{formatPresentationText(event.effective_at ?? event.observed_at ?? "Time unavailable")}</p></div>)}
+        {selectedClaim && !currentClaimState?.loading && !currentClaimState?.events ? <p className="mt-2 text-xs text-slate-500">No exact claim-version Temporal Trust projection is available.</p> : null}
       </section>
 
       <section id="account-evidence-market-dependencies" className="scroll-mt-28 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
         <div className="text-[9px] font-bold uppercase tracking-[0.14em] text-blue-700">04 · Evidence, Market & Dependencies</div>
         <h2 className="mt-1 text-base font-semibold text-slate-950">Evidence Registry and source attribution</h2>
         <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
-          {evidenceTypes.map((item) => <div key={item.evidence_type} className="rounded-lg border border-slate-200 p-2"><div className="text-[9px] font-semibold uppercase text-slate-500">{formatPresentationText(item.evidence_type)}</div><div className="mt-1 text-lg font-semibold">{item.record_count}</div><div className="text-[9px] text-slate-500">{formatPresentationText(item.first_registered_at ?? "First observation not reported")}</div></div>)}
+          {evidenceTypes.map((item) => <div key={item.evidence_type} className="rounded-lg border border-slate-200 p-2"><div className="text-[9px] font-semibold uppercase text-slate-500">{formatPresentationText(item.evidence_type)}</div><div className="mt-1 text-lg font-semibold">{item.record_count}</div><div className="text-[9px] text-slate-500">First: {formatPresentationText(item.first_registered_at ?? "Not reported")}</div><div className="text-[9px] text-slate-500">Last: {formatPresentationText(item.last_registered_at ?? "Not reported")}</div></div>)}
         </div>
         {Object.keys(coverage).length ? (
           <div className="mt-4 grid gap-2 sm:grid-cols-2">
             {Object.keys(coverage).map((key) => <div key={key} className="rounded-lg bg-slate-50 p-2"><div className="text-[9px] font-semibold text-slate-600">{formatPresentationText(key)}</div><div className="mt-1 text-[10px]">{coverageLabel(key)}</div></div>)}
           </div>
         ) : null}
+        {providerSettingRows.length ? (
+          <div className="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+            {providerSettingRows.map(([label, item]) => <div key={label} className="rounded-lg border border-slate-200 p-2"><div className="text-[9px] font-semibold text-slate-500">{label}</div><div className="mt-1 text-xs font-semibold">{item.availability === "AVAILABLE" ? formatPresentationText(item.value) : item.availability === "CONFLICTING_VALUES" ? "Conflicting evidence" : "Not supplied"}</div><p className="mt-1 text-[9px] text-slate-500">{item.record_count} exact Account snapshots · {item.distinct_value_count} distinct values</p></div>)}
+          </div>
+        ) : null}
+        <div className="mt-4 rounded-xl border border-slate-200 p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2"><strong className="text-xs">Exact Account Registry references</strong><StatusPill>{registryReferences.length} sampled</StatusPill></div>
+          {evidence?.evidence_references_truncated ? <p className="mt-1 text-[10px] text-amber-800">Sample limited to {evidence.evidence_reference_sample_limit ?? 25} records. The total Evidence Registry count remains {evidence.evidence_count}.</p> : null}
+          {registryReferences.map((ref) => <div key={ref.canonical_evidence_id} className="mt-2 grid gap-1 border-t border-slate-100 pt-2 text-[10px] sm:grid-cols-[1fr_auto]"><div><strong>{formatPresentationText(ref.evidence_type)} · v{ref.evidence_version}</strong><p className="text-slate-500">{formatPresentationText(ref.lifecycle)} · {formatPresentationText(ref.provider_name)} · {formatPresentationText(ref.provider_platform)} · {formatPresentationText(ref.registered_at ?? "Timestamp not reported")}</p><p className="text-slate-500">Reference {ref.canonical_evidence_id} · Hash {ref.evidence_hash.slice(0, 16)}…</p></div><span className="text-slate-500">{ref.broker_server ? formatPresentationText(ref.broker_server) : "Server not reported"}</span></div>)}
+          {!registryReferences.length && !evidenceState.loading ? <p className="mt-2 text-[10px] text-slate-500">No bounded exact Account Registry references were returned.</p> : null}
+        </div>
         {selectedClaim && currentClaimState?.dependencies ? (
           <div className="mt-4 rounded-xl border border-slate-200 p-3">
-            <div className="flex items-center justify-between"><strong className="text-xs">Exact claim snapshot evidence</strong><StatusPill>{String(dependencyEvidence.availability ?? "NOT_REPORTED")}</StatusPill></div>
+            <div className="flex items-center justify-between"><strong className="text-xs">Materialized claim evidence</strong><StatusPill>{String(dependencyEvidence.availability ?? "NOT_REPORTED")}</StatusPill></div>
             <p className="mt-1 text-[10px] text-slate-600">{String(dependencyEvidence.observed_registry_object_count ?? 0)} snapshot objects · {String(dependencyEvidence.exact_account_reference_count ?? 0)} exact Account references</p>
-            {evidenceRefs.map((ref, index) => <div key={String(ref.canonical_evidence_id ?? index)} className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2 text-[10px]"><span>{formatPresentationText(ref.evidence_type)} · v{String(ref.evidence_version)}</span><span>{formatPresentationText(ref.lifecycle)}</span></div>)}
+            {claimEvidenceReferences.map((ref, index) => <div key={String(ref.canonical_evidence_id ?? index)} className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2 text-[10px]"><span>{formatPresentationText(ref.evidence_type)} · v{String(ref.evidence_version)}</span><span>{formatPresentationText(ref.lifecycle)}</span></div>)}
             {Array.isArray(dependencyEvidence.missing_required) ? <p className="mt-2 text-[10px] text-amber-800">Missing requirements: {(dependencyEvidence.missing_required as unknown[]).map((item) => summaryValue(item)).join(", ") || "None reported"}</p> : null}
             {Array.isArray(dependencyEvidence.conflicts) ? <p className="mt-2 text-[10px] text-amber-800">Conflicts: {(dependencyEvidence.conflicts as unknown[]).map((item) => summaryValue(item)).join(", ") || "None reported"}</p> : null}
           </div>
         ) : null}
-        {currentClaimState?.market ? <p className="mt-3 text-[10px] text-slate-600">Market Environment: {formatPresentationText(currentClaimState.market.availability)}</p> : null}
-        {selectedClaim && !currentClaimState?.dependencies ? <p className="mt-3 text-[10px] text-slate-500">Exact snapshot dependencies are not yet available for the selected claim version.</p> : null}
+        {currentClaimState?.market ? (
+          <div className="mt-3 rounded-xl border border-slate-200 p-3"><strong className="text-xs">Market Environment context</strong><p className="mt-1 text-[10px] text-slate-600">{formatPresentationText(currentClaimState.market.availability)} · {formatPresentationText(market.context_status ?? "Context not materialized")}</p><p className="mt-1 text-[10px] text-slate-600">Scope: {formatPresentationText(market.market_scope_code ?? "Not supplied")} · Period: {summaryPeriod({ start: market.period_start, end: market.period_end })}</p><p className="mt-1 text-[10px] text-slate-600">Dimensions: {Array.isArray(market.dimension_codes) ? market.dimension_codes.map((value) => formatPresentationText(value)).join(", ") || "None reported" : "Not reported"} · Observations: {summaryValue(market.observation_reference_count, "0")} · Environment states: {summaryValue(market.environment_state_reference_count, "0")}</p></div>
+        ) : null}
+        {selectedClaim && !currentClaimState?.loading && !currentClaimState?.dependencies ? <p className="mt-3 text-[10px] text-slate-500">No current hash-matched claim snapshot dependencies are available.</p> : null}
+        {evidenceState.error ? <p className="mt-3 text-[10px] text-amber-800">{evidenceState.error}</p> : null}
       </section>
 
       <section id="account-investigations" className="scroll-mt-28 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
@@ -2058,39 +2089,15 @@ function PTLAccountPillarProfileWorkspace({
         <h2 className="mt-1 text-base font-semibold text-slate-950">Account-related investigations</h2>
         {selectedClaim ? (
           <>
-            <p className="mt-2 text-xs leading-5 text-slate-600">
-              IIS case and temporal records are sensitive domain data. Enter the specific operational purpose for this review; the request is sent only after you apply it.
-            </p>
+            <p className="mt-2 text-xs leading-5 text-slate-600">IIS case and temporal records are sensitive. Enter a specific operational purpose; requests are made only after you apply it.</p>
             <label htmlFor="account-iis-purpose" className="mt-3 block text-[10px] font-semibold text-slate-700">IIS access purpose</label>
-            <textarea
-              id="account-iis-purpose"
-              value={investigationPurpose}
-              onChange={(event) => setInvestigationPurpose(event.target.value)}
-              rows={3}
-              maxLength={2000}
-              placeholder="Explain why these Account-linked investigation records are required for this review."
-              className="mt-1 w-full rounded-lg border border-slate-300 p-2 text-xs text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
-            />
-            <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-              <span className="text-[9px] text-slate-500">{investigationPurpose.trim().length}/2000 characters · Minimum 8</span>
-              <button
-                type="button"
-                disabled={investigationPurpose.trim().length < 8}
-                onClick={() => setAppliedInvestigation({ claimKey, purpose: investigationPurpose.trim() })}
-                className="rounded-lg border border-slate-300 px-3 py-2 text-[10px] font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                Apply purpose and load authorised cases
-              </button>
-            </div>
-            {appliedInvestigation?.claimKey === claimKey ? (
-              <div className="mt-3 rounded-lg bg-slate-50 p-2 text-[10px] text-slate-600">
-                Applied purpose: {appliedInvestigation.purpose}
-              </div>
-            ) : null}
+            <textarea id="account-iis-purpose" value={investigationPurpose} onChange={(event) => setInvestigationPurpose(event.target.value)} rows={3} maxLength={2000} placeholder="Explain why these Account-linked investigation records are required for this review." className="mt-1 w-full rounded-lg border border-slate-300 p-2 text-xs text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100" />
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-2"><span className="text-[9px] text-slate-500">{investigationPurpose.trim().length}/2000 characters · Minimum 8</span><button type="button" disabled={investigationPurpose.trim().length < 8} onClick={() => setAppliedInvestigation({ claimKey, purpose: investigationPurpose.trim() })} className="rounded-lg border border-slate-300 px-3 py-2 text-[10px] font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40">Apply purpose and load authorised cases</button></div>
+            {appliedInvestigation?.claimKey === claimKey ? <div className="mt-3 rounded-lg bg-slate-50 p-2 text-[10px] text-slate-600">Applied purpose: {appliedInvestigation.purpose}</div> : null}
             {currentClaimState?.investigations ? <StatusPill>{investigationRows.length} authorized cases</StatusPill> : null}
             {investigationRows.map((item, index) => <div key={String(detailRecord(item.case).investigation_id ?? index)} className="mt-2 rounded-lg border border-slate-200 p-3"><strong className="text-xs">{formatPresentationText(detailRecord(item.case).title)}</strong><p className="mt-1 text-[10px] text-slate-600">{formatPresentationText(detailRecord(item.case).status)} · {formatPresentationText(detailRecord(item.case).case_type)}</p><p className="mt-1 text-[10px] text-slate-600">{Array.isArray(item.findings) ? item.findings.length : 0} findings · {Array.isArray(item.events) ? item.events.length : 0} events</p></div>)}
-            {temporalRows.map((item, index) => <div key={`temporal-${index}`} className="mt-2 rounded-lg bg-slate-50 p-2 text-[10px]">{formatPresentationText(item.temporal_availability)} · {Array.isArray(item.episode_windows) ? item.episode_windows.length : 0} canonical windows · {Array.isArray(item.temporal_records) ? item.temporal_records.length : 0} records</div>)}
-            {currentClaimState?.investigations === null && appliedInvestigation?.claimKey === claimKey ? <p className="mt-2 text-xs text-amber-800">No authorised Account-linked case projection was returned. Check the applied purpose and current IIS permissions.</p> : null}
+            {temporalRows.map((item, index) => <div key={\`temporal-\${index}\`} className="mt-2 rounded-lg bg-slate-50 p-2 text-[10px]">{formatPresentationText(item.temporal_availability)} · {Array.isArray(item.episode_windows) ? item.episode_windows.length : 0} windows · {Array.isArray(item.temporal_records) ? item.temporal_records.length : 0} records</div>)}
+            {appliedInvestigation?.claimKey === claimKey && !currentClaimState?.investigations && !currentClaimState?.loading ? <p className="mt-2 text-xs text-amber-800">No authorized Account-linked case projection was returned; the current IIS permissions and purpose determine visibility.</p> : null}
           </>
         ) : <p className="mt-2 text-xs text-slate-600">Account investigation links are evaluated after a direct Account claim exists and a specific IIS access purpose is applied.</p>}
       </section>
@@ -2103,7 +2110,7 @@ function PTLAccountPillarProfileWorkspace({
         {claimsUnavailable ? <div role="status" className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">The Account claim projection could not be read. This is different from a successful projection containing zero mapped claims.</div> : null}
         {!claimsUnavailable && !directClaims.length ? <p className="mt-3 text-xs text-slate-600">No direct Account-scoped claims are currently mapped to this pillar. This is expected before Account claim creation.</p> : null}
         {directClaims.map((claim) => (
-          <button key={`${claim.claim_id}:${claim.version_number}`} type="button" onClick={() => setSelectedKey(`${claim.claim_id}:${claim.version_number}`)} className={`mt-2 block w-full rounded-xl border p-3 text-left ${selectedClaim?.claim_id === claim.claim_id && selectedClaim?.version_number === claim.version_number ? "border-blue-300 bg-blue-50/40" : "border-slate-200 bg-white"}`}>
+          <button key={\`\${claim.claim_id}:\${claim.version_number}\`} type="button" onClick={() => setSelectedKey(\`\${claim.claim_id}:\${claim.version_number}\`)} className={\`mt-2 block w-full rounded-xl border p-3 text-left \${selectedClaim?.claim_id === claim.claim_id && selectedClaim?.version_number === claim.version_number ? "border-blue-300 bg-blue-50/40" : "border-slate-200 bg-white"}\`}>
             <div className="flex flex-wrap items-center justify-between gap-2"><strong className="text-xs">{formatPresentationText(claim.name)}</strong><span className="text-[9px] text-slate-500">Claim {claim.claim_number ?? claim.claim_id} · v{claim.version_number}</span></div>
             <div className="mt-1 flex flex-wrap gap-1.5"><StatusPill>{formatPresentationText(claim.lifecycle)}</StatusPill><StatusPill>{formatPresentationText(claim.visibility)}</StatusPill><StatusPill>{formatPresentationText(claim.account_scope_attribution)}</StatusPill></div>
             <p className="mt-1 text-[10px] text-slate-500">{formatPresentationText(claim.claim_type)} · {formatPresentationText(claim.mapping_basis)}</p>
@@ -2111,338 +2118,13 @@ function PTLAccountPillarProfileWorkspace({
             {claim.mapping_assertion_terms?.length ? <p className="mt-1 text-[10px] text-slate-600">Assertion match: {claim.mapping_assertion_terms.join(", ")}</p> : null}
           </button>
         ))}
-        {contextualClaims.length ? <div className="mt-4"><h3 className="text-xs font-semibold">Contextual references · not direct Account evidence</h3>{contextualClaims.map((claim) => <div key={`${claim.claim_id}:${claim.version_number}`} className="mt-2 rounded-lg border border-amber-200 bg-amber-50/30 p-2 text-[10px]">{formatPresentationText(claim.name)} · {formatPresentationText(claim.account_scope_attribution)}</div>)}</div> : null}
+        {contextualClaims.length ? <div className="mt-4"><h3 className="text-xs font-semibold">Contextual references · not direct Account evidence</h3>{contextualClaims.map((claim) => <div key={\`\${claim.claim_id}:\${claim.version_number}\`} className="mt-2 rounded-lg border border-amber-200 bg-amber-50/30 p-2 text-[10px]">{formatPresentationText(claim.name)} · {formatPresentationText(claim.account_scope_attribution)}</div>)}</div> : null}
         {selectedClaim ? <div className="mt-4 grid gap-2 sm:grid-cols-2">
           <div className="rounded-xl border border-slate-200 p-3"><div className="text-[9px] font-semibold uppercase text-slate-500">CEI</div><div className="mt-1 text-xs font-semibold">{formatPresentationText(cei.availability ?? "NOT_REPORTED")}</div><p className="mt-1 text-[10px] text-slate-500">{formatPresentationText(assurance.availability ?? "Availability not reported")}</p></div>
           <div className="rounded-xl border border-slate-200 p-3"><div className="text-[9px] font-semibold uppercase text-slate-500">TVS</div><div className="mt-1 text-xs font-semibold">{formatPresentationText(tvs.availability ?? "NOT_REPORTED")}</div><p className="mt-1 text-[10px] text-slate-500">{formatPresentationText(detailRecord(tvs.verification).state ?? "No verification state returned")}</p></div>
         </div> : null}
         {governance ? <div className="mt-4 rounded-xl border border-slate-200 p-3"><strong className="text-xs">Canonical governance history</strong><p className="mt-1 text-[10px] text-slate-600">{governance.audit_timeline.length} audit events · {governance.governance_records.length} governance records</p></div> : null}
-        {currentClaimState?.errors.length ? <p className="mt-3 text-[10px] text-amber-800">Some source projections are unavailable: {currentClaimState.errors.join(" · ")}</p> : null}
-        {projection?.claim_scan.may_have_more ? <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-2 text-[10px] text-amber-950">The canonical claim scan reached its candidate limit and may contain more matching versions.</p> : null}
-      </section>
-
-      <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-3 text-[10px] leading-5 text-blue-950">
-        PTL is read-only. Claim Operations owns claim identity and versions; DAS/TPS own calculations; Evidence Registry owns evidence records; Temporal Trust owns source timelines; IIS owns investigations; CEI/TVS own claim assurance. Mapping and presentation do not constitute verification or an assessment result.
-      </div>
-    </div>
-  );
-}
-    const tasks = [
-      getPTLAccountClaimVersionAnalytics(workspaceId, subjectId, pillar.pillar_number, selectedClaimId, selectedVersion),
-      getPTLAccountClaimVersionEvidenceDependencies(workspaceId, subjectId, pillar.pillar_number, selectedClaimId, selectedVersion),
-      getPTLAccountClaimVersionMarketContext(workspaceId, subjectId, pillar.pillar_number, selectedClaimId, selectedVersion),
-      getPTLAccountClaimVersionEventsTimeline(workspaceId, subjectId, pillar.pillar_number, selectedClaimId, selectedVersion, 100),
-      getPTLAccountClaimVersionAssurance(workspaceId, subjectId, pillar.pillar_number, selectedClaimId, selectedVersion),
-      getPTLAccountClaimVersionGovernance(workspaceId, subjectId, pillar.pillar_number, selectedClaimId, selectedVersion),
-    ] as const;countPillarProfileWorkspace({
-  workspaceId,
-  subjectId,
-  subject,
-  pillar,
-  projection,
-  claimsUnavailable,
-}: {
-  workspaceId: number;
-  subjectId: string;
-  subject: PTLSubjectDetail;
-  pillar: PTLPillarDefinition;
-  projection: PTLAccountClaimsProjection | null;
-  claimsUnavailable: boolean;
-}) {
-  const directoryHref = getPTLPillarDirectoryHref(workspaceId, subjectId);
-  const subjectHref = `/workspace/${workspaceId}/public-trust-layer/institutional-profile-access/${encodeURIComponent(subjectId)}`;
-  const pillarProjection = projection?.pillars.find((item) => item.pillar_number === pillar.pillar_number) ?? null;
-  const directClaims = pillarProjection?.claims ?? [];
-  const contextualClaims = pillarProjection?.contextual_claims ?? [];
-  const account = projection?.account ?? null;
-  const [selectedKey, setSelectedKey] = useState("");
-  const selectedClaim = directClaims.find((claim) =>
-    `${claim.claim_id ?? ""}:${claim.version_number}` === selectedKey
-  ) ?? directClaims[0] ?? null;
-  const selectedClaimId = selectedClaim?.claim_id ?? null;
-  const selectedVersion = selectedClaim?.version_number ?? null;
-
-  const [evidenceState, setEvidenceState] = useState<{
-    key: string;
-    loading: boolean;
-    value: PTLAccountEvidenceProjection | null;
-    error: string | null;
-  }>({ key: "", loading: true, value: null, error: null });
-
-  const [investigationPurpose, setInvestigationPurpose] = useState("");
-  const [appliedInvestigation, setAppliedInvestigation] = useState<{ claimKey: string; purpose: string } | null>(null);
-  const [claimState, setClaimState] = useState<{
-    key: string;
-    loading: boolean;
-    analytics: PTLAccountClaimVersionAnalytics | null;
-    dependencies: PTLAccountClaimVersionEvidenceDependencies | null;
-    market: Record<string, unknown> | null;
-    events: PTLAccountClaimVersionTimeline | null;
-    investigations: PTLAccountClaimVersionInvestigations | null;
-    investigationTimeline: PTLAccountClaimVersionInvestigations | null;
-    assurance: PTLAccountClaimVersionAssurance | null;
-    governance: PTLAccountClaimVersionGovernance | null;
-    errors: string[];
-  } | null>(null);
-  const evidenceKey = `${workspaceId}:${subjectId}`;
-  const claimKey = selectedClaimId && selectedVersion
-    ? `${workspaceId}:${subjectId}:${pillar.pillar_number}:${selectedClaimId}:${selectedVersion}`
-    : "";
-
-  useEffect(() => {
-    let active = true;
-    setEvidenceState({ key: evidenceKey, loading: true, value: null, error: null });
-    void getPTLAccountEvidence(workspaceId, subjectId).then((value) => {
-      if (!active) return;
-      if (value.workspace_id !== workspaceId || value.subject_id !== subjectId || value.subject_type !== "ACCOUNT") {
-        throw new Error("The returned Evidence Registry projection does not match this Account subject.");
-      }
-      setEvidenceState({ key: evidenceKey, loading: false, value, error: null });
-    }).catch((error: unknown) => {
-      if (!active) return;
-      setEvidenceState({
-        key: evidenceKey,
-        loading: false,
-        value: null,
-        error: error instanceof Error ? error.message : "The exact Account evidence projection is unavailable.",
-      });
-    });
-    return () => { active = false; };
-  }, [workspaceId, subjectId, evidenceKey]);
-
-  useEffect(() => {
-    let active = true;
-    if (!selectedClaimId || !selectedVersion || !claimKey) {
-      setClaimState(null);
-      return () => { active = false; };
-    }
-    setClaimState({
-      key: claimKey, loading: true, analytics: null, dependencies: null, market: null,
-      events: null, investigations: null, investigationTimeline: null, assurance: null,
-      governance: null, errors: [],
-    });
-
-    void Promise.allSettled(tasks).then((results) => {
-      if (!active) return;
-      const errors = results.flatMap((result, index) => result.status === "rejected"
-        ? [`Section request ${index + 1}: ${result.reason instanceof Error ? result.reason.message : "unavailable"}`]
-        : []);
-      const exact = <T extends { workspace_id: number; subject_id: string; claim: { claim_id: number; version_number: number; pillar_number: number } }>(
-        result: PromiseSettledResult<T>,
-      ): T | null => result.status === "fulfilled" &&
-        result.value.workspace_id === workspaceId &&
-        result.value.subject_id === subjectId &&
-        result.value.claim.claim_id === selectedClaimId &&
-        result.value.claim.version_number === selectedVersion &&
-        result.value.claim.pillar_number === pillar.pillar_number
-        ? result.value : null;
-      const events = results[3].status === "fulfilled" &&
-        results[3].value.workspace_id === workspaceId &&
-        results[3].value.subject_id === subjectId &&
-        results[3].value.claim.claim_id === selectedClaimId &&
-        results[3].value.claim.version_number === selectedVersion &&
-        results[3].value.claim.pillar_number === pillar.pillar_number
-        ? results[3].value : null;
-      setClaimState({
-        key: claimKey,
-        loading: false,
-        analytics: exact(results[0] as PromiseSettledResult<PTLAccountClaimVersionAnalytics>),
-        dependencies: exact(results[1] as PromiseSettledResult<PTLAccountClaimVersionEvidenceDependencies>),
-        market: results[2].status === "fulfilled" &&
-          results[2].value.workspace_id === workspaceId &&
-          results[2].value.subject_id === subjectId &&
-          results[2].value.claim.claim_id === selectedClaimId &&
-          results[2].value.claim.version_number === selectedVersion &&
-          results[2].value.claim.pillar_number === pillar.pillar_number
-          ? results[2].value : null,
-        events,
-        investigations: results[4].status === "fulfilled" &&
-          results[4].value.workspace_id === workspaceId &&
-          results[4].value.subject_id === subjectId &&
-          results[4].value.claim.claim_id === selectedClaimId &&
-          results[4].value.claim.version_number === selectedVersion &&
-          results[4].value.claim.pillar_number === pillar.pillar_number
-          ? results[4].value : null,
-        investigationTimeline: results[5].status === "fulfilled" &&
-          results[5].value.workspace_id === workspaceId &&
-          results[5].value.subject_id === subjectId &&
-          results[5].value.claim.claim_id === selectedClaimId &&
-          results[5].value.claim.version_number === selectedVersion &&
-          results[5].value.claim.pillar_number === pillar.pillar_number
-          ? results[5].value : null,
-        assurance: exact(results[6] as PromiseSettledResult<PTLAccountClaimVersionAssurance>),
-        governance: exact(results[7] as PromiseSettledResult<PTLAccountClaimVersionGovernance>),
-        errors,
-      });
-    });
-    return () => { active = false; };
-  }, [workspaceId, subjectId, pillar.pillar_number, selectedClaimId, selectedVersion, claimKey]);
-
-  const evidence = evidenceState.key === evidenceKey ? evidenceState.value : null;
-  const currentClaimState = claimState?.key === claimKey ? claimState : null;
-  const selectedClaimName = selectedClaim?.name ?? "No direct Account claim selected";
-  const evidenceTypes = evidence?.evidence_types ?? [];
-  const coverage = evidence?.section_coverage ?? {};
-  const selectedAnalytics = detailRecord(currentClaimState?.analytics?.analytics);
-  const das = detailRecord(selectedAnalytics.das);
-  const tps = detailRecord(selectedAnalytics.tps);
-  const dependencyEvidence = detailRecord(currentClaimState?.dependencies?.evidence);
-  const dependencies = detailRecord(currentClaimState?.dependencies?.dependencies);
-  const assurance = detailRecord(currentClaimState?.assurance?.assurance);
-  const cei = detailRecord(currentClaimState?.assurance?.claim_evidence_intelligence);
-  const tvs = detailRecord(currentClaimState?.assurance?.tvs_verification);
-  const governance = currentClaimState?.governance;
-  const investigationRows = currentClaimState?.investigations?.investigations ?? [];
-  const temporalRows = currentClaimState?.investigationTimeline?.investigations ?? [];
-  const eventRows = currentClaimState?.events?.events ?? [];
-  const evidenceRefs = Array.isArray(dependencyEvidence.references) ? dependencyEvidence.references as Array<Record<string, unknown>> : [];
-  const coverageLabel = (key: string) => {
-    const item = detailRecord(coverage[key]);
-    return `${Number(item.record_count ?? 0)} records · ${item.availability === "AVAILABLE" ? "Available" : "Not found"}`;
-  };
-
-  return (
-    <div className="space-y-5">
-      <header className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-3">
-          <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-slate-500">PTL · Account · P{String(pillar.pillar_number).padStart(2, "0")}</div>
-          <StatusPill>Domain pillar · Read only</StatusPill>
-        </div>
-        <div className="p-5 sm:p-6">
-          <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">Workspace {workspaceId} · Account subject</div>
-          <h1 className="mt-2 text-2xl font-semibold tracking-tight text-slate-950">{pillar.title}</h1>
-          <p className="mt-2 max-w-4xl text-sm leading-6 text-slate-600">{pillar.purpose}</p>
-          <div className="mt-4 flex flex-wrap gap-2">
-            <span className="rounded-lg bg-slate-100 px-3 py-2 text-[10px] font-semibold text-slate-700">Subject: {subject.display_name}</span>
-            <span className="rounded-lg bg-slate-100 px-3 py-2 text-[10px] font-semibold text-slate-700">{directClaims.length} direct mapped claim versions</span>
-            <span className="rounded-lg bg-slate-100 px-3 py-2 text-[10px] font-semibold text-slate-700">{contextualClaims.length} contextual references</span>
-            <span className="rounded-lg bg-slate-100 px-3 py-2 text-[10px] font-semibold text-slate-700">{evidence?.evidence_count ?? (evidenceState.loading ? "Loading" : "Evidence unavailable")} matched evidence records</span>
-          </div>
-          <div className="mt-4 flex flex-wrap gap-2">
-            <Link href={directoryHref} className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-[10px] font-semibold text-slate-700 hover:bg-slate-50"><ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" /> All Account pillars</Link>
-            <Link href={subjectHref} className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-[10px] font-semibold text-slate-700 hover:bg-slate-50">Account profile</Link>
-          </div>
-          {pillar.pillar_number === 12 ? (
-            <p className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs leading-5 text-slate-700">
-              Account P12 is Connectivity, Reconciliation & Audit. It is an Account domain assessment and does not invoke Institutional Trust Intelligence.
-            </p>
-          ) : null}
-        </div>
-      </header>
-
-      <nav aria-label="Six Account pillar profile sections" className="sticky top-0 z-20 flex gap-1 overflow-x-auto rounded-xl border border-slate-200 bg-white/95 p-1.5 shadow-sm backdrop-blur">
-        {PTL_PILLAR_PROFILE_SECTIONS.map((section) => (
-          <a key={section.id} href={`#account-${section.id}`} className="shrink-0 rounded-lg px-3 py-2 text-[10px] font-semibold text-slate-600 hover:bg-slate-100 hover:text-slate-950">{section.number} · {section.title}</a>
-        ))}
-      </nav>
-
-      <section id="account-overview" className="scroll-mt-28 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
-        <div className="text-[9px] font-bold uppercase tracking-[0.14em] text-blue-700">01 · Overview</div>
-        <h2 className="mt-1 text-base font-semibold text-slate-950">{pillar.title}</h2>
-        <p className="mt-1 text-xs leading-5 text-slate-600">{pillar.example_claim_question}</p>
-        <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          <div className="rounded-xl border border-slate-200 p-3"><div className="text-[9px] font-bold uppercase text-slate-500">Account identity</div><div className="mt-1 text-xs font-semibold text-slate-950">{account?.workspace_account_id ?? subject.workspace_account_id ?? "Not linked"}</div></div>
-          <div className="rounded-xl border border-slate-200 p-3"><div className="text-[9px] font-bold uppercase text-slate-500">Provider / platform</div><div className="mt-1 text-xs font-semibold text-slate-950">{account ? `${account.provider_name} · ${account.platform ?? "Platform not reported"}` : "Not reported"}</div></div>
-          <div className="rounded-xl border border-slate-200 p-3"><div className="text-[9px] font-bold uppercase text-slate-500">Environment / identity</div><div className="mt-1 text-xs font-semibold text-slate-950">{account ? `${displayLabel(account.environment)} · ${displayLabel(account.identity_state)}` : "Not reported"}</div></div>
-          <div className="rounded-xl border border-slate-200 p-3"><div className="text-[9px] font-bold uppercase text-slate-500">Provider reference</div><div className="mt-1 text-xs font-semibold text-slate-950">{account?.provider_account_reference_masked ?? "Not reported"}</div></div>
-        </div>
-        <div className="mt-4 grid gap-2 sm:grid-cols-3">
-          <div className="rounded-lg bg-slate-50 p-3"><div className="text-[9px] uppercase text-slate-500">Registered evidence</div><div className="mt-1 text-lg font-semibold">{evidence?.evidence_count ?? "—"}</div></div>
-          <div className="rounded-lg bg-slate-50 p-3"><div className="text-[9px] uppercase text-slate-500">Evidence types</div><div className="mt-1 text-lg font-semibold">{evidence?.evidence_type_count ?? "—"}</div></div>
-          <div className="rounded-lg bg-slate-50 p-3"><div className="text-[9px] uppercase text-slate-500">Source bindings</div><div className="mt-1 text-lg font-semibold">{account?.source_binding_count ?? "—"}</div></div>
-        </div>
-        <p className="mt-4 text-[10px] leading-5 text-slate-500">{evidence?.mapping_notice ?? evidenceState.error ?? "Reading exact Account evidence coverage."}</p>
-        {pillar.canonical_examples.map((item) => <span key={item} className="mr-2 mt-3 inline-flex rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[10px] text-slate-700">{formatPresentationText(item)}</span>)}
-      </section>
-
-      <section id="account-analytics" className="scroll-mt-28 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
-        <div className="text-[9px] font-bold uppercase tracking-[0.14em] text-blue-700">02 · Analytics</div>
-        <h2 className="mt-1 text-base font-semibold text-slate-950">Account-scoped analytical outputs</h2>
-        {selectedClaim ? <p className="mt-1 text-xs text-slate-600">Canonical claim {selectedClaim.claim_number ?? selectedClaim.claim_id} · {selectedClaimName} · v{selectedVersion}</p> : <p className="mt-2 text-xs text-slate-600">No direct Account-scoped claim is mapped to this pillar yet.</p>}
-        {currentClaimState?.loading ? <p className="mt-3 text-xs text-slate-500">Loading exact-version DAS/TPS output…</p> : null}
-        {selectedClaim ? (
-          <div className="mt-3 grid gap-3 md:grid-cols-2">
-            <div className="rounded-xl border border-slate-200 p-3">
-              <div className="flex items-center justify-between gap-2"><strong className="text-xs">DAS</strong><StatusPill>{String(das.availability ?? "NOT_REPORTED")}</StatusPill></div>
-              <p className="mt-1 text-[10px] text-slate-600">{String(das.computed_count ?? 0)} computed · {String(das.unavailable_count ?? 0)} unavailable · {String(das.insufficient_count ?? 0)} insufficient</p>
-              <p className="mt-1 text-[10px] text-slate-600">Coverage: {das.coverage_ratio == null ? "Not reported" : `${Number(das.coverage_ratio) * 100}%`}</p>
-            </div>
-            <div className="rounded-xl border border-slate-200 p-3">
-              <div className="flex items-center justify-between gap-2"><strong className="text-xs">TPS</strong><StatusPill>{String(tps.availability ?? "NOT_REPORTED")}</StatusPill></div>
-              <p className="mt-1 text-[10px] text-slate-600">Performance outputs are source-owned by TPS and shown only when materialized for this exact claim version.</p>
-              <p className="mt-1 text-[10px] text-slate-600">Trade count: {String(detailRecord(tps.performance).trade_count ?? "Not reported")}</p>
-            </div>
-          </div>
-        ) : null}
-        {!currentClaimState && selectedClaim ? <StatusPill tone="amber">Analytics not loaded</StatusPill> : null}
-        {Array.isArray(das.outputs) ? null : Object.entries(detailRecord(das.outputs)).slice(0, 12).map(([key, value]) => <div key={key} className="mt-2 flex justify-between gap-3 rounded-lg bg-slate-50 p-2 text-[10px]"><span>{formatPresentationText(key)}</span><strong>{summaryValue(value)}</strong></div>)}
-        {Array.isArray(tps.metrics) ? tps.metrics.slice(0, 12).map((metric, index) => <div key={index} className="mt-2 flex justify-between gap-3 rounded-lg bg-slate-50 p-2 text-[10px]"><span>{summaryValue(detailRecord(metric).label ?? detailRecord(metric).name ?? detailRecord(metric).metric)}</span><strong>{summaryValue(detailRecord(metric).value)}</strong></div>) : null}
-      </section>
-
-      <section id="account-events-timeline" className="scroll-mt-28 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
-        <div className="text-[9px] font-bold uppercase tracking-[0.14em] text-blue-700">03 · Events Timeline</div>
-        <h2 className="mt-1 text-base font-semibold text-slate-950">Account event history</h2>
-        {selectedClaim ? <StatusPill>{eventRows.length} exact claim-version events</StatusPill> : <p className="mt-2 text-xs text-slate-600">Temporal Trust events become claim-version-addressable after an Account-scoped claim is created and materialized.</p>}
-        {eventRows.slice(0, 30).map((event, index) => <div key={String(event.event_id ?? index)} className="mt-2 rounded-lg border border-slate-100 p-2"><div className="flex justify-between gap-3 text-[10px]"><strong>{formatPresentationText(event.event_type)}</strong><span>{formatPresentationText(event.timestamp_basis)}</span></div><p className="mt-1 text-[10px] text-slate-600">{formatPresentationText(event.effective_at ?? event.observed_at ?? "Time unavailable")}</p></div>)}
-        {selectedClaim && !currentClaimState?.loading && !eventRows.length ? <p className="mt-2 text-xs text-slate-500">No exact claim-version events are currently reported.</p> : null}
-      </section>
-
-      <section id="account-evidence-market-dependencies" className="scroll-mt-28 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
-        <div className="text-[9px] font-bold uppercase tracking-[0.14em] text-blue-700">04 · Evidence, Market & Dependencies</div>
-        <h2 className="mt-1 text-base font-semibold text-slate-950">Evidence Registry and source attribution</h2>
-        <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
-          {evidenceTypes.map((item) => <div key={item.evidence_type} className="rounded-lg border border-slate-200 p-2"><div className="text-[9px] font-semibold uppercase text-slate-500">{formatPresentationText(item.evidence_type)}</div><div className="mt-1 text-lg font-semibold">{item.record_count}</div><div className="text-[9px] text-slate-500">{formatPresentationText(item.first_registered_at ?? "First observation not reported")}</div></div>)}
-        </div>
-        {Object.keys(coverage).length ? (
-          <div className="mt-4 grid gap-2 sm:grid-cols-2">
-            {Object.keys(coverage).map((key) => <div key={key} className="rounded-lg bg-slate-50 p-2"><div className="text-[9px] font-semibold text-slate-600">{formatPresentationText(key)}</div><div className="mt-1 text-[10px]">{coverageLabel(key)}</div></div>)}
-          </div>
-        ) : null}
-        {selectedClaim && currentClaimState?.dependencies ? (
-          <div className="mt-4 rounded-xl border border-slate-200 p-3">
-            <div className="flex items-center justify-between"><strong className="text-xs">Exact claim snapshot evidence</strong><StatusPill>{String(dependencyEvidence.availability ?? "NOT_REPORTED")}</StatusPill></div>
-            <p className="mt-1 text-[10px] text-slate-600">{String(dependencyEvidence.observed_registry_object_count ?? 0)} snapshot objects · {String(dependencyEvidence.exact_account_reference_count ?? 0)} exact Account references</p>
-            {evidenceRefs.map((ref, index) => <div key={String(ref.canonical_evidence_id ?? index)} className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2 text-[10px]"><span>{formatPresentationText(ref.evidence_type)} · v{String(ref.evidence_version)}</span><span>{formatPresentationText(ref.lifecycle)}</span></div>)}
-            {Array.isArray(dependencyEvidence.missing_required) ? <p className="mt-2 text-[10px] text-amber-800">Missing requirements: {(dependencyEvidence.missing_required as unknown[]).map((item) => summaryValue(item)).join(", ") || "None reported"}</p> : null}
-            {Array.isArray(dependencyEvidence.conflicts) ? <p className="mt-2 text-[10px] text-amber-800">Conflicts: {(dependencyEvidence.conflicts as unknown[]).map((item) => summaryValue(item)).join(", ") || "None reported"}</p> : null}
-          </div>
-        ) : null}
-        {currentClaimState?.market ? <p className="mt-3 text-[10px] text-slate-600">Market Environment: {formatPresentationText(currentClaimState.market.availability)}</p> : null}
-        {selectedClaim && !currentClaimState?.dependencies ? <p className="mt-3 text-[10px] text-slate-500">Exact snapshot dependencies are not yet available for the selected claim version.</p> : null}
-      </section>
-
-      <section id="account-investigations" className="scroll-mt-28 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
-        <div className="text-[9px] font-bold uppercase tracking-[0.14em] text-blue-700">05 · Investigations</div>
-        <h2 className="mt-1 text-base font-semibold text-slate-950">Account-related investigations</h2>
-        {selectedClaim ? <StatusPill>{investigationRows.length} authorized cases · {temporalRows.length} temporal projections</StatusPill> : <p className="mt-2 text-xs text-slate-600">Account investigation links are evaluated only when an exact Account claim exists and current IIS case-level authorization permits access.</p>}
-        {investigationRows.map((item, index) => <div key={String(detailRecord(item.case).investigation_id ?? index)} className="mt-2 rounded-lg border border-slate-200 p-3"><strong className="text-xs">{formatPresentationText(detailRecord(item.case).title)}</strong><p className="mt-1 text-[10px] text-slate-600">{formatPresentationText(detailRecord(item.case).status)} · {formatPresentationText(detailRecord(item.case).case_type)}</p><p className="mt-1 text-[10px] text-slate-600">{Array.isArray(item.findings) ? item.findings.length : 0} findings · {Array.isArray(item.events) ? item.events.length : 0} events</p></div>)}
-        {temporalRows.map((item, index) => <div key={`temporal-${index}`} className="mt-2 rounded-lg bg-slate-50 p-2 text-[10px]">{formatPresentationText(item.temporal_availability)} · {Array.isArray(item.episode_windows) ? item.episode_windows.length : 0} canonical windows · {Array.isArray(item.temporal_records) ? item.temporal_records.length : 0} records</div>)}
-        {selectedClaim && !currentClaimState?.investigations && !currentClaimState?.loading ? <p className="mt-2 text-xs text-slate-500">No authorized Account-linked investigation projection is available.</p> : null}
-      </section>
-
-      <section id="account-claim-governance" className="scroll-mt-28 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div><div className="text-[9px] font-bold uppercase tracking-[0.14em] text-blue-700">06 · Claim Governance</div><h2 className="mt-1 text-base font-semibold text-slate-950">Canonical Account-scoped claims</h2></div>
-          <StatusPill>{directClaims.length} direct</StatusPill>
-        </div>
-        {claimsUnavailable ? <div role="status" className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">The Account claim projection could not be read. This is different from a successful projection containing zero mapped claims.</div> : null}
-        {!claimsUnavailable && !directClaims.length ? <p className="mt-3 text-xs text-slate-600">No direct Account-scoped claims are currently mapped to this pillar. This is expected before Account claim creation.</p> : null}
-        {directClaims.map((claim) => (
-          <button key={`${claim.claim_id}:${claim.version_number}`} type="button" onClick={() => setSelectedKey(`${claim.claim_id}:${claim.version_number}`)} className={`mt-2 block w-full rounded-xl border p-3 text-left ${selectedClaim?.claim_id === claim.claim_id && selectedClaim?.version_number === claim.version_number ? "border-blue-300 bg-blue-50/40" : "border-slate-200 bg-white"}`}>
-            <div className="flex flex-wrap items-center justify-between gap-2"><strong className="text-xs">{formatPresentationText(claim.name)}</strong><span className="text-[9px] text-slate-500">Claim {claim.claim_number ?? claim.claim_id} · v{claim.version_number}</span></div>
-            <div className="mt-1 flex flex-wrap gap-1.5"><StatusPill>{formatPresentationText(claim.lifecycle)}</StatusPill><StatusPill>{formatPresentationText(claim.visibility)}</StatusPill><StatusPill>{formatPresentationText(claim.account_scope_attribution)}</StatusPill></div>
-            <p className="mt-1 text-[10px] text-slate-500">{formatPresentationText(claim.claim_type)} · {formatPresentationText(claim.mapping_basis)}</p>
-            {claim.mapping_evidence_types?.length ? <p className="mt-1 text-[10px] text-slate-600">Required evidence: {claim.mapping_evidence_types.map((value) => formatPresentationText(value)).join(", ")}</p> : null}
-            {claim.mapping_assertion_terms?.length ? <p className="mt-1 text-[10px] text-slate-600">Assertion match: {claim.mapping_assertion_terms.join(", ")}</p> : null}
-          </button>
-        ))}
-        {contextualClaims.length ? <div className="mt-4"><h3 className="text-xs font-semibold">Contextual references · not direct Account evidence</h3>{contextualClaims.map((claim) => <div key={`${claim.claim_id}:${claim.version_number}`} className="mt-2 rounded-lg border border-amber-200 bg-amber-50/30 p-2 text-[10px]">{formatPresentationText(claim.name)} · {formatPresentationText(claim.account_scope_attribution)}</div>)}</div> : null}
-        {selectedClaim ? <div className="mt-4 grid gap-2 sm:grid-cols-2">
-          <div className="rounded-xl border border-slate-200 p-3"><div className="text-[9px] font-semibold uppercase text-slate-500">CEI</div><div className="mt-1 text-xs font-semibold">{formatPresentationText(cei.availability ?? "NOT_REPORTED")}</div><p className="mt-1 text-[10px] text-slate-500">{formatPresentationText(assurance.availability ?? "Availability not reported")}</p></div>
-          <div className="rounded-xl border border-slate-200 p-3"><div className="text-[9px] font-semibold uppercase text-slate-500">TVS</div><div className="mt-1 text-xs font-semibold">{formatPresentationText(tvs.availability ?? "NOT_REPORTED")}</div><p className="mt-1 text-[10px] text-slate-500">{formatPresentationText(detailRecord(tvs.verification).state ?? "No verification state returned")}</p></div>
-        </div> : null}
-        {governance ? <div className="mt-4 rounded-xl border border-slate-200 p-3"><strong className="text-xs">Canonical governance history</strong><p className="mt-1 text-[10px] text-slate-600">{governance.audit_timeline.length} audit events · {governance.governance_records.length} governance records</p></div> : null}
-        {currentClaimState?.errors.length ? <p className="mt-3 text-[10px] text-amber-800">Some source projections are unavailable: {currentClaimState.errors.join(" · ")}</p> : null}
+        {currentClaimState?.errors.length ? <p className="mt-3 text-[10px] text-amber-800">{currentClaimState.errors.join(" · ")}</p> : null}
         {projection?.claim_scan.may_have_more ? <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-2 text-[10px] text-amber-950">The canonical claim scan reached its candidate limit and may contain more matching versions.</p> : null}
       </section>
 
