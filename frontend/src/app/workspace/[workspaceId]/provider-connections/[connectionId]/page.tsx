@@ -253,7 +253,7 @@ export default function ProviderConnectionDetailPage() {
                             <h2 className="mt-1 text-sm font-semibold text-slate-950">Persisted connection details</h2>
                         </div>
                         <dl>
-                            <DetailRow label="Connection ID" value={<span className="font-mono text-[10px]">{connection.id}</span>} />
+                            <DetailRow label="Immutable connection key" value={<span className="font-mono text-[10px]">{connection.id}</span>} />
                             <DetailRow label="Workspace" value={connection.workspace_id} />
                             <DetailRow label="Provider" value={humanize(connection.provider)} />
                             <DetailRow label="Engine" value={humanize(connection.engine)} />
