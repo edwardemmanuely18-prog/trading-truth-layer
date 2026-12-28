@@ -55,7 +55,6 @@ export default function FeedbackOperationsWorkbench() {
   const {
     operationsQueueKey,
     selectedFeedbackId: selectedId,
-    setSelectedFeedbackId: setSelectedId,
     refreshQueue,
   } = useFeedbackStaffWorkspace();
   const [overview, setOverview] = useState<FeedbackOperationsOverview | null>(null);
