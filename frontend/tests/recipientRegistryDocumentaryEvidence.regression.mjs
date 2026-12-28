@@ -21,6 +21,6 @@ assert.match(component, /A different reviewer must inspect it before verificatio
 assert.match(component, /Only PDF, PNG, JPG, JPEG or WEBP identity documents are accepted/);
 assert.match(api, /X-PTL-Document-Integrity/);
 assert.match(api, /verify-documentary/);
-assert.match(api, /Cache-Control/);
+assert.match(api, /cache: "no-store"/);
 
 process.stdout.write("PTL recipient documentary evidence frontend regression: passed\n");
