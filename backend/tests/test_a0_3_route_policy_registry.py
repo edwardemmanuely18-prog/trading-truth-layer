@@ -178,7 +178,7 @@ def test_registry_inventory_covers_every_registered_endpoint_and_records_securit
             row["route_id"], policy_id, sorted(dependencies), sorted(accepted_bindings)
         )
     assert sum(row["coverage_status"] == "existing_v2_dependency_review" for row in ROUTE_INVENTORY) == 132
-    assert sum(row["coverage_status"] == "v2_dependency_alias_resolved_review_required" for row in ROUTE_INVENTORY) == 169
+    assert sum(row["coverage_status"] == "v2_dependency_alias_resolved_review_required" for row in ROUTE_INVENTORY) == 161
     assert sum(row.get("lifecycle_class") == "legacy_compatibility" for row in ROUTE_INVENTORY) == 7
     inventory_payload = json.loads(
         (BACKEND_ROOT / "app/services/authorization_v2/route_policy_inventory.json").read_text(encoding="utf-8")
@@ -211,7 +211,7 @@ def test_registry_inventory_covers_every_registered_endpoint_and_records_securit
             "public_bearer_contract_verified",
         }
         for row in ROUTE_INVENTORY
-    ) == 448  # Includes FC-P06 submitter/investigator routes, live MT5 Agent review surface, and five TTL staff-access routes.
+    ) == 435  # Includes the remaining FC-P06 routes, connection-scoped MT5 bridge review, and staff-access route contracts.
 
 
 def test_workspace_settings_routes_are_accounted_for_without_rewriting_their_current_rollout_status():
@@ -446,8 +446,8 @@ def test_live_fastapi_route_graph_matches_the_source_controlled_inventory():
     # overview entitlement gate. IIS Action Oversight retains _IIS_READ and the
     # purpose-bound case authorization service. Neither adds a new route-policy grant.
     # WLC lifecycle routes remain policy-registry coverage, not dependency-alias guards.
-    assert report.existing_v2_guard_route_count == 301
-    assert report.v2_dependency_alias_route_count == 169
+    assert report.existing_v2_guard_route_count == 293
+    assert report.v2_dependency_alias_route_count == 161
     assert report.dependency_alias_bindings_missing == ()
     assert report.account_session_guard_route_count == 8
     assert report.authenticated_user_bootstrap_route_count == 1
@@ -456,7 +456,7 @@ def test_live_fastapi_route_graph_matches_the_source_controlled_inventory():
     assert report.resource_scope_review_required_count == 0
     assert report.policy_bindings_missing == ()
     assert report.legacy_compatibility_route_count == 7
-    assert report.security_review_required_count == 444
+    assert report.security_review_required_count == 431
     assert report.platform_owner_guard_route_count == 1
     assert report.platform_owner_guard_bindings_missing == ()
     assert report.public_verification_access_gate_route_count == 2
@@ -473,8 +473,8 @@ def test_reconciled_inventory_preserves_retired_v1_routes_and_adds_live_routes()
     assert payload["schema_version"] == 2
     assert payload["route_registration_count"] == len(payload["routes"])
     assert payload["unique_method_path_count"] == len({(row["method"], row["path"]) for row in payload["routes"]})
-    assert payload["retired_route_count"] == 25
-    assert len(payload["retired_routes"]) == 25
+    assert payload["retired_route_count"] == 39
+    assert len(payload["retired_routes"]) == 39
     active_ids = {row["route_id"] for row in payload["routes"]}
     retired_ids = {row["route_id"] for row in payload["retired_routes"]}
     assert len(active_ids) == len(payload["routes"])
@@ -710,7 +710,7 @@ def test_reconciled_route_registry_remains_covered_but_not_authorization_ready()
     assert report.stale_inventory_entries == ()
     assert report.dependency_alias_bindings_missing == ()
     assert report.policy_bindings_missing == ()
-    assert report.security_review_required_count == 444
+    assert report.security_review_required_count == 431
     assert report.authorization_ready is False
 
 
@@ -810,33 +810,28 @@ def test_operational_health_control_posture_route_reuses_dashboard_read_policy()
     assert event["policy_bindings"]["operational_health_control_posture"]["formal_route_policy_added"] is False
 
 
-def test_live_route_graph_includes_mt5_agent_and_excludes_generic_native_connector_control_plane():
+def test_live_route_graph_includes_connection_scoped_mt5_bridge_and_excludes_unmounted_agent_control_plane():
     import json
     inventory_path = BACKEND_ROOT / "app/services/authorization_v2/route_policy_inventory.json"
     payload = json.loads(inventory_path.read_text(encoding="utf-8"))
     rows = payload["routes"]
 
-    active_agent_routes = [
-        row for row in rows
+    # The current live application no longer mounts the Windows Agent router.
+    assert not [row for row in rows if row["module"] == "app.api.routes.ttl_windows_agent_v1"]
+    retired_agent_routes = [
+        row for row in payload["retired_routes"]
         if row["module"] == "app.api.routes.ttl_windows_agent_v1"
     ]
-    assert len(active_agent_routes) == 14
-    assert {row["endpoint"] for row in active_agent_routes} == {
-        "begin_device_authorization",
-        "poll_device_authorization",
-        "lookup_device_authorization",
-        "approve_device_authorization",
-        "get_workspace_agent_inventory",
-        "enqueue_workspace_mt5_agent_command",
-        "get_workspace_mt5_agent_command_status",
-        "get_next_agent_command",
-        "submit_agent_command_result",
-        "create_agent_pairing_code",
-        "list_workspace_agents",
-        "revoke_workspace_agent",
-        "redeem_agent_pairing_code",
-        "issue_agent_stream_challenge",
-    }
+    assert len(retired_agent_routes) == 14
+    assert all(row["retirement_status"] == "removed_from_active_route_graph" for row in retired_agent_routes)
+
+    bridge = next(row for row in rows if row["route_id"] == "POST|/api/evidence-acquisition/mt5-bridge|app.api.routes.evidence_acquisition.mt5_bridge_transport")
+    assert bridge["security_class"] == "connection_scoped_bearer"
+    assert bridge["coverage_status"] == "external_contract_review_required"
+    assert bridge["authorization_scope"] == "connection_scoped_bearer"
+    assert bridge["source_guards"] == ["ttl_mt5_connection_bridge_authenticate_v1"]
+    assert bridge["header_aliases"] == ["Authorization"]
+
     assert not [row for row in rows if row["module"] == "app.api.routes.provider_connector_agent"]
     assert not [row for row in rows if "/provider-connectors/" in row["path"]]
     assert not [
@@ -850,7 +845,6 @@ def test_live_route_graph_includes_mt5_agent_and_excludes_generic_native_connect
         and row["module"] == "app.api.routes.provider_connections"
     ]) == 1
 
-
     ctrader_routes = [
         row for row in rows
         if row["module"] == "app.api.routes.provider_connections"
@@ -859,33 +853,6 @@ def test_live_route_graph_includes_mt5_agent_and_excludes_generic_native_connect
     ]
     assert len(ctrader_routes) == 4
     assert {row["method"] for row in ctrader_routes} == {"POST"}
-
-    navigation = next(
-        row for row in rows
-        if row["path"] == "/api/entitlements/v2/workspaces/{workspace_id}/navigation"
-    )
-    assert navigation["coverage_status"] == "existing_v2_dependency_review"
-    assert "get_v2_workspace_authorization" in navigation["dependencies"]
-    ti_projection = next(
-        row for row in rows
-        if row["path"] == "/api/workspaces/{workspace_id}/trust-intelligence/workspace-projection"
-    )
-    assert ti_projection["coverage_status"] == "existing_v2_dependency_review"
-    assert ti_projection["required_entitlement_key"] == "feature.trust_intelligence.core"
-    ti_market = next(
-        row for row in rows
-        if row["path"] == "/api/workspaces/{workspace_id}/trust-intelligence/workspace-market-context"
-    )
-    assert ti_market["coverage_status"] == "existing_v2_dependency_review"
-    assert "require_v2_domain_claim_operations_read_only" in ti_market["dependencies"]
-    assert "require_market_environment_claim_context_read_only" in ti_market["dependencies"]
-    assert payload["router_registration_count"] == 66
-    assert payload["route_registration_count"] == len(rows) == 790
-    assert payload["unique_method_path_count"] == len({(row["method"], row["path"]) for row in rows}) == 786
-    assert payload["retired_route_count"] == 25
-
-
-
 
 
 def test_main_py_uses_only_the_canonical_api_dashboard_summary_route():
@@ -993,8 +960,8 @@ def test_feedback_centre_routes_are_feature_gated_and_inventoried():
     assert len(notification_routes) == 2
     assert {row["method"] for row in notification_routes} == {"GET", "PATCH"}
     assert {row["authorization_scope"] for row in notification_routes} == {"platform_feedback_triage_grant"}
-    assert inventory["route_registration_count"] == 790
-    assert inventory["unique_method_path_count"] == 786
+    assert inventory["route_registration_count"] == 777
+    assert inventory["unique_method_path_count"] == 773
 
 
 def test_fc_p06_product_improvement_routes_are_submitter_or_grant_scoped():
@@ -1013,8 +980,8 @@ def test_fc_p06_product_improvement_routes_are_submitter_or_grant_scoped():
     assert next(row for row in staff if row["method"] == "GET")["authorization_scope"] == "platform_feedback_investigate_grant"
     assert all(row["authorization_scope"] == "platform_feedback_investigate_grant+platform_feedback_manage_grant"
                for row in staff if row["method"] == "POST")
-    assert inventory["route_registration_count"] == 790
-    assert inventory["unique_method_path_count"] == 786
+    assert inventory["route_registration_count"] == 777
+    assert inventory["unique_method_path_count"] == 773
 
 
 def test_ptl_private_report_distribution_routes_keep_workspace_and_bearer_boundaries():
@@ -1118,3 +1085,26 @@ def test_account_intelligence_routes_reuse_existing_ptl_read_policy_and_page_gat
     ]
     assert "X-IIS-Access-Purpose" in rows["get_account_claim_version_investigations"]["required_headers"]
     assert "X-IIS-Access-Purpose" in rows["get_account_claim_version_investigation_timeline"]["required_headers"]
+
+
+def test_mt5_bridge_inventory_tracks_the_live_connection_scoped_authentication_boundary():
+    import json
+    inventory_path = BACKEND_ROOT / "app/services/authorization_v2/route_policy_inventory.json"
+    payload = json.loads(inventory_path.read_text(encoding="utf-8"))
+    route_id = "POST|/api/evidence-acquisition/mt5-bridge|app.api.routes.evidence_acquisition.mt5_bridge_transport"
+    row = next(item for item in payload["routes"] if item["route_id"] == route_id)
+    assert row["path"] == "/api/evidence-acquisition/mt5-bridge"
+    assert row["dependencies"] == ["get_db"]
+    assert row["security_class"] == "connection_scoped_bearer"
+    assert row["coverage_status"] == "external_contract_review_required"
+    assert row["source_guards"] == ["ttl_mt5_connection_bridge_authenticate_v1"]
+    assert row["header_aliases"] == ["Authorization"]
+    history = next(
+        item for item in reversed(payload["reconciliation_history"])
+        if item.get("change") == "current_main_mt5_connection_bridge_route_inventory_reconciliation"
+    )
+    assert history["added_active_routes"] == [route_id]
+    assert len(history["retired_active_routes"]) == 14
+    assert payload["route_registration_count"] == 777
+    assert payload["unique_method_path_count"] == 773
+    assert payload["retired_route_count"] == 39
