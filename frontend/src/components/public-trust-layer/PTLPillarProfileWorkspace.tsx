@@ -1753,14 +1753,14 @@ function PTLAccountPillarProfileWorkspace({
   claimsUnavailable: boolean;
 }) {
   const directoryHref = getPTLPillarDirectoryHref(workspaceId, subjectId);
-  const subjectHref = \`/workspace/\${workspaceId}/public-trust-layer/institutional-profile-access/\${encodeURIComponent(subjectId)}\`;
+  const subjectHref = `/workspace/${workspaceId}/public-trust-layer/institutional-profile-access/${encodeURIComponent(subjectId)}`;
   const pillarProjection = projection?.pillars.find((item) => item.pillar_number === pillar.pillar_number) ?? null;
   const directClaims = pillarProjection?.claims ?? [];
   const contextualClaims = pillarProjection?.contextual_claims ?? [];
   const account = projection?.account ?? null;
   const [selectedKey, setSelectedKey] = useState("");
   const selectedClaim = directClaims.find((claim) =>
-    \`\${claim.claim_id ?? ""}:\${claim.version_number}\` === selectedKey
+    `${claim.claim_id ?? ""}:${claim.version_number}` === selectedKey
   ) ?? directClaims[0] ?? null;
   const selectedClaimId = selectedClaim?.claim_id ?? null;
   const selectedVersion = selectedClaim?.version_number ?? null;
@@ -1788,9 +1788,9 @@ function PTLAccountPillarProfileWorkspace({
     errors: string[];
   } | null>(null);
 
-  const evidenceKey = \`\${workspaceId}:\${subjectId}\`;
+  const evidenceKey = `${workspaceId}:${subjectId}`;
   const claimKey = selectedClaimId && selectedVersion
-    ? \`\${workspaceId}:\${subjectId}:\${pillar.pillar_number}:\${selectedClaimId}:\${selectedVersion}\`
+    ? `${workspaceId}:${subjectId}:${pillar.pillar_number}:${selectedClaimId}:${selectedVersion}`
     : "";
 
   useEffect(() => {
@@ -1847,7 +1847,7 @@ function PTLAccountPillarProfileWorkspace({
     void Promise.allSettled(tasks).then((results) => {
       if (!active) return;
       const errors = results.flatMap((result, index) => result.status === "rejected"
-        ? [\`Section request \${index + 1}: \${result.reason instanceof Error ? result.reason.message : "unavailable"}\`]
+        ? [`Section request ${index + 1}: ${result.reason instanceof Error ? result.reason.message : "unavailable"}`]
         : []);
       const isExact = (value: { workspace_id: number; subject_id: string; claim: { claim_id: number; version_number: number; pillar_number: number } }) =>
         value.workspace_id === workspaceId &&
@@ -1950,7 +1950,7 @@ function PTLAccountPillarProfileWorkspace({
     : [];
   const coverageLabel = (key: string) => {
     const item = detailRecord(coverage[key]);
-    return \`\${Number(item.record_count ?? 0)} records · \${item.availability === "AVAILABLE" ? "Available" : "Not found"}\`;
+    return `${Number(item.record_count ?? 0)} records · ${item.availability === "AVAILABLE" ? "Available" : "Not found"}`;
   };
   const providerSettings = evidence?.provider_account_configuration ?? null;
   const providerSettingRows = providerSettings ? [
@@ -1992,7 +1992,7 @@ function PTLAccountPillarProfileWorkspace({
 
       <nav aria-label="Six Account pillar profile sections" className="sticky top-0 z-20 flex gap-1 overflow-x-auto rounded-xl border border-slate-200 bg-white/95 p-1.5 shadow-sm backdrop-blur">
         {PTL_PILLAR_PROFILE_SECTIONS.map((section) => (
-          <a key={section.id} href={\`#account-\${section.id}\`} className="shrink-0 rounded-lg px-3 py-2 text-[10px] font-semibold text-slate-600 hover:bg-slate-100 hover:text-slate-950">{section.number} · {section.title}</a>
+          <a key={section.id} href={`#account-${section.id}`} className="shrink-0 rounded-lg px-3 py-2 text-[10px] font-semibold text-slate-600 hover:bg-slate-100 hover:text-slate-950">{section.number} · {section.title}</a>
         ))}
       </nav>
 
@@ -2002,8 +2002,8 @@ function PTLAccountPillarProfileWorkspace({
         <p className="mt-1 text-xs leading-5 text-slate-600">{pillar.example_claim_question}</p>
         <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           <div className="rounded-xl border border-slate-200 p-3"><div className="text-[9px] font-bold uppercase text-slate-500">Canonical Account</div><div className="mt-1 text-xs font-semibold text-slate-950">{account ? "Linked" : subject.workspace_account_id ? "Linked" : "Not linked"}</div></div>
-          <div className="rounded-xl border border-slate-200 p-3"><div className="text-[9px] font-bold uppercase text-slate-500">Provider / platform</div><div className="mt-1 text-xs font-semibold text-slate-950">{account ? \`\${account.provider_name} · \${account.platform ?? "Platform not reported"}\` : "Not reported"}</div></div>
-          <div className="rounded-xl border border-slate-200 p-3"><div className="text-[9px] font-bold uppercase text-slate-500">Environment / identity</div><div className="mt-1 text-xs font-semibold text-slate-950">{account ? \`\${displayLabel(account.environment)} · \${displayLabel(account.identity_state)}\` : "Not reported"}</div></div>
+          <div className="rounded-xl border border-slate-200 p-3"><div className="text-[9px] font-bold uppercase text-slate-500">Provider / platform</div><div className="mt-1 text-xs font-semibold text-slate-950">{account ? `${account.provider_name} · ${account.platform ?? "Platform not reported"}` : "Not reported"}</div></div>
+          <div className="rounded-xl border border-slate-200 p-3"><div className="text-[9px] font-bold uppercase text-slate-500">Environment / identity</div><div className="mt-1 text-xs font-semibold text-slate-950">{account ? `${displayLabel(account.environment)} · ${displayLabel(account.identity_state)}` : "Not reported"}</div></div>
           <div className="rounded-xl border border-slate-200 p-3"><div className="text-[9px] font-bold uppercase text-slate-500">Provider reference</div><div className="mt-1 text-xs font-semibold text-slate-950">{account?.provider_account_reference_masked ?? "Not reported"}</div></div>
         </div>
         <div className="mt-4 grid gap-2 sm:grid-cols-3">
@@ -2025,7 +2025,7 @@ function PTLAccountPillarProfileWorkspace({
             <div className="rounded-xl border border-slate-200 p-3">
               <div className="flex items-center justify-between gap-2"><strong className="text-xs">DAS</strong><StatusPill>{String(das.availability ?? "NOT_REPORTED")}</StatusPill></div>
               <p className="mt-1 text-[10px] text-slate-600">{String(das.computed_count ?? 0)} computed · {String(das.unavailable_count ?? 0)} unavailable · {String(das.insufficient_count ?? 0)} insufficient</p>
-              <p className="mt-1 text-[10px] text-slate-600">Coverage: {das.coverage_ratio == null ? "Not reported" : \`\${Number(das.coverage_ratio) * 100}%\`}</p>
+              <p className="mt-1 text-[10px] text-slate-600">Coverage: {das.coverage_ratio == null ? "Not reported" : `${Number(das.coverage_ratio) * 100}%`}</p>
             </div>
             <div className="rounded-xl border border-slate-200 p-3">
               <div className="flex items-center justify-between gap-2"><strong className="text-xs">TPS</strong><StatusPill>{String(tps.availability ?? "NOT_REPORTED")}</StatusPill></div>
@@ -2096,7 +2096,7 @@ function PTLAccountPillarProfileWorkspace({
             {appliedInvestigation?.claimKey === claimKey ? <div className="mt-3 rounded-lg bg-slate-50 p-2 text-[10px] text-slate-600">Applied purpose: {appliedInvestigation.purpose}</div> : null}
             {currentClaimState?.investigations ? <StatusPill>{investigationRows.length} authorized cases</StatusPill> : null}
             {investigationRows.map((item, index) => <div key={String(detailRecord(item.case).investigation_id ?? index)} className="mt-2 rounded-lg border border-slate-200 p-3"><strong className="text-xs">{formatPresentationText(detailRecord(item.case).title)}</strong><p className="mt-1 text-[10px] text-slate-600">{formatPresentationText(detailRecord(item.case).status)} · {formatPresentationText(detailRecord(item.case).case_type)}</p><p className="mt-1 text-[10px] text-slate-600">{Array.isArray(item.findings) ? item.findings.length : 0} findings · {Array.isArray(item.events) ? item.events.length : 0} events</p></div>)}
-            {temporalRows.map((item, index) => <div key={\`temporal-\${index}\`} className="mt-2 rounded-lg bg-slate-50 p-2 text-[10px]">{formatPresentationText(item.temporal_availability)} · {Array.isArray(item.episode_windows) ? item.episode_windows.length : 0} windows · {Array.isArray(item.temporal_records) ? item.temporal_records.length : 0} records</div>)}
+            {temporalRows.map((item, index) => <div key={`temporal-${index}`} className="mt-2 rounded-lg bg-slate-50 p-2 text-[10px]">{formatPresentationText(item.temporal_availability)} · {Array.isArray(item.episode_windows) ? item.episode_windows.length : 0} windows · {Array.isArray(item.temporal_records) ? item.temporal_records.length : 0} records</div>)}
             {appliedInvestigation?.claimKey === claimKey && !currentClaimState?.investigations && !currentClaimState?.loading ? <p className="mt-2 text-xs text-amber-800">No authorized Account-linked case projection was returned; the current IIS permissions and purpose determine visibility.</p> : null}
           </>
         ) : <p className="mt-2 text-xs text-slate-600">Account investigation links are evaluated after a direct Account claim exists and a specific IIS access purpose is applied.</p>}
@@ -2110,7 +2110,7 @@ function PTLAccountPillarProfileWorkspace({
         {claimsUnavailable ? <div role="status" className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">The Account claim projection could not be read. This is different from a successful projection containing zero mapped claims.</div> : null}
         {!claimsUnavailable && !directClaims.length ? <p className="mt-3 text-xs text-slate-600">No direct Account-scoped claims are currently mapped to this pillar. This is expected before Account claim creation.</p> : null}
         {directClaims.map((claim) => (
-          <button key={\`\${claim.claim_id}:\${claim.version_number}\`} type="button" onClick={() => setSelectedKey(\`\${claim.claim_id}:\${claim.version_number}\`)} className={\`mt-2 block w-full rounded-xl border p-3 text-left \${selectedClaim?.claim_id === claim.claim_id && selectedClaim?.version_number === claim.version_number ? "border-blue-300 bg-blue-50/40" : "border-slate-200 bg-white"}\`}>
+          <button key={`${claim.claim_id}:${claim.version_number}`} type="button" onClick={() => setSelectedKey(`${claim.claim_id}:${claim.version_number}`)} className={`mt-2 block w-full rounded-xl border p-3 text-left ${selectedClaim?.claim_id === claim.claim_id && selectedClaim?.version_number === claim.version_number ? "border-blue-300 bg-blue-50/40" : "border-slate-200 bg-white"}`}>
             <div className="flex flex-wrap items-center justify-between gap-2"><strong className="text-xs">{formatPresentationText(claim.name)}</strong><span className="text-[9px] text-slate-500">Claim {claim.claim_number ?? claim.claim_id} · v{claim.version_number}</span></div>
             <div className="mt-1 flex flex-wrap gap-1.5"><StatusPill>{formatPresentationText(claim.lifecycle)}</StatusPill><StatusPill>{formatPresentationText(claim.visibility)}</StatusPill><StatusPill>{formatPresentationText(claim.account_scope_attribution)}</StatusPill></div>
             <p className="mt-1 text-[10px] text-slate-500">{formatPresentationText(claim.claim_type)} · {formatPresentationText(claim.mapping_basis)}</p>
@@ -2118,7 +2118,7 @@ function PTLAccountPillarProfileWorkspace({
             {claim.mapping_assertion_terms?.length ? <p className="mt-1 text-[10px] text-slate-600">Assertion match: {claim.mapping_assertion_terms.join(", ")}</p> : null}
           </button>
         ))}
-        {contextualClaims.length ? <div className="mt-4"><h3 className="text-xs font-semibold">Contextual references · not direct Account evidence</h3>{contextualClaims.map((claim) => <div key={\`\${claim.claim_id}:\${claim.version_number}\`} className="mt-2 rounded-lg border border-amber-200 bg-amber-50/30 p-2 text-[10px]">{formatPresentationText(claim.name)} · {formatPresentationText(claim.account_scope_attribution)}</div>)}</div> : null}
+        {contextualClaims.length ? <div className="mt-4"><h3 className="text-xs font-semibold">Contextual references · not direct Account evidence</h3>{contextualClaims.map((claim) => <div key={`${claim.claim_id}:${claim.version_number}`} className="mt-2 rounded-lg border border-amber-200 bg-amber-50/30 p-2 text-[10px]">{formatPresentationText(claim.name)} · {formatPresentationText(claim.account_scope_attribution)}</div>)}</div> : null}
         {selectedClaim ? <div className="mt-4 grid gap-2 sm:grid-cols-2">
           <div className="rounded-xl border border-slate-200 p-3"><div className="text-[9px] font-semibold uppercase text-slate-500">CEI</div><div className="mt-1 text-xs font-semibold">{formatPresentationText(cei.availability ?? "NOT_REPORTED")}</div><p className="mt-1 text-[10px] text-slate-500">{formatPresentationText(assurance.availability ?? "Availability not reported")}</p></div>
           <div className="rounded-xl border border-slate-200 p-3"><div className="text-[9px] font-semibold uppercase text-slate-500">TVS</div><div className="mt-1 text-xs font-semibold">{formatPresentationText(tvs.availability ?? "NOT_REPORTED")}</div><p className="mt-1 text-[10px] text-slate-500">{formatPresentationText(detailRecord(tvs.verification).state ?? "No verification state returned")}</p></div>
