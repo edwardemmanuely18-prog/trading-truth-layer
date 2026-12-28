@@ -44,7 +44,7 @@ BEGIN
         OR (table_name='workspace_memberships' AND column_name IN
           ('workspace_id','user_id','membership_status'))
       )
-  ) < 7+4+18+9+3+3+3 THEN
+  ) < 7+6+18+9+3+3+3 THEN
     RAISE EXCEPTION 'FC_P10_CUSTOMER_REPLY_REQUIRED_COLUMN_CONTRACT_INVALID';
   END IF;
 
