@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import Link from "next/link";
 import { useParams } from "next/navigation";
 
 import Navbar from "@/components/Navbar";
@@ -20,25 +19,21 @@ const ENGINES: Array<{
   key: EngineKey;
   title: string;
   description: string;
-  route: string;
 }> = [
   {
     key: "desktop",
     title: "Desktop Trading Engine",
     description: "Desktop trading platforms, authenticated terminals and connection-scoped bridges.",
-    route: "desktop",
   },
   {
     key: "gateway",
     title: "Gateway Engine",
     description: "Broker APIs, exchange gateways and supported REST, FIX, WebSocket and session connectivity.",
-    route: "gateway",
   },
   {
     key: "financial",
     title: "Financial Engine",
     description: "Banking, custody, settlement, treasury and institutional financial infrastructure.",
-    route: "financial",
   },
 ];
 
@@ -164,8 +159,11 @@ export default function AdapterRegistryPage() {
     });
   }, [sources, search, engineFilter]);
 
-  const runtimeRegistered = sources.filter((item) => item.registry_registered).length;
-  const certified = sources.filter((item) => item.certified).length;
+  const supportedTotal = overview?.providers.catalogue_total
+    ?? sources.filter((item) => item.catalogue_registered).length;
+  const engineRegistryEntries = sources.filter((item) => item.engine_registry_registered).length;
+  const centralRuntimeRecords = sources.filter((item) => item.registry_registered).length;
+  const certificationRecords = sources.filter((item) => item.certified).length;
   const configured = sources.reduce((sum, item) => sum + item.configured_connections, 0);
   const connected = sources.reduce((sum, item) => sum + item.connected_connections, 0);
 
@@ -204,7 +202,7 @@ export default function AdapterRegistryPage() {
               <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-[9px] font-medium uppercase tracking-[0.13em] text-slate-400">
                 <span>Workspace / {workspaceId}</span>
                 <span>Read-only catalogue</span>
-                <span>Provider identities / {count(sources.length)}</span>
+                <span>Supported identities / {count(supportedTotal)}</span>
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-3 lg:justify-end">
@@ -227,10 +225,11 @@ export default function AdapterRegistryPage() {
           </div>
         ) : null}
 
-        <section className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          <MetricCard label="Supported identities" value={count(sources.length)} detail="Provider identities in the three engine catalogues." accent="blue" />
-          <MetricCard label="Runtime registry entries" value={count(runtimeRegistered)} detail="Provider records present in this process-local registry." accent="teal" />
-          <MetricCard label="Certified adapters" value={count(certified)} detail="Adapters with a recorded certification state." accent="violet" />
+        <section className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+          <MetricCard label="Supported identities" value={count(supportedTotal)} detail="Canonical identities across Desktop, Gateway and Financial catalogues." accent="blue" />
+          <MetricCard label="Engine registry entries" value={count(engineRegistryEntries)} detail="Provider descriptors or providers present in their engine-owned registries." accent="teal" />
+          <MetricCard label="Central runtime records" value={count(centralRuntimeRecords)} detail="Provider records in the shared process-local registry." />
+          <MetricCard label="Certification records" value={count(certificationRecords)} detail="Provider records with a positive certification flag." accent="violet" />
           <MetricCard label="Configured connections" value={count(configured)} detail={count(connected) + " connected workspace connection instances."} />
         </section>
 
@@ -254,8 +253,9 @@ export default function AdapterRegistryPage() {
                   </div>
                   <p className="mt-2 min-h-8 text-[10px] leading-4 text-slate-500">{engine.description}</p>
                   <div className="mt-4 grid grid-cols-2 gap-2">
-                    <MiniMetric label="Supported identities" value={count(rows.length)} />
-                    <MiniMetric label="Runtime entries" value={count(rows.filter((item) => item.registry_registered).length)} />
+                    <MiniMetric label="Supported identities" value={count(rows.filter((item) => item.catalogue_registered).length)} />
+                    <MiniMetric label="Engine registry" value={count(rows.filter((item) => item.engine_registry_registered).length)} />
+                    <MiniMetric label="Central records" value={count(rows.filter((item) => item.registry_registered).length)} />
                     <MiniMetric label="Certified" value={count(rows.filter((item) => item.certified).length)} />
                     <MiniMetric label="Configured" value={count(summary?.configured_connections)} />
                     <MiniMetric label="Connected" value={count(summary?.connected_connections)} />
@@ -289,7 +289,7 @@ export default function AdapterRegistryPage() {
             <div className="overflow-x-auto">
               <table className="min-w-[1100px] w-full text-left">
                 <thead className="bg-slate-50">
-                  <tr>{["Provider", "Engine", "Catalogue", "Runtime registry", "Certification", "Configured", "Connected"].map((item) => <th key={item} className="px-3 py-2.5 text-[9px] font-bold uppercase tracking-[0.12em] text-slate-500">{item}</th>)}</tr>
+                  <tr>{["Provider", "Engine", "Catalogue", "Engine registry", "Central runtime", "Certification", "Configured", "Connected"].map((item) => <th key={item} className="px-3 py-2.5 text-[9px] font-bold uppercase tracking-[0.12em] text-slate-500">{item}</th>)}</tr>
                 </thead>
                 <tbody>
                   {filtered.map((source) => (
@@ -300,13 +300,14 @@ export default function AdapterRegistryPage() {
                       </td>
                       <td className="px-3 py-3 text-[10px] text-slate-700">{humanize(source.engine)}</td>
                       <td className="px-3 py-3"><StatusPill label={source.catalogue_registered ? "Supported" : "Not catalogued"} tone={source.catalogue_registered ? "info" : "neutral"} /></td>
-                      <td className="px-3 py-3"><StatusPill label={source.registry_registered ? "Registered" : "Not registered"} tone={source.registry_registered ? "success" : "neutral"} /></td>
+                      <td className="px-3 py-3"><StatusPill label={source.engine_registry_registered ? "Present" : "Not present"} tone={source.engine_registry_registered ? "success" : "neutral"} /></td>
+                      <td className="px-3 py-3"><StatusPill label={source.registry_registered ? "Present" : "Not present"} tone={source.registry_registered ? "info" : "neutral"} /></td>
                       <td className="px-3 py-3"><StatusPill label={source.certified ? "Certified" : "Not recorded"} tone={source.certified ? "success" : "neutral"} /></td>
                       <td className="px-3 py-3 text-xs font-semibold tabular-nums text-slate-800">{count(source.configured_connections)}</td>
                       <td className="px-3 py-3 text-xs font-semibold tabular-nums text-slate-800">{count(source.connected_connections)}</td>
                     </tr>
                   ))}
-                  {!loading && filtered.length === 0 ? <tr><td colSpan={7} className="px-4 py-10 text-center text-xs text-slate-500">No provider identities match the current filters.</td></tr> : null}
+                  {!loading && filtered.length === 0 ? <tr><td colSpan={8} className="px-4 py-10 text-center text-xs text-slate-500">No provider identities match the current filters.</td></tr> : null}
                 </tbody>
               </table>
             </div>
@@ -321,7 +322,7 @@ export default function AdapterRegistryPage() {
           <p className="text-[9px] font-bold uppercase tracking-[0.16em] text-amber-800">Reporting boundaries</p>
           <h2 className="mt-1 text-sm font-semibold text-amber-950">Catalogue identity is not operational readiness</h2>
           <div className="mt-3 grid gap-2 text-[10px] leading-5 text-amber-950 sm:grid-cols-2">
-            <p className="rounded-lg border border-amber-200/80 bg-white/70 p-3">Supported identities describe the provider directory. Runtime registry entries describe process-local registration, not certification.</p>
+            <p className="rounded-lg border border-amber-200/80 bg-white/70 p-3">Supported identities describe the catalogue. Engine registry entries describe each engine’s native provider registry; central runtime records describe the shared process registry.</p>
             <p className="rounded-lg border border-amber-200/80 bg-white/70 p-3">Certification, configured connections, connected sessions and healthy connections are separate facts. A catalogue entry can have zero configured connections.</p>
           </div>
           <p className="mt-3 text-[10px] leading-5 text-amber-900">This page is read-only. It does not probe providers, authenticate connections, initiate synchronization or perform evidence acquisition.</p>
