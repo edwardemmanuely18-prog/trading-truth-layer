@@ -229,7 +229,7 @@ BEGIN
     END IF;
     RETURN NEW;
 END;
-$function$
+$function$;
 
 CREATE OR REPLACE FUNCTION public.ttl_notifications_source_recipient_binding_guard_v2()
  RETURNS trigger
@@ -369,7 +369,7 @@ BEGIN
     END IF;
     RETURN NEW;
 END;
-$function$
+$function$;
 
 CREATE OR REPLACE FUNCTION public.ttl_notifications_source_recipient_progress_v2()
  RETURNS trigger
@@ -392,7 +392,7 @@ BEGIN
     END IF;
     RETURN NULL;
 END;
-$function$
+$function$;
 
 
 CREATE OR REPLACE FUNCTION public.ttl_notifications_platform_grant_is_current_v2(
@@ -768,7 +768,7 @@ BEGIN
       ) q;
     RETURN QUERY SELECT v_batch,v_count,v_last_user_id,v_event.recipient_snapshot_count,v_event.processed_recipient_count;
 END;
-$function$
+$function$;
 
 ALTER FUNCTION public.ttl_notifications_source_projector_next_recipient_batch_v2(uuid,uuid,bigint,integer)
   OWNER TO neondb_owner;
@@ -1091,7 +1091,7 @@ BEGIN
     END IF;
     RETURN QUERY SELECT v_result,v_created,v_existing,v_suppressed,v_processed_total,v_remaining;
 END;
-$function$
+$function$;
 
 ALTER FUNCTION public.ttl_notifications_source_projector_project_v2(uuid,uuid,bigint,integer[],integer,integer)
   OWNER TO neondb_owner;
