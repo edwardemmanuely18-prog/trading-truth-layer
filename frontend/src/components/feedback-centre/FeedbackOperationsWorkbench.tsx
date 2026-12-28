@@ -126,7 +126,9 @@ export default function FeedbackOperationsWorkbench() {
     }
   }, [loadOverview, refreshQueue]);
 
-  useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => {
+    void loadOverview().catch((cause) => setError(messageOf(cause))).finally(() => setLoading(false));
+  }, [loadOverview]);
   useEffect(() => {
     if (!selectedId) {
       setSelected(null);
