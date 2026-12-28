@@ -5533,6 +5533,15 @@ class ProviderConnectionsService:
                 if session.get("server") not in (None, ""):
                     credentials.setdefault("server", str(session["server"]))
         elif provider_key in {"metatrader 5", "metatrader5", "mt5"}:
+            # Account identity is persisted as verification metadata and must
+            # remain available on ProviderConnection.configuration. It is not
+            # an adapter credential: MT5Adapter must receive only the native
+            # bridge credential, never broker login/account/server fields.
+            credentials = {
+                key: value
+                for key, value in credentials.items()
+                if key == "pairing_token"
+            }
             configuration = connection.configuration or {}
             bridge = configuration.get("bridge") if isinstance(configuration, Mapping) else {}
             bridge = bridge if isinstance(bridge, Mapping) else {}
