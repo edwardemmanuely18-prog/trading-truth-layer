@@ -41,7 +41,13 @@ def test_mql5_renderer_embeds_only_connection_scoped_configuration():
 def test_mql5_renderer_fails_closed_when_required_template_input_is_missing():
     with pytest.raises(ValueError, match="missing the expected 'BridgeToken' input"):
         render_mql5_bridge(
-            template='input string BridgeURL = "";\n',
+            template=(
+                'input string BridgeURL = "";\n'
+                'input string Environment = "";\n'
+                'input string WorkspaceId = "";\n'
+                'input string ConnectionId = "";\n'
+                'input string ConnectionName = "";\n'
+            ),
             token="x" * 48,
             environment="demo",
             endpoint="https://example.test/mt5-bridge",
