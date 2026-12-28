@@ -26,7 +26,7 @@ from app.models.feedback_centre_v1 import (
     FeedbackLinkV1,
     FeedbackMessageV1,
 )
-from app.services.audit_service import log_audit_event
+from app.services.audit_service import log_audit_event, log_audit_event_without_returning
 from app.core.rls_context import set_rls_feedback_platform_audit_context
 from app.services.feedback_centre_v1.customer_projection import _customer_item, _customer_timeline_event
 from app.services.feedback_centre_v1.forms import (
@@ -1402,7 +1402,7 @@ def _audit_platform_feedback_action(
     # route has already verified the appropriate feedback capability.
     set_rls_feedback_platform_audit_context(db, event_type=event_type, enabled=True)
     try:
-        log_audit_event(
+        log_audit_event_without_returning(
             db,
             event_type=event_type,
             entity_type="feedback_item",
