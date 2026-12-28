@@ -274,8 +274,8 @@ def overview(
         # Supported identities come from the full engine catalogue; configured
         # provider types remain a separate count derived from persisted
         # workspace connections.
-        "total": len(provider_definitions),
-        "catalogue_total": len(provider_definitions),
+        "total": int(projection.get("catalogue_total", len(provider_definitions))),
+        "catalogue_total": int(projection.get("catalogue_total", len(provider_definitions))),
         "configured_provider_types": provider_total,
         "certified": certified_providers,
         "active": active_providers,
