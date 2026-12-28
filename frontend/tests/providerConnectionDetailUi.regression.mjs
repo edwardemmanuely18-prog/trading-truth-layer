@@ -23,6 +23,10 @@ if (remaining.length > 0) {
   );
 }
 
+if (!source.includes('label="Immutable connection key"')) {
+  throw new Error("Provider connection detail page must identify the record key as immutable");
+}
+
 const retainedConnectionActions = [
   "verifyProviderConnection",
   "synchronizeProviderConnection",
