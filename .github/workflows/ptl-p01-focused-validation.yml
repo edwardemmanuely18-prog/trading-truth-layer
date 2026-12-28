@@ -5,6 +5,7 @@ on:
     branches:
       - ptl-p01-account-subject-foundation-clean
       - ptl-profile-foundation-ux-upgrade
+      - feat/ptl-account-pillar-integration-20261228-v2
   pull_request:
     branches:
       - main
