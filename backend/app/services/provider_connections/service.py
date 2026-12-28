@@ -93,6 +93,7 @@ from app.services.provider_connections.desktop_bridge_provisioning import (
 )
 from app.services.provider_connections.bridge_artifact_generator import (
     build_mql4_artifact,
+    build_mql5_artifact,
 )
 
 from app.services.evidence_acquisition.desktop_trading_engine.adapters.ctrader_adapter import (
@@ -8648,8 +8649,7 @@ class ProviderConnectionsService:
         workspace_id: int,
         connection_id: str,
     ) -> tuple[str, bytes, str]:
-        """Generate the personalized bridge artifact for one connection."""
-
+        """Generate the personalized MT4 or MT5 Expert Advisor artifact."""
         persisted_connections = self.persistence.workspace_connections(workspace_id)
         connection = next((item for item in persisted_connections if item.id == connection_id), None)
         if connection is None:
@@ -8657,40 +8657,71 @@ class ProviderConnectionsService:
         if connection.engine != "desktop_trading_engine":
             raise ValueError("Provider connection does not belong to the Desktop Trading Engine.")
 
+        provider_key = " ".join(str(connection.provider or "").strip().lower().split())
         bridge = connection.configuration.get("bridge", {}) or {}
-        token = bridge.get("pairing_token")
-        if not token and isinstance(bridge.get("pairing_token_envelope"), Mapping):
-            token = open_mt4_bridge_pairing_token(bridge["pairing_token_envelope"])
-        if not token:
-            raise ValueError("This provider connection has no active bridge pairing credential.")
+        if not isinstance(bridge, Mapping):
+            raise ValueError("The Provider Connection bridge configuration is invalid.")
 
-        definition = get_bridge_definition(connection.provider)
-        if not definition.template_path:
+        if provider_key in {"metatrader 5", "metatrader5", "mt5"}:
+            token = None
+            envelope = bridge.get("pairing_token_envelope")
+            if isinstance(envelope, Mapping):
+                token = open_mt5_bridge_pairing_token(envelope)
+            if not token:
+                raise ValueError("This MT5 Provider Connection has no active encrypted pairing credential.")
+            definition = get_bridge_definition("MetaTrader 5")
+            safe_name = "".join(
+                ch if ch.isalnum() or ch in {"-", "_"} else "_"
+                for ch in connection.connection_name
+            ).strip("_") or "connection"
+            filename = f"TTLBridge_{safe_name}.mq5"
+            artifact = build_mql5_artifact(
+                definition=definition,
+                token=str(token),
+                environment=connection.environment.value,
+                endpoint_override=_mt5_connection_bridge_endpoint(
+                    workspace_id=int(connection.workspace_id),
+                    connection_id=str(connection.id),
+                ),
+                workspace_id=int(connection.workspace_id),
+                connection_id=str(connection.id),
+                connection_name=str(connection.connection_name),
+                template_path=definition.template_path,
+                filename=filename,
+            )
+            return filename, artifact.content, "application/octet-stream"
+
+        if provider_key not in {"metatrader 4", "metatrader4", "mt4"}:
             raise NotImplementedError(
                 f"A downloadable bridge artifact is not configured for '{connection.provider}'."
             )
 
-        artifact = build_mql4_artifact(
-            definition=definition,
-            token=str(token),
-            environment=connection.environment.value,
-            # Re-render downloads against the current branded public origin.
-            # Existing connections may have a legacy Render hostname persisted
-            # from an earlier EA download.
-            endpoint_override=_mt4_connection_bridge_endpoint(
-                workspace_id=int(workspace_id),
-                connection_id=str(connection.id),
-            ),
-            workspace_id=int(workspace_id),
-            connection_id=str(connection.id),
-            connection_name=str(connection.connection_name),
-            template_path=definition.template_path,
-        )
+        token = bridge.get("pairing_token")
+        if not token and isinstance(bridge.get("pairing_token_envelope"), Mapping):
+            token = open_mt4_bridge_pairing_token(bridge["pairing_token_envelope"])
+        if not token:
+            raise ValueError("This MT4 Provider Connection has no active bridge pairing credential.")
+
+        definition = get_bridge_definition(connection.provider)
         safe_name = "".join(
             ch if ch.isalnum() or ch in {"-", "_"} else "_"
             for ch in connection.connection_name
         ).strip("_") or "connection"
         filename = f"TTLBridge_{safe_name}.mq4"
+        artifact = build_mql4_artifact(
+            definition=definition,
+            token=str(token),
+            environment=connection.environment.value,
+            endpoint_override=_mt4_connection_bridge_endpoint(
+                workspace_id=int(connection.workspace_id),
+                connection_id=str(connection.id),
+            ),
+            workspace_id=int(connection.workspace_id),
+            connection_id=str(connection.id),
+            connection_name=str(connection.connection_name),
+            template_path=definition.template_path,
+            filename=filename,
+        )
         return filename, artifact.content, "application/octet-stream"
 
     # =====================================================================
