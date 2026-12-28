@@ -91,16 +91,25 @@ check(presentation.includes("getPTLPillarProfileHref"), "each mapped claim can n
 check(presentation.includes('"/workspace/" + workspaceId + "/ucs/" + claim.claim_id + "?version_number=" + claim.version_number'), "claim link preserves exact claim and version identity");
 check(presentation.includes("claim_scan.may_have_more"), "bounded mapped-claim projections expose truncation");
 
-// Account-profile safety boundaries.
+// Account overview remains an identity-and-evidence page, not a second
+// intelligence dashboard. The redundant subject version tile is removed.
+check(!presentation.includes('<DataField label="Subject record version"'), "Account identity section does not display the internal subject record version");
+check(presentation.includes("getPTLAccountEvidence(workspaceId, match.subject_id)"), "Account overview reads the exact Account Evidence Registry projection");
+check(presentation.includes("projection.workspace_account_id === match.workspace_account_id"), "evidence is accepted only for the canonical workspace Account identity");
+check(presentation.includes("accountEvidence?.account_type.availability"), "account type is mapped from consistent Account evidence with conflict handling");
+check(presentation.includes("accountEvidence?.broker_server.availability"), "broker server is mapped from consistent Account evidence with conflict handling");
+check(!presentation.includes("accountEvidence.account_type") || presentation.includes("Section 01"), "Account evidence mapping remains on the overview page");
+
 for (const invariant of [
   "provider_account_id_masked",
   "broker_account_reconciliation.notice",
-  "Account-holder relationship contract not integrated",
-  "Account configuration contract not integrated",
-  "Account document register not integrated",
-  "Account access-role and administration history not integrated",
+  "Account-holder relationship not present in matched evidence",
+  "Ownership and authorised-party declarations not present in matched evidence",
+  "Mandate and permission details not present in matched evidence",
+  "Account agreements and document references not present in matched evidence",
+  "Account access-role and administration records not present in matched evidence",
 ]) {
-  check(presentation.includes(invariant), "account identity boundary is explicit: " + invariant);
+  check(presentation.includes(invariant), "account evidence boundary is explicit: " + invariant);
 }
 check(!presentation.includes("provider_account_id}"), "raw provider account identifier is never rendered");
 
@@ -111,6 +120,9 @@ check(pillarWorkspace.includes("function PTLEventsTimelineSection"), "pillar pro
 check(pillarWorkspace.includes("function PTLEvidenceMarketDependenciesSection"), "pillar profiles retain evidence/market/dependency intelligence");
 check(pillarWorkspace.includes("function PTLInvestigationsSection"), "pillar profiles retain investigation intelligence");
 check(pillarWorkspace.includes("function PTLClaimGovernanceSection") || pillarWorkspace.includes("Claim Governance"), "pillar profiles retain claim governance");
+
+check(ptlApi.includes("getPTLAccountEvidence"), "Account page uses the typed Account Evidence Registry API");
+check(ptlApi.includes("PTLAccountEvidenceValue"), "Account evidence value contract distinguishes available, conflicting and missing values");
 check(ptlApi.includes("getPTLInstitutionalClaims"), "claim identity directory uses the existing PTL claims projection");
 check(generalApi.includes("getTrustIntelligence: async ("), "Trust Intelligence remains owned by its domain API");
 
