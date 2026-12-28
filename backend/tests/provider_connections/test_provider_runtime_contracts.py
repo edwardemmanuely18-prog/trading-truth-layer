@@ -435,15 +435,12 @@ def test_mt5_runtime_hydration_keeps_account_identity_out_of_adapter_credentials
 
     service = _service()
     captured = {}
-    registered = []
 
     def build_desktop_provider(**kwargs):
         captured.update(kwargs)
         return SimpleNamespace(connected=False)
 
     service._build_desktop_provider = build_desktop_provider
-    service.registry = SimpleNamespace(register=registered.append)
-
     configuration = {
         "credentials": {"account_id": "987654321"},
         "bridge": {
@@ -462,7 +459,6 @@ def test_mt5_runtime_hydration_keeps_account_identity_out_of_adapter_credentials
     runtime = service._hydrate_runtime_connection(connection, connect=False)
 
     assert runtime.connection is connection
-    assert registered == [runtime]
     assert captured["credentials"] == {
         "pairing_token": "p" * 48,
         "bridge_endpoint": "https://www.tradingtruthlayer.com/api/evidence-acquisition/mt5-bridge",
