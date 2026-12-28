@@ -66,6 +66,25 @@ BEGIN
      OR to_regprocedure('public.ttl_notifications_platform_receipt_visible_to_current_user_v2(uuid)') IS NOT NULL THEN
     v_collision := array_append(v_collision,'platform_feedback_publisher_already_exists');
   END IF;
+
+  IF EXISTS (
+    SELECT 1
+      FROM pg_constraint
+     WHERE conrelid='public.ttl_notifications_inbox_v2'::regclass
+       AND conname IN (
+         'fk_ttl_notifications_inbox_recipient_user_v2',
+         'fk_ttl_notifications_inbox_receipt_global_v2',
+         'ck_ttl_notifications_inbox_scope_template_v2'
+       )
+  ) THEN
+    v_collision := array_append(v_collision,'platform_inbox_constraints_already_present');
+  END IF;
+
+  IF to_regclass('public.uq_ttl_notification_event_receipt_platform_idempotency_v2') IS NOT NULL
+     OR to_regclass('public.uq_ttl_notifications_inbox_platform_recipient_v2') IS NOT NULL
+     OR to_regclass('public.ix_ttl_notifications_inbox_platform_recipient_created_v2') IS NOT NULL THEN
+    v_collision := array_append(v_collision,'platform_inbox_indexes_already_present');
+  END IF;
   IF EXISTS (
     SELECT 1 FROM pg_policies
      WHERE schemaname='public'
