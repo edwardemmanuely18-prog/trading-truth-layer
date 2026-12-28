@@ -145,10 +145,18 @@ string ServerData()
    return "{"+JsonQuote("server_name")+":"+JsonQuote(AccountInfoString(ACCOUNT_SERVER))+"}";
 }
 
+string DetectedEnvironment()
+{
+   ENUM_ACCOUNT_TRADE_MODE mode=(ENUM_ACCOUNT_TRADE_MODE)AccountInfoInteger(ACCOUNT_TRADE_MODE);
+   if(mode==ACCOUNT_TRADE_MODE_REAL) return "production";
+   if(mode==ACCOUNT_TRADE_MODE_DEMO) return "development";
+   return "contest";
+}
+
 string AccountData()
 {
    ENUM_ACCOUNT_TRADE_MODE mode=(ENUM_ACCOUNT_TRADE_MODE)AccountInfoInteger(ACCOUNT_TRADE_MODE);
-   string state=(mode==ACCOUNT_TRADE_MODE_REAL ? "live" : "demo");
+   string state=(mode==ACCOUNT_TRADE_MODE_REAL ? "live" : mode==ACCOUNT_TRADE_MODE_DEMO ? "demo" : "contest");
    return "{"+JsonQuote("broker_account_id")+":"+JsonQuote(IntegerToString((long)AccountInfoInteger(ACCOUNT_LOGIN)))+
       ","+JsonQuote("account_name")+":"+JsonQuote(AccountInfoString(ACCOUNT_NAME))+
       ","+JsonQuote("account_type")+":"+IntegerToString((int)mode)+
@@ -391,7 +399,7 @@ bool SendHeartbeat()
    string login=IntegerToString((long)AccountInfoInteger(ACCOUNT_LOGIN));
    string payload="{"+JsonQuote("account")+":"+JsonQuote(login)+
       ","+JsonQuote("server")+":"+JsonQuote(AccountInfoString(ACCOUNT_SERVER))+
-      ","+JsonQuote("environment")+":"+JsonQuote(Environment)+
+      ","+JsonQuote("environment")+":"+JsonQuote(DetectedEnvironment())+
       ","+JsonQuote("terminal")+":"+JsonQuote(AccountInfoString(ACCOUNT_COMPANY))+
       ","+JsonQuote("terminal_build")+":"+JsonQuote(IntegerToString((int)TerminalInfoInteger(TERMINAL_BUILD)))+
       ","+JsonQuote("terminal_path")+":"+JsonQuote(TerminalInfoString(TERMINAL_PATH))+"}";
