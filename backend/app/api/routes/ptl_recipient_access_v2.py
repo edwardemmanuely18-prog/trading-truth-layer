@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 import re
 from uuid import UUID
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.core.db import get_db
@@ -12,6 +13,12 @@ from app.services.artifact_integrity_v2.database import get_artifact_integrity_s
 from app.core.rate_limit import limiter
 from app.services.public_trust_layer_v2.services.publication_governance_service import resolve_recipient_content
 from app.services.public_trust_layer_v2.services.recipient_file_access_service import consume_file_access_token, PTLFileAccessError
+from app.services.public_report_verification_v2.report_publication_approval import (
+    PTLReportReviewConflict,
+    PTLReportReviewNotFound,
+    _load_review,
+    _status_from_events,
+)
 from app.services.public_trust_layer_v2.services.artifact_service import load_recipient_artifact_bytes, PTLArtifactNotFound, PTLArtifactSourceUnavailable, PTLArtifactConflict, PTLArtifactValidationError
 
 
@@ -76,6 +83,52 @@ def get_ptl_recipient_file(
                 status_code=404,
                 detail={"code": "ptl_recipient_file_unavailable", "message": "The requested file is unavailable."},
             )
+
+        # The database bearer resolver consumes only an active direct grant
+        # and rechecks the publication registry. Re-verify the complete
+        # immutable publication-review event hash chain here before private
+        # bytes are read; this remains in the same transaction so any failure
+        # rolls the provisional consumption back.
+        try:
+            review_id = UUID(str(grant.get("publication_review_id") or ""))
+            review, review_events = _load_review(
+                db,
+                workspace_id=int(grant["workspace_id"]),
+                review_id=review_id,
+            )
+        except (ValueError, PTLReportReviewConflict, PTLReportReviewNotFound) as exc:
+            raise PTLFileAccessError("The bound report publication approval ledger is unavailable or invalid.") from exc
+
+        if (
+            len(review_events) != 3
+            or _status_from_events(review_events) != "APPROVED_FOR_PUBLICATION"
+            or str(review["review_id"]) != str(grant["publication_review_id"])
+            or str(review["public_report_id"]) == ""
+            or str(review["source_type"]) != "ALLOCATOR_DUE_DILIGENCE_REPORT"
+            or str(review["report_type"]) != "ALLOCATOR_DUE_DILIGENCE_REPORT"
+            or str(review["ptl_artifact_id"]) != str(grant["artifact_id"])
+            or int(review["ptl_artifact_version"]) != int(grant["artifact_version"])
+        ):
+            raise PTLFileAccessError("The report no longer satisfies its exact publication approval chain.")
+
+        live_state = db.execute(text("""
+            SELECT
+              EXISTS (
+                SELECT 1 FROM public.ttl_public_report_registry_events_v2
+                 WHERE workspace_id=:workspace_id
+                   AND report_id=:report_id AND event_type='PUBLISHED'
+              ) AS published,
+              EXISTS (
+                SELECT 1 FROM public.ttl_public_report_registry_events_v2
+                 WHERE workspace_id=:workspace_id
+                   AND report_id=:report_id AND event_type='REVOKED'
+              ) AS revoked
+        """), {
+            "workspace_id": int(grant["workspace_id"]),
+            "report_id": str(review["public_report_id"]),
+        }).mappings().one()
+        if live_state["published"] is not True or live_state["revoked"] is True:
+            raise PTLFileAccessError("The report is no longer actively published for private distribution.")
 
         # AIV2 is stored in its own database. Only after the bearer resolver has
         # authenticated recipient+grant+workspace do we establish that exact
