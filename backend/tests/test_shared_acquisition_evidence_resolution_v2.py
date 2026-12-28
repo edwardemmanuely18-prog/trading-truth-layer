@@ -207,15 +207,16 @@ def _binding(binding_id: str, psc_id: str, account_id: str, *, state=AccountBind
     )
 
 
-def _enrich(registry_context, accounts, bindings):
+def _enrich(registry_context, accounts, bindings, *, topology_db=None, repository=None):
     from app.services.claim_operations_v2.claim_materialization import ClaimMaterializationService
 
     return ClaimMaterializationService._enrich_registry_context_with_canonical_account_identity(
         registry_context=registry_context,
         workspace_id=41,
         topology_service=SimpleNamespace(
-            repository=_TopologyRepository(accounts, bindings)
+            repository=repository or _TopologyRepository(accounts, bindings)
         ),
+        topology_db=topology_db,
     )
 
 
@@ -694,3 +695,289 @@ def test_gateway_authentication_and_account_observation_survive_normalization_an
     assert package.authentication.observed_at == OBSERVED
     assert package.account is not None
     assert package.account.observed_at == OBSERVED
+
+
+
+def test_canonical_account_enrichment_reuses_authorized_workspace_session():
+    selected_account = _workspace_account(
+        "acct:ctrader-selected",
+        "48298956",
+        provider_id="ctrader",
+        environment="demo",
+    )
+    selected_binding = SimpleNamespace(
+        binding_id="binding-ctrader-psc",
+        workspace_id=41,
+        workspace_account_id=selected_account.workspace_account_id,
+        source_type=AccountSourceType.PROVIDER_SOURCE_CONTEXT,
+        source_id="psc:ctrader-selected",
+        provider_connection_id="workspace-connection:ctrader",
+        psc_id="psc:ctrader-selected",
+        state=AccountBindingState.ACTIVE,
+    )
+
+    class SessionAwareRepository:
+        def __init__(self):
+            self.account_db = None
+            self.binding_db = None
+
+        def list_workspace_accounts(self, workspace_id, *, db=None):
+            assert workspace_id == 41
+            self.account_db = db
+            return [selected_account]
+
+        def list_bindings(self, workspace_id, *, db=None):
+            assert workspace_id == 41
+            self.binding_db = db
+            return [selected_binding]
+
+    authorized_db = object()
+    repository = SessionAwareRepository()
+    registry_context = {
+        "evidence": {
+            "accounts": [{
+                "canonical_evidence_id": "ctrader-account",
+                "evidence_type": "ACCOUNT",
+                "workspace_id": 41,
+                "provider": {
+                    "provider_name": "cTrader",
+                    "broker_account_id": "48298956",
+                },
+                "metadata": {
+                    "environment": "demo",
+                    "provider_source_context_id": "psc:ctrader-selected",
+                },
+                "canonical_payload": {
+                    "metadata": {
+                        "provider_source_context_id": "psc:ctrader-selected",
+                    }
+                },
+            }]
+        }
+    }
+
+    enriched = _enrich(
+        registry_context,
+        [selected_account],
+        [selected_binding],
+        topology_db=authorized_db,
+        repository=repository,
+    )
+
+    record = enriched["evidence"]["accounts"][0]
+    assert repository.account_db is authorized_db
+    assert repository.binding_db is authorized_db
+    assert record["workspace_account_id"] == selected_account.workspace_account_id
+    assert record["metadata"]["workspace_account_id"] == selected_account.workspace_account_id
+    assert record["canonical_payload"]["metadata"]["workspace_account_id"] == selected_account.workspace_account_id
+    assert record["metadata"]["canonical_account_identity_resolution"] == (
+        "RESOLVED_FROM_ACTIVE_PROVIDER_ACCOUNT_SOURCE_BINDING"
+    )
+    assert registry_context["evidence"]["accounts"][0].get("workspace_account_id") is None
+
+
+@pytest.mark.parametrize("claim_type", tuple(ClaimType), ids=lambda item: item.value)
+def test_shared_account_enrichment_preserves_ctrader_mt4_separation_for_all_claim_types(claim_type):
+    ctrader = WorkspaceAccount(
+        workspace_account_id="acct:ctrader",
+        workspace_id=41,
+        account_key="41|ctrader|demo|48298956",
+        provider_id="ctrader",
+        provider_name="cTrader",
+        platform="cTrader Demo",
+        environment="demo",
+        provider_account_id="48298956",
+        identity_state=AccountIdentityState.VERIFIED,
+    )
+    mt4 = WorkspaceAccount(
+        workspace_account_id="acct:mt4",
+        workspace_id=41,
+        account_key="41|metatrader_4|demo|177361979",
+        provider_id="metatrader_4",
+        provider_name="MetaTrader 4",
+        platform="MT4 Demo P",
+        environment="demo",
+        provider_account_id="177361979",
+        identity_state=AccountIdentityState.VERIFIED,
+    )
+    bindings = [
+        SimpleNamespace(
+            binding_id="ctrader-binding",
+            workspace_id=41,
+            workspace_account_id=ctrader.workspace_account_id,
+            source_type=AccountSourceType.PROVIDER_SOURCE_CONTEXT,
+            source_id="psc:ctrader",
+            provider_connection_id="2:cTrader:CTrader Demo",
+            psc_id="psc:ctrader",
+            state=AccountBindingState.ACTIVE,
+        ),
+        SimpleNamespace(
+            binding_id="mt4-binding",
+            workspace_id=41,
+            workspace_account_id=mt4.workspace_account_id,
+            source_type=AccountSourceType.PROVIDER_SOURCE_CONTEXT,
+            source_id="psc:mt4",
+            provider_connection_id="2:MetaTrader 4:MT4 Demo P",
+            psc_id="psc:mt4",
+            state=AccountBindingState.ACTIVE,
+        ),
+    ]
+    source_records = [
+        {
+            "canonical_evidence_id": "ctrader-account",
+            "evidence_type": "ACCOUNT",
+            "origin": "ACQUISITION",
+            "source_engine": "DESKTOP_TRADING_ENGINE",
+            "workspace_id": 41,
+            "provider": {"provider_name": "cTrader", "broker_account_id": "48298956"},
+            "metadata": {"environment": "demo", "provider_source_context_id": "psc:ctrader"},
+            "canonical_payload": {"metadata": {"provider_source_context_id": "psc:ctrader"}},
+            "observed_at": OBSERVED.isoformat(),
+        },
+        {
+            "canonical_evidence_id": "mt4-account",
+            "evidence_type": "ACCOUNT",
+            "origin": "ACQUISITION",
+            "source_engine": "DESKTOP_TRADING_ENGINE",
+            "workspace_id": 41,
+            "provider": {"provider_name": "MetaTrader 4", "broker_account_id": "177361979"},
+            "metadata": {"environment": "demo", "provider_source_context_id": "psc:mt4"},
+            "canonical_payload": {"metadata": {"provider_source_context_id": "psc:mt4"}},
+            "observed_at": OBSERVED.isoformat(),
+        },
+    ]
+    enriched = _enrich(
+        {"evidence": {"accounts": source_records}},
+        [ctrader, mt4],
+        bindings,
+    )
+    resolved = {
+        item["canonical_evidence_id"]: item["workspace_account_id"]
+        for item in enriched["evidence"]["accounts"]
+    }
+    assert resolved == {
+        "ctrader-account": "acct:ctrader",
+        "mt4-account": "acct:mt4",
+    }
+
+    requirement = _requirement(
+        "ACCOUNT",
+        source_engines=("DESKTOP_TRADING_ENGINE",),
+    )
+    resolver = ClaimEvidenceEligibilityResolver(
+        evidence_matrix={claim_type: (requirement,)},
+    )
+    for native_record, selected_account in (
+        (enriched["evidence"]["accounts"][0], ctrader),
+        (enriched["evidence"]["accounts"][1], mt4),
+    ):
+        result = resolver.resolve(
+            claim_type=claim_type,
+            scope=_scope(account_id=selected_account.workspace_account_id),
+            temporal_scope={
+                "mode": "AS_OF",
+                "as_of_date": OBSERVED.date().isoformat(),
+            },
+            registry_context={"evidence": {"accounts": (native_record,)}},
+        )
+        assert result.records[0].eligible is True
+        assert result.records[0].excluded_reasons == ()
+
+
+
+def test_workspace_topology_repository_reuses_caller_session_without_closing_it():
+    from app.services.institutional_source_topology.persistence import (
+        WorkspaceAccountRepository,
+    )
+
+    class QuerySpy:
+        def __init__(self):
+            self.calls = []
+
+        def filter(self, *args):
+            self.calls.append(("filter", args))
+            return self
+
+        def order_by(self, *args):
+            self.calls.append(("order_by", args))
+            return self
+
+        def offset(self, value):
+            self.calls.append(("offset", value))
+            return self
+
+        def limit(self, value):
+            self.calls.append(("limit", value))
+            return self
+
+        def all(self):
+            return []
+
+    class SessionSpy:
+        def __init__(self):
+            self.queries = []
+            self.close_calls = 0
+
+        def query(self, model):
+            query = QuerySpy()
+            self.queries.append((model, query))
+            return query
+
+        def close(self):
+            self.close_calls += 1
+
+    session = SessionSpy()
+
+    def unexpected_new_session():
+        raise AssertionError("A caller-owned topology Session must be reused.")
+
+    repository = WorkspaceAccountRepository(session_factory=unexpected_new_session)
+    assert repository.list_workspace_accounts(41, db=session) == []
+    assert repository.list_bindings(41, db=session) == []
+    assert len(session.queries) == 2
+    assert session.close_calls == 0
+
+
+def test_workspace_topology_repository_closes_only_sessions_it_owns():
+    from app.services.institutional_source_topology.persistence import (
+        WorkspaceAccountRepository,
+    )
+
+    class QuerySpy:
+        def filter(self, *args):
+            return self
+
+        def order_by(self, *args):
+            return self
+
+        def offset(self, value):
+            return self
+
+        def limit(self, value):
+            return self
+
+        def all(self):
+            return []
+
+    class SessionSpy:
+        def __init__(self):
+            self.close_calls = 0
+
+        def query(self, model):
+            return QuerySpy()
+
+        def close(self):
+            self.close_calls += 1
+
+    sessions = []
+
+    def make_session():
+        session = SessionSpy()
+        sessions.append(session)
+        return session
+
+    repository = WorkspaceAccountRepository(session_factory=make_session)
+    assert repository.list_workspace_accounts(41) == []
+    assert repository.list_bindings(41) == []
+    assert len(sessions) == 2
+    assert all(session.close_calls == 1 for session in sessions)

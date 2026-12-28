@@ -1223,9 +1223,15 @@ class ClaimMaterializationService:
                 "V2 Evidence Registry returned no claim materialization context."
             )
 
+        topology_db = getattr(
+            getattr(self.claim_service, "persistence", None),
+            "db",
+            None,
+        )
         registry_context = self._enrich_registry_context_with_canonical_account_identity(
             registry_context=registry_context,
             workspace_id=workspace_id,
+            topology_db=topology_db,
         )
 
         # Due Diligence consumes canonical lower-pillar UCS claims as
@@ -5334,6 +5340,7 @@ class ClaimMaterializationService:
         registry_context: Any,
         workspace_id: int,
         topology_service: Any | None = None,
+        topology_db: Any | None = None,
     ) -> Any:
         """Resolve provider source identity through active Workspace Account bindings.
 
@@ -5359,8 +5366,24 @@ class ClaimMaterializationService:
                 topology_service = institutional_account_topology_service
 
             repository = topology_service.repository
-            accounts = repository.list_workspace_accounts(int(workspace_id))
-            bindings = repository.list_bindings(int(workspace_id))
+
+            # Claim Operations already has a verified, workspace-scoped
+            # SQLAlchemy Session. Reuse it for topology reads so PostgreSQL RLS
+            # sees the same authenticated workspace context as materialization.
+            # Opening a fresh SessionLocal here can yield an empty topology view
+            # when no verified workspace scope was propagated to that session.
+            if topology_db is not None:
+                accounts = repository.list_workspace_accounts(
+                    int(workspace_id),
+                    db=topology_db,
+                )
+                bindings = repository.list_bindings(
+                    int(workspace_id),
+                    db=topology_db,
+                )
+            else:
+                accounts = repository.list_workspace_accounts(int(workspace_id))
+                bindings = repository.list_bindings(int(workspace_id))
             accounts_by_id = {
                 str(getattr(account, "workspace_account_id", "") or "").strip(): account
                 for account in accounts
@@ -5640,6 +5663,17 @@ class ClaimMaterializationService:
             "topology_error_type": topology_error,
         }
         result["metadata"] = registry_metadata
+        print(
+            "[UCS DEBUG][MATERIALIZE][CANONICAL_ACCOUNT_ENRICHMENT]",
+            {
+                "workspace_id": int(workspace_id),
+                "used_claim_session": topology_db is not None,
+                "status": registry_metadata["canonical_account_identity_enrichment"]["status"],
+                "counts": counts,
+                "topology_error_type": topology_error,
+            },
+            flush=True,
+        )
         return result
 
     @staticmethod
