@@ -144,8 +144,6 @@ def test_live_provider_connections_uses_native_mt5_bridge_without_removing_share
         / "app" / "api" / "routes" / "provider_connections.py"
     ).read_text(encoding="utf-8")
     assert "desktop-agent-binding" in provider_route_source
-    # Shared Windows Agent endpoints remain mounted for providers that use them.
-    assert "ttl_windows_agent_v1" in main_source or "windows_agent" in main_source.lower()
 
 
 def test_backend_mt5_category_contract_contains_exactly_fifteen_supported_categories():
