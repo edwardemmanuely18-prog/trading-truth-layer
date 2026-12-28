@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
@@ -1284,11 +1285,28 @@ def get_account_claim_version_events(
         )
     except TemporalTrustError as exc:
         raise HTTPException(status_code=503, detail={"code": "temporal_trust_source_unavailable"}) from exc
+    event_fields = (
+        "event_type",
+        "source_type",
+        "materiality",
+        "effective_at",
+        "observed_at",
+        "timestamp_basis",
+        "affected_pillars",
+        "revalidation_scope",
+        "trigger_family",
+        "state_observation",
+    )
     projected = [
-        _account_safe_value(dict(item))
+        {
+            key: _account_safe_value(item.get(key))
+            for key in event_fields
+            if item.get(key) is not None
+        }
         for item in (events or ())
-        if isinstance(item, dict)
+        if isinstance(item, Mapping)
     ]
+    projected = [item for item in projected if item]
     return {
         **identity,
         "count": len(projected),
