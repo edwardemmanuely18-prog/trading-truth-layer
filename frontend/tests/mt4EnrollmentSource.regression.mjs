@@ -33,7 +33,7 @@ assert.ok(panel.includes("private pairing token is not displayed"), "MT4 panel m
 assert.ok(panel.includes('["pending", "paired"].includes(result.bridge_pairing_state)'), "MT4 panel must accept a pending new connection or reuse an already-paired connection");
 assert.ok(panel.includes('created.bridge_pairing_state === "paired"'), "MT4 panel must display the actual paired state");
 assert.ok(panel.includes('"Existing connection reused"'), "MT4 panel must describe idempotent paired replay accurately");
-assert.ok(panel.includes('"Bridge paired"'), "MT4 panel must show the actual paired state badge");
+assert.ok(panel.includes(">\n                Bridge paired\n"), "MT4 panel must show the actual paired state badge");
 assert.ok(bridgeTemplate.includes('input string ConnectionName = ""'), "canonical MT4 EA template must have a separate human-readable connection label");
 assert.ok(bridgeTemplate.includes('ConnectionName = ""'), "canonical MT4 EA template must declare its display-name input");
 assert.ok(panel.includes("Verify"), "MT4 instructions must direct the user to saved-connection verification");
