@@ -1150,6 +1150,14 @@ export type PTLAccountClaimVersionEvidenceDependencies = PTLAccountClaimVersionI
   read_mode: string;
 };
 
+export type PTLAccountClaimVersionMarketContext = PTLAccountClaimVersionIdentity & {
+  availability: string;
+  owner: string;
+  market_context: Record<string, unknown> | null;
+  notice: string;
+  read_mode?: string;
+};
+
 export type PTLAccountClaimVersionTimeline = PTLAccountClaimVersionIdentity & {
   count: number;
   limit: number;
@@ -1224,8 +1232,8 @@ export function getPTLAccountClaimVersionEvidenceDependencies(
 
 export function getPTLAccountClaimVersionMarketContext(
   workspaceId: number, subjectId: string, pillarNumber: number, claimId: number, versionNumber: number,
-): Promise<Record<string, unknown>> {
-  return apiFetch<Record<string, unknown>>(
+): Promise<PTLAccountClaimVersionMarketContext> {
+  return apiFetch<PTLAccountClaimVersionMarketContext>(
     accountClaimVersionPath(workspaceId, subjectId, pillarNumber, claimId, versionNumber, "market-context"),
     { method: "GET", cache: "no-store" },
   );
