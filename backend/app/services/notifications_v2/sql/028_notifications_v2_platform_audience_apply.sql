@@ -226,6 +226,9 @@ BEGIN
         COALESCE(submitted.occurred_at,l.occurred_at)::text,'UTF8'
       )),'hex')
     FROM public.ttl_platform_notifications_v2 l
+    JOIN public.ttl_feedback_items_v1 f
+      ON f.feedback_id::text=l.source_entity_id
+     AND f.feedback_type_code IS DISTINCT FROM 'security_privacy'
     LEFT JOIN LATERAL (
       SELECT e.event_id,e.occurred_at
         FROM public.ttl_feedback_events_v1 e
@@ -255,6 +258,9 @@ BEGIN
       'platform_notice_v1',l.title_text,l.summary_text,true,l.recipient_state,
       l.created_at,l.read_at,l.archived_at,l.updated_at
     FROM public.ttl_platform_notifications_v2 l
+    JOIN public.ttl_feedback_items_v1 f
+      ON f.feedback_id::text=l.source_entity_id
+     AND f.feedback_type_code IS DISTINCT FROM 'security_privacy'
     LEFT JOIN LATERAL (
       SELECT e.event_id
         FROM public.ttl_feedback_events_v1 e
