@@ -44,12 +44,14 @@ class DesktopBridgeDefinition:
 
 _BACKEND_ROOT = Path(__file__).resolve().parents[2]
 _MT4_TEMPLATE = str(_BACKEND_ROOT / "assets" / "bridges" / "mt4" / "TTLBridge.mq4")
+_MT5_TEMPLATE = str(_BACKEND_ROOT / "assets" / "bridges" / "mt5" / "TTLBridge.mq5")
 
 
 DESKTOP_BRIDGE_DEFINITIONS: Final[dict[str, DesktopBridgeDefinition]] = {
     "metatrader 5": DesktopBridgeDefinition(
-        "MetaTrader 5", DesktopConnectionMode.DIRECT,
-        None, None, None, None, None, False, "provider_native",
+        "MetaTrader 5", DesktopConnectionMode.NATIVE_CONNECTOR,
+        "TTL MT5 Expert Advisor", "1.0", _MT5_TEMPLATE,
+        None, None, True, "provider_native",
     ),
     "metatrader 4": DesktopBridgeDefinition(
         "MetaTrader 4", DesktopConnectionMode.NATIVE_CONNECTOR,

@@ -153,10 +153,10 @@ export default function DesktopProviderConnectionPage() {
             { title: "Account discovery", instruction: "TTL retrieves the trading accounts explicitly granted by Spotware." },
             { title: "Select and finalize", instruction: "Choose the exact account before TTL creates the canonical Provider Connection." },
           ] : isMT5 ? [
-            { title: "Pair the Agent", instruction: "Approve the Windows computer and its current inventory." },
-            { title: "Select MT5 account", instruction: "Choose the exact running terminal installation and account." },
-            { title: "Verify session", instruction: "Confirm explicit local read-only consent and account/environment identity." },
-            { title: "Acquire evidence", instruction: "Queue an Agent command and verify durable UEA registry receipts." },
+            { title: "Create connection", instruction: "TTL generates a unique encrypted pairing credential for this MT5 connection." },
+            { title: "Install native EA", instruction: "Download and attach the personalized MQL5 Expert Advisor to the authenticated terminal." },
+            { title: "Verify terminal", instruction: "Confirm HTTPS heartbeat, account identity and actual Demo/Live environment." },
+            { title: "Acquire evidence", instruction: "Synchronize through the canonical Desktop/UEA registry and inspect its receipt." },
           ] : [
             { title: "Connection details", instruction: "Name the connection and select its Demo or Live environment." },
             { title: "Create pairing", instruction: "TTL creates a unique, connection-scoped Expert Advisor credential." },

@@ -375,30 +375,47 @@ def test_hosted_sierra_chart_guard_rejects_implicit_loopback_dtc(monkeypatch):
         )
 
 
-def test_hosted_mt5_requires_a_native_windows_runtime_but_read_hydration_can_construct(monkeypatch):
+def test_hosted_mt5_uses_connection_scoped_native_expert_advisor_and_rejects_broker_credentials(monkeypatch):
     monkeypatch.setenv("RENDER_SERVICE_ID", "srv-test")
+    credentials = {
+        "bridge_endpoint": "https://www.tradingtruthlayer.com/api/evidence-acquisition/mt5-bridge",
+        "pairing_token": "x" * 48,
+        "mt5_workspace_id": "41",
+        "mt5_connection_id": "41:MetaTrader 5:Live",
+    }
 
-    with pytest.raises(ProviderRuntimeUnavailable) as captured:
-        _service()._resolve_desktop_adapter(
-            provider="MetaTrader 5",
-            environment="live",
-            credentials={"login": "12345"},
-            require_runtime=True,
-        )
-
-    detail = captured.value.as_detail()
-    assert detail["runtime"] == "Windows MetaTrader 5 terminal runtime"
-    assert "official Windows MetaTrader5 Python API" in detail["message"]
-
-    # Passive registry/list hydration can still construct an inert adapter.
     adapter = _service()._resolve_desktop_adapter(
         provider="MetaTrader 5",
         environment="live",
-        credentials={"login": "12345"},
-        require_runtime=False,
+        credentials=credentials,
+        require_runtime=True,
     )
     assert adapter.provider_name == "MetaTrader 5"
+    assert adapter.bridge.endpoint == credentials["bridge_endpoint"]
+    assert adapter.bridge.workspace_id == 41
+    assert adapter.bridge.connection_id == credentials["mt5_connection_id"]
+    assert adapter.bridge.pairing_token == credentials["pairing_token"]
+    assert adapter.login_id is None
+    assert adapter.password is None
     assert adapter.is_connected() is False
+
+    # Passive registry/list hydration remains inert and still avoids broker credentials.
+    passive = _service()._resolve_desktop_adapter(
+        provider="MetaTrader 5",
+        environment="live",
+        credentials=credentials,
+        require_runtime=False,
+    )
+    assert passive.provider_name == "MetaTrader 5"
+    assert passive.is_connected() is False
+
+    with pytest.raises(ValueError, match="must remain inside the authenticated terminal"):
+        _service()._resolve_desktop_adapter(
+            provider="MetaTrader 5",
+            environment="live",
+            credentials={**credentials, "login": "12345"},
+            require_runtime=True,
+        )
 
 
 def test_hosted_mt4_demo_uses_remote_pairing_bridge_not_loopback(monkeypatch):

@@ -93,6 +93,7 @@ from app.services.provider_connections.desktop_bridge_provisioning import (
 )
 from app.services.provider_connections.bridge_artifact_generator import (
     build_mql4_artifact,
+    build_mql5_artifact,
 )
 
 from app.services.evidence_acquisition.desktop_trading_engine.adapters.ctrader_adapter import (
@@ -161,6 +162,8 @@ from .credential_references import (
     ensure_provider_credential_override_encryption_ready,
     open_mt4_bridge_pairing_token,
     seal_mt4_bridge_pairing_token,
+    open_mt5_bridge_pairing_token,
+    seal_mt5_bridge_pairing_token,
     open_provider_account_identity,
     persist_provider_credential_overrides,
     prepare_desktop_connection_credentials,
@@ -315,6 +318,34 @@ def _endpoint_hostname(value: Any) -> str | None:
 
 
 
+def _mt5_connection_bridge_endpoint(*, workspace_id: int, connection_id: str) -> str:
+    """Build the public, connection-scoped MT5 Expert Advisor HTTPS route."""
+    base = (
+        os.getenv("MT5_BRIDGE_PUBLIC_BASE_URL")
+        or getattr(settings, "FRONTEND_BASE_URL", None)
+        or os.getenv("PUBLIC_BACKEND_URL")
+        or os.getenv("TTL_PUBLIC_API_BASE_URL")
+        or os.getenv("TTL_BASE_URL")
+        or os.getenv("RENDER_EXTERNAL_URL")
+        or "https://www.tradingtruthlayer.com"
+    )
+    parsed = urlsplit(str(base).strip())
+    if not parsed.scheme or not parsed.netloc or parsed.username or parsed.password:
+        raise ProviderRuntimeUnavailable(
+            provider="MetaTrader 5",
+            runtime="public MT5 Expert Advisor HTTPS endpoint",
+            reason="Configure MT5_BRIDGE_PUBLIC_BASE_URL with the public TTL HTTPS origin.",
+        )
+    if _is_hosted_backend_runtime() and parsed.scheme.lower() != "https":
+        raise ProviderRuntimeUnavailable(
+            provider="MetaTrader 5",
+            runtime="public MT5 Expert Advisor HTTPS endpoint",
+            reason="The hosted MT5 Expert Advisor endpoint must use HTTPS.",
+        )
+    return f"{parsed.scheme}://{parsed.netloc}/api/evidence-acquisition/mt5-bridge"
+
+
+
 def _mt4_connection_bridge_endpoint(*, workspace_id: int, connection_id: str) -> str:
     """Build the public, connection-scoped MT4 Expert Advisor HTTPS route."""
     # MT4 Expert Advisors should call the branded frontend origin. Vercel
@@ -358,18 +389,10 @@ def _require_hosted_desktop_agent(
     provider_key = " ".join(str(provider or "").strip().lower().split())
     secure_transport_required = False
     if provider_key in {"metatrader 5", "metatrader5", "mt5"}:
-        raise ProviderRuntimeUnavailable(
-            provider="MetaTrader 5",
-            runtime="Windows MetaTrader 5 terminal runtime",
-            reason=(
-                "MetaTrader 5 uses the official Windows MetaTrader5 Python API "
-                "and a terminal installed on the same machine. The hosted TTL "
-                "API cannot operate a customer's Windows terminal through a "
-                "host/port setting. Run acquisition on a supported Windows "
-                "desktop runtime; no remote MT5 agent transport is currently "
-                "configured for this connection."
-            ),
-        )
+        endpoint = credentials.get("bridge_endpoint")
+        runtime = "MT5 connection-scoped native Expert Advisor HTTPS endpoint"
+        secure_transport_required = True
+        host = _endpoint_hostname(endpoint)
     elif provider_key in {"metatrader 4", "metatrader4", "mt4"}:
         endpoint = credentials.get("bridge_endpoint")
         runtime = "MT4 connection-scoped native Expert Advisor HTTPS endpoint"
@@ -1058,10 +1081,13 @@ class ProviderConnectionsService:
         provider_key = " ".join(str(connection.provider or "").strip().lower().split())
         bridge_endpoint = (
             _mt4_connection_bridge_endpoint(
-                workspace_id=int(workspace_id),
-                connection_id=str(connection.id),
+                workspace_id=int(workspace_id), connection_id=str(connection.id),
             )
             if provider_key in {"metatrader 4", "metatrader4", "mt4"}
+            else _mt5_connection_bridge_endpoint(
+                workspace_id=int(workspace_id), connection_id=str(connection.id),
+            )
+            if provider_key in {"metatrader 5", "metatrader5", "mt5"}
             else None
         )
         bridge_required = mode in {
@@ -5455,6 +5481,38 @@ class ProviderConnectionsService:
                     credentials.setdefault("account_id", str(session["account"]))
                 if session.get("server") not in (None, ""):
                     credentials.setdefault("server", str(session["server"]))
+        elif provider_key in {"metatrader 5", "metatrader5", "mt5"}:
+            configuration = connection.configuration or {}
+            bridge = configuration.get("bridge") if isinstance(configuration, Mapping) else {}
+            bridge = bridge if isinstance(bridge, Mapping) else {}
+            envelope = bridge.get("pairing_token_envelope")
+            token = None
+            if isinstance(envelope, Mapping):
+                try:
+                    token = open_mt5_bridge_pairing_token(envelope)
+                except CredentialReferenceError:
+                    if connect:
+                        raise
+            if not token:
+                legacy_token = bridge.get("pairing_token")
+                token = str(legacy_token).strip() if legacy_token else None
+            if connect and not token:
+                raise ProviderRuntimeUnavailable(
+                    provider="MetaTrader 5",
+                    runtime="encrypted per-connection MT5 pairing credential",
+                    reason="This MT5 Provider Connection has no usable pairing credential. Recreate its personalized Expert Advisor download.",
+                )
+            if token:
+                credentials["pairing_token"] = token
+            credentials["bridge_endpoint"] = str(
+                bridge.get("endpoint")
+                or _mt5_connection_bridge_endpoint(
+                    workspace_id=int(connection.workspace_id),
+                    connection_id=str(connection.id),
+                )
+            )
+            credentials["mt5_workspace_id"] = str(int(connection.workspace_id))
+            credentials["mt5_connection_id"] = str(connection.id)
         if self._is_ctrader_provider(connection.provider):
             configuration = connection.configuration or {}
             selected_account = configuration.get("ctrader_account")
@@ -6560,6 +6618,7 @@ class ProviderConnectionsService:
         # resolve to the hosted process's own 127.0.0.1 endpoint.
         provider_aliases = {
             "metatrader 4", "metatrader4", "mt4",
+            "metatrader 5", "metatrader5", "mt5",
         }
         if provider_key in provider_aliases:
             # Newly created connections always supply their exact
@@ -6588,10 +6647,11 @@ class ProviderConnectionsService:
             if provider_key in provider_aliases:
                 endpoint = adapter_credentials.get("bridge_endpoint")
                 if not endpoint or urlsplit(str(endpoint)).scheme.lower() != "https":
+                    provider_name = "MetaTrader 5" if provider_key in {"metatrader 5", "metatrader5", "mt5"} else "MetaTrader 4"
                     raise ProviderRuntimeUnavailable(
-                        provider="MetaTrader 4",
+                        provider=provider_name,
                         runtime="connection-scoped native Expert Advisor endpoint",
-                        reason="The MT4 compatibility endpoint must use HTTPS.",
+                        reason=f"The {provider_name} Expert Advisor endpoint must use HTTPS.",
                     )
             elif provider_key == "motivewave":
                 requested_mode = str(
@@ -8083,14 +8143,14 @@ class ProviderConnectionsService:
 
         provider_key = " ".join(provider.strip().lower().split())
         provider = provider.strip()
-        agent_native_mt5 = provider_key in {"metatrader 5", "metatrader5", "mt5"} and not credential_reference
+        native_bridge_mt5 = provider_key in {"metatrader 5", "metatrader5", "mt5"} and not credential_reference
 
         metering_enabled = provider_connection_metering_enabled()
         # Preserve the established non-metered startup sequence for hosted
         # providers. Native MT5 is created inert on the API host; the approved
         # Windows Agent owns the terminal session and starts only after the
         # exact adapter's certification gate passes at acquisition time.
-        if not metering_enabled and not defer_runtime_activation and not agent_native_mt5:
+        if not metering_enabled and not defer_runtime_activation and not native_bridge_mt5:
             self._ensure_desktop_engine_running()
         native_connector_deferred = False
         if defer_runtime_activation and provider_key in {"ctrader", "c trader"}:
@@ -8189,19 +8249,20 @@ class ProviderConnectionsService:
             # native connector finalization intentionally has no OAuth tokens.
             desktop_credentials.update(token_bundle)
         connection_name = " ".join(connection_name.strip().split())
-        if agent_native_mt5:
-            # The Windows Agent attaches to the customer's existing MT5
-            # process. It is not a legacy broker bridge and must not wait for
-            # an MQL/HTTP bridge pairing token.
-            pairing_supported = False
-            bridge_required = False
-            waiting_for_bridge = False
+        if native_bridge_mt5:
+            bridge_definition = get_bridge_definition(provider)
+            # MT5 uses its own provider-native MQL5 EA and a durable,
+            # workspace-scoped HTTPS pairing credential. No Windows Agent
+            # enrollment or broker credentials are required.
+            pairing_supported = True
+            bridge_required = True
+            waiting_for_bridge = True
             bridge_configuration = {
-                "mode": "native_windows_agent",
-                "name": "TTL Windows Agent",
-                "version": None,
-                "pairing_supported": False,
-                "pairing_state": BridgePairingState.NOT_APPLICABLE.value,
+                "mode": "native_connector",
+                "name": "TTL MT5 Expert Advisor",
+                "version": "1.0",
+                "pairing_supported": True,
+                "pairing_state": BridgePairingState.PENDING.value,
             }
         elif native_connector_deferred:
             # Native enrollment has already paired the customer's connector
@@ -8373,6 +8434,13 @@ class ProviderConnectionsService:
                 )
                 desktop_credentials["mt4_workspace_id"] = str(int(workspace_id))
                 desktop_credentials["mt4_connection_id"] = str(runtime_connection_id)
+            elif provider_key in {"metatrader 5", "metatrader5", "mt5"}:
+                desktop_credentials["bridge_endpoint"] = _mt5_connection_bridge_endpoint(
+                    workspace_id=int(workspace_id),
+                    connection_id=str(runtime_connection_id),
+                )
+                desktop_credentials["mt5_workspace_id"] = str(int(workspace_id))
+                desktop_credentials["mt5_connection_id"] = str(runtime_connection_id)
 
         if provider_key in {"sierra chart", "sierrachart"}:
             desktop_credentials.setdefault("dtc_host", "127.0.0.1")
@@ -8386,7 +8454,7 @@ class ProviderConnectionsService:
                     if account_value not in (None, ""):
                         desktop_credentials["account_id"] = str(account_value)
                         break
-        if provider_key in {"metatrader 5", "mt5"} and not agent_native_mt5:
+        if provider_key in {"metatrader 5", "mt5"} and not native_bridge_mt5:
             # Environment-backed MT5 credentials and local terminal paths are
             # strictly a legacy compatibility path. Agent-native connections
             # resolve both locally and never persist hosted machine defaults.
@@ -8401,21 +8469,24 @@ class ProviderConnectionsService:
             # Agent-native MT5 connections are deliberately inert on the hosted
             # API. Native attach/test/acquisition occurs on the approved Windows
             # Agent, never by enabling the legacy hosted MT5 adapter.
-            require_runtime=not agent_native_mt5 and not defer_runtime_activation,
+            require_runtime=not native_bridge_mt5 and not defer_runtime_activation,
         )
         if pairing_token is not None:
             if provider_key in {"metatrader 4", "metatrader4", "mt4"}:
                 envelope = seal_mt4_bridge_pairing_token(pairing_token)
                 bridge_configuration["pairing_token_envelope"] = envelope
-                bridge_configuration["pairing_token_sha256"] = hashlib.sha256(
-                    pairing_token.encode("utf-8")
-                ).hexdigest()
-                bridge_configuration["endpoint"] = _mt4_connection_bridge_endpoint(
-                    workspace_id=int(workspace_id),
-                    connection_id=str(runtime_connection_id),
-                )
+                bridge_configuration["pairing_token_sha256"] = hashlib.sha256(pairing_token.encode("utf-8")).hexdigest()
+                bridge_configuration["endpoint"] = _mt4_connection_bridge_endpoint(workspace_id=int(workspace_id), connection_id=str(runtime_connection_id))
                 desktop_credentials["bridge_endpoint"] = bridge_configuration["endpoint"]
                 # No plaintext pairing secret is retained in Provider Connection JSON.
+            elif provider_key in {"metatrader 5", "metatrader5", "mt5"}:
+                bridge_configuration["pairing_token_envelope"] = seal_mt5_bridge_pairing_token(pairing_token)
+                bridge_configuration["pairing_token_sha256"] = hashlib.sha256(pairing_token.encode("utf-8")).hexdigest()
+                bridge_configuration["endpoint"] = _mt5_connection_bridge_endpoint(workspace_id=int(workspace_id), connection_id=str(runtime_connection_id))
+                desktop_credentials["bridge_endpoint"] = bridge_configuration["endpoint"]
+                desktop_credentials["mt5_workspace_id"] = str(int(workspace_id))
+                desktop_credentials["mt5_connection_id"] = str(runtime_connection_id)
+                # The plaintext token is delivered only in the personalized EA.
             else:
                 bridge_configuration["pairing_token"] = pairing_token
 
@@ -8434,7 +8505,7 @@ class ProviderConnectionsService:
             },
             status=(
                 ConnectionStatus.WAITING_FOR_BRIDGE if waiting_for_bridge
-                else ConnectionStatus.DISCONNECTED if agent_native_mt5 or native_connector_deferred or defer_runtime_activation
+                else ConnectionStatus.DISCONNECTED if native_bridge_mt5 or native_connector_deferred or defer_runtime_activation
                 else ConnectionStatus.CONNECTING
             ),
             health=ConnectionHealth.UNKNOWN,
@@ -8449,7 +8520,7 @@ class ProviderConnectionsService:
         if staged_existing is not None:
             return self._existing_desktop_create_response(staged_existing, workspace_id=workspace_id)
 
-        if staged and not defer_runtime_activation and not agent_native_mt5:
+        if staged and not defer_runtime_activation and not native_bridge_mt5:
             try:
                 self._ensure_desktop_engine_running()
             except Exception:
@@ -8460,7 +8531,7 @@ class ProviderConnectionsService:
                 raise
 
         runtime = RuntimeConnection(connection=runtime_connection, provider=desktop_provider)
-        if not defer_runtime_activation and not waiting_for_bridge and not ctrader_oauth_pending and not agent_native_mt5 and not desktop_provider.connected:
+        if not defer_runtime_activation and not waiting_for_bridge and not ctrader_oauth_pending and not native_bridge_mt5 and not desktop_provider.connected:
             try:
                 desktop_provider.connect()
             except Exception:
@@ -8479,7 +8550,7 @@ class ProviderConnectionsService:
             runtime_connection.status = ConnectionStatus.WAITING_FOR_BRIDGE
             runtime_connection.health = ConnectionHealth.UNKNOWN
             runtime_connection.connected = False
-        elif ctrader_oauth_pending or agent_native_mt5 or defer_runtime_activation:
+        elif ctrader_oauth_pending or native_bridge_mt5 or defer_runtime_activation:
             runtime_connection.status = ConnectionStatus.DISCONNECTED
             runtime_connection.health = ConnectionHealth.UNKNOWN
             runtime_connection.connected = False
@@ -8545,10 +8616,13 @@ class ProviderConnectionsService:
             ),
             bridge_endpoint=(
                 str(bridge_configuration.get("endpoint") or _mt4_connection_bridge_endpoint(
-                    workspace_id=int(workspace_id),
-                    connection_id=str(runtime_connection.id),
+                    workspace_id=int(workspace_id), connection_id=str(runtime_connection.id),
                 ))
                 if provider_key in {"metatrader 4", "metatrader4", "mt4"}
+                else str(bridge_configuration.get("endpoint") or _mt5_connection_bridge_endpoint(
+                    workspace_id=int(workspace_id), connection_id=str(runtime_connection.id),
+                ))
+                if provider_key in {"metatrader 5", "metatrader5", "mt5"}
                 else None
             ),
             # The pairing secret is delivered only inside the personalized
@@ -8563,8 +8637,7 @@ class ProviderConnectionsService:
         workspace_id: int,
         connection_id: str,
     ) -> tuple[str, bytes, str]:
-        """Generate the personalized bridge artifact for one connection."""
-
+        """Generate the personalized MT4 or MT5 Expert Advisor artifact."""
         persisted_connections = self.persistence.workspace_connections(workspace_id)
         connection = next((item for item in persisted_connections if item.id == connection_id), None)
         if connection is None:
@@ -8572,40 +8645,71 @@ class ProviderConnectionsService:
         if connection.engine != "desktop_trading_engine":
             raise ValueError("Provider connection does not belong to the Desktop Trading Engine.")
 
+        provider_key = " ".join(str(connection.provider or "").strip().lower().split())
         bridge = connection.configuration.get("bridge", {}) or {}
-        token = bridge.get("pairing_token")
-        if not token and isinstance(bridge.get("pairing_token_envelope"), Mapping):
-            token = open_mt4_bridge_pairing_token(bridge["pairing_token_envelope"])
-        if not token:
-            raise ValueError("This provider connection has no active bridge pairing credential.")
+        if not isinstance(bridge, Mapping):
+            raise ValueError("The Provider Connection bridge configuration is invalid.")
 
-        definition = get_bridge_definition(connection.provider)
-        if not definition.template_path:
+        if provider_key in {"metatrader 5", "metatrader5", "mt5"}:
+            token = None
+            envelope = bridge.get("pairing_token_envelope")
+            if isinstance(envelope, Mapping):
+                token = open_mt5_bridge_pairing_token(envelope)
+            if not token:
+                raise ValueError("This MT5 Provider Connection has no active encrypted pairing credential.")
+            definition = get_bridge_definition("MetaTrader 5")
+            safe_name = "".join(
+                ch if ch.isalnum() or ch in {"-", "_"} else "_"
+                for ch in connection.connection_name
+            ).strip("_") or "connection"
+            filename = f"TTLBridge_{safe_name}.mq5"
+            artifact = build_mql5_artifact(
+                definition=definition,
+                token=str(token),
+                environment=connection.environment.value,
+                endpoint_override=_mt5_connection_bridge_endpoint(
+                    workspace_id=int(connection.workspace_id),
+                    connection_id=str(connection.id),
+                ),
+                workspace_id=int(connection.workspace_id),
+                connection_id=str(connection.id),
+                connection_name=str(connection.connection_name),
+                template_path=definition.template_path,
+                filename=filename,
+            )
+            return filename, artifact.content, "application/octet-stream"
+
+        if provider_key not in {"metatrader 4", "metatrader4", "mt4"}:
             raise NotImplementedError(
                 f"A downloadable bridge artifact is not configured for '{connection.provider}'."
             )
 
-        artifact = build_mql4_artifact(
-            definition=definition,
-            token=str(token),
-            environment=connection.environment.value,
-            # Re-render downloads against the current branded public origin.
-            # Existing connections may have a legacy Render hostname persisted
-            # from an earlier EA download.
-            endpoint_override=_mt4_connection_bridge_endpoint(
-                workspace_id=int(workspace_id),
-                connection_id=str(connection.id),
-            ),
-            workspace_id=int(workspace_id),
-            connection_id=str(connection.id),
-            connection_name=str(connection.connection_name),
-            template_path=definition.template_path,
-        )
+        token = bridge.get("pairing_token")
+        if not token and isinstance(bridge.get("pairing_token_envelope"), Mapping):
+            token = open_mt4_bridge_pairing_token(bridge["pairing_token_envelope"])
+        if not token:
+            raise ValueError("This MT4 Provider Connection has no active bridge pairing credential.")
+
+        definition = get_bridge_definition(connection.provider)
         safe_name = "".join(
             ch if ch.isalnum() or ch in {"-", "_"} else "_"
             for ch in connection.connection_name
         ).strip("_") or "connection"
         filename = f"TTLBridge_{safe_name}.mq4"
+        artifact = build_mql4_artifact(
+            definition=definition,
+            token=str(token),
+            environment=connection.environment.value,
+            endpoint_override=_mt4_connection_bridge_endpoint(
+                workspace_id=int(connection.workspace_id),
+                connection_id=str(connection.id),
+            ),
+            workspace_id=int(connection.workspace_id),
+            connection_id=str(connection.id),
+            connection_name=str(connection.connection_name),
+            template_path=definition.template_path,
+            filename=filename,
+        )
         return filename, artifact.content, "application/octet-stream"
 
     # =====================================================================

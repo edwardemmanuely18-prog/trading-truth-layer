@@ -123,44 +123,27 @@ def test_mt5_precreate_verify_does_not_require_adapter_certification(monkeypatch
     assert gate_calls == []
     assert db.commits == 1
 
-def test_live_provider_connections_mounts_only_the_mt5_agent_surface():
+def test_live_provider_connections_uses_native_mt5_bridge_without_removing_shared_agent():
     from pathlib import Path
-
-    mounted_agent_names = {
-        route.name for route in agent_routes.mt5_live_router.routes
-    }
-    assert {
-        "begin_device_authorization",
-        "poll_device_authorization",
-        "lookup_device_authorization",
-        "approve_device_authorization",
-        "get_workspace_agent_inventory",
-        "enqueue_workspace_mt5_agent_command",
-        "get_workspace_mt5_agent_command_status",
-        "get_next_agent_command",
-        "submit_agent_command_result",
-        "create_agent_pairing_code",
-        "list_workspace_agents",
-        "revoke_workspace_agent",
-        "redeem_agent_pairing_code",
-        "issue_agent_stream_challenge",
-        "agent_stream",
-    } == mounted_agent_names
-    assert not any(
-        "/provider-connectors/" in route.path
-        for route in agent_routes.mt5_live_router.routes
-    )
-
-    provider_paths = {route.path for route in provider_routes.router.routes}
-    assert any(path.endswith("/desktop-agent-binding") for path in provider_paths)
-    assert hasattr(provider_routes, "_enqueue_mt5_agent_acquisition")
+    from app.api.routes import evidence_acquisition
 
     main_source = (
         Path(__file__).resolve().parents[2] / "app" / "main.py"
     ).read_text(encoding="utf-8")
-    assert "ttl_windows_agent_mt5_live_router" in main_source
-    assert 'prefix="/api"' in main_source
-    assert "provider_connector_agent.router" not in main_source
+    assert "ttl_windows_agent_mt5_live_router" not in main_source
+    evidence_route_source = (
+        Path(__file__).resolve().parents[2]
+        / "app" / "api" / "routes" / "evidence_acquisition.py"
+    ).read_text(encoding="utf-8")
+    assert '"/mt5-bridge"' in evidence_route_source
+    assert "handle_mt5_persistent_bridge_message" in evidence_acquisition.__dict__
+    assert "Windows Agent" not in main_source
+    assert "WindowsAgent" not in main_source
+    provider_route_source = (
+        Path(__file__).resolve().parents[2]
+        / "app" / "api" / "routes" / "provider_connections.py"
+    ).read_text(encoding="utf-8")
+    assert "desktop-agent-binding" in provider_route_source
 
 
 def test_backend_mt5_category_contract_contains_exactly_fifteen_supported_categories():

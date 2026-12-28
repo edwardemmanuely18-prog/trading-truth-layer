@@ -39,6 +39,10 @@ assert.ok(bridgeTemplate.includes('ConnectionName = ""'), "canonical MT4 EA temp
 assert.ok(panel.includes("Verify"), "MT4 instructions must direct the user to saved-connection verification");
 assert.ok(!panel.includes("DesktopAgentEnrollmentPanel"), "MT4 must not invoke TTL Windows Agent enrollment");
 assert.ok(!panel.includes("DesktopAgentProviderSelectionPanel"), "MT4 must not use Windows Agent inventory selection");
-assert.ok(mt5Panel.includes("DesktopAgentProviderSelectionPanel"), "the MT5 Agent workflow must remain isolated in its existing panel");
+assert.ok(mt5Panel.includes('provider: "MetaTrader 5"'), "MT5 must create its own canonical Provider Connection");
+assert.ok(mt5Panel.includes("TTLBridge.mq5"), "MT5 must download a personalized MQL5 Expert Advisor");
+assert.ok(mt5Panel.includes("connection-scoped HTTPS credential"), "MT5 must explain its per-connection secure pairing");
+assert.ok(!mt5Panel.includes("DesktopAgentProviderSelectionPanel"), "MT5 must not depend on Windows Agent inventory selection");
+assert.ok(!mt5Panel.includes("mt5.acquire"), "MT5 acquisition must not queue retired Windows Agent commands");
 
 console.log("MT4 native Expert Advisor enrollment source regression: PASS");

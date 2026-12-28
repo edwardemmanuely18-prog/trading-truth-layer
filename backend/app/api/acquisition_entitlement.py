@@ -64,7 +64,8 @@ PROVIDER_ALIASES = {
 GATEWAY_PROVIDER_ALLOWLIST = frozenset({"ibkr", "binance", "kraken"})
 
 # Exact source-attested implementation identity for the native Windows MT5 path.
-MT5_WINDOWS_AGENT_ADAPTER_KEY = "mt5_windows_agent_native"
+MT5_NATIVE_ADAPTER_KEY = "mt5_adapter"
+MT5_WINDOWS_AGENT_ADAPTER_KEY = MT5_NATIVE_ADAPTER_KEY
 
 ENGINE_VALIDATION_SQL = text(
     """
@@ -292,7 +293,7 @@ def ensure_acquisition_adapter_access(
     exact_mt5_adapter = (
         normalized_engine == "desktop_trading"
         and normalized_provider == "mt5"
-        and str(adapter_key or "").strip() == MT5_WINDOWS_AGENT_ADAPTER_KEY
+        and str(adapter_key or "").strip() == MT5_NATIVE_ADAPTER_KEY
     )
     # The V1 compatibility switch must not bypass MT5's source-attested
     # adapter certification or exact engine/adapter entitlement mapping.

@@ -135,6 +135,11 @@ function MiniMetric({ label, value }: { label: string; value: string | number })
     );
 }
 
+function isMt5(provider: string): boolean {
+    const normalized = provider.trim().toLowerCase().replace(/[\\s_-]+/g, "");
+    return normalized === "metatrader5" || normalized === "mt5";
+}
+
 function isMt4(provider: string): boolean {
     const value = provider.trim().toLowerCase();
     return value === "mt4" || value === "metatrader 4" || value === "metatrader4";
@@ -307,9 +312,8 @@ export default function ProviderConnectionsEngineClient({ engine }: { engine: Pr
     const definitions = useMemo(() => {
         const entries = (acquisition?.provider_definitions ?? [])
             .filter((item) => engineKey(item.engine) === engine)
-            // cTrader remains the direct OAuth path; MT5 is now enabled through
-            // the consent-gated native Windows Agent enrollment workflow. Other
-            // Agent-dependent providers remain out of the live release.
+            // cTrader uses direct OAuth; MT4 and MT5 use provider-native Expert Advisors.
+            // Other Agent-dependent providers remain out of the live release.
             .filter((item) => engine !== "desktop" || isLiveDesktopProviderName(item.name));
         const unique = new Map<string, EvidenceAcquisitionProviderDefinition>();
         entries.forEach((item) => {
@@ -356,8 +360,8 @@ export default function ProviderConnectionsEngineClient({ engine }: { engine: Pr
                 await synchronizeProviderConnection(workspaceId, connection.id);
                 setFeedback({ tone: "success", message: "Synchronization was requested for " + connection.connection_name + "." });
             } else if (action === "bridge") {
-                if (!isMt4(connection.provider)) throw new Error("A downloadable bridge is only available for MetaTrader 4.");
-                await downloadDesktopBridge(workspaceId, connection.id);
+                if (!isMt4(connection.provider) && !isMt5(connection.provider)) throw new Error("A downloadable bridge is only available for MetaTrader 4 or MetaTrader 5.");
+                await downloadDesktopBridge(workspaceId, connection.id, undefined, isMt5(connection.provider) ? "TTLBridge.mq5" : "TTLBridge.mq4");
                 setFeedback({ tone: "success", message: "The personalized Desktop Bridge download was started." });
             } else {
                 if (!window.confirm("Delete \"" + connection.connection_name + "\"? This removes the workspace connection and requests its configured runtime cleanup.")) return;

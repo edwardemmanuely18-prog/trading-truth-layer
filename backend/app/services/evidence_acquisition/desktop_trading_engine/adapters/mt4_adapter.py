@@ -1349,6 +1349,7 @@ class MT4Adapter(BaseDesktopAdapter):
         account_id = read_value(
             account,
             "account_id",
+            "broker_account_id",
             "account_number",
             "login",
             "id",
