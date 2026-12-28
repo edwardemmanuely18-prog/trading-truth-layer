@@ -51,7 +51,8 @@ def test_private_report_distribution_reuses_publication_authority_without_file_a
     assert "secrets.token_urlsafe(48)" in service
     assert "hashlib.sha256(token.encode()).hexdigest()" in service
     assert "ttl_ptl_consume_recipient_file_grant_v2" in service
-    assert "def decide_file_access_request(" in service  # retained only for historical compatibility; no route exposes it
+    assert "def create_file_access_request(" not in service
+    assert "def decide_file_access_request(" not in service
     assert "/recipient-file-access/requests" not in routes
     assert "/recipient-file-access/requests/{request_id}/decision" not in routes
     assert "/recipient-file-distribution/eligible-reports" in routes
