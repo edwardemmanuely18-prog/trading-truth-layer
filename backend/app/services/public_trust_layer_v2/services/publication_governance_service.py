@@ -922,7 +922,7 @@ def issue_recipient_grant(
         PTLPublicationGovernanceEventV2.workspace_id == workspace_id,
         PTLPublicationGovernanceEventV2.publication_id == publication.publication_id,
         PTLPublicationGovernanceEventV2.event_type == "RECIPIENT_GRANT_ISSUED",
-        PTLPublicationGovernanceEventV2.event_payload["request_fingerprint"].astext == request_fingerprint,
+        PTLPublicationGovernanceEventV2.event_payload["request_fingerprint"].as_string() == request_fingerprint,
     ).first()
     if prior_issue is not None and prior_issue.recipient_grant_id is not None:
         prior_grant = db.query(PTLRecipientGrantV2).filter(
@@ -998,7 +998,7 @@ def issue_recipient_grant(
                 PTLPublicationGovernanceEventV2.workspace_id == workspace_id,
                 PTLPublicationGovernanceEventV2.publication_id == publication.publication_id,
                 PTLPublicationGovernanceEventV2.event_type == "RECIPIENT_GRANT_ISSUED",
-                PTLPublicationGovernanceEventV2.event_payload["request_fingerprint"].astext == request_fingerprint,
+                PTLPublicationGovernanceEventV2.event_payload["request_fingerprint"].as_string() == request_fingerprint,
             ).first()
             prior_grant = db.query(PTLRecipientGrantV2).filter(
                 PTLRecipientGrantV2.workspace_id == workspace_id,
