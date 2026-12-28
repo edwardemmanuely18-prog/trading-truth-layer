@@ -847,8 +847,6 @@ def issue_recipient_grant(
                 PTLWorkspaceRecipientRegistrationV2.lifecycle_state.in_(("PENDING_VERIFICATION", "VERIFIED")),
                 PTLWorkspaceRecipientRegistrationV2.suspended_at.is_(None),
                 PTLWorkspaceRecipientRegistrationV2.revoked_at.is_(None),
-                PTLWorkspaceRecipientRegistrationV2.suspended_at.is_(None),
-                PTLWorkspaceRecipientRegistrationV2.revoked_at.is_(None),
                 PTLRecipientEntityV2.recipient_reference == normalized_reference,
             )
             .with_for_update()
@@ -963,7 +961,8 @@ def issue_recipient_grant(
                     :grant_id, :workspace_id, :publication_id, :publication_version,
                     :disclosure_snapshot_id, :disclosure_sha256, :audience_class,
                     :purpose_code, :recipient_reference_sha256, :recipient_registration_id,
-                    :registration_version, :attestation_sha256, :token_sha256, :actor_user_id,
+                    :registration_version, :attestation_sha256, :attestation_event_id,
+                    :token_sha256, :actor_user_id,
                     :request_fingerprint, :expires_at
                 )
             """),
@@ -980,6 +979,7 @@ def issue_recipient_grant(
                 "recipient_registration_id": registration.registration_id if registration is not None else None,
                 "registration_version": recipient_binding.get("registration_version"),
                 "attestation_sha256": recipient_binding.get("attestation_sha256"),
+                "attestation_event_id": recipient_binding.get("attestation_event_id"),
                 "token_sha256": token_hash,
                 "actor_user_id": actor_user_id,
                 "request_fingerprint": request_fingerprint,
