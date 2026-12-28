@@ -366,7 +366,11 @@ def register_recipient_identity_document(
     metadata = {
         "identity_evidence_mode": DOCUMENTARY_EVIDENCE_MODE,
         "institutional_source_record_type": "LEGAL_ENTITY",
-        "institutional_source_fields": {
+        # This is explicitly a snapshot of the canonical recipient context,
+        # not data extracted from or independently asserted by the uploaded file.
+        # The independent reviewer must compare the original document to this
+        # context and make an explicit attestation during verification.
+        "documentary_recipient_identity_context": {
             "legal_name": entity.legal_name,
             "jurisdiction": entity.jurisdiction,
             "registry_authority": entity.registry_authority,
