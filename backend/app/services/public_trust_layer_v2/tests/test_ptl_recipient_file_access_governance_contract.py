@@ -59,7 +59,7 @@ def test_private_report_distribution_reuses_publication_authority_without_file_a
     assert "/recipient-file-distribution/reports/{review_id}/grants" in routes
     assert "require_route_policy(\"ptl.governance.publications.publish\")" in routes
     assert "_require_workspace_owner_assignment(" in routes
-    assert "_require_independent_workspace_owner_publisher(" in routes
+    assert "_require_independent_workspace_owner_publisher(" not in routes
     assert "PTL_REPORTS_PUBLISH_KEY" in routes
     assert "publication_review_id" in service
 
