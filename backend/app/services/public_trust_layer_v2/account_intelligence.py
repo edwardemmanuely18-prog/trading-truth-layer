@@ -11,21 +11,28 @@ INCLUDE_MODE = "INCLUDE"
 # Account claim references are candidate subject-domain mappings based on the
 # canonical Claim Operations claim type. They do not establish sufficiency,
 # verification, ownership or an assessment result.
+ACCOUNT_PILLAR_CLAIM_CONTRACTS: dict[int, dict[str, Any]] = {
+    1: {"key": "ACCOUNT_IDENTITY", "claim_types": {"IDENTITY"}, "evidence_types": {"ACCOUNT", "USER", "AUTHENTICATION"}, "terms": {"account identity", "provider identity", "account classification", "account reference", "environment identity"}},
+    2: {"key": "ACCOUNT_OWNERSHIP", "claim_types": {"IDENTITY", "DUE_DILIGENCE", "GOVERNANCE"}, "evidence_types": {"ACCOUNT_HOLDER", "BENEFICIAL_OWNER", "OWNERSHIP", "LEGAL_ENTITY", "SIGNATORY", "KYC", "LEGAL_DOCUMENT"}, "terms": {"legal holder", "account holder", "beneficial owner", "ownership structure", "legal ownership"}},
+    3: {"key": "ACCOUNT_PROVIDER", "claim_types": {"INFRASTRUCTURE", "COMPLIANCE", "DUE_DILIGENCE"}, "evidence_types": {"BROKER", "PROVIDER", "CUSTODY", "CUSTODIAN", "REGULATORY", "SOURCE_CONNECTION", "PROVIDER_CONNECTION"}, "terms": {"provider relationship", "broker relationship", "custodian", "provider identity", "regulatory status"}},
+    4: {"key": "ACCOUNT_CONFIGURATION", "claim_types": {"INFRASTRUCTURE", "GOVERNANCE", "COMPLIANCE"}, "evidence_types": {"ACCOUNT_CONFIGURATION", "PERMISSION", "ACCESS", "ACCESS_RIGHTS", "USER_ROLE", "INSTRUMENT", "SYMBOL"}, "terms": {"account configuration", "access rights", "account permissions", "authorized operations", "authorised operations", "supported instruments"}},
+    5: {"key": "ACCOUNT_MANDATE", "claim_types": {"GOVERNANCE", "DUE_DILIGENCE"}, "evidence_types": {"MANDATE", "TRADING_MANDATE", "INVESTMENT_MANDATE", "AUTHORIZATION", "AUTHORITY", "INVESTMENT_POLICY"}, "terms": {"investment mandate", "trading mandate", "permitted activity", "investment objective", "operating restriction"}},
+    6: {"key": "ACCOUNT_FUNDING", "claim_types": {"FINANCIAL"}, "evidence_types": {"FINANCIAL", "BALANCE", "EQUITY", "MARGIN", "BUYING_POWER", "DEPOSIT", "WITHDRAWAL"}, "terms": {"funding", "cash balance", "available funds", "equity valuation", "account valuation"}},
+    7: {"key": "ACCOUNT_HOLDINGS", "claim_types": {"FINANCIAL", "TRADING"}, "evidence_types": {"POSITION", "HOLDING", "PORTFOLIO", "ASSET", "INSTRUMENT", "SYMBOL", "EXPOSURE"}, "terms": {"holdings", "portfolio composition", "open positions", "asset allocation", "position exposure"}},
+    8: {"key": "ACCOUNT_EXECUTION", "claim_types": {"TRADING", "INTEGRITY"}, "evidence_types": {"ORDER", "DEAL", "TRADE", "EXECUTION", "FILL", "HISTORY", "TRANSACTION"}, "terms": {"trade execution", "order lifecycle", "execution integrity", "fills", "slippage", "trade history"}},
+    9: {"key": "ACCOUNT_RISK", "claim_types": {"RISK"}, "evidence_types": {"RISK", "MARGIN", "EQUITY", "POSITION", "EXPOSURE", "RISK_LIMIT", "LEVERAGE"}, "terms": {"risk exposure", "margin risk", "leverage risk", "drawdown", "liquidation exposure", "risk limits"}},
+    10: {"key": "ACCOUNT_ALLOCATION", "claim_types": {"GOVERNANCE", "TRADING", "DUE_DILIGENCE"}, "evidence_types": {"FUND", "STRATEGY", "ALLOCATION", "RELATIONSHIP", "CAPITAL_ASSIGNMENT"}, "terms": {"fund allocation", "strategy allocation", "capital assignment", "account attribution", "effective allocation"}},
+    11: {"key": "ACCOUNT_AGREEMENTS", "claim_types": {"GOVERNANCE", "DUE_DILIGENCE", "TRANSPARENCY", "COMPLIANCE"}, "evidence_types": {"AGREEMENT", "CONTRACT", "FEE_SCHEDULE", "COMMISSION", "DISCLOSURE", "DOCUMENT", "DOCUMENT_REFERENCE"}, "terms": {"account agreement", "fee schedule", "commissions", "account disclosure", "contractual terms"}},
+    12: {"key": "ACCOUNT_CONNECTIVITY", "claim_types": {"INFRASTRUCTURE", "TRANSPARENCY", "INTEGRITY"}, "evidence_types": {"CONNECTION", "SOURCE_BINDING", "SYNCHRONIZATION", "AUDIT", "RECONCILIATION", "EVENT", "SOURCE_CONTEXT"}, "terms": {"provider connectivity", "source binding", "synchronization", "account reconciliation", "audit history"}},
+}
+
+# Kept for compatibility as a candidate-only list. The Account projection must
+# call account_pillar_mappings_for_claim; this function is not an attribution rule.
 ACCOUNT_CLAIM_TYPE_PILLAR_MAPPING: dict[str, tuple[int, ...]] = {
-    "IDENTITY": (1, 2),
-    "INFRASTRUCTURE": (3, 4, 12),
-    "FINANCIAL": (6, 7),
-    "TRADING": (7, 8, 10),
-    "RISK": (9,),
-    "GOVERNANCE": (4, 5, 10, 11),
-    "DUE_DILIGENCE": (2, 5, 11),
-    "TRANSPARENCY": (11, 12),
-    "INTEGRITY": (8, 12),
-    "COMPLIANCE": (3, 4, 11),
-    "REPUTATION": (3,),
-    # Trust Intelligence P12 is an Institution synthesis authority. It is
-    # deliberately not copied into Account P12 (Connectivity & Audit).
-    "TRUST_INTELLIGENCE": (),
+    "IDENTITY": (1, 2), "INFRASTRUCTURE": (3, 4, 12), "FINANCIAL": (6, 7),
+    "TRADING": (7, 8, 10), "RISK": (9,), "GOVERNANCE": (4, 5, 10, 11),
+    "DUE_DILIGENCE": (2, 5, 11), "TRANSPARENCY": (11, 12), "INTEGRITY": (8, 12),
+    "COMPLIANCE": (3, 4, 11), "REPUTATION": (3,), "TRUST_INTELLIGENCE": (),
 }
 
 ACCOUNT_PILLARS: tuple[dict[str, Any], ...] = (
@@ -132,11 +139,76 @@ def account_pillar_numbers_for_claim_type(claim_type: Any) -> tuple[int, ...]:
     return ACCOUNT_CLAIM_TYPE_PILLAR_MAPPING.get(_token(claim_type), ())
 
 
+def _claim_required_evidence_types(claim: Any) -> set[str]:
+    specification = getattr(claim, "specification", None)
+    profile = getattr(specification, "evidence_requirements", None)
+    requirements = getattr(profile, "requirements", ()) or ()
+    return {
+        _token(getattr(item, "evidence_type", None)).replace("-", "_").replace(" ", "_")
+        for item in requirements
+        if _token(getattr(item, "evidence_type", None))
+        and _token(getattr(item, "level", None)) == "REQUIRED"
+        and _token(getattr(item, "role", None)) == "PRIMARY"
+    }
+
+
+def _claim_assertion_text(claim: Any) -> str:
+    specification = getattr(claim, "specification", None)
+    values = (
+        getattr(specification, "name", None),
+        getattr(specification, "purpose", None),
+        getattr(specification, "institutional_question", None),
+        getattr(specification, "business_context", None),
+        getattr(specification, "decision_context", None),
+        getattr(getattr(specification, "scope", None), "scope_notes", None),
+    )
+    return " ".join(str(value).strip().casefold() for value in values if str(value or "").strip())
+
+
+def account_pillar_mappings_for_claim(claim: Any) -> tuple[dict[str, Any], ...]:
+    """Return assertion- and requirement-specific Account pillar relevance.
+
+    Claim type is a candidate filter only. A mapping requires at least one
+    declared evidence requirement in the pillar's domain evidence class, or
+    explicit assertion language in the canonical claim. This is relevance
+    routing, not evidence eligibility, sufficiency, verification or assessment.
+    """
+    specification = getattr(claim, "specification", None)
+    claim_type = _token(getattr(specification, "claim_type", None))
+    if not claim_type or claim_type == "TRUST_INTELLIGENCE":
+        return ()
+    evidence_types = _claim_required_evidence_types(claim)
+    assertion_text = _claim_assertion_text(claim)
+    mappings: list[dict[str, Any]] = []
+    for pillar_number, contract in ACCOUNT_PILLAR_CLAIM_CONTRACTS.items():
+        if claim_type not in contract["claim_types"]:
+            continue
+        matched_evidence = sorted(evidence_types.intersection(contract["evidence_types"]))
+        matched_terms = sorted(term for term in contract["terms"] if term in assertion_text)
+        if not matched_evidence and not matched_terms:
+            continue
+        mappings.append({
+            "pillar_number": pillar_number,
+            "pillar_key": contract["key"],
+            "mapping_basis": "CLAIM_TYPE_AND_ASSERTION_EVIDENCE_CONTRACT",
+            "matched_required_evidence_types": matched_evidence,
+            "matched_assertion_terms": matched_terms,
+        })
+    return tuple(mappings)
+
+
+def account_pillar_numbers_for_claim_type(claim_type: Any) -> tuple[int, ...]:
+    """Return potential candidates only; never use for final Account attribution."""
+    return ACCOUNT_CLAIM_TYPE_PILLAR_MAPPING.get(_token(claim_type), ())
+
+
+
 def safe_account_claim_projection(
     claim: Any,
     *,
     attribution: str,
     account_pillar_number: int,
+    mapping: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     specification = claim.specification
     identity = specification.identity
@@ -160,7 +232,13 @@ def safe_account_claim_projection(
         "mapped_connection_count": 0,
         "account_scope_attribution": attribution,
         "direct_account_evidence": attribution in {"DIRECT_ACCOUNT_SCOPE", "DIRECT_ACCOUNT_SCOPE_LEGACY_UNIQUE"},
-        "mapping_basis": "CANONICAL_CLAIM_TYPE_RELEVANCE_ONLY",
+        "pillar_key": str((mapping or {}).get("pillar_key") or next(
+            (item["pillar_key"] for item in ACCOUNT_PILLARS if int(item["pillar_number"]) == int(account_pillar_number)),
+            "",
+        )),
+        "mapping_basis": str((mapping or {}).get("mapping_basis") or "UNMAPPED"),
+        "mapping_evidence_types": list((mapping or {}).get("matched_required_evidence_types") or ()),
+        "mapping_assertion_terms": list((mapping or {}).get("matched_assertion_terms") or ()),
         "assessment_status": "NOT_ASSESSED_BY_PTL",
     }
 
