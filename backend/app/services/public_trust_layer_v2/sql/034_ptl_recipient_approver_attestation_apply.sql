@@ -281,7 +281,7 @@ BEGIN
                    AND attestation.new_state = 'VERIFIED'
                    AND attestation.evidence_source_type = 'APPROVER_ATTESTATION'
                    AND attestation.evidence_reference = p_attestation_sha256
-                   AND attestation.evidence_version = 1
+                   AND attestation.evidence_version = p_registration_version
                    AND attestation.evidence_sha256 = p_attestation_sha256
            ) THEN
              RAISE EXCEPTION 'PTL_D08_WRITER_EXTERNAL_REGISTRATION_BINDING_INVALID' USING ERRCODE='55000';
