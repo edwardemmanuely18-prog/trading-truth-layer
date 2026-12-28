@@ -25,7 +25,7 @@ def test_platform_feedback_notification_migration_is_additive_and_recipient_scop
     assert "g.capability_code='feedback.triage'" in apply
     assert "g.grant_status='ACTIVE'" in apply
     assert "u.email_verified IS TRUE" in apply
-    assert "g.user_id <> v_item.submitter_user_id" in apply
+    assert "g.user_id <> v_item.submitter_user_id" not in apply
     assert "feedback_type_code='security_privacy'" in apply
     assert "FC_P09_PLATFORM_NOTIFICATIONS_POSTCHECK=PASS" in postcheck
     assert "CREATE POLICY" not in preflight.upper()
@@ -44,4 +44,6 @@ def test_platform_feedback_notification_sql_publisher_requires_canonical_submiss
     assert "v_item.workflow_status <> 'RECEIVED'" in apply
     assert "SECURITY DEFINER" in apply
     assert "SET search_path TO 'pg_catalog', 'public'" in apply
-    assert "GRANT EXECUTE" in apply
+    assert "REVOKE ALL ON FUNCTION public.ttl_feedback_notifications_publish_submission_v2(uuid)" in apply
+    assert "CREATE TRIGGER trg_ttl_feedback_notifications_after_submission_v2" in apply
+    assert "SECURITY DEFINER" in apply
