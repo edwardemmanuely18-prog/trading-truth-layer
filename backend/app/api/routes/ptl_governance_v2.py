@@ -420,6 +420,7 @@ def post_ptl_recipient_registration_verify(
     payload: PTLRecipientRegistrationVerify,
     db: Session = Depends(get_db),
     access: V2WorkspaceAuthorization = Depends(require_route_policy("ptl.recipient_registry.registrations.verify")),
+    integrity_runtime=Depends(get_ptl_artifact_integrity_runtime),
 ):
     try:
         return verify_recipient_registration(
@@ -433,6 +434,7 @@ def post_ptl_recipient_registration_verify(
             evidence_version=payload.evidence_version,
             evidence_sha256=payload.evidence_sha256,
             reason=payload.reason,
+            integrity_runtime=integrity_runtime,
         )
     except (PTLGovernanceNotFound, PTLGovernanceConflict, PTLGovernanceValidationError) as exc:
         _raise_governance_error(exc)
