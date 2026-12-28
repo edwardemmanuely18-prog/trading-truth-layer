@@ -16,6 +16,7 @@ import {
   getMyTTLStaffAccess,
   type TTLMyStaffAccess,
 } from "@/lib/platform-ttl-staff-access-api";
+import { formatFeedbackUtcDateTime } from "@/lib/feedback-centre-time";
 import {
   getPlatformFeedbackNotifications,
   updatePlatformFeedbackNotification,
@@ -217,17 +218,6 @@ export default function FeedbackStaffWorkspaceShell({ children }: Props) {
     }
   };
 
-  const formatFeedbackAlertTime = (value: string) => {
-    const parsed = new Date(value);
-    if (Number.isNaN(parsed.getTime())) return "Time unavailable";
-    return new Intl.DateTimeFormat("en-GB", {
-      dateStyle: "medium",
-      timeStyle: "short",
-      timeZone: "UTC",
-      timeZoneName: "short",
-    }).format(parsed);
-  };
-
   return (
     <StaffWorkspaceContext.Provider value={contextValue as StaffWorkspaceContextValue}>
       <div className="min-h-screen bg-[#f3f6fa] text-slate-950">
@@ -305,7 +295,7 @@ export default function FeedbackStaffWorkspaceShell({ children }: Props) {
                                       <p className="text-xs font-semibold text-slate-900">{item.title_text}</p>
                                       <p className="mt-1 text-[11px] leading-5 text-slate-600">{item.summary_text}</p>
                                       <p className="mt-1.5 text-[10px] text-slate-400">
-                                        {formatFeedbackAlertTime(item.occurred_at)} · UTC
+                                        {formatFeedbackUtcDateTime(item.occurred_at)}
                                       </p>
                                       <div className="mt-2 flex items-center gap-3">
                                         <Link

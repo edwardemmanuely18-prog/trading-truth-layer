@@ -6,6 +6,7 @@ const paths = [
   "src/components/feedback-centre/FeedbackOperationsWorkbench.tsx",
   "src/components/feedback-centre/FeedbackIntelligenceDashboard.tsx",
   "src/components/feedback-centre/TTLStaffAccessManagement.tsx",
+  "src/components/feedback-centre/FeedbackStaffWorkspaceShell.tsx",
 ];
 
 for (const path of paths) {
@@ -30,5 +31,14 @@ assert.ok(operations.includes("formatFeedbackUtcDateTime("), "operations history
 assert.ok(intelligence.includes("formatFeedbackUtcDate("), "intelligence daily trend uses UTC date buckets");
 assert.ok(intelligence.includes("formatFeedbackUtcDateTime("), "intelligence recurring-theme timestamps use UTC date/time");
 assert.ok(staffAccess.includes("formatFeedbackUtcDateTime("), "staff grant history and review queue use UTC date/time");
+const staffShell = fs.readFileSync("src/components/feedback-centre/FeedbackStaffWorkspaceShell.tsx", "utf8");
+assert.ok(
+  staffShell.includes("formatFeedbackUtcDateTime(item.occurred_at)"),
+  "staff notification dropdown timestamps must use the shared UTC formatter",
+);
+assert.ok(
+  !staffShell.includes("timeZoneName:") && !staffShell.includes("new Intl.DateTimeFormat("),
+  "staff notification dropdown must not combine conflicting Intl dateStyle/timeStyle options",
+);
 
 console.log("Feedback Centre UTC source regression: PASS");
