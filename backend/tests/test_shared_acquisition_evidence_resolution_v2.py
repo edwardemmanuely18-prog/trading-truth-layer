@@ -593,6 +593,10 @@ def test_canonical_binding_identity_is_classified_before_account_scope_eligibili
         "evidence": {
             "accounts": [{
                 "canonical_evidence_id": "evidence-selected-account",
+                "evidence_type": "ACCOUNT",
+                "origin": "ACQUISITION",
+                "source_engine": "DESKTOP_TRADING_ENGINE",
+                "workspace_id": 41,
                 "provider": {"provider_name": "Provider", "broker_account_id": "native-account-a"},
                 "metadata": {},
                 "canonical_payload": {"metadata": {"provider_source_context_id": "shared-psc"}},
