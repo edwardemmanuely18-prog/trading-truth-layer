@@ -74,7 +74,7 @@ export default function DesktopProviderConnectionPage() {
   const isMT5 = providerKey === "metatrader5" || providerKey === "mt5";
   const isMT4 = providerKey === "metatrader4" || providerKey === "mt4";
 
-  const [connectionName, setConnectionName] = useState(isMT4 ? "MT4 Demo" : "");
+  const [connectionName, setConnectionName] = useState(isMT4 ? "MT4 Demo" : isMT5 ? "MT5 Demo" : "");
   const [environment, setEnvironment] = useState<Environment>("demo");
   const [synchronizationProfile, setSynchronizationProfile] =
     useState<SynchronizationProfile>("complete_verification");
@@ -86,10 +86,12 @@ export default function DesktopProviderConnectionPage() {
   const backHref = "/workspace/" + encodeURIComponent(String(workspaceId)) + "/provider-connections";
 
   function changeEnvironment(value: Environment) {
-    if (isMT4) {
+    if (isMT4 || isMT5) {
       const currentName = connectionName.trim().toLowerCase();
-      if (currentName === "mt4 demo" || currentName === "mt4 live") {
-        setConnectionName(value === "demo" ? "MT4 Demo" : "MT4 Live");
+      const prefix = isMT5 ? "mt5" : "mt4";
+      if (currentName === `${prefix} demo` || currentName === `${prefix} live`) {
+        const label = isMT5 ? "MT5" : "MT4";
+        setConnectionName(value === "demo" ? `${label} Demo` : `${label} Live`);
       }
     }
     setEnvironment(value);
@@ -144,7 +146,7 @@ export default function DesktopProviderConnectionPage() {
           description={isCTrader
             ? "Connect directly through Spotware OAuth. No local desktop runtime or terminal bridge is required."
             : isMT5
-              ? "Pair an approved Windows Agent, select a running MT5 terminal and account, verify its read-only session, then acquire and register canonical evidence."
+              ? "Connect your already-authenticated MT5 terminal with a personalized, read-only MQL5 Expert Advisor. No TTL Windows Agent or broker credentials are required."
               : "Connect an already-authenticated MT4 terminal using a personalized, read-only MQL4 Expert Advisor. No TTL Windows Agent or broker credentials are required."}
           backHref={backHref}
           steps={isCTrader ? [
@@ -178,7 +180,7 @@ export default function DesktopProviderConnectionPage() {
                 type="text"
                 value={connectionName}
                 onChange={(event) => setConnectionName(event.target.value)}
-                placeholder={isCTrader ? "Example: cTrader Primary Demo" : isMT5 ? "Example: MT5 Primary Demo" : environment === "demo" ? "MT4 Demo" : "MT4 Live"}
+                placeholder={isCTrader ? "Example: cTrader Primary Demo" : isMT5 ? (environment === "demo" ? "MT5 Demo" : "MT5 Live") : environment === "demo" ? "MT4 Demo" : "MT4 Live"}
                 maxLength={160}
                 className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
               />
