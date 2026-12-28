@@ -190,6 +190,9 @@ _MQL4_INPUT_REPLACEMENTS = {
     "ConnectionId": re.compile(
         r'(?m)^(\s*input\s+string\s+ConnectionId\s*=\s*)"[^"]*"\s*;'
     ),
+    "ConnectionName": re.compile(
+        r'(?m)^(\s*input\s+string\s+ConnectionName\s*=\s*)"[^"]*"\s*;'
+    ),
 }
 
 
@@ -223,6 +226,7 @@ def render_mql4_bridge(
     endpoint: str,
     workspace_id: int,
     connection_id: str,
+    connection_name: str = "",
 ) -> str:
     """
     Render a personalized MT4 bridge source file.
@@ -231,7 +235,8 @@ def render_mql4_bridge(
     - TTL pairing token
     - TTL bridge endpoint
     - normalized TTL environment
-    - exact workspace and Provider Connection identity
+    - exact workspace and immutable Provider Connection identity
+    - a separate human-readable connection label
 
     No broker login/password is injected into the artifact.
     """
@@ -264,6 +269,7 @@ def render_mql4_bridge(
         "Environment": normalized_environment,
         "WorkspaceId": str(int(workspace_id)),
         "ConnectionId": str(connection_id).strip(),
+        "ConnectionName": str(connection_name or "").strip() or str(connection_id).strip(),
     }
 
     rendered = template
@@ -278,6 +284,11 @@ def render_mql4_bridge(
         )
 
         if count != 1:
+            # Preserve compatibility with older/custom templates that do
+            # not yet expose the separate human-readable label. The
+            # canonical packaged TTLBridge.mq4 includes this input.
+            if name == "ConnectionName" and count == 0:
+                continue
             raise ValueError(
                 "MT4 bridge template is missing the expected "
                 f"'{name}' input."
@@ -299,6 +310,7 @@ def build_mql4_artifact(
     environment: str,
     workspace_id: int,
     connection_id: str,
+    connection_name: str = "",
     endpoint_override: str | None = None,
     filename: str = "TTLBridge.mq4",
 ) -> BridgeArtifact:
@@ -393,6 +405,7 @@ def build_mql4_artifact(
         endpoint=endpoint,
         workspace_id=workspace_id,
         connection_id=connection_id,
+        connection_name=connection_name,
     )
 
     # ------------------------------------------------------------------

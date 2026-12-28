@@ -70,14 +70,22 @@ export default function MT4EnrollmentDesktopPanel({
       if (!result?.id) {
         throw new Error("TTL did not return a valid Provider Connection ID.");
       }
-      if (!result.bridge_required || result.bridge_pairing_state !== "pending" || !result.bridge_download_url) {
+      if (
+        !result.bridge_required ||
+        !(result.bridge_pairing_state === "pending" || result.bridge_pairing_state === "paired") ||
+        !result.bridge_download_url
+      ) {
         throw new Error(
-          "The connection was created, but TTL did not return the expected pending MT4 bridge artifact. Open the saved connection and contact support before attempting verification.",
+          "TTL did not return a usable connection-scoped MT4 bridge artifact. Open the saved connection and contact support before changing or recreating its pairing.",
         );
       }
 
       setCreated(result);
-      setNotice("MT4 Provider Connection created. Download its personalized Expert Advisor and install it in your authenticated MT4 terminal.");
+      setNotice(
+        result.bridge_pairing_state === "paired"
+          ? "Existing MT4 Provider Connection found and reused. Its pairing identity is preserved. Download the latest personalized Expert Advisor only if you need to replace the installed file."
+          : "MT4 Provider Connection created. Download its personalized Expert Advisor and install it in your authenticated MT4 terminal.",
+      );
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "The MT4 Provider Connection could not be created.");
       setNotice("");
@@ -182,13 +190,19 @@ export default function MT4EnrollmentDesktopPanel({
         <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <p className="text-[9px] font-bold uppercase tracking-[0.14em] text-emerald-700">Connection created</p>
+              <p className="text-[9px] font-bold uppercase tracking-[0.14em] text-emerald-700">{created.bridge_pairing_state === "paired" ? "Existing connection reused" : "Connection created"}</p>
               <h3 className="mt-1 text-sm font-semibold text-slate-950">{created.connection_name}</h3>
               <p className="mt-1 text-[10px] text-slate-500">{environment.toUpperCase()} · {created.status.replaceAll("_", " ")}</p>
             </div>
-            <span className="rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1 text-[9px] font-bold uppercase text-amber-800">
-              Bridge pairing pending
-            </span>
+            {created.bridge_pairing_state === "paired" ? (
+              <span className="rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[9px] font-bold uppercase text-emerald-800">
+                Bridge paired
+              </span>
+            ) : (
+              <span className="rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1 text-[9px] font-bold uppercase text-amber-800">
+                Bridge pairing pending
+              </span>
+            )}
           </div>
           <button
             type="button"

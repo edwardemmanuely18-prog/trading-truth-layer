@@ -971,6 +971,30 @@ class ProviderConnectionsService:
                 (item for item in self.persistence.workspace_connections(int(workspace_id)) if item.id == connection_id),
                 None,
             )
+        provider_key = " ".join(str(provider or "").strip().lower().split())
+        if provider_key in {"metatrader 4", "metatrader4", "mt4"}:
+            # MT4 record IDs are immutable. After correcting a legacy display
+            # name, the canonical ID generated from that name can still be
+            # occupied by a prior unpaired row. Resolve the requested MT4
+            # natural identity before rejecting that legacy-key collision.
+            candidates = [
+                item
+                for item in self.persistence.workspace_connections(int(workspace_id))
+                if str(item.provider).strip().lower() == str(provider).strip().lower()
+                and str(item.connection_name).strip() == str(connection_name).strip()
+                and str(item.engine).strip().lower() == str(engine).strip().lower()
+                and str(item.environment.value).strip().lower() == str(environment).strip().lower()
+            ]
+            if len(candidates) > 1:
+                raise ValueError("provider_connection_create_natural_identity_ambiguous")
+            if candidates:
+                candidate = candidates[0]
+                # Prefer the exact requested ID when it is itself the intended
+                # record; otherwise the canonical MT4 name may have moved to
+                # an older immutable key whose lineage must be preserved.
+                if existing is None or candidate.id != existing.id:
+                    existing = candidate
+
         if existing is None:
             return None
 
@@ -8574,6 +8598,7 @@ class ProviderConnectionsService:
             ),
             workspace_id=int(workspace_id),
             connection_id=str(connection.id),
+            connection_name=str(connection.connection_name),
             template_path=definition.template_path,
         )
         safe_name = "".join(
