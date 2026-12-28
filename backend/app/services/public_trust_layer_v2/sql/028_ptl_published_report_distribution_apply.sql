@@ -190,6 +190,9 @@ BEGIN
                AND e2.actor_user_id<>r.submitted_by_user_id
                AND e3.actor_user_id<>r.submitted_by_user_id
                AND e3.actor_user_id<>e2.actor_user_id
+               AND NEW.requester_user_id<>r.submitted_by_user_id
+               AND NEW.requester_user_id<>e2.actor_user_id
+               AND NEW.requester_user_id<>e3.actor_user_id
                AND (SELECT count(*) FROM public.ttl_ptl_report_publication_review_events_v2 ev
                      WHERE ev.workspace_id=r.workspace_id AND ev.review_id=r.review_id)=3
                AND EXISTS (
