@@ -109,9 +109,14 @@ def test_account_evidence_scope_fails_closed_for_unknown_or_incomplete_identity(
 
 
 def test_account_evidence_value_projection_returns_available_conflict_and_missing_states(monkeypatch):
-    # SQL construction is exercised; the final aggregate row is supplied by a
-    # tiny query double to isolate the three deterministic result states.
-    from sqlalchemy import select
+    # Exercise the separate candidate source queries and aggregate contract.
+    class CandidateQuery:
+        def filter(self, *_conditions):
+            return self
+
+    class FakeUnion:
+        def subquery(self):
+            return object()
 
     class FinalQuery:
         def __init__(self, row):
@@ -128,11 +133,13 @@ def test_account_evidence_value_projection_returns_available_conflict_and_missin
             self.row = row
             self.calls = 0
 
-        def query(self, *entities):
+        def query(self, *_entities):
             self.calls += 1
             if self.calls <= 2:
-                return select(*entities)
+                return CandidateQuery()
             return FinalQuery(self.row)
+
+    monkeypatch.setattr(route, "union_all", lambda *queries: FakeUnion())
 
     filters = route._account_evidence_scope_filters(
         1,
