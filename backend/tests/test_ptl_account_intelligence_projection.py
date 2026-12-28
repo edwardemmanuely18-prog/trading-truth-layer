@@ -182,7 +182,7 @@ def test_claim_mapping_uses_assertion_and_required_evidence_classes_not_claim_ty
     mappings = account_pillar_mappings_for_claim(identity)
     assert [item["pillar_number"] for item in mappings] == [2]
     assert mappings[0]["pillar_key"] == "ACCOUNT_OWNERSHIP"
-    assert mappings[0]["mapping_evidence_types"] if "mapping_evidence_types" in mappings[0] else mappings[0]["matched_required_evidence_types"]
+    assert mappings[0]["matched_required_evidence_types"] == ["BENEFICIAL_OWNER", "LEGAL_ENTITY"]
 
 
 def test_financial_claim_maps_to_funding_not_holdings_without_holdings_assertion():
