@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from sqlalchemy import case, func, or_, union_all
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -22,6 +23,29 @@ from app.api.workspace_rls_scope import with_workspace_rls_context
 from app.core.db import get_db
 from app.models.evidence_registry import EvidenceRegistryModel
 from app.models.public_trust_layer_v2 import PTLSubjectV2
+from app.models.ucs_audit_event import UCSAuditEvent
+from app.models.claim_governance import UCSClaimGovernanceRecord
+from app.models.ucs_claim_snapshot_revision import UCSClaimSnapshotCurrent
+from app.services.market_environment.models.claim_context import MarketEnvironmentClaimContextSnapshot
+from app.services.market_environment.api.dependencies import (
+    CLAIM_CONTEXT_READ_ENTITLEMENT,
+    require_market_environment_page_access,
+)
+from app.services.entitlements_v2.contracts import EntitlementError
+from app.services.temporal_trust_v2 import TemporalTrustError, TemporalTrustService
+from app.services.investigation_center_v2.policies.access_policy import (
+    CaseAccessDenied,
+    require_case_access,
+)
+from app.services.investigation_center_v2.service import InvestigationCenterService
+from app.services.investigation_center_v2.services.temporal_reconstruction import TemporalReconstructionService
+from app.services.public_trust_layer_v2.services.claim_evidence_intelligence_projection import (
+    get_public_claim_cei_detail,
+)
+from app.services.public_trust_layer_v2.services.public_claims_service import (
+    get_institutional_claim_tvs_detail,
+)
+from app.api.routes.investigation_center_v2 import _IIS_READ, _IIS_TEMPORAL_READ
 from app.services.authorization_v2.capabilities import CLAIMS_READ
 from app.services.entitlements_v2.resource_mappings import PTL_ENTITLEMENT_RESOURCE_MAPPINGS
 from app.services.institutional_source_topology.persistence import (
@@ -29,7 +53,7 @@ from app.services.institutional_source_topology.persistence import (
     WorkspaceAccountSourceBindingModel,
 )
 from app.services.public_trust_layer_v2.account_intelligence import (
-    account_pillar_numbers_for_claim_type,
+    account_pillar_mappings_for_claim,
     canonical_account_pillars,
     classify_account_claim_scope,
     safe_account_claim_projection,
@@ -45,6 +69,11 @@ _PTL_PROFILE_PAGE_KEY = "feature.public_trust.page.fund_institution_strategy_pro
 _PTL_PROFILE_PAGE = require_v2_optional_mapped_entitlement(
     _PTL_PROFILE_PAGE_KEY,
     *PTL_ENTITLEMENT_RESOURCE_MAPPINGS[_PTL_PROFILE_PAGE_KEY],
+)
+_PTL_CLAIMS_PAGE_KEY = "feature.public_trust.page.public_claims_verification_records.access"
+_PTL_CLAIMS_PAGE = require_v2_optional_mapped_entitlement(
+    _PTL_CLAIMS_PAGE_KEY,
+    *PTL_ENTITLEMENT_RESOURCE_MAPPINGS[_PTL_CLAIMS_PAGE_KEY],
 )
 _CLAIMS_READ = require_v2_capability_and_optional_entitlement(
     CLAIMS_READ,
@@ -91,6 +120,12 @@ _ACCOUNT_EVIDENCE_DOMAIN_FIELDS = {
 }
 _EVIDENCE_READ = require_v2_domain_access("evidence_registry", "read_only")
 _REGISTRY_CORE_ACCESS = require_registry_core_access
+_PTL_MARKET_CONTEXT_ACCESS = require_market_environment_page_access(
+    "claim_context",
+    operation_entitlements=(CLAIM_CONTEXT_READ_ENTITLEMENT,),
+    requires_market_data=True,
+    requires_advanced_mode=False,
+)
 
 
 def _active_account_subject(
@@ -477,6 +512,38 @@ def get_account_subject_evidence(
     evidence_count = sum(item["record_count"] for item in evidence_types)
     first_values = [row.first_registered_at for row in grouped if row.first_registered_at is not None]
     last_values = [row.last_registered_at for row in grouped if row.last_registered_at is not None]
+    reference_limit = 25
+    reference_rows = (
+        db.query(
+            EvidenceRegistryModel.canonical_evidence_id,
+            EvidenceRegistryModel.evidence_type,
+            EvidenceRegistryModel.evidence_version,
+            EvidenceRegistryModel.evidence_hash,
+            EvidenceRegistryModel.lifecycle,
+            EvidenceRegistryModel.registered_at,
+            EvidenceRegistryModel.provider_name,
+            EvidenceRegistryModel.provider_platform,
+            EvidenceRegistryModel.broker_server,
+        )
+        .filter(*filters)
+        .order_by(EvidenceRegistryModel.registered_at.desc(), EvidenceRegistryModel.canonical_evidence_id.desc())
+        .limit(reference_limit + 1)
+        .all()
+    )
+    evidence_references = [
+        {
+            "canonical_evidence_id": str(row.canonical_evidence_id),
+            "evidence_type": str(getattr(row.evidence_type, "value", row.evidence_type)),
+            "evidence_version": int(row.evidence_version),
+            "evidence_hash": str(row.evidence_hash),
+            "lifecycle": str(getattr(row.lifecycle, "value", row.lifecycle)),
+            "registered_at": row.registered_at.isoformat() if row.registered_at else None,
+            "provider_name": str(row.provider_name),
+            "provider_platform": str(row.provider_platform),
+            "broker_server": str(row.broker_server) if row.broker_server else None,
+        }
+        for row in reference_rows[:reference_limit]
+    ]
     coverage = {
         section_name: {
             "record_count": int(getattr(coverage_row, section_name) or 0),
@@ -499,6 +566,9 @@ def get_account_subject_evidence(
         "evidence_count": evidence_count,
         "evidence_type_count": len(evidence_types),
         "evidence_types": evidence_types,
+        "evidence_references": evidence_references,
+        "evidence_reference_sample_limit": reference_limit,
+        "evidence_references_truncated": len(reference_rows) > reference_limit,
         "section_coverage": coverage,
         "account_type": account_type_projection,
         "broker": broker_projection,
@@ -603,10 +673,8 @@ def get_account_subject_claims(
         if attribution is None:
             continue
 
-        pillar_numbers = account_pillar_numbers_for_claim_type(
-            claim.specification.claim_type
-        )
-        if not pillar_numbers:
+        pillar_mappings = account_pillar_mappings_for_claim(claim)
+        if not pillar_mappings:
             continue
 
         is_direct = attribution in {
@@ -614,11 +682,13 @@ def get_account_subject_claims(
             "DIRECT_ACCOUNT_SCOPE_LEGACY_UNIQUE",
         }
         projection_target = direct_by_pillar if is_direct else contextual_by_pillar
-        for pillar_number in pillar_numbers:
+        for mapping in pillar_mappings:
+            pillar_number = int(mapping["pillar_number"])
             projected = safe_account_claim_projection(
                 claim,
                 attribution=attribution,
                 account_pillar_number=pillar_number,
+                mapping=mapping,
             )
             projection_target[pillar_number].append(projected)
 
@@ -699,4 +769,927 @@ def get_account_subject_pillars(
         "pillar_count": 12,
         "pillars": canonical_account_pillars(),
         "generated_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+_ACCOUNT_BLOCKED_KEYS = frozenset({
+    "password", "passcode", "secret", "token", "authorization", "credential",
+    "api_key", "access_key", "private_key", "session", "email", "phone", "mobile",
+    "contact", "address", "ssn", "passport", "national_id", "tax_id",
+    "bank_account", "account_number", "routing_number", "iban", "bic", "swift_code",
+    "date_of_birth", "birth_date", "first_name", "last_name", "full_name",
+    "person_name", "owner_name", "actor_id", "actor_user_id", "principal_id",
+    "initiated_by_user_id", "assigned_by_user_id", "account_id", "account_name",
+    "broker_account_id", "broker_account_name", "provider_account_id",
+    "customer_id", "client_id", "user_id", "member_id", "canonical_payload",
+    "provenance_payload", "raw_payload", "payload_transport",
+})
+
+
+def _account_safe_value(value: Any, *, depth: int = 0, max_items: int = 40) -> Any:
+    """Bound JSON values and strip identity, credential and transport fields."""
+    if value is None or isinstance(value, (bool, int)):
+        return value
+    if isinstance(value, float):
+        return value if value == value and abs(value) != float("inf") else None
+    if isinstance(value, str):
+        text = value.strip()
+        return text[:700] if text else None
+    if hasattr(value, "value"):
+        return _account_safe_value(value.value, depth=depth + 1, max_items=max_items)
+    if hasattr(value, "isoformat"):
+        try:
+            return value.isoformat()
+        except Exception:
+            return None
+    if depth >= 4:
+        return None
+    if isinstance(value, dict):
+        result = {}
+        for raw_key, raw_value in list(value.items())[:80]:
+            key = str(raw_key).strip()
+            normalized = key.lower().replace("-", "_")
+            if not key or normalized in _ACCOUNT_BLOCKED_KEYS:
+                continue
+            safe = _account_safe_value(raw_value, depth=depth + 1, max_items=max_items)
+            if safe is not None:
+                result[key] = safe
+        return result
+    if isinstance(value, (list, tuple)):
+        result = []
+        for raw in list(value)[:max(0, min(int(max_items), 200))]:
+            safe = _account_safe_value(raw, depth=depth + 1, max_items=max_items)
+            if safe is not None:
+                result.append(safe)
+        return result
+    return None
+
+
+def _account_exact_claim_version(
+    *,
+    db: Session,
+    ucs: Any,
+    workspace_id: int,
+    subject_id: UUID,
+    claim_id: int,
+    version_number: int,
+    pillar_number: int,
+) -> tuple[Any, WorkspaceAccountModel, dict[str, Any]]:
+    """Validate exact subject, claim version, canonical Account attribution and pillar mapping."""
+    if not (1 <= int(pillar_number) <= 12 and int(claim_id) > 0 and int(version_number) > 0):
+        raise HTTPException(status_code=422, detail={"code": "account_claim_version_identity_invalid"})
+    _subject, account = _active_account_subject(
+        db, workspace_id=workspace_id, subject_id=subject_id
+    )
+    canonical_account_id = str(account.workspace_account_id)
+    native_account_id = str(account.provider_account_id or "").strip() or None
+    native_unique = True
+    if native_account_id:
+        matches = (
+            db.query(WorkspaceAccountModel.workspace_account_id)
+            .filter(
+                WorkspaceAccountModel.workspace_id == workspace_id,
+                WorkspaceAccountModel.provider_account_id == native_account_id,
+            )
+            .limit(2)
+            .all()
+        )
+        native_unique = len(matches) == 1 and str(matches[0][0]) == canonical_account_id
+    try:
+        loaded = ucs.load_claim_state(
+            workspace_id=int(workspace_id),
+            claim_id=int(claim_id),
+            version_number=int(version_number),
+            load_snapshot=False,
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "account_claim_source_unavailable", "message": "The exact canonical claim version is temporarily unavailable."},
+        ) from exc
+    claim = getattr(loaded, "claim", None)
+    if not bool(getattr(loaded, "found", False)) or claim is None:
+        raise HTTPException(status_code=404, detail={"code": "account_claim_version_not_found"})
+    identity = getattr(getattr(claim, "specification", None), "identity", None)
+    try:
+        exact = (
+            int(getattr(identity, "workspace_id", 0) or 0) == int(workspace_id)
+            and int(getattr(identity, "claim_id", 0) or 0) == int(claim_id)
+            and int(getattr(identity, "version_number", 0) or 0) == int(version_number)
+        )
+    except (TypeError, ValueError):
+        exact = False
+    if not exact:
+        raise HTTPException(status_code=404, detail={"code": "account_claim_version_not_found"})
+    attribution = classify_account_claim_scope(
+        claim,
+        workspace_account_id=canonical_account_id,
+        native_account_id=native_account_id,
+        native_account_id_is_unique=native_unique,
+    )
+    if attribution not in {"DIRECT_ACCOUNT_SCOPE", "DIRECT_ACCOUNT_SCOPE_LEGACY_UNIQUE"}:
+        raise HTTPException(status_code=404, detail={"code": "account_claim_version_not_found"})
+    mappings = {
+        int(item["pillar_number"]): item
+        for item in account_pillar_mappings_for_claim(claim)
+    }
+    mapping = mappings.get(int(pillar_number))
+    if mapping is None:
+        raise HTTPException(status_code=404, detail={"code": "account_claim_not_mapped_to_pillar"})
+    return claim, account, {
+        "attribution": attribution,
+        "mapping": mapping,
+        "canonical_account_id": canonical_account_id,
+    }
+
+
+def _account_claim_identity(
+    *,
+    workspace_id: int,
+    subject_id: UUID,
+    claim: Any,
+    claim_id: int,
+    version_number: int,
+    pillar_number: int,
+    verified: dict[str, Any],
+) -> dict[str, Any]:
+    spec = claim.specification
+    identity = spec.identity
+    lifecycle = getattr(claim, "lifecycle", None)
+    return {
+        "workspace_id": int(workspace_id),
+        "subject_id": str(subject_id),
+        "claim": {
+            "claim_id": int(claim_id),
+            "claim_number": getattr(identity, "claim_number", None),
+            "name": str(getattr(spec, "name", "")),
+            "claim_type": _token(getattr(spec, "claim_type", None)),
+            "canonical_claim_pillar_number": int(getattr(spec, "pillar_number", 0) or 0),
+            "pillar_number": int(pillar_number),
+            "pillar_key": str(verified["mapping"]["pillar_key"]),
+            "version_number": int(version_number),
+            "lifecycle": _token(getattr(lifecycle, "lifecycle", lifecycle)),
+            "visibility": _token(getattr(lifecycle, "visibility", getattr(claim, "visibility", None))),
+            "claim_hash": getattr(getattr(claim, "lineage", None), "claim_hash", None),
+            "account_scope_attribution": verified["attribution"],
+            "mapping_basis": verified["mapping"]["mapping_basis"],
+            "mapping_evidence_types": list(verified["mapping"]["matched_required_evidence_types"]),
+            "mapping_assertion_terms": list(verified["mapping"]["matched_assertion_terms"]),
+        },
+    }
+
+
+def _account_current_snapshot(
+    db: Session,
+    *,
+    workspace_id: int,
+    claim_id: int,
+    version_number: int,
+    claim: Any,
+):
+    row = (
+        db.query(
+            UCSClaimSnapshotCurrent.snapshot_revision_id,
+            UCSClaimSnapshotCurrent.composite_snapshot_id,
+            UCSClaimSnapshotCurrent.source_claim_hash,
+            UCSClaimSnapshotCurrent.provenance_status,
+            UCSClaimSnapshotCurrent.generated_at,
+            UCSClaimSnapshotCurrent.bundle_json,
+        )
+        .filter(
+            UCSClaimSnapshotCurrent.workspace_id == int(workspace_id),
+            UCSClaimSnapshotCurrent.claim_id == int(claim_id),
+            UCSClaimSnapshotCurrent.version_number == int(version_number),
+        )
+        .limit(1)
+        .first()
+    )
+    if row is None:
+        return None
+    claim_hash = str(getattr(getattr(claim, "lineage", None), "claim_hash", "") or "").strip().lower()
+    source_hash = str(row[2] or "").strip().lower()
+    if (
+        str(row[3] or "").upper() != "CURRENT_HASH_MATCH"
+        or not claim_hash
+        or source_hash != claim_hash
+        or not isinstance(row[5], dict)
+    ):
+        return None
+    return row
+
+
+def _account_claim_provenance(row: Any) -> dict[str, Any]:
+    return {
+        "snapshot_revision_id": str(row[0]) if row[0] else None,
+        "composite_snapshot_id": str(row[1]) if row[1] else None,
+        "source_claim_hash": str(row[2]) if row[2] else None,
+        "provenance_status": str(row[3]) if row[3] else None,
+        "generated_at": row[4].isoformat() if row[4] else None,
+        "read_mode": "EXACT_ACCOUNT_CLAIM_VERSION_CURRENT_HASH_MATCH_READ_ONLY",
+    }
+
+
+@router.get("/pillars/{pillar_number}/claims/{claim_id}/versions/{version_number}/analytics")
+@with_workspace_rls_context
+def get_account_claim_version_analytics(
+    workspace_id: int, subject_id: UUID, pillar_number: int, claim_id: int, version_number: int,
+    db: Session = Depends(get_db), ucs: Any = Depends(get_ucs_service),
+    _ptl_access: Any = Depends(_PTL_SUBJECT_READ),
+    _ptl_page_access: Any = Depends(_PTL_PROFILE_PAGE),
+    _claims_access: Any = Depends(_CLAIMS_READ),
+) -> dict[str, Any]:
+    claim, _account, verified = _account_exact_claim_version(
+        db=db, ucs=ucs, workspace_id=workspace_id, subject_id=subject_id,
+        claim_id=claim_id, version_number=version_number, pillar_number=pillar_number,
+    )
+    identity = _account_claim_identity(
+        workspace_id=workspace_id, subject_id=subject_id, claim=claim, claim_id=claim_id,
+        version_number=version_number, pillar_number=pillar_number, verified=verified,
+    )
+    row = _account_current_snapshot(
+        db, workspace_id=workspace_id, claim_id=claim_id, version_number=version_number, claim=claim
+    )
+    if row is None:
+        return {**identity, "availability": "NO_CURRENT_HASH_MATCH", "analytics": None, "provenance": None,
+                "notice": "No current hash-matched immutable claim snapshot is available. PTL does not compute analytics."}
+    bundle = row[5]
+    analytics = bundle.get("analytics") if isinstance(bundle.get("analytics"), dict) else {}
+    performance = bundle.get("performance") if isinstance(bundle.get("performance"), dict) else {}
+    domain_outputs = analytics.get("domain_outputs") if isinstance(analytics.get("domain_outputs"), dict) else {}
+    domain_states = analytics.get("domain_output_states") if isinstance(analytics.get("domain_output_states"), dict) else {}
+    claim_type = _token(getattr(claim.specification, "claim_type", None))
+    expects_tps = claim_type in {"TRADING", "FINANCIAL", "RISK"}
+    das_available = bool(domain_outputs or domain_states)
+    tps_fields = (
+        "trade_count", "net_profit", "gross_profit", "gross_loss", "profit_factor",
+        "expectancy", "win_rate", "max_drawdown", "recovery_factor", "volatility",
+        "sharpe", "sortino", "performance_band",
+    )
+    tps_available = expects_tps and bool(
+        performance.get("available")
+        or any(performance.get(key) is not None for key in tps_fields)
+        or performance.get("derived_outputs")
+        or performance.get("derived_output_states")
+    )
+    return {
+        **identity,
+        "availability": "AVAILABLE" if das_available or tps_available else "NOT_REPORTED",
+        "analytics": {
+            "availability": "AVAILABLE" if das_available or tps_available else "NOT_REPORTED",
+            "claim_type": claim_type,
+            "claim_profile_version": analytics.get("claim_profile_version"),
+            "analytics_version": analytics.get("analytics_version"),
+            "interpretation": _account_safe_value(analytics.get("interpretation")),
+            "applicable_output_count": analytics.get("applicable_output_count"),
+            "applicable_output_coverage_ratio": analytics.get("applicable_output_coverage_ratio"),
+            "das": {
+                "availability": "AVAILABLE" if das_available else "NOT_REPORTED",
+                "owner": "DAS",
+                "output_count": int(analytics.get("domain_output_count") or len(domain_outputs)),
+                "computed_count": int(analytics.get("domain_computed_count") or 0),
+                "unavailable_count": int(analytics.get("domain_unavailable_count") or 0),
+                "insufficient_count": int(analytics.get("domain_insufficient_count") or 0),
+                "coverage_ratio": analytics.get("analytical_coverage_ratio"),
+                "outputs": _account_safe_value(domain_outputs) or {},
+                "output_states": _account_safe_value(domain_states) or {},
+                "warnings": _account_safe_value(analytics.get("warnings")) or [],
+                "limitations": _account_safe_value(analytics.get("limitations")) or [],
+            },
+            "tps": {
+                "availability": "AVAILABLE" if tps_available else ("NOT_APPLICABLE" if not expects_tps else "NOT_REPORTED"),
+                "owner": "TPS",
+                "performance": _account_safe_value(performance) or {},
+                "metrics": _account_safe_value(analytics.get("metrics")) or [],
+                "equity_curve": _account_safe_value(analytics.get("equity_curve")) or [],
+                "timeline": _account_safe_value(analytics.get("timeline")) or [],
+                "trade_distribution": _account_safe_value(analytics.get("trade_distribution")) or {},
+                "pnl": _account_safe_value(analytics.get("pnl")) or {},
+                "exposure": _account_safe_value(analytics.get("exposure")) or {},
+            },
+        },
+        "provenance": _account_claim_provenance(row),
+    }
+
+
+@router.get("/pillars/{pillar_number}/claims/{claim_id}/versions/{version_number}/evidence-market-dependencies")
+@with_workspace_rls_context
+def get_account_claim_version_evidence_dependencies(
+    workspace_id: int, subject_id: UUID, pillar_number: int, claim_id: int, version_number: int,
+    db: Session = Depends(get_db), ucs: Any = Depends(get_ucs_service),
+    _ptl_access: Any = Depends(_PTL_SUBJECT_READ),
+    _ptl_page_access: Any = Depends(_PTL_PROFILE_PAGE),
+    _claims_access: Any = Depends(_CLAIMS_READ),
+    _evidence_access: Any = Depends(_EVIDENCE_READ),
+    _registry_core_access: Any = Depends(_REGISTRY_CORE_ACCESS),
+) -> dict[str, Any]:
+    claim, account, verified = _account_exact_claim_version(
+        db=db, ucs=ucs, workspace_id=workspace_id, subject_id=subject_id,
+        claim_id=claim_id, version_number=version_number, pillar_number=pillar_number,
+    )
+    identity = _account_claim_identity(
+        workspace_id=workspace_id, subject_id=subject_id, claim=claim, claim_id=claim_id,
+        version_number=version_number, pillar_number=pillar_number, verified=verified,
+    )
+    row = _account_current_snapshot(
+        db, workspace_id=workspace_id, claim_id=claim_id, version_number=version_number, claim=claim
+    )
+    if row is None:
+        return {
+            **identity, "availability": "NO_CURRENT_HASH_MATCH",
+            "evidence": {"availability": "NOT_AVAILABLE", "references": [], "reference_count": None},
+            "dependencies": {"availability": "NOT_AVAILABLE", "items": []},
+            "market_context": {"availability": "NOT_MATERIALIZED"},
+            "provenance": None,
+        }
+    bundle = row[5]
+    observed = bundle.get("observed_scope") if isinstance(bundle.get("observed_scope"), dict) else {}
+    evidence_summary = bundle.get("evidence") if isinstance(bundle.get("evidence"), dict) else {}
+    relationships = bundle.get("relationships") if isinstance(bundle.get("relationships"), dict) else {}
+    raw_ids = observed.get("registry_evidence_ids")
+    registry_ids = tuple(dict.fromkeys(
+        str(value).strip() for value in raw_ids
+        if isinstance(value, (str, int)) and str(value).strip()
+    )) if isinstance(raw_ids, (list, tuple)) else ()
+    exact_filters = _account_evidence_scope_filters(workspace_id, account)
+    rows = []
+    if registry_ids and exact_filters is not None:
+        rows = (
+            db.query(
+                EvidenceRegistryModel.canonical_evidence_id,
+                EvidenceRegistryModel.evidence_type,
+                EvidenceRegistryModel.evidence_version,
+                EvidenceRegistryModel.evidence_hash,
+                EvidenceRegistryModel.lifecycle,
+                EvidenceRegistryModel.registered_at,
+                EvidenceRegistryModel.provider_name,
+                EvidenceRegistryModel.provider_platform,
+            )
+            .filter(*exact_filters, EvidenceRegistryModel.canonical_evidence_id.in_(registry_ids[:500]))
+            .order_by(EvidenceRegistryModel.registered_at.desc())
+            .limit(26)
+            .all()
+        )
+    references = [
+        {
+            "canonical_evidence_id": str(item.canonical_evidence_id),
+            "evidence_type": _token(item.evidence_type),
+            "evidence_version": int(item.evidence_version),
+            "evidence_hash": str(item.evidence_hash),
+            "lifecycle": _token(item.lifecycle),
+            "registered_at": item.registered_at.isoformat() if item.registered_at else None,
+            "provider_name": str(item.provider_name),
+            "provider_platform": str(item.provider_platform),
+        }
+        for item in rows[:25]
+    ]
+    edges = relationships.get("relationship_edges") if isinstance(relationships.get("relationship_edges"), (list, tuple)) else []
+    return {
+        **identity,
+        "availability": "AVAILABLE",
+        "evidence": {
+            "availability": "AVAILABLE" if references else ("NO_MATCHING_EXACT_ACCOUNT_REFERENCES" if registry_ids else "NOT_REPORTED"),
+            "owner": "EVIDENCE_REGISTRY",
+            "observed_registry_object_count": int(evidence_summary.get("evidence_count") or observed.get("evidence_count") or len(registry_ids)),
+            "canonical_reference_id_count": len(registry_ids),
+            "exact_account_reference_count": len(references),
+            "references": references,
+            "sample_limit": 25,
+            "references_truncated": len(registry_ids) > len(references) or len(rows) > 25,
+            "evidence_type_counts": _account_safe_value(evidence_summary.get("evidence_type_counts")) or {},
+            "eligible_evidence_type_counts": _account_safe_value(evidence_summary.get("eligible_evidence_type_counts")) or {},
+            "eligible_count": evidence_summary.get("eligible_count"),
+            "excluded_count": evidence_summary.get("excluded_count"),
+            "mapped_count": evidence_summary.get("mapped_count"),
+            "unmapped_count": evidence_summary.get("unmapped_count"),
+            "independent_source_count": evidence_summary.get("independent_source_count"),
+            "object_coverage_ratio": evidence_summary.get("object_coverage_ratio"),
+            "eligible_object_coverage_ratio": evidence_summary.get("eligible_object_coverage_ratio"),
+            "eligible_evidence_class_coverage_ratio": evidence_summary.get("eligible_evidence_class_coverage_ratio"),
+            "requirement_status": _account_safe_value(evidence_summary.get("requirement_status")) or {},
+            "missing_required": _account_safe_value(evidence_summary.get("missing_required")) or [],
+            "conflicts": _account_safe_value(evidence_summary.get("conflicts")) or [],
+            "evidence_quality": evidence_summary.get("evidence_quality"),
+            "freshness_status": evidence_summary.get("freshness_status"),
+            "reconciliation_status": evidence_summary.get("reconciliation_status"),
+            "registry_snapshot_id": evidence_summary.get("registry_snapshot_id") or observed.get("registry_snapshot_id"),
+            "scope_basis": "EXACT_WORKSPACE_PROVIDER_PLATFORM_NATIVE_ACCOUNT_AND_ENVIRONMENT",
+        },
+        "dependencies": {
+            "availability": "AVAILABLE" if relationships else "NOT_REPORTED",
+            "owner": "CLAIM_OPERATIONS",
+            "supports": _account_safe_value(relationships.get("supports")) or [],
+            "consumed_by": _account_safe_value(relationships.get("consumed_by")) or [],
+            "depends_on": _account_safe_value(relationships.get("depends_on")) or [],
+            "related_claims": _account_safe_value(relationships.get("related_claims")) or [],
+            "relationship_edges": _account_safe_value(edges, max_items=100) or [],
+            "relationship_edges_total": len(edges),
+            "relationship_edges_truncated": len(edges) > 100,
+            "relationship_summary": _account_safe_value(relationships.get("relationship_summary")),
+        },
+        "market_context": {
+            "availability": "READ_FROM_SEPARATELY_AUTHORIZED_ACCOUNT_CLAIM_ENDPOINT",
+            "owner": "MARKET_ENVIRONMENT",
+            "notice": "Market context is exposed through its separate domain-authorized endpoint.",
+        },
+        "provenance": _account_claim_provenance(row),
+        "read_mode": "EXACT_ACCOUNT_CLAIM_VERSION_BOUNDED_READ_ONLY",
+    }
+
+
+@router.get("/pillars/{pillar_number}/claims/{claim_id}/versions/{version_number}/market-context")
+@with_workspace_rls_context
+def get_account_claim_version_market_context(
+    workspace_id: int, subject_id: UUID, pillar_number: int, claim_id: int, version_number: int,
+    db: Session = Depends(get_db), ucs: Any = Depends(get_ucs_service),
+    _ptl_access: Any = Depends(_PTL_SUBJECT_READ),
+    _ptl_page_access: Any = Depends(_PTL_PROFILE_PAGE),
+    _claims_access: Any = Depends(_CLAIMS_READ),
+    _market_access: Any = Depends(_PTL_MARKET_CONTEXT_ACCESS),
+) -> dict[str, Any]:
+    claim, _account, verified = _account_exact_claim_version(
+        db=db, ucs=ucs, workspace_id=workspace_id, subject_id=subject_id,
+        claim_id=claim_id, version_number=version_number, pillar_number=pillar_number,
+    )
+    identity = _account_claim_identity(
+        workspace_id=workspace_id, subject_id=subject_id, claim=claim, claim_id=claim_id,
+        version_number=version_number, pillar_number=pillar_number, verified=verified,
+    )
+    market = (
+        db.query(
+            MarketEnvironmentClaimContextSnapshot.id,
+            MarketEnvironmentClaimContextSnapshot.snapshot_version,
+            MarketEnvironmentClaimContextSnapshot.snapshot_hash,
+            MarketEnvironmentClaimContextSnapshot.context_status,
+            MarketEnvironmentClaimContextSnapshot.market_scope_code,
+            MarketEnvironmentClaimContextSnapshot.scope_period_start,
+            MarketEnvironmentClaimContextSnapshot.scope_period_end,
+            MarketEnvironmentClaimContextSnapshot.dimension_codes,
+            func.jsonb_array_length(MarketEnvironmentClaimContextSnapshot.observation_references),
+            func.jsonb_array_length(MarketEnvironmentClaimContextSnapshot.environment_state_references),
+            MarketEnvironmentClaimContextSnapshot.created_at,
+            MarketEnvironmentClaimContextSnapshot.relevance_basis,
+            MarketEnvironmentClaimContextSnapshot.observation_references,
+            MarketEnvironmentClaimContextSnapshot.environment_state_references,
+        )
+        .filter(
+            MarketEnvironmentClaimContextSnapshot.workspace_id == workspace_id,
+            MarketEnvironmentClaimContextSnapshot.claim_id == claim_id,
+            MarketEnvironmentClaimContextSnapshot.version_number == version_number,
+        )
+        .order_by(MarketEnvironmentClaimContextSnapshot.snapshot_version.desc())
+        .limit(1)
+        .first()
+    )
+    if market is None:
+        return {**identity, "availability": "NOT_MATERIALIZED", "owner": "MARKET_ENVIRONMENT", "market_context": None,
+                "notice": "No Market Environment snapshot exists for this exact Account-scoped claim version."}
+    observations = _account_safe_value(market[12], max_items=100) or []
+    environment_states = _account_safe_value(market[13], max_items=50) or []
+    return {
+        **identity,
+        "availability": _token(market[3]),
+        "owner": "MARKET_ENVIRONMENT",
+        "market_context": {
+            "snapshot_id": str(market[0]),
+            "snapshot_version": int(market[1]),
+            "snapshot_hash": str(market[2]),
+            "context_status": str(market[3]),
+            "market_scope_code": str(market[4]),
+            "period_start": market[5].isoformat() if market[5] else None,
+            "period_end": market[6].isoformat() if market[6] else None,
+            "dimension_codes": _account_safe_value(market[7]) or [],
+            "observation_reference_count": int(market[8] or 0),
+            "environment_state_reference_count": int(market[9] or 0),
+            "materialized_at": market[10].isoformat() if market[10] else None,
+            "relevance_basis": _account_safe_value(market[11]) or {},
+            "observation_references": observations,
+            "environment_state_references": environment_states,
+        },
+        "read_mode": "EXACT_ACCOUNT_CLAIM_VERSION_MARKET_ENVIRONMENT_READ_ONLY",
+    }
+
+
+@router.get("/pillars/{pillar_number}/claims/{claim_id}/versions/{version_number}/events-timeline")
+@with_workspace_rls_context
+def get_account_claim_version_events(
+    workspace_id: int, subject_id: UUID, pillar_number: int, claim_id: int, version_number: int,
+    limit: int = Query(default=100, ge=1, le=100),
+    db: Session = Depends(get_db), ucs: Any = Depends(get_ucs_service),
+    _ptl_access: Any = Depends(_PTL_SUBJECT_READ),
+    _ptl_page_access: Any = Depends(_PTL_PROFILE_PAGE),
+    _claims_access: Any = Depends(_CLAIMS_READ),
+) -> dict[str, Any]:
+    claim, _account, verified = _account_exact_claim_version(
+        db=db, ucs=ucs, workspace_id=workspace_id, subject_id=subject_id,
+        claim_id=claim_id, version_number=version_number, pillar_number=pillar_number,
+    )
+    identity = _account_claim_identity(
+        workspace_id=workspace_id, subject_id=subject_id, claim=claim, claim_id=claim_id,
+        version_number=version_number, pillar_number=pillar_number, verified=verified,
+    )
+    try:
+        events = TemporalTrustService(db).list_claim_version_event_timeline(
+            workspace_id=workspace_id, claim_id=claim_id, version_number=version_number, limit=limit
+        )
+    except TemporalTrustError as exc:
+        raise HTTPException(status_code=503, detail={"code": "temporal_trust_source_unavailable"}) from exc
+    event_fields = (
+        "event_type",
+        "source_type",
+        "materiality",
+        "effective_at",
+        "observed_at",
+        "timestamp_basis",
+        "affected_pillars",
+        "revalidation_scope",
+        "trigger_family",
+        "state_observation",
+    )
+    projected = []
+    for raw in events or ():
+        if isinstance(raw, Mapping):
+            event = dict(raw)
+        elif hasattr(raw, "model_dump"):
+            event = raw.model_dump()
+        elif hasattr(raw, "dict"):
+            event = raw.dict()
+        else:
+            event = {key: getattr(raw, key) for key in event_fields if hasattr(raw, key)}
+        if not isinstance(event, Mapping):
+            continue
+        item = {
+            key: _account_safe_value(event.get(key))
+            for key in event_fields
+            if event.get(key) is not None
+        }
+        if item:
+            projected.append(item)
+    return {
+        **identity,
+        "count": len(projected),
+        "limit": int(limit),
+        "may_be_truncated": len(projected) >= int(limit),
+        "events": projected,
+        "source": "TTL_TEMPORAL_CHANGE_EVENT_LEDGER",
+        "owner": "TEMPORAL_TRUST",
+        "read_mode": "EXACT_ACCOUNT_CLAIM_VERSION_BOUNDED_READ_ONLY",
+        "historical_state_preserved": True,
+    }
+
+
+@router.get("/pillars/{pillar_number}/claims/{claim_id}/versions/{version_number}/investigations")
+@with_workspace_rls_context
+def get_account_claim_version_investigations(
+    workspace_id: int, subject_id: UUID, pillar_number: int, claim_id: int, version_number: int,
+    access_purpose: str = Header(..., alias="X-IIS-Access-Purpose", min_length=8, max_length=2000),
+    authorization: Any = Depends(_IIS_READ),
+    db: Session = Depends(get_db), ucs: Any = Depends(get_ucs_service),
+    _ptl_access: Any = Depends(_PTL_SUBJECT_READ),
+    _ptl_page_access: Any = Depends(_PTL_PROFILE_PAGE),
+    _claims_access: Any = Depends(_CLAIMS_READ),
+) -> dict[str, Any]:
+    claim, account, verified = _account_exact_claim_version(
+        db=db, ucs=ucs, workspace_id=workspace_id, subject_id=subject_id,
+        claim_id=claim_id, version_number=version_number, pillar_number=pillar_number,
+    )
+    identity = _account_claim_identity(
+        workspace_id=workspace_id, subject_id=subject_id, claim=claim, claim_id=claim_id,
+        version_number=version_number, pillar_number=pillar_number, verified=verified,
+    )
+    principal_id = str(getattr(authorization, "user_id", "") or "")
+    if not principal_id:
+        raise HTTPException(status_code=401, detail={"code": "iis_principal_required"})
+    reference = {"type": "ACCOUNT", "id": str(account.workspace_account_id)}
+    try:
+        candidates = InvestigationCenterService(db).list_accessible(
+            workspace_id=workspace_id, principal_id=principal_id, status=None, claim_id=claim_id,
+            limit=200, subject_reference=reference, version_number=version_number,
+        )
+    except EntitlementError as exc:
+        raise HTTPException(status_code=exc.http_status, detail={"code": exc.code, "message": exc.message}) from exc
+    output = []
+    for candidate in candidates:
+        ref = candidate.get("subject_reference_json")
+        if (
+            int(candidate.get("claim_id") or 0) != claim_id
+            or int(candidate.get("version_number") or 0) != version_number
+            or not isinstance(ref, dict)
+            or _token(ref.get("type")) != "ACCOUNT"
+            or str(ref.get("id") or "") != str(account.workspace_account_id)
+        ):
+            continue
+        investigation_id = str(candidate.get("investigation_id") or "")
+        if not investigation_id:
+            continue
+        try:
+            require_case_access(
+                db, workspace_id=workspace_id, investigation_id=investigation_id,
+                principal_id=principal_id, action="READ", purpose=access_purpose,
+            )
+            detail = InvestigationCenterService(db).get_case_detail(
+                workspace_id=workspace_id, investigation_id=investigation_id
+            )
+        except (CaseAccessDenied, KeyError):
+            continue
+        except EntitlementError as exc:
+            raise HTTPException(status_code=exc.http_status, detail={"code": exc.code, "message": exc.message}) from exc
+        case = detail.get("case") if isinstance(detail.get("case"), dict) else candidate
+        allowed_case = ("investigation_id", "title", "case_type", "status", "case_classification", "materiality", "detected_at", "created_at", "updated_at")
+        case_out = {
+            key: (value.isoformat() if hasattr(value, "isoformat") else _account_safe_value(value))
+            for key in allowed_case
+            if (value := case.get(key)) is not None
+        }
+        def rows(raw_rows: Any, fields: tuple[str, ...], limit_rows: int):
+            out = []
+            for raw in (raw_rows if isinstance(raw_rows, (list, tuple)) else ())[:limit_rows]:
+                if isinstance(raw, dict):
+                    item = {
+                        key: (raw[key].isoformat() if hasattr(raw[key], "isoformat") else _account_safe_value(raw[key]))
+                        for key in fields if raw.get(key) is not None
+                    }
+                    if item:
+                        out.append(item)
+            return out
+        output.append({
+            "case": case_out,
+            "findings": rows(detail.get("findings"), ("finding_id", "finding_type", "title", "summary", "description", "status", "materiality", "severity", "detected_at", "evidence_count", "recommendation"), 20),
+            "remediations": rows(detail.get("remediations"), ("remediation_id", "title", "summary", "description", "status", "priority", "due_at", "completed_at"), 20),
+            "events": rows(detail.get("events"), ("event_id", "event_type", "event_sequence", "event_time", "occurred_at", "from_state", "to_state", "summary", "description", "reason_code", "action"), 30),
+        })
+    return {
+        **identity,
+        "availability": "AVAILABLE" if output else "NO_AUTHORIZED_MATCHING_CASES",
+        "investigation_count": len(output),
+        "investigations": output,
+        "candidate_limit": 200,
+        "may_have_more": len(candidates) >= 200,
+        "notice": "Only exact Account- and claim-version-linked cases passing current IIS READ and purpose checks are returned. Empty results do not prove that no restricted case exists.",
+    }
+
+
+@router.get("/pillars/{pillar_number}/claims/{claim_id}/versions/{version_number}/investigation-timeline")
+@with_workspace_rls_context
+def get_account_claim_version_investigation_timeline(
+    workspace_id: int, subject_id: UUID, pillar_number: int, claim_id: int, version_number: int,
+    access_purpose: str = Header(..., alias="X-IIS-Access-Purpose", min_length=8, max_length=2000),
+    authorization: Any = Depends(_IIS_TEMPORAL_READ),
+    db: Session = Depends(get_db), ucs: Any = Depends(get_ucs_service),
+    _ptl_access: Any = Depends(_PTL_SUBJECT_READ),
+    _ptl_page_access: Any = Depends(_PTL_PROFILE_PAGE),
+    _claims_access: Any = Depends(_CLAIMS_READ),
+) -> dict[str, Any]:
+    claim, account, verified = _account_exact_claim_version(
+        db=db, ucs=ucs, workspace_id=workspace_id, subject_id=subject_id,
+        claim_id=claim_id, version_number=version_number, pillar_number=pillar_number,
+    )
+    identity = _account_claim_identity(
+        workspace_id=workspace_id, subject_id=subject_id, claim=claim, claim_id=claim_id,
+        version_number=version_number, pillar_number=pillar_number, verified=verified,
+    )
+    principal_id = str(getattr(authorization, "user_id", "") or "")
+    if not principal_id:
+        raise HTTPException(status_code=401, detail={"code": "iis_principal_required"})
+    reference = {"type": "ACCOUNT", "id": str(account.workspace_account_id)}
+    try:
+        candidates = InvestigationCenterService(db).list_accessible(
+            workspace_id=workspace_id, principal_id=principal_id, status=None,
+            claim_id=claim_id, limit=200, subject_reference=reference, version_number=version_number,
+        )
+    except EntitlementError as exc:
+        raise HTTPException(status_code=exc.http_status, detail={"code": exc.code, "message": exc.message}) from exc
+    output = []
+    for candidate in candidates:
+        ref = candidate.get("subject_reference_json")
+        if (
+            int(candidate.get("claim_id") or 0) != claim_id
+            or int(candidate.get("version_number") or 0) != version_number
+            or not isinstance(ref, dict)
+            or _token(ref.get("type")) != "ACCOUNT"
+            or str(ref.get("id") or "") != str(account.workspace_account_id)
+        ):
+            continue
+        investigation_id = str(candidate.get("investigation_id") or "")
+        if not investigation_id:
+            continue
+        case = {
+            "investigation_id": investigation_id,
+            "title": _account_safe_value(candidate.get("title") or "Account investigation"),
+            "case_type": _account_safe_value(candidate.get("case_type")),
+            "status": _account_safe_value(candidate.get("status")),
+            "detected_at": candidate.get("detected_at").isoformat() if hasattr(candidate.get("detected_at"), "isoformat") else None,
+        }
+        try:
+            timeline = TemporalReconstructionService(db).get_timeline(
+                workspace_id=workspace_id, investigation_id=investigation_id,
+                actor_id=principal_id, purpose=access_purpose, limit=200, offset=0,
+            )
+        except (CaseAccessDenied, KeyError):
+            continue
+        except ValueError:
+            output.append({
+                "case": case, "temporal_availability": "TEMPORAL_AUTHORITY_NOT_ESTABLISHED",
+                "episode_windows": [], "temporal_records": [],
+            })
+            continue
+        safe_window_fields = (
+            "window_type", "starts_at", "ends_at", "timezone", "calendar_code",
+            "boundary_semantics", "methodology_name", "methodology_version",
+            "allow_overlap", "overlap_reason",
+        )
+        safe_record_fields = (
+            "record_type", "title", "description", "source_domain", "source_timezone",
+            "event_time_precision", "epistemic_support", "evidence_condition", "processing_lifecycle",
+        )
+        timestamp_fields = (
+            "event_occurred_at", "effective_from", "effective_to",
+            "observation_period_start", "observation_period_end", "source_published_at",
+            "source_as_of_at", "source_vintage_date", "acquired_at", "registered_at",
+            "processed_at", "analyzed_at",
+        )
+        safe_context_fields = {
+            "calendar_code", "event_category", "market_scope_code", "dimension_code",
+            "methodology_name", "methodology_version", "engine_version", "time_source",
+            "source_timezone", "availability_basis", "revision_number",
+        }
+        windows: list[dict[str, Any]] = []
+        raw_windows = timeline.get("episode_windows", [])
+        for raw in raw_windows[:200] if isinstance(raw_windows, (list, tuple)) else ():
+            if not isinstance(raw, dict):
+                continue
+            item: dict[str, Any] = {}
+            for key in safe_window_fields:
+                value = raw.get(key)
+                if value is not None:
+                    item[key] = value.isoformat() if key in {"starts_at", "ends_at"} and hasattr(value, "isoformat") else _account_safe_value(value)
+            if item.get("window_type") in {"PRE_EVENT", "DURING_EVENT", "POST_EVENT"}:
+                windows.append(item)
+
+        records: list[dict[str, Any]] = []
+        raw_records = timeline.get("temporal_records", [])
+        for raw in raw_records[:200] if isinstance(raw_records, (list, tuple)) else ():
+            if not isinstance(raw, dict):
+                continue
+            item: dict[str, Any] = {}
+            for key in safe_record_fields:
+                if raw.get(key) is not None:
+                    item[key] = _account_safe_value(raw.get(key))
+            for key in timestamp_fields:
+                value = raw.get(key)
+                if value is not None:
+                    item[key] = value.isoformat() if hasattr(value, "isoformat") else _account_safe_value(value)
+            context = raw.get("safe_context_json")
+            if isinstance(context, dict):
+                item["safe_context"] = {
+                    key: _account_safe_value(value)
+                    for key, value in context.items()
+                    if key in safe_context_fields and value is not None and isinstance(value, (str, int, float, bool))
+                }
+            if item:
+                records.append(item)
+        output.append({
+            "case": case,
+            "temporal_availability": "AVAILABLE" if windows or records else "NO_CANONICAL_TEMPORAL_RECORDS",
+            "episode_windows": windows,
+            "temporal_records": records,
+            "notice": "IIS owns episode windows and temporal reconstruction; PTL returns only allowlisted source-owned records and does not infer phases, timestamps or causal relationships.",
+        })
+    return {
+        **identity,
+        "availability": "AVAILABLE" if output else "NO_AUTHORIZED_TEMPORAL_CASES",
+        "investigation_count": len(output),
+        "investigations": output,
+        "notice": "Only exact Account and claim-version linked cases passing IIS temporal authorization are returned.",
+    }
+
+
+@router.get("/pillars/{pillar_number}/claims/{claim_id}/versions/{version_number}/evidence-assurance-detail")
+@with_workspace_rls_context
+def get_account_claim_version_evidence_assurance(
+    workspace_id: int, subject_id: UUID, pillar_number: int, claim_id: int, version_number: int,
+    db: Session = Depends(get_db), ucs: Any = Depends(get_ucs_service),
+    _ptl_access: Any = Depends(_PTL_SUBJECT_READ),
+    _ptl_page_access: Any = Depends(_PTL_PROFILE_PAGE),
+    _claims_page_access: Any = Depends(_PTL_CLAIMS_PAGE),
+    _claims_access: Any = Depends(_CLAIMS_READ),
+) -> dict[str, Any]:
+    claim, _account, verified = _account_exact_claim_version(
+        db=db, ucs=ucs, workspace_id=workspace_id, subject_id=subject_id,
+        claim_id=claim_id, version_number=version_number, pillar_number=pillar_number,
+    )
+    identity = _account_claim_identity(
+        workspace_id=workspace_id, subject_id=subject_id, claim=claim, claim_id=claim_id,
+        version_number=version_number, pillar_number=pillar_number, verified=verified,
+    )
+    lifecycle = _token(getattr(getattr(claim, "lifecycle", None), "lifecycle", None))
+    visibility = _token(getattr(getattr(claim, "lifecycle", None), "visibility", None))
+    if lifecycle == "LOCKED" and visibility == "PUBLIC":
+        cei = get_public_claim_cei_detail(
+            db, workspace_id=workspace_id, claim_id=claim_id, version_number=version_number
+        )
+    else:
+        cei = {
+            "availability": "NOT_IN_LOCKED_PUBLIC_SCOPE",
+            "workspace_id": workspace_id,
+            "claim_id": claim_id,
+            "version_number": version_number,
+            "groups": {},
+            "notice": "This claim version is outside the LOCKED/PUBLIC CEI detail scope; this is not a negative evidence or verification outcome.",
+        }
+    tvs = get_institutional_claim_tvs_detail(
+        db,
+        workspace_id=workspace_id,
+        library_claim={
+            "id": claim_id,
+            "version_number": version_number,
+            "claim_hash": getattr(getattr(claim, "lineage", None), "claim_hash", None),
+            "lifecycle": lifecycle,
+            "visibility": visibility,
+            "claim_type": _token(getattr(claim.specification, "claim_type", None)),
+            "pillar_number": pillar_number,
+        },
+    )
+    return {
+        **identity,
+        "availability": "AVAILABLE",
+        "claim_evidence_intelligence": _account_safe_value(cei) or {},
+        "tvs_verification": _account_safe_value(tvs) or {},
+        "assurance": {
+            "availability": cei.get("availability") or "NOT_REPORTED",
+            "authority": "CLAIM_OPERATIONS_CEI_AND_TVS",
+            "notice": "CEI and TVS remain separate authoritative services. Missing or unavailable detail is not promoted to a failed verification result.",
+        },
+        "read_mode": "EXACT_ACCOUNT_CLAIM_VERSION_BOUNDED_READ_ONLY",
+    }
+
+
+@router.get("/pillars/{pillar_number}/claims/{claim_id}/versions/{version_number}/governance")
+@with_workspace_rls_context
+def get_account_claim_version_governance(
+    workspace_id: int, subject_id: UUID, pillar_number: int, claim_id: int, version_number: int,
+    db: Session = Depends(get_db), ucs: Any = Depends(get_ucs_service),
+    _ptl_access: Any = Depends(_PTL_SUBJECT_READ),
+    _ptl_page_access: Any = Depends(_PTL_PROFILE_PAGE),
+    _claims_access: Any = Depends(_CLAIMS_READ),
+) -> dict[str, Any]:
+    claim, _account, verified = _account_exact_claim_version(
+        db=db, ucs=ucs, workspace_id=workspace_id, subject_id=subject_id,
+        claim_id=claim_id, version_number=version_number, pillar_number=pillar_number,
+    )
+    identity = _account_claim_identity(
+        workspace_id=workspace_id, subject_id=subject_id, claim=claim, claim_id=claim_id,
+        version_number=version_number, pillar_number=pillar_number, verified=verified,
+    )
+    audit = (
+        db.query(UCSAuditEvent)
+        .filter(
+            UCSAuditEvent.workspace_id == workspace_id,
+            UCSAuditEvent.claim_id == claim_id,
+            UCSAuditEvent.version_number == version_number,
+        )
+        .order_by(UCSAuditEvent.occurred_at.desc(), UCSAuditEvent.id.desc())
+        .limit(100)
+        .all()
+    )
+    governance = (
+        db.query(UCSClaimGovernanceRecord)
+        .filter(
+            UCSClaimGovernanceRecord.workspace_id == workspace_id,
+            UCSClaimGovernanceRecord.claim_id == claim_id,
+            UCSClaimGovernanceRecord.version_number == version_number,
+        )
+        .order_by(UCSClaimGovernanceRecord.created_at.desc(), UCSClaimGovernanceRecord.id.desc())
+        .limit(100)
+        .all()
+    )
+    return {
+        **identity,
+        "availability": "AVAILABLE",
+        "audit_timeline": [
+            {
+                "event_type": str(item.event_type),
+                "event_category": str(item.event_category),
+                "occurred_at": item.occurred_at.isoformat() if item.occurred_at else None,
+                "summary": _account_safe_value(item.summary),
+                "old_state": _account_safe_value(item.old_state),
+                "new_state": _account_safe_value(item.new_state),
+                "old_visibility": _account_safe_value(item.old_visibility),
+                "new_visibility": _account_safe_value(item.new_visibility),
+            }
+            for item in audit
+        ],
+        "governance_records": [
+            {
+                "record_type": str(item.record_type),
+                "status": str(item.status),
+                "title": _account_safe_value(item.title),
+                "summary": _account_safe_value(item.summary),
+                "reason": _account_safe_value(item.reason),
+                "outcome": _account_safe_value(item.outcome),
+                "created_at": item.created_at.isoformat() if item.created_at else None,
+                "resolved_at": item.resolved_at.isoformat() if item.resolved_at else None,
+            }
+            for item in governance
+        ],
+        "read_mode": "EXACT_ACCOUNT_CLAIM_VERSION_GOVERNANCE_READ_ONLY",
     }
