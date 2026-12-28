@@ -75,6 +75,10 @@ _ACCOUNT_EVIDENCE_DOMAIN_FIELDS = {
         "margin_mode", "leverage", "is_limited_risk", "french_risk",
         "access_rights", "access_rights_code",
     ),
+    "provider_account_configuration": (
+        "margin_mode", "leverage", "is_limited_risk", "french_risk",
+        "access_rights", "access_rights_code",
+    ),
     "account_documentation": (
         "document_id", "document_type", "agreement", "agreement_id", "agreement_type",
         "contract_id", "contract_type", "fee_schedule", "fee_schedule_id",
