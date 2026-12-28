@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from app.models.ptl_recipient_registry_v2 import (
     PTLRecipientEntityV2,
     PTLWorkspaceRecipientEventV2,
