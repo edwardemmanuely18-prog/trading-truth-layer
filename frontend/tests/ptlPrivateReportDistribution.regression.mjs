@@ -11,7 +11,7 @@ assert.match(component, /Reports available for controlled distribution/);
 assert.match(component, /Disclosure Review/);
 assert.match(component, /Publication Authorization/);
 assert.match(component, /AIV2 VERIFIED/);
-assert.match(component, /Authorize private download/);
+assert.match(component, /Authorize recipient download/);
 assert.match(component, /One-time recipient credential — shown once/);
 assert.match(component, /Revoke unused grant/);
 assert.match(component, /audit_events/);
