@@ -67,7 +67,11 @@ ALTER TABLE public.ttl_notification_source_event_outbox_v2
         'WORKSPACE_MEMBER_LIFECYCLE_CHANGED','WORKSPACE_ACCESS_PROFILE_ASSIGNED','ELEVATED_PERMISSION_DECISION_RECORDED')
       AND actor_kind='INTERNAL_USER'
       AND CASE
-        WHEN actor_id ~ '^[1-9][0-9]{0,9}
+        WHEN actor_id ~ '^[1-9][0-9]{0,9}$'
+          THEN actor_id::bigint BETWEEN 1 AND 2147483647
+        ELSE false
+      END)
+  ),
   ADD CONSTRAINT ck_ttl_notification_source_event_domain_type_v2 CHECK (
     (scope_kind='PLATFORM' AND source_domain='feedback_centre' AND source_event_type='FEEDBACK_SUBMITTED')
     OR
