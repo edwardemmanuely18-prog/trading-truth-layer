@@ -311,6 +311,8 @@ class PTLRecipientGrantCreate(BaseModel):
     disclosure_snapshot_id: UUID
     recipient_reference: str | None = Field(default=None, min_length=29, max_length=29)
     recipient_user_id: int | None = Field(default=None, ge=1)
+    recipient_identity_attested: bool = False
+    recipient_attestation_reason: str | None = Field(default=None, min_length=6, max_length=2000)
     expires_at: datetime
 
     @field_validator("recipient_reference")
@@ -328,6 +330,11 @@ class PTLRecipientGrantCreate(BaseModel):
     def validate_recipient_selector(self):
         if (self.recipient_reference is None) == (self.recipient_user_id is None):
             raise ValueError("Provide exactly one recipient_reference or recipient_user_id.")
+        if self.recipient_reference is not None:
+            if self.recipient_identity_attested is not True or not self.recipient_attestation_reason:
+                raise ValueError("External recipient grants require an explicit approver identity attestation and reason.")
+        elif self.recipient_identity_attested or self.recipient_attestation_reason is not None:
+            raise ValueError("Internal-user grants cannot carry external recipient identity attestation fields.")
         return self
 
 
