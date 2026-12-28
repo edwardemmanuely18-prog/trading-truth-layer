@@ -92,6 +92,7 @@ from app.services.evidence_acquisition.desktop_trading_engine.adapters.ctrader_a
 from app.services.evidence_acquisition.desktop_trading_engine.adapters.mt5_adapter import (
     MT5RuntimeUnavailableError,
 )
+from app.services.evidence_acquisition.desktop_trading_engine.adapters.bridges.mt5_bridge import MT5BridgeError
 
 from app.services.evidence_acquisition.desktop_trading_engine.adapters.bridges.mt4_bridge import MT4BridgeError
 
@@ -2270,6 +2271,15 @@ def verify_provider_connection(
             },
         ) from None
 
+
+    except MT5BridgeError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "mt5_bridge_unavailable",
+                "message": str(exc),
+            },
+        ) from None
 
     except MT4BridgeError as exc:
         raise HTTPException(
