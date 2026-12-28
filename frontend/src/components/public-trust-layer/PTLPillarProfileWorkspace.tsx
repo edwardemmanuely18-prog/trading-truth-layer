@@ -48,7 +48,6 @@ import {
   getPTLClaimHistoricalProfileIntelligence,
   getPTLSubject,
   type PTLInstitutionalClaim,
-  type PTLAccountClaim,
   type PTLAccountClaimsProjection,
   type PTLInstitutionalClaimPillar,
   type PTLInstitutionalClaimsProjection,
@@ -1699,45 +1698,6 @@ function PTLEventsTimelineSection({
 }
 
 
-function PTLAccountMappedClaimCard({
-  claim,
-  workspaceId,
-  contextual = false,
-}: {
-  claim: PTLAccountClaim;
-  workspaceId: number;
-  contextual?: boolean;
-}) {
-  const href = claim.claim_id && claim.version_number > 0
-    ? `/workspace/${workspaceId}/ucs/${claim.claim_id}?version_number=${claim.version_number}`
-    : null;
-  return (
-    <article className="rounded-xl border border-slate-200 bg-white p-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <StatusPill tone={contextual ? "amber" : "slate"}>{contextual ? "Contextual only" : "Direct Account scope"}</StatusPill>
-          <StatusPill>{displayLabel(claim.lifecycle)}</StatusPill>
-          <StatusPill>{displayLabel(claim.visibility)}</StatusPill>
-        </div>
-        <span className="text-[9px] text-slate-500">Claim {claim.claim_number ?? claim.claim_id ?? "—"} · v{claim.version_number}</span>
-      </div>
-      <h3 className="mt-2 text-sm font-semibold text-slate-950">{formatPresentationText(claim.name)}</h3>
-      <p className="mt-1 text-[10px] leading-4 text-slate-600">
-        {displayLabel(claim.claim_type)} · {displayLabel(claim.account_scope_attribution)}
-      </p>
-      {contextual ? (
-        <p className="mt-2 text-[10px] leading-4 text-amber-900">
-          This version is aggregate, mixed-source or unresolved for this Account. It is not counted as direct Account evidence.
-        </p>
-      ) : null}
-      {href ? (
-        <div className="mt-3 flex justify-end">
-          <Link href={href} className="text-[10px] font-semibold text-blue-700 hover:underline">Open canonical claim version</Link>
-        </div>
-      ) : null}
-    </article>
-  );
-}
 
 function PTLAccountPillarProfileWorkspace({
   workspaceId,
@@ -1797,7 +1757,6 @@ function PTLAccountPillarProfileWorkspace({
 
   useEffect(() => {
     let active = true;
-    setEvidenceState({ key: evidenceKey, loading: true, value: null, error: null });
     void getPTLAccountEvidence(workspaceId, subjectId).then((value) => {
       if (!active) return;
       if (value.workspace_id !== workspaceId || value.subject_id !== subjectId || value.subject_type !== "ACCOUNT") {
@@ -1819,23 +1778,8 @@ function PTLAccountPillarProfileWorkspace({
   useEffect(() => {
     let active = true;
     if (!selectedClaimId || !selectedVersion || !claimKey) {
-      setClaimState(null);
       return () => { active = false; };
     }
-
-    setClaimState({
-      key: claimKey,
-      loading: true,
-      analytics: null,
-      dependencies: null,
-      market: null,
-      events: null,
-      investigations: null,
-      investigationTimeline: null,
-      assurance: null,
-      governance: null,
-      errors: [],
-    });
 
     const tasks = [
       getPTLAccountClaimVersionAnalytics(workspaceId, subjectId, pillar.pillar_number, selectedClaimId, selectedVersion),
@@ -1863,19 +1807,19 @@ function PTLAccountPillarProfileWorkspace({
       const events = results[3].status === "fulfilled" && isExact(results[3].value) ? results[3].value : null;
       const assurance = results[4].status === "fulfilled" && isExact(results[4].value) ? results[4].value : null;
       const governance = results[5].status === "fulfilled" && isExact(results[5].value) ? results[5].value : null;
-      setClaimState({
+      setClaimState((current) => ({
         key: claimKey,
         loading: false,
         analytics,
         dependencies,
         market,
         events,
-        investigations: null,
-        investigationTimeline: null,
+        investigations: current?.key === claimKey ? current.investigations : null,
+        investigationTimeline: current?.key === claimKey ? current.investigationTimeline : null,
         assurance,
         governance,
-        errors,
-      });
+        errors: uniqueMessages([...(current?.key === claimKey ? current.errors : []), ...errors]),
+      }));
     });
 
     return () => { active = false; };
@@ -1919,19 +1863,54 @@ function PTLAccountPillarProfileWorkspace({
           timelineResult.reason instanceof Error ? timelineResult.reason.message : "The authorized IIS temporal projection is unavailable.",
         ] : []),
       ];
-      setClaimState((current) => current?.key === claimKey ? {
-        ...current,
-        investigations,
-        investigationTimeline,
-        errors: uniqueMessages([...current.errors, ...errors]),
-      } : current);
+      setClaimState((current) => {
+        if (current && current.key !== claimKey) return current;
+        const base = current ?? {
+          key: claimKey,
+          loading: true,
+          analytics: null,
+          dependencies: null,
+          market: null,
+          events: null,
+          investigations: null,
+          investigationTimeline: null,
+          assurance: null,
+          governance: null,
+          errors: [],
+        };
+        return {
+          ...base,
+          investigations,
+          investigationTimeline,
+          errors: uniqueMessages([...base.errors, ...errors]),
+        };
+      });
     });
 
     return () => { active = false; };
   }, [workspaceId, subjectId, pillar.pillar_number, selectedClaimId, selectedVersion, claimKey, appliedInvestigation]);
 
-  const evidence = evidenceState.key === evidenceKey ? evidenceState.value : null;
-  const currentClaimState = claimState?.key === claimKey ? claimState : null;
+  const currentEvidenceState = evidenceState.key === evidenceKey
+    ? evidenceState
+    : { key: evidenceKey, loading: true, value: null, error: null };
+  const evidence = currentEvidenceState.value;
+  const currentClaimState = !claimKey
+    ? null
+    : claimState?.key === claimKey
+      ? claimState
+      : {
+          key: claimKey,
+          loading: true,
+          analytics: null,
+          dependencies: null,
+          market: null,
+          events: null,
+          investigations: null,
+          investigationTimeline: null,
+          assurance: null,
+          governance: null,
+          errors: [],
+        };
   const evidenceTypes = evidence?.evidence_types ?? [];
   const coverage = evidence?.section_coverage ?? {};
   const registryReferences = evidence?.evidence_references ?? [];
@@ -1978,7 +1957,7 @@ function PTLAccountPillarProfileWorkspace({
             <span className="rounded-lg bg-slate-100 px-3 py-2 text-[10px] font-semibold text-slate-700">Subject: {subject.display_name}</span>
             <span className="rounded-lg bg-slate-100 px-3 py-2 text-[10px] font-semibold text-slate-700">{directClaims.length} direct mapped claim versions</span>
             <span className="rounded-lg bg-slate-100 px-3 py-2 text-[10px] font-semibold text-slate-700">{contextualClaims.length} contextual references</span>
-            <span className="rounded-lg bg-slate-100 px-3 py-2 text-[10px] font-semibold text-slate-700">{evidence?.evidence_count ?? (evidenceState.loading ? "Loading" : "Evidence unavailable")} matched evidence records</span>
+            <span className="rounded-lg bg-slate-100 px-3 py-2 text-[10px] font-semibold text-slate-700">{evidence?.evidence_count ?? (currentEvidenceState.loading ? "Loading" : "Evidence unavailable")} matched evidence records</span>
           </div>
           <div className="mt-4 flex flex-wrap gap-2">
             <Link href={directoryHref} className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-[10px] font-semibold text-slate-700 hover:bg-slate-50"><ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" /> All Account pillars</Link>
@@ -2013,7 +1992,7 @@ function PTLAccountPillarProfileWorkspace({
           <div className="rounded-lg bg-slate-50 p-3"><div className="text-[9px] uppercase text-slate-500">Evidence types</div><div className="mt-1 text-lg font-semibold">{evidence?.evidence_type_count ?? "—"}</div></div>
           <div className="rounded-lg bg-slate-50 p-3"><div className="text-[9px] uppercase text-slate-500">Source bindings</div><div className="mt-1 text-lg font-semibold">{account?.source_binding_count ?? "—"}</div></div>
         </div>
-        <p className="mt-4 text-[10px] leading-5 text-slate-500">{evidence?.mapping_notice ?? evidenceState.error ?? "Reading exact Account evidence coverage."}</p>
+        <p className="mt-4 text-[10px] leading-5 text-slate-500">{evidence?.mapping_notice ?? currentEvidenceState.error ?? "Reading exact Account evidence coverage."}</p>
         {pillar.canonical_examples.map((item) => <span key={item} className="mr-2 mt-3 inline-flex rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[10px] text-slate-700">{formatPresentationText(item)}</span>)}
       </section>
 
