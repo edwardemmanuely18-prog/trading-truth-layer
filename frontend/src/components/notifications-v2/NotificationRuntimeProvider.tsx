@@ -19,6 +19,7 @@ import {
   type NotificationInboxItem,
   type NotificationTransportEvent,
 } from "../../lib/notifications-v2-api";
+import { formatNotificationUtcTimestamp } from "../../lib/notifications-v2-time";
 import {
   chooseNotificationToastOwner,
   MAX_VISIBLE_NOTIFICATION_TOASTS,
@@ -144,6 +145,9 @@ function NotificationToast({
           <h2 className="mt-1.5 text-sm font-bold leading-5">{item.title_text}</h2>
           <p className="mt-1.5 max-h-16 overflow-hidden whitespace-pre-wrap break-words text-xs leading-5 opacity-80">
             {item.summary_text}
+          </p>
+          <p className="mt-2 text-[10px] font-medium opacity-70">
+            Received · {formatNotificationUtcTimestamp(item.created_at)}
           </p>
           <div className="mt-3 flex items-center gap-3">
             <Link

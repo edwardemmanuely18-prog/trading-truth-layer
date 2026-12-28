@@ -41,13 +41,20 @@ class NotificationConflict(RuntimeError):
 
 
 def _utc(value: datetime) -> datetime:
+    """Return a timezone-aware UTC datetime without changing the represented instant."""
     if value.tzinfo is None or value.utcoffset() is None:
+        # Legacy driver/test values without tzinfo are interpreted as UTC;
+        # Notifications V2 timestamp columns are PostgreSQL timestamptz.
         return value.replace(tzinfo=timezone.utc)
     return value.astimezone(timezone.utc)
 
 
+def _utc_or_none(value: datetime | None) -> datetime | None:
+    return _utc(value) if value is not None else None
+
+
 def _iso(value: datetime | None) -> str | None:
-    return value.isoformat() if value is not None else None
+    return _utc_or_none(value).isoformat() if value is not None else None
 
 
 def encode_inbox_cursor(*, created_at: datetime, notification_id: UUID) -> str:
@@ -87,14 +94,14 @@ def _inbox_item(item: NotificationInboxItemV2, receipt: NotificationEventReceipt
         "source_event_type": receipt.source_event_type,
         "source_entity_type": receipt.source_entity_type,
         "severity": receipt.severity,
-        "occurred_at": receipt.occurred_at,
+        "occurred_at": _utc(receipt.occurred_at),
         "title_text": item.title_text,
         "summary_text": item.summary_text,
         "recipient_state": item.recipient_state,
-        "created_at": item.created_at,
-        "updated_at": item.updated_at,
-        "read_at": item.read_at,
-        "archived_at": item.archived_at,
+        "created_at": _utc(item.created_at),
+        "updated_at": _utc(item.updated_at),
+        "read_at": _utc_or_none(item.read_at),
+        "archived_at": _utc_or_none(item.archived_at),
     }
 
 
@@ -324,7 +331,7 @@ def list_recipient_notification_updates(
     events = [
         {
             "notification_id": str(item.notification_id),
-            "created_at": item.created_at,
+            "created_at": _utc(item.created_at),
         }
         for item in page_rows
     ]
@@ -394,10 +401,10 @@ def update_recipient_inbox_state(
             "workspace_id": int(workspace_id),
             "notification_id": str(item.notification_id),
             "recipient_state": item.recipient_state,
-            "created_at": item.created_at,
-            "updated_at": item.updated_at,
-            "read_at": item.read_at,
-            "archived_at": item.archived_at,
+            "created_at": _utc(item.created_at),
+            "updated_at": _utc(item.updated_at),
+            "read_at": _utc_or_none(item.read_at),
+            "archived_at": _utc_or_none(item.archived_at),
         }
     except Exception:
         db.rollback()
@@ -421,7 +428,7 @@ def get_recipient_preferences(
         "in_app_enabled": bool(row.in_app_enabled) if row is not None else True,
         "email_enabled": bool(row.email_enabled) if row is not None else False,
         "preference_version": int(row.preference_version) if row is not None else 0,
-        "updated_at": row.updated_at if row is not None else None,
+        "updated_at": _utc_or_none(row.updated_at) if row is not None else None,
     }
 
 
@@ -485,7 +492,7 @@ def update_recipient_preferences(
                     "in_app_enabled": bool(row.in_app_enabled),
                     "email_enabled": bool(row.email_enabled),
                     "preference_version": int(row.preference_version),
-                    "updated_at": row.updated_at,
+                    "updated_at": _utc_or_none(row.updated_at),
                 }
             for field, value in changed.items():
                 setattr(row, field, value)
@@ -499,7 +506,7 @@ def update_recipient_preferences(
             "in_app_enabled": bool(row.in_app_enabled),
             "email_enabled": bool(row.email_enabled),
             "preference_version": int(row.preference_version),
-            "updated_at": row.updated_at,
+            "updated_at": _utc_or_none(row.updated_at),
         }
     except Exception:
         db.rollback()
@@ -520,7 +527,7 @@ def get_workspace_notification_policy(
         "in_app_enabled": bool(row.in_app_enabled) if row is not None else True,
         "email_enabled": bool(row.email_enabled) if row is not None else False,
         "policy_version": int(row.policy_version) if row is not None else 0,
-        "updated_at": row.updated_at if row is not None else None,
+        "updated_at": _utc_or_none(row.updated_at) if row is not None else None,
     }
 
 
@@ -595,7 +602,7 @@ def update_workspace_notification_policy(
                     "workspace_id": workspace_id,
                     **old_state,
                     "policy_version": int(row.policy_version),
-                    "updated_at": row.updated_at,
+                    "updated_at": _utc_or_none(row.updated_at),
                 }
             for field in changed_fields_existing:
                 setattr(row, field, new_state[field])
@@ -629,7 +636,7 @@ def update_workspace_notification_policy(
             "in_app_enabled": bool(row.in_app_enabled),
             "email_enabled": bool(row.email_enabled),
             "policy_version": int(row.policy_version),
-            "updated_at": row.updated_at,
+            "updated_at": _utc_or_none(row.updated_at),
         }
     except Exception:
         db.rollback()

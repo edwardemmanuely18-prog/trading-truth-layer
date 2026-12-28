@@ -30,7 +30,7 @@ import type {
   NotificationSeverity,
 } from "../../lib/notifications-v2-api";
 import { ApiError } from "../../lib/api";
-import { formatWorkspaceDateTime } from "../../lib/workspace-time";
+import { formatNotificationUtcTimestamp } from "../../lib/notifications-v2-time";
 import { useWorkspaceTime } from "../WorkspaceTimeProvider";
 
 type Props = { workspaceId: number };
@@ -67,14 +67,8 @@ function severityClass(value: NotificationSeverity | null): string {
   }
 }
 
-function formatTimestamp(value: string, timezone: string, locale: string, dateFormat: string): string {
-  return formatWorkspaceDateTime(
-    value,
-    timezone,
-    { dateStyle: "medium", timeStyle: "short" },
-    locale,
-    dateFormat,
-  );
+function formatTimestamp(value: string, locale: string, dateFormat: string): string {
+  return formatNotificationUtcTimestamp(value, locale, dateFormat);
 }
 
 function errorMessage(error: unknown): string {
@@ -82,7 +76,7 @@ function errorMessage(error: unknown): string {
 }
 
 export default function NotificationCenter({ workspaceId }: Props) {
-  const { timezone, locale, dateFormat } = useWorkspaceTime();
+  const { locale, dateFormat } = useWorkspaceTime();
   const [activeTab, setActiveTab] = useState<ActiveTab>("inbox");
   const [filterState, setFilterState] = useState<NotificationInboxFilter>("ALL");
   const [sourceDomainDraft, setSourceDomainDraft] = useState("");
@@ -331,8 +325,8 @@ export default function NotificationCenter({ workspaceId }: Props) {
                           <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-[10px] text-slate-500">
                             <span>{friendlyToken(item.source_domain)} · {friendlyToken(item.source_event_type)}</span>
                             <span>Related record type · {friendlyToken(item.source_entity_type)}</span>
-                            <span>Occurred · {formatTimestamp(item.occurred_at, timezone, locale, dateFormat)}</span>
-                            <span>Received · {formatTimestamp(item.created_at, timezone, locale, dateFormat)}</span>
+                            <span>Occurred · {formatTimestamp(item.occurred_at, locale, dateFormat)}</span>
+                            <span>Received · {formatTimestamp(item.created_at, locale, dateFormat)}</span>
                           </div>
                         </div>
                       </div>
@@ -370,7 +364,7 @@ export default function NotificationCenter({ workspaceId }: Props) {
                   <span className="text-[10px] font-semibold text-slate-500">{preferenceDraft.email_enabled ? "Enabled" : "Disabled"}</span>
                 </label>
                 <div className="flex flex-col gap-3 border-t border-slate-200 pt-5 sm:flex-row sm:items-center sm:justify-between">
-                  <p className="text-[10px] leading-5 text-slate-500">Preference version {preferences.preference_version} · Last updated {preferences.updated_at ? formatTimestamp(preferences.updated_at, timezone, locale, dateFormat) : "Not yet customized"}</p>
+                  <p className="text-[10px] leading-5 text-slate-500">Preference version {preferences.preference_version} · Last updated {preferences.updated_at ? formatTimestamp(preferences.updated_at, locale, dateFormat) : "Not yet customized"}</p>
                   <button type="button" onClick={() => void savePreferences()} disabled={!hasPreferenceChanges || preferencesSaving} className="inline-flex items-center justify-center gap-2 rounded-xl bg-slate-950 px-4 py-2.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:bg-slate-300"><CheckCheck size={14} />{preferencesSaving ? "Saving…" : "Save preferences"}</button>
                 </div>
               </div>
