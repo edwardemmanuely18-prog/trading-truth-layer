@@ -12,6 +12,10 @@ from .mt4_adapter import MT4Adapter
 from .bridges.mt5_bridge import MT5Bridge
 
 
+class MT5RuntimeUnavailableError(RuntimeError):
+    """Compatibility exception retained for Provider Connections API handlers."""
+
+
 class MT5Adapter(MT4Adapter):
     """MT5 provider adapter using the same canonical desktop evidence contract."""
 
