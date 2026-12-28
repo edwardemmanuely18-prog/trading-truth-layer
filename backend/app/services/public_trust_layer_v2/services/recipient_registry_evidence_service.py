@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 from app.models.evidence_registry import EvidenceRegistryModel
 from app.models.ptl_recipient_registry_v2 import (
     PTLRecipientEntityV2,
+    PTLWorkspaceRecipientEventV2,
     PTLWorkspaceRecipientRegistrationV2,
 )
 from app.services.artifact_integrity_v2.registration import ProducerArtifactRegistration
@@ -262,6 +263,8 @@ def register_recipient_identity_document(
     if existing is not None:
         existing_metadata = _mapping(existing.metadata_payload)
         existing_document = _mapping(existing_metadata.get("documentary_evidence"))
+        if str(existing.lifecycle or "").upper() != "REGISTERED":
+            raise PTLGovernanceConflict("These exact document bytes were previously archived; submit a new, distinct source document rather than reactivating rejected evidence.")
         if (
             str(existing_metadata.get("identity_evidence_mode") or "").upper() == DOCUMENTARY_EVIDENCE_MODE
             and str(existing_document.get("recipient_registration_id") or "") == str(registration_id)
