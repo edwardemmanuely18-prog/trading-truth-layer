@@ -1,8 +1,9 @@
-"""Workspace-scoped Notifications V2 recipient inbox and policy services.
+"""Scope-aware Notifications V2 recipient inbox and policy services.
 
-All recipient reads and writes are filtered by the verified workspace/user pair.
-Database RLS remains mandatory defense in depth; these service filters do not
-replace Authorization V2 or active-membership verification.
+Workspace reads remain filtered by the verified workspace/user pair. Platform
+reads use the independently authorized TTL staff user and platform RLS scope.
+Database RLS remains mandatory defense in depth; service filters do not replace
+route authorization or active membership/grant verification.
 """
 from __future__ import annotations
 
@@ -133,6 +134,7 @@ def list_recipient_inbox(
             ),
         )
         .filter(
+            NotificationInboxItemV2.scope_kind == "WORKSPACE",
             NotificationInboxItemV2.workspace_id == workspace_id,
             NotificationInboxItemV2.recipient_user_id == recipient_user_id,
             NotificationInboxItemV2.in_app_visible.is_(True),
