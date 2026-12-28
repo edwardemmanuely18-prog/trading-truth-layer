@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 from datetime import datetime
+from pathlib import Path
 
 import pytest
 
@@ -247,6 +248,25 @@ def test_terminal_response_must_match_an_active_command_and_operation():
 )
 def test_environment_normalization_matches_provider_connection_values(environment, expected):
     assert bridge.normalize_mt4_environment(environment) == expected
+
+
+
+
+def test_mql4_terminal_envelopes_use_valid_json_field_separators():
+    source_path = (
+        Path(__file__).resolve().parents[2]
+        / "app"
+        / "assets"
+        / "bridges"
+        / "mt4"
+        / "TTLBridge.mq4"
+    )
+    source = source_path.read_text(encoding="utf-8")
+
+    # A trailing escaped quote here creates a doubled quote before the next
+    # JSON key (e.g. ," "connection_id"), which FastAPI rejects at body[88].
+    assert r'+ "\\",\\""' not in source
+    assert source.count(r'+ "\\","') >= 6
 
 
 def test_personalized_ea_includes_only_connection_scoped_pairing_and_identity():
