@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import ast
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -14,6 +14,8 @@ from app.services.notifications_v2.inbox.service import (
     decode_inbox_cursor,
     encode_inbox_cursor,
     get_recipient_inbox_item,
+    get_recipient_preferences,
+    get_workspace_notification_policy,
     list_recipient_notification_updates,
 )
 
@@ -178,3 +180,102 @@ def test_transport_routes_use_existing_workspace_authorization_and_are_registere
     assert "GET|/api/workspaces/{workspace_id}/notifications/v2/inbox/{notification_id}|app.api.routes.notifications_v2.read_notification_inbox_item" in ids
     assert "GET|/api/workspaces/{workspace_id}/notifications/v2/updates|app.api.routes.notifications_v2.read_notification_updates" in ids
     assert "GET|/api/workspaces/{workspace_id}/notifications/v2/stream|app.api.routes.notifications_v2.stream_notifications" in ids
+
+
+
+def _assert_utc_datetime(value):
+    assert isinstance(value, datetime)
+    assert value.tzinfo is not None
+    assert value.utcoffset() == timedelta(0)
+    assert value.tzname() in {"UTC", "+00:00"}
+
+
+@pytest.mark.parametrize(
+    ("source_domain", "source_event_type"),
+    [
+        ("feedback_centre", "FEEDBACK_CUSTOMER_RESPONSE_SENT"),
+        ("provider_connections", "PROVIDER_CONNECTION_SYNC_COMPLETED"),
+        ("provider_connections", "PROVIDER_CONNECTION_SYNC_FAILED"),
+        ("provider_connections", "PROVIDER_CONNECTION_SYNC_COMPLETED_WITH_WARNINGS"),
+    ],
+)
+def test_all_notification_detail_timestamps_are_normalized_to_utc(source_domain, source_event_type):
+    item = _inbox_item()
+    item.created_at = datetime(2026, 12, 28, 17, 0)
+    item.updated_at = datetime(2026, 12, 28, 19, 0, tzinfo=timezone(timedelta(hours=2)))
+    item.read_at = datetime(2026, 12, 28, 21, 0, tzinfo=timezone(timedelta(hours=2)))
+    item.archived_at = None
+    receipt = NotificationEventReceiptV2(
+        receipt_id=item.receipt_id,
+        workspace_id=item.workspace_id,
+        source_domain=source_domain,
+        source_event_id="utc-regression-event",
+        schema_version=1,
+        source_event_type=source_event_type,
+        source_entity_type="provider_connection" if source_domain == "provider_connections" else "feedback_item",
+        source_entity_id="not-returned",
+        occurred_at=datetime(2026, 12, 28, 20, 0, tzinfo=timezone(timedelta(hours=2))),
+        severity="INFO",
+        visibility_class="WORKSPACE_INTERNAL",
+        safe_context_json={},
+        payload_sha256="b" * 64,
+    )
+    result = get_recipient_inbox_item(
+        _DB([(item, receipt)]),
+        workspace_id=17,
+        recipient_user_id=29,
+        notification_id=item.notification_id,
+    )
+    for field in ("occurred_at", "created_at", "updated_at", "read_at"):
+        _assert_utc_datetime(result[field])
+    assert result["occurred_at"].hour == 18
+    assert result["updated_at"].hour == 17
+
+
+def test_realtime_update_timestamps_are_timezone_aware_utc_for_sync_notifications():
+    item = _inbox_item()
+    item.created_at = datetime(2026, 12, 28, 17, 0)
+    cursor = encode_inbox_cursor(
+        created_at=datetime(2026, 12, 28, 16, 59, tzinfo=timezone.utc),
+        notification_id=UUID(int=0),
+    )
+    result = list_recipient_notification_updates(
+        _DB([1, [item]]),
+        workspace_id=17,
+        recipient_user_id=29,
+        cursor=cursor,
+        limit=10,
+    )
+    assert len(result["events"]) == 1
+    _assert_utc_datetime(result["events"][0]["created_at"])
+
+
+def test_notification_preference_and_workspace_policy_timestamps_are_normalized_to_utc():
+    legacy_naive_utc = datetime(2026, 12, 28, 17, 30)
+    preference = type(
+        "Preference",
+        (),
+        {
+            "in_app_enabled": True,
+            "email_enabled": False,
+            "preference_version": 2,
+            "updated_at": legacy_naive_utc,
+        },
+    )()
+    policy = type(
+        "Policy",
+        (),
+        {
+            "notifications_enabled": True,
+            "in_app_enabled": True,
+            "email_enabled": False,
+            "policy_version": 3,
+            "updated_at": legacy_naive_utc,
+        },
+    )()
+    preference_result = get_recipient_preferences(
+        _DB([preference]), workspace_id=17, user_id=29
+    )
+    policy_result = get_workspace_notification_policy(_DB([policy]), workspace_id=17)
+    _assert_utc_datetime(preference_result["updated_at"])
+    _assert_utc_datetime(policy_result["updated_at"])
