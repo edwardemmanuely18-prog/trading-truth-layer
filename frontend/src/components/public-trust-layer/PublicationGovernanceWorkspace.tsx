@@ -789,7 +789,7 @@ export default function PublicationGovernanceWorkspace({ workspaceId }: Props) {
                 )}
                 {!isPublished && (
                   <p role="note" className="text-[11px] leading-5 text-slate-500">
-                    Recipient grants are unavailable until this publication reaches PUBLISHED. External recipients must be selected from an active, independently verified Recipient Registry entry; internal recipients must be selected from active workspace membership.
+                    Recipient grants are unavailable until this publication reaches PUBLISHED. Select an active workspace registration matching the disclosure audience and attest to the exact recipient as part of the grant; internal recipients must be selected from active workspace membership.
                   </p>
                 )}
                 {isPublished && !isInternalRecipient && !hasValidRecipientSelection && (
