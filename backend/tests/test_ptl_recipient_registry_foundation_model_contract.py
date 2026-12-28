@@ -149,11 +149,17 @@ def test_recipient_documentary_schema_migration_is_additive_and_legacy_safe():
     assert "drop constraint if exists ck_ttl_ptl_recipient_registration_verified_evidence_v2" not in sql
     assert "delete from" not in sql
     assert "truncate" not in sql
+    assert "br-wandering-sky-alilqrvr" in sql
+    assert "br-round-dust-al1pfdjf" not in sql
+    assert "delicate-cake-62865462" in sql
+
 
     postcheck_path = sql_path.with_name("031_ptl_recipient_documentary_evidence_postcheck_read_only.sql")
     postcheck = " ".join(postcheck_path.read_text(encoding="utf-8").lower().split())
     assert "begin transaction read only" in postcheck
     assert "evidence_version" in postcheck
+    assert "neon_branch_id" in postcheck
+    assert "neon.project_id" in postcheck
     assert "ck_ttl_ptl_recipient_event_type_v2" in postcheck
     assert "insert into" not in postcheck
     assert "update " not in postcheck
