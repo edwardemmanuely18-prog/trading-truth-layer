@@ -6,6 +6,8 @@ BEGIN TRANSACTION READ ONLY;
 SELECT
     current_database() AS database_name,
     current_user AS executing_role,
+    current_setting('neon.branch_id', true) AS neon_branch_id,
+    current_setting('neon.project_id', true) AS neon_project_id,
     to_regclass('public.ttl_ptl_workspace_recipient_registrations_v2') IS NOT NULL
         AS recipient_registration_table_present,
     to_regclass('public.ttl_ptl_workspace_recipient_events_v2') IS NOT NULL
