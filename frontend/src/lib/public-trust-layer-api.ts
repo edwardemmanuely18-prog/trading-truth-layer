@@ -3097,7 +3097,7 @@ export function revokePTLRecipientRegistration(
 export type PTLArtifactFileAccessAuditEvent = {
   event_id: string;
   event_sequence: number;
-  event_type: string;
+  event_type: "REQUESTED" | "APPROVED" | "REJECTED" | "CANCELLED" | "DISTRIBUTION_AUTHORIZED" | "GRANT_ISSUED" | "GRANT_REVOKED" | "DOWNLOAD_CONSUMED";
   actor_user_id: number | null;
   grant_id: string | null;
   event_payload: Record<string, unknown>;
@@ -3113,6 +3113,11 @@ export type PTLArtifactFileAccessRequest = {
   artifact_version: number;
   artifact_type: "ALLOCATOR_DUE_DILIGENCE_REPORT" | "EVIDENCE_BUNDLE";
   publication_review_id: string | null;
+  publication_review?: {
+    public_report_id: string;
+    report_title: string;
+    report_version: number;
+  } | null;
   recipient_registration_id: string;
   recipient_reference: string;
   recipient_legal_name: string;
