@@ -66,6 +66,7 @@ from app.schemas.feedback_centre_v1 import (
     FeedbackStaffAccessRequestCreate,
     FeedbackStaffAccessDecision,
     FeedbackStaffAccessRevocation,
+    PlatformFeedbackNotificationItemResponse,
     PlatformFeedbackNotificationListResponse,
     PlatformFeedbackNotificationStateUpdate,
 )
