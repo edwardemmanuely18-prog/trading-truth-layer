@@ -1,6 +1,6 @@
 """Durable, workspace-scoped MT5 bridge transport.
 
-The MQL4 Expert Advisor opens an outbound HTTPS connection to this API.  Its
+The MQL5 Expert Advisor opens an outbound HTTPS connection to this API.  Its
 pairing credential is scoped to one persisted Provider Connection, and the
 small rendezvous state is kept in that connection's JSON configuration under
 a database row lock.  No TTL Windows Agent, broker password, public DTC socket,
