@@ -3165,7 +3165,7 @@ export type PTLRecipientRegistrationCreate = {
 
 export type PTLRecipientRegistrationVerify = {
   identity_assurance_level: "DOCUMENTED" | "REGISTRY_CONFIRMED";
-  evidence_source_type: "EVIDENCE_REGISTRY";
+  evidence_source_type: "EVIDENCE_REGISTRY" | "DOCUMENTARY_EVIDENCE";
   evidence_reference: string;
   evidence_version: number;
   evidence_sha256: string;
@@ -3295,8 +3295,11 @@ export function verifyPTLRecipientRegistration(
   registrationId: string,
   payload: PTLRecipientRegistrationVerify,
 ): Promise<Record<string, unknown>> {
+  const operation = payload.evidence_source_type === "DOCUMENTARY_EVIDENCE"
+    ? "verify-documentary"
+    : "verify";
   return apiFetch<Record<string, unknown>>(
-    `${workspaceRoot(workspaceId)}/recipient-registry/registrations/${encodeURIComponent(registrationId)}/verify`,
+    `${workspaceRoot(workspaceId)}/recipient-registry/registrations/${encodeURIComponent(registrationId)}/${operation}`,
     { method: "POST", body: JSON.stringify(payload) },
   );
 }
