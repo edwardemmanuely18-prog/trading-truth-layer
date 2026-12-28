@@ -36,9 +36,9 @@ def test_account_evidence_route_is_read_only_and_uses_existing_registry_guards()
     assert "require_route_policy_ptl_subjects_read" in dependencies
     assert "require_v2_domain_evidence_registry_read_only" in dependencies
     assert "require_registry_core_access" in dependencies
-    assert "@with_workspace_rls_context" in source
 
     source = inspect.getsource(route.get_account_subject_evidence)
+    assert "@with_workspace_rls_context" in source
     assert "_active_account_subject(" in source
     assert "_account_evidence_scope_filters(" in source
     response_contract = source.split("return {", 1)[-1]
@@ -63,12 +63,12 @@ def test_account_evidence_scope_requires_exact_workspace_provider_platform_accou
     compiled = and_(*filters).compile(dialect=postgresql.dialect())
     statement = str(compiled).lower()
     parameter_values = json.dumps(list(compiled.params.values()), default=str).lower()
-    assert "workspace_id" in lowered
-    assert "broker_account_id" in lowered
-    assert "provider_name" in lowered
-    assert "provider_platform" in lowered
-    assert "account_state" in lowered
-    assert "lifecycle" in lowered
+    assert "workspace_id" in statement
+    assert "broker_account_id" in statement
+    assert "provider_name" in statement
+    assert "provider_platform" in statement
+    assert "account_state" in statement
+    assert "lifecycle" in statement
     assert "registered" in str(and_(*filters).compile(
         dialect=postgresql.dialect(),
         compile_kwargs={"literal_binds": True},
