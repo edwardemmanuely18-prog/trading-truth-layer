@@ -336,11 +336,11 @@ def _mt5_connection_bridge_endpoint(*, workspace_id: int, connection_id: str) ->
             runtime="public MT5 Expert Advisor HTTPS endpoint",
             reason="Configure MT5_BRIDGE_PUBLIC_BASE_URL with the public TTL HTTPS origin.",
         )
-    if parsed.scheme.lower() != "https" and parsed.hostname not in {"localhost", "127.0.0.1"}:
+    if _is_hosted_backend_runtime() and parsed.scheme.lower() != "https":
         raise ProviderRuntimeUnavailable(
             provider="MetaTrader 5",
             runtime="public MT5 Expert Advisor HTTPS endpoint",
-            reason="The MT5 Expert Advisor requires a public HTTPS endpoint.",
+            reason="The hosted MT5 Expert Advisor endpoint must use HTTPS.",
         )
     return f"{parsed.scheme}://{parsed.netloc}/api/evidence-acquisition/mt5-bridge"
 
