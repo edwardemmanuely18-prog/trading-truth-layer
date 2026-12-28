@@ -181,7 +181,7 @@ export default function MT5EnrollmentDesktopPanel({
         <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
           <h3 className="text-sm font-semibold text-slate-950">Create MT5 Provider Connection</h3>
           <p className="mt-1 text-xs leading-5 text-slate-500">
-            This creates the durable connection and generates its one-time, connection-specific EA pairing credential. The credential is embedded in the download and is not returned in the browser response.
+            This creates the durable connection and generates its one-time, connection-scoped MT5 bridge credential. The credential is embedded in the personalized MQL5 download and is not returned in the browser response.
           </p>
           <button
             type="button"
