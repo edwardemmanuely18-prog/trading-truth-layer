@@ -85,6 +85,22 @@ class DesktopConnector(BaseConnector):
     # Acquisition
     # ==============================================================
 
+    def synchronize(self):
+        """
+        Acquire and translate evidence after one liveness check.
+
+        A remote desktop bridge can go stale between the Provider Connections
+        lifecycle check and the acquisition boundary. Re-establish its existing
+        terminal session once before acquisition instead of failing on a
+        second liveness probe. The adapter's connect operation never performs
+        broker login; terminal-side authentication remains authoritative.
+        """
+        if not self.is_connected():
+            self.connect()
+
+        native_payload = self.acquire()
+        return self.pipeline.run(native_payload)
+
     def acquire(self) -> Any:
         """
         Acquire native provider evidence.
