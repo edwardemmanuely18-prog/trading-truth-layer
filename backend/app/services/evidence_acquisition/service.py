@@ -274,6 +274,7 @@ class EvidenceAcquisitionService:
 
         return {
             "workspace_id": workspace_id,
+            "catalogue_total": len(catalogue_keys),
             "provider_definitions": sorted(
                 provider_registry.values(),
                 key=lambda item: (item["engine"], item["name"].casefold()),
