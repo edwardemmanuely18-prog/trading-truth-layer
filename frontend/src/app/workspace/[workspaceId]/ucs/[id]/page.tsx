@@ -222,13 +222,50 @@ function contractSourceTreatment(
     .trim()
     .toLowerCase();
 
+  if (origin === "ACQUISITION") {
+    const sourceEngines = Array.isArray(requirement.source_engines)
+      ? Array.from(new Set(requirement.source_engines.map((item) => String(item ?? "").trim().toUpperCase()).filter(Boolean)))
+      : [];
+    const adapterFamilies = Array.isArray(requirement.source_adapter_families)
+      ? Array.from(new Set(requirement.source_adapter_families.map((item) => String(item ?? "").trim().toUpperCase()).filter(Boolean)))
+      : [];
+    const providerEngineNames: Record<string, string> = {
+      DESKTOP_TRADING_ENGINE: "Desktop Trading Engine",
+      GATEWAY_ENGINE: "Gateway Engine",
+      FINANCIAL_ENGINE: "Financial Engine",
+      PROVIDER_REPORTING_ENGINE: "Provider Reporting Engine",
+    };
+    const providerEngines = sourceEngines
+      .filter((engine) => Boolean(providerEngineNames[engine]))
+      .map((engine) => providerEngineNames[engine]);
+    const additionalEngines = sourceEngines
+      .filter((engine) => !providerEngineNames[engine])
+      .map((engine) => displayValue(engine));
+    const hasIecRoute = adapterFamilies.includes("INSTITUTIONAL_SOURCE_ADAPTER");
+    const treatmentLabels = [
+      providerEngines.length ? "PROVIDER ENGINE ELIGIBILITY" : null,
+      hasIecRoute ? "IEC MAPPING CANDIDATE" : null,
+      !providerEngines.length && !hasIecRoute && additionalEngines.length ? "DECLARED ACQUISITION ENGINE" : null,
+    ].filter((value): value is string => Boolean(value));
+    const details = [
+      providerEngines.length ? `Declared provider engine eligibility: ${providerEngines.join(", ")}.` : null,
+      additionalEngines.length ? `Additional declared engines: ${additionalEngines.join(", ")}.` : null,
+      hasIecRoute
+        ? "The IEC institutional-source adapter family is allow-listed for consideration; actual IEC resolution still requires an approved exact requirement mapping. This declaration does not mean evidence was acquired through IEC."
+        : null,
+      "These are declared contract routes, not proof that records were acquired or registered. Actual evidence origin and resolution are reported separately.",
+    ].filter((value): value is string => Boolean(value));
+
+    return {
+      label: treatmentLabels.length ? treatmentLabels.join(" + ") : "ACQUISITION SOURCE NOT DECLARED",
+      detail: details.length
+        ? details.join(" ")
+        : "No provider acquisition engine or IEC institutional-source adapter family is declared. Do not infer an acquisition route or actual evidence acquisition.",
+      tone: hasIecRoute ? "info" : providerEngines.length ? "neutral" : "warning",
+    };
+  }
+
   switch (origin) {
-    case "ACQUISITION":
-      return {
-        label: "FROM IEC",
-        detail: "IEC mapping target · resolved through the acquisition boundary",
-        tone: "info",
-      };
     case "REGISTRY_DERIVED":
       return {
         label: "FROM REGISTRY",
@@ -2227,10 +2264,10 @@ function PlaneASection({
               <div className="mt-4 grid gap-4 lg:grid-cols-2">
                 <div className="rounded-2xl border border-blue-200 bg-white p-4 shadow-sm">
                   <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-blue-800">
-                    TTL institutional question
+                    Canonical TTL assessment standard
                   </div>
                   <div className="mt-1 text-[10px] font-medium uppercase tracking-[0.12em] text-slate-500">
-                    Canonical Plane A · system-defined
+                    System-defined · shared claim-type standard
                   </div>
                   <p className="mt-3 break-words text-[15px] font-semibold leading-7 text-slate-950">
                     {displayClaimInstitutionalQuestion(definition)}
@@ -2239,7 +2276,7 @@ function PlaneASection({
 
                 <div className="rounded-2xl border border-slate-300 bg-white p-4 shadow-sm">
                   <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-800">
-                    Claim-specific question
+                    Claim-specific assessment question
                   </div>
                   <div className="mt-1 text-[10px] font-medium uppercase tracking-[0.12em] text-slate-500">
                     Authored by workspace user
@@ -2251,14 +2288,7 @@ function PlaneASection({
               </div>
 
               <p className="mt-3 text-sm leading-6 text-slate-700">
-                These are two distinct institutional fields. The TTL institutional
-                question defines the canonical pillar meaning; the claim-specific
-                question records how the workspace framed this particular claim.
-                A difference between them is not a data defect. Claim Intelligence
-                may use the authored question as interpretation context while the
-                canonical Plane A question remains authoritative for the claim
-                definition, evidence eligibility, TVS verification and lifecycle
-                controls.
+                The canonical TTL assessment standard defines the invariant meaning and evidence obligations of this claim type. The claim-specific assessment question records how you framed this particular Account or institutional assessment. It adds subject and decision context; it does not replace or weaken the canonical evidence, eligibility, TVS or lifecycle requirements.
               </p>
             </div>
 
@@ -6004,7 +6034,7 @@ function requirementResolutionLabel(
   if (mapped > 0) return { label: "MAPPED · NOT ELIGIBLE", tone: "warning" };
   if (status.required_missing || requirement.level === "REQUIRED") {
     return requirementOrigin(requirement) === "ACQUISITION"
-      ? { label: "NO QUALIFYING IEC REPRESENTATION", tone: "warning" }
+      ? { label: "NO QUALIFYING ACQUISITION EVIDENCE", tone: "warning" }
       : { label: "NO QUALIFYING EVIDENCE", tone: "warning" };
   }
   return { label: "NO MATCH OBSERVED", tone: "neutral" };
@@ -6089,10 +6119,10 @@ function EvidenceRequirementTable({
             <div className="mt-1 text-sm font-semibold">
               {isCrossPillarOnlyContract
                 ? "Canonical claim-state dependency contract"
-                : "Canonical concepts and IEC resolution"}
+                : "Canonical concepts and acquisition resolution"}
             </div>
             <p className="mt-2 max-w-4xl text-xs leading-5 text-slate-300">
-              This profile presents canonical concepts and their observed resolution; it is not a checklist of provider-native field names. Contract Treatment identifies the responsible source boundary (IEC, Registry, Claim Operations or a downstream engine). IEC may resolve acquisition-origin concepts through governed raw records or source-reported/computed metric aliases when meaning, claim scope, period, provenance and eligibility qualify. A mapping alone is not eligible evidence or proof of sufficiency; the claim lifecycle gate remains authoritative.
+              This profile presents canonical concepts and their observed resolution; it is not a checklist of provider-native field names. Provider acquisition engines and the IEC institutional-source adapter are separate, governed acquisition paths. Contract Treatment reads each requirement’s declared source engines and adapter families to show which paths are eligible; actual IEC resolution still requires an approved exact requirement mapping. The Evidence Registry owns canonical provenance and eligibility. A route or mapping alone is not eligible evidence or proof of sufficiency; the claim lifecycle gate remains authoritative.
             </p>
           </div>
 
@@ -6121,10 +6151,10 @@ function EvidenceRequirementTable({
               <tr className="border-b border-slate-300">
                 {[
                   "Canonical Concept",
-                  "Contract Treatment",
+                  "Source / Processing Route",
                   "Evidence Role",
                   "Evidence Origin",
-                  "IEC Resolution State",
+                  "Evidence Resolution State",
                   "Contract Policies",
                 ].map((heading) => (
                   <th
@@ -6162,7 +6192,7 @@ function EvidenceRequirementTable({
                       </div>
                       <div className="mt-1 text-[10px] font-medium uppercase tracking-[0.1em] text-slate-500">
                         {requirementOrigin(item) === "ACQUISITION"
-                          ? "IEC semantic mapping target"
+                          ? "Canonical acquisition requirement"
                           : "canonical contract dependency"}
                       </div>
                     </td>
@@ -6199,7 +6229,7 @@ function EvidenceRequirementTable({
                           {displayValue(item.origin)}
                         </div>
                         <div className="mt-2 text-[10px] leading-4 text-slate-500">
-                          Declared evidence-source boundary.
+                          Declared evidence-origin category; the acquisition route is shown separately.
                         </div>
                       </div>
                     </td>
