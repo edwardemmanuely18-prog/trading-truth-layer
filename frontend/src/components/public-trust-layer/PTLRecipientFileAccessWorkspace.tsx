@@ -360,8 +360,12 @@ export default function PTLRecipientFileAccessWorkspace({ workspaceId }: Props) 
                         <span className="font-mono text-[10px] text-slate-500">{item.grant?.grant_id ?? item.request_id}</span>
                       </div>
                       <h4 className="mt-2 text-xs font-semibold text-slate-900">{item.recipient_legal_name} · {item.recipient_reference}</h4>
+                      <p className="mt-1 text-[10px] font-semibold text-slate-700">
+                        {item.publication_review?.report_title ?? "Historical private-file access record"}
+                        {item.publication_review && ` · Report v${item.publication_review.report_version}`}
+                      </p>
                       <p className="mt-1 break-all text-[10px] text-slate-600">
-                        {item.artifact_type.replaceAll("_", " ")} · artifact v{item.artifact_version} · report review {item.publication_review_id ?? "legacy record"}
+                        {item.artifact_type.replaceAll("_", " ")} · artifact v{item.artifact_version} · public ID {item.publication_review?.public_report_id ?? "—"}
                       </p>
                       <p className="mt-1 text-[10px] text-slate-500">Authorized {dateLabel(item.created_at)} · {item.purpose}</p>
                     </div>
