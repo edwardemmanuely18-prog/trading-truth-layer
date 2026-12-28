@@ -274,7 +274,7 @@ export default function AdapterRegistryPage() {
           <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
             <div>
               <p className="text-[9px] font-bold uppercase tracking-[0.18em] text-slate-400">Provider directory</p>
-              <h2 className="mt-1 text-base font-semibold tracking-tight text-slate-950">Registered and supported adapters</h2>
+              <h2 className="mt-1 text-base font-semibold tracking-tight text-slate-950">Supported provider identities</h2>
               <p className="mt-1 text-xs leading-5 text-slate-500">Catalogue presence does not imply runtime availability, adapter certification or a configured workspace connection.</p>
             </div>
             <div className="flex w-full flex-wrap gap-2 sm:w-auto">
@@ -301,7 +301,7 @@ export default function AdapterRegistryPage() {
                       <td className="px-3 py-3 text-[10px] text-slate-700">{humanize(source.engine)}</td>
                       <td className="px-3 py-3"><StatusPill label={source.catalogue_registered ? "Supported" : "Not catalogued"} tone={source.catalogue_registered ? "info" : "neutral"} /></td>
                       <td className="px-3 py-3"><StatusPill label={source.registry_registered ? "Registered" : "Not registered"} tone={source.registry_registered ? "success" : "neutral"} /></td>
-                      <td className="px-3 py-3"><StatusPill label={source.certified ? "Certified" : "Not certified"} tone={source.certified ? "success" : "neutral"} /></td>
+                      <td className="px-3 py-3"><StatusPill label={source.certified ? "Certified" : "Not recorded"} tone={source.certified ? "success" : "neutral"} /></td>
                       <td className="px-3 py-3 text-xs font-semibold tabular-nums text-slate-800">{count(source.configured_connections)}</td>
                       <td className="px-3 py-3 text-xs font-semibold tabular-nums text-slate-800">{count(source.connected_connections)}</td>
                     </tr>
