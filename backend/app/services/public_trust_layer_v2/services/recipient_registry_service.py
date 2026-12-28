@@ -574,8 +574,8 @@ def _resolve_verification_evidence(
     context_id = str(row["psc_id"] or "").strip()
     environment = str(row["source_context_environment"] or "").strip().upper()
     context_state = str(row["source_context_state"] or "").strip().upper()
-    if not context_id or context_state != "ESTABLISHED":
-        raise PTLGovernanceConflict("The Evidence Registry source has no established Provider Source Context in this workspace.")
+    if not context_id or context_state != "ACTIVE":
+        raise PTLGovernanceConflict("The Evidence Registry source has no active, live Provider Source Context in this workspace.")
     if environment not in {"PROD", "PRODUCTION", "LIVE"}:
         raise PTLGovernanceConflict("Test, staging, demo, sandbox or unclassified source environments cannot verify recipient identity.")
 
