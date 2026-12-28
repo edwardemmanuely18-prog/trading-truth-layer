@@ -618,11 +618,21 @@ class EvidenceAcquisitionService:
                 try:
                     snapshot = engine.health()
                     if isinstance(snapshot, dict):
-                        provider_count = int(snapshot.get("providers") or 0)
-                        gateway_snapshot = snapshot.get("engine")
-                        if isinstance(gateway_snapshot, dict):
+                        providers_snapshot = snapshot.get("providers")
+                        if isinstance(providers_snapshot, dict):
+                            provider_count = len(providers_snapshot)
+                        elif isinstance(providers_snapshot, (list, tuple, set)):
+                            provider_count = len(providers_snapshot)
+                        elif isinstance(providers_snapshot, (int, float)):
+                            provider_count = int(providers_snapshot)
+
+                        # Gateway health exposes its registered provider count
+                        # under engine.provider_count and provider detail rows
+                        # under providers. Prefer the explicit engine counter.
+                        engine_snapshot = snapshot.get("engine")
+                        if isinstance(engine_snapshot, dict):
                             provider_count = int(
-                                gateway_snapshot.get("provider_count") or provider_count
+                                engine_snapshot.get("provider_count") or provider_count
                             )
                 except Exception:
                     # A failed component health read is represented as an
