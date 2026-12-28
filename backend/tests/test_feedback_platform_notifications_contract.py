@@ -150,6 +150,8 @@ def test_customer_visible_staff_replies_publish_safe_workspace_notifications():
     assert "m.author_kind" in apply
     assert "m.visibility_class" in apply
     assert "m.created_at" in apply
+    assert "i.allow_contact" in apply
+    assert "IF v_allow_contact" in apply
     assert "v_author_kind IS DISTINCT FROM 'TTL_STAFF'" in apply
     assert "v_visibility_class IS DISTINCT FROM 'CUSTOMER_VISIBLE'" in apply
     assert "v_submitter_user_id=p_actor_user_id" in apply
@@ -184,3 +186,16 @@ def test_customer_visible_staff_replies_publish_safe_workspace_notifications():
     assert "v_missing_receipts<>0" in postcheck
     assert "v_missing_inbox<>0" in postcheck
     assert "ttl.notifications_inbox_v2" not in postcheck.lower() or "ttl_notifications_inbox_v2" in postcheck
+
+
+
+def test_customer_reply_notification_postcheck_accounts_for_contact_consent_and_self_replies():
+    apply = (FC_SQL / "039_fc_p10_customer_reply_notifications_apply.sql").read_text()
+    postcheck = (FC_SQL / "040_fc_p10_customer_reply_notifications_postcheck_read_only.sql").read_text()
+    preflight = (FC_SQL / "038_fc_p10_customer_reply_notifications_preflight_read_only.sql").read_text()
+
+    assert "i.allow_contact" in apply
+    assert "IF v_allow_contact" in apply
+    assert "allow_contact" in preflight
+    assert "m.author_user_id<>i.submitter_user_id" in postcheck
+    assert "i.allow_contact IS TRUE" in postcheck
