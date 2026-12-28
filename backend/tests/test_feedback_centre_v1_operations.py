@@ -174,7 +174,7 @@ def test_operations_detail_projection_includes_versioned_customer_form_labels_an
     service = (BACKEND_ROOT / "app/services/feedback_centre_v1/service.py").read_text(encoding="utf-8")
     forms = (BACKEND_ROOT / "app/services/feedback_centre_v1/forms.py").read_text(encoding="utf-8")
     start = service.index("def get_platform_feedback_item(")
-    end = service.index("\\ndef update_platform_feedback_triage(", start)
+    end = service.index("\ndef update_platform_feedback_triage(", start)
     projection = service[start:end]
     assert "get_feedback_form_catalogue(active_type_codes={item.feedback_type_code})" in projection
     assert '"form_display_name": form["display_name"] if form else None' in projection
