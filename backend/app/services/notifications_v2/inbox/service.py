@@ -180,6 +180,7 @@ def list_recipient_inbox(
     unread_count = (
         db.query(func.count(NotificationInboxItemV2.notification_id))
         .filter(
+            NotificationInboxItemV2.scope_kind == "WORKSPACE",
             NotificationInboxItemV2.workspace_id == workspace_id,
             NotificationInboxItemV2.recipient_user_id == recipient_user_id,
             NotificationInboxItemV2.in_app_visible.is_(True),
