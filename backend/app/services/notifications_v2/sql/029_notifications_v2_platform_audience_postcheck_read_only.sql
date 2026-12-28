@@ -108,10 +108,17 @@ BEGIN
      OR v_publisher_owner IS DISTINCT FROM 'neondb_owner'
      OR v_visibility_owner IS DISTINCT FROM 'neondb_owner'
      OR NOT v_platform_visibility_execute
-     OR has_function_privilege(
-       'PUBLIC',
-       'public.ttl_notifications_platform_receipt_visible_to_current_user_v2(uuid)',
-       'EXECUTE'
+     OR EXISTS (
+       SELECT 1
+         FROM pg_proc p
+         CROSS JOIN LATERAL aclexplode(
+           COALESCE(p.proacl,acldefault('f',p.proowner))
+         ) a
+        WHERE p.oid=to_regprocedure(
+          'public.ttl_notifications_platform_receipt_visible_to_current_user_v2(uuid)'
+        )
+          AND a.grantee=0
+          AND a.privilege_type='EXECUTE'
      )
      OR NOT has_table_privilege('ttl_app_runtime','public.ttl_notification_event_receipts_v2','SELECT')
      OR NOT has_table_privilege('ttl_app_runtime','public.ttl_notifications_inbox_v2','SELECT')
