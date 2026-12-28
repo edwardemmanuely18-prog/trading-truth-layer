@@ -14,7 +14,7 @@ def test_feedback_alerts_use_shared_notifications_v2_storage():
     apply_shared = (NOTIFICATIONS_SQL / "028_notifications_v2_platform_audience_apply.sql").read_text()
 
     # The former FC-P09 apply entry point must never create a second inbox table.
-    assert "FC_P09_SUPERSEDED_USE_NOTIFICATIONS_V2_027_028" in legacy_apply
+    assert "FC_P09_SHARED_NOTIFICATIONS_V2_028_OWNS_PLATFORM_INBOX" in legacy_apply
     assert "CREATE TABLE public.ttl_platform_notifications_v2" not in legacy_apply
     assert "ttl_platform_notifications_v2" not in postcheck or "legacy_projection_retained" in postcheck
 
