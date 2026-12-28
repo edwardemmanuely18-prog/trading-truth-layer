@@ -1300,16 +1300,25 @@ def get_account_claim_version_events(
         "trigger_family",
         "state_observation",
     )
-    projected = [
-        {
-            key: _account_safe_value(item.get(key))
+    projected = []
+    for raw in events or ():
+        if isinstance(raw, Mapping):
+            event = dict(raw)
+        elif hasattr(raw, "model_dump"):
+            event = raw.model_dump()
+        elif hasattr(raw, "dict"):
+            event = raw.dict()
+        else:
+            event = {key: getattr(raw, key) for key in event_fields if hasattr(raw, key)}
+        if not isinstance(event, Mapping):
+            continue
+        item = {
+            key: _account_safe_value(event.get(key))
             for key in event_fields
-            if item.get(key) is not None
+            if event.get(key) is not None
         }
-        for item in (events or ())
-        if isinstance(item, Mapping)
-    ]
-    projected = [item for item in projected if item]
+        if item:
+            projected.append(item)
     return {
         **identity,
         "count": len(projected),
