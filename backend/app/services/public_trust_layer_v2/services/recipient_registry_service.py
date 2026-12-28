@@ -468,6 +468,13 @@ def _resolve_verification_evidence(
             raise PTLGovernanceConflict("The supplied documentary hash does not match the canonical Evidence Registry record.")
 
         metadata = row["metadata"] if isinstance(row["metadata"], Mapping) else {}
+        source_document = metadata.get("documentary_evidence")
+        if not isinstance(source_document, Mapping) or (
+            str(source_document.get("recipient_registration_id") or "") != str(registration_id)
+            or str(source_document.get("recipient_entity_id") or "") != str(entity.recipient_entity_id)
+            or int(source_document.get("schema_version") or 0) != 1
+        ):
+            raise PTLGovernanceConflict("The immutable documentary evidence is not bound to this exact workspace recipient registration and canonical entity.")
         source_fields = metadata.get("institutional_source_fields")
         if not isinstance(source_fields, Mapping):
             raise PTLGovernanceConflict("The documentary Evidence Registry record has no structured legal-entity identity projection.")
