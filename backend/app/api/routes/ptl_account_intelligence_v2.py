@@ -121,12 +121,6 @@ _PTL_MARKET_CONTEXT_ACCESS = require_market_environment_page_access(
     requires_market_data=True,
     requires_advanced_mode=False,
 )
-_PTL_MARKET_CONTEXT_ACCESS = require_market_environment_page_access(
-    "claim_context",
-    operation_entitlements=("feature.market_environment.claim_context.read",),
-    requires_market_data=True,
-    requires_advanced_mode=False,
-)
 
 
 def _active_account_subject(
