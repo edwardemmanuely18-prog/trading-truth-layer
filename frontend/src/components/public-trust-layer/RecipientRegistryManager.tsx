@@ -259,7 +259,7 @@ export default function RecipientRegistryManager({
 
     try {
       await createPTLRecipientRegistration(workspaceId, payload);
-      setNotice({ tone: "success", message: "Recipient registration created in PENDING VERIFICATION. A different authorized actor must verify it." });
+      setNotice({ tone: "success", message: "Recipient registration created. A different authorized approver can attest to the exact recipient identity when issuing its grant." });
       setShowCreate(false);
       setCreateReason("");
       setExistingReference("");
@@ -873,7 +873,7 @@ export default function RecipientRegistryManager({
                           <div className="flex min-w-0 flex-wrap gap-1.5">
                             {(registration.lifecycle_state === "PENDING_VERIFICATION" || registration.lifecycle_state === "SUSPENDED") && (
                               <button type="button" className={`${buttonClass} max-w-full whitespace-normal break-words`} onClick={() => openVerification(registration)} disabled={!registryAvailable || busyId !== null || evidenceSearching || evidenceLoading}>
-                                <ShieldCheck className="mr-1 inline h-3.5 w-3.5" />{registration.lifecycle_state === "SUSPENDED" ? "Review exception evidence" : "Identity evidence exception"}
+                                <ShieldCheck className="mr-1 inline h-3.5 w-3.5" />{registration.lifecycle_state === "SUSPENDED" ? "Review exception evidence" : "Supporting evidence exception review"}
                               </button>
                             )}
                             {registration.lifecycle_state === "VERIFIED" && (
