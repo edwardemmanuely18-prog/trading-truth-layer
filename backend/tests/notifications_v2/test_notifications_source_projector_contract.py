@@ -272,3 +272,27 @@ def test_platform_feedback_migration_has_one_complete_trigger_and_worker_acl():
     assert "GRANT EXECUTE ON FUNCTION public.ttl_notifications_source_projector_next_recipient_batch_v2" in migration
     assert "REVOKE ALL ON FUNCTION public.ttl_notifications_source_projector_project_v2" in migration
     assert "GRANT EXECUTE ON FUNCTION public.ttl_notifications_source_projector_project_v2" in migration
+
+
+def test_platform_projector_postcheck_is_read_only_and_covers_new_trigger_boundary():
+    postcheck = _read(
+        BACKEND / "app/services/notifications_v2/sql/032_notifications_v2_platform_projector_postcheck_read_only.sql"
+    )
+    upper = postcheck.upper()
+    assert "NOTIFICATIONS_PLATFORM_PROJECTOR_POSTCHECK=PASS" in postcheck
+    assert "relforcerowsecurity" in postcheck
+    assert "ttl_notifications_feedback_append_submission_v2" in postcheck
+    assert "ttl_notifications_feedback_after_submission_v2" in postcheck
+    assert "ttl_notifications_source_projector_project_v2" in postcheck
+    assert "ttl_notifications_source_projector_next_recipient_batch_v2" in postcheck
+    assert "ttl_notifications_platform_grant_is_current_v2" in postcheck
+    assert "ttl_app_runtime" in postcheck
+    assert "ttl_notifications_dispatcher_worker" in postcheck
+    assert "CREATE " not in upper
+    assert "ALTER " not in upper
+    assert "DROP " not in upper
+    assert "GRANT " not in upper
+    assert "REVOKE " not in upper
+    assert "INSERT " not in upper
+    assert "UPDATE " not in upper
+    assert "DELETE " not in upper
