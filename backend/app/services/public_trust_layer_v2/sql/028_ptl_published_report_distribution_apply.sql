@@ -4,6 +4,25 @@
 -- and artifact version; legacy request records remain read-only history.
 BEGIN;
 
+-- Confirm the already-provisioned migration role and grant the narrow FK
+-- privilege before switching away from the schema owner.
+DO $preflight$
+BEGIN
+    IF current_setting('transaction_read_only')='on'
+       OR to_regrole('ttl_ptl_file_access_definer') IS NULL
+       OR NOT pg_has_role(session_user,'ttl_ptl_file_access_definer','SET')
+       OR EXISTS (
+          SELECT 1 FROM pg_roles
+           WHERE rolname='ttl_ptl_file_access_definer'
+             AND (rolcanlogin OR rolsuper OR rolbypassrls OR rolcreatedb OR rolcreaterole)
+       ) THEN
+        RAISE EXCEPTION 'PTL_DISTRIBUTION_DEFINER_ROLE_INVALID';
+    END IF;
+    GRANT REFERENCES ON TABLE public.ttl_ptl_report_publication_reviews_v2
+        TO ttl_ptl_file_access_definer;
+END;
+$preflight$;
+
 SET LOCAL ROLE ttl_ptl_file_access_definer;
 
 DO $guard$
@@ -72,29 +91,9 @@ BEGIN
     END IF;
 
     IF NEW.request_status='PENDING_APPROVAL' THEN
-        IF NEW.publication_review_id IS NOT NULL
-           OR NEW.approver_user_id IS NOT NULL OR NEW.decided_at IS NOT NULL
-           OR NEW.decision_reason IS NOT NULL THEN
-            RAISE EXCEPTION 'PTL_LEGACY_FILE_REQUEST_SHAPE_INVALID';
-        END IF;
-        IF NOT EXISTS (
-            SELECT 1 FROM public.ttl_ptl_artifacts_v2 a
-             WHERE a.workspace_id=NEW.workspace_id
-               AND a.artifact_id=NEW.artifact_id
-               AND a.artifact_version=NEW.artifact_version
-               AND a.artifact_type=NEW.artifact_type
-               AND a.artifact_type IN ('ALLOCATOR_DUE_DILIGENCE_REPORT','EVIDENCE_BUNDLE')
-               AND a.intended_audience='ALLOCATOR'
-               AND a.purpose_code='ALLOCATOR_DUE_DILIGENCE'
-               AND a.classification IN ('CONFIDENTIAL','RESTRICTED')
-               AND a.artifact_status='GENERATED_INTERNAL_PREVIEW'
-               AND a.publication_authorized IS FALSE
-               AND a.external_access_enabled IS FALSE
-               AND a.integrity_artifact_id IS NOT NULL
-               AND a.integrity_manifest_sha256 ~ '^[0-9a-f]{64}$'
-               AND (a.artifact_type<>'EVIDENCE_BUNDLE'
-                    OR a.artifact_metadata_json->>'recipient_access_ready'='true')
-        ) THEN RAISE EXCEPTION 'PTL_FILE_ACCESS_REQUEST_ARTIFACT_NOT_ELIGIBLE'; END IF;
+        -- The independent file-approval queue is retired. Existing rows remain
+        -- append-only history; no new pending requests may enter the system.
+        RAISE EXCEPTION 'PTL_LEGACY_FILE_ACCESS_REQUEST_CREATION_RETIRED';
     ELSIF NEW.request_status='DIRECT_AUTHORIZED' THEN
         IF NEW.publication_review_id IS NULL OR NEW.approver_user_id IS NOT NULL
            OR NEW.decided_at IS NOT NULL OR NEW.decision_reason IS NOT NULL
@@ -135,6 +134,9 @@ BEGIN
                AND e2.actor_user_id<>r.submitted_by_user_id
                AND e3.actor_user_id<>r.submitted_by_user_id
                AND e3.actor_user_id<>e2.actor_user_id
+               AND NEW.requester_user_id<>r.submitted_by_user_id
+               AND NEW.requester_user_id<>e2.actor_user_id
+               AND NEW.requester_user_id<>e3.actor_user_id
                AND (SELECT count(*) FROM public.ttl_ptl_report_publication_review_events_v2 ev
                      WHERE ev.workspace_id=r.workspace_id AND ev.review_id=r.review_id)=3
                AND EXISTS (
