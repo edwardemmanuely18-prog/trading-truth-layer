@@ -52,7 +52,7 @@ def test_platform_owner_api_is_private_read_only_and_exposes_only_allowlisted_fi
 def test_platform_owner_rls_policies_are_select_only_and_separate_from_workspace_scope():
     source = RLS_APPLY.read_text(encoding="utf-8")
     assert "ttl.platform_owner_directory" in source
-    assert source.count("FOR SELECT TO ttl_app_runtime") == 10
+    assert source.count("FOR SELECT TO ttl_app_runtime") == 11
     assert "FOR UPDATE" not in source
     assert "FOR INSERT" not in source
     assert "FOR DELETE" not in source
