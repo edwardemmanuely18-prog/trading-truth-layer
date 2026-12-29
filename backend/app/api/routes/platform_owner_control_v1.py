@@ -763,3 +763,72 @@ def list_platform_subscriptions(
         "pagination": {"total": total, "limit": limit, "offset": offset, "next_offset": offset + limit if offset + limit < total else None},
         "read_only": True,
     }
+
+
+@router.get("/audit")
+def list_platform_owner_audit_events(
+    response: Response,
+    resource: str | None = Query(
+        default=None,
+        pattern="^(access_handshake|overview|users|user_detail|workspaces|subscriptions|audit_log)$",
+    ),
+    limit: int = Query(default=25, ge=1, le=100),
+    offset: int = Query(default=0, ge=0, le=1000000),
+    owner: User = Depends(require_ttl_platform_owner),
+    db: Session = Depends(get_db),
+):
+    """Read only the owner-console directory access audit trail."""
+    _private(response)
+    predicate = [
+        "provenance_scope = 'PLATFORM'",
+        "workspace_id IS NULL",
+        "event_type = 'PLATFORM_OWNER_DIRECTORY_READ'",
+        "entity_type = 'platform_owner_resource'",
+    ]
+    params: dict[str, Any] = {"limit": limit, "offset": offset}
+    if resource:
+        predicate.append("(metadata_json::jsonb ->> 'resource') = :resource")
+        params["resource"] = resource
+    where = " AND ".join(predicate)
+
+    set_rls_platform_audit_context(db)
+    try:
+        total = _rows(
+            db,
+            "SELECT count(*)::int AS total FROM public.audit_events WHERE " + where,
+            params,
+        )[0]["total"]
+        rows = _rows(
+            db,
+            """
+            SELECT
+                id,
+                event_type,
+                entity_type,
+                entity_id,
+                actor_id,
+                metadata_json::jsonb AS metadata,
+                to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created_at_utc
+            FROM public.audit_events
+            WHERE """ + where + """
+            ORDER BY created_at DESC, id DESC
+            LIMIT :limit OFFSET :offset
+            """,
+            params,
+        )
+    except Exception:
+        db.rollback()
+        set_rls_context(db, platform_audit_access=None)
+        raise
+    else:
+        set_rls_context(db, platform_audit_access=None)
+
+    _audit_read(
+        db, owner, "audit_log",
+        metadata={"view": "platform_owner_audit_register", "limit": limit, "offset": offset, "total": total, "returned": len(rows)},
+    )
+    return {
+        "events": rows,
+        "pagination": {"total": total, "limit": limit, "offset": offset, "next_offset": offset + limit if offset + limit < total else None},
+        "read_only": True,
+    }
