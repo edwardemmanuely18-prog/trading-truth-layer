@@ -30,7 +30,13 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.rls_context import attach_verified_workspace_rls_context
 from app.models.audit_event import AuditEvent
-from app.models.public_trust_layer_v2 import PTLArtifactV2, PTLSubjectV2
+from app.models.public_trust_layer_v2 import (
+    PTLArtifactV2,
+    PTLPublicationSnapshotV2,
+    PTLPublicationV2,
+    PTLSubjectRelationshipV2,
+    PTLSubjectV2,
+)
 from app.schemas.ptl_artifacts_v2 import PTLArtifactCreate
 from app.services.claim_operations_v2 import ClaimOperationsService
 from app.services.public_trust_layer_v2.services.public_claims_service import (
@@ -38,6 +44,7 @@ from app.services.public_trust_layer_v2.services.public_claims_service import (
     _locate_public_verification_records,
     _project_public_claim,
     _snapshot_public_claim_projections,
+    get_public_claim_cei_detail,
 )
 from app.services.public_trust_layer_v2.services.investigation_disclosure_handoff_service import (
     PTLIISHandoffIntegrityNotEstablished,
@@ -55,6 +62,9 @@ from app.services.reporting_v2.contracts.report_blocks import (
 from app.services.reporting_v2.contracts.report_document import ReportDocument
 from app.services.reporting_v2.contracts.report_metadata import ReportMetadata, ReportAudience, ReportClassification
 from app.services.reporting_v2.contracts.report_sections import ReportSection
+from app.services.public_trust_layer_v2.services.claim_analytical_report_modules import (
+    build_claim_analytical_sections,
+)
 from app.services.reporting_v2.contracts.source_lineage import SourceLineage, SourceReference, MethodReference
 from app.services.reporting_v2.renderers.pdf_renderer import PDFRenderer, PDFRendererRuntimeError
 from app.services.reporting_v2.renderers.reportlab_allocator_renderer import ReportLabAllocatorPDFRenderer
@@ -525,6 +535,7 @@ def _clean_source_claim(*, db: Session, ucs: ClaimOperationsService, workspace_i
             "version_number": version_number,
             "name": claim.specification.name,
             "claim_type": _enum(claim.specification.claim_type),
+            "pillar_number": getattr(claim.specification, "pillar_number", None),
             "purpose": claim.specification.purpose,
             "institutional_question": claim.specification.institutional_question,
             "claim_hash": getattr(claim.lineage, "claim_hash", None),
@@ -576,6 +587,7 @@ def _clean_source_claim(*, db: Session, ucs: ClaimOperationsService, workspace_i
         "claim_id": claim_id,
         "version_number": version_number,
         "claim_type": _enum(claim.specification.claim_type),
+        "pillar_number": getattr(claim.specification, "pillar_number", None),
         "claim_name": str(claim.specification.name),
     }
     _log_ptl_performance(
@@ -616,7 +628,7 @@ def _scope_text(scope: Mapping[str, Any]) -> list[str]:
     return rows
 
 
-def _claim_sections(context: Mapping[str, Any], *, include_evidence: bool, include_ti: bool = False, include_history: bool = False, prefix: str = "") -> list[ReportSection]:
+def _claim_sections(context: Mapping[str, Any], *, include_evidence: bool, include_ti: bool = False, include_history: bool = False, include_analytics: bool = False, prefix: str = "") -> list[ReportSection]:
     claim = _mapping(context.get("public_claim"))
     definition = _mapping(claim.get("claim"))
     lifecycle = _mapping(claim.get("claim_lifecycle"))
