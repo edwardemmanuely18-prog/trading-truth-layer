@@ -72,6 +72,7 @@ _CONTEXT_KEYS = (
     "ti_workspace_projection_worker_id",
     "ti_workspace_projection_lease_token",
     "platform_user_directory",
+    "platform_owner_directory",
     "platform_audit_access",
     "market_environment_state_write",
     "iean_invitation_token_hash",
@@ -116,6 +117,7 @@ _SET_CONTEXT_SQL = text(
         set_config('ttl.ti_workspace_projection_worker_id', :ti_workspace_projection_worker_id, true),
         set_config('ttl.ti_workspace_projection_lease_token', :ti_workspace_projection_lease_token, true),
         set_config('ttl.platform_user_directory', :platform_user_directory, true),
+        set_config('ttl.platform_owner_directory', :platform_owner_directory, true),
         set_config('ttl.platform_audit_access', :platform_audit_access, true),
         set_config('ttl.market_environment_state_write', :market_environment_state_write, true),
         set_config('ttl.iean_invitation_token_hash', :iean_invitation_token_hash, true),
@@ -525,6 +527,7 @@ def set_rls_context(
     ti_workspace_projection_worker_id: Any = _UNSET,
     ti_workspace_projection_lease_token: Any = _UNSET,
     platform_user_directory: Any = _UNSET,
+    platform_owner_directory: Any = _UNSET,
     platform_audit_access: Any = _UNSET,
     market_environment_state_write: Any = _UNSET,
     iean_invitation_token_hash: Any = _UNSET,
@@ -574,6 +577,7 @@ def set_rls_context(
         "ti_workspace_projection_worker_id": lambda v: _scope_id(v, "ti_workspace_projection_worker_id"),
         "ti_workspace_projection_lease_token": lambda v: _uuid_id(v, "ti_workspace_projection_lease_token"),
         "platform_user_directory": lambda v: "true" if bool(v) else "",
+        "platform_owner_directory": lambda v: "true" if bool(v) else "",
         "platform_audit_access": lambda v: "true" if bool(v) else "",
         "market_environment_state_write": lambda v: "true" if bool(v) else "",
         "iean_invitation_token_hash": lambda v: _sha256_hex(v, "iean_invitation_token_hash"),
@@ -615,6 +619,7 @@ def set_rls_context(
         "ti_workspace_projection_worker_id": ti_workspace_projection_worker_id,
         "ti_workspace_projection_lease_token": ti_workspace_projection_lease_token,
         "platform_user_directory": platform_user_directory,
+        "platform_owner_directory": platform_owner_directory,
         "platform_audit_access": platform_audit_access,
         "market_environment_state_write": market_environment_state_write,
         "iean_invitation_token_hash": iean_invitation_token_hash,
@@ -743,6 +748,7 @@ def set_rls_user_context(session: Session, user_id: int, *, session_token_hash: 
         "user_id": user_id,
         "workspace_id": None,
         "platform_user_directory": None,
+        "platform_owner_directory": None,
         "platform_audit_access": None,
         "feedback_access_audit": None,
         **_clear_bootstrap_kwargs(),
@@ -761,6 +767,7 @@ def set_rls_session_token_context(session: Session, token_hash: str) -> dict[str
         workspace_id=None,
         session_token_hash=token_hash,
         platform_user_directory=None,
+        platform_owner_directory=None,
         platform_audit_access=None,
         feedback_access_audit=None,
         **_clear_bootstrap_kwargs(),
@@ -779,6 +786,7 @@ def set_rls_auth_email_context(session: Session, email: str) -> dict[str, str]:
         api_client_id=None,
         auth_email=email,
         platform_user_directory=None,
+        platform_owner_directory=None,
         platform_audit_access=None,
         email_verification_token_hash=None,
         password_reset_token_hash=None,
@@ -804,6 +812,7 @@ def set_rls_email_verification_context(session: Session, token_hash: str) -> dic
         auth_throttle_email_key_hash=None,
         auth_throttle_ip_key_hash=None,
         platform_user_directory=None,
+        platform_owner_directory=None,
         platform_audit_access=None,
         **_clear_iean_context_kwargs(),
     )
@@ -824,6 +833,7 @@ def set_rls_password_reset_context(session: Session, token_hash: str) -> dict[st
         auth_throttle_email_key_hash=None,
         auth_throttle_ip_key_hash=None,
         platform_user_directory=None,
+        platform_owner_directory=None,
         platform_audit_access=None,
         **_clear_iean_context_kwargs(),
     )
@@ -844,6 +854,7 @@ def set_rls_auth_challenge_context(session: Session, token_hash: str) -> dict[st
         auth_throttle_email_key_hash=None,
         auth_throttle_ip_key_hash=None,
         platform_user_directory=None,
+        platform_owner_directory=None,
         platform_audit_access=None,
         **_clear_iean_context_kwargs(),
     )
@@ -869,6 +880,7 @@ def set_rls_auth_throttle_context(session: Session, key_hashes: Iterable[str]) -
         auth_throttle_email_key_hash=email_key,
         auth_throttle_ip_key_hash=ip_key,
         platform_user_directory=None,
+        platform_owner_directory=None,
         platform_audit_access=None,
         **_clear_iean_context_kwargs(),
     )
@@ -1052,7 +1064,15 @@ def set_rls_platform_user_directory_context(session: Session) -> dict[str, str]:
     """Enable the platform user-directory scope after platform-owner authorization."""
     if not context_values(session).get("user_id"):
         raise RuntimeError("Platform user-directory scope requires a verified user context")
-    return set_rls_context(session, platform_user_directory=True, platform_audit_access=None)
+    return set_rls_context(session, platform_user_directory=True, platform_owner_directory=None, platform_audit_access=None)
+
+
+def set_rls_platform_owner_directory_context(session: Session) -> dict[str, str]:
+    """Enable the read-only platform-owner directory after full owner authorization."""
+    current = context_values(session)
+    if not current.get("user_id") or current.get("platform_user_directory") != "true":
+        raise RuntimeError("Platform owner directory requires a verified platform-owner context")
+    return set_rls_context(session, platform_owner_directory=True, platform_audit_access=None)
 
 
 def set_rls_platform_audit_context(session: Session) -> dict[str, str]:
@@ -1070,6 +1090,7 @@ def set_rls_workspace_context(session: Session, user_id: int, workspace_id: int)
         user_id=user_id,
         workspace_id=workspace_id,
         platform_user_directory=None,
+        platform_owner_directory=None,
         platform_audit_access=None,
         **_clear_bootstrap_kwargs(),
         **_clear_iean_context_kwargs(),
@@ -1101,6 +1122,7 @@ def set_rls_api_client_credential_context(session: Session, credential_hash: str
         api_client_credential_hash=credential_hash,
         api_client_id=None,
         platform_user_directory=None,
+        platform_owner_directory=None,
         platform_audit_access=None,
         market_environment_state_write=None,
         iean_invitation_token_hash=None,
@@ -1140,6 +1162,7 @@ def set_rls_api_client_workspace_context(
         auth_throttle_ip_key_hash=None,
         api_client_credential_hash=None,
         platform_user_directory=None,
+        platform_owner_directory=None,
         platform_audit_access=None,
         market_environment_state_write=None,
         iean_invitation_token_hash=None,
@@ -1172,6 +1195,7 @@ def set_rls_iean_invitation_token_context(session: Session, token_hash: str) -> 
         auth_throttle_email_key_hash=None,
         auth_throttle_ip_key_hash=None,
         platform_user_directory=None,
+        platform_owner_directory=None,
         platform_audit_access=None,
         iean_invitation_token_hash=token_hash,
         iean_session_token_hash=None,
@@ -1198,6 +1222,7 @@ def set_rls_iean_session_token_context(session: Session, token_hash: str) -> dic
         auth_throttle_email_key_hash=None,
         auth_throttle_ip_key_hash=None,
         platform_user_directory=None,
+        platform_owner_directory=None,
         platform_audit_access=None,
         iean_invitation_token_hash=None,
         iean_session_token_hash=token_hash,
@@ -1222,6 +1247,7 @@ def set_rls_iean_invitation_scope(
         workspace_id=None,
         session_token_hash=None,
         platform_user_directory=None,
+        platform_owner_directory=None,
         platform_audit_access=None,
         **_clear_bootstrap_kwargs(),
         iean_invitation_token_hash=None,
@@ -1247,6 +1273,7 @@ def set_rls_iean_session_scope(
         workspace_id=None,
         session_token_hash=None,
         platform_user_directory=None,
+        platform_owner_directory=None,
         platform_audit_access=None,
         **_clear_bootstrap_kwargs(),
         iean_invitation_token_hash=None,
@@ -1271,6 +1298,7 @@ def set_rls_iean_request_scope(
         workspace_id=None,
         session_token_hash=None,
         platform_user_directory=None,
+        platform_owner_directory=None,
         platform_audit_access=None,
         **_clear_bootstrap_kwargs(),
         iean_invitation_token_hash=None,
@@ -1425,6 +1453,7 @@ def set_rls_user_context(session: Session, user_id: int, *, session_token_hash: 
         "user_id": user_id,
         "workspace_id": None,
         "platform_user_directory": None,
+        "platform_owner_directory": None,
         "platform_audit_access": None,
         **_clear_bootstrap_kwargs(),
         **_clear_iean_context_kwargs(),
@@ -1442,6 +1471,7 @@ def set_rls_session_token_context(session: Session, token_hash: str) -> dict[str
         workspace_id=None,
         session_token_hash=token_hash,
         platform_user_directory=None,
+        platform_owner_directory=None,
         platform_audit_access=None,
         **_clear_bootstrap_kwargs(),
         **_clear_iean_context_kwargs(),
@@ -1459,6 +1489,7 @@ def set_rls_auth_email_context(session: Session, email: str) -> dict[str, str]:
         api_client_id=None,
         auth_email=email,
         platform_user_directory=None,
+        platform_owner_directory=None,
         platform_audit_access=None,
         email_verification_token_hash=None,
         password_reset_token_hash=None,
@@ -1484,6 +1515,7 @@ def set_rls_email_verification_context(session: Session, token_hash: str) -> dic
         auth_throttle_email_key_hash=None,
         auth_throttle_ip_key_hash=None,
         platform_user_directory=None,
+        platform_owner_directory=None,
         platform_audit_access=None,
         **_clear_iean_context_kwargs(),
     )
@@ -1504,6 +1536,7 @@ def set_rls_password_reset_context(session: Session, token_hash: str) -> dict[st
         auth_throttle_email_key_hash=None,
         auth_throttle_ip_key_hash=None,
         platform_user_directory=None,
+        platform_owner_directory=None,
         platform_audit_access=None,
         **_clear_iean_context_kwargs(),
     )
@@ -1524,6 +1557,7 @@ def set_rls_auth_challenge_context(session: Session, token_hash: str) -> dict[st
         auth_throttle_email_key_hash=None,
         auth_throttle_ip_key_hash=None,
         platform_user_directory=None,
+        platform_owner_directory=None,
         platform_audit_access=None,
         **_clear_iean_context_kwargs(),
     )
@@ -1549,6 +1583,7 @@ def set_rls_auth_throttle_context(session: Session, key_hashes: Iterable[str]) -
         auth_throttle_email_key_hash=email_key,
         auth_throttle_ip_key_hash=ip_key,
         platform_user_directory=None,
+        platform_owner_directory=None,
         platform_audit_access=None,
         **_clear_iean_context_kwargs(),
     )
@@ -1576,6 +1611,7 @@ def set_rls_workspace_context(session: Session, user_id: int, workspace_id: int)
         user_id=user_id,
         workspace_id=workspace_id,
         platform_user_directory=None,
+        platform_owner_directory=None,
         platform_audit_access=None,
         **_clear_bootstrap_kwargs(),
         **_clear_iean_context_kwargs(),
@@ -1607,6 +1643,7 @@ def set_rls_api_client_credential_context(session: Session, credential_hash: str
         api_client_credential_hash=credential_hash,
         api_client_id=None,
         platform_user_directory=None,
+        platform_owner_directory=None,
         platform_audit_access=None,
         market_environment_state_write=None,
         iean_invitation_token_hash=None,
@@ -1646,6 +1683,7 @@ def set_rls_api_client_workspace_context(
         auth_throttle_ip_key_hash=None,
         api_client_credential_hash=None,
         platform_user_directory=None,
+        platform_owner_directory=None,
         platform_audit_access=None,
         market_environment_state_write=None,
         iean_invitation_token_hash=None,
@@ -1678,6 +1716,7 @@ def set_rls_iean_invitation_token_context(session: Session, token_hash: str) -> 
         auth_throttle_email_key_hash=None,
         auth_throttle_ip_key_hash=None,
         platform_user_directory=None,
+        platform_owner_directory=None,
         platform_audit_access=None,
         iean_invitation_token_hash=token_hash,
         iean_session_token_hash=None,
@@ -1704,6 +1743,7 @@ def set_rls_iean_session_token_context(session: Session, token_hash: str) -> dic
         auth_throttle_email_key_hash=None,
         auth_throttle_ip_key_hash=None,
         platform_user_directory=None,
+        platform_owner_directory=None,
         platform_audit_access=None,
         iean_invitation_token_hash=None,
         iean_session_token_hash=token_hash,
@@ -1728,6 +1768,7 @@ def set_rls_iean_invitation_scope(
         workspace_id=None,
         session_token_hash=None,
         platform_user_directory=None,
+        platform_owner_directory=None,
         platform_audit_access=None,
         **_clear_bootstrap_kwargs(),
         iean_invitation_token_hash=None,
@@ -1753,6 +1794,7 @@ def set_rls_iean_session_scope(
         workspace_id=None,
         session_token_hash=None,
         platform_user_directory=None,
+        platform_owner_directory=None,
         platform_audit_access=None,
         **_clear_bootstrap_kwargs(),
         iean_invitation_token_hash=None,
@@ -1777,6 +1819,7 @@ def set_rls_iean_request_scope(
         workspace_id=None,
         session_token_hash=None,
         platform_user_directory=None,
+        platform_owner_directory=None,
         platform_audit_access=None,
         **_clear_bootstrap_kwargs(),
         iean_invitation_token_hash=None,

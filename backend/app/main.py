@@ -96,6 +96,7 @@ from app.api.routes.billing_v2 import router as billing_v2_router
 from app.api.routes.billing_v2 import paddle_webhook_compat_router
 from app.api.routes.entitlements_v2 import router as entitlements_v2_router
 from app.api.routes.platform import router as platform_router
+from app.api.routes.platform_owner_control_v1 import router as platform_owner_control_v1_router
 from app.api.routes.claim_disputes import router as claim_disputes_router
 from app.api.routes.dashboard import router as dashboard_router
 from app.api.routes import workspace_members
@@ -794,6 +795,7 @@ if bool(getattr(settings, "TTL_BILLING_V1_COMPATIBILITY_ENABLED", False)):
 app.include_router(billing_v2_router, prefix="/api")
 app.include_router(entitlements_v2_router, prefix="/api")
 app.include_router(platform_router, prefix="/api")
+app.include_router(platform_owner_control_v1_router, prefix="/api")
 app.include_router(claim_disputes_router, prefix="/api")
 app.include_router(dashboard_router, prefix="/api")
 app.include_router(public.router, prefix="/api")

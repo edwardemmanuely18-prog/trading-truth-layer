@@ -9,6 +9,16 @@ on:
       - "backend/sql/billing_v2/batch_2_4_4_b1/02_allow_revoked_membership_reinvitation.sql"
       - "backend/app/api/routes/members_v2.py"
       - "backend/app/api/routes/roles_v2.py"
+      - "backend/app/api/platform_owner_deps.py"
+      - "backend/app/api/routes/platform_owner_control_v1.py"
+      - "backend/app/core/rls_context.py"
+      - "backend/app/services/platform_owner_control_v1/**"
+      - "backend/tests/test_platform_owner_control_v1_contract.py"
+      - "backend/app/main.py"
+      - "frontend/src/app/internal/owner/**"
+      - "frontend/src/components/platform-owner/**"
+      - "frontend/src/lib/platform-owner-control-api.ts"
+      - "frontend/tests/platformOwnerControlCentre.source.regression.mjs"
       - "backend/app/schemas/administration_v2_members.py"
       - "backend/app/services/administration_v2/**"
       - "backend/app/services/authorization_v2/member_access_resolver.py"
@@ -63,6 +73,7 @@ jobs:
             tests/test_administration_v2_delegated_approval_contract.py \
             tests/test_administration_v2_profile_orm_alignment.py \
             tests/test_administration_v2_foundation_contracts.py
+            tests/test_platform_owner_control_v1_contract.py
 
   frontend-access-governance:
     name: Frontend type-check and access governance lint
@@ -87,6 +98,8 @@ jobs:
         run: node tests/rolesArchivedProfiles.regression.mjs
       - name: Test member invitation prerequisites and error messaging
         run: node tests/membersInvitationPrerequisite.regression.mjs
+      - name: Test platform owner control centre security and read-only views
+        run: node tests/platformOwnerControlCentre.source.regression.mjs
       - name: Lint updated access governance screens and API
         run: |
           npx eslint \
