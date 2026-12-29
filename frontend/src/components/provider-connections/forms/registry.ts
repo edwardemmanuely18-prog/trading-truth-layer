@@ -57,9 +57,6 @@ const DESKTOP_PROVIDERS = new Set([
 
     "trading technologies",
     "tt",
-
-    "interactive brokers desktop",
-    "ibkr desktop",
 ]);
 
 const GATEWAY_PROVIDERS = new Set([
