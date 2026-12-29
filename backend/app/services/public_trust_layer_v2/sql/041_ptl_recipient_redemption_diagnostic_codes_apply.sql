@@ -158,9 +158,6 @@ BEGIN
 END;
 $function$;
 
-COMMENT ON FUNCTION public.ttl_ptl_file_access_grant_insert_guard_v2() IS
- 'Allows exact published-report private grants up to 60 minutes for active allocator registrations verified by documented/registry evidence or a matching immutable maker-checker GRANT_ATTESTED event.';
-
 REVOKE ALL PRIVILEGES ON FUNCTION public.ttl_ptl_consume_recipient_file_grant_v2(text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.ttl_ptl_consume_recipient_file_grant_v2(text,text) TO ttl_app_runtime;
 COMMENT ON FUNCTION public.ttl_ptl_consume_recipient_file_grant_v2(text,text) IS
