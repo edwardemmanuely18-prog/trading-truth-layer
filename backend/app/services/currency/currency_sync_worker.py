@@ -14,6 +14,13 @@ from pathlib import Path
 from typing import Any
 
 from dotenv import load_dotenv
+
+BACKEND_ROOT = Path(__file__).resolve().parents[3]
+# Load the dedicated worker's local environment before importing app.core.db.
+# This does not override process-level values and the writer URL is still read
+# only from CURRENCY_SYNC_DATABASE_URL.
+load_dotenv(BACKEND_ROOT / ".env", override=False)
+
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
@@ -27,7 +34,6 @@ from app.services.currency.currency_synchronization_service import (
 )
 
 logger = logging.getLogger("ttl.currency_sync")
-BACKEND_ROOT = Path(__file__).resolve().parents[3]
 
 
 def _utc_now() -> datetime:
