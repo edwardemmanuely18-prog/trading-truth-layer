@@ -10,6 +10,7 @@ export type PlatformOwnerAccess = {
 };
 
 export type PlatformOwnerWorkspaceSummary = {
+  membership_id: number;
   workspace_id: number;
   workspace_name: string;
   is_internal: boolean;
