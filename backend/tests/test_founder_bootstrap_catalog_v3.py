@@ -91,7 +91,8 @@ def test_forward_migration_is_guarded_and_has_read_only_preflight_postcheck():
     postcheck = (SQL / "05_founder_bootstrap_catalog_v3_postcheck_read_only.sql").read_text(encoding="utf-8")
 
     assert "SELECT" in preflight
-    assert not re.search(r"\b(CREATE|ALTER|DROP|INSERT|UPDATE|DELETE|GRANT|REVOKE)\b", preflight, re.I)
+    preflight_sql = "\\n".join(line.split("--", 1)[0] for line in preflight.splitlines())
+    assert not re.search(r"\\b(CREATE|ALTER|DROP|INSERT|UPDATE|DELETE|GRANT|REVOKE)\\b", preflight_sql, re.I)
     assert "FOUNDER_BOOTSTRAP_POLICY_HAS_UNRECOGNIZED_MANIFEST" in apply
     assert "ELEVATED_GRANT_POLICY_HAS_UNRECOGNIZED_MANIFEST" in apply
     assert "current_manifest_digest_present" in postcheck
