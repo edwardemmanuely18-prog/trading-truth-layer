@@ -496,7 +496,7 @@ def get_platform_user(
         {"user_id": user_id},
     )
     _audit_read(
-        db, owner, "user_detail", entity_id=str(user_id),
+        db, owner, "user_detail", entity_id="directory",
         metadata={"view": "user_profile", "workspace_count": len(memberships)},
     )
     return {"user": identity[0], "memberships": memberships, "read_only": True}
