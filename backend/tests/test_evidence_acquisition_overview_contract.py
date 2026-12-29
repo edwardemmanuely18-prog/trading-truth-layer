@@ -260,3 +260,65 @@ def test_diagnostics_reads_engine_health_shapes_without_provider_probes():
     assert snapshot["health_check_counts"]["healthy"] == 1
     assert desktop.health_calls == 2  # one bridge health read and one diagnostics read
     assert financial.health_calls == 2
+
+
+def test_sources_endpoint_matches_short_persisted_mt5_identity_to_catalogue_entry(monkeypatch):
+    projection = {
+        "provider_definitions": [
+            {
+                "name": "MetaTrader 5",
+                "engine": "desktop_trading",
+                "provider_type": "Trading provider",
+                "catalogue_registered": True,
+                "registry_registered": False,
+                "engine_registry_registered": True,
+                "certified": False,
+                "registry_state": "catalogue_only",
+            },
+            {
+                "name": "cTrader",
+                "engine": "desktop_trading",
+                "provider_type": "Trading provider",
+                "catalogue_registered": True,
+                "registry_registered": False,
+                "engine_registry_registered": True,
+                "certified": False,
+                "registry_state": "catalogue_only",
+            },
+        ],
+        "workspace_connections": [
+            {
+                "engine": "desktop_trading_engine",
+                "provider": "mt5",
+                "configured_connections": 1,
+                "connected_connections": 1,
+                "healthy_connections": 1,
+                "verified_connections": 1,
+                "synchronization_count": 4,
+                "successful_synchronizations": 1,
+                "failed_synchronizations": 3,
+                "evidence_packages": 1,
+            },
+        ],
+    }
+    monkeypatch.setattr(
+        evidence_acquisition,
+        "_workspace_projection",
+        lambda workspace_id, *, service, db: projection,
+    )
+
+    endpoint = getattr(
+        evidence_acquisition.sources,
+        "__wrapped__",
+        evidence_acquisition.sources,
+    )
+    result = endpoint(workspace_id=41, service=object(), db=object())
+    by_name = {item["name"]: item for item in result}
+
+    assert by_name["MetaTrader 5"]["configured_connections"] == 1
+    assert by_name["MetaTrader 5"]["connected_connections"] == 1
+    assert by_name["MetaTrader 5"]["healthy_connections"] == 1
+    assert by_name["MetaTrader 5"]["successful_synchronizations"] == 1
+    assert by_name["MetaTrader 5"]["evidence_packages"] == 1
+    assert by_name["cTrader"]["configured_connections"] == 0
+    assert by_name["cTrader"]["state"] == "not_configured"
