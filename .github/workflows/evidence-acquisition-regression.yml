@@ -114,6 +114,7 @@ jobs:
         run: |
           python -m pytest \
             tests/test_evidence_acquisition_overview_contract.py \
+            tests/gateway_engine/test_ibkr_adapter_contract.py \
             tests/test_shared_acquisition_evidence_resolution_v2.py \
             tests/provider_connections/test_workspace_connection_summary_readonly.py \
             tests/provider_connections/test_desktop_agent_binding.py \
