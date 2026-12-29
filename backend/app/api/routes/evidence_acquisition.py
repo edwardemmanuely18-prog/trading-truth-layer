@@ -439,7 +439,6 @@ def diagnostics(
     snapshot = service.diagnostics()
     projection = _workspace_projection(workspace_id, service=service, db=db)
     connections = projection.get("workspace_connections", [])
-    definitions = projection.get("provider_definitions", [])
 
     def sum_connections(field: str) -> int:
         return sum(int(row.get(field) or 0) for row in connections)
@@ -537,6 +536,13 @@ def diagnostics(
     current_workspace_connections = sum_connections("configured_connections")
     current_workspace_healthy = sum_connections("healthy_connections")
     current_workspace_verified = sum_connections("verified_connections")
+    successful_synchronization_coverage = sum(
+        min(
+            int(row.get("successful_synchronizations") or 0),
+            int(row.get("configured_connections") or 0),
+        )
+        for row in configured_rows
+    )
     if active_synchronizations > 0:
         synchronization_status = "running"
     elif synchronization_attempts == 0:
@@ -545,7 +551,7 @@ def diagnostics(
         current_workspace_connections > 0
         and current_workspace_healthy >= current_workspace_connections
         and current_workspace_verified >= current_workspace_connections
-        and successful_synchronizations >= current_workspace_connections
+        and successful_synchronization_coverage >= current_workspace_connections
     ):
         # Historical failed attempts remain visible in the detail, but a
         # complete successful retry with all current connections healthy and
@@ -627,6 +633,7 @@ def diagnostics(
         "synchronization_attempts": synchronization_attempts,
         "successful_synchronizations": successful_synchronizations,
         "failed_synchronizations": failed_synchronizations,
+        "successful_synchronization_connection_coverage": successful_synchronization_coverage,
         "active_synchronizations": active_synchronizations,
         "configured_provider_groups": configured_groups,
         "certified_provider_groups": certified_groups,
