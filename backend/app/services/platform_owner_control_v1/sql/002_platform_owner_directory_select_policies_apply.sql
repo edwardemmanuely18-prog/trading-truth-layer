@@ -3,13 +3,7 @@
 -- browser session, MFA, workspace-1 founder bootstrap and active V2 owner baseline.
 -- No existing tenant policy is modified and no data is changed.
 
-DO $$
-BEGIN
-    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ttl_app_runtime') THEN
-        RAISE EXCEPTION 'ttl_app_runtime role is missing';
-    END IF;
-END $$;
-
+-- Preflight separately verifies that ttl_app_runtime exists before applying.
 DROP POLICY IF EXISTS ttl_platform_owner_directory_workspaces_select_v1 ON public.workspaces;
 CREATE POLICY ttl_platform_owner_directory_workspaces_select_v1
     ON public.workspaces FOR SELECT TO ttl_app_runtime
