@@ -262,6 +262,7 @@ def list_recipient_registrations(db: Session, *, workspace_id: int) -> dict[str,
                 "created_at": event.created_at.isoformat() if event.created_at else None,
             } for event in registration_events],
             "event_chain_integrity": "VERIFIED",
+            "event_count": len(registration_events),
         })
     return {"items": items, "count": len(items), "workspace_id": workspace_id}
 
