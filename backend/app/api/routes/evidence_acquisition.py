@@ -542,6 +542,7 @@ def diagnostics(
     current_workspace_connections = sum_connections("configured_connections")
     current_workspace_healthy = sum_connections("healthy_connections")
     current_workspace_verified = sum_connections("verified_connections")
+    current_workspace_failed = sum_connections("failed_connections")
     successful_synchronization_coverage = sum(
         1
         for row in configured_rows
@@ -555,6 +556,7 @@ def diagnostics(
         current_workspace_connections > 0
         and current_workspace_healthy >= current_workspace_connections
         and current_workspace_verified >= current_workspace_connections
+        and current_workspace_failed == 0
         and successful_synchronization_coverage >= configured_groups
     ):
         # Historical failed attempts remain visible in the detail, but a
