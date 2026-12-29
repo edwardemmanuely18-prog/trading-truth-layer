@@ -139,6 +139,8 @@ def test_hosted_desktop_runtime_rejects_missing_or_loopback_customer_agents(
         "interactive_brokers",
         "IBKR",
         "IBKR Gateway",
+        "IBKR Desktop",
+        "Interactive Brokers Desktop",
         "TWS",
         "Trader Workstation",
     ],
