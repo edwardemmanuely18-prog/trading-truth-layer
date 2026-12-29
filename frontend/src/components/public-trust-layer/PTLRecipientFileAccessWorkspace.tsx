@@ -144,14 +144,11 @@ export default function PTLRecipientFileAccessWorkspace({ workspaceId }: Props) 
   );
   const reportsPerPage = 4;
   const totalReportPages = Math.max(1, Math.ceil(reports.length / reportsPerPage));
+  const safeReportPage = Math.min(reportPage, totalReportPages);
   const visibleReports = useMemo(
-    () => reports.slice((reportPage - 1) * reportsPerPage, reportPage * reportsPerPage),
-    [reports, reportPage],
+    () => reports.slice((safeReportPage - 1) * reportsPerPage, safeReportPage * reportsPerPage),
+    [reports, safeReportPage],
   );
-
-  useEffect(() => {
-    setReportPage((current) => Math.min(current, totalReportPages));
-  }, [totalReportPages]);
 
   const run = async (label: string, operation: () => Promise<void>) => {
     setSubmitting(true);
@@ -300,14 +297,14 @@ export default function PTLRecipientFileAccessWorkspace({ workspaceId }: Props) 
             <div className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-[10px] text-slate-500">
-                  Showing {(reportPage - 1) * reportsPerPage + 1}–{Math.min(reportPage * reportsPerPage, reports.length)} of {reports.length} reports
+                  Showing {(safeReportPage - 1) * reportsPerPage + 1}–{Math.min(safeReportPage * reportsPerPage, reports.length)} of {reports.length} reports
                 </p>
                 <div className="flex items-center gap-2">
-                  <button type="button" className={buttonClass} onClick={() => setReportPage((page) => Math.max(1, page - 1))} disabled={reportPage <= 1}>
+                  <button type="button" className={buttonClass} onClick={() => setReportPage(Math.max(1, safeReportPage - 1))} disabled={safeReportPage <= 1}>
                     Previous
                   </button>
-                  <span className="text-[10px] tabular-nums text-slate-500">Page {reportPage} of {totalReportPages}</span>
-                  <button type="button" className={buttonClass} onClick={() => setReportPage((page) => Math.min(totalReportPages, page + 1))} disabled={reportPage >= totalReportPages}>
+                  <span className="text-[10px] tabular-nums text-slate-500">Page {safeReportPage} of {totalReportPages}</span>
+                  <button type="button" className={buttonClass} onClick={() => setReportPage(Math.min(totalReportPages, safeReportPage + 1))} disabled={safeReportPage >= totalReportPages}>
                     Next
                   </button>
                 </div>
