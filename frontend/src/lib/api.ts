@@ -5338,6 +5338,7 @@ export interface EvidenceAcquisitionDiagnostics {
         component: string;
         status: string;
         checked_at: string | null;
+        detail?: string;
     }>;
     health_check_counts: {
         total: number;
@@ -5346,6 +5347,31 @@ export interface EvidenceAcquisitionDiagnostics {
         unhealthy: number;
         unknown: number;
     };
+    workspace_id?: number;
+    workspace_summary?: {
+        configured_connections: number;
+        connected_connections: number;
+        healthy_connections: number;
+        verified_connections: number;
+        synchronization_attempts: number;
+        successful_synchronizations: number;
+        failed_synchronizations: number;
+        active_synchronizations: number;
+        configured_provider_groups: number;
+        certified_provider_groups: number;
+    };
+    workspace_engine_checks?: Array<{
+        engine: "desktop" | "gateway" | "financial";
+        component: string;
+        status: string;
+        registered: boolean;
+        runtime_healthy: boolean;
+        configured_connections: number;
+        connected_connections: number;
+        healthy_connections: number;
+        verified_connections: number;
+        detail: string;
+    }>;
 }
 
 /* -----------------------------------------------------------
