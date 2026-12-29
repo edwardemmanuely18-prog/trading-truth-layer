@@ -399,3 +399,35 @@ def test_private_recipient_download_separates_credentials_from_integrity_and_pub
     assert "PTL recipient download failed: stage=%s error_type=%s" in route
     assert "ptl_recipient_file_credentials_unavailable" in route
     assert "ptl_recipient_file_integrity_unavailable" in route
+
+
+def test_approver_attested_sql_guards_are_workspace_scoped_for_request_grant_and_redemption():
+    sql_dir = BACKEND_ROOT / "app/services/public_trust_layer_v2/sql"
+    request_apply = (sql_dir / "040_ptl_private_request_attestation_guard_apply.sql").read_text()
+    distribution_apply = (sql_dir / "038_ptl_private_distribution_attestation_60m_apply.sql").read_text()
+
+    request_fn = request_apply[
+        request_apply.index("CREATE OR REPLACE FUNCTION public.ttl_ptl_file_access_request_insert_guard_v2"):
+        request_apply.index("COMMENT ON FUNCTION public.ttl_ptl_file_access_request_insert_guard_v2")
+    ]
+    grant_fn = distribution_apply[
+        distribution_apply.index("CREATE OR REPLACE FUNCTION public.ttl_ptl_file_access_grant_insert_guard_v2"):
+        distribution_apply.index("CREATE OR REPLACE FUNCTION public.ttl_ptl_consume_recipient_file_grant_v2")
+    ]
+    consume_fn = distribution_apply[
+        distribution_apply.index("CREATE OR REPLACE FUNCTION public.ttl_ptl_consume_recipient_file_grant_v2"):
+        distribution_apply.index("COMMENT ON FUNCTION public.ttl_ptl_file_access_grant_insert_guard_v2")
+    ]
+
+    for function in (request_fn, grant_fn, consume_fn):
+        assert "APPROVER_ATTESTED" in function
+        assert "APPROVER_ATTESTATION" in function
+        assert "GRANT_ATTESTED" in function
+        assert "attestation.workspace_id=rr.workspace_id" in function
+        assert "attestation.registration_id=rr.registration_id" in function
+        assert "attestation.actor_user_id=rr.verified_by_user_id" in function
+        assert "attestation.actor_user_id<>rr.created_by_user_id" in function
+        assert "attestation.evidence_reference=rr.evidence_reference" in function
+        assert "attestation.evidence_version=rr.version_number" in function
+        assert "attestation.evidence_sha256=rr.evidence_sha256" in function
+        assert "workspace_id=1" not in function
