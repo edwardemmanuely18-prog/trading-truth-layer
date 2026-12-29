@@ -2,7 +2,7 @@ export type ClaimLifecycleAction = "verify" | "publish" | "lock";
 
 export type ClaimLifecycleAuthorization = {
   membership_status: string;
-  domain_access: Record<string, string>;
+  domain_access: { claim_operations?: string };
   elevated_actions: Array<[string, string]>;
   resource_domain_access: Array<{
     domain: string;
