@@ -2,6 +2,8 @@
 -- Adds internal-only denial reason codes to the SECURITY DEFINER redemption
 -- function. Public responses remain generic and no bearer material is logged.
 BEGIN;
+SET LOCAL lock_timeout='5s';
+SET LOCAL statement_timeout='30s';
 
 DO $preflight$
 DECLARE
@@ -22,6 +24,8 @@ BEGIN
     END IF;
 END;
 $preflight$;
+
+SET LOCAL ROLE ttl_ptl_file_access_definer;
 
 CREATE OR REPLACE FUNCTION public.ttl_ptl_consume_recipient_file_grant_v2(p_recipient_file_token text, p_recipient_reference text)
  RETURNS jsonb
@@ -157,6 +161,8 @@ BEGIN
     );
 END;
 $function$;
+
+RESET ROLE;
 
 REVOKE ALL PRIVILEGES ON FUNCTION public.ttl_ptl_consume_recipient_file_grant_v2(text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.ttl_ptl_consume_recipient_file_grant_v2(text,text) TO ttl_app_runtime;
