@@ -20,6 +20,9 @@ ECB_DAILY_XML_URL = (
 ECB_HIST_90D_XML_URL = (
     "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-hist-90d.xml"
 )
+# The current ECB reference-rate snapshot comprises 30 rows, including EUR.
+# Incomplete expected-day snapshots must never be accepted as successful refreshes.
+MIN_COMPLETE_ECB_SNAPSHOT_ROWS = 30
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,6 +86,14 @@ class CurrencyRateSyncService:
                 "ECB history feed does not contain the latest publication expected "
                 f"by the TARGET calendar (expected={expected_date.isoformat()}, "
                 f"latest_seen={latest_seen.isoformat()})."
+            )
+        expected_snapshot_rows = len(snapshots[expected_date])
+        if expected_snapshot_rows < MIN_COMPLETE_ECB_SNAPSHOT_ROWS:
+            raise ValueError(
+                "ECB expected publication snapshot is incomplete: "
+                f"publication_date={expected_date.isoformat()}, "
+                f"rows={expected_snapshot_rows}, "
+                f"minimum={MIN_COMPLETE_ECB_SNAPSHOT_ROWS}."
             )
 
         rows_received = sum(len(rates) for rates in snapshots.values())
