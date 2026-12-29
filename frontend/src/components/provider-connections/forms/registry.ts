@@ -66,6 +66,8 @@ const GATEWAY_PROVIDERS = new Set([
     "ibkr",
     "interactive brokers gateway",
     "ibkr gateway",
+    "interactive brokers desktop",
+    "ibkr desktop",
     "ibkr desktop",
 
     "interactive brokers gateway",
