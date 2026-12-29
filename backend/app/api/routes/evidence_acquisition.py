@@ -490,28 +490,40 @@ def diagnostics(
         runtime_check = runtime_engine_checks.get(bucket, {})
         runtime_registered = bool(runtime_check.get("registered"))
         runtime_healthy = bool(runtime_check.get("healthy"))
-        if runtime_registered:
-            status = "healthy" if runtime_healthy else "attention"
-        elif configured > 0:
-            # Persisted, verified/connected workspace records remain visible
-            # even if this particular API process has not registered an engine.
-            status = "workspace_configured"
+        if configured == 0:
+            workspace_status = "not_registered"
+        elif (
+            connected >= configured
+            and healthy_connections >= configured
+            and verified >= configured
+        ):
+            workspace_status = "healthy"
+        elif connected > 0 or healthy_connections > 0 or verified > 0:
+            workspace_status = "degraded"
         else:
-            status = "not_registered"
+            workspace_status = "configured"
 
         workspace_engine_checks.append({
             "engine": bucket,
             "component": title,
-            "status": status,
+            # Workspace status is derived only from persisted connection rows.
+            # Process-local engine registration is exposed independently.
+            "status": workspace_status,
             "registered": runtime_registered,
             "runtime_healthy": runtime_healthy,
+            "runtime_status": (
+                "healthy" if runtime_registered and runtime_healthy
+                else "attention" if runtime_registered
+                else "not_registered"
+            ),
             "configured_connections": configured,
             "connected_connections": connected,
             "healthy_connections": healthy_connections,
             "verified_connections": verified,
             "detail": (
-                f"{'Runtime registered and healthy' if runtime_registered and runtime_healthy else 'Runtime registration needs attention' if runtime_registered else 'No process-local engine registration;'} "
-                f"{configured} configured, {connected} connected, {verified} verified and {healthy_connections} healthy workspace connections."
+                f"{configured} configured, {connected} connected, "
+                f"{verified} verified and {healthy_connections} healthy workspace connections. "
+                f"Process runtime: {'registered and healthy' if runtime_registered and runtime_healthy else 'registered but needs attention' if runtime_registered else 'not registered'}."
             ),
         })
 
@@ -590,12 +602,11 @@ def diagnostics(
     snapshot["health_check_counts"] = {
         "total": len(statuses),
         "healthy": sum(status in {"healthy", "success", "ready"} for status in statuses),
-        "degraded": sum(status in {"degraded", "partial", "attention", "running", "workspace_configured"} for status in statuses),
+        "degraded": sum(status in {"degraded", "partial", "attention"} for status in statuses),
         "unhealthy": sum(status in {"unhealthy", "failed", "error"} for status in statuses),
-        "unknown": sum(status not in {
-            "healthy", "success", "ready", "degraded", "partial", "attention",
-            "running", "workspace_configured", "unhealthy", "failed", "error",
-        } for status in statuses),
+        "informational": sum(status in {"running", "configured", "not_registered", "not_applicable"} for status in statuses),
+        "not_recorded": sum(status == "not_recorded" for status in statuses),
+        "unknown": sum(status == "unknown" for status in statuses),
     }
     snapshot["workspace_summary"] = {
         "configured_connections": sum_connections("configured_connections"),
