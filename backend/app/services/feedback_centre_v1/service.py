@@ -761,6 +761,25 @@ def create_customer_feedback_attachment_intent(
     opaque_storage_key = (
         f"feedback/quarantine/{workspace_id}/{feedback_id}/{attachment_id}"
     )
+
+    # Reserve declared bytes before creating the upload intent. The intent's
+    # stable UUID is also the quota idempotency identity, so retries cannot
+    # reserve the same pending upload twice.
+    from app.services.entitlements_v2.storage import reserve_storage_bytes
+
+    storage_reservation = reserve_storage_bytes(
+        db,
+        workspace_id=workspace_id,
+        byte_length=intent.byte_length,
+        idempotency_key=f"feedback-attachment:{attachment_id}",
+        operation_key="feedback.attachment.retained_upload",
+        operation_reference=str(attachment_id),
+        actor_user_id=user_id,
+        ttl_seconds=1800,
+    )
+    if storage_reservation.get("reservation_status") != "reserved":
+        raise FeedbackAttachmentConflict("FEEDBACK_ATTACHMENT_STORAGE_QUOTA_RESERVATION_NOT_OPEN")
+
     attachment = FeedbackAttachmentV1(
         attachment_id=attachment_id,
         feedback_id=feedback_id,
