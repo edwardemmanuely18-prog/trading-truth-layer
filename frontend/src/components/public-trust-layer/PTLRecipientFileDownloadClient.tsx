@@ -101,10 +101,8 @@ export default function PTLRecipientFileDownloadClient() {
       return;
     }
 
-    // Keep credentials only in component memory. Clear the fields before the
-    // request and never place bearer material in a URL, cookie or web storage.
-    setRecipientFileToken("");
-    setRecipientReference("");
+    // Keep the credentials in component memory until the outcome is known.
+    // They remain out of URLs, cookies and persistent browser storage.
     setStatus("loading");
     setMessage("Validating recipient credentials and retrieving the authorized file…");
 
@@ -124,14 +122,20 @@ export default function PTLRecipientFileDownloadClient() {
 
       if (!response.ok) {
         setStatus("error");
-        setMessage(failureMessage(response.status));
+        setMessage(
+          response.status === 404
+            ? `${failureMessage(response.status)} The fields remain populated in this page so the issuer can verify the exact issued credential; no successful redemption was recorded.`
+            : failureMessage(response.status),
+        );
         return;
       }
 
       const file = await response.blob();
       if (!file.size) {
+        setRecipientFileToken("");
+        setRecipientReference("");
         setStatus("error");
-        setMessage("The authorized file response was empty. Contact the issuer; do not repeatedly retry the same one-time credential.");
+        setMessage("The authorized file response was empty. The credentials have been cleared because the server may have completed redemption. Contact the issuer before requesting another grant.");
         return;
       }
 
@@ -146,11 +150,15 @@ export default function PTLRecipientFileDownloadClient() {
       anchor.remove();
       window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
 
+      setRecipientFileToken("");
+      setRecipientReference("");
       setStatus("success");
       setMessage("The authorized file was returned and the one-time grant was redeemed. The credential fields have been cleared.");
     } catch {
+      setRecipientFileToken("");
+      setRecipientReference("");
       setStatus("error");
-      setMessage("The browser could not confirm the download response. Do not retry repeatedly: the one-time grant may have been redeemed. Contact the issuer to check the access register.");
+      setMessage("The browser could not confirm the download response. The credentials have been cleared because the one-time grant may have been redeemed. Contact the issuer to check the access register.");
     }
   }
 
