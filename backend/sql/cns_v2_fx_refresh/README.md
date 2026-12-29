@@ -77,3 +77,13 @@ Before enabling the scheduled production job:
 The scheduled job runs only from the default `main` branch. Running
 workflow_dispatch from a feature branch runs regressions only; it cannot write
 to production. Do not merge or deploy a branch with failing focused checks.
+
+
+## Triggering the isolated acceptance run
+After the repository Actions secret `CURRENCY_SYNC_ACCEPTANCE_DATABASE_URL`
+has been configured for the dedicated `ttl_currency_writer` connection to
+`cns-fx-refresh-acceptance-20261229`, trigger the acceptance job with a
+small documentation-only push to this implementation branch whose commit
+message contains `[cns-acceptance]`. The acceptance job only runs for that
+exact branch and only reads the acceptance secret. Do not use the production
+`CURRENCY_SYNC_DATABASE_URL` secret for this test.
