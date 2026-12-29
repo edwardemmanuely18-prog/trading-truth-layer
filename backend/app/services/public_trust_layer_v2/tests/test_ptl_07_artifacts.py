@@ -691,6 +691,137 @@ def test_allocator_relationship_matrix_includes_only_current_active_subject_link
     assert result[0]["relationship_type"] == "INSTITUTION_MANAGES_FUND"
     assert result[0]["related_subject_name"] == "Fund 1"
 
+
+def _run_bundle_builder_for_test(monkeypatch, *, recipient_access_ready: bool = False):
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    import hashlib
+    import io
+    import json
+    import zipfile
+    from app.services.public_trust_layer_v2.services import artifact_service
+
+    content = b"%PDF-1.7\nPTL test artifact"
+    created_at = datetime(2026, 12, 1, 10, 30, tzinfo=timezone.utc)
+    row = SimpleNamespace(
+        workspace_id=1,
+        artifact_id=uuid4(),
+        artifact_version=3,
+        artifact_type="ALLOCATOR_DUE_DILIGENCE_REPORT",
+        artifact_status="GENERATED_INTERNAL_PREVIEW",
+        external_access_enabled=False,
+        publication_authorized=False,
+        intended_audience="ALLOCATOR",
+        purpose_code="ALLOCATOR_DUE_DILIGENCE",
+        classification="CONFIDENTIAL",
+        integrity_artifact_id=uuid4() if recipient_access_ready else None,
+        integrity_manifest_sha256="b" * 64 if recipient_access_ready else None,
+        media_type="application/pdf",
+        file_name="allocator-report-v3.pdf",
+        storage_key="ptl/test/allocator-report-v3.pdf",
+        content_sha256=hashlib.sha256(content).hexdigest(),
+        byte_length=len(content),
+        created_at=created_at,
+        title="Allocator report",
+        source_lineage_json={
+            "sources": [{
+                "source_ref": "Canonical claim CLM-061 v2",
+                "source_domain": "CLAIM_OPERATIONS_UCS",
+                "object_type": "LOCKED_PUBLIC_CLAIM_VERSION",
+                "source_version": "2",
+                "source_snapshot_ref": "ucs-v2:61:2",
+                "content_sha256": "a" * 64,
+                "scope": "2026",
+                "relationship": "SELECTED_REPORT_INPUT",
+                "captured_at": created_at,
+            }]
+        },
+        scope_json={"claim_count": 1},
+    )
+
+    class Query:
+        def filter(self, *_args, **_kwargs):
+            return self
+        def first(self):
+            return row
+
+    class FakeDB:
+        def query(self, *_args, **_kwargs):
+            return Query()
+
+    monkeypatch.setattr(artifact_service, "_revalidate_restricted_sources", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(artifact_service, "read_ptl_artifact_bytes", lambda *_args, **_kwargs: content)
+    monkeypatch.setattr(artifact_service, "_storage", lambda: object())
+
+    result = artifact_service._build_bundle(
+        db=FakeDB(),
+        workspace_id=1,
+        included=[SimpleNamespace(artifact_id=row.artifact_id, artifact_version=row.artifact_version)],
+        artifact_id=uuid4(),
+        artifact_version=1,
+        recipient_access_ready=recipient_access_ready,
+    )
+    bundle_bytes, storage_key, lineage, scope, title = result
+    with zipfile.ZipFile(io.BytesIO(bundle_bytes), "r") as archive:
+        manifest_bytes = archive.read("MANIFEST.json")
+        checksum_bytes = archive.read("MANIFEST.sha256")
+        manifest = json.loads(manifest_bytes)
+        artifact_file = next(name for name in archive.namelist() if name.startswith("artifacts/"))
+        assert hashlib.sha256(archive.read(artifact_file)).hexdigest() == row.content_sha256
+    assert checksum_bytes.decode("ascii") == f"{hashlib.sha256(manifest_bytes).hexdigest()}  MANIFEST.json\n"
+    assert lineage["snapshot_sha256"] == hashlib.sha256(manifest_bytes).hexdigest()
+    assert scope["artifact_count"] == 1
+    assert title == "PTL Evidence Bundle — 1 artifacts"
+    return manifest, archive.namelist(), lineage, scope
+
+
+def test_evidence_bundle_contains_structured_provenance_capture_and_integrity_indexes(monkeypatch) -> None:
+    manifest, names, lineage, scope = _run_bundle_builder_for_test(monkeypatch)
+
+    assert manifest["manifest_schema"] == "PTL_EVIDENCE_DOSSIER_1.1"
+    assert manifest["publication_authorized"] is False
+    assert manifest["external_access_enabled"] is False
+    assert manifest["dossier"]["artifact_count"] == 1
+    assert len(manifest["provenance_index"]) == 1
+    assert manifest["provenance_index"][0]["source_domain"] == "CLAIM_OPERATIONS_UCS"
+    assert any(item["event"] == "ARTIFACT_INCLUDED" for item in manifest["capture_chronology"])
+    assert any(item["event"] == "SOURCE_CAPTURE_RECORDED" for item in manifest["capture_chronology"])
+    integrity = manifest["integrity_manifest"]
+    assert integrity["algorithm"] == "SHA-256"
+    assert integrity["entries"][0]["sha256"]
+    assert integrity["entries"][0]["byte_length"] > 0
+    assert "MANIFEST.json" in names
+    assert "MANIFEST.sha256" in names
+    assert "CLAIM_OPERATIONS_UCS" in str(lineage["sources"])
+    assert scope["recipient_access_ready"] is False
+
+
+def test_recipient_ready_evidence_bundle_excludes_source_level_internal_lineage(monkeypatch) -> None:
+    manifest, names, lineage, scope = _run_bundle_builder_for_test(
+        monkeypatch, recipient_access_ready=True,
+    )
+
+    assert manifest["recipient_access_ready"] is True
+    assert manifest["provenance_index"] == [{
+        "artifact_file": manifest["contents"][0]["file"],
+        "artifact_type": "ALLOCATOR_DUE_DILIGENCE_REPORT",
+        "artifact_version": 3,
+        "provenance_authority": "PTL_ARTIFACT_INDEX_AND_AIV2",
+        "content_sha256": manifest["contents"][0]["content_sha256"],
+        "aiv2_manifest_sha256": "b" * 64,
+        "source_level_internal_lineage_included": False,
+    }]
+    assert "source_lineage" not in manifest["contents"][0]
+    assert "source_ref" not in str(manifest["provenance_index"])
+    assert "source_snapshot_ref" not in str(manifest)
+    assert "CLAIM_OPERATIONS_UCS" not in str(manifest)
+    assert manifest["integrity_manifest"]["entries"][0]["integrity_authority"] == "AIV2"
+    assert "MANIFEST.sha256" in names
+    assert scope["recipient_access_ready"] is True
+    assert lineage["limitations"]
+    assert "source-level internal lineage remains protected" in " ".join(lineage["limitations"])
+
+
 def test_pdf_source_read_state_release_expunge_and_collect(monkeypatch):
     from app.services.public_trust_layer_v2.services import artifact_service
 
