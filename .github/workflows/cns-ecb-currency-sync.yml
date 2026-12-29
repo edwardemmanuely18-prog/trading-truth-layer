@@ -53,6 +53,7 @@ jobs:
       TTL_DATABASE_SERVICE: api
       APP_ENV: test
       SECRET_KEY: cns-currency-sync-ci-only
+      PYTHONPATH: ${{ github.workspace }}:${{ github.workspace }}/backend
     steps:
       - name: Check out source
         uses: actions/checkout@v4
