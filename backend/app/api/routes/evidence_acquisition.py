@@ -633,7 +633,7 @@ def diagnostics(
         "synchronization_attempts": synchronization_attempts,
         "successful_synchronizations": successful_synchronizations,
         "failed_synchronizations": failed_synchronizations,
-        "successful_synchronization_connection_coverage": successful_synchronization_coverage,
+        "successful_synchronization_provider_group_coverage": successful_synchronization_coverage,
         "active_synchronizations": active_synchronizations,
         "configured_provider_groups": configured_groups,
         "certified_provider_groups": certified_groups,
