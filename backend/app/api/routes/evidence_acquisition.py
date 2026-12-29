@@ -315,6 +315,7 @@ def sources(
 ):
     projection = _workspace_projection(workspace_id, service=service, db=db)
     connections = projection.get("workspace_connections", [])
+    definitions = projection.get("provider_definitions", [])
     def normalized_engine(value: Any) -> str:
         key = str(value or "").strip().lower().replace("-", "_").replace(" ", "_")
         return {
