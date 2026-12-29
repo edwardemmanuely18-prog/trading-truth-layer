@@ -329,7 +329,7 @@ __all__ += [
     "PTLSourceRelationshipObservationV2",
     "PTLEntityDiscoveryDecisionV2",
 ]
-# TTL Task 1 Batch 2 B2-07 â€” ORM mappings for the preinstalled API/dispatch ledgers.
+# TTL Task 1 Batch 2 B2-07 — ORM mappings for the preinstalled API/dispatch ledgers.
 from app.models.api_client_dispatch_v2 import (
     TTLAPIClientV2,
     TTLAPIClientEventV2,
@@ -348,7 +348,7 @@ __all__ += [
     "TTLExternalDispatchAttemptV2",
     "TTLExternalDispatchAttemptEventV2",
 ]
-# TTL Task 1 Batch 2 B2-07 â€” API-client credential ORM registration.
+# TTL Task 1 Batch 2 B2-07 — API-client credential ORM registration.
 from app.models.api_client_credentials_v2 import (
     TTLAPIClientCredentialEventV2,
     TTLAPIClientCredentialV2,
@@ -426,3 +426,7 @@ __all__ += [
     "PTLArtifactAccessGrantV2",
     "PTLArtifactAccessEventV2",
 ]
+
+# Durable ECB currency synchronization audit ledger.
+from app.models.currency_sync_run import CurrencySyncRun
+__all__.append("CurrencySyncRun")
