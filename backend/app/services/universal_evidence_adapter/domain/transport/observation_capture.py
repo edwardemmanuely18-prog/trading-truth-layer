@@ -105,11 +105,6 @@ def capture_point_in_time_observation(
         # before creating RawEvidence; do not silently parse ambiguous values.
         return False
 
-    # Idempotency: a RawEvidence object may pass through a Financial adapter
-    # and later through the UEA synchronizer. Do not re-fingerprint it twice.
-    if custom_fields.get("observation_capture_version") == OBSERVATION_CAPTURE_VERSION:
-        return True
-
     transport = getattr(getattr(evidence, "metadata", None), "transport", None)
     if transport is None:
         return False
