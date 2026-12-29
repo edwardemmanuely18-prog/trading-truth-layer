@@ -378,7 +378,7 @@ export default function PlatformOwnerControlCentre() {
                   <td className="whitespace-nowrap px-4 py-3 tabular-nums">{dateTime(event.created_at_utc)}</td>
                   <td className="px-4 py-3 font-semibold text-slate-900">{resourceLabel(event.metadata?.resource)}</td>
                   <td className="px-4 py-3">{event.actor_id ? "Platform owner #" + event.actor_id : "Unknown actor"}</td>
-                  <td className="px-4 py-3 font-mono text-[11px] text-slate-600">{event.entity_id === "directory" ? "Directory" : event.entity_id === "owner-console" ? "Owner console" : "User reference #" + event.entity_id}</td>
+                  <td className="px-4 py-3 font-mono text-[11px] text-slate-600">{event.entity_id === "owner-console" ? "Owner console" : "Directory"}</td>
                   <td className="px-4 py-3"><Pill value="read recorded" /></td>
                 </tr>
               ))}
