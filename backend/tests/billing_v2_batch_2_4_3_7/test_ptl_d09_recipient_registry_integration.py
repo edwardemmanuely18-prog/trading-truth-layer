@@ -53,7 +53,16 @@ def test_external_grant_issue_requires_independent_attestation_and_exact_workspa
     assert "PTLWorkspaceRecipientRegistrationV2.workspace_id == workspace_id" in issue
     assert 'PTLWorkspaceRecipientRegistrationV2.lifecycle_state.in_(("PENDING_VERIFICATION", "VERIFIED"))' in issue
     assert 'PTLWorkspaceRecipientRegistrationV2.audience_class == snapshot.audience_class' in issue
+    assert 'if candidate_registration.lifecycle_state != "VERIFIED":' in issue
+    assert 'candidate_registration.identity_assurance_level not in {"DOCUMENTED", "REGISTRY_CONFIRMED"}' in issue
+    assert "Verify this registration against an immutable Evidence Registry record" in issue
     assert "attest_recipient_registration_for_grant(" in issue
+    registry_service = _read("backend/app/services/public_trust_layer_v2/services/recipient_registry_service.py")
+    grant_attestation = registry_service.split("def attest_recipient_registration_for_grant(", 1)[1].split("def suspend_recipient_registration(", 1)[0]
+    assert 'if row.lifecycle_state != "VERIFIED":' in grant_attestation
+    assert 'row.identity_assurance_level not in {"DOCUMENTED", "REGISTRY_CONFIRMED"}' in grant_attestation
+    assert 'row.identity_assurance_level = "APPROVER_ATTESTED"' not in grant_attestation
+    assert 'row.lifecycle_state = "VERIFIED"' not in grant_attestation
     assert ".with_for_update(of=PTLWorkspaceRecipientRegistrationV2)" in issue
     assert ".with_for_update()" not in issue.split("candidate_registration = (", 1)[1].split("if candidate_registration is None:", 1)[0]
     assert "recipient_identity_attested is not True" in issue
