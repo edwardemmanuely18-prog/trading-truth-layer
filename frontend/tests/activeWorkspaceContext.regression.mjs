@@ -15,6 +15,8 @@ const home = read("src/app/page.tsx");
 const layout = read("src/app/workspace/[workspaceId]/layout.tsx");
 const navbar = read("src/components/Navbar.tsx");
 const selector = read("src/app/workspaces/select/page.tsx");
+const authProvider = read("src/components/AuthProvider.tsx");
+const logoutButton = read("src/components/LogoutButton.tsx");
 
 let checks = 0;
 function check(condition, message) {
@@ -108,3 +110,27 @@ check(billingConsole.includes('["professional", "firm", "institutional"].include
 check(billingConsole.includes('requestedInterval === "month" || requestedInterval === "year"'), "billing query input is restricted to published monthly and annual intervals");
 
 console.log(`TTL active-workspace context source regression: PASS (${checks} assertions)`);
+
+
+// TTL workspace-selector/logout transition source regression
+check(selector.includes("getMyWorkspaceAuthorizationV2(workspaceId)"), "workspace selection confirms server-side authorization before navigation");
+check(selector.indexOf("await getMyWorkspaceAuthorizationV2(workspaceId)") < selector.indexOf("setStoredActiveWorkspaceId(workspaceId)"), "workspace preference is not changed before authorization succeeds");
+check(selector.includes("navigationStarted = true"), "workspace transition records that navigation has started");
+check(selector.includes("setTransitioning(true)"), "workspace selector enters a dedicated transition state after resolving its destination");
+check(selector.includes("if (transitioning && selectingWorkspaceId !== null)"), "workspace selector replaces its form with the transition surface");
+check(selector.includes("Opening workspace"), "workspace transition gives the user an explicit opening status");
+check(selector.includes("router.replace(destination)"), "workspace selection replaces the selector route instead of returning to it");
+check(selector.includes("if (!navigationStarted) setSelectingWorkspaceId(null)"), "workspace selection only clears its pending state when navigation did not start");
+check(selector.includes("setTransitioning(false)") && selector.includes("setError("), "failed workspace access restores the selector and presents an actionable error");
+check(selector.includes("disabled={selectingWorkspaceId !== null}"), "workspace choices cannot be submitted twice during access confirmation");
+check(authProvider.indexOf("await api.logout()") < authProvider.indexOf("clearAuthenticatedSnapshot(false)"), "logout clears the authenticated snapshot only after server logout succeeds");
+check(authProvider.includes("if (logoutPromiseRef.current) return logoutPromiseRef.current"), "concurrent logout submissions share one in-flight operation");
+check(authProvider.includes('setLogoutStatus("error")') && authProvider.includes("LOGOUT_FAILURE_MESSAGE"), "failed server logout preserves the authenticated UI and exposes an error");
+check(authProvider.includes('setLogoutStatus("success")'), "successful server logout records the completed state");
+check(authProvider.includes("onComplete(destination)"), "logout supports a caller-controlled post-revocation navigation handoff");
+check(authProvider.includes("window.location.href = destination"), "logout retains the established hard-navigation fallback");
+check(logoutButton.includes("router.replace(destination)"), "Navbar logout uses route replacement after server-confirmed logout");
+check(logoutButton.includes('disabled={pending || logoutStatus === "success"}'), "logout button cannot be resubmitted while pending or after success");
+check(logoutButton.includes("aria-busy={pending}"), "logout exposes its pending state accessibly");
+check(logoutButton.includes("Signing out…"), "logout displays an in-progress label");
+console.log("TTL workspace-selector/logout transition source regression: PASS (20 assertions)");
