@@ -13,10 +13,10 @@ function check(condition, message) {
   assertions += 1;
 }
 
-const categoryBlock = source.match(
-  /const GATEWAY_EVIDENCE_OPTIONS[\\s\\S]*?= \\[([\\s\\S]*?)\\n\\];/,
-)?.[1];
-assert.ok(categoryBlock, "Gateway evidence options are explicitly defined");
+const evidenceOptionsStart = source.indexOf("const GATEWAY_EVIDENCE_OPTIONS");
+const evidenceOptionsEnd = source.indexOf("\\n];", evidenceOptionsStart);
+assert.ok(evidenceOptionsStart >= 0 && evidenceOptionsEnd > evidenceOptionsStart, "Gateway evidence options are explicitly defined");
+const categoryBlock = source.slice(evidenceOptionsStart, evidenceOptionsEnd);
 const categories = [...categoryBlock.matchAll(/value: "([a-z_]+)"/g)].map((match) => match[1]);
 const expectedCategories = [
   "gateways",
