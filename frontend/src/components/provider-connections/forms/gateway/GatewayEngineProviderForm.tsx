@@ -36,6 +36,8 @@ const ALIASES: Record<string, string> = {
 
     "interactive brokers": "interactive_brokers",
     "interactive brokers gateway": "interactive_brokers",
+    "interactive brokers desktop": "interactive_brokers",
+    "ibkr desktop": "interactive_brokers",
     ibkr: "interactive_brokers",
     "ibkr gateway": "interactive_brokers",
     "ibkr desktop": "interactive_brokers",
