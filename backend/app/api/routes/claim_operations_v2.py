@@ -4229,11 +4229,27 @@ def update_ucs_draft_claim(
     elif supplied_account_boundary is not None:
         account_boundary_to_apply = supplied_account_boundary
 
-    if payload.boundaries is not None or payload.account_ids is not None:
+    # Replace non-account builder boundaries only when that field was sent.
+    # Account selection is an independent field: changing it must not clear an
+    # existing SOURCE_ENVIRONMENT or IEC hierarchy when boundaries is omitted.
+    if payload.boundaries is not None:
+        non_account_managed_types = {
+            ScopeBoundaryType.SOURCE_ENVIRONMENT,
+            ScopeBoundaryType.INSTITUTIONAL_SOURCE_CONNECTION,
+        }
         scope_boundaries = [
             boundary for boundary in scope_boundaries
-            if boundary.boundary_type not in managed_boundary_types
+            if boundary.boundary_type not in non_account_managed_types
         ] + supplied_managed_boundaries
+
+    account_selection_was_supplied = (
+        supplied_account_boundary is not None or payload.account_ids is not None
+    )
+    if account_selection_was_supplied:
+        scope_boundaries = [
+            boundary for boundary in scope_boundaries
+            if boundary.boundary_type is not ScopeBoundaryType.ACCOUNT
+        ]
         if account_boundary_to_apply is not None:
             scope_boundaries.append(account_boundary_to_apply)
 
