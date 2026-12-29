@@ -618,6 +618,79 @@ def test_claim_analytical_module_withholds_mismatched_canonical_claim_hash() -> 
     assert "reconcile to the selected canonical claim SHA-256" in availability.text
 
 
+
+def test_allocator_relationship_matrix_includes_only_current_active_subject_links() -> None:
+    from datetime import date, datetime, timedelta, timezone
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from app.models.public_trust_layer_v2 import PTLSubjectRelationshipV2, PTLSubjectV2
+    from app.services.public_trust_layer_v2.services.artifact_service import (
+        _explicit_subject_relationships,
+    )
+
+    subject_id = uuid4()
+    active_id = uuid4()
+    future_id = uuid4()
+    ended_id = uuid4()
+    today = datetime.now(timezone.utc).date()
+    active = SimpleNamespace(
+        relationship_id=uuid4(), source_subject_id=subject_id, target_subject_id=active_id,
+        relationship_type="INSTITUTION_MANAGES_FUND", effective_from=today - timedelta(days=2),
+        effective_to=None, ended_at=None,
+    )
+    future = SimpleNamespace(
+        relationship_id=uuid4(), source_subject_id=subject_id, target_subject_id=future_id,
+        relationship_type="INSTITUTION_MANAGES_FUND", effective_from=today + timedelta(days=2),
+        effective_to=None, ended_at=None,
+    )
+    ended = SimpleNamespace(
+        relationship_id=uuid4(), source_subject_id=subject_id, target_subject_id=ended_id,
+        relationship_type="INSTITUTION_MANAGES_FUND", effective_from=today - timedelta(days=20),
+        effective_to=today - timedelta(days=1),
+        ended_at=datetime.now(timezone.utc) - timedelta(days=1),
+    )
+    related = [
+        SimpleNamespace(
+            subject_id=item,
+            subject_type="FUND",
+            display_name=f"Fund {index}",
+            version=2,
+            profile_status="ACTIVE",
+        )
+        for index, item in enumerate((active_id, future_id, ended_id), start=1)
+    ]
+
+    class Query:
+        def __init__(self, rows):
+            self.rows = rows
+        def filter(self, *_args, **_kwargs):
+            return self
+        def order_by(self, *_args, **_kwargs):
+            return self
+        def limit(self, *_args, **_kwargs):
+            return self
+        def all(self):
+            return self.rows
+
+    class FakeDB:
+        def query(self, model):
+            if model is PTLSubjectRelationshipV2:
+                return Query([active, future, ended])
+            if model is PTLSubjectV2:
+                return Query(related)
+            raise AssertionError(f"Unexpected model query: {model}")
+
+    subject = SimpleNamespace(subject_id=subject_id)
+    result = _explicit_subject_relationships(
+        FakeDB(), workspace_id=1, subject=subject,
+    )
+
+    assert len(result) == 1
+    assert result[0]["related_subject_id"] == str(active_id)
+    assert result[0]["relationship_type"] == "INSTITUTION_MANAGES_FUND"
+    assert result[0]["related_subject_name"] == "Fund 1"
+
 def test_pdf_source_read_state_release_expunge_and_collect(monkeypatch):
     from app.services.public_trust_layer_v2.services import artifact_service
 
