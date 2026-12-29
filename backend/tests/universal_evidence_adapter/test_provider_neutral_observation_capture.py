@@ -25,9 +25,6 @@ from app.services.universal_evidence_adapter.synchronization.canonicalizer impor
 from app.services.universal_evidence_adapter.synchronization.evidence_registry import (
     EvidenceRegistry,
 )
-from app.services.universal_evidence_adapter.synchronization.synchronizer import (
-    EvidenceSynchronizer,
-)
 
 
 def _raw_evidence(
