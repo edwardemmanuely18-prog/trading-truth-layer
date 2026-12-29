@@ -271,7 +271,12 @@ def overview(
         "failed_synchronizations": failed_syncs,
     }
     data["providers"] = {
-        "total": provider_total,
+        # Supported identities come from the full engine catalogue; configured
+        # provider types remain a separate count derived from persisted
+        # workspace connections.
+        "total": int(projection.get("catalogue_total", len(provider_definitions))),
+        "catalogue_total": int(projection.get("catalogue_total", len(provider_definitions))),
+        "configured_provider_types": provider_total,
         "certified": certified_providers,
         "active": active_providers,
         "synchronizing": synchronizing,
@@ -311,47 +316,76 @@ def sources(
     projection = _workspace_projection(workspace_id, service=service, db=db)
     connections = projection.get("workspace_connections", [])
     definitions = projection.get("provider_definitions", [])
-    definition_by_key = {
+
+    def normalized_engine(value: Any) -> str:
+        key = str(value or "").strip().lower().replace("-", "_").replace(" ", "_")
+        return {
+            "desktop": "desktop_trading",
+            "desktop_trading_engine": "desktop_trading",
+            "gateway_engine": "gateway",
+            "gateway_trading_engine": "gateway",
+            "financial_engine": "financial",
+        }.get(key, key)
+
+    def normalized_provider(value: Any) -> str:
+        key = "".join(character for character in str(value or "").casefold() if character.isalnum())
+        return {
+            "mt4": "metatrader4",
+            "mt5": "metatrader5",
+            "ibkr": "interactivebrokers",
+        }.get(key, key)
+
+    connection_by_key = {
         (
-            str(item.get("engine") or "").strip().lower(),
-            str(item.get("name") or "").strip().casefold(),
+            normalized_engine(item.get("engine")),
+            normalized_provider(item.get("provider")),
         ): item
-        for item in definitions
+        for item in connections
     }
+
     result: list[dict[str, Any]] = []
-    for row in connections:
-        engine = str(row.get("engine") or "").strip().lower()
-        name = str(row.get("provider") or "").strip()
-        definition = definition_by_key.get((engine, name.casefold()), {})
-        configured = int(row.get("configured_connections") or 0)
-        connected = int(row.get("connected_connections") or 0)
-        healthy = int(row.get("healthy_connections") or 0)
-        verified = int(row.get("verified_connections") or 0)
+    for definition in definitions:
+        engine = normalized_engine(definition.get("engine"))
+        name = str(definition.get("name") or "").strip()
+        if not name:
+            continue
+        aggregate = connection_by_key.get(
+            (engine, normalized_provider(name)),
+            {},
+        )
+        configured = int(aggregate.get("configured_connections") or 0)
+        connected = int(aggregate.get("connected_connections") or 0)
+        healthy = int(aggregate.get("healthy_connections") or 0)
+
         result.append({
             "name": name,
             "engine": engine,
-            "provider_type": definition.get("provider_type", "Trading provider"),
+            "provider_type": definition.get("provider_type", "Provider"),
+            "catalogue_registered": bool(definition.get("catalogue_registered", False)),
             "registry_registered": bool(definition.get("registry_registered", False)),
+            "engine_registry_registered": bool(definition.get("engine_registry_registered", False)),
             "certified": bool(definition.get("certified", False)),
+            "registry_state": str(definition.get("registry_state") or "unknown"),
             "configured_connections": configured,
             "connected_connections": connected,
             "healthy_connections": healthy,
-            "verified_connections": verified,
-            "synchronizing_connections": int(row.get("synchronizing_connections") or 0),
-            "failed_connections": int(row.get("failed_connections") or 0),
-            "synchronization_count": int(row.get("synchronization_count") or 0),
-            "successful_synchronizations": int(row.get("successful_synchronizations") or 0),
-            "failed_synchronizations": int(row.get("failed_synchronizations") or 0),
-            "evidence_packages": int(row.get("evidence_packages") or 0),
+            "verified_connections": int(aggregate.get("verified_connections") or 0),
+            "synchronizing_connections": int(aggregate.get("synchronizing_connections") or 0),
+            "failed_connections": int(aggregate.get("failed_connections") or 0),
+            "synchronization_count": int(aggregate.get("synchronization_count") or 0),
+            "successful_synchronizations": int(aggregate.get("successful_synchronizations") or 0),
+            "failed_synchronizations": int(aggregate.get("failed_synchronizations") or 0),
+            "evidence_packages": int(aggregate.get("evidence_packages") or 0),
             "active": connected > 0,
             "connected": connected > 0,
             "state": (
                 "healthy" if healthy > 0
                 else "connected" if connected > 0
                 else "configured" if configured > 0
-                else "unknown"
+                else "not_configured"
             ),
         })
+
     return result
 
 
@@ -395,18 +429,12 @@ def synchronizations(
     dependencies=[Depends(_EVIDENCE_ACQUISITION_READ), Depends(_EVIDENCE_ACQUISITION_DIAGNOSTICS_READ)],
 )
 
+@with_workspace_rls_context
 def diagnostics(
-
     workspace_id: int,
-
-    service: EvidenceAcquisitionService = Depends(
-
-        get_evidence_acquisition_service,
-
-    ),
-
+    service: EvidenceAcquisitionService = Depends(get_evidence_acquisition_service),
+    db: Session = Depends(get_db),
 ):
-
     return service.diagnostics()
 
 

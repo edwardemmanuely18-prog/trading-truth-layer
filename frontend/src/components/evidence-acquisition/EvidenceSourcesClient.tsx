@@ -303,7 +303,7 @@ function ProviderCard({
     : source.configured_connections > 0
       ? "warning"
       : "neutral";
-  const detailHref = detailRoute
+  const detailHref = detailRoute && source.configured_connections > 0
     ? "/workspace/" + workspaceId + "/sources/" + detailRoute + "/" + encodeURIComponent(source.name.toLowerCase())
     : null;
 
@@ -315,11 +315,25 @@ function ProviderCard({
           <h3 className="mt-1 break-words text-sm font-semibold text-slate-950">{providerLabel(source.name)}</h3>
           <p className="mt-0.5 text-[10px] text-slate-500">{source.provider_type || "Provider type not reported"}</p>
         </div>
-        <StatusPill label={source.registry_registered ? "Runtime registered" : "Not runtime-registered"} tone={source.registry_registered ? "success" : "warning"} />
+        <StatusPill
+          label={source.catalogue_registered ? "Catalogue supported" : "Outside catalogue"}
+          tone={source.catalogue_registered ? "info" : "neutral"}
+        />
       </div>
 
       <div className="mt-3 flex flex-wrap gap-2">
-        <StatusPill label={source.certified ? "Adapter certified" : "Not certified"} tone={source.certified ? "info" : "neutral"} />
+        <StatusPill
+          label={source.engine_registry_registered ? "Engine registry entry" : "No engine registry entry"}
+          tone={source.engine_registry_registered ? "success" : "neutral"}
+        />
+        <StatusPill
+          label={source.registry_registered ? "Central runtime record" : "No central runtime record"}
+          tone={source.registry_registered ? "info" : "neutral"}
+        />
+        <StatusPill
+          label={source.certified ? "Adapter certified" : "Certification not recorded"}
+          tone={source.certified ? "success" : "neutral"}
+        />
         <StatusPill label={connectionDescription} tone={connectionTone} />
       </div>
 
@@ -359,7 +373,7 @@ function ProviderCard({
             Open provider <span aria-hidden="true" className="ml-1">→</span>
           </Link>
         ) : (
-          <span className="text-[9px] text-slate-400">No detail route available</span>
+          <span className="text-[9px] text-slate-400">{source.configured_connections > 0 ? "No detail route available" : "Configure a connection to open details"}</span>
         )}
       </div>
     </article>

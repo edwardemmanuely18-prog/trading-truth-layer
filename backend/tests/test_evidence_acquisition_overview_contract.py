@@ -128,6 +128,197 @@ def test_readonly_overview_includes_canonical_mt5_identity_without_certifying_ad
     )
 
     assert mt5["engine"] == "desktop_trading"
-    assert mt5["registry_registered"] is True
-    assert mt5["registry_state"] == "registered"
+    assert mt5["catalogue_registered"] is True
+    assert mt5["registry_registered"] is False
+    assert mt5["registry_state"] == "catalogue_only"
     assert mt5["certified"] is False
+
+
+def _zero_evidence_db():
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    db = SimpleNamespace(no_autoflush=nullcontext(), query=MagicMock())
+    db.query.return_value.filter.return_value.one.return_value = SimpleNamespace(
+        registered_records=0,
+        synchronization_batches=0,
+        synchronization_sessions=0,
+        latest_registered_at=None,
+        registered_lifecycle=0,
+        verified_lifecycle=0,
+        published_lifecycle=0,
+    )
+    return db
+
+
+def test_readonly_overview_exposes_all_17_supported_identities_without_inventing_runtime_or_connections(monkeypatch):
+    from app.services.evidence_acquisition.service import EvidenceAcquisitionService
+
+    monkeypatch.setattr(
+        "app.services.evidence_acquisition.service.provider_connections_service.workspace_connection_summary_readonly",
+        lambda workspace_id, *, db: [],
+    )
+    runtime = SimpleNamespace(providers=SimpleNamespace(providers=lambda: []))
+    service = EvidenceAcquisitionService(runtime=runtime, bridge=object())
+
+    projection = service.overview_sources_readonly(41, db=_zero_evidence_db())
+    definitions = projection["provider_definitions"]
+
+    assert len(definitions) == 17
+    counts = {
+        engine: sum(item["engine"] == engine for item in definitions)
+        for engine in ("desktop_trading", "gateway", "financial")
+    }
+    assert counts == {
+        "desktop_trading": 11,
+        "gateway": 5,
+        "financial": 1,
+    }
+    assert projection["workspace_connections"] == []
+    assert all(item["catalogue_registered"] for item in definitions)
+    assert all(not item["registry_registered"] for item in definitions)
+    assert all(not item["certified"] for item in definitions)
+    assert all(item["registry_state"] == "catalogue_only" for item in definitions)
+
+
+def test_sources_endpoint_returns_unconfigured_catalogue_entries(monkeypatch):
+    projection = {
+        "provider_definitions": [
+            {
+                "name": "MetaTrader 5",
+                "engine": "desktop_trading",
+                "provider_type": "Trading provider",
+                "catalogue_registered": True,
+                "registry_registered": False,
+                "certified": False,
+                "registry_state": "catalogue_only",
+            },
+            {
+                "name": "Binance",
+                "engine": "gateway",
+                "provider_type": "Gateway provider",
+                "catalogue_registered": True,
+                "registry_registered": False,
+                "certified": False,
+                "registry_state": "catalogue_only",
+            },
+        ],
+        "workspace_connections": [],
+    }
+    monkeypatch.setattr(
+        evidence_acquisition,
+        "_workspace_projection",
+        lambda workspace_id, *, service, db: projection,
+    )
+
+    endpoint = getattr(evidence_acquisition.sources, "__wrapped__", evidence_acquisition.sources)
+    result = endpoint(workspace_id=41, service=object(), db=object())
+
+    assert len(result) == 2
+    assert {item["name"] for item in result} == {"MetaTrader 5", "Binance"}
+    assert all(item["configured_connections"] == 0 for item in result)
+    assert all(item["state"] == "not_configured" for item in result)
+    assert all(item["catalogue_registered"] for item in result)
+
+
+def test_diagnostics_reads_engine_health_shapes_without_provider_probes():
+    from app.services.evidence_acquisition.acquisition_bridge import (
+        AcquisitionBridge,
+        AcquisitionEngineType,
+    )
+    from app.services.evidence_acquisition.runtime import EvidenceAcquisitionRuntime
+    from app.services.evidence_acquisition.health import HealthStatus
+    from app.services.evidence_acquisition.service import EvidenceAcquisitionService
+
+    class FakeEngine:
+        def __init__(self, snapshot):
+            self.snapshot = snapshot
+            self.health_calls = 0
+
+        def health(self):
+            self.health_calls += 1
+            return self.snapshot
+
+    desktop = FakeEngine({"healthy": True, "running": True, "providers": 11})
+    financial = FakeEngine({"healthy": True, "running": True, "providers": 1})
+    runtime = EvidenceAcquisitionRuntime()
+    runtime.health.update("database", HealthStatus.HEALTHY)
+    bridge = AcquisitionBridge()
+    bridge.register_engine(AcquisitionEngineType.DESKTOP, desktop)
+    bridge.register_engine(AcquisitionEngineType.FINANCIAL, financial)
+    service = EvidenceAcquisitionService(runtime=runtime, bridge=bridge)
+
+    snapshot = service.diagnostics()
+
+    checks = {item["engine"]: item for item in snapshot["engine_checks"]}
+    assert checks["desktop"]["provider_count"] == 11
+    assert checks["financial"]["provider_count"] == 1
+    assert checks["gateway"]["provider_count"] == 0
+    assert checks["desktop"]["status"] == "healthy"
+    assert checks["gateway"]["status"] == "not_registered"
+    assert snapshot["health_check_counts"]["healthy"] == 1
+    assert desktop.health_calls == 2  # one bridge health read and one diagnostics read
+    assert financial.health_calls == 2
+
+
+def test_sources_endpoint_matches_short_persisted_mt5_identity_to_catalogue_entry(monkeypatch):
+    projection = {
+        "provider_definitions": [
+            {
+                "name": "MetaTrader 5",
+                "engine": "desktop_trading",
+                "provider_type": "Trading provider",
+                "catalogue_registered": True,
+                "registry_registered": False,
+                "engine_registry_registered": True,
+                "certified": False,
+                "registry_state": "catalogue_only",
+            },
+            {
+                "name": "cTrader",
+                "engine": "desktop_trading",
+                "provider_type": "Trading provider",
+                "catalogue_registered": True,
+                "registry_registered": False,
+                "engine_registry_registered": True,
+                "certified": False,
+                "registry_state": "catalogue_only",
+            },
+        ],
+        "workspace_connections": [
+            {
+                "engine": "desktop_trading_engine",
+                "provider": "mt5",
+                "configured_connections": 1,
+                "connected_connections": 1,
+                "healthy_connections": 1,
+                "verified_connections": 1,
+                "synchronization_count": 4,
+                "successful_synchronizations": 1,
+                "failed_synchronizations": 3,
+                "evidence_packages": 1,
+            },
+        ],
+    }
+    monkeypatch.setattr(
+        evidence_acquisition,
+        "_workspace_projection",
+        lambda workspace_id, *, service, db: projection,
+    )
+
+    endpoint = getattr(
+        evidence_acquisition.sources,
+        "__wrapped__",
+        evidence_acquisition.sources,
+    )
+    result = endpoint(workspace_id=41, service=object(), db=object())
+    by_name = {item["name"]: item for item in result}
+
+    assert by_name["MetaTrader 5"]["configured_connections"] == 1
+    assert by_name["MetaTrader 5"]["connected_connections"] == 1
+    assert by_name["MetaTrader 5"]["healthy_connections"] == 1
+    assert by_name["MetaTrader 5"]["successful_synchronizations"] == 1
+    assert by_name["MetaTrader 5"]["evidence_packages"] == 1
+    assert by_name["cTrader"]["configured_connections"] == 0
+    assert by_name["cTrader"]["state"] == "not_configured"

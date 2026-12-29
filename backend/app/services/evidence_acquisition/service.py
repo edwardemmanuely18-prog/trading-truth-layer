@@ -57,7 +57,7 @@ from .runtime import (
 from app.services.provider_connections.service import (
     provider_connections_service,
 )
-from .desktop_provider_catalogue import DESKTOP_PROVIDER_NAMES
+from .desktop_provider_catalogue import PROVIDER_NAMES_BY_ENGINE
 
 
 # ============================================================================
@@ -143,56 +143,138 @@ class EvidenceAcquisitionService:
         if isinstance(workspace_id, bool) or not isinstance(workspace_id, int) or workspace_id <= 0:
             raise ValueError("A positive integer workspace_id is required.")
 
-        # Provider registry metadata and persisted workspace connections are
-        # separate facts. Merge them without adapter construction or hydration.
+        # Catalogue identity, process-local runtime registration, adapter
+        # certification and persisted connections are distinct facts.
+        catalogue_entries = [
+            (engine, name)
+            for engine, names in PROVIDER_NAMES_BY_ENGINE.items()
+            for name in names
+        ]
+        def canonical_provider_key(value: Any) -> str:
+            normalized = "".join(
+                character
+                for character in str(value or "").casefold()
+                if character.isalnum()
+            )
+            return {
+                "mt4": "metatrader4",
+                "mt5": "metatrader5",
+                "ibkr": "interactivebrokers",
+            }.get(normalized, normalized)
+
+        catalogue_display_names = {
+            (engine, canonical_provider_key(name)): str(name).strip()
+            for engine, name in catalogue_entries
+            if str(name).strip()
+        }
+        catalogue_keys = set(catalogue_display_names)
         provider_registry: dict[tuple[str, str], dict[str, Any]] = {}
-        # Runtime catalogue metadata is optional. It must never prevent durable
-        # workspace connections from appearing after a process restart or when
-        # an optional adapter package cannot be initialized.
+
+        # Inspect the engine-owned provider registries independently from the
+        # shared runtime ProviderRegistry. Desktop's registry contains provider
+        # descriptors; Gateway and Financial expose their registered providers.
+        engine_registry_keys: set[tuple[str, str]] = set()
+
+        def add_engine_registry_names(engine_key: str, names: Any) -> None:
+            if callable(names):
+                try:
+                    names = names()
+                except Exception:
+                    return
+            if not isinstance(names, (list, tuple, set)):
+                return
+            for value in names:
+                name = str(value or "").strip()
+                if name:
+                    engine_registry_keys.add((engine_key, canonical_provider_key(name)))
+
+        desktop_engine = getattr(self.bridge, "desktop_engine", None)
+        desktop_registry = getattr(desktop_engine, "registry", None)
+        if desktop_registry is not None:
+            descriptors = getattr(desktop_registry, "descriptors", None)
+            if callable(descriptors):
+                try:
+                    add_engine_registry_names(
+                        "desktop_trading",
+                        [
+                            getattr(item, "name", None)
+                            for item in descriptors()
+                        ],
+                    )
+                except Exception:
+                    pass
+
+        gateway_engine = getattr(self.bridge, "gateway_engine", None)
+        if gateway_engine is not None:
+            gateway_registry = getattr(gateway_engine, "registry", None)
+            provider_names = getattr(gateway_registry, "provider_names", None)
+            add_engine_registry_names("gateway", provider_names)
+
+        financial_engine = getattr(self.bridge, "financial_engine", None)
+        if financial_engine is not None:
+            financial_names = getattr(financial_engine, "providers", None)
+            add_engine_registry_names("financial", financial_names)
+
+        # Process-local provider registry is the authority for central
+        # runtime records and certification. It remains separate from the
+        # native engine-owned registry entries above.
+        # registration and certification. Do not infer either from a catalogue
+        # entry or from the presence of a provider-specific adapter module.
         try:
             provider_records = self.runtime.providers.providers()
         except Exception:
             provider_records = ()
+
         for provider in provider_records:
             name = str(getattr(provider, "name", "") or "").strip()
             engine = self._overview_engine_key(getattr(provider, "engine", None))
             if not name:
                 continue
-            provider_registry[(engine, name.casefold())] = {
-                "name": name,
+            key = (engine, canonical_provider_key(name))
+            existing = provider_registry.get(key)
+            provider_registry[key] = {
+                **(existing or {}),
+                "name": catalogue_display_names.get(key, name),
                 "engine": engine,
                 "provider_type": str(
                     getattr(provider, "metadata", {}).get("provider_type", "Trading provider")
                     if isinstance(getattr(provider, "metadata", {}), dict)
                     else "Trading provider"
                 ),
+                "catalogue_registered": key in catalogue_keys,
                 "registry_registered": True,
+                "engine_registry_registered": key in engine_registry_keys,
                 "certified": bool(getattr(provider, "certified", False)),
                 "registry_state": str(
                     getattr(getattr(provider, "state", None), "value", getattr(provider, "state", "unknown"))
                 ),
             }
 
-        # The Desktop engine's canonical directory describes supported provider
-        # identities independently of the API process' operational runtime.
-        # Project those identities into the read-only catalogue so Windows-Agent
-        # providers remain discoverable on the hosted Linux API. Descriptor
-        # presence is registration only; it never conveys adapter certification.
-        for provider_name in DESKTOP_PROVIDER_NAMES:
-            name = str(provider_name or "").strip()
-            if not name:
-                continue
-            provider_registry.setdefault(
-                ("desktop_trading", name.casefold()),
-                {
-                    "name": name,
-                    "engine": "desktop_trading",
-                    "provider_type": "Trading provider",
-                    "registry_registered": True,
-                    "certified": False,
-                    "registry_state": "registered",
-                },
-            )
+        # Complete supported-identity directory across all three engines.
+        # Catalogue presence is not runtime registration or certification.
+        for engine, names in PROVIDER_NAMES_BY_ENGINE.items():
+            for provider_name in names:
+                name = str(provider_name or "").strip()
+                if not name:
+                    continue
+                key = (engine, canonical_provider_key(name))
+                provider_registry.setdefault(
+                    key,
+                    {
+                        "name": name,
+                        "engine": engine,
+                        "provider_type": (
+                            "Trading provider" if engine == "desktop_trading"
+                            else "Gateway provider" if engine == "gateway"
+                            else "Financial provider"
+                        ),
+                        "catalogue_registered": True,
+                        "registry_registered": False,
+                        "engine_registry_registered": key in engine_registry_keys,
+                        "certified": False,
+                        "registry_state": "catalogue_only",
+                    },
+                )
 
         connection_rows = provider_connections_service.workspace_connection_summary_readonly(
             workspace_id,
@@ -204,20 +286,24 @@ class EvidenceAcquisitionService:
                 raise TypeError("Provider Connection aggregate row is invalid.")
             engine = self._overview_engine_key(item.get("engine"))
             provider_name = str(item.get("provider") or "").strip()
-            key = (engine, provider_name.casefold())
+            key = (engine, canonical_provider_key(provider_name))
             definition = provider_registry.setdefault(key, {
                 "name": provider_name,
                 "engine": engine,
                 "provider_type": "Trading provider",
+                "catalogue_registered": False,
                 "registry_registered": False,
+                "engine_registry_registered": key in engine_registry_keys,
                 "certified": False,
-                "registry_state": "not_registered",
+                "registry_state": "persisted_only",
             })
             normalized_connections.append({
                 "engine": engine,
                 "provider": provider_name,
                 "provider_type": str(definition.get("provider_type") or "Trading provider"),
+                "catalogue_registered": bool(definition.get("catalogue_registered", False)),
                 "registry_registered": bool(definition.get("registry_registered", False)),
+                "engine_registry_registered": bool(definition.get("engine_registry_registered", False)),
                 "certified": bool(definition.get("certified", False)),
                 "registry_state": str(definition.get("registry_state") or "not_registered"),
                 "configured_connections": int(item.get("configured_connections") or 0),
@@ -254,6 +340,7 @@ class EvidenceAcquisitionService:
 
         return {
             "workspace_id": workspace_id,
+            "catalogue_total": len(catalogue_keys),
             "provider_definitions": sorted(
                 provider_registry.values(),
                 key=lambda item: (item["engine"], item["name"].casefold()),
@@ -545,9 +632,150 @@ class EvidenceAcquisitionService:
 
         return {}
 
-    def diagnostics(self):
+    def diagnostics(self) -> dict[str, Any]:
+        """
+        Return a read-only, process-local diagnostics snapshot.
 
-        return {}
+        Diagnostics deliberately report runtime/bridge state separately from
+        workspace-persisted provider connections and Evidence Registry
+        records. No provider connection is opened, tested, hydrated or
+        synchronized by this method.
+
+        Only operational metadata is exposed. Provider credentials, account
+        identifiers, connector metadata and exception messages are excluded.
+        """
+
+        runtime_statistics = self.runtime.statistics
+        runtime_information = self.runtime.information
+        bridge_statistics = self.bridge.statistics()
+        bridge_health = self.bridge.health()
+
+        def timestamp_value(value: Any) -> str | None:
+            if value is None:
+                return None
+            isoformat = getattr(value, "isoformat", None)
+            return isoformat() if callable(isoformat) else None
+
+        def enum_value(value: Any) -> str:
+            return str(getattr(value, "value", value) or "unknown")
+
+        engine_checks: list[dict[str, Any]] = []
+        for key, registered, healthy, engine in (
+            (
+                "desktop",
+                bridge_statistics.desktop_registered,
+                bridge_health.desktop,
+                self.bridge.desktop_engine,
+            ),
+            (
+                "gateway",
+                bridge_statistics.gateway_registered,
+                bridge_health.gateway,
+                self.bridge.gateway_engine,
+            ),
+            (
+                "financial",
+                bridge_statistics.financial_registered,
+                bridge_health.financial,
+                self.bridge.financial_engine,
+            ),
+        ):
+            provider_count = 0
+            if engine is not None:
+                try:
+                    snapshot = engine.health()
+                    if isinstance(snapshot, dict):
+                        providers_snapshot = snapshot.get("providers")
+                        if isinstance(providers_snapshot, dict):
+                            provider_count = len(providers_snapshot)
+                        elif isinstance(providers_snapshot, (list, tuple, set)):
+                            provider_count = len(providers_snapshot)
+                        elif isinstance(providers_snapshot, (int, float)):
+                            provider_count = int(providers_snapshot)
+
+                        # Gateway health exposes its registered provider count
+                        # under engine.provider_count and provider detail rows
+                        # under providers.
+                        engine_snapshot = snapshot.get("engine")
+                        if isinstance(engine_snapshot, dict):
+                            provider_count = int(
+                                engine_snapshot.get("provider_count") or provider_count
+                            )
+                            if "healthy" in snapshot:
+                                healthy = bool(snapshot.get("healthy"))
+                            else:
+                                engine_state = enum_value(engine_snapshot.get("state"))
+                                healthy = engine_state in {"running", "healthy"}
+                        elif "healthy" in snapshot:
+                            healthy = bool(snapshot.get("healthy"))
+                except Exception:
+                    # A failed component health read is represented as an
+                    # attention state; diagnostic collection must remain safe.
+                    healthy = False
+
+            engine_checks.append({
+                "engine": key,
+                "registered": bool(registered),
+                "healthy": bool(healthy) if registered else False,
+                "status": (
+                    "not_registered"
+                    if not registered
+                    else "healthy"
+                    if healthy
+                    else "attention"
+                ),
+                "provider_count": provider_count,
+            })
+
+        health_checks: list[dict[str, Any]] = []
+        health_monitor = getattr(self.runtime, "health", None)
+        if health_monitor is not None:
+            try:
+                for check in health_monitor.checks():
+                    health_checks.append({
+                        "component": str(check.component),
+                        "status": enum_value(check.status),
+                        "checked_at": timestamp_value(check.checked_at),
+                    })
+            except Exception:
+                # The diagnostics endpoint remains available if an optional
+                # health-monitor projection cannot be read.
+                health_checks = []
+
+        bridge_snapshot = {
+            **asdict(bridge_statistics),
+            **asdict(bridge_health),
+        }
+        registered_health = [
+            item["healthy"] for item in engine_checks if item["registered"]
+        ]
+        bridge_snapshot["healthy"] = bool(registered_health) and all(registered_health)
+
+        return {
+            "runtime_state": enum_value(runtime_information.state),
+            "runtime_health": enum_value(self.runtime.health.overall()),
+            "registered_engines": int(runtime_statistics.registered_engines or 0),
+            "registered_providers": int(runtime_statistics.registered_providers or 0),
+            "active_connections": int(runtime_statistics.active_connections or 0),
+            "synchronization_jobs": int(runtime_statistics.synchronization_jobs or 0),
+            "running_engines": int(runtime_statistics.running_engines or 0),
+            "failed_engines": int(runtime_statistics.failed_engines or 0),
+            "certified_providers": int(runtime_statistics.certified_providers or 0),
+            "runtime_version": str(runtime_information.version or "unknown"),
+            "started_at": timestamp_value(runtime_information.started_at),
+            "stopped_at": timestamp_value(runtime_information.stopped_at),
+            "last_health_check": timestamp_value(runtime_information.last_health_check),
+            "bridge": bridge_snapshot,
+            "engine_checks": engine_checks,
+            "health_checks": health_checks,
+            "health_check_counts": {
+                "total": len(health_checks),
+                "healthy": sum(item["status"] == "healthy" for item in health_checks),
+                "degraded": sum(item["status"] == "degraded" for item in health_checks),
+                "unhealthy": sum(item["status"] == "unhealthy" for item in health_checks),
+                "unknown": sum(item["status"] == "unknown" for item in health_checks),
+            },
+        }
 
 
 # ============================================================================
