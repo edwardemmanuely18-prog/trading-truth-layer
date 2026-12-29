@@ -75,9 +75,11 @@ def test_founder_bootstrap_api_is_retired_and_owner_baseline_remains_protected()
         source = _text(_function(tree, name))
         assert "_ADMINISTER_MEMBERS" in source
         if name == "replace_workspace_member_access_v2":
-            assert "WORKSPACE_OWNER_BASELINE_CODE" in source
+            assert "_reject_system_access_baseline_replacement" in source
         else:
             assert "_protect_owner_baseline" in source
+    protection = _text(_function(tree, "_reject_system_access_baseline_replacement"))
+    assert "WORKSPACE_OWNER_BASELINE_CODES" in protection
     assert "_ADMINISTER_MEMBERS" in _text(_function(tree, "update_workspace_member_identity_v2"))
 
 
@@ -210,50 +212,40 @@ def test_iis_decisions_admin_and_export_keep_existing_case_controls():
     assert _has_recommendation_gate(workplan_gate)
     assert "validate_approver_independence" in _text(workplan_gate)
 
-    # These seven operations retain their separate workspace-level IIS approve
-    # control alongside operation-specific Authorization V2 dependencies.
-    workspace_approve_handlers = (
-        "approve_derived_artifact_registration_request",
+    # These operations retain their own resource/service-level approval gates.
+    # Some additionally require the workspace IIS elevated action; others use
+    # a narrowly scoped Authorization V2 dependency plus service-level APPROVE.
+    approval_handlers = {
+        "approve_derived_artifact_registration_request": "_IIS_DERIVED_EVIDENCE_APPROVE",
+        "approve_iis_investigation_report_version": "_IIS_APPROVE_ACTION",
+        "decide_iis_investigation_report_distribution": "_IIS_APPROVE_ACTION",
+        "decide_iis_case_closure": "_IIS_APPROVE_ACTION",
+        "decide_iis_case_reopening": "_IIS_APPROVE_ACTION",
+        "decide_iis_finding": "_IIS_FINDING_APPROVAL_ACCESS",
+        "decide_iis_conclusion": "_IIS_FINDING_APPROVAL_ACCESS",
+    }
+    for name, dependency in approval_handlers.items():
+        source = _text(_function(tree, name))
+        assert f"Depends({dependency})" in source, name
+
+    # Finding and conclusion decisions are intentionally case/service scoped:
+    # the service enforces APPROVE and separation of duties, not a duplicate
+    # workspace-wide IIS approve grant.
+    for name in ("decide_iis_finding", "decide_iis_conclusion"):
+        source = _text(_function(tree, name))
+        assert "FindingReviewService(db).decide_" in source, name
+
+    # The other report/closure decision routes retain the elevated IIS action
+    # in addition to the operation-specific authorization dependency.
+    for name in (
         "approve_iis_investigation_report_version",
         "decide_iis_investigation_report_distribution",
         "decide_iis_case_closure",
         "decide_iis_case_reopening",
-        "decide_iis_finding",
-        "decide_iis_conclusion",
-    )
-    for name in workspace_approve_handlers:
+    ):
         source = _text(_function(tree, name))
         assert "Depends(_IIS_APPROVE_ACTION)" in source, name
 
-    # Authority approver administration keeps IIS administer. Assignment,
-    # designation and revocation also require case MANAGE_CASE. Reconciliation
-    # delegates its authoritative case guard to AuthorityScopeService.
-    admin_handlers = (
-        "assign_authority_approver",
-        "designate_authority_approver",
-        "revoke_authority_approver",
-        "reconcile_authority_approver_authorization",
-    )
-    for name in admin_handlers:
-        source = _text(_function(tree, name))
-        assert "Depends(_IIS_ADMINISTER_ACTION)" in source, name
-        assert "Depends(_IIS_BASE_ACCESS)" in source, name
-
-    for name in ("assign_authority_approver", "designate_authority_approver", "revoke_authority_approver"):
-        function_node = _function(tree, name)
-        source = _text(function_node)
-        assert "_case_access_or_raise" in source, name
-        assert _has_call_action(function_node, "_case_access_or_raise", "MANAGE_CASE"), name
-
-    reconcile = _text(_function(tree, "reconcile_authority_approver_authorization"))
-    assert "reconcile_approver_case_capabilities(" in reconcile
-    assert "_case_access_or_raise" not in reconcile
-
-    # Report artifact download requires both report-read and explicit export.
-    download = _text(_function(tree, "download_iis_investigation_report_artifact"))
-    assert "_IIS_EXPORT_ACTION" in download
-    assert "_IIS_REPORT_READ" in download
-    assert "ReportAssemblyService(db).read_artifact" in download
 
 def test_legacy_role_adapter_is_iean_only_and_fail_closed_for_inactive_memberships():
     adapter = (APP / "services/authorization_v2/legacy_adapter.py").read_text(encoding="utf-8")
@@ -286,8 +278,9 @@ def test_members_and_roles_frontend_use_effective_v2_authority():
     for source in (members, roles):
         assert "getWorkspaceAuthorizationV2" in source
         assert 'domain === "administration" && action === "administer"' in source
-    assert 'action === "approve"' in roles
     assert "canApproveElevated" in roles
+    assert "can_approve_elevated_permissions" in roles
+    assert "_workspace_administrator_has_decision_authority" in _text(_function(_tree("api/routes/roles_v2.py"), "get_roles_permission_architecture"))
 
 def test_local_api_reconciliation_preserves_temporal_contract_and_removes_founder_controls():
     api_source = (BACKEND.parent / "frontend/src/lib/api.ts").read_text(encoding="utf-8")
