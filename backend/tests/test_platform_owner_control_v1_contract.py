@@ -99,3 +99,25 @@ def test_platform_owner_mfa_is_bound_to_a_verified_browser_session():
     assert 'getattr(request.state, "ttl_session_mfa_verified", None) is not True' in (
         DEPENDENCY.read_text(encoding="utf-8")
     )
+
+
+def test_platform_owner_directory_reads_write_platform_provenance_audit_events():
+    source = ROUTE.read_text(encoding="utf-8")
+    assert "def _audit_read(" in source
+    assert "log_audit_event_without_returning(" in source
+    assert 'event_type="PLATFORM_OWNER_DIRECTORY_READ"' in source
+    assert 'entity_type="platform_owner_resource"' in source
+    assert 'provenance_scope="PLATFORM"' in source
+    assert "set_rls_platform_audit_context(db)" in source
+    assert "set_rls_context(db, platform_audit_access=None)" in source
+    for resource in (
+        "access_handshake", "overview", "users", "user_detail", "workspaces", "subscriptions"
+    ):
+        assert f'"{resource}"' in source
+    # Search terms and direct customer identifiers are deliberately not copied
+    # into platform audit metadata.
+    audit_helper = source[source.index("def _audit_read"):source.index("@router.get(\"/access\")")]
+    assert "q" not in audit_helper
+    assert "email" not in audit_helper
+    assert "user_agent" not in audit_helper
+    assert "ip_address" not in audit_helper
