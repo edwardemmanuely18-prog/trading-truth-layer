@@ -11,6 +11,7 @@ import { formatWorkspaceRelationship } from "../lib/active-workspace-context";
 import { getWorkspaceNavigationEntitlementsV2 } from "@/lib/billing-v2-api";
 import { getWorkspaceLandingPath } from "../lib/active-workspace-api";
 import { useAuth } from "./AuthProvider";
+import { getPlatformOwnerAccess } from "@/lib/platform-owner-control-api";
 import LogoutButton from "./LogoutButton";
 import { Bell, Fingerprint, Lock, MonitorSmartphone } from "lucide-react";
 import UpgradeRequired from "./UpgradeRequired";
@@ -160,6 +161,7 @@ export default function Navbar({ workspaceId }: Props) {
   const [storedWorkspaceId, setStoredWorkspaceId] = useState<number | null>(null);
   const [workspaceSwitchingTo, setWorkspaceSwitchingTo] = useState<number | null>(null);
   const [workspaceSwitchError, setWorkspaceSwitchError] = useState<string | null>(null);
+  const [platformOwnerNavAuthorized, setPlatformOwnerNavAuthorized] = useState(false);
   useEffect(() => {
     setStoredWorkspaceId(getStoredActiveWorkspaceId());
   }, []);
@@ -196,6 +198,27 @@ export default function Navbar({ workspaceId }: Props) {
       setStoredWorkspaceId(routeWorkspaceId);
     }
   }, [currentPath, workspaces]);
+  useEffect(() => {
+    let mounted = true;
+    setPlatformOwnerNavAuthorized(false);
+
+    // Workspace selection alone never grants this link. The same backend
+    // owner/MFA handshake used by the protected control centre is authoritative.
+    if (loading || !user || resolvedWorkspaceId !== 1) {
+      return () => { mounted = false; };
+    }
+
+    void getPlatformOwnerAccess()
+      .then((access) => {
+        if (mounted) setPlatformOwnerNavAuthorized(access.authorized === true);
+      })
+      .catch(() => {
+        if (mounted) setPlatformOwnerNavAuthorized(false);
+      });
+
+    return () => { mounted = false; };
+  }, [loading, user, resolvedWorkspaceId]);
+
   useEffect(() => {
     let mounted = true;
     if (!resolvedWorkspaceId) {
@@ -1292,6 +1315,15 @@ export default function Navbar({ workspaceId }: Props) {
                     className={utilityNavClass(feedbackCentreActive)}
                   >
                     Feedback Centre
+                  </Link>
+                ) : null}
+                {resolvedWorkspaceId === 1 && platformOwnerNavAuthorized ? (
+                  <Link
+                    href="/internal/owner"
+                    aria-current={startsWithPath(currentPath, "/internal/owner") ? "page" : undefined}
+                    className={utilityNavClass(startsWithPath(currentPath, "/internal/owner"))}
+                  >
+                    Platform Control Centre
                   </Link>
                 ) : null}
               </nav>
