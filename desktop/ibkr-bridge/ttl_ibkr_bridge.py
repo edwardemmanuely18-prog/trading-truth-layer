@@ -19,6 +19,8 @@ import threading
 import time
 import uuid
 from dataclasses import asdict, is_dataclass
+from datetime import date, datetime
+from enum import Enum
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +43,15 @@ class BridgeConfigurationError(RuntimeError):
 
 class BridgeTransportError(RuntimeError):
     pass
+
+
+def _json_default(value: Any) -> Any:
+    """Serialize provider-native IBKR timestamps and enum values over HTTPS."""
+    if isinstance(value, (datetime, date)):
+        return value.isoformat()
+    if isinstance(value, Enum):
+        return value.value
+    raise TypeError(f"Unsupported JSON value: {type(value).__name__}")
 
 
 def _config_path() -> Path:
@@ -135,7 +146,16 @@ class TTLIBKRBridge:
             "payload": payload or {},
         }
         try:
-            response = self.http.post(self.config["bridge_endpoint"], json=body)
+            encoded_body = json.dumps(
+                body,
+                default=_json_default,
+                separators=(",", ":"),
+                ensure_ascii=False,
+            )
+            response = self.http.post(
+                self.config["bridge_endpoint"],
+                content=encoded_body.encode("utf-8"),
+            )
             response.raise_for_status()
             result = response.json()
         except (httpx.HTTPError, ValueError) as exc:
