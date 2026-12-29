@@ -65,7 +65,7 @@ DROP POLICY IF EXISTS ttl_platform_owner_directory_audit_select_v1 ON public.aud
 CREATE POLICY ttl_platform_owner_directory_audit_select_v1
     ON public.audit_events FOR SELECT TO ttl_app_runtime
     USING (
-        current_setting('ttl.platform_audit_access', true) = 'true'
+        current_setting('ttl.platform_owner_audit_read', true) = 'true'
         AND provenance_scope = 'PLATFORM'
         AND workspace_id IS NULL
         AND event_type = 'PLATFORM_OWNER_DIRECTORY_READ'
