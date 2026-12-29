@@ -130,9 +130,9 @@ export default function EvidenceAcquisitionDiagnosticsPage() {
   const catalogueByEngine = useMemo(() => {
     const rows = overview?.provider_definitions ?? [];
     return {
-      desktop: rows.filter((item) => ["desktop", "desktop_trading", "desktop_trading_engine"].includes(item.engine.toLowerCase())).length,
-      gateway: rows.filter((item) => ["gateway", "gateway_engine", "gateway_trading_engine"].includes(item.engine.toLowerCase())).length,
-      financial: rows.filter((item) => ["financial", "financial_engine"].includes(item.engine.toLowerCase())).length,
+      desktop: rows.filter((item) => item.catalogue_registered && ["desktop", "desktop_trading", "desktop_trading_engine"].includes(item.engine.toLowerCase())).length,
+      gateway: rows.filter((item) => item.catalogue_registered && ["gateway", "gateway_engine", "gateway_trading_engine"].includes(item.engine.toLowerCase())).length,
+      financial: rows.filter((item) => item.catalogue_registered && ["financial", "financial_engine"].includes(item.engine.toLowerCase())).length,
     };
   }, [overview]);
 
