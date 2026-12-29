@@ -140,7 +140,7 @@ def test_platform_owner_audit_reads_require_exact_owner_context_and_event_scoped
 
     # Both duplicate helper definitions must fail closed unless the full owner
     # directory context is active and the principal is an internal human user.
-    assert context.count('current.get("platform_owner_directory") != "true"') == 2
+    assert context.count('current.get("platform_owner_directory") != "true"') == 4
     assert context.count('current.get("api_client_id")') >= 2
     assert context.count("def set_rls_platform_audit_context") == 2
     assert context.count("def set_rls_platform_owner_audit_read_context") == 2
