@@ -484,11 +484,16 @@ def diagnostics(
         connected = sum(int(row.get("connected_connections") or 0) for row in engine_rows)
         healthy_connections = sum(int(row.get("healthy_connections") or 0) for row in engine_rows)
         verified = sum(int(row.get("verified_connections") or 0) for row in engine_rows)
+        failed = sum(int(row.get("failed_connections") or 0) for row in engine_rows)
         runtime_check = runtime_engine_checks.get(bucket, {})
         runtime_registered = bool(runtime_check.get("registered"))
         runtime_healthy = bool(runtime_check.get("healthy"))
         if configured == 0:
             workspace_status = "not_configured"
+        elif failed >= configured:
+            workspace_status = "unhealthy"
+        elif failed > 0:
+            workspace_status = "degraded"
         elif (
             connected >= configured
             and healthy_connections >= configured
@@ -517,9 +522,10 @@ def diagnostics(
             "connected_connections": connected,
             "healthy_connections": healthy_connections,
             "verified_connections": verified,
+            "failed_connections": failed,
             "detail": (
                 f"{configured} configured, {connected} connected, "
-                f"{verified} verified and {healthy_connections} healthy workspace connections. "
+                f"{verified} verified, {healthy_connections} healthy and {failed} failed workspace connections. "
                 f"Process runtime: {'registered and healthy' if runtime_registered and runtime_healthy else 'registered but needs attention' if runtime_registered else 'not registered'}."
             ),
         })
@@ -630,11 +636,13 @@ def diagnostics(
         "connected_connections": sum_connections("connected_connections"),
         "healthy_connections": sum_connections("healthy_connections"),
         "verified_connections": sum_connections("verified_connections"),
+        "failed_connections": sum_connections("failed_connections"),
         "synchronization_attempts": synchronization_attempts,
         "successful_synchronizations": successful_synchronizations,
         "failed_synchronizations": failed_synchronizations,
         "successful_synchronization_provider_group_coverage": successful_synchronization_coverage,
         "active_synchronizations": active_synchronizations,
+        "latest_synchronization": latest_synchronization,
         "configured_provider_groups": configured_groups,
         "certified_provider_groups": certified_groups,
     }
