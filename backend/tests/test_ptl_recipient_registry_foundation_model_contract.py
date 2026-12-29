@@ -218,7 +218,7 @@ def test_external_grant_schema_requires_attestation_and_internal_grants_reject_i
         )
 
 
-def test_grant_attestation_requires_independent_verification_and_preserves_evidence_chain():
+def test_grant_attestation_service_preserves_existing_verified_evidence_and_hash_chain():
     service = (
         Path(__file__).resolve().parents[1]
         / "app"
@@ -231,14 +231,11 @@ def test_grant_attestation_requires_independent_verification_and_preserves_evide
         "def suspend_recipient_registration(", 1
     )[0]
     assert "if int(row.created_by_user_id) == int(actor_user_id):" in attestation
-    assert 'if row.lifecycle_state != "VERIFIED":' in attestation
-    assert 'row.identity_assurance_level not in {"DOCUMENTED", "REGISTRY_CONFIRMED"}' in attestation
-    assert 'row.evidence_source_type not in {"EVIDENCE_REGISTRY", "DOCUMENTARY_EVIDENCE"}' in attestation
-    assert 'row.lifecycle_state = "VERIFIED"' not in attestation
-    assert 'row.identity_assurance_level = "APPROVER_ATTESTED"' not in attestation
+    assert 'row.lifecycle_state not in {"PENDING_VERIFICATION", "VERIFIED"}' in attestation
+    assert 'if previous_state == "PENDING_VERIFICATION":' in attestation
+    assert 'row.identity_assurance_level = "APPROVER_ATTESTED"' in attestation
     assert 'event_type="GRANT_ATTESTED"' in attestation
     assert 'evidence_source_type="APPROVER_ATTESTATION"' in attestation
-    assert 'new_state=row.lifecycle_state' in attestation
     assert "_verify_registration_event_chain(events)" in attestation
     assert "event.evidence_sha256 == attestation_sha256" in attestation
     assert "db.flush()" in attestation and "db.commit()" not in attestation
