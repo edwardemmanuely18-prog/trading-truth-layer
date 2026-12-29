@@ -150,8 +150,20 @@ class EvidenceAcquisitionService:
             for engine, names in PROVIDER_NAMES_BY_ENGINE.items()
             for name in names
         ]
+        def canonical_provider_key(value: Any) -> str:
+            normalized = "".join(
+                character
+                for character in str(value or "").casefold()
+                if character.isalnum()
+            )
+            return {
+                "mt4": "metatrader4",
+                "mt5": "metatrader5",
+                "ibkr": "interactivebrokers",
+            }.get(normalized, normalized)
+
         catalogue_keys = {
-            (engine, name.strip().casefold())
+            (engine, canonical_provider_key(name))
             for engine, name in catalogue_entries
             if str(name).strip()
         }
@@ -173,7 +185,7 @@ class EvidenceAcquisitionService:
             for value in names:
                 name = str(value or "").strip()
                 if name:
-                    engine_registry_keys.add((engine_key, name.casefold()))
+                    engine_registry_keys.add((engine_key, canonical_provider_key(name)))
 
         desktop_engine = getattr(self.bridge, "desktop_engine", None)
         desktop_registry = getattr(desktop_engine, "registry", None)
@@ -217,8 +229,10 @@ class EvidenceAcquisitionService:
             engine = self._overview_engine_key(getattr(provider, "engine", None))
             if not name:
                 continue
-            key = (engine, name.casefold())
+            key = (engine, canonical_provider_key(name))
+            existing = provider_registry.get(key)
             provider_registry[key] = {
+                **(existing or {}),
                 "name": name,
                 "engine": engine,
                 "provider_type": str(
@@ -242,7 +256,7 @@ class EvidenceAcquisitionService:
                 name = str(provider_name or "").strip()
                 if not name:
                     continue
-                key = (engine, name.casefold())
+                key = (engine, canonical_provider_key(name))
                 provider_registry.setdefault(
                     key,
                     {
@@ -271,7 +285,7 @@ class EvidenceAcquisitionService:
                 raise TypeError("Provider Connection aggregate row is invalid.")
             engine = self._overview_engine_key(item.get("engine"))
             provider_name = str(item.get("provider") or "").strip()
-            key = (engine, provider_name.casefold())
+            key = (engine, canonical_provider_key(provider_name))
             definition = provider_registry.setdefault(key, {
                 "name": provider_name,
                 "engine": engine,
