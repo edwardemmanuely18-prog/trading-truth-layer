@@ -297,7 +297,10 @@ def test_private_distribution_request_guard_supports_exact_approver_attestation_
     assert "v_definer boolean" in apply
     assert "ttl_ptl_file_access_definer" in apply
     assert "ttl_app_runtime" not in apply[apply.index("GRANT SELECT ON TABLE public.ttl_ptl_workspace_recipient_events_v2"):apply.index("SET LOCAL ROLE ttl_ptl_file_access_definer")]
-    assert "ttl_ptl_file_access_definer" in apply[apply.index("CREATE OR REPLACE FUNCTION public.ttl_ptl_file_access_request_insert_guard_v2"):apply.index("COMMENT ON FUNCTION")]
+    request_function = apply[apply.index("CREATE OR REPLACE FUNCTION public.ttl_ptl_file_access_request_insert_guard_v2"):apply.index("COMMENT ON FUNCTION")]
+    assert "APPROVER_ATTESTED" in request_function
+    assert "attestation.evidence_version=rr.version_number" in request_function
+    assert "SET LOCAL ROLE ttl_ptl_file_access_definer" in apply[:apply.index("CREATE OR REPLACE FUNCTION public.ttl_ptl_file_access_request_insert_guard_v2")]
     assert "ttl_app_runtime" not in postcheck[postcheck.index("DO $postcheck$"):postcheck.index("$postcheck$;")]
 
 
