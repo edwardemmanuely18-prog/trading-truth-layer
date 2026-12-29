@@ -46,10 +46,6 @@ function isOperator(role?: string | null) {
   return normalized === "owner" || normalized === "operator";
 }
 
-function isOwner(role?: string | null) {
-  return normalizeText(role) === "owner";
-}
-
 function isBillingActive(usage?: WorkspaceUsageSummary | null) {
   return normalizeText(usage?.billing_status) === "active";
 }
@@ -125,7 +121,6 @@ function buildLifecycleBlockedMessage(
   workspaceRole?: string | null
 ) {
   const normalizedStatus = normalizeText(claimStatus);
-  const owner = isOwner(workspaceRole);
   const operator = isOperator(workspaceRole);
 
   if (action === "edit_draft") {
