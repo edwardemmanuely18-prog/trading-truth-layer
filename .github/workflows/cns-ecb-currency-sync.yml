@@ -1,0 +1,180 @@
+name: CNS V2 — ECB historical FX refresh
+
+on:
+  push:
+    branches:
+      - fix/cns-fx-refresh-mainline-20261229
+    paths:
+      - "backend/app/services/currency/**"
+      - "backend/app/services/currency_v2/**"
+      - "backend/app/models/currency_sync_run.py"
+      - "backend/app/models/__init__.py"
+      - "backend/tests/test_currency_sync_worker.py"
+      - "backend/tests/test_currency_rate_sync_publication_date.py"
+      - "backend/tests/test_currency_v2_sqlalchemy_provider.py"
+      - "backend/sql/cns_v2_fx_refresh/**"
+      - ".github/workflows/cns-ecb-currency-sync.yml"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "backend/app/services/currency/**"
+      - "backend/app/services/currency_v2/**"
+      - "backend/app/models/currency_sync_run.py"
+      - "backend/app/models/__init__.py"
+      - "backend/tests/test_currency_sync_worker.py"
+      - "backend/tests/test_currency_rate_sync_publication_date.py"
+      - "backend/tests/test_currency_v2_sqlalchemy_provider.py"
+      - "backend/sql/cns_v2_fx_refresh/**"
+      - ".github/workflows/cns-ecb-currency-sync.yml"
+  workflow_dispatch:
+  schedule:
+    # 16:30 Frankfurt in winter; 17:30 Frankfurt in summer.
+    # The daily ECB reference rate is normally published around 16:00 Frankfurt time.
+    - cron: "30 15 * * 1-5"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cns-ecb-currency-refresh
+  cancel-in-progress: false
+
+jobs:
+  focused-regressions:
+    name: CNS FX, calendar and worker regressions
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      # Import-only local database. The worker never uses this URL.
+      DATABASE_URL: sqlite:///./cns-currency-sync-ci.db
+      TTL_DATABASE_SERVICE: api
+      APP_ENV: test
+      SECRET_KEY: cns-currency-sync-ci-only
+      PYTHONPATH: ${{ github.workspace }}:${{ github.workspace }}/backend
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install backend requirements
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m pip install pytest
+
+      - name: Run CNS focused regressions
+        run: |
+          python -m pytest -q \
+            tests/test_currency_sync_worker.py \
+            tests/test_currency_rate_sync_publication_date.py \
+            tests/test_currency_v2_sqlalchemy_provider.py \
+            app/services/currency_v2/tests/test_currency_v2.py \
+            app/services/currency_v2/tests/test_calculation_context_lineage.py
+
+  acceptance-ecb-refresh:
+    name: Acceptance ECB 90-day history refresh
+    # A manual run on this implementation branch can write only to the isolated
+    # Neon acceptance branch. The production job below remains main-only.
+    if: github.ref == 'refs/heads/fix/cns-fx-refresh-mainline-20261229' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[cns-acceptance]')))
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      CURRENCY_SYNC_DATABASE_URL: ${{ secrets.CURRENCY_SYNC_ACCEPTANCE_DATABASE_URL }}
+      # Import-only SQLite URL; the worker uses CURRENCY_SYNC_DATABASE_URL.
+      DATABASE_URL: sqlite:///./cns-currency-sync-acceptance-import-only.db
+      TTL_DATABASE_SERVICE: api
+      APP_ENV: test
+      SECRET_KEY: cns-currency-sync-acceptance-import-only
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Require the isolated acceptance writer secret
+        id: acceptance-secret
+        shell: bash
+        run: |
+          if [[ -z "${CURRENCY_SYNC_DATABASE_URL}" ]]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::error::CURRENCY_SYNC_ACCEPTANCE_DATABASE_URL is required for acceptance execution."
+            exit 1
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up Python
+        if: steps.acceptance-secret.outputs.configured == 'true'
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install backend requirements
+        if: steps.acceptance-secret.outputs.configured == 'true'
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: Synchronize and audit the isolated Neon acceptance branch
+        if: steps.acceptance-secret.outputs.configured == 'true'
+        run: python -m app.services.currency.currency_sync_worker
+
+  scheduled-ecb-refresh:
+    name: Scheduled ECB 90-day history refresh
+    # Only the deployed default branch may write to the production currency ledger.
+    # Feature-branch workflow_dispatch runs regression tests only.
+    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      CURRENCY_SYNC_DATABASE_URL: ${{ secrets.CURRENCY_SYNC_DATABASE_URL }}
+      # Required by TTL ORM imports; never consumed by the ECB worker connection.
+      DATABASE_URL: sqlite:///./cns-currency-sync-import-only.db
+      TTL_DATABASE_SERVICE: api
+      APP_ENV: test
+      SECRET_KEY: cns-currency-sync-import-only
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Require the dedicated ECB writer secret
+        id: writer-secret
+        shell: bash
+        run: |
+          if [[ -z "${CURRENCY_SYNC_DATABASE_URL}" ]]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::CURRENCY_SYNC_DATABASE_URL is not configured; scheduled ECB refresh was safely skipped."
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up Python
+        if: steps.writer-secret.outputs.configured == 'true'
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install backend requirements
+        if: steps.writer-secret.outputs.configured == 'true'
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: Synchronize and audit the latest 90 days of ECB publications
+        if: steps.writer-secret.outputs.configured == 'true'
+        run: python -m app.services.currency.currency_sync_worker

@@ -1,76 +1,48 @@
-from datetime import date
+from datetime import date, datetime
 
 from sqlalchemy.orm import Session
 
 from app.models.currency_rate import CurrencyRate
+from app.services.currency.currency_publication_calendar import (
+    latest_expected_ecb_publication_date,
+)
 
 
 class CurrencyBootstrapService:
 
     @staticmethod
-    def has_exchange_rates(
-        db: Session,
-    ) -> bool:
-
-        return (
-
-            db.query(
-                CurrencyRate,
-            )
-            .first()
-
-            is not None
-
-        )
-
+    def has_exchange_rates(db: Session) -> bool:
+        return db.query(CurrencyRate).first() is not None
 
     @staticmethod
-    def has_todays_rates(
-        db: Session,
-    ) -> bool:
-
+    def has_todays_rates(db: Session) -> bool:
+        # Backward-compatible literal-date check retained for existing callers.
         today = date.today()
-
         return (
-
-            db.query(
-                CurrencyRate,
-            )
-            .filter(
-                CurrencyRate.rate_date == today,
-            )
+            db.query(CurrencyRate)
+            .filter(CurrencyRate.rate_date == today)
             .first()
-
             is not None
-
         )
 
+    @staticmethod
+    def has_expected_rates(db: Session, *, now: datetime | None = None) -> bool:
+        expected_date = latest_expected_ecb_publication_date(now)
+        row_count = (
+            db.query(CurrencyRate)
+            .filter(
+                CurrencyRate.provider == "ECB",
+                CurrencyRate.from_currency == "EUR",
+                CurrencyRate.rate_date == expected_date,
+            )
+            .count()
+        )
+        # The official snapshot contains 30 reference rows; partial publications
+        # must not make the startup freshness check pass.
+        return row_count >= 30
 
     @staticmethod
-    def requires_synchronization(
-        db: Session,
-    ) -> bool:
-
-        if not (
-
-            CurrencyBootstrapService
-            .has_exchange_rates(
-                db,
-            )
-
-        ):
-
+    def requires_synchronization(db: Session, *, now: datetime | None = None) -> bool:
+        if not CurrencyBootstrapService.has_exchange_rates(db):
             return True
-
-        if not (
-
-            CurrencyBootstrapService
-            .has_todays_rates(
-                db,
-            )
-
-        ):
-
-            return True
-
-        return False
+        return not CurrencyBootstrapService.has_expected_rates(db, now=now)
