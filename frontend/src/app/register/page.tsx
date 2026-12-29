@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { FormEvent, Suspense, useEffect, useMemo, useState } from "react";
+import { FormEvent, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { api, getStoredActiveWorkspaceId, setStoredActiveWorkspaceId, type RegistrationRequirementsResponse } from "../../lib/api";
 import {
@@ -47,6 +47,8 @@ function RegisterPageInner() {
   const [requirementsLoading, setRequirementsLoading] = useState(true);
   const [requirementsError, setRequirementsError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [redirecting, setRedirecting] = useState(false);
+  const postAuthNavigationStarted = useRef(false);
   const [error, setError] = useState<string | null>(null);
 
   const termsRequirement = registrationRequirements?.required_acceptances?.find(
@@ -86,7 +88,8 @@ function RegisterPageInner() {
   }, []);
 
   useEffect(() => {
-    if (authLoading || !isAuthenticated || !user) return;
+    if (authLoading || !isAuthenticated || !user || postAuthNavigationStarted.current) return;
+    postAuthNavigationStarted.current = true;
     const pendingInvite = window.sessionStorage.getItem(PENDING_INVITE_SESSION_KEY);
     const billingOnboarding = (
       selectedBillingIntent.plan !== null
@@ -97,27 +100,31 @@ function RegisterPageInner() {
       if (selectedBillingIntent.plan) window.sessionStorage.setItem("ttl_billing_onboarding_plan", selectedBillingIntent.plan);
       if (selectedBillingIntent.interval) window.sessionStorage.setItem("ttl_billing_onboarding_interval", selectedBillingIntent.interval);
     }
-    let active = true;
+    setRedirecting(true);
     void (async () => {
-      const destination = await resolvePostAuthenticationDestinationWithAccess(workspaces, {
-        pendingInvite: Boolean(pendingInvite),
-        billingOnboarding,
-        billingPlan: selectedBillingIntent.plan ?? window.sessionStorage.getItem("ttl_billing_onboarding_plan"),
-        billingInterval: selectedBillingIntent.interval ?? window.sessionStorage.getItem("ttl_billing_onboarding_interval"),
-        preferredWorkspaceId: getStoredActiveWorkspaceId(),
-      });
-      if (!active) return;
-      if (destination.workspaceId !== null) {
-        setStoredActiveWorkspaceId(destination.workspaceId);
+      try {
+        const destination = await resolvePostAuthenticationDestinationWithAccess(workspaces, {
+          pendingInvite: Boolean(pendingInvite),
+          billingOnboarding,
+          billingPlan: selectedBillingIntent.plan ?? window.sessionStorage.getItem("ttl_billing_onboarding_plan"),
+          billingInterval: selectedBillingIntent.interval ?? window.sessionStorage.getItem("ttl_billing_onboarding_interval"),
+          preferredWorkspaceId: getStoredActiveWorkspaceId(),
+        });
+        if (destination.workspaceId !== null) {
+          setStoredActiveWorkspaceId(destination.workspaceId);
+        }
+        if (destination.reason === "billing_onboarding") {
+          window.sessionStorage.removeItem("ttl_billing_onboarding_pending");
+          window.sessionStorage.removeItem("ttl_billing_onboarding_plan");
+          window.sessionStorage.removeItem("ttl_billing_onboarding_interval");
+        }
+        router.replace(destination.href);
+      } catch {
+        postAuthNavigationStarted.current = false;
+        setRedirecting(false);
+        setError("Your session is active, but TTL could not resolve an authorized destination. Refresh this page or sign in again.");
       }
-      if (destination.reason === "billing_onboarding") {
-        window.sessionStorage.removeItem("ttl_billing_onboarding_pending");
-        window.sessionStorage.removeItem("ttl_billing_onboarding_plan");
-        window.sessionStorage.removeItem("ttl_billing_onboarding_interval");
-      }
-      router.replace(destination.href);
     })();
-    return () => { active = false; };
   }, [authLoading, isAuthenticated, user, workspaces, router, selectedBillingIntent]);
 
   async function onSubmit(event: FormEvent) {
@@ -172,13 +179,31 @@ function RegisterPageInner() {
         }
         return `&${query.toString()}`;
       })();
-      router.push(`/login?email=${encodeURIComponent(email.trim())}&registered=true${onboardingQuery}`);
+      setRedirecting(true);
+      router.replace(`/login?email=${encodeURIComponent(email.trim())}&registered=true${onboardingQuery}`);
     } catch (err) {
+      setRedirecting(false);
       setError(err instanceof Error ? err.message : "Registration failed. Please check your details and try again.");
     } finally { setLoading(false); }
   }
 
   if (authLoading) return <main className="min-h-screen bg-slate-50 px-6 py-16"><div className="mx-auto max-w-md rounded-2xl border bg-white p-8">Loading session...</div></main>;
+
+  if (redirecting) {
+    return (
+      <main className="min-h-screen bg-slate-50 px-6 py-16 text-slate-900">
+        <div className="mx-auto max-w-md rounded-2xl border bg-white p-8 shadow-sm">
+          <div role="status" aria-live="polite" className="flex items-center gap-3 text-sm font-medium text-slate-700">
+            <span className="h-5 w-5 animate-spin rounded-full border-2 border-slate-300 border-t-slate-900" aria-hidden="true" />
+            Account created. Opening secure sign-in…
+          </div>
+          <p className="mt-3 text-sm leading-6 text-slate-500">
+            Verify your email, complete multi-factor authentication, then choose a plan for your new workspace.
+          </p>
+        </div>
+      </main>
+    );
+  }
 
   return (
     <main className="min-h-screen bg-slate-50 px-6 py-16 text-slate-900">
@@ -197,7 +222,8 @@ function RegisterPageInner() {
           </div>
         ) : null}
 
-        <form onSubmit={onSubmit} className="space-y-4">
+        <form onSubmit={onSubmit} aria-busy={loading} className="space-y-4">
+          <fieldset disabled={loading} className="min-w-0 space-y-4 disabled:opacity-70">
           <div><label htmlFor="register-name" className="mb-2 block text-sm font-medium">Name</label><input id="register-name" type="text" className="w-full rounded-xl border border-slate-300 px-4 py-3" value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" required /></div>
           <div><label htmlFor="register-email" className="mb-2 block text-sm font-medium">Email</label><input id="register-email" type="email" className="w-full rounded-xl border border-slate-300 px-4 py-3" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" required /></div>
           <div><label htmlFor="register-password" className="mb-2 block text-sm font-medium">Password</label><div className="relative"><input id="register-password" type={showPassword ? "text" : "password"} className="w-full rounded-xl border border-slate-300 px-4 py-3 pr-20" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" minLength={12} required /><button type="button" onClick={() => setShowPassword(!showPassword)} className="absolute right-3 top-1/2 -translate-y-1/2 text-sm text-slate-600">{showPassword ? "Hide" : "Show"}</button></div><p className="mt-2 text-xs text-slate-500">Password must contain at least 12 characters.</p></div>
@@ -242,7 +268,8 @@ function RegisterPageInner() {
           </div>
 
           {error ? <div role="alert" className="break-words rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</div> : null}
-          <button type="submit" disabled={loading || requirementsLoading || !registrationEnabled || !termsAccepted || !ageConfirmed} className="w-full rounded-xl bg-slate-900 px-5 py-3 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50">{loading ? "Creating account..." : "Create Account"}</button>
+          <button type="submit" disabled={loading || redirecting || requirementsLoading || !registrationEnabled || !termsAccepted || !ageConfirmed} className="w-full rounded-xl bg-slate-900 px-5 py-3 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50">{loading ? "Creating account..." : "Create Account"}</button>
+          </fieldset>
         </form>
         <div className="mt-6 border-t pt-4 text-sm text-slate-600">Already have an account? <Link href={`/login${email ? `?email=${encodeURIComponent(email.trim())}` : ""}`} className="font-medium text-slate-900 hover:underline">Sign in</Link></div>
       </div>

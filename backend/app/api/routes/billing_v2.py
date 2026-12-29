@@ -248,6 +248,48 @@ def get_billing_catalogue(
     }
 
 
+def _workspace_billing_plan_projection(
+    workspace: Workspace | None,
+    subscription: dict | None,
+) -> tuple[str | None, str | None]:
+    """Project the effective Billing V2 plan without promoting legacy workspace fields.
+
+    A paid subscription is authoritative when present. For customer workspaces
+    with no eligible subscription, the entitlement materializer applies the
+    published, zero-price Sandbox contract regardless of the old workspace
+    plan_code (which may still contain the pre-V2 "starter" default).
+    Internal workspaces keep their own baseline and are never relabelled Sandbox.
+    """
+    plan_labels = {
+        "sandbox": "Sandbox",
+        "professional": "Professional",
+        "firm": "Firm",
+        "institutional": "Institutional",
+    }
+
+    if subscription:
+        plan_key = str(subscription.get("plan_key") or "").strip().lower() or None
+        plan_label = str(
+            subscription.get("plan_label")
+            or plan_labels.get(plan_key)
+            or (plan_key.replace("_", " ").title() if plan_key else "Plan unavailable")
+        )
+        return plan_key, plan_label
+
+    if workspace is None:
+        return None, None
+
+    if not bool(getattr(workspace, "is_internal_workspace", False)):
+        return "sandbox", "Sandbox"
+
+    internal_plan_key = str(getattr(workspace, "plan_code", "") or "").strip().lower() or None
+    internal_plan_label = (
+        plan_labels.get(internal_plan_key)
+        or (internal_plan_key.replace("_", " ").title() if internal_plan_key else None)
+    )
+    return internal_plan_key, internal_plan_label
+
+
 @router.get("/workspaces/{workspace_id}/summary")
 def get_billing_summary(
     workspace_id: int,
@@ -262,24 +304,7 @@ def get_billing_summary(
         _raise_billing_error(exc)
     subscription = get_latest_subscription(db, account["billing_account_id"])
     workspace = db.query(Workspace).filter(Workspace.id == workspace_id).first()
-    # The active Billing V2 subscription is authoritative for paid plans.
-    # workspace.plan_code is the pre-subscription Sandbox/legacy baseline only.
-    plan_key = (
-        str(subscription.get("plan_key") or "").strip().lower()
-        if subscription
-        else str(getattr(workspace, "plan_code", "") or "").strip().lower() or None
-    )
-    plan_labels = {
-        "sandbox": "Sandbox",
-        "professional": "Professional",
-        "firm": "Firm",
-        "institutional": "Institutional",
-    }
-    plan_label = (
-        str(subscription.get("plan_label") or plan_labels.get(plan_key) or plan_key)
-        if subscription
-        else plan_labels.get(plan_key, plan_key.replace("_", " ").title() if plan_key else None)
-    )
+    plan_key, plan_label = _workspace_billing_plan_projection(workspace, subscription)
     return {
         "workspace_id": workspace_id,
         "workspace_plan_key": plan_key,
