@@ -189,19 +189,13 @@ BEGIN
                     rr.identity_assurance_level IN ('DOCUMENTED','REGISTRY_CONFIRMED')
                     AND rr.evidence_source_type='EVIDENCE_REGISTRY'
                     AND rr.evidence_reference IS NOT NULL
-                    AND rr.evidence_sha256 ~ '^[0-9a-f]{64}
-    RETURN NEW;
-END;
-$function$
+                    AND rr.evidence_sha256 ~ '^[0-9a-f]{64}$'
                 )
                 OR
                 (
                     rr.identity_assurance_level='APPROVER_ATTESTED'
                     AND rr.evidence_source_type='APPROVER_ATTESTATION'
-                    AND rr.evidence_reference ~ '^[0-9a-f]{64}
-    RETURN NEW;
-END;
-$function$
+                    AND rr.evidence_reference ~ '^[0-9a-f]{64}$'
                     AND rr.evidence_sha256=rr.evidence_reference
                     AND rr.evidence_version=rr.version_number
                     AND EXISTS (
