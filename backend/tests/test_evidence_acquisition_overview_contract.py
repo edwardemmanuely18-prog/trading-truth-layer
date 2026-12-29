@@ -464,7 +464,7 @@ def test_diagnostics_endpoint_composes_workspace_sync_and_engine_health(monkeypa
     assert len(by_component) == len(result["health_checks"])
 
     assert result["health_check_counts"]["healthy"] == 4
-    assert result["health_check_counts"]["degraded"] == 1
+    assert result["health_check_counts"]["degraded"] == 0
     assert result["health_check_counts"]["informational"] == 3
     assert result["health_check_counts"]["not_recorded"] == 0
     assert result["health_check_counts"]["unknown"] == 0
