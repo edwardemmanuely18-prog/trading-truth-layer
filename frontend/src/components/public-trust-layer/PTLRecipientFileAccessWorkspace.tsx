@@ -353,7 +353,7 @@ export default function PTLRecipientFileAccessWorkspace({ workspaceId }: Props) 
             {selectedReport ? (
               <>
                 <div className="mt-1 font-semibold text-slate-900">{selectedReport.artifact.title}</div>
-                <div className="mt-1 text-[10px] text-slate-600">Version {selectedReport.artifact.artifact_version} · {selectedReport.artifact.classification}</div>
+                <div className="mt-1 text-[10px] text-slate-600">{selectedReport.artifact.classification} report</div>
               </>
             ) : <div className="mt-1 text-slate-500">Select a cleared report above.</div>}
           </div>
