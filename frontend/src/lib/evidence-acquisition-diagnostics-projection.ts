@@ -123,7 +123,7 @@ function engineCheck(
   const healthy = engine.healthy_connections;
   const verified = engine.verified_connections;
   const status = configured === 0
-    ? "not_registered"
+    ? "not_configured"
     : connected >= configured && healthy >= configured && verified >= configured
       ? "healthy"
       : connected > 0 || healthy > 0 || verified > 0
@@ -170,7 +170,7 @@ export function buildEvidenceAcquisitionHealthChecks(
         ? "healthy"
         : certifiedProviderGroups > 0
           ? "partial"
-          : "not_recorded";
+          : "not_certified";
 
   const attempts = overview?.summary.synchronization_count;
   const successful = overview?.summary.successful_synchronizations ?? 0;
@@ -239,8 +239,8 @@ export function summarizeEvidenceAcquisitionHealthChecks(
     healthy: checks.filter((item) => ["healthy", "success", "ready"].includes(item.status.toLowerCase())).length,
     degraded: checks.filter((item) => ["degraded", "partial", "attention"].includes(item.status.toLowerCase())).length,
     unhealthy: checks.filter((item) => ["unhealthy", "failed", "error"].includes(item.status.toLowerCase())).length,
-    informational: checks.filter((item) => ["running", "workspace_configured", "configured", "not_registered", "not_applicable"].includes(item.status.toLowerCase())).length,
-    not_recorded: checks.filter((item) => item.status.toLowerCase() === "not_recorded").length,
+    informational: checks.filter((item) => ["running", "workspace_configured", "configured", "not_configured", "not_registered", "not_applicable"].includes(item.status.toLowerCase())).length,
+    not_recorded: checks.filter((item) => ["not_recorded", "not_certified"].includes(item.status.toLowerCase())).length,
     unknown: checks.filter((item) => item.status.toLowerCase() === "unknown").length,
   };
 }
