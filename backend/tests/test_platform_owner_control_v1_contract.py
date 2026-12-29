@@ -30,7 +30,7 @@ def test_platform_owner_directory_flag_is_transaction_scoped_and_cleared_on_iden
     assert "def set_rls_platform_owner_directory_context" in source
     user_context = source[source.index("def set_rls_user_context"):source.index("def set_rls_session_token_context")]
     workspace_context = source[source.index("def set_rls_workspace_context"):source.index("def set_rls_api_client_credential_context")]
-    assert "platform_owner_directory=None" in user_context
+    assert '"platform_owner_directory": None' in user_context
     assert "platform_owner_directory=None" in workspace_context
 
 
