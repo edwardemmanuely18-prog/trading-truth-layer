@@ -7394,6 +7394,8 @@ class ProviderConnectionsService:
         cleanup_complete = True
         error_payload: dict[str, str] | None = None
         result_payload: dict[str, Any]
+        is_ibkr_gateway = False
+        account_ids: list[str] = []
 
         try:
             connector = self._build_gateway_connector(
@@ -7429,7 +7431,6 @@ class ProviderConnectionsService:
                 or adapter_provider_key in {"interactive_brokers", "ibkr", "interactive_brokers_gateway"}
                 or str(gateway_type_value or "").strip().lower() == "ibkr_gateway"
             )
-            account_ids = []
             if is_ibkr_gateway:
                 discover_accounts = getattr(adapter, "discover_accounts", None)
                 if not callable(discover_accounts):
@@ -7502,6 +7503,10 @@ class ProviderConnectionsService:
                 },
             }
         except Exception as exc:
+            if is_ibkr_gateway:
+                # The broker socket may have opened, but a failed managed-
+                # account callback is not a verified usable connection.
+                connected = False
             error_payload = {
                 "type": type(exc).__name__,
                 "message": (str(exc).strip() or "Unknown Gateway connection test error.")[:1000],
@@ -7523,9 +7528,9 @@ class ProviderConnectionsService:
                     "provider_version": getattr(adapter, "provider_version", None) if adapter is not None else None,
                     "connected": connected,
                     "verified": False,
-                    "verification_scope": "provider_connection",
-                    "account_ids": [],
-                    "account_count": 0,
+                    "verification_scope": "provider_account_discovery" if is_ibkr_gateway else "provider_connection",
+                    "account_ids": account_ids,
+                    "account_count": len(account_ids),
                     "evidence_categories": list(evidence_categories or []),
                     "evidence_counts": {},
                     "synchronization_id": None,
