@@ -22,7 +22,7 @@ def test_recipient_file_access_models_bind_exact_workspace_artifact_and_registra
     assert {"token_sha256", "consumed_at", "revoked_at"} <= set(grant.columns.keys())
     assert "event_sha256" in event.columns and "previous_event_sha256" in event.columns
     assert event.c.event_payload.type.__class__.__name__ == "JSONB"
-    assert any("15 minutes" in str(item.sqltext) for item in grant.constraints if hasattr(item, "sqltext"))
+    assert any("60 minutes" in str(item.sqltext) for item in grant.constraints if hasattr(item, "sqltext"))
     assert any("consumed_at IS NOT NULL AND revoked_at IS NOT NULL" in str(item.sqltext) for item in grant.constraints if hasattr(item, "sqltext"))
 
 
@@ -32,7 +32,13 @@ def test_file_access_service_requires_independent_approval_and_verified_allocato
     assert 'registration.lifecycle_state != "VERIFIED"' in source
     assert 'registration.audience_class != "ALLOCATOR"' in source
     assert '"DOCUMENTED", "REGISTRY_CONFIRMED"' in source
+    assert '"APPROVER_ATTESTED"' in source
+    assert '"APPROVER_ATTESTATION"' in source
+    assert 'event.event_type == "GRANT_ATTESTED"' in source
+    assert "_verify_registration_event_chain(events)" in source
+    assert "registration.evidence_version == registration.version_number" in source
     assert "verified_by_user_id == registration.created_by_user_id" in source
+    assert "validity_minutes) <= 60" in source
     assert "secrets.token_urlsafe(48)" in source
     assert "hashlib.sha256(token.encode()).hexdigest()" in source
     assert "ttl_ptl_consume_recipient_file_grant_v2" in source
