@@ -87,6 +87,7 @@ def require_ttl_platform_owner(
         db.query(WorkspaceMemberAccessAssignment)
         .filter(
             WorkspaceMemberAccessAssignment.id == founder.assignment_id,
+            WorkspaceMemberAccessAssignment.assignment_version == founder.assignment_version,
             WorkspaceMemberAccessAssignment.workspace_id == PLATFORM_OWNER_WORKSPACE_ID,
             WorkspaceMemberAccessAssignment.membership_id == membership.id,
             WorkspaceMemberAccessAssignment.status == "active",
