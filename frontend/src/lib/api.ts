@@ -6,6 +6,7 @@ const ACTIVE_WORKSPACE_STORAGE_KEY = "ttl_active_workspace_id";
 
 import { shouldCoalesceApiGet } from "./iis-actor-session-request-policy";
 import { classifyUnexpectedApiResponse } from "./api-response-diagnostics";
+import { publishWorkspaceEvidenceUpdatedFromRequest } from "./evidence-acquisition-events";
 import type {
     WorkspaceEntitlements,
 } from "./entitlements";
@@ -9206,6 +9207,7 @@ export async function apiFetch<T>(path: string, options?: RequestInit): Promise<
           workspace_id: getIISWorkspaceId(finalPath),
         });
       }
+      publishWorkspaceEvidenceUpdatedFromRequest(finalPath, requestMethod);
       return parsed;
     } catch (parseError) {
       if (parseError instanceof ApiError) throw parseError;
