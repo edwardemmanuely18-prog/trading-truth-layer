@@ -68,7 +68,6 @@ function LoginPageInner() {
     if (authLoading || loading || postAuthNavigationStarted.current || !isAuthenticated || !user) return;
     postAuthNavigationStarted.current = true;
     setRedirecting(true);
-    let active = true;
     void (async () => {
       try {
         const pendingInvite = window.sessionStorage.getItem(PENDING_INVITE_SESSION_KEY);
@@ -81,7 +80,6 @@ function LoginPageInner() {
           preferredWorkspaceId: getStoredActiveWorkspaceId(),
           redirect: safeRedirect,
         });
-        if (!active) return;
         if (destination.workspaceId !== null) {
           setStoredActiveWorkspaceId(destination.workspaceId);
         }
@@ -92,13 +90,11 @@ function LoginPageInner() {
         }
         router.replace(destination.href);
       } catch {
-        if (!active) return;
         postAuthNavigationStarted.current = false;
         setRedirecting(false);
         setError("Your session is active, but TTL could not resolve an authorized destination. Refresh this page or sign in again.");
       }
     })();
-    return () => { active = false; };
   }, [authLoading, loading, isAuthenticated, user, safeRedirect, workspaces, router, billingOnboarding, billingPlan, billingInterval]);
 
   async function onSubmit(event: FormEvent) {
