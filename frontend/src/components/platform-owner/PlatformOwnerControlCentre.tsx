@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useParams, usePathname, useRouter } from "next/navigation";
-import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { Children, cloneElement, FormEvent, isValidElement, useCallback, useEffect, useMemo, useState } from "react";
 import {
   getPlatformOwnerOverview,
   getPlatformOwnerUser,
@@ -105,12 +105,50 @@ function Pager({ total, limit, offset, onChange }: { total: number; limit: numbe
   );
 }
 
-function Table({ headers, children, minWidth = "900px" }: { headers: string[]; children: React.ReactNode; minWidth?: string }) {
+function Table({ headers, children }: { headers: string[]; children: React.ReactNode }) {
+  const rows = Children.map(children, (row) => {
+    if (!isValidElement<{ className?: string; children?: React.ReactNode }>(row)) return row;
+
+    const cells = Children.map(row.props.children, (cell, index) => {
+      if (!isValidElement<{ className?: string; children?: React.ReactNode }>(cell)) return cell;
+      const originalClassName = (cell.props.className || "")
+        .replace(/\\bpx-\\d+\\b/g, "")
+        .replace(/\\bpy-\\d+\\b/g, "")
+        .replace(/\\bwhitespace-nowrap\\b/g, "");
+      const label = headers[index] || "Action";
+
+      return cloneElement(cell, {
+        className: originalClassName + " block min-w-0 whitespace-normal break-words px-0 py-1 xl:table-cell xl:align-top xl:px-4 xl:py-3",
+        children: (
+          <>
+            <span className="mb-1 block text-[9px] font-bold uppercase tracking-[0.1em] text-slate-400 xl:hidden">{label}</span>
+            <div className="min-w-0 break-words">{cell.props.children}</div>
+          </>
+        ),
+      });
+    });
+
+    return cloneElement(row, {
+      className: (row.props.className || "") + " grid min-w-0 grid-cols-1 gap-2 rounded-xl border border-slate-200 bg-white p-3 shadow-sm sm:grid-cols-2 xl:table-row xl:rounded-none xl:border-0 xl:bg-transparent xl:p-0 xl:shadow-none",
+      children: cells,
+    });
+  });
+
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full text-left text-xs" style={{ minWidth }}>
-        <thead><tr>{headers.map((header) => <th key={header} className="whitespace-nowrap border-b border-slate-100 bg-slate-50 px-4 py-3 text-[10px] font-bold uppercase tracking-[0.1em] text-slate-500">{header}</th>)}</tr></thead>
-        <tbody className="divide-y divide-slate-100">{children}</tbody>
+    <div className="w-full min-w-0">
+      <table className="block w-full table-fixed text-left text-xs xl:table">
+        <thead className="hidden xl:table-header-group">
+          <tr>
+            {headers.map((header, index) => (
+              <th key={header || "action-" + index} className="border-b border-slate-100 bg-slate-50 px-3 py-3 text-left text-[10px] font-bold uppercase tracking-[0.08em] text-slate-500 whitespace-normal break-words xl:px-4">
+                {header || "Action"}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody className="block space-y-3 xl:table-row-group xl:space-y-0 xl:divide-y xl:divide-slate-100">
+          {rows}
+        </tbody>
       </table>
     </div>
   );
@@ -233,7 +271,7 @@ export default function PlatformOwnerControlCentre() {
     return (
       <div className="space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div><div className="text-[10px] font-bold uppercase tracking-[0.16em] text-slate-400">Live production records</div><p className="mt-1 text-xs text-slate-500">Latest Billing V2 subscription per billing account. Workspace plan baselines are not counted as subscriptions.</p></div>
+          <div><div className="text-[10px] font-bold uppercase tracking-[0.16em] text-slate-400">Live production records</div><p className="mt-1 text-xs text-slate-500">Latest subscription per billing account. Workspace plan baselines are not counted as subscriptions.</p></div>
           <button onClick={() => void load()} className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"><RefreshCw size={14} /> Refresh</button>
         </div>
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -249,7 +287,7 @@ export default function PlatformOwnerControlCentre() {
         <div className="grid gap-5 xl:grid-cols-[minmax(0,1.3fr)_minmax(320px,0.7fr)]">
           <Panel title="Recent registrations" description="Most recently created TTL identities." action={<Link href={BASE + "/users"} className="text-xs font-semibold text-slate-700 hover:text-slate-950">Open user directory →</Link>}>
             {overview?.recent_users.length ? (
-              <Table headers={["User", "Verification", "Registered (UTC)"]} minWidth="620px">
+              <Table headers={["User", "Verification", "Registered (UTC)"]}>
                 {overview.recent_users.map((u) => <tr key={u.id} className="hover:bg-slate-50">
                   <td className="px-4 py-3"><Link href={BASE + "/users/" + u.id} className="font-semibold text-slate-900 hover:underline">{u.name}</Link><div className="mt-1 text-[11px] text-slate-500">{u.email}</div></td>
                   <td className="px-4 py-3"><Pill value={u.email_verified ? "verified" : "unverified"} /></td>
@@ -258,9 +296,9 @@ export default function PlatformOwnerControlCentre() {
               </Table>
             ) : <Empty>No registrations are available.</Empty>}
           </Panel>
-          <Panel title="Subscription mix" description="Latest Billing V2 subscription per billing account.">
+          <Panel title="Subscription mix" description="Latest subscription per billing account.">
             <div className="divide-y divide-slate-100">
-              {overview?.subscription_mix.length ? overview.subscription_mix.map((p) => <div key={p.plan_key + p.subscription_status} className="flex items-center justify-between gap-3 px-4 py-3"><div><div className="text-xs font-semibold text-slate-900">{p.plan_label}</div><div className="mt-0.5 text-[10px] capitalize text-slate-500">{p.subscription_status.replace(/_/g, " ")}</div></div><div className="text-lg font-semibold tabular-nums">{p.subscription_count}</div></div>) : <Empty>No Billing V2 subscription records yet.</Empty>}
+              {overview?.subscription_mix.length ? overview.subscription_mix.map((p) => <div key={p.plan_key + p.subscription_status} className="flex items-center justify-between gap-3 px-4 py-3"><div><div className="text-xs font-semibold text-slate-900">{p.plan_label}</div><div className="mt-0.5 text-[10px] capitalize text-slate-500">{p.subscription_status.replace(/_/g, " ")}</div></div><div className="text-lg font-semibold tabular-nums">{p.subscription_count}</div></div>) : <Empty>No subscription records yet.</Empty>}
             </div>
           </Panel>
         </div>
@@ -282,7 +320,7 @@ export default function PlatformOwnerControlCentre() {
           </form>
         </Panel>
         <Panel title="All registered users" description="One row per global TTL identity; workspace memberships and plan contexts are shown beneath each user.">
-          {users.length ? <Table headers={["User", "Verified", "Registered (UTC)", "Workspaces", "Plan contexts", "Memberships", ""]} minWidth="1050px">
+          {users.length ? <Table headers={["User", "Verified", "Registered (UTC)", "Workspaces", "Plan contexts", "Memberships", "Actions"]}>
             {users.map((u) => <tr key={u.user_id} className="hover:bg-slate-50">
               <td className="px-4 py-3"><Link href={BASE + "/users/" + u.user_id} className="font-semibold text-slate-900 hover:underline">{u.name}</Link><div className="mt-1 text-[11px] text-slate-500">{u.email} · ID {u.user_id}</div></td>
               <td className="px-4 py-3"><Pill value={u.email_verified ? "verified" : "unverified"} /></td>
@@ -316,8 +354,8 @@ export default function PlatformOwnerControlCentre() {
           {detail.memberships.length ? <div className="divide-y divide-slate-100">{detail.memberships.map((m) => <div key={m.membership_id} className="grid gap-3 p-4 sm:grid-cols-[minmax(0,1fr)_repeat(3,minmax(120px,0.7fr))] sm:items-center">
             <div><div className="text-sm font-semibold text-slate-900">{m.workspace_name}</div><div className="mt-1 text-[10px] text-slate-500">Workspace #{m.workspace_id}{m.is_internal ? " · Internal workspace" : ""}</div></div>
             <div><div className="text-[10px] uppercase tracking-[0.1em] text-slate-400">Membership</div><div className="mt-1"><Pill value={m.membership_status}/></div></div>
-            <div><div className="text-[10px] uppercase tracking-[0.1em] text-slate-400">Access profile</div><div className="mt-1 text-xs font-semibold">{m.access_profile || "No active V2 assignment"}</div></div>
-            <div><div className="text-[10px] uppercase tracking-[0.1em] text-slate-400">Plan context</div><div className="mt-1 text-xs font-semibold">{m.plan_label}</div><div className="mt-1 text-[10px] text-slate-500">{m.plan_source === "subscription" ? "Billing V2 subscription" : "Workspace baseline"}</div></div>
+            <div><div className="text-[10px] uppercase tracking-[0.1em] text-slate-400">Access profile</div><div className="mt-1 text-xs font-semibold">{m.access_profile || "No active access profile assignment"}</div></div>
+            <div><div className="text-[10px] uppercase tracking-[0.1em] text-slate-400">Plan context</div><div className="mt-1 text-xs font-semibold">{m.plan_label}</div><div className="mt-1 text-[10px] text-slate-500">{m.plan_source === "subscription" ? "Billing subscription" : "Workspace baseline"}</div></div>
             <div className="sm:col-span-4"><div className="grid gap-2 rounded-xl bg-slate-50 p-3 sm:grid-cols-3">
               <div><div className="text-[10px] text-slate-500">Subscription status</div><div className="mt-1 text-xs font-semibold capitalize">{m.subscription_status?.replace(/_/g," ") || "No subscription record"}</div></div>
               <div><div className="text-[10px] text-slate-500">Current period starts</div><div className="mt-1 text-xs font-semibold tabular-nums">{dateTime(m.current_period_start_utc)}</div></div>
@@ -372,7 +410,7 @@ export default function PlatformOwnerControlCentre() {
         </Panel>
         <Panel title="Owner-console access events" description="Platform-provenance events restricted to the TTL Platform Owner Control Centre. All timestamps are UTC.">
           {auditEvents.length ? (
-            <Table headers={["Time (UTC)", "Resource", "Actor", "Reference", "Event"]} minWidth="850px">
+            <Table headers={["Time (UTC)", "Resource", "Actor", "Reference", "Event"]}>
               {auditEvents.map((event) => (
                 <tr key={event.id} className="hover:bg-slate-50">
                   <td className="whitespace-nowrap px-4 py-3 tabular-nums">{dateTime(event.created_at_utc)}</td>
@@ -401,13 +439,13 @@ export default function PlatformOwnerControlCentre() {
           </form>
         </Panel>
         <Panel title="All workspaces" description="Founder attribution and billing account context are separate from live subscription status.">
-          {workspaces.length ? <Table headers={["Workspace", "Founder account", "Members", "Plan", "Commercial source", "Subscription", "Period end (UTC)"]} minWidth="1120px">
+          {workspaces.length ? <Table headers={["Workspace", "Founder account", "Members", "Plan", "Commercial source", "Subscription", "Period end (UTC)"]}>
             {workspaces.map((w) => <tr key={w.workspace_id} className="hover:bg-slate-50">
               <td className="px-4 py-3"><div className="font-semibold text-slate-900">{w.workspace_name}</div><div className="mt-1 text-[10px] text-slate-500">#{w.workspace_id}{w.is_internal ? " · Internal" : ""}</div></td>
               <td className="px-4 py-3">{w.founder_name || "—"}<div className="mt-1 text-[10px] text-slate-500">{w.founder_email || "No founder record"}</div></td>
               <td className="px-4 py-3">{w.active_member_count} active<div className="mt-1 text-[10px] text-slate-500">{w.member_count} total</div></td>
               <td className="px-4 py-3"><div className="font-semibold">{w.plan_label}</div>{w.amount_minor !== null ? <div className="mt-1 text-[10px] text-slate-500">{amount(w.amount_minor,w.currency)} / {w.billing_interval}</div> : null}</td>
-              <td className="px-4 py-3"><span>{w.plan_source === "subscription" ? "Billing V2" : "Workspace baseline"}</span><div className="mt-1 text-[10px] text-slate-500">Account {w.billing_account_status || "not mapped"}</div></td>
+              <td className="px-4 py-3"><span>{w.plan_source === "subscription" ? "Billing subscription" : "Workspace baseline"}</span><div className="mt-1 text-[10px] text-slate-500">Account {w.billing_account_status || "not mapped"}</div></td>
               <td className="px-4 py-3"><Pill value={w.subscription_status}/>{w.cancel_at_period_end ? <div className="mt-1 text-[10px] text-amber-700">Cancel at period end</div> : null}</td>
               <td className="px-4 py-3 tabular-nums">{dateTime(w.current_period_end_utc)}</td>
             </tr>)}
@@ -420,7 +458,7 @@ export default function PlatformOwnerControlCentre() {
 
   return (
     <div className="space-y-4">
-      <Panel title="Filter subscriptions" description="One latest subscription per Billing V2 account; a billing account may be associated with multiple workspaces.">
+      <Panel title="Filter subscriptions" description="One latest subscription per Billing subscription account; a billing account may be associated with multiple workspaces.">
         <form onSubmit={submitSearch} className="grid gap-3 p-4 sm:grid-cols-2 xl:grid-cols-[minmax(200px,1fr)_170px_170px_170px_auto]">
           <FilterInput label="Search"><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Billing account or workspace" className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-xs"/></FilterInput>
           <FilterInput label="Plan"><select value={planFilter} onChange={(e) => setPlanFilter(e.target.value)} className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-xs"><option value="">All plans</option><option value="sandbox">Sandbox</option><option value="professional">Professional</option><option value="firm">Firm</option><option value="institutional">Institutional</option></select></FilterInput>
@@ -429,8 +467,8 @@ export default function PlatformOwnerControlCentre() {
           <div className="flex items-end gap-2"><button type="submit" className="rounded-xl bg-slate-950 px-4 py-2.5 text-xs font-semibold text-white">Apply</button><button type="button" onClick={resetFilters} className="rounded-xl border border-slate-300 px-3 py-2.5 text-xs font-semibold">Reset</button></div>
         </form>
       </Panel>
-      <Panel title="Current subscriptions" description="Authoritative current subscription record per active Billing V2 account. No processor credentials or provider subscription IDs are exposed.">
-        {subscriptions.length ? <Table headers={["Billing account", "Plan", "Status", "Interval", "Price", "Period starts (UTC)", "Period ends (UTC)", "Workspaces"]} minWidth="1120px">
+      <Panel title="Current subscriptions" description="Authoritative current subscription record per active Billing subscription account. No processor credentials or provider subscription IDs are exposed.">
+        {subscriptions.length ? <Table headers={["Billing account", "Plan", "Status", "Interval", "Price", "Period starts (UTC)", "Period ends (UTC)", "Workspaces"]}>
           {subscriptions.map((s) => <tr key={s.subscription_id} className="hover:bg-slate-50">
             <td className="px-4 py-3"><div className="font-semibold text-slate-900">{s.account_label}</div><div className="mt-1 text-[10px] capitalize text-slate-500">{s.account_type} account · {s.account_status}</div></td>
             <td className="px-4 py-3"><div className="font-semibold">{s.plan_label}</div><div className="mt-1 text-[10px] text-slate-500">Version {s.plan_version}</div></td>
@@ -441,7 +479,7 @@ export default function PlatformOwnerControlCentre() {
             <td className="px-4 py-3 tabular-nums">{dateTime(s.current_period_end_utc)}</td>
             <td className="px-4 py-3"><div className="font-semibold">{s.workspace_count}</div><div className="mt-1 max-w-[180px] text-[10px] text-slate-500">{s.workspaces.map((w) => w.workspace_name).join(", ") || "No active workspace mapping"}</div></td>
           </tr>)}
-        </Table> : <Empty>No Billing V2 subscription records match these filters.</Empty>}
+        </Table> : <Empty>No Billing subscription records match these filters.</Empty>}
         <Pager total={pagination.total} limit={pagination.limit} offset={pagination.offset} onChange={(n) => setPagination((p) => ({...p,offset:n}))}/>
       </Panel>
     </div>
