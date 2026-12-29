@@ -250,15 +250,18 @@ def test_private_distribution_attestation_and_60_minute_migration_is_guarded():
     assert "current_setting('neon.project_id',true) IS DISTINCT FROM 'delicate-cake-62865462'" in apply
     assert "interval '60 minutes'" in apply
     assert "APPROVER_ATTESTED" in apply and "APPROVER_ATTESTATION" in apply
-    assert "GRANT_ATTESTED" in apply and "event.actor_user_id=rr.verified_by_user_id" in apply
-    assert "event.evidence_version=rr.version_number" in apply
+    assert "GRANT_ATTESTED" in apply and "attestation.actor_user_id=rr.verified_by_user_id" in apply
+    assert "attestation.evidence_version=rr.version_number" in apply
     assert "CREATE OR REPLACE FUNCTION public.ttl_ptl_file_access_grant_insert_guard_v2()" in apply
     assert "CREATE OR REPLACE FUNCTION public.ttl_ptl_consume_recipient_file_grant_v2" in apply
     assert "interval '60 minutes'" in apply
+    consumer = apply[apply.index("CREATE OR REPLACE FUNCTION public.ttl_ptl_consume_recipient_file_grant_v2"):]
+    migration_setup = apply[:apply.index("CREATE OR REPLACE FUNCTION public.ttl_ptl_consume_recipient_file_grant_v2")]
     assert "UPDATE public.ttl_ptl_workspace_recipient_registrations_v2" not in apply
     assert "DELETE FROM public.ttl_ptl_workspace_recipient_registrations_v2" not in apply
     assert "UPDATE public.ttl_ptl_artifact_access_requests_v2" not in apply
-    assert "UPDATE public.ttl_ptl_artifact_access_grants_v2" not in apply
+    assert "UPDATE public.ttl_ptl_artifact_access_grants_v2" in consumer
+    assert "UPDATE public.ttl_ptl_artifact_access_grants_v2" not in migration_setup
 
     assert "SET TRANSACTION READ ONLY" in preflight
     assert "00:15:00" in preflight
