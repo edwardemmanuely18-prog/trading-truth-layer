@@ -10,6 +10,7 @@ Official Interactive Brokers TWS / IB Gateway adapter.
 
 from __future__ import annotations
 
+import logging
 import os
 import threading
 import time
@@ -31,6 +32,9 @@ from ..models import GatewayType
 from .base_adapter import BaseGatewayAdapter
 
 from ..registry import ProviderDescriptor
+
+
+_LOGGER = logging.getLogger(__name__)
 
 
 # ============================================================================
@@ -190,6 +194,8 @@ class IBKRGatewaySession(
             threading.Event()
         )
 
+        self.managed_accounts_event = threading.Event()
+
         self.next_order_id: Optional[
             int
         ] = None
@@ -325,6 +331,7 @@ class IBKRGatewaySession(
             ).split(",")
             if account.strip()
         ]
+        self.managed_accounts_event.set()
 
     def error(
         self,
@@ -1248,6 +1255,8 @@ class IBKRGatewaySession(
 class IBKRGatewayAdapter(
     BaseGatewayAdapter
 ):
+    CALLBACK_TIMEOUT_SECONDS = 15.0
+    ACCOUNT_UPDATE_TIMEOUT_SECONDS = 5.0
     """
     Interactive Brokers Gateway adapter.
 
@@ -1464,8 +1473,10 @@ class IBKRGatewayAdapter(
         """Infer IBKR environment only when the connection does not declare it."""
         if int(port) == 4001:
             return "live"
-        if int(port) == 4002:
+        if int(port) in {4002, 7497}:
             return "paper"
+        if int(port) == 7496:
+            return "live"
         return None
 
     def initialize(
@@ -1510,58 +1521,17 @@ class IBKRGatewayAdapter(
 
             self.session.start()
 
-            print()
-            print(
-                "Waiting for IBKR handshake..."
-            )
-            print(
-                "Host:",
-                self.host,
-            )
-            print(
-                "Port:",
-                self.port,
-            )
-            print(
-                "Client ID:",
-                self.client_id,
+            connected = self.session.connection_event.wait(
+                timeout=self.CALLBACK_TIMEOUT_SECONDS
             )
 
-            connected = (
-                self.session.connection_event.wait(
-                    timeout=10
-                )
-            )
-
-            print(
-                "Handshake completed:",
-                connected,
-            )
-
-            print(
-                "API connected:",
-                self.session.isConnected(),
-            )
-
-            print(
-                "Session connected flag:",
-                self.session.connected,
-            )
-
-            if not connected:
-
-                print(
-                    "Errors:",
-                    self.session.errors,
-                )
-
+            if not connected or not self.session.isConnected():
                 try:
                     self.session.disconnect()
                 except Exception:
-                    pass
-
+                    _LOGGER.debug("IBKR socket cleanup after handshake timeout failed", exc_info=True)
                 raise TimeoutError(
-                    "Timed out waiting for IBKR API handshake."
+                    "Timed out waiting for the IBKR TWS API handshake."
                 )
 
             self.mark_connected()
@@ -1594,15 +1564,12 @@ class IBKRGatewayAdapter(
     def _request_accounts(
         self,
     ) -> None:
-
+        self.session.managed_accounts_event.clear()
         self.session.account_summary_event.clear()
-
         self.session.account_summary.clear()
-
         self.session.managed_accounts.clear()
 
         self.session.reqManagedAccts()
-
         self.session.reqAccountSummary(
             1,
             "All",
@@ -1621,6 +1588,43 @@ class IBKRGatewayAdapter(
                 "Leverage"
             ),
         )
+
+    def discover_accounts(
+        self,
+        *,
+        timeout_seconds: float | None = None,
+    ) -> list[str]:
+        """
+        Perform provider-native managed-account discovery without acquiring or
+        publishing trading evidence. Used by the Gateway Verify workflow.
+        """
+        if not self.is_connected or not self.session.isConnected():
+            raise RuntimeError("IBKR Gateway must be connected before account discovery.")
+
+        timeout = (
+            self.CALLBACK_TIMEOUT_SECONDS
+            if timeout_seconds is None
+            else max(0.1, float(timeout_seconds))
+        )
+        self.session.managed_accounts.clear()
+        self.session.managed_accounts_event.clear()
+        try:
+            self.session.reqManagedAccts()
+        except Exception as exc:
+            raise RuntimeError(f"IBKR managed-account discovery request failed: {exc}") from exc
+
+        if not self.session.managed_accounts_event.wait(timeout=timeout):
+            raise TimeoutError(
+                f"IBKR did not return managed accounts within {timeout:g} seconds."
+            )
+
+        accounts = sorted(set(self.session.managed_accounts))
+        if not accounts:
+            raise RuntimeError(
+                "IBKR API handshake succeeded, but IBKR returned no managed accounts. "
+                "Check TWS/IB Gateway API permissions and the authenticated account session."
+            )
+        return accounts
 
     def _request_portfolio_updates(
         self,
@@ -1641,9 +1645,15 @@ class IBKRGatewayAdapter(
                     True,
                     account_id,
                 )
-                self.session.account_update_event.wait(
-                    timeout=5
+                completed = self.session.account_update_event.wait(
+                    timeout=self.ACCOUNT_UPDATE_TIMEOUT_SECONDS
                 )
+                if not completed:
+                    self.session.warnings.append({
+                        "warning_type": "account_update_timeout",
+                        "message": "IBKR account portfolio update did not complete within the configured observation window.",
+                        "account_id": account_id,
+                    })
                 # Give callbacks a short deterministic drain period.
                 time.sleep(0.25)
             finally:
@@ -2722,55 +2732,72 @@ class IBKRGatewayAdapter(
 
         self._request_accounts()
 
-        self.session.account_summary_event.wait(
-            timeout=10
-        )
+        if not self.session.managed_accounts_event.wait(
+            timeout=self.CALLBACK_TIMEOUT_SECONDS
+        ):
+            raise TimeoutError("IBKR managed-account discovery did not complete.")
+
+        if not self.session.managed_accounts:
+            raise RuntimeError(
+                "IBKR connected but returned no managed accounts; acquisition cannot establish account scope."
+            )
+
+        try:
+            if not self.session.account_summary_event.wait(
+                timeout=self.CALLBACK_TIMEOUT_SECONDS
+            ):
+                raise TimeoutError("IBKR account-summary acquisition did not complete.")
+        finally:
+            try:
+                self.session.cancelAccountSummary(1)
+            except Exception as exc:
+                self.session.warnings.append({
+                    "warning_type": "account_summary_cancel",
+                    "message": f"Unable to cancel the IBKR account-summary subscription: {exc}",
+                })
 
         # Acquire richer portfolio snapshots so position evidence contains
         # average/open price, current price, market value and P&L.
         self._request_portfolio_updates()
 
-        #
         # Position discovery
-        #
-
         self._request_positions()
+        if not self.session.position_event.wait(
+            timeout=self.CALLBACK_TIMEOUT_SECONDS
+        ):
+            raise TimeoutError("IBKR position discovery did not complete.")
 
-        self.session.position_event.wait(
-            timeout=10
-        )
-
-        #
         # Open orders
-        #
-
         self._request_orders()
+        if not self.session.order_event.wait(
+            timeout=self.CALLBACK_TIMEOUT_SECONDS
+        ):
+            raise TimeoutError("IBKR open-order discovery did not complete.")
 
-        self.session.order_event.wait(
-            timeout=10
-        )
-
-        #
         # Executions
-        #
-
         self._request_executions()
+        if not self.session.execution_event.wait(
+            timeout=self.CALLBACK_TIMEOUT_SECONDS
+        ):
+            raise TimeoutError("IBKR execution discovery did not complete.")
 
-        self.session.execution_event.wait(
-            timeout=10
-        )
-
-        #
-        # Market-data boundary
-        #
-
+        # Market data is an optional capability and permission-dependent.
         self._request_market_data()
 
         self._enrich_positions_from_market_data()
         self._derive_position_open_times_from_executions()
 
-        self.record_acquisition()
+        if self.session.errors:
+            error_summary = "; ".join(
+                f"[{item.get('code')}] {item.get('message')}"
+                for item in self.session.errors[:5]
+            )
+            raise RuntimeError(
+                "IBKR returned provider/API errors during required evidence acquisition: "
+                + error_summary
+            )
 
+        self.record_acquisition()
         return self._collect_evidence()
 
     # ------------------------------------------------------------------
