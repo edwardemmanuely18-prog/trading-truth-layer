@@ -6,7 +6,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from .usage import commit_quota_reservation, reserve_quota
+from .usage import commit_quota_reservation, release_quota_reservation, reserve_quota
 
 
 STORAGE_BYTES_QUOTA_KEY = "quota.storage.bytes"
@@ -64,8 +64,40 @@ def commit_storage_bytes(
     )
 
 
+def release_storage_bytes(
+    db: Session,
+    *,
+    workspace_id: int,
+    byte_length: int,
+    idempotency_key: str,
+    operation_key: str,
+    operation_reference: str,
+    actor_user_id: int | None = None,
+) -> dict[str, Any]:
+    """Release a pending upload reservation after its storage object is removed."""
+    reservation = reserve_storage_bytes(
+        db,
+        workspace_id=workspace_id,
+        byte_length=byte_length,
+        idempotency_key=idempotency_key,
+        operation_key=operation_key,
+        operation_reference=operation_reference,
+        actor_user_id=actor_user_id,
+    )
+    if reservation.get("reservation_status") != "reserved":
+        return {**reservation, "release_skipped": True}
+    released = release_quota_reservation(
+        db,
+        workspace_id=workspace_id,
+        reservation_id=str(reservation["usage_reservation_id"]),
+        actor_user_id=actor_user_id,
+    )
+    return {**released, "release_skipped": False}
+
+
 __all__ = [
     "STORAGE_BYTES_QUOTA_KEY",
     "reserve_storage_bytes",
     "commit_storage_bytes",
+    "release_storage_bytes",
 ]
