@@ -30,3 +30,18 @@ assert.match(api, /cache:\s*"no-store"/);
 assert.doesNotMatch(view, /User reference #/);
 
 assert.match(auditRoute, /PlatformOwnerControlCentre/);
+
+const navbar = read("../src/components/Navbar.tsx");
+
+assert.doesNotMatch(view, /\bV2\b|\bv2\b/i);
+assert.doesNotMatch(shell, /\bV2\b|\bv2\b/i);
+assert.match(view, /function displayLabel/);
+assert.match(view, /xl:table-cell/);
+assert.match(view, /xl:table-row/);
+assert.match(view, /grid-cols-1/);
+assert.doesNotMatch(view, /overflow-x-auto|minWidth=/);
+assert.match(navbar, /const isWorkspaceOneRoute/);
+assert.match(navbar, /resolvedWorkspaceId === 1/);
+assert.match(navbar, /href="\/internal\/owner"/);
+assert.match(navbar, /Platform Control Centre/);
+assert.doesNotMatch(navbar, /getPlatformOwnerAccess\(\)/);
