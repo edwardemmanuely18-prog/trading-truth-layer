@@ -53,7 +53,7 @@ def _audit_read(
         raise
     finally:
         # Keep the read grant separate from the short-lived audit insert grant.
-        set_rls_context(db, platform_audit_access=None)
+        set_rls_platform_audit_context(db, enabled=False)
 
 
 @router.get("/access")
@@ -818,10 +818,10 @@ def list_platform_owner_audit_events(
         )
     except Exception:
         db.rollback()
-        set_rls_context(db, platform_audit_access=None)
+        set_rls_platform_audit_context(db, enabled=False)
         raise
     else:
-        set_rls_context(db, platform_audit_access=None)
+        set_rls_platform_audit_context(db, enabled=False)
 
     _audit_read(
         db, owner, "audit_log",
