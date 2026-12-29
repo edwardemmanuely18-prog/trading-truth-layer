@@ -30,6 +30,7 @@ export default function MFAAuthenticationPage() {
   const [code, setCode] = useState("");
   const [loading, setLoading] = useState(false);
   const [passkeyLoading, setPasskeyLoading] = useState(false);
+  const [redirecting, setRedirecting] = useState(false);
   const [error, setError] = useState("");
   const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
   const [verified, setVerified] = useState(false);
@@ -111,6 +112,7 @@ export default function MFAAuthenticationPage() {
       }
       await navigateToApplication();
     } catch (err) {
+      setRedirecting(false);
       setError(err instanceof Error ? err.message : "Authenticator verification failed.");
     } finally { setLoading(false); }
   }
@@ -129,11 +131,13 @@ export default function MFAAuthenticationPage() {
       await refresh();
       await navigateToApplication();
     } catch (err) {
+      setRedirecting(false);
       setError(err instanceof Error ? err.message : "Passkey authentication failed. Start a fresh login and try again.");
     } finally { setPasskeyLoading(false); }
   }
 
   async function navigateToApplication() {
+    setRedirecting(true);
     const pendingInvite = window.sessionStorage.getItem(PENDING_INVITE_SESSION_KEY);
     if (pendingInvite) {
       clearPostAuthRedirect(window.sessionStorage);
@@ -171,6 +175,22 @@ export default function MFAAuthenticationPage() {
     void navigateToApplication();
   }
 
+  if (redirecting) {
+    return (
+      <main className="min-h-screen bg-slate-50 px-6 py-14">
+        <div className="mx-auto max-w-lg rounded-2xl border bg-white p-8 shadow-sm">
+          <div role="status" aria-live="polite" className="flex items-center gap-3 text-sm font-medium text-slate-700">
+            <span className="h-5 w-5 animate-spin rounded-full border-2 border-slate-300 border-t-slate-900" aria-hidden="true" />
+            Authentication confirmed. Opening your secure TTL workspace…
+          </div>
+          <p className="mt-3 text-sm leading-6 text-slate-500">
+            Your session is established. TTL is resolving your permitted workspace destination.
+          </p>
+        </div>
+      </main>
+    );
+  }
+
   return (
     <main className="min-h-screen bg-slate-50 px-6 py-14">
       <div className="mx-auto max-w-lg rounded-2xl border bg-white p-8 shadow-sm">
@@ -205,7 +225,7 @@ export default function MFAAuthenticationPage() {
                 : "Verify your identity using an authenticator code, recovery code or registered passkey."}
             </p>
             {setupRequired && !setup ? (
-              <button type="button" onClick={() => void beginSetup()} disabled={loading || !challenge} className="mt-5 w-full rounded-xl bg-slate-900 px-5 py-3 font-semibold text-white disabled:opacity-50">
+              <button type="button" onClick={() => void beginSetup()} disabled={loading || passkeyLoading || !challenge} className="mt-5 w-full rounded-xl bg-slate-900 px-5 py-3 font-semibold text-white disabled:opacity-50">
                 {loading ? "Preparing..." : "Set Up Authenticator"}
               </button>
             ) : null}
@@ -214,12 +234,12 @@ export default function MFAAuthenticationPage() {
                 <p className="text-sm font-medium">Scan this QR code using your authenticator app</p>
                 <img src={setup.qr_data_url} alt="Authenticator setup QR code" className="mx-auto mt-4 h-48 w-48" />
                 <p className="mt-2 text-xs text-slate-500">Keep this QR code private. It contains the authenticator secret. Generate a new one if this code has been exposed.</p>
-                <button type="button" onClick={() => void rotateSetupSecret()} disabled={loading} className="mt-3 rounded-lg border border-amber-300 px-3 py-2 text-sm font-semibold text-amber-800 disabled:opacity-50">Generate a new QR code</button>
+                <button type="button" onClick={() => void rotateSetupSecret()} disabled={loading || passkeyLoading} className="mt-3 rounded-lg border border-amber-300 px-3 py-2 text-sm font-semibold text-amber-800 disabled:opacity-50">Generate a new QR code</button>
                 <div className="mt-4 rounded-lg border bg-slate-50 p-3">
                   <p className="text-sm font-medium">Manual setup alternative</p>
                   <p className="mt-1 text-xs text-slate-600">The setup key is hidden unless you explicitly reveal it. Anyone who obtains it can generate your codes.</p>
                   {!manualKeyVisible ? (
-                    <button type="button" onClick={() => void revealManualKey()} disabled={loading} className="mt-3 rounded-lg border px-3 py-2 text-sm font-semibold">{loading ? "Loading..." : "Reveal manual key"}</button>
+                    <button type="button" onClick={() => void revealManualKey()} disabled={loading || passkeyLoading} className="mt-3 rounded-lg border px-3 py-2 text-sm font-semibold">{loading ? "Loading..." : "Reveal manual key"}</button>
                   ) : (
                     <>
                       <code className="mt-3 block break-all rounded-lg bg-white p-3 font-mono text-sm">{manualKey}</code>
@@ -233,17 +253,19 @@ export default function MFAAuthenticationPage() {
               </div>
             ) : null}
             {((setupRequired && setup) || totpAvailable) ? (
-              <form onSubmit={submitCode} className="mt-5 space-y-4">
+              <form onSubmit={submitCode} aria-busy={loading} className="mt-5 space-y-4">
+                <fieldset disabled={loading || passkeyLoading} className="min-w-0 space-y-4 disabled:opacity-70">
                 <label className="block text-sm font-medium">
                   {setupRequired ? "Enter the six-digit code generated by your authenticator" : "Authenticator or one-time recovery code"}
                   <input value={code} onChange={(event) => setCode(event.target.value)} inputMode="text" autoComplete="one-time-code" required className="mt-2 w-full rounded-xl border px-4 py-3 font-mono" placeholder="123456" />
                 </label>
                 {error ? <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</div> : null}
                 <button type="submit" disabled={loading || !challenge || (setupRequired && !setup)} className="w-full rounded-xl bg-slate-900 px-5 py-3 font-semibold text-white disabled:opacity-50">{loading ? "Verifying..." : "Verify and Continue"}</button>
+                  </fieldset>
               </form>
             ) : null}
             {passkeyAvailable ? (
-              <button type="button" onClick={() => void authenticateWithPasskey()} disabled={passkeyLoading || !challenge} className="mt-3 w-full rounded-xl border border-slate-300 px-5 py-3 font-semibold disabled:opacity-50">
+              <button type="button" onClick={() => void authenticateWithPasskey()} disabled={passkeyLoading || loading || !challenge} className="mt-3 w-full rounded-xl border border-slate-300 px-5 py-3 font-semibold disabled:opacity-50">
                 {passkeyLoading ? "Waiting for your device..." : "Use a passkey instead"}
               </button>
             ) : null}
