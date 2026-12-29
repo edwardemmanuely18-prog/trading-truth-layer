@@ -143,6 +143,9 @@ def test_platform_owner_audit_reads_require_exact_owner_context_and_event_scoped
     assert context.count('current.get("platform_owner_directory") != "true"') == 2
     assert context.count('current.get("api_client_id")') >= 2
     assert context.count("def set_rls_platform_audit_context") == 2
+    assert context.count("def set_rls_platform_owner_audit_read_context") == 2
+    assert context.count("ttl.platform_owner_audit_read") == 2
+    assert context.count("ttl.platform_audit_access") == 2
     assert context.count("session.execute(") >= 2
     assert context.count('text("SELECT set_config(\'ttl.platform_audit_access\', :value, true)")') == 2
     assert "set_rls_context(session, platform_audit_access=True)" not in context
@@ -150,7 +153,8 @@ def test_platform_owner_audit_reads_require_exact_owner_context_and_event_scoped
 
     policy = apply[apply.index("CREATE POLICY ttl_platform_owner_directory_audit_select_v1"):]
     assert "ON public.audit_events FOR SELECT TO ttl_app_runtime" in policy
-    assert "current_setting('ttl.platform_audit_access', true) = 'true'" in policy
+    assert "current_setting('ttl.platform_owner_audit_read', true) = 'true'" in policy
+    assert "current_setting('ttl.platform_audit_access', true)" not in policy
     assert "provenance_scope = 'PLATFORM'" in policy
     assert "workspace_id IS NULL" in policy
     assert "event_type = 'PLATFORM_OWNER_DIRECTORY_READ'" in policy
@@ -162,7 +166,7 @@ def test_platform_owner_audit_reads_require_exact_owner_context_and_event_scoped
         "workspace_id IS NULL",
         "event_type = 'PLATFORM_OWNER_DIRECTORY_READ'",
         "entity_type = 'platform_owner_resource'",
-        "set_rls_platform_audit_context(db)",
+        "set_rls_platform_owner_audit_read_context(db)",
         "metadata_json::jsonb",
     ):
         assert restriction in audit_route
