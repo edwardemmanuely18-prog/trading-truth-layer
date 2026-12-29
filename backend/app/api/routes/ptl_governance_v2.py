@@ -719,7 +719,7 @@ class PTLPrivateReportDistributionGrantCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     recipient_registration_id: UUID
     purpose: str = Field(min_length=1, max_length=1000)
-    validity_minutes: int = Field(default=14, ge=1, le=15)
+    validity_minutes: int = Field(default=14, ge=1, le=60)
 
 
 class PTLPrivateReportDistributionGrantRevoke(BaseModel):
