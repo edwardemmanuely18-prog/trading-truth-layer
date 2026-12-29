@@ -89,38 +89,13 @@ BEGIN
                     rr.identity_assurance_level IN ('DOCUMENTED','REGISTRY_CONFIRMED')
                     AND rr.evidence_source_type='EVIDENCE_REGISTRY'
                     AND rr.evidence_reference IS NOT NULL
-                    AND rr.evidence_sha256 ~ '^[0-9a-f]{64}           AND EXISTS (
-             SELECT 1 FROM public.ttl_public_report_registry_events_v2 p
-              WHERE p.workspace_id=pr.workspace_id AND p.report_id=pr.public_report_id AND p.event_type='PUBLISHED'
-           )
-           AND NOT EXISTS (
-             SELECT 1 FROM public.ttl_public_report_registry_events_v2 p
-              WHERE p.workspace_id=pr.workspace_id AND p.report_id=pr.public_report_id AND p.event_type='REVOKED'
-           )
-    ) THEN RAISE EXCEPTION 'PTL_FILE_ACCESS_GRANT_REQUIRES_PUBLISHED_REPORT_AND_VERIFIED_RECIPIENT'; END IF;
-    RETURN NEW;
-END;
-$function$
-
+                    AND rr.evidence_sha256 ~ '^[0-9a-f]{64}$'
                 )
                 OR
                 (
                     rr.identity_assurance_level='APPROVER_ATTESTED'
                     AND rr.evidence_source_type='APPROVER_ATTESTATION'
                     AND rr.evidence_reference ~ '^[0-9a-f]{64}$'
-                    AND EXISTS (
-             SELECT 1 FROM public.ttl_public_report_registry_events_v2 p
-              WHERE p.workspace_id=pr.workspace_id AND p.report_id=pr.public_report_id AND p.event_type='PUBLISHED'
-           )
-           AND NOT EXISTS (
-             SELECT 1 FROM public.ttl_public_report_registry_events_v2 p
-              WHERE p.workspace_id=pr.workspace_id AND p.report_id=pr.public_report_id AND p.event_type='REVOKED'
-           )
-    ) THEN RAISE EXCEPTION 'PTL_FILE_ACCESS_GRANT_REQUIRES_PUBLISHED_REPORT_AND_VERIFIED_RECIPIENT'; END IF;
-    RETURN NEW;
-END;
-$function$
-
                     AND rr.evidence_sha256=rr.evidence_reference
                     AND rr.evidence_version=rr.version_number
                     AND EXISTS (
@@ -150,7 +125,7 @@ $function$
     ) THEN RAISE EXCEPTION 'PTL_FILE_ACCESS_GRANT_REQUIRES_PUBLISHED_REPORT_AND_VERIFIED_RECIPIENT'; END IF;
     RETURN NEW;
 END;
-$function$;
+$function$
 
 CREATE OR REPLACE FUNCTION public.ttl_ptl_consume_recipient_file_grant_v2(p_recipient_file_token text, p_recipient_reference text)
  RETURNS jsonb
@@ -218,70 +193,13 @@ BEGIN
                 rr.identity_assurance_level IN ('DOCUMENTED','REGISTRY_CONFIRMED')
                 AND rr.evidence_source_type='EVIDENCE_REGISTRY'
                 AND rr.evidence_reference IS NOT NULL
-                AND rr.evidence_sha256 ~ '^[0-9a-f]{64}     FOR UPDATE OF rr;
-    IF v_verified IS DISTINCT FROM true THEN RETURN NULL; END IF;
-
-    UPDATE public.ttl_ptl_artifact_access_grants_v2
-       SET consumed_at=statement_timestamp()
-     WHERE workspace_id=v_workspace_id AND request_id=v_request_id AND grant_id=v_grant_id
-       AND token_sha256=v_token_sha256
-       AND consumed_at IS NULL AND revoked_at IS NULL
-       AND expires_at>statement_timestamp();
-    IF NOT FOUND THEN RETURN NULL; END IF;
-
-    INSERT INTO public.ttl_ptl_artifact_access_events_v2(
-        event_id,workspace_id,request_id,grant_id,event_sequence,event_type,
-        actor_user_id,event_payload,previous_event_sha256,event_sha256
-    ) VALUES (gen_random_uuid(),v_workspace_id,v_request_id,v_grant_id,1,
-              'DOWNLOAD_CONSUMED',NULL,'{}'::jsonb,NULL,repeat('0',64));
-
-    PERFORM set_config('ttl.user_id','',true);
-    PERFORM set_config('ttl.api_client_id','',true);
-    PERFORM set_config('ttl.workspace_id',v_workspace_id::text,true);
-    RETURN jsonb_build_object(
-        'workspace_id',v_workspace_id,'request_id',v_request_id,'grant_id',v_grant_id,
-        'artifact_id',v_artifact_id,'artifact_version',v_artifact_version,
-        'artifact_type',v_artifact_type,'recipient_registration_id',v_registration_id,
-        'publication_review_id',v_publication_review_id
-    );
-END;
-$function$
-
+                AND rr.evidence_sha256 ~ '^[0-9a-f]{64}$'
             )
             OR
             (
                 rr.identity_assurance_level='APPROVER_ATTESTED'
                 AND rr.evidence_source_type='APPROVER_ATTESTATION'
                 AND rr.evidence_reference ~ '^[0-9a-f]{64}$'
-     FOR UPDATE OF rr;
-    IF v_verified IS DISTINCT FROM true THEN RETURN NULL; END IF;
-
-    UPDATE public.ttl_ptl_artifact_access_grants_v2
-       SET consumed_at=statement_timestamp()
-     WHERE workspace_id=v_workspace_id AND request_id=v_request_id AND grant_id=v_grant_id
-       AND token_sha256=v_token_sha256
-       AND consumed_at IS NULL AND revoked_at IS NULL
-       AND expires_at>statement_timestamp();
-    IF NOT FOUND THEN RETURN NULL; END IF;
-
-    INSERT INTO public.ttl_ptl_artifact_access_events_v2(
-        event_id,workspace_id,request_id,grant_id,event_sequence,event_type,
-        actor_user_id,event_payload,previous_event_sha256,event_sha256
-    ) VALUES (gen_random_uuid(),v_workspace_id,v_request_id,v_grant_id,1,
-              'DOWNLOAD_CONSUMED',NULL,'{}'::jsonb,NULL,repeat('0',64));
-
-    PERFORM set_config('ttl.user_id','',true);
-    PERFORM set_config('ttl.api_client_id','',true);
-    PERFORM set_config('ttl.workspace_id',v_workspace_id::text,true);
-    RETURN jsonb_build_object(
-        'workspace_id',v_workspace_id,'request_id',v_request_id,'grant_id',v_grant_id,
-        'artifact_id',v_artifact_id,'artifact_version',v_artifact_version,
-        'artifact_type',v_artifact_type,'recipient_registration_id',v_registration_id,
-        'publication_review_id',v_publication_review_id
-    );
-END;
-$function$
-
                 AND rr.evidence_sha256=rr.evidence_reference
                 AND rr.evidence_version=rr.version_number
                 AND EXISTS (
