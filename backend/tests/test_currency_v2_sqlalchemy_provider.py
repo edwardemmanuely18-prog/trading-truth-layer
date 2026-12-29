@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from types import SimpleNamespace
 
@@ -43,7 +43,7 @@ def row(currency: str, value: str, rate_date: date, provider: str = "ECB"):
     )
 
 
-def test_ecb_cross_rate_uses_common_published_date_and_inverse_eur_pivots():
+def test_ecb_cross_rate_uses_expected_publication_date_and_eur_cross_pivots():
     session = FakeSession([
         row("USD", "1.10", date(2026, 11, 16)),
         row("GBP", "0.86", date(2026, 11, 16)),
@@ -52,11 +52,12 @@ def test_ecb_cross_rate_uses_common_published_date_and_inverse_eur_pivots():
     ])
     provider = SQLAlchemyHistoricalECBRateProvider(lambda: session)
 
+    # 12:00 UTC is 13:00 Frankfurt, before the ECB publication cutoff.
     rate = provider.get_rate(
         from_currency="USD",
         to_currency="GBP",
         rate_date=date(2026, 11, 17),
-        rate_timestamp=None,
+        rate_timestamp=datetime(2026, 11, 17, 12, 0, tzinfo=timezone.utc),
     )
 
     assert rate is not None
@@ -66,10 +67,11 @@ def test_ecb_cross_rate_uses_common_published_date_and_inverse_eur_pivots():
     assert rate.source == "ECB_DAILY_REFERENCE_EUR_CROSS_RATE"
     assert rate.rate_timestamp is None
     assert rate.metadata["temporal_semantics"] == "DAILY_HISTORICAL_REFERENCE_NOT_LIVE"
+    assert rate.metadata["freshness_policy"] == "STRICT_ECB_PUBLICATION_CALENDAR_NO_STALE_SUBSTITUTION"
     assert session.closed is True
 
 
-def test_ecb_rate_does_not_look_forward_or_exceed_lookback_window():
+def test_ecb_rate_does_not_look_forward_or_use_wrong_publication_date():
     session = FakeSession([
         row("USD", "1.10", date(2026, 11, 16)),
     ])
@@ -80,6 +82,39 @@ def test_ecb_rate_does_not_look_forward_or_exceed_lookback_window():
         to_currency="USD",
         rate_date=date(2026, 11, 10),
         rate_timestamp=None,
+    )
+
+    assert rate is None
+
+
+def test_ecb_rate_allows_previous_business_day_for_weekends_and_target_closures():
+    session = FakeSession([
+        row("USD", "1.10", date(2026, 12, 24)),
+    ])
+    provider = SQLAlchemyHistoricalECBRateProvider(lambda: session)
+
+    rate = provider.get_rate(
+        from_currency="EUR",
+        to_currency="USD",
+        rate_date=date(2026, 12, 27),
+        rate_timestamp=None,
+    )
+
+    assert rate is not None
+    assert rate.rate_date == date(2026, 12, 24)
+
+
+def test_missing_expected_publication_does_not_fall_back_to_older_rate():
+    session = FakeSession([
+        row("USD", "1.10", date(2026, 12, 23)),
+    ])
+    provider = SQLAlchemyHistoricalECBRateProvider(lambda: session)
+
+    rate = provider.get_rate(
+        from_currency="EUR",
+        to_currency="USD",
+        rate_date=date(2026, 12, 24),
+        rate_timestamp=datetime(2026, 12, 24, 18, 0, tzinfo=timezone.utc),
     )
 
     assert rate is None
