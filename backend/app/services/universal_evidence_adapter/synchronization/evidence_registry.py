@@ -700,6 +700,9 @@ class EvidenceRegistry:
             "requirement_profile_ref", "requirement_profile_version",
             "requirement_id", "evidence_role", "mapping_contract_version",
             "mapping_state", "source_schema_version", "source_native_payload_hash",
+            # Common UEA point-in-time observation provenance applies across
+            # every provider adapter, not only provider-specific integrations.
+            "source_observation_basis", "observation_capture_version",
         )
         for key in institutional_keys:
             value = additional_metadata.get(key)
