@@ -63,8 +63,9 @@ class IBKRPairedGatewayAdapter(BaseGatewayAdapter):
         *,
         timeout_seconds: float | None = None,
     ) -> dict[str, Any]:
-        # The rendezvous helper validates the local bridge response envelope,
-        # request correlation and errors, then returns the operation data.
+        # request_ibkr_bridge_operation authenticates the saved pairing,
+        # correlates the command response, unwraps the response envelope and
+        # returns the operation's data object.
         result = request_ibkr_bridge_operation(
             workspace_id=self.workspace_id,
             connection_id=self.connection_id,
