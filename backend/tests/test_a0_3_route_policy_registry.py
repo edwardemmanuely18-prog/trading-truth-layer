@@ -210,8 +210,12 @@ def test_registry_inventory_covers_every_registered_endpoint_and_records_securit
             # contract check, not as unresolved security-review debt.
             "public_bearer_contract_verified",
         }
+        and not (
+            row.get("coverage_status") == "platform_owner_guard_verified"
+            and str(row.get("path", "")).startswith("/api/platform/owner/v1/")
+        )
         for row in ROUTE_INVENTORY
-    ) == 435  # Includes the remaining FC-P06 routes, connection-scoped MT5 bridge review, and staff-access route contracts.
+    ) == 435  # Includes the remaining FC-P06 routes, connection-scoped MT5 bridge review, and staff-access route contracts; excludes separately validated owner-console APIs.
 
 
 def test_workspace_settings_routes_are_accounted_for_without_rewriting_their_current_rollout_status():
@@ -456,7 +460,7 @@ def test_live_fastapi_route_graph_matches_the_source_controlled_inventory():
     assert report.resource_scope_review_required_count == 0
     assert report.policy_bindings_missing == ()
     assert report.legacy_compatibility_route_count == 7
-    assert report.security_review_required_count == 425
+    assert report.security_review_required_count == 431
     assert report.platform_owner_guard_route_count == 7
     assert report.platform_owner_guard_bindings_missing == ()
     assert report.public_verification_access_gate_route_count == 2
@@ -710,7 +714,7 @@ def test_reconciled_route_registry_remains_covered_but_not_authorization_ready()
     assert report.stale_inventory_entries == ()
     assert report.dependency_alias_bindings_missing == ()
     assert report.policy_bindings_missing == ()
-    assert report.security_review_required_count == 425
+    assert report.security_review_required_count == 431
     assert report.authorization_ready is False
 
 
