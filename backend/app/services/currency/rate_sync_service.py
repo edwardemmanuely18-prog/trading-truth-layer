@@ -218,16 +218,22 @@ class CurrencyRateSyncService:
         existing_rows = (
             db.query(CurrencyRate)
             .filter(
+                CurrencyRate.provider == "ECB",
                 CurrencyRate.from_currency == "EUR",
                 CurrencyRate.to_currency.in_(currency_codes),
                 CurrencyRate.rate_date.in_(publication_dates),
             )
             .all()
         )
-        existing_by_key = {
-            (row.rate_date, str(row.to_currency).upper()): row
-            for row in existing_rows
-        }
+        existing_by_key: dict[tuple[date, str], CurrencyRate] = {}
+        for row in existing_rows:
+            key = (row.rate_date, str(row.to_currency).upper())
+            if key in existing_by_key:
+                raise ValueError(
+                    "Duplicate persisted ECB currency-rate rows for "
+                    f"EUR/{key[1]} on {key[0]}."
+                )
+            existing_by_key[key] = row
 
         inserted = 0
         updated = 0
@@ -249,13 +255,6 @@ class CurrencyRateSyncService:
                     )
                     inserted += 1
                     continue
-
-                if str(existing.provider or "").upper() != "ECB":
-                    raise ValueError(
-                        "Currency-rate provenance conflict for EUR/"
-                        f"{currency} on {publication_date}: existing provider is "
-                        f"{existing.provider!r}, not ECB."
-                    )
 
                 existing_value = Decimal(str(existing.exchange_rate))
                 if existing_value == rate:
