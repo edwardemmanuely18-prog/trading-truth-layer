@@ -4102,12 +4102,14 @@ def update_ucs_draft_claim(
         if payload.account_ids is not None
         else None
     )
-    if requested_native_account_ids is not None and (
-        len(set(requested_native_account_ids)) != len(requested_native_account_ids)
+    if (
+        supplied_account_boundary is None
+        and requested_native_account_ids is not None
+        and len(set(requested_native_account_ids)) != len(requested_native_account_ids)
     ):
         raise HTTPException(
             status_code=422,
-            detail="Legacy account_ids contains duplicate native account identifiers.",
+            detail="Legacy account_ids contains duplicate native account identifiers and cannot disambiguate canonical accounts.",
         )
 
     account_boundary_to_apply: ScopeBoundary | None = next(
