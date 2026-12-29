@@ -205,6 +205,7 @@ class WorkspaceAccountRepository:
         offset: int = 0,
         limit: int | None = None,
         workspace_account_id: str | None = None,
+        workspace_account_ids: list[str] | None = None,
         db: Session | None = None,
     ) -> list[WorkspaceAccount]:
         """Read workspace accounts, optionally using the caller's authorized Session.
@@ -222,9 +223,22 @@ class WorkspaceAccountRepository:
             query = session.query(WorkspaceAccountModel).filter(
                 WorkspaceAccountModel.workspace_id == workspace_id
             )
+            if workspace_account_id and workspace_account_ids is not None:
+                raise ValueError("Specify one workspace-account filter, not both.")
             if workspace_account_id:
                 query = query.filter(
                     WorkspaceAccountModel.workspace_account_id == workspace_account_id
+                )
+            elif workspace_account_ids is not None:
+                normalized_ids = tuple(dict.fromkeys(
+                    str(value).strip()
+                    for value in workspace_account_ids
+                    if str(value).strip()
+                ))
+                if not normalized_ids:
+                    return []
+                query = query.filter(
+                    WorkspaceAccountModel.workspace_account_id.in_(normalized_ids)
                 )
             query = query.order_by(
                 WorkspaceAccountModel.provider_name.asc(),

@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -10,10 +11,12 @@ from sqlalchemy.pool import StaticPool
 from app.core.db import get_db
 
 from app.api.deps import (
+    get_current_user,
     get_ucs_service,
 )
 import app.api.routes.claim_operations_v2 as claim_operations_route
 from app.api.routes.claim_operations_v2 import (
+    _MANAGE_CLAIM_OPERATIONS_ACCESS,
     _READ_CLAIM_OPERATIONS_ACCESS,
     _canonical_institutional_question,
     _split_reliance_limitations,
@@ -24,6 +27,16 @@ from app.services.claim_operations_v2 import (
     ClaimOperationsEngine,
     ClaimOperationsService,
     ClaimType,
+    ScopeBoundary,
+    ScopeBoundaryType,
+    ScopeInclusionMode,
+)
+from app.services.institutional_source_topology.models import (
+    AccountBindingState,
+    AccountIdentityState,
+    AccountSourceBinding,
+    AccountSourceType,
+    WorkspaceAccount,
 )
 
 
@@ -158,6 +171,12 @@ class FakePersistence:
         # The route fixture has no persisted authoring-contract record.
         return None
 
+    def update_claim(self, *, claim, authoring_contract=None):
+        self.claim = claim
+        self.updated_authoring_contract = authoring_contract
+        self.update_calls = getattr(self, "update_calls", 0) + 1
+        return claim
+
 
 def _service():
     return ClaimOperationsService(
@@ -238,8 +257,12 @@ def _client(
     app.dependency_overrides[
         get_ucs_service
     ] = override_service
+    app.dependency_overrides[get_current_user] = lambda: FakeWorkspaceUser()
     app.dependency_overrides[
         _READ_CLAIM_OPERATIONS_ACCESS
+    ] = override_access
+    app.dependency_overrides[
+        _MANAGE_CLAIM_OPERATIONS_ACCESS
     ] = override_access
 
     return TestClient(app)
@@ -605,3 +628,364 @@ def test_progress_pruning_keeps_active_and_bounds_terminal_history():
         in claim_operations_route._PROGRESS_TERMINAL_STATUSES
     ]
     assert len(terminal) == claim_operations_route._PROGRESS_TERMINAL_MAX_ENTRIES
+
+
+def _identity_update_claim(*, account_ids=("native-old",), boundaries=None):
+    engine = ClaimOperationsEngine()
+    spec = engine.build_specification(
+        workspace_id=1,
+        claim_type=ClaimType.IDENTITY,
+        name="Identity Claim",
+        claim_id=1,
+    )
+    existing_boundaries = tuple(boundaries or (
+        ScopeBoundary(
+            boundary_type=ScopeBoundaryType.ENTITY,
+            values=("entity-1",),
+            mode=ScopeInclusionMode.INCLUDE,
+            source="SYSTEM",
+            required=True,
+        ),
+        ScopeBoundary(
+            boundary_type=ScopeBoundaryType.ACCOUNT,
+            values=("acct:old",),
+            mode=ScopeInclusionMode.INCLUDE,
+            source="UCS_CLAIM_SCOPE",
+            required=True,
+        ),
+        ScopeBoundary(
+            boundary_type=ScopeBoundaryType.SOURCE_ENVIRONMENT,
+            values=("DEMO",),
+            mode=ScopeInclusionMode.INCLUDE,
+            source="UCS_CLAIM_SCOPE",
+            required=True,
+        ),
+        ScopeBoundary(
+            boundary_type=ScopeBoundaryType.INSTITUTIONAL_SOURCE_CONNECTION,
+            values=("iec-old",),
+            mode=ScopeInclusionMode.INCLUDE,
+            source="UCS_CLAIM_SCOPE",
+            required=True,
+        ),
+    ))
+    spec = replace(
+        spec,
+        scope=replace(
+            spec.scope,
+            account_ids=tuple(account_ids),
+            boundaries=existing_boundaries,
+        ),
+    )
+    return engine.create_claim(spec).claim
+
+
+class _WorkspaceAccountTopologyRepository:
+    def __init__(self, accounts, bindings):
+        self.accounts = list(accounts)
+        self.bindings = list(bindings)
+        self.account_sessions = []
+        self.binding_sessions = []
+
+    def list_workspace_accounts(self, workspace_id, *, workspace_account_ids=None, db=None, **kwargs):
+        assert workspace_id == 1
+        self.account_sessions.append(db)
+        rows = [item for item in self.accounts if item.workspace_id == workspace_id]
+        if workspace_account_ids is not None:
+            rows = [item for item in rows if item.workspace_account_id in workspace_account_ids]
+        return rows
+
+    def list_bindings(self, workspace_id, workspace_account_id=None, workspace_account_ids=None, *, db=None):
+        assert workspace_id == 1
+        self.binding_sessions.append(db)
+        rows = [item for item in self.bindings if item.workspace_id == workspace_id]
+        if workspace_account_id:
+            rows = [item for item in rows if item.workspace_account_id == workspace_account_id]
+        elif workspace_account_ids is not None:
+            rows = [item for item in rows if item.workspace_account_id in workspace_account_ids]
+        return rows
+
+
+def _workspace_account(
+    canonical_id="acct:ctrader-selected",
+    native_id="48298956",
+    *,
+    workspace_id=1,
+    identity_state=AccountIdentityState.VERIFIED,
+    provider_id="ctrader",
+    provider_name="cTrader",
+):
+    return WorkspaceAccount(
+        workspace_account_id=canonical_id,
+        workspace_id=workspace_id,
+        account_key=f"{workspace_id}|{provider_id}|demo|{native_id}",
+        provider_id=provider_id,
+        provider_name=provider_name,
+        platform=f"{provider_name} Demo",
+        environment="demo",
+        provider_account_id=native_id,
+        identity_state=identity_state,
+    )
+
+
+def _active_binding(account, *, state=AccountBindingState.ACTIVE):
+    return AccountSourceBinding(
+        binding_id=f"binding:{account.workspace_account_id}",
+        workspace_id=account.workspace_id,
+        workspace_account_id=account.workspace_account_id,
+        source_type=AccountSourceType.PROVIDER_SOURCE_CONTEXT,
+        source_id=f"psc:{account.workspace_account_id}",
+        provider_connection_id="workspace-connection:ctrader",
+        psc_id=f"psc:{account.workspace_account_id}",
+        state=state,
+    )
+
+
+def _draft_update_payload(*, boundaries=None, account_ids=None):
+    payload = {
+        "name": "Identity Claim Updated",
+        "institutional_question": "This is intentionally replaced by the canonical question.",
+        "business_context": "Updated identity assessment context.",
+        "decision_supported": "Resolve account identity.",
+        "intended_consumers": ["Auditor"],
+        "reliance_limitations": ["Evidence is scoped to the selected account."],
+        "temporal_scope": {
+            "mode": "PERIOD",
+            "period_start": "2026-01-01",
+            "period_end": "2026-12-31",
+        },
+        "evidence_scope": "Updated evidence scope.",
+    }
+    if boundaries is not None:
+        payload["boundaries"] = boundaries
+    if account_ids is not None:
+        payload["account_ids"] = account_ids
+    return payload
+
+
+def _builder_boundary(boundary_type, values, *, mode="INCLUDE"):
+    return {
+        "boundary_type": boundary_type,
+        "values": list(values),
+        "mode": mode,
+        "source": "UCS_CLAIM_SCOPE",
+        "required": True,
+        "notes": "Builder-managed scope selection.",
+    }
+
+
+def _update_client(monkeypatch, persistence, repository):
+    service = ClaimOperationsService(persistence=persistence)
+    client = _client(service)
+    monkeypatch.setattr(
+        claim_operations_route,
+        "_require_claim_operation_entitlements",
+        lambda *args, **kwargs: None,
+    )
+    monkeypatch.setattr(
+        claim_operations_route.institutional_account_topology_service,
+        "repository",
+        repository,
+    )
+    return client
+
+
+def test_claim_builder_identity_edit_accepts_canonical_account_boundary_and_preserves_other_scope(monkeypatch):
+    account = _workspace_account()
+    repository = _WorkspaceAccountTopologyRepository(
+        [account],
+        [_active_binding(account)],
+    )
+    persistence = FakePersistence()
+    persistence.claim = _identity_update_claim()
+    client = _update_client(monkeypatch, persistence, repository)
+
+    response = client.put(
+        "/api/workspaces/1/claims/1/ucs",
+        json=_draft_update_payload(
+            boundaries=[
+                _builder_boundary("ACCOUNT", [account.workspace_account_id]),
+                _builder_boundary("SOURCE_ENVIRONMENT", ["DEMO"]),
+                _builder_boundary("INSTITUTIONAL_SOURCE_CONNECTION", ["iec-new"]),
+            ],
+            account_ids=[account.provider_account_id],
+        ),
+    )
+
+    assert response.status_code == 200, response.text
+    updated = persistence.claim
+    scope = updated.specification.scope
+    boundaries = {item.boundary_type: item for item in scope.boundaries}
+
+    assert updated.specification.identity.claim_id == 1
+    assert updated.specification.identity.version_number == 1
+    assert updated.lifecycle.lifecycle.value == "DRAFT"
+    assert scope.account_ids == (account.provider_account_id,)
+    assert boundaries[ScopeBoundaryType.ACCOUNT].values == (account.workspace_account_id,)
+    assert boundaries[ScopeBoundaryType.SOURCE_ENVIRONMENT].values == ("DEMO",)
+    assert boundaries[ScopeBoundaryType.INSTITUTIONAL_SOURCE_CONNECTION].values == ("iec-new",)
+    assert boundaries[ScopeBoundaryType.ENTITY].values == ("entity-1",)
+    assert len(repository.account_sessions) == 1
+    assert repository.account_sessions[0] is not None
+    assert repository.binding_sessions[0] is repository.account_sessions[0]
+    assert response.json()["metadata"]["operation"] == "UPDATE_DRAFT_CLAIM"
+
+
+def test_claim_builder_identity_edit_legacy_native_account_selection_resolves_canonical_id(monkeypatch):
+    account = _workspace_account()
+    repository = _WorkspaceAccountTopologyRepository(
+        [account],
+        [_active_binding(account)],
+    )
+    persistence = FakePersistence()
+    persistence.claim = _identity_update_claim()
+    client = _update_client(monkeypatch, persistence, repository)
+
+    response = client.put(
+        "/api/workspaces/1/claims/1/ucs",
+        json=_draft_update_payload(account_ids=[account.provider_account_id]),
+    )
+
+    assert response.status_code == 200, response.text
+    boundaries = {
+        item.boundary_type: item for item in persistence.claim.specification.scope.boundaries
+    }
+    assert boundaries[ScopeBoundaryType.ACCOUNT].values == (account.workspace_account_id,)
+    assert boundaries[ScopeBoundaryType.SOURCE_ENVIRONMENT].values == ("DEMO",)
+    assert boundaries[ScopeBoundaryType.INSTITUTIONAL_SOURCE_CONNECTION].values == ("iec-old",)
+    assert boundaries[ScopeBoundaryType.ENTITY].values == ("entity-1",)
+
+
+def test_claim_builder_identity_edit_explicit_all_accounts_clears_only_account_scope(monkeypatch):
+    repository = _WorkspaceAccountTopologyRepository([], [])
+    persistence = FakePersistence()
+    persistence.claim = _identity_update_claim()
+    client = _update_client(monkeypatch, persistence, repository)
+
+    response = client.put(
+        "/api/workspaces/1/claims/1/ucs",
+        json=_draft_update_payload(account_ids=[]),
+    )
+
+    assert response.status_code == 200, response.text
+    scope = persistence.claim.specification.scope
+    boundaries = {item.boundary_type: item for item in scope.boundaries}
+    assert scope.account_ids == ()
+    assert ScopeBoundaryType.ACCOUNT not in boundaries
+    assert boundaries[ScopeBoundaryType.SOURCE_ENVIRONMENT].values == ("DEMO",)
+    assert boundaries[ScopeBoundaryType.INSTITUTIONAL_SOURCE_CONNECTION].values == ("iec-old",)
+    assert boundaries[ScopeBoundaryType.ENTITY].values == ("entity-1",)
+
+
+def test_claim_builder_identity_edit_rejects_unverified_or_inactive_account_without_persisting(monkeypatch):
+    unverified = _workspace_account(identity_state=AccountIdentityState.DISCOVERED)
+    repository = _WorkspaceAccountTopologyRepository(
+        [unverified],
+        [_active_binding(unverified)],
+    )
+    persistence = FakePersistence()
+    persistence.claim = _identity_update_claim()
+    client = _update_client(monkeypatch, persistence, repository)
+
+    response = client.put(
+        "/api/workspaces/1/claims/1/ucs",
+        json=_draft_update_payload(
+            boundaries=[_builder_boundary("ACCOUNT", [unverified.workspace_account_id])],
+            account_ids=[unverified.provider_account_id],
+        ),
+    )
+
+    assert response.status_code == 422
+    assert "verified workspace accounts" in response.json()["detail"]
+    assert getattr(persistence, "update_calls", 0) == 0
+
+    verified = _workspace_account()
+    inactive_repo = _WorkspaceAccountTopologyRepository(
+        [verified],
+        [_active_binding(verified, state=AccountBindingState.INACTIVE)],
+    )
+    inactive_persistence = FakePersistence()
+    inactive_persistence.claim = _identity_update_claim()
+    inactive_client = _update_client(monkeypatch, inactive_persistence, inactive_repo)
+    inactive_response = inactive_client.put(
+        "/api/workspaces/1/claims/1/ucs",
+        json=_draft_update_payload(
+            boundaries=[_builder_boundary("ACCOUNT", [verified.workspace_account_id])],
+            account_ids=[verified.provider_account_id],
+        ),
+    )
+    assert inactive_response.status_code == 422
+    assert "active provider source binding" in inactive_response.json()["detail"]
+    assert getattr(inactive_persistence, "update_calls", 0) == 0
+
+
+def test_claim_builder_identity_edit_rejects_ambiguous_legacy_native_id(monkeypatch):
+    first = _workspace_account(canonical_id="acct:ctrader-a", native_id="123")
+    second = _workspace_account(
+        canonical_id="acct:mt4-b",
+        native_id="123",
+        provider_id="metatrader_4",
+        provider_name="MetaTrader 4",
+    )
+    repository = _WorkspaceAccountTopologyRepository(
+        [first, second],
+        [_active_binding(first), _active_binding(second)],
+    )
+    persistence = FakePersistence()
+    persistence.claim = _identity_update_claim()
+    client = _update_client(monkeypatch, persistence, repository)
+
+    response = client.put(
+        "/api/workspaces/1/claims/1/ucs",
+        json=_draft_update_payload(account_ids=["123"]),
+    )
+
+    assert response.status_code == 422
+    assert "does not resolve to exactly one canonical workspace account" in response.json()["detail"]
+    assert getattr(persistence, "update_calls", 0) == 0
+
+
+
+def test_claim_builder_identity_edit_allows_same_native_id_for_distinct_canonical_provider_accounts(monkeypatch):
+    first = _workspace_account(
+        canonical_id="acct:ctrader-123",
+        native_id="123",
+        provider_id="ctrader",
+        provider_name="cTrader",
+    )
+    second = _workspace_account(
+        canonical_id="acct:mt4-123",
+        native_id="123",
+        provider_id="metatrader_4",
+        provider_name="MetaTrader 4",
+    )
+    repository = _WorkspaceAccountTopologyRepository(
+        [first, second],
+        [_active_binding(first), _active_binding(second)],
+    )
+    persistence = FakePersistence()
+    persistence.claim = _identity_update_claim()
+    client = _update_client(monkeypatch, persistence, repository)
+
+    response = client.put(
+        "/api/workspaces/1/claims/1/ucs",
+        json=_draft_update_payload(
+            boundaries=[
+                _builder_boundary("ACCOUNT", [
+                    first.workspace_account_id,
+                    second.workspace_account_id,
+                ])
+            ],
+            account_ids=[first.provider_account_id, second.provider_account_id],
+        ),
+    )
+
+    assert response.status_code == 200, response.text
+    scope = persistence.claim.specification.scope
+    boundaries = {
+        item.boundary_type: item for item in scope.boundaries
+    }
+    assert boundaries[ScopeBoundaryType.ACCOUNT].values == (
+        first.workspace_account_id,
+        second.workspace_account_id,
+    )
+    assert scope.account_ids == ("123", "123")
