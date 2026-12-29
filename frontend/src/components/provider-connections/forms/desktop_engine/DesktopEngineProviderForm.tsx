@@ -5,7 +5,6 @@
 import motiveWaveFormDefinition from "./providers/MotiveWaveForm";
 import metaTrader5FormDefinition from "./providers/MetaTrader5Form";
 import metaTrader4FormDefinition from "./providers/MetaTrader4Form";
-import interactiveBrokersFormDefinition from "./providers/InteractiveBrokersForm";
 import cTraderFormDefinition from "./providers/CTraderForm";
 import ninjaTraderFormDefinition from "./providers/NinjaTraderForm";
 import tradeStationFormDefinition from "./providers/TradeStationForm";
