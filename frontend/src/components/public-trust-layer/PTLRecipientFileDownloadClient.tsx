@@ -21,7 +21,7 @@ function getDownloadFilename(disposition: string | null): string {
 
 function failureMessage(status: number): string {
   if (status === 404) {
-    return "The credentials could not be accepted. They may be incorrect, expired, revoked or already redeemed. Ask the issuer to review the grant.";
+    return "The credentials could not be accepted. They may be incorrect, expired, revoked or already redeemed. Ask the issuer to review the grant. The entered values remain available in this page because no successful redemption was confirmed.";
   }
   if (status === 409) {
     return "The credentials were accepted, but the report or recipient authorization no longer satisfies the required publication checks. The failed download transaction was rolled back; contact the issuer to review the grant.";
