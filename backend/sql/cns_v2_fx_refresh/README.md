@@ -102,3 +102,12 @@ commit triggers another acceptance-only worker execution. Expected result after
 the successful first history repair: zero inserts, zero updates, and all
 1,890 rows reported unchanged, with the latest expected publication still
 2026-12-28.
+
+
+## Production activation
+The production Actions secret `CURRENCY_SYNC_DATABASE_URL` has been configured
+for the Neon production branch using the dedicated `ttl_currency_writer`
+role. The guarded `[cns-production-activation]` main-branch push runs one
+immediate production synchronization. The normal weekday schedule remains
+enabled and production-only. Verify the resulting `currency_sync_runs`
+success record and current ECB publication freshness after the run.
