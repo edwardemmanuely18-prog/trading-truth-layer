@@ -6,6 +6,10 @@ import { useParams } from "next/navigation";
 import Navbar from "@/components/Navbar";
 import { useEvidenceAcquisitionAutoRefresh } from "@/lib/useEvidenceAcquisitionAutoRefresh";
 import {
+  buildEvidenceAcquisitionHealthChecks,
+  summarizeEvidenceAcquisitionHealthChecks,
+} from "@/lib/evidence-acquisition-diagnostics-projection";
+import {
   getEvidenceAcquisitionDiagnostics,
   getEvidenceAcquisitionOverview,
   type EvidenceAcquisitionDiagnostics,
@@ -147,7 +151,14 @@ export default function EvidenceAcquisitionDiagnosticsPage() {
     };
   }, [overview]);
 
-  const healthCounts = diagnostics?.health_check_counts;
+  const healthChecks = useMemo(
+    () => buildEvidenceAcquisitionHealthChecks(diagnostics, overview),
+    [diagnostics, overview],
+  );
+  const healthCounts = useMemo(
+    () => summarizeEvidenceAcquisitionHealthChecks(healthChecks),
+    [healthChecks],
+  );
   const bridge = diagnostics?.bridge;
 
   if (loading && !diagnostics) {
@@ -318,7 +329,7 @@ export default function EvidenceAcquisitionDiagnosticsPage() {
                   <tr>{["Component", "Status", "Details", "Last checked"].map((item) => <th key={item} className="px-3 py-2.5 text-[9px] font-bold uppercase tracking-[0.12em] text-slate-500">{item}</th>)}</tr>
                 </thead>
                 <tbody>
-                  {(diagnostics?.health_checks ?? []).map((check) => (
+                  {healthChecks.map((check) => (
                     <tr key={check.component} className="border-t border-slate-100">
                       <td className="px-3 py-3 text-xs font-semibold text-slate-900">{humanize(check.component)}</td>
                       <td className="px-3 py-3"><StatusPill label={humanize(check.status)} tone={toneFor(check.status)} /></td>
@@ -326,7 +337,7 @@ export default function EvidenceAcquisitionDiagnosticsPage() {
                       <td className="px-3 py-3 text-xs text-slate-600">{dateLabel(check.checked_at)}</td>
                     </tr>
                   ))}
-                  {!diagnostics?.health_checks.length ? <tr><td colSpan={4} className="px-4 py-10 text-center text-xs text-slate-500">The runtime has not recorded component health checks yet.</td></tr> : null}
+                  {healthChecks.length === 0 ? <tr><td colSpan={4} className="px-4 py-10 text-center text-xs text-slate-500">The runtime has not recorded component health checks yet.</td></tr> : null}
                 </tbody>
               </table>
             </div>
