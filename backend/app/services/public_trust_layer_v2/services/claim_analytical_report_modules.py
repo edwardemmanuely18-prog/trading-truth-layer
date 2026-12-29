@@ -217,6 +217,8 @@ def _module_source_rows(groups: Mapping[str, Any], sources: Sequence[tuple[str, 
             empty_reason = _text(value.get("empty_state_explanation"), "No item detail was supplied in this projection.", 700)
             if not items and value.get("summary") not in (None, "", [], {}):
                 items = [value.get("summary")]
+            elif not items and any(item not in (None, "", [], {}) for key, item in value.items() if key not in {"state", "item_count", "items_truncated", "empty_state_explanation"}):
+                items = [value]
         elif isinstance(value, list):
             items, state, empty_reason = value, "AVAILABLE" if value else "NOT_SUPPLIED", "No item detail was supplied in this projection."
         else:
@@ -281,7 +283,7 @@ def build_claim_analytical_sections(
                     text=(
                         "The current exact-version CEI projection is available. The sections below reproduce bounded CEI outputs and qualifications; they are not a new score, verification decision or evidence-sufficiency determination."
                         if availability == "AVAILABLE"
-                        else _text(detail.get("notice"), "No current exact-version CEI projection is available. Analytical conclusions are withheld; historic or draft CEI data is not substituted.") + " No analytical conclusion is inferred from this unavailability.",
+                        else _text(detail.get("notice"), "No current exact-version CEI projection is available. Analytical conclusions are withheld; historic or draft CEI data is not substituted.") + " No analytical conclusion is inferred from this unavailability."
                     ),
                     tone="information" if availability == "AVAILABLE" else "warning",
                 ),
