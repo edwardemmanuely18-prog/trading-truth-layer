@@ -14,6 +14,7 @@ on:
       - "frontend/src/lib/providerConnectionRoute.ts"
       - "frontend/src/lib/providerConnectionCatalogue.ts"
       - "frontend/tests/providerConnectionCatalogue.regression.ts"
+      - "frontend/tests/ibkrGatewayFormLayout.regression.mjs"
       - "frontend/tests/mt4EnrollmentSource.regression.mjs"
       - "frontend/tests/providerConnectionDetailUi.regression.mjs"
       - "frontend/tests/providerConnectionRoute.regression.ts"
@@ -75,6 +76,8 @@ on:
       - "frontend/src/lib/api.ts"
       - "frontend/src/lib/providerConnectionCatalogue.ts"
       - "frontend/tests/providerConnectionCatalogue.regression.ts"
+      - "frontend/tests/ibkrGatewayFormLayout.regression.mjs"
+      - "frontend/package.json"
       - ".github/workflows/provider-connections-regression.yml"
 
 permissions:
@@ -173,6 +176,9 @@ jobs:
       - name: Provider catalogue visibility regression
         run: npm run test:provider-connection-catalogue
 
+      - name: IBKR Gateway form layout regression
+        run: npm run test:ibkr-gateway-form-layout
+
       - name: MT4 native enrollment source regression
         run: npm run test:mt4-enrollment-source
 
@@ -186,6 +192,7 @@ jobs:
         run: |
           npx eslint \
             'src/app/workspace/[workspaceId]/provider-connections/desktop/new/page.tsx' \
+            'src/app/workspace/[workspaceId]/provider-connections/gateway/new/page.tsx' \
             src/components/provider-connections/MT4EnrollmentDesktopPanel.tsx \
             src/components/provider-connections/MT5EnrollmentDesktopPanel.tsx \
             src/components/provider-connections/forms/desktop_engine/providers/TradeStationForm.tsx
