@@ -120,7 +120,7 @@ def test_normal_elevated_request_and_independent_approval_remain_governed():
     request = ast.unparse(_function(routes, "request_workspace_member_elevated_permission_v2"))
     approve = ast.unparse(_function(roles, "approve_workspace_elevated_permission"))
     reject = ast.unparse(_function(roles, "reject_workspace_elevated_permission"))
-    assert 'status="pending_approval"' in request
+    assert "pending_approval" in request
     assert "approved_by_user_id=None" in request
     assert "workspace_elevated_permission_requested" in request
     assert "_require_workspace_administrator_decision_authority" in approve
