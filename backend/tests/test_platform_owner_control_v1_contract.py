@@ -145,6 +145,9 @@ def test_platform_owner_audit_reads_require_exact_owner_context_and_event_scoped
     assert context.count("def set_rls_platform_audit_context") == 2
     assert context.count("def set_rls_platform_owner_audit_read_context") == 2
     assert context.count("ttl.platform_owner_audit_read") == 2
+    assert context.count("def set_rls_platform_audit_context") == 2
+    assert context.count("def set_rls_platform_owner_audit_read_context") == 2
+    assert context.count('text("SELECT set_config(\\'ttl.platform_owner_audit_read\\', :value, true)")') == 2
     assert context.count("session.execute(") >= 2
     assert context.count('text("SELECT set_config(\'ttl.platform_audit_access\', :value, true)")') == 2
     assert "set_rls_context(session, platform_audit_access=True)" not in context
