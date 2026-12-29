@@ -67,7 +67,7 @@ export default function PlatformOwnerControlCentreShell({ children }: { children
     if (pathname.startsWith(BASE + "/users/")) return "Account identity, workspace memberships and commercial access";
     if (pathname.startsWith(BASE + "/users")) return "Registered TTL identities across every workspace";
     if (pathname.startsWith(BASE + "/workspaces")) return "Workspace ownership, membership and billing context";
-    if (pathname.startsWith(BASE + "/subscriptions")) return "Authoritative Billing V2 subscription records";
+    if (pathname.startsWith(BASE + "/subscriptions")) return "Authoritative billing subscription records";
     if (pathname.startsWith(BASE + "/audit")) return "Audited access to global directories and billing views";
     return "Global visibility with tenant isolation and read-only access";
   }, [pathname]);
@@ -92,7 +92,7 @@ export default function PlatformOwnerControlCentreShell({ children }: { children
           <p className="mt-5 text-[10px] font-bold uppercase tracking-[0.18em] text-amber-700">Restricted platform area</p>
           <h1 className="mt-2 text-xl font-semibold text-slate-950">Platform owner access not granted</h1>
           <p className="mt-2 text-sm leading-6 text-slate-600">{error || "This account does not hold the active founder authority for the internal owner workspace."}</p>
-          <p className="mt-3 text-xs leading-5 text-slate-500">Access requires the workspace 1 founder record, its active Workspace Owner V2 assignment, an authenticated browser session and MFA verification. Workspace roles and Feedback Centre staff access do not grant this permission.</p>
+          <p className="mt-3 text-xs leading-5 text-slate-500">Access requires the workspace 1 founder record, its active Workspace Owner access assignment, an authenticated browser session and MFA verification. Workspace roles and Feedback Centre staff access do not grant this permission.</p>
           <div className="mt-5 flex flex-wrap gap-2">
             <button type="button" onClick={() => void refresh()} className="inline-flex items-center gap-2 rounded-xl bg-slate-950 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800"><RefreshCw size={15} /> Retry verification</button>
             <button type="button" onClick={() => void logout("/login")} className="rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50">Sign out</button>
