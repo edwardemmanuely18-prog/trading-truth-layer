@@ -18,7 +18,6 @@ import {
   type AdministrationV2DomainKey,
   type AdministrationV2ElevatedAction,
   type AdministrationV2EffectiveAuthorization,
-  type AdministrationV2FounderBootstrapStatus,
   type AdministrationV2MembershipStatus,
   type AdministrationV2ScopeKind,
   type WorkspaceInviteV2,
@@ -91,8 +90,6 @@ function WorkspaceMembersPageContent() {
     [workspaceId, workspaces],
   );
   const [workspaceAuthorization, setWorkspaceAuthorization] = useState<AdministrationV2EffectiveAuthorization | null>(null);
-  const [founderBootstrapStatus, setFounderBootstrapStatus] = useState<AdministrationV2FounderBootstrapStatus | null>(null);
-  const [founderBootstrapReason, setFounderBootstrapReason] = useState("One-time founder authority bootstrap for the active Workspace Owner V2 baseline.");
   const canManage = Boolean(
     workspaceAuthorization?.membership_status === "active" &&
     workspaceAuthorization?.capabilities?.includes("membership.manage") &&
@@ -233,10 +230,9 @@ function WorkspaceMembersPageContent() {
     setLoading(true);
     setError(null);
     setWorkspaceAuthorization(null);
-    setFounderBootstrapStatus(null);
     setAccessProfilesError(null);
     try {
-      const [memberRows, inviteRows, profileResult, authorization, bootstrapStatus] = await Promise.all([
+      const [memberRows, inviteRows, profileResult, authorization] = await Promise.all([
         api.listWorkspaceMembersV2(workspaceId),
         api.listWorkspaceInvitesV2(workspaceId).catch(() => []),
         api.listWorkspaceAccessProfilesV2(workspaceId)
@@ -246,14 +242,12 @@ function WorkspaceMembersPageContent() {
             error: profileError,
           })),
         api.getWorkspaceAuthorizationV2(workspaceId).catch(() => null),
-        api.getFounderBootstrapStatusV2(workspaceId).catch(() => null),
       ]);
       setMembers(memberRows);
       setInvites(inviteRows);
       setAccessProfiles(profileResult.profiles);
       setAccessProfilesError(profileResult.error);
       setWorkspaceAuthorization(authorization);
-      setFounderBootstrapStatus(bootstrapStatus);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to load Members.");
     } finally {
@@ -363,25 +357,6 @@ function WorkspaceMembersPageContent() {
       setEditElevatedError(err);
     } finally {
       setEditElevatedSubmitting(false);
-    }
-  }
-
-  async function handleFounderBootstrap() {
-    if (!workspaceId || !founderBootstrapStatus?.eligible) return;
-    setSaving(true);
-    setError(null);
-    setNotice(null);
-    try {
-      const result = await api.bootstrapFounderAuthorityV2(workspaceId, founderBootstrapReason.trim());
-      if (!result.assignment_preserved || !result.independent_approval_policy_unchanged) {
-        throw new Error("Founder bootstrap response failed its preservation/SoD contract.");
-      }
-      setNotice(`Founder authority bootstrapped with ${result.permission_count} workspace-scoped action grants. The existing assignment was preserved.`);
-      await loadPage();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Founder authority bootstrap failed.");
-    } finally {
-      setSaving(false);
     }
   }
 
@@ -562,18 +537,6 @@ function WorkspaceMembersPageContent() {
 
         {error ? <WorkspaceRequestFailureNotice error={error} areaLabel="Members" fallbackMessage="TTL could not complete the workspace member request. Refresh this page or contact your workspace administrator." /> : null}
         {notice ? <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{notice}</div> : null}
-        {founderBootstrapStatus?.eligible ? (
-          <section className="rounded-2xl border border-amber-200 bg-white p-5">
-            <div className="text-sm font-semibold text-slate-900">One-time founder authority bootstrap</div>
-            <p className="mt-1 max-w-3xl text-sm leading-6 text-slate-600">This controlled operation grants the catalogue-approved elevated actions only to the active designated owner in this workspace. It does not replace the owner’s current assignment and does not change independent approval requirements for future member requests.</p>
-            <label className="mt-3 block text-sm"><span className="mb-1 block font-medium">Auditable reason</span><textarea value={founderBootstrapReason} onChange={(event) => setFounderBootstrapReason(event.target.value)} minLength={10} maxLength={2000} rows={2} className="w-full rounded-lg border border-slate-300 px-3 py-2" /></label>
-            <button type="button" onClick={() => void handleFounderBootstrap()} disabled={saving || founderBootstrapReason.trim().length < 10} className="mt-3 rounded-xl bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-50">{saving ? "Bootstrapping…" : "Bootstrap founder authority once"}</button>
-          </section>
-        ) : null}
-        {founderBootstrapStatus?.completed ? (
-          <section className="rounded-2xl border border-emerald-200 bg-white p-4 text-sm text-emerald-900">Founder authority bootstrap completed for this workspace (record #{founderBootstrapStatus.bootstrap_id}). The one-time operation is closed.</section>
-        ) : null}
-
         {issuedInviteLink ? (
           <section className="rounded-2xl border border-emerald-200 bg-white p-5">
             <div className="text-sm font-semibold text-emerald-900">One-time invitation link created</div>
