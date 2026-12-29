@@ -942,3 +942,50 @@ def test_claim_builder_identity_edit_rejects_ambiguous_legacy_native_id(monkeypa
     assert response.status_code == 422
     assert "does not resolve to exactly one canonical workspace account" in response.json()["detail"]
     assert getattr(persistence, "update_calls", 0) == 0
+
+
+
+def test_claim_builder_identity_edit_allows_same_native_id_for_distinct_canonical_provider_accounts(monkeypatch):
+    first = _workspace_account(
+        canonical_id="acct:ctrader-123",
+        native_id="123",
+        provider_id="ctrader",
+        provider_name="cTrader",
+    )
+    second = _workspace_account(
+        canonical_id="acct:mt4-123",
+        native_id="123",
+        provider_id="metatrader_4",
+        provider_name="MetaTrader 4",
+    )
+    repository = _WorkspaceAccountTopologyRepository(
+        [first, second],
+        [_active_binding(first), _active_binding(second)],
+    )
+    persistence = FakePersistence()
+    persistence.claim = _identity_update_claim()
+    client = _update_client(monkeypatch, persistence, repository)
+
+    response = client.put(
+        "/api/workspaces/1/claims/1/ucs",
+        json=_draft_update_payload(
+            boundaries=[
+                _builder_boundary("ACCOUNT", [
+                    first.workspace_account_id,
+                    second.workspace_account_id,
+                ])
+            ],
+            account_ids=[first.provider_account_id, second.provider_account_id],
+        ),
+    )
+
+    assert response.status_code == 200, response.text
+    scope = persistence.claim.specification.scope
+    boundaries = {
+        item.boundary_type: item for item in scope.boundaries
+    }
+    assert boundaries[ScopeBoundaryType.ACCOUNT].values == (
+        first.workspace_account_id,
+        second.workspace_account_id,
+    )
+    assert scope.account_ids == ("123", "123")
