@@ -24,6 +24,7 @@ __all__ = ["DESKTOP_PROVIDER_NAMES"]
 # Gateway identities are supported by the Provider Connections Gateway
 # catalogue. Runtime registration is tracked independently by AcquisitionBridge.
 GATEWAY_PROVIDER_NAMES: tuple[str, ...] = (
+    "Interactive Brokers",
     "Binance",
     "TradeStation",
     "Bybit",
