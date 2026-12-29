@@ -360,7 +360,7 @@ export default function PlatformOwnerControlCentre() {
             <div><div className="text-sm font-semibold text-slate-900">{m.workspace_name}</div><div className="mt-1 text-[10px] text-slate-500">Workspace #{m.workspace_id}{m.is_internal ? " · Internal workspace" : ""}</div></div>
             <div><div className="text-[10px] uppercase tracking-[0.1em] text-slate-400">Membership</div><div className="mt-1"><Pill value={m.membership_status}/></div></div>
             <div><div className="text-[10px] uppercase tracking-[0.1em] text-slate-400">Access profile</div><div className="mt-1 text-xs font-semibold">{displayLabel(m.access_profile, "No active access profile assignment")}</div></div>
-            <div><div className="text-[10px] uppercase tracking-[0.1em] text-slate-400">Plan context</div><div className="mt-1 text-xs font-semibold">{m.plan_label}</div><div className="mt-1 text-[10px] text-slate-500">{m.plan_source === "subscription" ? "Billing subscription" : "Workspace baseline"}</div></div>
+            <div><div className="text-[10px] uppercase tracking-[0.1em] text-slate-400">Plan context</div><div className="mt-1 text-xs font-semibold">{displayLabel(m.plan_label)}</div><div className="mt-1 text-[10px] text-slate-500">{m.plan_source === "subscription" ? "Billing subscription" : "Workspace baseline"}</div></div>
             <div className="sm:col-span-4"><div className="grid gap-2 rounded-xl bg-slate-50 p-3 sm:grid-cols-3">
               <div><div className="text-[10px] text-slate-500">Subscription status</div><div className="mt-1 text-xs font-semibold capitalize">{m.subscription_status?.replace(/_/g," ") || "No subscription record"}</div></div>
               <div><div className="text-[10px] text-slate-500">Current period starts</div><div className="mt-1 text-xs font-semibold tabular-nums">{dateTime(m.current_period_start_utc)}</div></div>
@@ -449,7 +449,7 @@ export default function PlatformOwnerControlCentre() {
               <td className="px-4 py-3"><div className="font-semibold text-slate-900">{w.workspace_name}</div><div className="mt-1 text-[10px] text-slate-500">#{w.workspace_id}{w.is_internal ? " · Internal" : ""}</div></td>
               <td className="px-4 py-3">{w.founder_name || "—"}<div className="mt-1 text-[10px] text-slate-500">{w.founder_email || "No founder record"}</div></td>
               <td className="px-4 py-3">{w.active_member_count} active<div className="mt-1 text-[10px] text-slate-500">{w.member_count} total</div></td>
-              <td className="px-4 py-3"><div className="font-semibold">{w.plan_label}</div>{w.amount_minor !== null ? <div className="mt-1 text-[10px] text-slate-500">{amount(w.amount_minor,w.currency)} / {w.billing_interval}</div> : null}</td>
+              <td className="px-4 py-3"><div className="font-semibold">{displayLabel(w.plan_label)}</div>{w.amount_minor !== null ? <div className="mt-1 text-[10px] text-slate-500">{amount(w.amount_minor,w.currency)} / {w.billing_interval}</div> : null}</td>
               <td className="px-4 py-3"><span>{w.plan_source === "subscription" ? "Billing subscription" : "Workspace baseline"}</span><div className="mt-1 text-[10px] text-slate-500">Account {w.billing_account_status || "not mapped"}</div></td>
               <td className="px-4 py-3"><Pill value={w.subscription_status}/>{w.cancel_at_period_end ? <div className="mt-1 text-[10px] text-amber-700">Cancel at period end</div> : null}</td>
               <td className="px-4 py-3 tabular-nums">{dateTime(w.current_period_end_utc)}</td>
