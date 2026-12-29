@@ -630,10 +630,12 @@ class FinancialPackageRawEvidenceAdapter:
         )
 
         # Keep synchronization time separate from acquisition/observation time.
+        # EvidenceTiming owns a capture-time default; only overwrite it when
+        # the Financial model actually supplied a synchronization timestamp.
         if evidence.synchronized_at is not None:
-            raw.timing.synchronized_at = self._coerce_datetime(
-                evidence.synchronized_at
-            )
+            synchronized_at = self._coerce_datetime(evidence.synchronized_at)
+            if synchronized_at is not None:
+                raw.timing.synchronized_at = synchronized_at
 
         # Preserve stable financial identifiers.
         reference = self._provider_reference(evidence)
