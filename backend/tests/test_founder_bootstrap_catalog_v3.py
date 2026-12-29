@@ -142,3 +142,8 @@ def test_claim_lifecycle_routes_still_require_base_resource_and_separate_action(
         assert "_MANAGE_CLAIM_OPERATIONS_ACCESS" in source
         assert "_CLAIM_RESOURCE_OPERATING_ACCESS" in source
         assert elevated in source
+
+
+# Product-wide acceptance regression suite is intentionally workspace-agnostic.
+# Live Neon acceptance validates RLS using ttl_app_runtime in a rollback-only
+# transaction; no user/workspace grant is persisted by that simulation.
