@@ -867,7 +867,7 @@ export default function RecipientRegistryManager({
                               : registration.lifecycle_state === "REVOKED" ? "bg-rose-100 text-rose-800"
                                 : "bg-amber-100 text-amber-900"
                           }`}>{readable(registration.lifecycle_state)}</span>
-                          <div className="mt-1 text-[10px] text-slate-500">{readable(registration.identity_assurance_level)} · v{registration.version_number}</div>
+                          <div className="mt-1 text-[10px] text-slate-500">{readable(registration.identity_assurance_level)}</div>
                         </td>
                         <td className="min-w-0 px-2 py-3 sm:px-3">
                           <div className="flex min-w-0 flex-wrap gap-1.5">
@@ -954,7 +954,7 @@ export default function RecipientRegistryManager({
                                       <option value="">{evidenceSearching ? "Searching Evidence Registry…" : evidenceCandidates.length ? "Select the matching legal-entity evidence record" : "No eligible search results"}</option>
                                       {evidenceCandidates.map((candidate) => (
                                         <option key={candidate.canonical_evidence_id} value={candidate.canonical_evidence_id}>
-                                          {candidate.canonical_evidence_id} · v{candidate.evidence_version} · {candidate.registered_at ?? "Registered date unavailable"}
+                                          {candidate.canonical_evidence_id} · {candidate.registered_at ?? "Registered date unavailable"}
                                         </option>
                                       ))}
                                     </select>
@@ -1018,7 +1018,7 @@ export default function RecipientRegistryManager({
                                             <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
                                               <div className="min-w-0">
                                                 <div className="break-all text-[11px] font-semibold text-slate-800">{document.file_name}</div>
-                                                <div className="mt-1 break-all font-mono text-[9px] text-slate-500">{document.canonical_evidence_id} · v{document.evidence_version}</div>
+                                                <div className="mt-1 break-all font-mono text-[9px] text-slate-500">{document.canonical_evidence_id}</div>
                                                 <div className="mt-1 text-[9px] text-slate-500">{document.lifecycle} · {(document.byte_length / 1024).toFixed(1)} KiB · uploaded by #{document.uploaded_by_user_id}</div>
                                               </div>
                                               {document.lifecycle === "REGISTERED" && (
