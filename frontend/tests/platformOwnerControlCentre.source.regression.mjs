@@ -25,3 +25,5 @@ assert.match(view, /UTC/);
 assert.match(view, /workspace baseline/);
 assert.doesNotMatch(view, /password_hash|token_hash|paddle_subscription_id|stripe_customer_id|ip_address|user_agent/i);
 assert.match(api, /cache:\s*"no-store"/);
+
+assert.doesNotMatch(view, /User reference #/);
