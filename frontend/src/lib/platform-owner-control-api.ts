@@ -164,3 +164,27 @@ export const listPlatformOwnerSubscriptions = (params: {
     ROOT + "/subscriptions?" + queryString(params),
     { method: "GET", cache: "no-store" },
   );
+
+export type PlatformOwnerAuditEventRow = {
+  id: number;
+  event_type: "PLATFORM_OWNER_DIRECTORY_READ";
+  entity_type: "platform_owner_resource";
+  entity_id: string;
+  actor_id: string | null;
+  metadata: Record<string, unknown>;
+  created_at_utc: string;
+};
+
+export const listPlatformOwnerAuditEvents = (params: {
+  resource?: string;
+  limit?: number;
+  offset?: number;
+}) =>
+  apiFetch<{
+    events: PlatformOwnerAuditEventRow[];
+    pagination: PlatformOwnerPagination;
+    read_only: true;
+  }>(
+    ROOT + "/audit?" + queryString(params),
+    { method: "GET", cache: "no-store" },
+  );
