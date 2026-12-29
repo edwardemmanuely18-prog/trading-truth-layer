@@ -4481,7 +4481,15 @@ class ProviderConnectionsService:
                 f"Provider connection not found: {connection_id}"
             )
 
-        bridge_configuration = connection.configuration.get("bridge", {}) or {}
+        configuration = connection.configuration if isinstance(connection.configuration, Mapping) else {}
+        bridge_configuration = configuration.get("bridge", {}) or {}
+        ibkr_bridge_configuration = configuration.get("ibkr_bridge", {}) or {}
+        is_ibkr_paired = (
+            str(ibkr_bridge_configuration.get("mode") or "").strip().lower() == "paired_https"
+            if isinstance(ibkr_bridge_configuration, Mapping) else False
+        )
+        if is_ibkr_paired:
+            bridge_configuration = ibkr_bridge_configuration
 
         return {
             "id": connection.id,
@@ -4495,7 +4503,8 @@ class ProviderConnectionsService:
             "verified": connection.verified,
             "connected": connection.connected,
             "bridge_required": bool(
-                bridge_configuration.get("mode") in {
+                is_ibkr_paired
+                or bridge_configuration.get("mode") in {
                     DesktopConnectionMode.LOCAL_BRIDGE.value,
                     DesktopConnectionMode.PAIRING_AGENT.value,
                     DesktopConnectionMode.NATIVE_CONNECTOR.value,
@@ -4506,6 +4515,15 @@ class ProviderConnectionsService:
             "bridge_version": bridge_configuration.get("version"),
             "bridge_pairing_state": bridge_configuration.get(
                 "pairing_state", BridgePairingState.NOT_APPLICABLE.value
+            ),
+            "bridge_download_url": (
+                f"/api/workspaces/{int(connection.workspace_id)}/provider-connections/"
+                f"{quote(str(connection.id), safe='')}/ibkr-bridge/download"
+                if is_ibkr_paired else None
+            ),
+            "bridge_endpoint": (
+                "https://www.tradingtruthlayer.com/api/evidence-acquisition/ibkr-bridge"
+                if is_ibkr_paired else None
             ),
             "created_at": (
                 connection.created_at.isoformat()
@@ -7685,6 +7703,22 @@ class ProviderConnectionsService:
             evidence_categories=evidence_categories, db=db,
         )
         if existing is not None:
+            existing_configuration = existing.configuration or {}
+            existing_bridge = (
+                existing_configuration.get("ibkr_bridge")
+                if isinstance(existing_configuration, Mapping) else None
+            )
+            if (
+                provider_key in {
+                    "interactive_brokers", "interactive brokers", "interactive brokers desktop",
+                    "interactive_brokers_gateway", "ibkr", "ibkr desktop",
+                    "ibkr gateway", "ibkr_gateway", "tws",
+                    "trader workstation", "trader workstation (tws)",
+                }
+                and isinstance(existing_bridge, Mapping)
+                and str(existing_bridge.get("mode") or "") == "paired_https"
+            ):
+                return self._existing_ibkr_paired_connection_summary(existing)
             return self._existing_connection_summary(existing)
 
         is_ibkr = provider_key in {
