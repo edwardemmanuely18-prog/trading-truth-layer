@@ -51,7 +51,7 @@ function toneFor(value: string | null | undefined): Tone {
   if (["degraded", "partial", "attention", "warning"].includes(state)) return "warning";
   if (["unhealthy", "failed", "error"].includes(state)) return "danger";
   if (["registered", "connected", "workspace_configured", "configured", "verified"].includes(state)) return "info";
-  if (["not_registered", "not_applicable", "not_certified", "not_recorded"].includes(state)) return "neutral";
+  if (["not_configured", "not_registered", "not_applicable", "not_certified", "not_recorded"].includes(state)) return "neutral";
   if (state === "unknown") return "warning";
   return "neutral";
 }
@@ -152,8 +152,8 @@ export default function EvidenceAcquisitionDiagnosticsPage() {
   }, [overview]);
 
   const healthChecks = useMemo(
-    () => buildEvidenceAcquisitionHealthChecks(diagnostics, overview),
-    [diagnostics, overview],
+    () => buildEvidenceAcquisitionHealthChecks(diagnostics),
+    [diagnostics],
   );
   const healthCounts = useMemo(
     () => summarizeEvidenceAcquisitionHealthChecks(healthChecks),
