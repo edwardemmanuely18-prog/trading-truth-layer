@@ -92,7 +92,10 @@ def capture_point_in_time_observation(
             return False
         observed_at = _utc_datetime(observed_at)
         timing.observed_at = observed_at
-        custom_fields["source_observation_basis"] = str(capture_basis).strip() or UEA_OBSERVATION_CAPTURE_BASIS
+        custom_fields.setdefault(
+            "source_observation_basis",
+            str(capture_basis).strip() or UEA_OBSERVATION_CAPTURE_BASIS,
+        )
     elif isinstance(observed_at, datetime):
         observed_at = _utc_datetime(observed_at)
         timing.observed_at = observed_at
