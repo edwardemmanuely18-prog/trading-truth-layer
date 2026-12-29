@@ -7,7 +7,11 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
 from app.core.db import get_db
-from app.core.rls_context import set_rls_platform_user_directory_context, set_rls_workspace_context
+from app.core.rls_context import (
+    set_rls_platform_owner_directory_context,
+    set_rls_platform_user_directory_context,
+    set_rls_workspace_context,
+)
 from app.models.user import User
 from app.models.workspace import Workspace
 from app.models.workspace_founder_bootstrap import WorkspaceFounderBootstrap
