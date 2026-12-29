@@ -21,7 +21,6 @@ POINT_IN_TIME_SNAPSHOT_TYPES = frozenset({
     EvidenceType.COLLATERAL,
     EvidenceType.SYMBOL,
     EvidenceType.INSTRUMENT,
-    EvidenceType.POSITION,
     EvidenceType.GATEWAY,
     EvidenceType.SESSION,
     EvidenceType.AUTHENTICATION,
