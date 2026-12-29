@@ -73,7 +73,8 @@ def test_external_grant_issue_uses_atomic_recipient_identity_attestation_and_exa
     assert 'row.evidence_source_type = "APPROVER_ATTESTATION"' in attestation
     assert 'event_type="GRANT_ATTESTED"' in attestation
     assert '_verify_registration_event_chain(events)' in attestation
-    assert "db.flush()" in attestation and "db.commit() not in attestation" in attestation
+    assert "db.flush()" in attestation
+    assert "db.commit()" not in attestation
     assert ".with_for_update(of=PTLWorkspaceRecipientRegistrationV2)" in issue
     assert ".with_for_update()" not in issue.split("candidate_registration = (", 1)[1].split("if candidate_registration is None:", 1)[0]
 
@@ -250,7 +251,7 @@ def test_external_grant_sql_contract_maps_trigger_conflicts_and_restores_attesta
     assert "CREATE OR REPLACE FUNCTION public.ttl_ptl_recipient_require_verified_grant_registration_v2" in migration
     assert "CREATE OR REPLACE FUNCTION public.ttl_ptl_recipient_access_event_registration_guard_v2" in migration
     assert "CREATE OR REPLACE FUNCTION public.ttl_ptl_resolve_recipient_access_v2" in migration
-    assert "APPROVER_ATTESTATED" in migration
+    assert "APPROVER_ATTESTED" in migration
     assert "GRANT_ATTESTED" in migration
     assert "recipient_attestation_event_id" in migration
     assert "attestation.actor_user_id <> registration.created_by_user_id" in migration
@@ -260,7 +261,7 @@ def test_external_grant_sql_contract_maps_trigger_conflicts_and_restores_attesta
     assert "DELETE FROM public.ttl_ptl_workspace_recipient_registrations_v2" not in migration
     assert "UPDATE public.ttl_ptl_workspace_recipient_registrations_v2" not in migration
     postcheck = _read("backend/app/services/public_trust_layer_v2/sql/037_ptl_recipient_identity_attestation_guard_postcheck_read_only.sql")
-    assert "APPROVER_ATTESTATED" in postcheck
+    assert "APPROVER_ATTESTED" in postcheck
     assert "recipient_attestation_event_id" in postcheck
 
 
