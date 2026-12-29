@@ -5,6 +5,7 @@ const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const shell = read("../src/components/platform-owner/PlatformOwnerControlCentreShell.tsx");
 const view = read("../src/components/platform-owner/PlatformOwnerControlCentre.tsx");
 const api = read("../src/lib/platform-owner-control-api.ts");
+const auditRoute = read("../src/app/internal/owner/audit/page.tsx");
 
 assert.match(shell, /getPlatformOwnerAccess/);
 assert.match(shell, /Restricted platform area/);
@@ -27,3 +28,5 @@ assert.doesNotMatch(view, /password_hash|token_hash|paddle_subscription_id|strip
 assert.match(api, /cache:\s*"no-store"/);
 
 assert.doesNotMatch(view, /User reference #/);
+
+assert.match(auditRoute, /PlatformOwnerControlCentre/);
