@@ -533,6 +533,8 @@ export default function ClaimLifecycleActions({
         action: "publish_claim",
         workspaceRole,
         claimStatus: status,
+        claimId: claimSchemaId,
+        authorization: effectiveAuthorization,
       },
       async () => {
         await runLifecycleAction("publish", () => api.publishClaimSchema(claimSchemaId));
@@ -548,6 +550,8 @@ export default function ClaimLifecycleActions({
         action: "lock_claim",
         workspaceRole,
         claimStatus: status,
+        claimId: claimSchemaId,
+        authorization: effectiveAuthorization,
       },
       async () => {
         await runLifecycleAction("lock", () => api.lockClaimSchema(claimSchemaId));
