@@ -79,7 +79,8 @@ def test_overview_keeps_process_runtime_connections_separate_from_persisted_conn
     assert result["runtime"]["active_connections"] == 7
     assert result["summary"]["connected_connections"] == 2
     assert result["providers"]["connected_connections"] == 2
-    assert result["engines"]["desktop"]["connected_connections"] == 2
+    assert result["engines"]["gateway"]["connected_connections"] == 2
+    assert result["engines"]["desktop"]["connected_connections"] == 0
 
 def test_overview_route_is_registered_once_and_targets_workspace_overview_handler():
     matching_routes = [
