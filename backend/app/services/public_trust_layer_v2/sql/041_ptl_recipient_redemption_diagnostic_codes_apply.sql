@@ -170,12 +170,12 @@ BEGIN
 END;
 $function$;
 
-RESET ROLE;
-
 REVOKE ALL PRIVILEGES ON FUNCTION public.ttl_ptl_consume_recipient_file_grant_v2(text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.ttl_ptl_consume_recipient_file_grant_v2(text,text) TO ttl_app_runtime;
 COMMENT ON FUNCTION public.ttl_ptl_consume_recipient_file_grant_v2(text,text) IS
 'Consumes one-time recipient file capabilities atomically. Internal denial JSON uses _ptl_denial_code and must never be returned to external clients or include bearer values.';
+
+RESET ROLE;
 
 DO $postcheck$
 DECLARE
@@ -183,6 +183,14 @@ DECLARE
     v_security_definer boolean;
     v_definition text;
 BEGIN
+    IF current_database()<>'neondb'
+       OR current_user<>'neondb_owner'
+       OR session_user<>'neondb_owner'
+       OR current_setting('neon.branch_id',true) IS DISTINCT FROM 'br-wandering-sky-alilqrvr'
+       OR current_setting('neon.project_id',true) IS DISTINCT FROM 'delicate-cake-62865462' THEN
+        RAISE EXCEPTION 'PTL_RECIPIENT_REDEMPTION_DIAGNOSTIC_WRONG_TARGET_OR_OPERATOR';
+    END IF;
+
     SELECT pg_get_userbyid(p.proowner), p.prosecdef, pg_get_functiondef(p.oid)
       INTO v_owner, v_security_definer, v_definition
       FROM pg_proc p
