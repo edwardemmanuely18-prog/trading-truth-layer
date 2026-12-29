@@ -3271,20 +3271,52 @@ def _build_bundle(*, db: Session, workspace_id: int, included: list[Any], artifa
         rows.append(row)
     if len(rows) != len(included):
         raise PTLArtifactNotFound("One or more selected PTL artifacts are not available for bundling.")
-    bundle_manifest = {
-        "manifest_schema": "PTL_EVIDENCE_BUNDLE_1.0",
+
+    assembled_at = datetime.now(timezone.utc)
+
+    def timestamp(value: Any) -> str | None:
+        if value is None:
+            return None
+        if isinstance(value, datetime):
+            return value.isoformat()
+        text_value = str(value).strip()
+        return text_value or None
+
+    artifact_types = sorted({str(row.artifact_type) for row in rows})
+    bundle_manifest: dict[str, Any] = {
+        "manifest_schema": "PTL_EVIDENCE_DOSSIER_1.1",
         "artifact_id": str(artifact_id),
         "artifact_version": artifact_version,
         "status": "GENERATED_INTERNAL_PREVIEW",
         "publication_authorized": False,
         "external_access_enabled": False,
         "recipient_access_ready": bool(recipient_access_ready),
+        "dossier": {
+            "purpose": "GOVERNED_EVIDENCE_DOSSIER",
+            "assembled_at": assembled_at.isoformat(),
+            "artifact_count": len(rows),
+            "included_product_types": artifact_types,
+            "chronology_basis": (
+                "Artifact creation and source capture timestamps only; this index is not a reconstruction "
+                "of underlying real-world evidence-event chronology."
+            ),
+        },
         "contents": [],
-        "publication_history": [{"event": "GENERATED_INTERNAL_PREVIEW", "at": datetime.now(timezone.utc).isoformat()}],
+        "provenance_index": [],
+        "capture_chronology": [],
+        "integrity_manifest": {
+            "algorithm": "SHA-256",
+            "entries": [],
+            "manifest_checksum_file": "MANIFEST.sha256",
+            "checksum_semantics": "The detached checksum covers the exact MANIFEST.json bytes.",
+        },
+        "publication_history": [{"event": "GENERATED_INTERNAL_PREVIEW", "at": assembled_at.isoformat()}],
         "limitations": (
             [
                 "This recipient-ready package contains only AIV2-linked allocator due-diligence PDF artifacts.",
                 "No raw Registry evidence, source payloads, investigation workpapers or internal lineage metadata are copied into this package.",
+                "The provenance index records the included artifact and AIV2 integrity references only; source-level internal lineage remains protected.",
+                "Capture chronology reflects artifact/source capture timestamps, not underlying evidence-event chronology.",
                 "The package remains unpublished; delivery requires an independently approved, recipient-bound, time-limited, one-time file grant.",
             ]
             if recipient_access_ready else
@@ -3292,9 +3324,11 @@ def _build_bundle(*, db: Session, workspace_id: int, included: list[Any], artifa
                 "This package contains only previously generated PTL artifacts selected from the same workspace.",
                 "No raw Registry evidence, canonical source payloads or IIS workpapers are copied into this bundle.",
                 "The package is not published or externally accessible.",
+                "Capture chronology reflects artifact/source capture timestamps, not underlying evidence-event chronology.",
             ]
         ),
     }
+
     buffer = io.BytesIO()
     total_bytes = 0
     with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
@@ -3310,21 +3344,63 @@ def _build_bundle(*, db: Session, workspace_id: int, included: list[Any], artifa
                 raise PTLArtifactSourceUnavailable(
                     "A selected PTL artifact file is unavailable through its authorized storage path."
                 ) from exc
-            if _sha256(content) != str(row.content_sha256).lower() or len(content) != int(row.byte_length):
+            content_sha256 = _sha256(content)
+            if content_sha256 != str(row.content_sha256).lower() or len(content) != int(row.byte_length):
                 raise PTLArtifactSourceUnavailable("A selected PTL artifact failed its integrity check.")
+
             total_bytes += len(content)
             if total_bytes > _MAX_BUNDLE_BYTES:
                 raise PTLArtifactValidationError("The selected artifacts exceed the 40 MiB evidence bundle limit.")
             safe_name = f"artifacts/{index:02d}_{row.artifact_type.lower()}_v{row.artifact_version}{Path(row.file_name).suffix.lower()}"
             archive.writestr(safe_name, content)
+
+            created_at = timestamp(row.created_at)
+            aiv2_manifest_sha256 = (
+                str(row.integrity_manifest_sha256).lower()
+                if row.integrity_manifest_sha256 else None
+            )
+            integrity_entry = {
+                "file": safe_name,
+                "artifact_type": str(row.artifact_type),
+                "artifact_version": int(row.artifact_version),
+                "sha256": content_sha256,
+                "byte_length": int(len(content)),
+                "integrity_authority": "AIV2" if row.integrity_artifact_id is not None else "PTL_CONTENT_DIGEST",
+                "aiv2_manifest_sha256": aiv2_manifest_sha256,
+            }
+            bundle_manifest["integrity_manifest"]["entries"].append(integrity_entry)
+
+            bundle_manifest["capture_chronology"].append({
+                "sequence": index,
+                "event": "ARTIFACT_INCLUDED",
+                "artifact_file": safe_name,
+                "artifact_type": str(row.artifact_type),
+                "artifact_version": int(row.artifact_version),
+                "artifact_created_at": created_at,
+                "chronology_basis": "PTL_ARTIFACT_CREATED_AT",
+            })
+
+            source_lineage = _mapping(row.source_lineage_json)
+            raw_sources = source_lineage.get("sources") if isinstance(source_lineage.get("sources"), list) else []
             if recipient_access_ready:
+                # The recipient-bound package deliberately does not copy source
+                # refs, snapshot IDs, source hashes, scopes or internal lineage.
                 bundle_manifest["contents"].append({
                     "file": safe_name,
                     "artifact_type": row.artifact_type,
                     "title": str(row.title or "Allocator due-diligence report")[:240],
-                    "content_sha256": str(row.content_sha256).lower(),
-                    "byte_length": int(row.byte_length),
-                    "aiv2_manifest_sha256": str(row.integrity_manifest_sha256).lower(),
+                    "content_sha256": content_sha256,
+                    "byte_length": int(len(content)),
+                    "aiv2_manifest_sha256": aiv2_manifest_sha256,
+                })
+                bundle_manifest["provenance_index"].append({
+                    "artifact_file": safe_name,
+                    "artifact_type": str(row.artifact_type),
+                    "artifact_version": int(row.artifact_version),
+                    "provenance_authority": "PTL_ARTIFACT_INDEX_AND_AIV2",
+                    "content_sha256": content_sha256,
+                    "aiv2_manifest_sha256": aiv2_manifest_sha256,
+                    "source_level_internal_lineage_included": False,
                 })
             else:
                 bundle_manifest["contents"].append({
@@ -3333,13 +3409,46 @@ def _build_bundle(*, db: Session, workspace_id: int, included: list[Any], artifa
                     "artifact_version": int(row.artifact_version),
                     "artifact_type": row.artifact_type,
                     "title": row.title,
-                    "content_sha256": row.content_sha256,
-                    "byte_length": int(row.byte_length),
+                    "content_sha256": content_sha256,
+                    "byte_length": int(len(content)),
                     "source_lineage": _json_safe(row.source_lineage_json),
                     "scope": _json_safe(row.scope_json),
                 })
+                for source_index, source in enumerate(raw_sources, start=1):
+                    source_row = _mapping(source)
+                    bundle_manifest["provenance_index"].append({
+                        "artifact_file": safe_name,
+                        "source_index": source_index,
+                        **_json_safe(source_row),
+                    })
+                    captured_at = timestamp(source_row.get("captured_at"))
+                    if captured_at:
+                        bundle_manifest["capture_chronology"].append({
+                            "sequence": None,
+                            "event": "SOURCE_CAPTURE_RECORDED",
+                            "artifact_file": safe_name,
+                            "source_domain": source_row.get("source_domain"),
+                            "object_type": source_row.get("object_type"),
+                            "source_version": source_row.get("source_version"),
+                            "captured_at": captured_at,
+                            "chronology_basis": "SOURCE_LINEAGE_CAPTURED_AT",
+                        })
+
+        bundle_manifest["capture_chronology"].sort(
+            key=lambda item: (
+                str(item.get("artifact_created_at") or item.get("captured_at") or ""),
+                str(item.get("artifact_file") or ""),
+                str(item.get("event") or ""),
+            )
+        )
         manifest_bytes = _canonical_json(bundle_manifest)
+        manifest_sha256 = _sha256(manifest_bytes)
         archive.writestr("MANIFEST.json", manifest_bytes)
+        archive.writestr(
+            "MANIFEST.sha256",
+            f"{manifest_sha256}  MANIFEST.json\n".encode("ascii"),
+        )
+
     content = buffer.getvalue()
     if not content or len(content) > _MAX_BUNDLE_BYTES:
         raise PTLArtifactValidationError("The generated evidence bundle exceeds the 40 MiB limit.")
@@ -3347,23 +3456,43 @@ def _build_bundle(*, db: Session, workspace_id: int, included: list[Any], artifa
     storage_key = f"evidence-bundles/{artifact_id.hex}/v{artifact_version}/ptl_evidence_bundle_v{artifact_version}.zip"
     lineage = {
         "snapshot_ref": f"PTL_EVIDENCE_BUNDLE:{artifact_id}:v{artifact_version}",
-        "snapshot_sha256": _sha256(manifest_bytes),
+        "snapshot_sha256": manifest_sha256,
         "scope_statement": f"Contains {len(rows)} selected, workspace-scoped PTL artifacts; no raw upstream source data is copied.",
-        "sources": [{"source_ref": f"PTL artifact {row.artifact_id} v{row.artifact_version}", "source_domain": "PUBLIC_TRUST_LAYER", "object_type": row.artifact_type, "source_version": str(row.artifact_version), "source_snapshot_ref": None, "content_sha256": row.content_sha256, "scope": row.title, "relationship": "INCLUDED_ARTIFACT", "captured_at": row.created_at or datetime.now(timezone.utc)} for row in rows],
+        "sources": [{
+            "source_ref": f"PTL artifact {row.artifact_id} v{row.artifact_version}",
+            "source_domain": "PUBLIC_TRUST_LAYER",
+            "object_type": row.artifact_type,
+            "source_version": str(row.artifact_version),
+            "source_snapshot_ref": None,
+            "content_sha256": row.content_sha256,
+            "scope": row.title,
+            "relationship": "INCLUDED_ARTIFACT",
+            "captured_at": row.created_at or assembled_at,
+        } for row in rows],
         "methods": [],
         "limitations": bundle_manifest["limitations"],
-        "internal_source_refs": {"workspace_id": workspace_id, "included_artifacts": [{"artifact_id": str(row.artifact_id), "version": int(row.artifact_version)} for row in rows]},
+        "internal_source_refs": {
+            "workspace_id": workspace_id,
+            "included_artifacts": [
+                {"artifact_id": str(row.artifact_id), "version": int(row.artifact_version)}
+                for row in rows
+            ],
+        },
     }
     scope = {
         "artifact_count": len(rows),
-        "included_types": sorted({row.artifact_type for row in rows}),
+        "included_types": artifact_types,
         "recipient_access_ready": bool(recipient_access_ready),
     }
     metadata = {
-        "bundle_manifest_sha256": _sha256(manifest_bytes),
+        "bundle_manifest_sha256": manifest_sha256,
+        "bundle_manifest_checksum_file": "MANIFEST.sha256",
         "content_count": len(rows),
         "max_bundle_bytes": _MAX_BUNDLE_BYTES,
         "recipient_access_ready": bool(recipient_access_ready),
+        "dossier_schema": "PTL_EVIDENCE_DOSSIER_1.1",
+        "provenance_index_entries": len(bundle_manifest["provenance_index"]),
+        "capture_chronology_entries": len(bundle_manifest["capture_chronology"]),
     }
     return content, storage_key, lineage, scope, title
 
