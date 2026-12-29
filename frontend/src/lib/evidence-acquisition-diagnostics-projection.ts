@@ -6,6 +6,20 @@ export interface DiagnosticsHealthSource {
     component: string;
     status: string;
     checked_at: string | null;
+    detail?: string;
+  }>;
+  workspace_engine_checks?: Array<{
+    engine: "desktop" | "gateway" | "financial";
+    component: string;
+    status: string;
+    registered: boolean;
+    runtime_healthy: boolean;
+    runtime_status?: string;
+    configured_connections: number;
+    connected_connections: number;
+    healthy_connections: number;
+    verified_connections: number;
+    detail: string;
   }>;
 }
 
@@ -78,30 +92,54 @@ function latestSynchronization(
 
 function engineCheck(
   label: string,
+  bucket: "desktop" | "gateway" | "financial",
   engine: EngineWorkspaceSource | undefined,
+  diagnostics: DiagnosticsHealthSource,
   checkedAt: string | null,
 ): DiagnosticsHealthCheckRow {
+  const workspaceCheck = diagnostics.workspace_engine_checks?.find(
+    (item) => item.engine === bucket,
+  );
+  if (workspaceCheck) {
+    return {
+      component: workspaceCheck.component || label,
+      status: workspaceCheck.status,
+      checked_at: checkedAt,
+      detail: workspaceCheck.detail,
+    };
+  }
+
   if (!engine) {
     return {
       component: label,
       status: "unknown",
       checked_at: checkedAt,
-      detail: "The current engine readiness projection was not available.",
+      detail: "The workspace engine projection was not available.",
     };
   }
 
+  const configured = engine.configured_connections;
+  const connected = engine.connected_connections;
+  const healthy = engine.healthy_connections;
+  const verified = engine.verified_connections;
+  const status = configured === 0
+    ? "not_registered"
+    : connected >= configured && healthy >= configured && verified >= configured
+      ? "healthy"
+      : connected > 0 || healthy > 0 || verified > 0
+        ? "degraded"
+        : "configured";
+
   return {
     component: label,
-    status: engine.registered
-      ? engine.healthy ? "healthy" : "attention"
-      : "not_registered",
+    status,
     checked_at: checkedAt,
     detail: [
-      engine.registered ? "Registered in the current API process." : "Not registered in the current API process.",
-      `${engine.configured_connections} configured workspace connections`,
-      `${engine.connected_connections} connected`,
-      `${engine.verified_connections} verified`,
-      `${engine.healthy_connections} healthy`,
+      `${configured} configured workspace connections`,
+      `${connected} connected`,
+      `${verified} verified`,
+      `${healthy} healthy`,
+      `process runtime ${engine.registered ? engine.healthy ? "registered and healthy" : "registered but needs attention" : "not registered"}`,
     ].join("; ") + ".",
   };
 }
@@ -178,9 +216,9 @@ export function buildEvidenceAcquisitionHealthChecks(
         ? "Workspace synchronization history is unavailable."
         : `${successful} successful and ${failed} failed of ${attempts ?? 0} recorded attempts; ${active} currently synchronizing. Counts are workspace-persisted.`,
     },
-    engineCheck("Desktop Trading Engine", overview?.engines.desktop, diagnostics.last_health_check),
-    engineCheck("Gateway Engine", overview?.engines.gateway, diagnostics.last_health_check),
-    engineCheck("Financial Engine", overview?.engines.financial, diagnostics.last_health_check),
+    engineCheck("Desktop Trading Engine", "desktop", overview?.engines.desktop, diagnostics, diagnostics.last_health_check),
+    engineCheck("Gateway Engine", "gateway", overview?.engines.gateway, diagnostics, diagnostics.last_health_check),
+    engineCheck("Financial Engine", "financial", overview?.engines.financial, diagnostics, diagnostics.last_health_check),
   ];
 
   const additionalRuntimeChecks = diagnostics.health_checks
