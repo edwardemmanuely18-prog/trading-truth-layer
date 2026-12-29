@@ -21,9 +21,6 @@ POINT_IN_TIME_SNAPSHOT_TYPES = frozenset({
     EvidenceType.COLLATERAL,
     EvidenceType.SYMBOL,
     EvidenceType.INSTRUMENT,
-    EvidenceType.PRICE,
-    EvidenceType.QUOTE,
-    EvidenceType.MARKET_DATA,
     EvidenceType.POSITION,
     EvidenceType.GATEWAY,
     EvidenceType.SESSION,
@@ -127,11 +124,31 @@ def capture_point_in_time_observation(
     if not payload_hash or not str(payload_hash).strip():
         return False
 
-    fingerprint_material = (
-        f"{SNAPSHOT_FINGERPRINT_VERSION}|{evidence_type.value}|"
-        f"{str(payload_hash).strip()}|"
-        f"{observed_at.isoformat(timespec='microseconds')}"
+    transport_metadata = getattr(evidence, "metadata", None)
+    provider = getattr(transport_metadata, "provider", None)
+    account = getattr(transport_metadata, "account", None)
+    workspace = getattr(transport_metadata, "workspace", None)
+    additional_metadata = getattr(transport_metadata, "additional_metadata", None)
+    additional_metadata = additional_metadata if isinstance(additional_metadata, dict) else {}
+    provider_custom = custom_fields
+
+    identity_components = (
+        getattr(workspace, "workspace_id", None),
+        getattr(provider, "provider_name", None),
+        getattr(provider, "provider_platform", None),
+        getattr(account, "broker_account_id", None),
+        additional_metadata.get("provider_source_context_id")
+        or additional_metadata.get("psc_id")
+        or provider_custom.get("provider_source_context_id")
+        or provider_custom.get("psc_id"),
     )
+    fingerprint_material = "|".join((
+        SNAPSHOT_FINGERPRINT_VERSION,
+        evidence_type.value,
+        *(str(value).strip() if value is not None else "" for value in identity_components),
+        str(payload_hash).strip(),
+        observed_at.isoformat(timespec="microseconds"),
+    ))
     transport.evidence_hash = hashlib.sha256(
         fingerprint_material.encode("utf-8")
     ).hexdigest()
