@@ -144,12 +144,10 @@ def test_platform_owner_audit_reads_require_exact_owner_context_and_event_scoped
     assert context.count('current.get("api_client_id")') >= 2
     assert context.count("def set_rls_platform_audit_context") == 2
     assert context.count("def set_rls_platform_owner_audit_read_context") == 2
-    assert context.count("ttl.platform_owner_audit_read") == 2
-    assert context.count("def set_rls_platform_audit_context") == 2
-    assert context.count("def set_rls_platform_owner_audit_read_context") == 2
-    assert context.count('text("SELECT set_config(\\'ttl.platform_owner_audit_read\\', :value, true)")') == 2
-    assert context.count("session.execute(") >= 2
-    assert context.count('text("SELECT set_config(\'ttl.platform_audit_access\', :value, true)")') == 2
+    assert context.count("set_config('ttl.platform_owner_audit_read'") == 2
+    # One persistent context-reset key plus two one-shot insert setters.
+    assert context.count("set_config('ttl.platform_audit_access'") == 3
+    assert context.count("session.execute(") >= 4
     assert "set_rls_context(session, platform_audit_access=True)" not in context
     assert "enabled: bool = True" in context
 
