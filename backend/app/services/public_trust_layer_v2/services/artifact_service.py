@@ -1358,10 +1358,22 @@ def _explicit_subject_relationships(
         .limit(200)
         .all()
     )
+    today = datetime.now(timezone.utc).date()
+
+    def is_current_relationship(row: PTLSubjectRelationshipV2) -> bool:
+        # The profile service marks any non-null effective_to as ENDED.
+        # This model uses DATE values, not timezone-aware datetimes.
+        return (
+            row.effective_to is None
+            and row.ended_at is None
+            and row.effective_from is not None
+            and row.effective_from <= today
+        )
+
     related_ids = {
         row.target_subject_id if row.source_subject_id == subject.subject_id else row.source_subject_id
         for row in rows
-        if row.effective_to is None or row.effective_to > datetime.now(timezone.utc)
+        if is_current_relationship(row)
     }
     related_subjects = {
         item.subject_id: item
@@ -1372,8 +1384,7 @@ def _explicit_subject_relationships(
     } if related_ids else {}
     result = []
     for row in rows:
-        active = row.effective_to is None or row.effective_to > datetime.now(timezone.utc)
-        if not active:
+        if not is_current_relationship(row):
             continue
         related_id = row.target_subject_id if row.source_subject_id == subject.subject_id else row.source_subject_id
         linked = related_subjects.get(related_id)
