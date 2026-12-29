@@ -80,7 +80,7 @@ def test_platform_owner_mfa_is_bound_to_a_verified_browser_session():
     auth_deps = (ROOT / "app" / "api" / "deps.py").read_text(encoding="utf-8")
     mfa_policy = (ROOT / "app" / "services" / "authentication_v2" / "mfa.py").read_text(encoding="utf-8")
     auth_routes = (ROOT / "app" / "api" / "routes" / "auth.py").read_text(encoding="utf-8")
-    founder_policy = (ROOT.parent / "sql" / "phase1ab" / "01_apply_founder_bootstrap_v2.sql").read_text(encoding="utf-8")
+    founder_policy = (ROOT / "sql" / "phase1ab" / "01_apply_founder_bootstrap_v2.sql").read_text(encoding="utf-8")
 
     # Founder bootstrap is minted only for the owner membership; owner is an MFA-required role.
     assert "wm.role='owner'" in founder_policy
