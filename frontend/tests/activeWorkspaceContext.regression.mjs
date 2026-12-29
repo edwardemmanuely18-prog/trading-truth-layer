@@ -79,4 +79,25 @@ check(!denialGate.includes("effective V2 domain access"), "member-facing Dashboa
 check(!denialGate.includes("Authorization V2 access assignment"), "member-facing assignment denial no longer exposes implementation version labels");
 check(denialGate.includes("assigned domain access"), "member-facing denial explains assigned domain access");
 
+const verifyEmail = read("src/app/verify-email/page.tsx");
+check(register.includes('window.sessionStorage.setItem("ttl_billing_onboarding_pending", "true")'), "registration persists billing onboarding before redirecting to login");
+check(register.includes('new URLSearchParams({ onboarding: "billing" })'), "registration email-verification link carries billing onboarding intent");
+check(register.includes("setRedirecting(true)"), "registration enters a handoff state after successful account creation");
+check(register.includes("if (redirecting)"), "registration form is replaced while the sign-in page opens");
+check(register.includes("<fieldset disabled={loading}"), "registration inputs are disabled during submission");
+check(verifyEmail.includes('params.get("onboarding") === "billing"'), "email verification restores billing onboarding intent from the verification URL");
+check(verifyEmail.includes('window.sessionStorage.setItem("ttl_billing_onboarding_pending", "true")'), "email verification persists onboarding intent through login and MFA");
+check(verifyEmail.includes('onboarding: "billing"'), "verified users continue to login with billing onboarding in the URL");
+check(login.includes("setRedirecting(true)"), "login enters its navigation state before leaving the form");
+check(login.includes("<fieldset disabled={loading || redirecting}"), "login credentials remain disabled during submission and navigation");
+check(login.includes("postAuthNavigationStarted.current = true"), "authenticated post-login navigation is protected against duplicate effects");
+check(login.includes("if (redirecting)"), "login form is replaced while MFA or the workspace destination opens");
+check(login.includes('window.sessionStorage.setItem("ttl_billing_onboarding_pending", "true")'), "login carries billing onboarding through the MFA challenge");
+check(mfa.includes("setRedirecting(true)"), "successful MFA verification enters a redirect state");
+check(mfa.includes("if (redirecting)"), "MFA form is replaced while the secure workspace destination opens");
+check(mfa.includes("<fieldset disabled={loading || passkeyLoading}"), "MFA code input is disabled while authenticator or passkey actions run");
+check(mfa.includes("setRecoveryCodes(issuedRecoveryCodes)"), "MFA one-time recovery codes remain visible for review");
+check(mfa.includes('window.sessionStorage.getItem("ttl_billing_onboarding_pending") === "true"'), "MFA resolves the saved billing onboarding intent after authentication");
+check(mfa.includes('destination.reason === "billing_onboarding"'), "MFA clears onboarding intent only after the billing destination is resolved");
+
 console.log(`TTL active-workspace context source regression: PASS (${checks} assertions)`);
