@@ -8,7 +8,6 @@ from __future__ import annotations
 import logging
 import os
 import sys
-import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -85,6 +84,11 @@ def run_once(database_url: str | None = None) -> dict[str, Any]:
         created_at=started,
     )
     try:
+        actual_role = db.execute(text("SELECT current_user")).scalar()
+        if actual_role != "ttl_currency_writer":
+            raise RuntimeError(
+                "CURRENCY_SYNC_WRITER_ROLE_MISMATCH: expected ttl_currency_writer."
+            )
         _set_writer_context(db)
         db.add(run)
         db.commit()  # Durable RUNNING record survives external fetch failures.
@@ -148,14 +152,13 @@ def run_once(database_url: str | None = None) -> dict[str, Any]:
                 persisted_run.status = "FAILED"
                 persisted_run.finished_at = finished
                 persisted_run.error_code = (
-                    getattr(exc, "code", None)
-                    or type(exc).__name__.upper()[:100]
+                    "ECB_PUBLICATION_MISSING"
+                    if type(exc).__name__ == "ECBPublicationMissingError"
+                    else type(exc).__name__.upper()[:100]
                 )
-                # Do not persist traceback, request headers, credentials or
-                # arbitrary response bodies in the operational ledger.
-                persisted_run.error_message = (
-                    f"{type(exc).__name__}: {str(exc)}"
-                )[:1000]
+                # Do not persist arbitrary exception text: request URLs,
+                # proxy details and provider response bodies may contain secrets.
+                persisted_run.error_message = type(exc).__name__[:1000]
                 persisted_run.duration_ms = max(
                     0,
                     int((finished - started).total_seconds() * 1000),
