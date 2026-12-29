@@ -35,7 +35,7 @@ BEGIN
  IF NOT EXISTS (SELECT 1 FROM pg_constraint
    WHERE conrelid='public.ttl_ptl_artifact_access_grants_v2'::regclass
      AND conname='ck_ptl_file_grant_expiry_v2' AND convalidated
-     AND pg_get_constraintdef(oid) LIKE '%15 minutes%') THEN
+     AND pg_get_constraintdef(oid) LIKE '%00:15:00%') THEN
   RAISE EXCEPTION 'PTL_PRIVATE_ATTESTATION_60M_EXPECTED_EXPIRY_CONSTRAINT_MISSING';
  END IF;
  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='ttl_app_runtime' AND rolsuper IS FALSE AND rolbypassrls IS FALSE)
