@@ -122,6 +122,7 @@ def test_platform_owner_directory_reads_write_platform_provenance_audit_events()
     assert "email" not in audit_helper
     assert "user_agent" not in audit_helper
     assert "ip_address" not in audit_helper
+    assert 'entity_id=str(user_id)' not in source
 
 
 def test_platform_owner_audit_reads_require_exact_owner_context_and_event_scoped_rls():
