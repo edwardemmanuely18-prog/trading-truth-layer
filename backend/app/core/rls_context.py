@@ -1107,6 +1107,37 @@ def set_rls_platform_audit_context(
     )
     return value
 
+def set_rls_platform_owner_audit_read_context(
+    session: Session,
+    enabled: bool = True,
+) -> str:
+    """Temporarily grant only the event-scoped owner-console audit SELECT policy.
+
+    This is a distinct transaction-local flag. It is not stored in Session.info
+    and does not activate the broader platform-audit INSERT policy.
+    """
+    bind = session.get_bind()
+    if getattr(getattr(bind, "dialect", None), "name", None) != "postgresql":
+        return ""
+
+    if enabled:
+        current = context_values(session)
+        if not current.get("user_id"):
+            raise RuntimeError("PLATFORM_OWNER_AUDIT_READ_REQUIRES_VERIFIED_USER")
+        if current.get("api_client_id"):
+            raise RuntimeError("PLATFORM_OWNER_AUDIT_READ_REQUIRES_INTERNAL_USER")
+        if current.get("platform_user_directory") != "true":
+            raise RuntimeError("PLATFORM_OWNER_AUDIT_READ_REQUIRES_USER_DIRECTORY_SCOPE")
+        if current.get("platform_owner_directory") != "true":
+            raise RuntimeError("PLATFORM_OWNER_AUDIT_READ_REQUIRES_OWNER_DIRECTORY_SCOPE")
+
+    value = "true" if enabled else ""
+    session.execute(
+        text("SELECT set_config('ttl.platform_owner_audit_read', :value, true)"),
+        {"value": value},
+    )
+    return value
+
 
 def set_rls_workspace_context(session: Session, user_id: int, workspace_id: int) -> dict[str, str]:
     """Set workspace only after caller has verified the user's membership."""
@@ -1649,6 +1680,37 @@ def set_rls_platform_audit_context(
     value = "true" if enabled else ""
     session.execute(
         text("SELECT set_config('ttl.platform_audit_access', :value, true)"),
+        {"value": value},
+    )
+    return value
+
+def set_rls_platform_owner_audit_read_context(
+    session: Session,
+    enabled: bool = True,
+) -> str:
+    """Temporarily grant only the event-scoped owner-console audit SELECT policy.
+
+    This is a distinct transaction-local flag. It is not stored in Session.info
+    and does not activate the broader platform-audit INSERT policy.
+    """
+    bind = session.get_bind()
+    if getattr(getattr(bind, "dialect", None), "name", None) != "postgresql":
+        return ""
+
+    if enabled:
+        current = context_values(session)
+        if not current.get("user_id"):
+            raise RuntimeError("PLATFORM_OWNER_AUDIT_READ_REQUIRES_VERIFIED_USER")
+        if current.get("api_client_id"):
+            raise RuntimeError("PLATFORM_OWNER_AUDIT_READ_REQUIRES_INTERNAL_USER")
+        if current.get("platform_user_directory") != "true":
+            raise RuntimeError("PLATFORM_OWNER_AUDIT_READ_REQUIRES_USER_DIRECTORY_SCOPE")
+        if current.get("platform_owner_directory") != "true":
+            raise RuntimeError("PLATFORM_OWNER_AUDIT_READ_REQUIRES_OWNER_DIRECTORY_SCOPE")
+
+    value = "true" if enabled else ""
+    session.execute(
+        text("SELECT set_config('ttl.platform_owner_audit_read', :value, true)"),
         {"value": value},
     )
     return value
