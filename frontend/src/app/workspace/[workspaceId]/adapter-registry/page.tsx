@@ -241,7 +241,6 @@ export default function AdapterRegistryPage() {
           <div className="grid gap-3 lg:grid-cols-3">
             {ENGINES.map((engine) => {
               const rows = sources.filter((item) => engineKey(item.engine) === engine.key);
-              const catalogueRows = rows.filter((item) => item.catalogue_registered);
               const summary = overview?.engines[engine.key];
               return (
                 <article key={engine.key} className="flex min-w-0 flex-col rounded-xl border border-slate-200 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
