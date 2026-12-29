@@ -31,7 +31,7 @@ TERMINAL_POLL_TIMEOUT_SECONDS = 12.0
 STATE_POLL_INTERVAL_SECONDS = 0.5
 MAX_PENDING_COMMANDS = 4
 MAX_RETAINED_RESPONSES = 4
-MAX_RESPONSE_BYTES = 2_000_000
+MAX_RESPONSE_BYTES = 8_000_000
 ALLOWED_COMMANDS = frozenset({"connect", "discover_accounts", "acquire", "health", "disconnect"})
 
 
@@ -102,6 +102,10 @@ class IBKRBridgeStateStore:
     ) -> Any:
         """Lock, authenticate, mutate and commit one workspace connection."""
         try:
+            # RLS settings are transaction-local. Polling, enqueue, heartbeat,
+            # and response handling each commit independently, so reapply the
+            # verified workspace scope before every canonical row operation.
+            set_rls_context(self.db, workspace_id=self.workspace_id)
             record = (
                 self.db.query(ProviderConnectionModel)
                 .filter(
