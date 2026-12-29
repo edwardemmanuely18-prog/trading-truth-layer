@@ -104,6 +104,7 @@ export default function PTLRecipientFileAccessWorkspace({ workspaceId }: Props) 
   const [purpose, setPurpose] = useState("Recipient-specific allocator due-diligence distribution.");
   const [validityMinutes, setValidityMinutes] = useState("14");
   const [reportPage, setReportPage] = useState(1);
+  const [grantPage, setGrantPage] = useState(1);
   const [revokeReasons, setRevokeReasons] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -148,6 +149,13 @@ export default function PTLRecipientFileAccessWorkspace({ workspaceId }: Props) 
   const visibleReports = useMemo(
     () => reports.slice((safeReportPage - 1) * reportsPerPage, safeReportPage * reportsPerPage),
     [reports, safeReportPage],
+  );
+  const grantsPerPage = 4;
+  const totalGrantPages = Math.max(1, Math.ceil(grants.length / grantsPerPage));
+  const safeGrantPage = Math.min(grantPage, totalGrantPages);
+  const visibleGrants = useMemo(
+    () => grants.slice((safeGrantPage - 1) * grantsPerPage, safeGrantPage * grantsPerPage),
+    [grants, safeGrantPage],
   );
 
   const run = async (label: string, operation: () => Promise<void>) => {
@@ -480,10 +488,29 @@ export default function PTLRecipientFileAccessWorkspace({ workspaceId }: Props) 
             </div>
           ) : (
             <div className="mt-4 space-y-3">
-              {grants.map((item) => {
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-[10px] text-slate-500">
+                  Showing {(safeGrantPage - 1) * grantsPerPage + 1}–{Math.min(safeGrantPage * grantsPerPage, grants.length)} of {grants.length} authorizations
+                </p>
+                <div className="flex items-center gap-2">
+                  <button type="button" className={buttonClass}
+                    onClick={() => setGrantPage(Math.max(1, safeGrantPage - 1))}
+                    disabled={safeGrantPage <= 1}>
+                    Previous
+                  </button>
+                  <span className="text-[10px] tabular-nums text-slate-500">Page {safeGrantPage} of {totalGrantPages}</span>
+                  <button type="button" className={buttonClass}
+                    onClick={() => setGrantPage(Math.min(totalGrantPages, safeGrantPage + 1))}
+                    disabled={safeGrantPage >= totalGrantPages}>
+                    Next
+                  </button>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              {visibleGrants.map((item) => {
                 const state = grantState(item);
                 return (
-                  <article key={item.request_id} className="rounded-xl border border-slate-200 p-4">
+                  <article key={item.request_id} className="min-w-0 rounded-xl border border-slate-200 p-4">
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
@@ -539,6 +566,7 @@ export default function PTLRecipientFileAccessWorkspace({ workspaceId }: Props) 
                   </article>
                 );
               })}
+              </div>
             </div>
           )}
       </section>
