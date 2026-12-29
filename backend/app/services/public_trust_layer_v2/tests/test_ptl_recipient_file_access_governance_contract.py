@@ -449,7 +449,8 @@ def test_recipient_redemption_diagnostic_migration_returns_only_internal_denial_
     for code in expected_codes:
         assert code in source
     assert "ttl_ptl_file_access_definer" in source
-    assert "SECURITY DEFINER" not in source  # Function retains SECURITY DEFINER from its canonical definition.
+    assert "SECURITY DEFINER" in source
+    assert "RETURN jsonb_build_object('_ptl_denial_code'" in source
     assert "logger.warning(\"PTL recipient redemption rejected: reason=%s\"" in service
     assert "recipient_file_token" not in source.split("COMMENT ON FUNCTION", 1)[1]
     assert "raw_token" not in source
