@@ -11,6 +11,9 @@ from decimal import Decimal, InvalidOperation
 from typing import Any, Callable
 
 from app.models.currency_rate import CurrencyRate as CurrencyRateRow
+from app.services.currency.currency_publication_calendar import (
+    expected_ecb_rate_date_for_observation,
+)
 
 from .models import CurrencyRate as CNSCurrencyRate
 
@@ -69,7 +72,17 @@ class SQLAlchemyHistoricalECBRateProvider:
                 rate_id="identity",
             )
 
+        expected_rate_date = expected_ecb_rate_date_for_observation(
+            requested_date=requested_date,
+            rate_timestamp=rate_timestamp,
+        )
+        # A previous publication is valid only when it is the date the ECB
+        # calendar says should apply to this observation (weekends/holidays).
+        # A missed weekday publication is not silently substituted with a
+        # seven-day-old snapshot.
         lower_bound = requested_date - timedelta(days=self.max_lookback_days)
+        if expected_rate_date < lower_bound:
+            return None
         db = self._session_factory()
         try:
             rows = (
@@ -78,8 +91,7 @@ class SQLAlchemyHistoricalECBRateProvider:
                     CurrencyRateRow.from_currency == "EUR",
                     CurrencyRateRow.to_currency.in_(sorted(required)),
                     CurrencyRateRow.provider == "ECB",
-                    CurrencyRateRow.rate_date <= requested_date,
-                    CurrencyRateRow.rate_date >= lower_bound,
+                    CurrencyRateRow.rate_date == expected_rate_date,
                 )
                 .order_by(CurrencyRateRow.rate_date.desc())
                 .all()
@@ -100,7 +112,7 @@ class SQLAlchemyHistoricalECBRateProvider:
             effective_date = getattr(row, "rate_date", None)
             if currency not in required or not isinstance(effective_date, date):
                 continue
-            if effective_date > requested_date or effective_date < lower_bound:
+            if effective_date != expected_rate_date:
                 continue
             try:
                 value = Decimal(str(row.exchange_rate))
@@ -139,8 +151,10 @@ class SQLAlchemyHistoricalECBRateProvider:
             metadata={
                 "rate_basis": "EUR_REFERENCE_CROSS_RATE",
                 "requested_rate_date": requested_date.isoformat(),
+                "expected_publication_date": expected_rate_date.isoformat(),
                 "effective_rate_date": effective_date.isoformat(),
                 "lookback_days": (requested_date - effective_date).days,
+                "freshness_policy": "STRICT_ECB_PUBLICATION_CALENDAR_NO_STALE_SUBSTITUTION",
                 "eur_to_source": source_quote,
                 "eur_to_target": target_quote,
                 "provider": "ECB",
