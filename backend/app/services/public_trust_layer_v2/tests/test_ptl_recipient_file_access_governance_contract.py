@@ -267,3 +267,40 @@ def test_private_distribution_attestation_and_60_minute_migration_is_guarded():
     assert "00:15:00" in preflight
     assert "SET TRANSACTION READ ONLY" in postcheck
     assert "01:00:00" in postcheck
+
+
+def test_private_distribution_request_guard_supports_exact_approver_attestation_and_isolated_event_read():
+    sql_dir = BACKEND_ROOT / "app/services/public_trust_layer_v2/sql"
+    apply = (sql_dir / "040_ptl_private_request_attestation_guard_apply.sql").read_text()
+    preflight = (sql_dir / "040_ptl_private_request_attestation_guard_preflight_read_only.sql").read_text()
+    postcheck = (sql_dir / "041_ptl_private_request_attestation_guard_postcheck_read_only.sql").read_text()
+
+    assert "ttl_ptl_file_access_request_insert_guard_v2()" in apply
+    assert "SET LOCAL ROLE ttl_ptl_file_access_definer" in apply
+    assert "GRANT SELECT ON TABLE public.ttl_ptl_workspace_recipient_events_v2" in apply
+    assert "FOR SELECT TO ttl_ptl_file_access_definer" in apply
+    assert "current_user='ttl_ptl_file_access_definer'" in apply
+    assert "APPROVER_ATTESTED" in apply and "APPROVER_ATTESTATION" in apply
+    assert "GRANT_ATTESTED" in apply
+    assert "attestation.actor_user_id=rr.verified_by_user_id" in apply
+    assert "attestation.actor_user_id<>rr.created_by_user_id" in apply
+    assert "attestation.evidence_reference=rr.evidence_reference" in apply
+    assert "attestation.evidence_version=rr.version_number" in apply
+    assert "attestation.evidence_sha256=rr.evidence_sha256" in apply
+    assert "PTL_LEGACY_FILE_ACCESS_REQUEST_CREATION_RETIRED" in apply
+    assert "NEW.request_status='DIRECT_AUTHORIZED'" in apply
+    assert "UPDATE public.ttl_ptl_artifact_access_requests_v2" not in apply
+    assert "DELETE FROM public.ttl_ptl_artifact_access_requests_v2" not in apply
+    assert "SET TRANSACTION READ ONLY" in preflight
+    assert "SET TRANSACTION READ ONLY" in postcheck
+    assert "ttl_ptl_file_consumer_event_read_v2" in postcheck
+
+
+def test_private_distribution_request_trigger_database_conflicts_return_controlled_http_409():
+    route = (BACKEND_ROOT / "app/api/routes/ptl_governance_v2.py").read_text()
+    assert "from sqlalchemy.exc import DBAPIError" in route
+    assert "def _is_private_distribution_database_conflict" in route
+    assert "PTL_FILE_ACCESS_REQUEST_RECIPIENT_NOT_VERIFIED" in route
+    assert "PTL_DISTRIBUTION_REQUIRES_EXACT_ACTIVE_PUBLISHED_REPORT" in route
+    assert 'status_code=409' in route
+    assert "Refresh the register and retry." in route
