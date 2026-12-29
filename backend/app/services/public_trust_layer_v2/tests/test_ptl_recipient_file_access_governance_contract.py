@@ -300,33 +300,9 @@ def test_private_distribution_request_guard_supports_exact_approver_attestation_
     request_function = apply[apply.index("CREATE OR REPLACE FUNCTION public.ttl_ptl_file_access_request_insert_guard_v2"):apply.index("COMMENT ON FUNCTION")]
     assert "APPROVER_ATTESTED" in request_function
     assert "attestation.evidence_version=rr.version_number" in request_function
-    # Preserve both exact evidence digests and the complete function block.
-    assert "AND rr.evidence_sha256 ~ '^[0-9a-f]{64}    assert "SET LOCAL ROLE ttl_ptl_file_access_definer" in apply[:apply.index("CREATE OR REPLACE FUNCTION public.ttl_ptl_file_access_request_insert_guard_v2")]
-    assert "ttl_app_runtime" not in postcheck[postcheck.index("DO $postcheck$"):postcheck.index("$postcheck$;")]
-
-
-def test_private_distribution_request_trigger_database_conflicts_return_controlled_http_409():
-    route = (BACKEND_ROOT / "app/api/routes/ptl_governance_v2.py").read_text()
-    assert "from sqlalchemy.exc import DBAPIError" in route
-    assert "def _is_private_distribution_database_conflict" in route
-    assert "PTL_FILE_ACCESS_REQUEST_RECIPIENT_NOT_VERIFIED" in route
-    assert "PTL_DISTRIBUTION_REQUIRES_EXACT_ACTIVE_PUBLISHED_REPORT" in route
-    assert 'status_code=409' in route
-    assert "Refresh the register and retry." in route
-" in request_function
-    assert "AND rr.evidence_reference ~ '^[0-9a-f]{64}    assert "SET LOCAL ROLE ttl_ptl_file_access_definer" in apply[:apply.index("CREATE OR REPLACE FUNCTION public.ttl_ptl_file_access_request_insert_guard_v2")]
-    assert "ttl_app_runtime" not in postcheck[postcheck.index("DO $postcheck$"):postcheck.index("$postcheck$;")]
-
-
-def test_private_distribution_request_trigger_database_conflicts_return_controlled_http_409():
-    route = (BACKEND_ROOT / "app/api/routes/ptl_governance_v2.py").read_text()
-    assert "from sqlalchemy.exc import DBAPIError" in route
-    assert "def _is_private_distribution_database_conflict" in route
-    assert "PTL_FILE_ACCESS_REQUEST_RECIPIENT_NOT_VERIFIED" in route
-    assert "PTL_DISTRIBUTION_REQUIRES_EXACT_ACTIVE_PUBLISHED_REPORT" in route
-    assert 'status_code=409' in route
-    assert "Refresh the register and retry." in route
-" in request_function
+    # Preserve both exact evidence digests and the complete SQL function block.
+    assert "AND rr.evidence_sha256 ~ '^[0-9a-f]{64}$'" in request_function
+    assert "AND rr.evidence_reference ~ '^[0-9a-f]{64}$'" in request_function
     assert request_function.count("RETURN NEW;") == 1
     assert request_function.count("$function$") == 2
     assert "SET LOCAL ROLE ttl_ptl_file_access_definer" in apply[:apply.index("CREATE OR REPLACE FUNCTION public.ttl_ptl_file_access_request_insert_guard_v2")]
