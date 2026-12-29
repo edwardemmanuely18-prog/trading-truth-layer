@@ -315,8 +315,6 @@ def sources(
 ):
     projection = _workspace_projection(workspace_id, service=service, db=db)
     connections = projection.get("workspace_connections", [])
-    definitions = projection.get("provider_definitions", [])
-
     def normalized_engine(value: Any) -> str:
         key = str(value or "").strip().lower().replace("-", "_").replace(" ", "_")
         return {
@@ -536,10 +534,23 @@ def diagnostics(
     else:
         certification_status = "not_certified"
 
+    current_workspace_connections = sum_connections("configured_connections")
+    current_workspace_healthy = sum_connections("healthy_connections")
+    current_workspace_verified = sum_connections("verified_connections")
     if active_synchronizations > 0:
         synchronization_status = "running"
     elif synchronization_attempts == 0:
         synchronization_status = "not_recorded"
+    elif (
+        current_workspace_connections > 0
+        and current_workspace_healthy >= current_workspace_connections
+        and current_workspace_verified >= current_workspace_connections
+        and successful_synchronizations >= current_workspace_connections
+    ):
+        # Historical failed attempts remain visible in the detail, but a
+        # complete successful retry with all current connections healthy and
+        # verified is the current workspace posture.
+        synchronization_status = "healthy"
     elif failed_synchronizations > 0 and successful_synchronizations > 0:
         synchronization_status = "degraded"
     elif failed_synchronizations > 0:
