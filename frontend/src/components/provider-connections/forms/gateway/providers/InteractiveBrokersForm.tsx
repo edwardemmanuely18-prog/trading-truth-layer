@@ -5,7 +5,7 @@ const definition: ProviderFormDefinition = {
     engine: "gateway",
     title: "Interactive Brokers Gateway",
     description:
-        "Connect TTL to an already authenticated IB Gateway or Trader Workstation API session. Authenticate in the customer-side IBKR application; TTL never asks for IBKR usernames or passwords.",
+        "Connect TTL to an already authenticated Trader Workstation (TWS) or IB Gateway API session. IBKR Desktop is a separate trading application and is not accepted as a TWS socket API host. Authenticate in the customer-side TWS / IB Gateway application; TTL never asks for IBKR usernames or passwords. For a hosted TTL workspace, the customer endpoint must be reachable over an approved private network or secure customer-side relay; do not expose the raw TWS API port publicly.",
     fields: [
         {
             name: "host",
