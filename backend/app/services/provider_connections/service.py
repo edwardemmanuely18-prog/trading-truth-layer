@@ -245,6 +245,10 @@ from app.services.evidence_acquisition.gateway_engine.gateway_connector import (
     GatewayConnector,
 )
 
+from app.services.evidence_acquisition.gateway_engine.ibkr_paired_adapter import (
+    IBKRPairedGatewayAdapter,
+)
+
 from app.services.evidence_acquisition.gateway_engine.normalizer import (
     create_normalization_manager,
 )
@@ -5627,6 +5631,36 @@ class ProviderConnectionsService:
             )
             credentials["mt5_workspace_id"] = str(int(connection.workspace_id))
             credentials["mt5_connection_id"] = str(connection.id)
+        elif provider_key in {
+            "interactive brokers", "interactive_brokers", "interactive brokers gateway",
+            "interactive_brokers_gateway", "ibkr", "ibkr gateway", "ibkr_gateway",
+            "tws", "trader workstation", "trader workstation (tws)",
+        }:
+            configuration = connection.configuration or {}
+            bridge = configuration.get("ibkr_bridge") if isinstance(configuration, Mapping) else None
+            if isinstance(bridge, Mapping) and str(bridge.get("mode") or "") == "paired_https":
+                envelope = bridge.get("pairing_token_envelope")
+                token = None
+                if isinstance(envelope, Mapping):
+                    try:
+                        token = open_ibkr_bridge_pairing_token(envelope)
+                    except CredentialReferenceError:
+                        if connect:
+                            raise
+                if connect and not token:
+                    raise ProviderRuntimeUnavailable(
+                        provider="Interactive Brokers Gateway",
+                        runtime="encrypted connection-scoped IBKR bridge pairing credential",
+                        reason="This IBKR connection has no usable bridge pairing credential. Re-pair the saved connection.",
+                    )
+                credentials = {
+                    "pairing_token": token,
+                    "port": int(bridge.get("local_port") or 4002),
+                    "client_id": int(bridge.get("client_id") or 1),
+                    "workspace_id": int(connection.workspace_id),
+                    "connection_id": str(connection.id),
+                    "connection_mode": "paired_https",
+                }
         if self._is_ctrader_provider(connection.provider):
             configuration = connection.configuration or {}
             selected_account = configuration.get("ctrader_account")
@@ -5888,6 +5922,16 @@ class ProviderConnectionsService:
             "trader workstation",
             "trader workstation (tws)",
         }:
+            pairing_token = credentials.get("pairing_token")
+            if pairing_token and str(credentials.get("connection_mode") or "") == "paired_https":
+                return IBKRPairedGatewayAdapter(
+                    workspace_id=int(credentials.get("workspace_id") or 0),
+                    connection_id=str(credentials.get("connection_id") or ""),
+                    pairing_token=str(pairing_token),
+                    environment=normalized_environment,
+                    port=int(credentials.get("port") or 4002),
+                    client_id=int(credentials.get("client_id") or 1),
+                )
             host = credentials.get("host") or credentials.get("ibkr_host") or os.getenv("IBKR_HOST")
             if not host:
                 if _is_hosted_backend_runtime():
@@ -7588,6 +7632,28 @@ class ProviderConnectionsService:
         return result_payload
 
 
+    @staticmethod
+    def _existing_ibkr_paired_connection_summary(connection: ProviderConnection) -> dict[str, Any]:
+        """Return an idempotent, non-secret summary for a saved paired IBKR connection."""
+        configuration = connection.configuration or {}
+        bridge = configuration.get("ibkr_bridge") if isinstance(configuration, Mapping) else {}
+        bridge = bridge if isinstance(bridge, Mapping) else {}
+        return {
+            **ProviderConnectionsService._existing_connection_summary(connection),
+            "bridge_required": True,
+            "bridge_mode": "paired_https",
+            "bridge_pairing_state": str(bridge.get("pairing_state") or "pending"),
+            "bridge_name": str(bridge.get("name") or "TTL IBKR Local Bridge"),
+            "bridge_version": str(bridge.get("version") or "1.0"),
+            "bridge_download_url": (
+                f"/api/workspaces/{int(connection.workspace_id)}/provider-connections/"
+                f"{quote(str(connection.id), safe='')}/ibkr-bridge/download"
+            ),
+            "bridge_endpoint": "https://www.tradingtruthlayer.com/api/evidence-acquisition/ibkr-bridge",
+            "local_port": int(bridge.get("local_port") or 4002),
+            "client_id": int(bridge.get("client_id") or 1),
+        }
+
     def create_gateway_connection(
         self,
         *,
@@ -7621,13 +7687,118 @@ class ProviderConnectionsService:
         if existing is not None:
             return self._existing_connection_summary(existing)
 
-        if provider_key in {
+        is_ibkr = provider_key in {
             "interactive_brokers", "interactive brokers", "interactive brokers desktop",
             "interactive_brokers_gateway", "ibkr", "ibkr desktop",
             "ibkr gateway", "ibkr_gateway", "tws",
             "trader workstation", "trader workstation (tws)",
-        }:
-            normalized_credentials.setdefault("host", os.getenv("IBKR_HOST", "127.0.0.1"))
+        }
+        # New hosted IBKR connections use a local loopback bridge by default.
+        # Existing/direct connections remain readable when an explicit host is supplied.
+        if is_ibkr and not (
+            (credentials or {}).get("host")
+            or (credentials or {}).get("ibkr_host")
+            or os.getenv("IBKR_HOST")
+        ):
+            try:
+                local_port = int((credentials or {}).get("port") or os.getenv("IBKR_PORT") or 4002)
+                client_id = int((credentials or {}).get("client_id") or os.getenv("IBKR_CLIENT_ID") or 1)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("IBKR Gateway port and client ID must be integers.") from exc
+            if not 1 <= local_port <= 65535 or client_id < 0:
+                raise ValueError("IBKR Gateway port must be 1-65535 and client ID cannot be negative.")
+            pairing_token = secrets.token_urlsafe(36)
+            pairing_config = {
+                "mode": "paired_https",
+                "name": "TTL IBKR Local Bridge",
+                "version": "1.0",
+                "pairing_state": "pending",
+                "pairing_token_sha256": hashlib.sha256(pairing_token.encode("utf-8")).hexdigest(),
+                "pairing_token_envelope": seal_ibkr_bridge_pairing_token(pairing_token),
+                "local_port": local_port,
+                "client_id": client_id,
+                "runtime_state": {},
+            }
+            runtime_connection = ProviderConnection(
+                id=runtime_connection_id, workspace_id=workspace_id,
+                connection_name=connection_name, provider=provider,
+                engine="gateway_trading_engine",
+                environment=ConnectionEnvironment(environment.lower()),
+                configuration={
+                    **persisted_credential_config,
+                    "synchronization_profile": synchronization_profile,
+                    "evidence_categories": list(evidence_categories),
+                    "ibkr_bridge": pairing_config,
+                },
+                status=ConnectionStatus.WAITING_FOR_BRIDGE,
+                health=ConnectionHealth.UNKNOWN,
+                connected=False, verified=False,
+            )
+            staged, staged_existing = self._stage_provider_connection_create(
+                runtime_connection, db=db, actor_user_id=actor_user_id,
+            )
+            if staged_existing is not None:
+                return self._existing_ibkr_paired_connection_summary(staged_existing)
+
+            bridge_credentials = {
+                "pairing_token": pairing_token,
+                "port": local_port,
+                "client_id": client_id,
+                "workspace_id": int(workspace_id),
+                "connection_id": runtime_connection_id,
+                "connection_mode": "paired_https",
+            }
+            try:
+                connector = self._build_gateway_connector(
+                    workspace_id=workspace_id,
+                    provider=provider,
+                    environment=environment,
+                    synchronization_profile=synchronization_profile or "institutional",
+                    evidence_categories=evidence_categories,
+                    credentials=bridge_credentials,
+                )
+                gateway_provider = BaseGatewayProvider(
+                    self._gateway_provider_descriptor(connector.adapter), connector,
+                )
+                gateway_provider.initialize()
+            except Exception:
+                if staged:
+                    self._abort_staged_provider_connection_create(
+                        runtime_connection, db=db, cleanup_complete=True,
+                        error_code="ibkr_paired_gateway_composition_failed",
+                    )
+                raise
+
+            runtime = RuntimeConnection(connection=runtime_connection, provider=gateway_provider)
+            if staged:
+                registered_connection = self._finalize_staged_provider_connection_create(
+                    runtime, db=db, actor_user_id=actor_user_id,
+                )
+            else:
+                registered_connection = self._register_connection(
+                    runtime, db=db, actor_user_id=actor_user_id,
+                )
+            if registered_connection is not runtime_connection:
+                return self._existing_ibkr_paired_connection_summary(registered_connection)
+            return {
+                "id": runtime_connection.id,
+                "provider": runtime_connection.provider,
+                "connection_name": runtime_connection.connection_name,
+                "status": runtime_connection.status.value,
+                "synchronization_profile": synchronization_profile,
+                "created_at": runtime_connection.created_at,
+                "bridge_required": True,
+                "bridge_mode": "paired_https",
+                "bridge_pairing_state": "pending",
+                "bridge_name": "TTL IBKR Local Bridge",
+                "bridge_version": "1.0",
+                "bridge_download_url": f"/api/workspaces/{workspace_id}/provider-connections/{quote(runtime_connection.id, safe='')}/ibkr-bridge/download",
+                "bridge_endpoint": "https://www.tradingtruthlayer.com/api/evidence-acquisition/ibkr-bridge",
+                "local_port": local_port,
+                "client_id": client_id,
+            }
+
+        if is_ibkr:
             normalized_credentials.setdefault("port", int(os.getenv("IBKR_PORT", "4002")))
             normalized_credentials.setdefault("client_id", int(os.getenv("IBKR_CLIENT_ID", "1")))
 
