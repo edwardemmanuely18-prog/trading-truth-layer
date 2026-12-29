@@ -214,7 +214,7 @@ export default function PTLRecipientFileAccessWorkspace({ workspaceId }: Props) 
           <div className="max-w-4xl">
             <h2 className="text-sm font-semibold text-slate-950">Private Report Distribution</h2>
             <p className="mt-1 text-xs leading-5 text-slate-600">
-              Controlled distribution of exact report versions that have completed independent Disclosure Review,
+              Controlled distribution of published reports that have completed independent Disclosure Review,
               Publication Authorization and final publication, with trusted AIV2 integrity. This register does not
               initiate or repeat report-review approvals and does not change public-summary publication or source-PDF flags.
             </p>
@@ -253,7 +253,7 @@ export default function PTLRecipientFileAccessWorkspace({ workspaceId }: Props) 
             <div className="min-w-0 flex-1">
               <h3 className="text-xs font-semibold text-amber-950">One-time recipient credential — shown once</h3>
               <p className="mt-2 text-[11px] leading-5 text-amber-900">
-                This authorization is bound to the exact published report version and verified allocator recipient.
+                This authorization is bound to the exact published report and verified allocator recipient.
                 Send both values through an approved out-of-band channel. The token is not retrievable from the register.
               </p>
               <a href="/external/ptl/recipient-file" target="_blank" rel="noopener noreferrer"
@@ -291,7 +291,7 @@ export default function PTLRecipientFileAccessWorkspace({ workspaceId }: Props) 
         {loading ? <p className="text-xs text-slate-500">Checking publication ledger and AIV2 integrity…</p>
           : reports.length === 0 ? (
             <div className="rounded-xl border border-dashed border-slate-300 p-7 text-center text-xs text-slate-500">
-              No report versions currently satisfy all publication and integrity requirements.
+              No reports currently satisfy all publication and integrity requirements.
             </div>
           ) : (
             <div className="space-y-3">
