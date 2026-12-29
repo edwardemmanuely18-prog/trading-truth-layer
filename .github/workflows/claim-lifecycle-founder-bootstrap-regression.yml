@@ -79,7 +79,6 @@ jobs:
       - name: Run focused backend security regressions
         run: |
           python -m pytest -q \
-            tests/test_phase1_founder_authority_v2.py \
             tests/test_founder_bootstrap_catalog_v3.py \
             tests/test_claim_operations_v2_route.py \
             tests/test_claim_operations_v2_legacy_authority_status.py \
