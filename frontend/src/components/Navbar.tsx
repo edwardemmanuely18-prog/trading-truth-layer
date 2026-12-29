@@ -1268,7 +1268,7 @@ export default function Navbar({ workspaceId }: Props) {
               </div>
               <nav
                 aria-label="TTL public and reference navigation"
-                className="hidden min-w-0 items-center gap-1.5 lg:flex"
+                className="hidden min-w-0 flex-wrap items-center gap-1.5 lg:flex xl:flex-nowrap"
               >
                 <Link href={homeHref} className={utilityNavClass(homeActive)}>
                   Home
