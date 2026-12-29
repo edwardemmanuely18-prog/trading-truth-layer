@@ -228,6 +228,7 @@ def list_platform_users(
             COALESCE(
                 jsonb_agg(
                     jsonb_build_object(
+                        'membership_id', wm.id,
                         'workspace_id', w.id,
                         'workspace_name', w.name,
                         'is_internal', (w.is_internal_workspace = 1),
