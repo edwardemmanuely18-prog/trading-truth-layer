@@ -36,7 +36,7 @@ def test_file_access_service_requires_independent_approval_and_verified_allocato
     assert '"APPROVER_ATTESTATION"' in source
     assert 'event.event_type == "GRANT_ATTESTED"' in source
     assert "_verify_registration_event_chain(events)" in source
-    assert "registration.evidence_version == registration.version_number" in source
+    assert "registration.evidence_version != registration.version_number" in source
     assert "verified_by_user_id == registration.created_by_user_id" in source
     assert "validity_minutes) <= 60" in source
     assert "secrets.token_urlsafe(48)" in source
