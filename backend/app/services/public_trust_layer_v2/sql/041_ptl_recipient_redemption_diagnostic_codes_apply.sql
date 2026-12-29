@@ -10,6 +10,14 @@ DECLARE
     v_owner text;
     v_security_definer boolean;
 BEGIN
+    IF current_database()<>'neondb'
+       OR current_user<>'neondb_owner'
+       OR session_user<>'neondb_owner'
+       OR current_setting('neon.branch_id',true) IS DISTINCT FROM 'br-wandering-sky-alilqrvr'
+       OR current_setting('neon.project_id',true) IS DISTINCT FROM 'delicate-cake-62865462' THEN
+        RAISE EXCEPTION 'PTL_RECIPIENT_REDEMPTION_DIAGNOSTIC_WRONG_TARGET_OR_OPERATOR';
+    END IF;
+
     SELECT pg_get_userbyid(p.proowner), p.prosecdef
       INTO v_owner, v_security_definer
       FROM pg_proc p
