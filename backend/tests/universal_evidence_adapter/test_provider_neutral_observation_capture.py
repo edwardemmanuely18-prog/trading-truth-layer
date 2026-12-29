@@ -36,6 +36,9 @@ def _raw_evidence(
     payload_hash: str = "provider-payload-hash",
     observed_at: datetime | None = None,
     observation_basis: str | None = None,
+    broker_account_id: str = "native-account-1",
+    provider_name: str = "Future Provider",
+    provider_platform: str = "future-provider-api",
 ) -> RawEvidence:
     metadata = RawMetadata(
         synchronization=SynchronizationInformation(
@@ -46,11 +49,11 @@ def _raw_evidence(
             synchronization_method="provider_native",
         ),
         provider=ProviderInformation(
-            provider_name="Future Provider",
-            provider_platform="future-provider-api",
+            provider_name=provider_name,
+            provider_platform=provider_platform,
         ),
         account=BrokerAccountInformation(
-            broker_account_id="native-account-1",
+            broker_account_id=broker_account_id,
             account_state="demo",
         ),
         workspace=WorkspaceInformation(workspace_id=42),
@@ -101,6 +104,12 @@ def test_account_snapshot_without_provider_observed_at_gets_shared_capture_time(
     canonical_timing = EvidenceCanonicalizer._timing_from_raw(evidence)
     assert canonical_timing.observed_at == captured_at
     registration_metadata = EvidenceRegistry._build_registration_metadata(evidence)
+    assert registration_metadata["source_observation_basis"] == (
+        "UEA_INGESTION_RESULT_CAPTURE"
+    )
+    assert registration_metadata["observation_capture_version"] == (
+        "UEA_POINT_IN_TIME_CAPTURE_V1"
+    )
     assert registration_metadata["observed_at"] == captured_at
     assert registration_metadata["synchronized_at"] == (
         datetime(2026, 12, 29, 4, 0, tzinfo=timezone.utc)
@@ -149,6 +158,37 @@ def test_event_and_history_records_are_not_given_snapshot_observation_times():
         )
         assert evidence.timing.observed_at is None
         assert "source_observation_basis" not in evidence.custom_fields
+        assert evidence.metadata.transport.evidence_hash == original_hash
+
+
+def test_same_payload_and_capture_time_remain_distinct_across_provider_accounts():
+    captured_at = datetime(2026, 12, 29, 4, 18, tzinfo=timezone.utc)
+    first = _raw_evidence(
+        EvidenceType.ACCOUNT,
+        broker_account_id="account-A",
+    )
+    second = _raw_evidence(
+        EvidenceType.ACCOUNT,
+        broker_account_id="account-B",
+    )
+    first_payload_hash = first.metadata.transport.payload_hash
+    second_payload_hash = second.metadata.transport.payload_hash
+    assert first_payload_hash == second_payload_hash
+
+    assert capture_point_in_time_observation(first, captured_at=captured_at)
+    assert capture_point_in_time_observation(second, captured_at=captured_at)
+
+    assert first.metadata.transport.evidence_hash != second.metadata.transport.evidence_hash
+
+
+def test_time_series_price_quote_and_market_data_are_not_stamped_with_capture_time():
+    captured_at = datetime(2026, 12, 29, 4, 19, tzinfo=timezone.utc)
+    for evidence_type in (EvidenceType.PRICE, EvidenceType.QUOTE, EvidenceType.MARKET_DATA):
+        evidence = _raw_evidence(evidence_type)
+        original_hash = evidence.metadata.transport.evidence_hash
+
+        assert not capture_point_in_time_observation(evidence, captured_at=captured_at)
+        assert evidence.timing.observed_at is None
         assert evidence.metadata.transport.evidence_hash == original_hash
 
 
