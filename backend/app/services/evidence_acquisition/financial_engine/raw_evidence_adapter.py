@@ -59,6 +59,9 @@ from app.services.universal_evidence_adapter.domain.transport.raw_metadata_build
     RawMetadataBuilder,
     raw_metadata_builder,
 )
+from app.services.universal_evidence_adapter.domain.transport.observation_capture import (
+    capture_point_in_time_observation,
+)
 
 
 class FinancialPackageRawEvidenceAdapter:
@@ -297,6 +300,10 @@ class FinancialPackageRawEvidenceAdapter:
         )
 
         self._finalize(raw)
+        capture_point_in_time_observation(
+            raw,
+            capture_basis="FINANCIAL_ACQUISITION_RESULT_CAPTURE",
+        )
 
         return raw
 
