@@ -238,3 +238,29 @@ def test_recipient_grant_idempotency_uses_portable_json_string_accessor():
     issue = service.split("def issue_recipient_grant(", 1)[1].split("def revoke_recipient_grant(", 1)[0]
     assert issue.count('.as_string() == request_fingerprint') == 2
     assert ".astext" not in issue
+
+
+def test_external_grant_sql_contract_maps_trigger_conflicts_and_restores_attestation_guards():
+    service = _read("backend/app/services/public_trust_layer_v2/services/publication_governance_service.py")
+    issue = service.split("def issue_recipient_grant(", 1)[1].split("def revoke_recipient_grant(", 1)[0]
+    assert '"P0001"' in issue
+
+    migration = _read("backend/app/services/public_trust_layer_v2/sql/036_ptl_recipient_identity_attestation_guard_apply.sql")
+    assert "CREATE OR REPLACE FUNCTION public.ttl_ptl_issue_recipient_grant_v2" in migration
+    assert "CREATE OR REPLACE FUNCTION public.ttl_ptl_recipient_require_verified_grant_registration_v2" in migration
+    assert "CREATE OR REPLACE FUNCTION public.ttl_ptl_recipient_access_event_registration_guard_v2" in migration
+    assert "CREATE OR REPLACE FUNCTION public.ttl_ptl_resolve_recipient_access_v2" in migration
+    assert "APPROVER_ATTESTATED" in migration
+    assert "GRANT_ATTESTED" in migration
+    assert "recipient_attestation_event_id" in migration
+    assert "attestation.actor_user_id <> registration.created_by_user_id" in migration
+    assert "attestation.actor_user_id <> v_created_by" in migration
+    assert "PTL_RECIPIENT_REGISTRATION_NOT_VERIFIED" in migration
+    assert "ERRCODE='55000'" in migration
+    assert "DELETE FROM public.ttl_ptl_workspace_recipient_registrations_v2" not in migration
+    assert "UPDATE public.ttl_ptl_workspace_recipient_registrations_v2" not in migration
+    postcheck = _read("backend/app/services/public_trust_layer_v2/sql/037_ptl_recipient_identity_attestation_guard_postcheck_read_only.sql")
+    assert "APPROVER_ATTESTATED" in postcheck
+    assert "recipient_attestation_event_id" in postcheck
+
+
