@@ -109,7 +109,6 @@ def test_role_mutations_require_administer_and_elevated_approvals_require_design
         "create_workspace_access_profile", "create_workspace_access_profile_version",
         "publish_workspace_access_profile_version", "retire_workspace_access_profile_version",
         "archive_workspace_access_profile", "apply_access_profile_to_member",
-        "approve_workspace_elevated_permission", "reject_workspace_elevated_permission",
         "revoke_workspace_elevated_permission",
     ):
         assert "_ADMINISTER_ROLES" in _text(_function(tree, name))
