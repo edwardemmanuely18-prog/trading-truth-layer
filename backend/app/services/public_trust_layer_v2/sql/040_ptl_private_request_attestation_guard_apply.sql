@@ -6,7 +6,7 @@ SET LOCAL lock_timeout='5s';
 SET LOCAL statement_timeout='30s';
 
 DO $preflight$
-DECLARE v_owner text; v_definer text;
+DECLARE v_owner text; v_definer boolean;
 BEGIN
  IF current_database()<>'neondb' OR current_user<>'neondb_owner' OR session_user<>'neondb_owner'
     OR current_setting('neon.branch_id',true) IS DISTINCT FROM 'br-wandering-sky-alilqrvr'
