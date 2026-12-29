@@ -110,15 +110,16 @@ export default function MFAAuthenticationPage() {
       setManualKey(""); setManualKeyVisible(false); setSetup(null);
       const issuedRecoveryCodes = result.recovery_codes || [];
       if (issuedRecoveryCodes.length > 0) {
-        try {
-          await refresh();
-        } catch {
-          // MFA is already accepted. Keep the recovery-code review available;
-          // the final destination is resolved when the user continues.
-        }
+        // Reveal one-time recovery codes immediately after the server confirms
+        // MFA; do not wait for the secondary session-context refresh.
         setRedirecting(false);
         setRecoveryCodes(issuedRecoveryCodes);
         setVerified(true);
+        try {
+          await refresh();
+        } catch {
+          // The session is authenticated. Continue resolves it again via /me.
+        }
         return;
       }
       try {
@@ -249,7 +250,7 @@ export default function MFAAuthenticationPage() {
               <p className="mt-1 text-sm text-slate-600">Use Windows Hello, your phone, a platform authenticator or a hardware security key for faster future sign-ins.</p>
               <button type="button" onClick={() => router.push("/security/passkeys?enroll=1")} className="mt-3 w-full rounded-xl border border-slate-300 px-4 py-3 font-semibold">Register a passkey</button>
             </div>
-            <button type="button" onClick={continueToApplication} className="mt-6 w-full rounded-xl bg-slate-900 px-5 py-3 font-semibold text-white">Continue to TTL</button>
+            <button type="button" onClick={continueToApplication} disabled={loading || passkeyLoading} className="mt-6 w-full rounded-xl bg-slate-900 px-5 py-3 font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50">Continue to TTL</button>
           </>
         ) : (
           <>
