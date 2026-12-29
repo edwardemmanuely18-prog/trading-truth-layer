@@ -125,7 +125,7 @@ BEGIN
     ) THEN RAISE EXCEPTION 'PTL_FILE_ACCESS_GRANT_REQUIRES_PUBLISHED_REPORT_AND_VERIFIED_RECIPIENT'; END IF;
     RETURN NEW;
 END;
-$function$
+$function$;
 
 CREATE OR REPLACE FUNCTION public.ttl_ptl_consume_recipient_file_grant_v2(p_recipient_file_token text, p_recipient_reference text)
  RETURNS jsonb
