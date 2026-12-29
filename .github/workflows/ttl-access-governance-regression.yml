@@ -72,7 +72,7 @@ jobs:
             tests/test_administration_v2_batch4_integration.py \
             tests/test_administration_v2_delegated_approval_contract.py \
             tests/test_administration_v2_profile_orm_alignment.py \
-            tests/test_administration_v2_foundation_contracts.py
+            tests/test_administration_v2_foundation_contracts.py \
             tests/test_platform_owner_control_v1_contract.py
 
   frontend-access-governance:
