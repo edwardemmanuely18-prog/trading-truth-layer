@@ -2,7 +2,10 @@
 SELECT tablename, policyname, cmd, roles, qual
 FROM pg_policies
 WHERE schemaname = 'public'
-  AND policyname LIKE 'ttl_platform_owner_directory_%_select_v1'
+  AND (
+    policyname LIKE 'ttl_platform_owner_directory_%_select_v1'
+    OR policyname = 'ttl_platform_owner_directory_audit_select_v1'
+  )
 ORDER BY tablename, policyname;
 
 SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity
