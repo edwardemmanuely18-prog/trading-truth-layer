@@ -13,8 +13,8 @@ SELECT
          WHERE table_schema = 'public'
            AND table_name = 'provider_connections'
            AND column_name = 'configuration'
-           AND data_type = 'jsonb'
-    ) AS configuration_jsonb_present,
+           AND data_type IN ('json', 'jsonb')
+    ) AS configuration_json_column_present,
     EXISTS (
         SELECT 1 FROM pg_policies
          WHERE schemaname = 'public'
