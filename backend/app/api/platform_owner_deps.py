@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from fastapi import Depends, HTTPException, Request
-from sqlalchemy import func, or_, text
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
@@ -98,5 +98,5 @@ def require_ttl_platform_owner(
     # Existing platform_user_directory grants SELECT on users; the additional
     # transaction-local flag is used by this console's narrow SELECT policies.
     set_rls_platform_user_directory_context(db)
-    db.execute(text("SELECT set_config('ttl.platform_owner_directory', 'true', true)"))
+    set_rls_platform_owner_directory_context(db)
     return current_user
