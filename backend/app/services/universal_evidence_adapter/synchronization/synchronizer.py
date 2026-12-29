@@ -460,6 +460,7 @@ class EvidenceSynchronizer:
         EvidenceType.CONNECTION,
     })
     _UEA_OBSERVATION_CAPTURE_BASIS = "UEA_INGESTION_RESULT_CAPTURE"
+    _UEA_OBSERVATION_CAPTURE_VERSION = "UEA_POINT_IN_TIME_CAPTURE_V1"
 
     @classmethod
     def _capture_point_in_time_observation(
@@ -516,10 +517,19 @@ class EvidenceSynchronizer:
             else:
                 observed_at = observed_at.astimezone(timezone.utc)
             timing.observed_at = observed_at
+            custom_fields.setdefault(
+                "source_observation_basis",
+                "ADAPTER_SUPPLIED_OBSERVATION_TIMESTAMP",
+            )
         else:
             # Do not silently coerce arbitrary strings or provider values into
             # timestamps. Their adapter must normalize them before UEA intake.
             return False
+
+        custom_fields.setdefault(
+            "observation_capture_version",
+            cls._UEA_OBSERVATION_CAPTURE_VERSION,
+        )
 
         transport = getattr(getattr(evidence, "metadata", None), "transport", None)
         if transport is not None:
