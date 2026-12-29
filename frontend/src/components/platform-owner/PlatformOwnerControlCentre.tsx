@@ -34,7 +34,7 @@ function dateTime(value: string | null | undefined) {
 
 function displayLabel(value: string | null | undefined, fallback = "—") {
   const normalized = String(value || "")
-    .replace(/\bV2\b/gi, "")
+    .replace(/\bV\d+\b/gi, "")
     .replace(/\s{2,}/g, " ")
     .trim();
   return normalized || fallback;
