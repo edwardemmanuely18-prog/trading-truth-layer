@@ -198,6 +198,83 @@ export default function PTLRecipientFileAccessWorkspace({ workspaceId }: Props) 
     });
   };
 
+  const openRecipientDownloadPage = () => {
+    if (!issuedCredential || typeof window === "undefined") return;
+
+    const nonceBytes = new Uint8Array(16);
+    window.crypto.getRandomValues(nonceBytes);
+    const nonce = Array.from(nonceBytes, (value) => value.toString(16).padStart(2, "0")).join("");
+    const target = new URL("/external/ptl/recipient-file", window.location.origin);
+    // The fragment contains only a short-lived correlation nonce, never either credential.
+    target.hash = `ptl_handoff=${nonce}`;
+
+    let popup: Window | null = null;
+    let sent = false;
+    let completed = false;
+    let timeoutId: number | null = null;
+
+    const cleanup = () => {
+      window.removeEventListener("message", onMessage);
+      if (timeoutId !== null) window.clearTimeout(timeoutId);
+    };
+
+    const onMessage = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin || event.source !== popup || !event.data) return;
+      const data = event.data as { type?: unknown; nonce?: unknown };
+      if (data.nonce !== nonce) return;
+
+      if (data.type === "TTL_PTL_RECIPIENT_FILE_HANDOFF_READY" && !sent && popup && !popup.closed) {
+        sent = true;
+        popup.postMessage({
+          type: "TTL_PTL_RECIPIENT_FILE_HANDOFF",
+          nonce,
+          recipient_file_token: issuedCredential.recipient_file_token,
+          recipient_reference: issuedCredential.recipient_reference,
+        }, window.location.origin);
+        return;
+      }
+
+      if (data.type === "TTL_PTL_RECIPIENT_FILE_HANDOFF_ACCEPTED" && sent && !completed) {
+        completed = true;
+        cleanup();
+        setNotice({
+          tone: "success",
+          message: "The one-time credentials were transferred securely to the recipient page in this browser. Review the populated fields there and click Download authorized file.",
+        });
+      }
+
+      if (data.type === "TTL_PTL_RECIPIENT_FILE_HANDOFF_REJECTED" && !completed) {
+        completed = true;
+        cleanup();
+        setNotice({
+          tone: "error",
+          message: "The recipient page rejected the secure handoff. The credential values remain available here; use the Copy controls to deliver them through an approved secure channel.",
+        });
+      }
+    };
+
+    // Register before opening so a fast page load cannot race the ready message.
+    window.addEventListener("message", onMessage);
+    popup = window.open(target.toString(), "_blank");
+    if (!popup) {
+      cleanup();
+      setNotice({
+        tone: "error",
+        message: "The browser blocked the recipient page popup. Allow popups for TTL and try again, or use the existing Copy controls.",
+      });
+      return;
+    }
+
+    timeoutId = window.setTimeout(() => {
+      if (completed) return;
+      cleanup();
+      setNotice({
+        tone: "error",
+        message: "The secure handoff did not complete. No credentials were placed in the page address or browser storage. Use the Copy controls or reopen the recipient page.",
+      });
+    }, 20_000);
+  };
+
   const copy = async (value: string) => {
     try {
       await navigator.clipboard.writeText(value);
@@ -256,10 +333,10 @@ export default function PTLRecipientFileAccessWorkspace({ workspaceId }: Props) 
                 This authorization is bound to the exact published report and verified allocator recipient.
                 Send both values through an approved out-of-band channel. The token is not retrievable from the register.
               </p>
-              <a href="/external/ptl/recipient-file" target="_blank" rel="noopener noreferrer"
+              <button type="button" onClick={openRecipientDownloadPage}
                 className="mt-2 inline-flex items-center rounded-lg border border-amber-400 bg-white px-3 py-2 text-[11px] font-semibold text-amber-950 underline">
                 Open recipient download page
-              </a>
+              </button>
               <div className="mt-3 space-y-2">
                 <label className="block text-[10px] font-semibold text-amber-950">Recipient file token</label>
                 <div className="flex gap-2">

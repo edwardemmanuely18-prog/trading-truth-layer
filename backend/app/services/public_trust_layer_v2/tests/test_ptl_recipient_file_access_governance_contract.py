@@ -317,3 +317,117 @@ def test_private_distribution_request_trigger_database_conflicts_return_controll
     assert "PTL_DISTRIBUTION_REQUIRES_EXACT_ACTIVE_PUBLISHED_REPORT" in route
     assert 'status_code=409' in route
     assert "Refresh the register and retry." in route
+
+
+def test_approver_attested_private_distribution_gate_is_workspace_agnostic(monkeypatch):
+    """The shared eligibility helper binds event lookup to each registration's workspace."""
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from app.models.ptl_recipient_registry_v2 import PTLWorkspaceRecipientEventV2
+    from app.services.public_trust_layer_v2.services import recipient_registry_service
+    from app.services.public_trust_layer_v2.services.recipient_file_access_service import (
+        _is_verified_active_allocator,
+    )
+
+    for workspace_id in (1, 7319):
+        registration_id = uuid4()
+        evidence = "a" * 64
+        registration = SimpleNamespace(
+            workspace_id=workspace_id, registration_id=registration_id,
+            lifecycle_state="VERIFIED", suspended_at=None, revoked_at=None,
+            audience_class="ALLOCATOR", verified_by_user_id=42, created_by_user_id=21,
+            verified_at=datetime.now(timezone.utc), identity_assurance_level="APPROVER_ATTESTED",
+            evidence_source_type="APPROVER_ATTESTATION", evidence_reference=evidence,
+            evidence_sha256=evidence, evidence_version=3, version_number=3,
+        )
+        event = SimpleNamespace(
+            workspace_id=workspace_id, registration_id=registration_id,
+            event_type="GRANT_ATTESTED", new_state="VERIFIED", actor_user_id=42,
+            evidence_source_type="APPROVER_ATTESTATION", evidence_reference=evidence,
+            evidence_version=3, evidence_sha256=evidence,
+        )
+
+        class Query:
+            def __init__(self, rows):
+                self.rows = rows
+                self.criteria = ()
+
+            def filter(self, *criteria):
+                self.criteria = criteria
+                return self
+
+            def order_by(self, *_args):
+                return self
+
+            def all(self):
+                assert len(self.criteria) == 2
+                scoped_values = tuple(item.right.value for item in self.criteria)
+                assert scoped_values == (workspace_id, registration_id)
+                return [
+                    row for row in self.rows
+                    if row.workspace_id == workspace_id and row.registration_id == registration_id
+                ]
+
+        class FakeDB:
+            def __init__(self, rows):
+                self.rows = rows
+
+            def query(self, model):
+                assert model is PTLWorkspaceRecipientEventV2
+                return Query(self.rows)
+
+        monkeypatch.setattr(
+            recipient_registry_service,
+            "_verify_registration_event_chain",
+            lambda events: bool(events) and all(item.workspace_id == workspace_id for item in events),
+        )
+        assert _is_verified_active_allocator(FakeDB([event]), registration) is True
+
+        foreign_event = SimpleNamespace(**{**event.__dict__, "workspace_id": workspace_id + 1})
+        assert _is_verified_active_allocator(FakeDB([foreign_event]), registration) is False
+
+
+def test_private_recipient_download_separates_credentials_from_integrity_and_publication_failures():
+    route = (BACKEND_ROOT / "app/api/routes/ptl_recipient_access_v2.py").read_text()
+    assert 'stage = "CREDENTIAL_REDEMPTION"' in route
+    assert 'stage = "AIV2_VERIFICATION"' in route
+    assert 'stage = "PRIVATE_OBJECT_READ"' in route
+    assert 'status_code=409' in route
+    assert 'status_code=503' in route
+    assert "PTL recipient download failed: stage=%s error_type=%s" in route
+    assert "ptl_recipient_file_credentials_unavailable" in route
+    assert "ptl_recipient_file_integrity_unavailable" in route
+
+
+def test_approver_attested_sql_guards_are_workspace_scoped_for_request_grant_and_redemption():
+    sql_dir = BACKEND_ROOT / "app/services/public_trust_layer_v2/sql"
+    request_apply = (sql_dir / "040_ptl_private_request_attestation_guard_apply.sql").read_text()
+    distribution_apply = (sql_dir / "038_ptl_private_distribution_attestation_60m_apply.sql").read_text()
+
+    request_fn = request_apply[
+        request_apply.index("CREATE OR REPLACE FUNCTION public.ttl_ptl_file_access_request_insert_guard_v2"):
+        request_apply.index("COMMENT ON FUNCTION public.ttl_ptl_file_access_request_insert_guard_v2")
+    ]
+    grant_fn = distribution_apply[
+        distribution_apply.index("CREATE OR REPLACE FUNCTION public.ttl_ptl_file_access_grant_insert_guard_v2"):
+        distribution_apply.index("CREATE OR REPLACE FUNCTION public.ttl_ptl_consume_recipient_file_grant_v2")
+    ]
+    consume_fn = distribution_apply[
+        distribution_apply.index("CREATE OR REPLACE FUNCTION public.ttl_ptl_consume_recipient_file_grant_v2"):
+        distribution_apply.index("COMMENT ON FUNCTION public.ttl_ptl_file_access_grant_insert_guard_v2")
+    ]
+
+    for function in (request_fn, grant_fn, consume_fn):
+        assert "APPROVER_ATTESTED" in function
+        assert "APPROVER_ATTESTATION" in function
+        assert "GRANT_ATTESTED" in function
+        assert "attestation.workspace_id=rr.workspace_id" in function
+        assert "attestation.registration_id=rr.registration_id" in function
+        assert "attestation.actor_user_id=rr.verified_by_user_id" in function
+        assert "attestation.actor_user_id<>rr.created_by_user_id" in function
+        assert "attestation.evidence_reference=rr.evidence_reference" in function
+        assert "attestation.evidence_version=rr.version_number" in function
+        assert "attestation.evidence_sha256=rr.evidence_sha256" in function
+        assert "workspace_id=1" not in function

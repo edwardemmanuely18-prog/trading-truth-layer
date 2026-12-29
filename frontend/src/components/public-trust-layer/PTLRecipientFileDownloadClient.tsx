@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import { AlertCircle, Download, FileCheck2, LoaderCircle, ShieldCheck } from "lucide-react";
 
 type DownloadStatus = "idle" | "loading" | "success" | "error";
@@ -23,11 +23,14 @@ function failureMessage(status: number): string {
   if (status === 404) {
     return "The credentials could not be accepted. They may be incorrect, expired, revoked or already redeemed. Ask the issuer to review the grant.";
   }
+  if (status === 409) {
+    return "The credentials were accepted, but the report or recipient authorization no longer satisfies the required publication checks. The failed download transaction was rolled back; contact the issuer to review the grant.";
+  }
   if (status === 429) {
     return "Too many download attempts were made. Wait before trying again or contact the issuer.";
   }
   if (status === 503) {
-    return "Recipient file access is temporarily unavailable. The grant has not been confirmed as redeemed; contact the issuer before requesting another credential.";
+    return "The credentials may be valid, but AIV2 or private-file retrieval could not be completed safely. The failed transaction was rolled back, so do not repeatedly retry; contact the issuer to inspect the grant.";
   }
   return "The file could not be downloaded. Contact the issuer and quote the time of this attempt.";
 }
@@ -40,6 +43,52 @@ export default function PTLRecipientFileDownloadClient() {
     "Enter the one-time file token and the exact recipient reference supplied by the issuer."
   );
 
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.opener) return;
+    const params = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+    const nonce = params.get("ptl_handoff");
+    if (!nonce || !/^[a-f0-9]{32}$/.test(nonce)) return;
+
+    const opener = window.opener;
+    let received = false;
+    // Remove the non-secret handshake nonce from the address/history immediately.
+    window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+
+    const onMessage = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin || event.source !== opener || !event.data || received) return;
+      const data = event.data as {
+        type?: unknown;
+        nonce?: unknown;
+        recipient_file_token?: unknown;
+        recipient_reference?: unknown;
+      };
+      if (data.type !== "TTL_PTL_RECIPIENT_FILE_HANDOFF" || data.nonce !== nonce) return;
+
+      const token = typeof data.recipient_file_token === "string" ? data.recipient_file_token : "";
+      const reference = typeof data.recipient_reference === "string" ? data.recipient_reference.trim().toUpperCase() : "";
+      if (!/^[A-Za-z0-9_-]{40,256}$/.test(token) || !/^PTLR-[A-F0-9]{24}$/.test(reference)) {
+        opener.postMessage({ type: "TTL_PTL_RECIPIENT_FILE_HANDOFF_REJECTED", nonce }, window.location.origin);
+        return;
+      }
+
+      received = true;
+      setRecipientFileToken(token);
+      setRecipientReference(reference);
+      setStatus("idle");
+      setMessage("Credentials received through a verified same-origin handoff. Confirm the recipient details, then click Download authorized file.");
+      opener.postMessage({ type: "TTL_PTL_RECIPIENT_FILE_HANDOFF_ACCEPTED", nonce }, window.location.origin);
+      window.removeEventListener("message", onMessage);
+      window.opener = null;
+    };
+
+    window.addEventListener("message", onMessage);
+    opener.postMessage({ type: "TTL_PTL_RECIPIENT_FILE_HANDOFF_READY", nonce }, window.location.origin);
+    const timeoutId = window.setTimeout(() => window.removeEventListener("message", onMessage), 20_000);
+    return () => {
+      window.clearTimeout(timeoutId);
+      window.removeEventListener("message", onMessage);
+    };
+  }, []);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (status === "loading") return;
