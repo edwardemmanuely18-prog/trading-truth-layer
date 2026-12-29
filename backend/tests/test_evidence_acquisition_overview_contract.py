@@ -444,7 +444,7 @@ def test_diagnostics_endpoint_composes_workspace_sync_and_engine_health(monkeypa
     assert result["workspace_summary"]["failed_synchronizations"] == 3
 
     assert by_component["Runtime"]["status"] == "healthy"
-    assert by_component["Certification"]["status"] == "not_recorded"
+    assert by_component["Certification"]["status"] == "not_certified"
     assert by_component["Synchronization"]["status"] == "degraded"
     assert by_component["Synchronization"]["checked_at"] == "2026-12-29T03:53:00Z"
     assert "3 successful and 3 failed" in by_component["Synchronization"]["detail"]
@@ -453,8 +453,8 @@ def test_diagnostics_endpoint_composes_workspace_sync_and_engine_health(monkeypa
     assert by_engine["desktop"]["configured_connections"] == 3
     assert by_engine["desktop"]["connected_connections"] == 3
     assert by_engine["desktop"]["verified_connections"] == 3
-    assert by_engine["gateway"]["status"] == "not_registered"
-    assert by_engine["financial"]["status"] == "not_registered"
+    assert by_engine["gateway"]["status"] == "not_configured"
+    assert by_engine["financial"]["status"] == "not_configured"
 
     assert "Desktop Trading Engine" in by_component
     assert "Financial Engine" in by_component
@@ -466,11 +466,12 @@ def test_diagnostics_endpoint_composes_workspace_sync_and_engine_health(monkeypa
     assert result["health_check_counts"]["healthy"] == 3
     assert result["health_check_counts"]["degraded"] == 1
     assert result["health_check_counts"]["informational"] == 2
-    assert result["health_check_counts"]["not_recorded"] == 1
+    assert result["health_check_counts"]["informational"] == 3
+    assert result["health_check_counts"]["not_recorded"] == 0
     assert result["health_check_counts"]["unknown"] == 0
 
 
-def test_diagnostics_endpoint_reports_workspace_without_connections_as_not_registered(monkeypatch):
+def test_diagnostics_endpoint_reports_workspace_without_connections_as_not_configured(monkeypatch):
     monkeypatch.setattr(
         evidence_acquisition,
         "_workspace_projection",
@@ -509,7 +510,7 @@ def test_diagnostics_endpoint_reports_workspace_without_connections_as_not_regis
 
     assert by_component["Certification"]["status"] == "not_applicable"
     assert by_component["Synchronization"]["status"] == "not_recorded"
-    assert by_component["Desktop Trading Engine"]["status"] == "not_registered"
-    assert by_component["Gateway Engine"]["status"] == "not_registered"
-    assert by_component["Financial Engine"]["status"] == "not_registered"
+    assert by_component["Desktop Trading Engine"]["status"] == "not_configured"
+    assert by_component["Gateway Engine"]["status"] == "not_configured"
+    assert by_component["Financial Engine"]["status"] == "not_configured"
     assert result["workspace_summary"]["configured_connections"] == 0
