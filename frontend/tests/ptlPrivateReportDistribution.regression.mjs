@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const component = readFileSync("src/components/public-trust-layer/PTLRecipientFileAccessWorkspace.tsx", "utf8");
+const recipientClient = readFileSync("src/components/public-trust-layer/PTLRecipientFileDownloadClient.tsx", "utf8");
 const api = readFileSync("src/lib/public-trust-layer-api.ts", "utf8");
 const routes = readFileSync("../backend/app/api/routes/ptl_governance_v2.py", "utf8");
 const inventory = JSON.parse(readFileSync("../backend/app/services/authorization_v2/route_policy_inventory.json", "utf8"));
@@ -49,4 +50,15 @@ assert.equal(new Set(active.map((row) => row.route_id)).size, 4);
 assert.equal(inventory.routes.filter((row) => row.path.includes("/recipient-file-access/")).length, 0);
 assert.equal(inventory.retired_routes.filter((row) => row.path.includes("/recipient-file-access/")).length, 4);
 
+assert.match(component, /openRecipientDownloadPage/);
+assert.match(component, /TTL_PTL_RECIPIENT_FILE_HANDOFF/);
+assert.match(component, /event\.origin !== window\.location\.origin/);
+assert.match(component, /recipient_file_token: issuedCredential\.recipient_file_token/);
+assert.match(recipientClient, /TTL_PTL_RECIPIENT_FILE_HANDOFF_READY/);
+assert.match(recipientClient, /TTL_PTL_RECIPIENT_FILE_HANDOFF_ACCEPTED/);
+assert.match(recipientClient, /window\.history\.replaceState/);
+assert.match(recipientClient, /event\.source !== opener/);
+assert.match(recipientClient, /event\.origin !== window\.location\.origin/);
+assert.doesNotMatch(component, /[?&](recipient_file_token|recipient_reference)=/);
+assert.doesNotMatch(recipientClient, /localStorage|sessionStorage/);
 process.stdout.write("PTL private report distribution regression: passed\n");

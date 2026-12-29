@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
+import logging
 import re
 from uuid import UUID
 from sqlalchemy import text
@@ -23,6 +24,7 @@ from app.services.public_trust_layer_v2.services.artifact_service import load_re
 
 
 router = APIRouter(tags=["Public Trust Layer Recipient Access"])
+logger = logging.getLogger(__name__)
 
 
 @router.get("/public-trust-layer/recipient-content")
@@ -65,12 +67,15 @@ def get_ptl_recipient_file(
 ):
     """Redeem one recipient-bound file capability and return one exact private artifact."""
     if not recipient_file_token or not recipient_reference:
+        logger.warning("PTL recipient download denied: stage=credential_headers reason=missing_required_header")
         raise HTTPException(
             status_code=404,
-            detail={"code": "ptl_recipient_file_unavailable", "message": "The requested file is unavailable."},
+            detail={"code": "ptl_recipient_file_credentials_unavailable", "message": "The recipient credentials could not be accepted."},
         )
 
     integrity_db = None
+    grant = None
+    stage = "CREDENTIAL_REDEMPTION"
     try:
         # Redemption validates the hashed bearer token and exact recipient
         # reference, consumes the grant and opens a transaction-local workspace
@@ -79,11 +84,13 @@ def get_ptl_recipient_file(
             db, token=recipient_file_token, recipient_reference=recipient_reference
         )
         if grant is None:
+            logger.warning("PTL recipient download denied: stage=%s reason=token_or_recipient_reference_not_accepted", stage)
             raise HTTPException(
                 status_code=404,
-                detail={"code": "ptl_recipient_file_unavailable", "message": "The requested file is unavailable."},
+                detail={"code": "ptl_recipient_file_credentials_unavailable", "message": "The recipient credentials could not be accepted. They may be incorrect, expired, revoked or already redeemed."},
             )
 
+        stage = "PUBLICATION_LEDGER"
         # The database bearer resolver consumes only an active direct grant
         # and rechecks the publication registry. Re-verify the complete
         # immutable publication-review event hash chain here before private
@@ -111,6 +118,7 @@ def get_ptl_recipient_file(
         ):
             raise PTLFileAccessError("The report no longer satisfies its exact publication approval chain.")
 
+        stage = "REPORT_PUBLICATION_STATE"
         live_state = db.execute(text("""
             SELECT
               EXISTS (
@@ -132,6 +140,7 @@ def get_ptl_recipient_file(
 
         # Compare the report review's AIV2 binding with the exact source
         # artifact row as a second check before the independent signature proof.
+        stage = "ARTIFACT_BINDING"
         artifact_row = db.execute(text("""
             SELECT artifact_type, classification, intended_audience, purpose_code,
                    artifact_status, publication_authorized, external_access_enabled,
@@ -170,6 +179,7 @@ def get_ptl_recipient_file(
         # AIV2 is stored in its own database. Only after the bearer resolver has
         # authenticated recipient+grant+workspace do we establish that exact
         # workspace as a read-only RLS context in the independent AIV2 session.
+        stage = "AIV2_VERIFICATION"
         integrity_db = get_artifact_integrity_session()
         set_rls_context(
             integrity_db,
@@ -182,6 +192,7 @@ def get_ptl_recipient_file(
             request.app.state, "ttl_artifact_integrity_provider_factory_v2", None
         )
         immutable_store = getattr(provider_factory, "immutable_store", None)
+        stage = "PRIVATE_OBJECT_READ"
         metadata, content = load_recipient_artifact_bytes(
             db,
             workspace_id=int(grant["workspace_id"]),
@@ -197,17 +208,47 @@ def get_ptl_recipient_file(
     except HTTPException:
         db.rollback()
         raise
-    except (PTLFileAccessError, PTLArtifactNotFound, PTLArtifactConflict, PTLArtifactValidationError, PTLArtifactSourceUnavailable) as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=404,
-            detail={"code": "ptl_recipient_file_unavailable", "message": "The requested file is unavailable."},
-        ) from exc
-    except Exception as exc:
+    except PTLArtifactSourceUnavailable as exc:
+        logger.warning(
+            "PTL recipient download failed: stage=%s error_type=%s workspace_id=%s request_id=%s",
+            stage, type(exc).__name__,
+            grant.get("workspace_id") if grant else None,
+            grant.get("request_id") if grant else None,
+        )
         db.rollback()
         raise HTTPException(
             status_code=503,
-            detail={"code": "ptl_recipient_file_unavailable", "message": "Recipient file access is temporarily unavailable."},
+            detail={
+                "code": "ptl_recipient_file_integrity_unavailable",
+                "message": "Recipient credentials may be valid, but trusted file verification or private storage retrieval could not be completed. The failed transaction was rolled back; contact the issuer before retrying.",
+            },
+        ) from exc
+    except (PTLArtifactNotFound, PTLArtifactConflict, PTLArtifactValidationError, PTLFileAccessError) as exc:
+        logger.warning(
+            "PTL recipient download blocked: stage=%s error_type=%s workspace_id=%s request_id=%s",
+            stage, type(exc).__name__,
+            grant.get("workspace_id") if grant else None,
+            grant.get("request_id") if grant else None,
+        )
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "ptl_recipient_file_authorization_unavailable",
+                "message": "The credentials were accepted, but the exact report or recipient authorization no longer satisfies the publication checks. The failed transaction was rolled back; contact the issuer.",
+            },
+        ) from exc
+    except Exception as exc:
+        logger.exception(
+            "PTL recipient download failed unexpectedly: stage=%s workspace_id=%s request_id=%s",
+            stage,
+            grant.get("workspace_id") if grant else None,
+            grant.get("request_id") if grant else None,
+        )
+        db.rollback()
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "ptl_recipient_file_unavailable", "message": "Recipient file access is temporarily unavailable. The failed transaction was rolled back; contact the issuer before retrying."},
         ) from exc
     finally:
         if integrity_db is not None:
