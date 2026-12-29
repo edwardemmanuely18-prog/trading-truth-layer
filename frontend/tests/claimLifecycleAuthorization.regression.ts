@@ -89,6 +89,13 @@ assert.equal(
 const resourceGrant = authorization({
   domain_access: { claim_operations: "no_access" },
   elevated_actions: [],
+  resource_domain_access: [{
+    domain: "claim_operations",
+    scope_kind: "claim",
+    resource_kind: "claim",
+    resource_id: "62",
+    access_level: "operating",
+  }],
   resource_scoped_actions: [
     ["claim_operations", "approve", "claim", "claim", "62"],
   ],
