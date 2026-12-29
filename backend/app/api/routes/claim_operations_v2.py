@@ -105,6 +105,11 @@ from app.services.claim_operations_v2 import (
 from app.services.investigation_center_v2 import InvestigationCenterService
 
 from app.services.source_environment import normalize_source_environment_scope
+from app.services.institutional_source_topology import (
+    AccountBindingState,
+    AccountIdentityState,
+    institutional_account_topology_service,
+)
 
 from app.services.claim_operations_v2.claim_materialization import (
     ClaimMaterializationError,
@@ -2351,10 +2356,10 @@ class UCSUpdateDraftClaimRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    # When present, this list replaces the builder-managed source-environment
-    # and institutional source-connection boundaries only. Other canonical
-    # boundaries remain owned by the existing claim. An empty list clears both
-    # builder-managed restrictions.
+    # When present, this list updates only builder-managed ACCOUNT,
+    # SOURCE_ENVIRONMENT and INSTITUTIONAL_SOURCE_CONNECTION boundaries.
+    # Other canonical boundaries are preserved. Omitting ACCOUNT preserves
+    # the existing account selection; account_ids=[] explicitly clears it.
     boundaries: list[UCSClaimScopeBoundaryRequest] | None = None
     # Omitted preserves the existing account scope; [] explicitly means all eligible
     # provider accounts and keeps current Claim Builder ALL-mode semantics.
@@ -3994,12 +3999,14 @@ def update_ucs_draft_claim(
 
     existing_scope = claim.specification.scope
     scope_boundaries = list(existing_scope.boundaries or ())
+    managed_boundary_types = {
+        ScopeBoundaryType.ACCOUNT,
+        ScopeBoundaryType.SOURCE_ENVIRONMENT,
+        ScopeBoundaryType.INSTITUTIONAL_SOURCE_CONNECTION,
+    }
+    supplied_managed_boundaries: list[ScopeBoundary] = []
+    supplied_account_boundary = None
     if payload.boundaries is not None:
-        supplied_managed_boundaries: list[ScopeBoundary] = []
-        managed_boundary_types = {
-            ScopeBoundaryType.SOURCE_ENVIRONMENT,
-            ScopeBoundaryType.INSTITUTIONAL_SOURCE_CONNECTION,
-        }
         for boundary in payload.boundaries:
             boundary_type = _enum_value(ScopeBoundaryType, boundary.boundary_type)
             mode = _enum_value(ScopeInclusionMode, boundary.mode)
@@ -4013,8 +4020,9 @@ def update_ucs_draft_claim(
                     status_code=422,
                     detail=(
                         "Draft update permits changing only the builder-managed "
-                        "SOURCE_ENVIRONMENT and INSTITUTIONAL_SOURCE_CONNECTION "
-                        "boundaries; other canonical boundaries are preserved."
+                        "ACCOUNT, SOURCE_ENVIRONMENT and "
+                        "INSTITUTIONAL_SOURCE_CONNECTION boundaries; "
+                        "other canonical boundaries are preserved."
                     ),
                 )
             if mode is None:
@@ -4045,38 +4053,211 @@ def update_ucs_draft_claim(
                 if len(boundary_values) != len(raw_values):
                     raise HTTPException(
                         status_code=422,
-                        detail="INSTITUTIONAL_SOURCE_CONNECTION boundary contains duplicate values.",
+                        detail=f"{boundary_type.value} boundary contains duplicate values.",
                     )
-            supplied_managed_boundaries.append(
-                ScopeBoundary(
-                    boundary_type=boundary_type,
-                    values=boundary_values,
-                    mode=mode,
-                    source=boundary.source or "UCS_CLAIM_SCOPE",
-                    required=boundary.required,
-                    notes=boundary.notes,
-                )
+            normalized_boundary = ScopeBoundary(
+                boundary_type=boundary_type,
+                values=boundary_values,
+                mode=mode,
+                source=boundary.source or "UCS_CLAIM_SCOPE",
+                required=boundary.required,
+                notes=boundary.notes,
             )
-        for managed_type in managed_boundary_types:
+            if boundary_type is ScopeBoundaryType.ACCOUNT:
+                if supplied_account_boundary is not None:
+                    raise HTTPException(
+                        status_code=422,
+                        detail="Only one ACCOUNT boundary may be supplied.",
+                    )
+                supplied_account_boundary = normalized_boundary
+            else:
+                supplied_managed_boundaries.append(normalized_boundary)
+
+        for managed_type in {
+            ScopeBoundaryType.SOURCE_ENVIRONMENT,
+            ScopeBoundaryType.INSTITUTIONAL_SOURCE_CONNECTION,
+        }:
             if sum(1 for item in supplied_managed_boundaries if item.boundary_type is managed_type) > 1:
                 raise HTTPException(
                     status_code=422,
                     detail=f"Only one {managed_type.value} boundary may be supplied.",
                 )
+
+    # ACCOUNT selection is authored with canonical workspace_account_id values.
+    # Resolve those IDs against the same workspace's verified topology and mirror
+    # their native provider IDs into the legacy account_ids field. This keeps
+    # old consumers compatible without allowing a submitted native ID to choose
+    # or merge a different provider account.
+    requested_native_account_ids = (
+        tuple(dict.fromkeys(
+            str(value).strip()
+            for value in (payload.account_ids or ())
+            if str(value).strip()
+        ))
+        if payload.account_ids is not None
+        else None
+    )
+    existing_account_boundary = next(
+        (
+            item for item in scope_boundaries
+            if item.boundary_type is ScopeBoundaryType.ACCOUNT
+        ),
+        None,
+    )
+    account_boundary_to_apply = existing_account_boundary
+    native_account_ids = existing_scope.account_ids
+
+    if supplied_account_boundary is not None:
+        if supplied_account_boundary.mode is not ScopeInclusionMode.INCLUDE:
+            raise HTTPException(
+                status_code=422,
+                detail="Builder ACCOUNT selection supports INCLUDE mode only.",
+            )
+        selected_canonical_ids = supplied_account_boundary.values
+        selected_accounts = institutional_account_topology_service.repository.list_workspace_accounts(
+            int(workspace_id),
+            workspace_account_ids=list(selected_canonical_ids),
+            db=db,
+        )
+        accounts_by_id = {
+            account.workspace_account_id: account
+            for account in selected_accounts
+        }
+        if set(accounts_by_id) != set(selected_canonical_ids):
+            raise HTTPException(
+                status_code=422,
+                detail="One or more selected canonical accounts do not belong to this workspace.",
+            )
+        if any(
+            account.identity_state is not AccountIdentityState.VERIFIED
+            for account in selected_accounts
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail="Only verified workspace accounts can be selected for a claim.",
+            )
+        active_bindings = institutional_account_topology_service.repository.list_bindings(
+            int(workspace_id),
+            workspace_account_ids=list(selected_canonical_ids),
+            db=db,
+        )
+        accounts_with_active_bindings = {
+            binding.workspace_account_id
+            for binding in active_bindings
+            if binding.state is AccountBindingState.ACTIVE
+        }
+        if accounts_with_active_bindings != set(selected_canonical_ids):
+            raise HTTPException(
+                status_code=422,
+                detail="Every selected canonical account must have an active provider source binding.",
+            )
+        native_account_ids = tuple(
+            accounts_by_id[canonical_id].provider_account_id
+            for canonical_id in selected_canonical_ids
+        )
+        if not native_account_ids or len(set(native_account_ids)) != len(native_account_ids):
+            raise HTTPException(
+                status_code=422,
+                detail="Selected canonical accounts do not map to unique native account identities.",
+            )
+        if requested_native_account_ids is not None and set(requested_native_account_ids) != set(native_account_ids):
+            raise HTTPException(
+                status_code=422,
+                detail="Legacy account_ids do not match the selected canonical workspace accounts.",
+            )
+        account_boundary_to_apply = supplied_account_boundary
+    elif payload.account_ids is not None:
+        if requested_native_account_ids:
+            # Backward compatibility for clients that still submit only native
+            # account IDs. Resolve each to exactly one verified, active canonical
+            # workspace account before updating the canonical scope.
+            workspace_accounts = institutional_account_topology_service.repository.list_workspace_accounts(
+                int(workspace_id),
+                db=db,
+            )
+            selected_accounts = []
+            for native_id in requested_native_account_ids:
+                matches = [
+                    account for account in workspace_accounts
+                    if account.provider_account_id == native_id
+                ]
+                if len(matches) != 1:
+                    raise HTTPException(
+                        status_code=422,
+                        detail=f"Native account ID {native_id} does not resolve to exactly one canonical workspace account.",
+                    )
+                selected_accounts.append(matches[0])
+            selected_canonical_ids = tuple(
+                account.workspace_account_id for account in selected_accounts
+            )
+            if any(
+                account.identity_state is not AccountIdentityState.VERIFIED
+                for account in selected_accounts
+            ):
+                raise HTTPException(
+                    status_code=422,
+                    detail="Only verified workspace accounts can be selected for a claim.",
+                )
+            active_bindings = institutional_account_topology_service.repository.list_bindings(
+                int(workspace_id),
+                workspace_account_ids=list(selected_canonical_ids),
+                db=db,
+            )
+            accounts_with_active_bindings = {
+                binding.workspace_account_id
+                for binding in active_bindings
+                if binding.state is AccountBindingState.ACTIVE
+            }
+            if accounts_with_active_bindings != set(selected_canonical_ids):
+                raise HTTPException(
+                    status_code=422,
+                    detail="Every selected canonical account must have an active provider source binding.",
+                )
+            account_boundary_to_apply = ScopeBoundary(
+                boundary_type=ScopeBoundaryType.ACCOUNT,
+                values=selected_canonical_ids,
+                mode=ScopeInclusionMode.INCLUDE,
+                source="UCS_CLAIM_SCOPE",
+                required=True,
+                notes="Canonical workspace Account identities resolved from legacy native account IDs.",
+            )
+            native_account_ids = requested_native_account_ids
+        else:
+            # An explicitly empty list is the Claim Builder's ALL mode.
+            account_boundary_to_apply = None
+            native_account_ids = ()
+    elif supplied_account_boundary is not None:
+        account_boundary_to_apply = supplied_account_boundary
+
+    # Replace non-account builder boundaries only when that field was sent.
+    # Account selection is an independent field: changing it must not clear an
+    # existing SOURCE_ENVIRONMENT or IEC hierarchy when boundaries is omitted.
+    if payload.boundaries is not None:
+        non_account_managed_types = {
+            ScopeBoundaryType.SOURCE_ENVIRONMENT,
+            ScopeBoundaryType.INSTITUTIONAL_SOURCE_CONNECTION,
+        }
         scope_boundaries = [
             boundary for boundary in scope_boundaries
-            if boundary.boundary_type not in managed_boundary_types
+            if boundary.boundary_type not in non_account_managed_types
         ] + supplied_managed_boundaries
+
+    account_selection_was_supplied = (
+        supplied_account_boundary is not None or payload.account_ids is not None
+    )
+    if account_selection_was_supplied:
+        scope_boundaries = [
+            boundary for boundary in scope_boundaries
+            if boundary.boundary_type is not ScopeBoundaryType.ACCOUNT
+        ]
+        if account_boundary_to_apply is not None:
+            scope_boundaries.append(account_boundary_to_apply)
 
     scope = replace(
         existing_scope,
         period_start=period_start,
         period_end=period_end,
-        account_ids=(
-            tuple(str(value).strip() for value in payload.account_ids if str(value).strip())
-            if payload.account_ids is not None
-            else existing_scope.account_ids
-        ),
+        account_ids=tuple(native_account_ids),
         boundaries=tuple(scope_boundaries),
         scope_notes=payload.evidence_scope or None,
     )
