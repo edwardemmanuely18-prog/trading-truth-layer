@@ -20,6 +20,7 @@ export default function WorkspaceSelectionPage() {
   const router = useRouter();
   const { user, workspaces, loading } = useAuth();
   const [selectingWorkspaceId, setSelectingWorkspaceId] = useState<number | null>(null);
+  const [transitioning, setTransitioning] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -34,8 +35,9 @@ export default function WorkspaceSelectionPage() {
   }, [loading, user, router]);
 
   async function activateWorkspace(workspaceId: number) {
-    if (!Number.isSafeInteger(workspaceId) || workspaceId < 1 || selectingWorkspaceId !== null) return;
+    if (!Number.isSafeInteger(workspaceId) || workspaceId < 1 || selectingWorkspaceId !== null || transitioning) return;
     if (!workspaces.some((workspace) => workspace.workspace_id === workspaceId)) return;
+    let navigationStarted = false;
     setError(null);
     setSelectingWorkspaceId(workspaceId);
     try {
@@ -48,12 +50,39 @@ export default function WorkspaceSelectionPage() {
         ? `/workspace/${workspaceId}/billing?plan=${billingPlan}&interval=${billingInterval}`
         : await getWorkspaceLandingPath(workspaceId);
       setStoredActiveWorkspaceId(workspaceId);
+      // Keep the selector replaced with a transition surface until the route
+      // commits. Do not clear selectingWorkspaceId in finally after success.
+      navigationStarted = true;
+      setTransitioning(true);
       router.replace(destination);
     } catch {
+      navigationStarted = false;
+      setTransitioning(false);
+      setSelectingWorkspaceId(null);
       setError("We could not confirm your access to this workspace, so it was not opened. Confirm that your membership is active and ask the workspace administrator to review your access.");
     } finally {
-      setSelectingWorkspaceId(null);
+      if (!navigationStarted) setSelectingWorkspaceId(null);
     }
+  }
+
+  if (transitioning && selectingWorkspaceId !== null) {
+    const selectedWorkspace = workspaces.find((workspace) => workspace.workspace_id === selectingWorkspaceId);
+    return (
+      <main className="min-h-screen bg-slate-50 px-5 py-12 text-slate-900">
+        <section className="mx-auto max-w-3xl rounded-2xl border border-slate-200 bg-white p-8 shadow-sm" aria-busy="true">
+          <div role="status" aria-live="polite" aria-atomic="true" className="flex items-center gap-3 text-sm font-medium text-slate-800">
+            <span className="h-5 w-5 animate-spin rounded-full border-2 border-slate-300 border-t-slate-900" aria-hidden="true" />
+            Opening workspace
+          </div>
+          <h1 className="mt-4 text-xl font-semibold tracking-tight">
+            {selectedWorkspace?.workspace_name || `Workspace #${selectingWorkspaceId}`}
+          </h1>
+          <p className="mt-2 text-sm leading-6 text-slate-600">
+            Your membership and permissions have been confirmed. TTL is opening the workspace destination for this session.
+          </p>
+        </section>
+      </main>
+    );
   }
 
   if (loading || !user) {
