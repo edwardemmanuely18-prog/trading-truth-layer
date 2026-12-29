@@ -25,7 +25,6 @@ class CurrencyBootstrapService:
         return (
             db.query(CurrencyRate)
             .filter(
-                CurrencyRate.provider == "ECB",
                 CurrencyRate.rate_date == today,
             )
             .first()
