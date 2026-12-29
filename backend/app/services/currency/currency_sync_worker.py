@@ -174,7 +174,7 @@ def run_once(database_url: str | None = None) -> dict[str, Any]:
                     int((finished - started).total_seconds() * 1000),
                 )
                 db.commit()
-        except Exception as ledger_exc:
+        except Exception:
             db.rollback()
             if run_recorded:
                 logger.exception("Failed to persist ECB synchronization failure outcome")
