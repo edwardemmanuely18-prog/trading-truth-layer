@@ -23,7 +23,6 @@ The synchronizer performs orchestration only.
 Business logic remains inside the synchronization stages.
 """
 
-import hashlib
 import logging
 import time
 import traceback
@@ -34,8 +33,10 @@ from typing import Any, Iterable, Mapping
 from uuid import uuid4
 
 from app.services.universal_evidence_adapter.domain.transport.raw_evidence import (
-    EvidenceType,
     RawEvidence,
+)
+from app.services.universal_evidence_adapter.domain.transport.observation_capture import (
+    capture_point_in_time_observation,
 )
 from app.services.universal_evidence_adapter.synchronization.canonicalizer import (
     CanonicalEvidence,
@@ -434,120 +435,6 @@ class EvidenceSynchronizer:
         return SynchronizationStatus.PARTIAL_SUCCESS
 
     # ------------------------------------------------------------------
-
-    # Only current-state and point-in-time snapshot classes receive a
-    # provider-neutral observation capture time. Event records (TRADE, DEAL,
-    # ORDER, EXECUTION, POSITION, ACTIVITY), HISTORY coverage records and
-    # period-based source metrics must retain their own source timestamps or
-    # explicit coverage bounds; synchronization time is not a substitute.
-    _POINT_IN_TIME_SNAPSHOT_TYPES = frozenset({
-        EvidenceType.USER,
-        EvidenceType.ACCOUNT,
-        EvidenceType.BALANCE,
-        EvidenceType.EQUITY,
-        EvidenceType.MARGIN,
-        EvidenceType.BUYING_POWER,
-        EvidenceType.COLLATERAL,
-        EvidenceType.SYMBOL,
-        EvidenceType.INSTRUMENT,
-        EvidenceType.PRICE,
-        EvidenceType.QUOTE,
-        EvidenceType.MARKET_DATA,
-        EvidenceType.GATEWAY,
-        EvidenceType.SESSION,
-        EvidenceType.AUTHENTICATION,
-        EvidenceType.ENDPOINT,
-        EvidenceType.CONNECTION,
-    })
-    _UEA_OBSERVATION_CAPTURE_BASIS = "UEA_INGESTION_RESULT_CAPTURE"
-    _UEA_OBSERVATION_CAPTURE_VERSION = "UEA_POINT_IN_TIME_CAPTURE_V1"
-
-    @classmethod
-    def _capture_point_in_time_observation(
-        cls,
-        evidence: RawEvidence,
-        *,
-        captured_at: datetime,
-    ) -> bool:
-        """Ensure point-in-time snapshot evidence has a truthful observation time.
-
-        Provider-supplied observed_at always wins. When a provider omits it,
-        the common UEA ingestion boundary records the time the acquired result
-        entered the canonical pipeline and marks that basis explicitly. This
-        fallback is intentionally not applied to event or HISTORY evidence.
-
-        Snapshot identity includes the observation instant while payload_hash
-        remains the hash of the untouched provider payload. Repeated identical
-        account-state payloads observed at different times are distinct snapshots,
-        rather than silently deduplicated against an older observation.
-        """
-        raw_type = getattr(evidence, "evidence_type", None)
-        try:
-            evidence_type = EvidenceType(getattr(raw_type, "value", raw_type))
-        except (TypeError, ValueError):
-            return False
-
-        if evidence_type not in cls._POINT_IN_TIME_SNAPSHOT_TYPES:
-            return False
-
-        timing = getattr(evidence, "timing", None)
-        if timing is None:
-            return False
-
-        observed_at = getattr(timing, "observed_at", None)
-        custom_fields = getattr(evidence, "custom_fields", None)
-        if not isinstance(custom_fields, dict):
-            custom_fields = {}
-            evidence.custom_fields = custom_fields
-
-        if observed_at is None:
-            observed_at = captured_at
-            if observed_at.tzinfo is None:
-                observed_at = observed_at.replace(tzinfo=timezone.utc)
-            else:
-                observed_at = observed_at.astimezone(timezone.utc)
-            timing.observed_at = observed_at
-            custom_fields.setdefault(
-                "source_observation_basis",
-                cls._UEA_OBSERVATION_CAPTURE_BASIS,
-            )
-        elif isinstance(observed_at, datetime):
-            if observed_at.tzinfo is None:
-                observed_at = observed_at.replace(tzinfo=timezone.utc)
-            else:
-                observed_at = observed_at.astimezone(timezone.utc)
-            timing.observed_at = observed_at
-            custom_fields.setdefault(
-                "source_observation_basis",
-                "ADAPTER_SUPPLIED_OBSERVATION_TIMESTAMP",
-            )
-        else:
-            # Do not silently coerce arbitrary strings or provider values into
-            # timestamps. Their adapter must normalize them before UEA intake.
-            return False
-
-        custom_fields.setdefault(
-            "observation_capture_version",
-            cls._UEA_OBSERVATION_CAPTURE_VERSION,
-        )
-
-        transport = getattr(getattr(evidence, "metadata", None), "transport", None)
-        if transport is not None:
-            payload_hash = (
-                getattr(transport, "payload_hash", None)
-                or getattr(evidence, "evidence_hash", None)
-            )
-            if payload_hash:
-                fingerprint_material = (
-                    "UEA_POINT_IN_TIME_SNAPSHOT_V1|"
-                    f"{evidence_type.value}|{str(payload_hash).strip()}|"
-                    f"{observed_at.isoformat(timespec='microseconds')}"
-                )
-                transport.evidence_hash = hashlib.sha256(
-                    fingerprint_material.encode("utf-8")
-                ).hexdigest()
-
-        return True
 
     def _validate_raw_evidence(
         self,
@@ -1031,7 +918,7 @@ class EvidenceSynchronizer:
         try:
             current_stage = "Validate transport"
             self._validate_raw_evidence(context.raw)
-            self._capture_point_in_time_observation(
+            capture_point_in_time_observation(
                 context.raw,
                 captured_at=datetime.now(timezone.utc),
             )
@@ -1256,7 +1143,7 @@ class EvidenceSynchronizer:
                 # The per-item synchronizer records the precise validation
                 # failure. Do not mask one bad item or abort its batch peers.
                 continue
-            self._capture_point_in_time_observation(
+            capture_point_in_time_observation(
                 evidence,
                 captured_at=batch_observed_at,
             )
