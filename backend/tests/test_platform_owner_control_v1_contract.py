@@ -110,7 +110,7 @@ def test_platform_owner_directory_reads_write_platform_provenance_audit_events()
     assert 'entity_type="platform_owner_resource"' in source
     assert 'provenance_scope="PLATFORM"' in source
     assert "set_rls_platform_audit_context(db)" in source
-    assert "set_rls_context(db, platform_audit_access=None)" in source
+    assert "set_rls_platform_audit_context(db, enabled=False)" in source
     for resource in (
         "access_handshake", "overview", "users", "user_detail", "workspaces", "subscriptions", "audit_log"
     ):
@@ -143,6 +143,10 @@ def test_platform_owner_audit_reads_require_exact_owner_context_and_event_scoped
     assert context.count('current.get("platform_owner_directory") != "true"') == 2
     assert context.count('current.get("api_client_id")') >= 2
     assert context.count("def set_rls_platform_audit_context") == 2
+    assert context.count("session.execute(") >= 2
+    assert context.count('text("SELECT set_config(\'ttl.platform_audit_access\', :value, true)")') == 2
+    assert "set_rls_context(session, platform_audit_access=True)" not in context
+    assert "enabled: bool = True" in context
 
     policy = apply[apply.index("CREATE POLICY ttl_platform_owner_directory_audit_select_v1"):]
     assert "ON public.audit_events FOR SELECT TO ttl_app_runtime" in policy
