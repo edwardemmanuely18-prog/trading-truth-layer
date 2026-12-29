@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ..models import GatewayType
+from .models import GatewayType
 from .adapters.base_adapter import BaseGatewayAdapter
 from .adapters.ibkr_gateway_adapter import IBKRGatewaySnapshot
 from .registry import ProviderDescriptor
