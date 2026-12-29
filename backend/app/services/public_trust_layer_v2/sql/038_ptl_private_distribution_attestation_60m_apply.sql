@@ -107,7 +107,8 @@ $function$
                 (
                     rr.identity_assurance_level='APPROVER_ATTESTED'
                     AND rr.evidence_source_type='APPROVER_ATTESTATION'
-                    AND rr.evidence_reference ~ '^[0-9a-f]{64}           AND EXISTS (
+                    AND rr.evidence_reference ~ '^[0-9a-f]{64}$'
+                    AND EXISTS (
              SELECT 1 FROM public.ttl_public_report_registry_events_v2 p
               WHERE p.workspace_id=pr.workspace_id AND p.report_id=pr.public_report_id AND p.event_type='PUBLISHED'
            )
@@ -251,7 +252,8 @@ $function$
             (
                 rr.identity_assurance_level='APPROVER_ATTESTED'
                 AND rr.evidence_source_type='APPROVER_ATTESTATION'
-                AND rr.evidence_reference ~ '^[0-9a-f]{64}     FOR UPDATE OF rr;
+                AND rr.evidence_reference ~ '^[0-9a-f]{64}$'
+     FOR UPDATE OF rr;
     IF v_verified IS DISTINCT FROM true THEN RETURN NULL; END IF;
 
     UPDATE public.ttl_ptl_artifact_access_grants_v2
