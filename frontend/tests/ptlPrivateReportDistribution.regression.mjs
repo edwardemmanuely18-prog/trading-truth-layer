@@ -50,8 +50,6 @@ assert.equal(new Set(active.map((row) => row.route_id)).size, 4);
 assert.equal(inventory.routes.filter((row) => row.path.includes("/recipient-file-access/")).length, 0);
 assert.equal(inventory.retired_routes.filter((row) => row.path.includes("/recipient-file-access/")).length, 4);
 
-process.stdout.write("PTL private report distribution regression: passed\n");
-
 assert.match(component, /openRecipientDownloadPage/);
 assert.match(component, /TTL_PTL_RECIPIENT_FILE_HANDOFF/);
 assert.match(component, /event\\.origin !== window\\.location\\.origin/);
@@ -63,3 +61,4 @@ assert.match(recipientClient, /event\\.source !== opener/);
 assert.match(recipientClient, /event\\.origin !== window\\.location\\.origin/);
 assert.doesNotMatch(component, /[?&](recipient_file_token|recipient_reference)=/);
 assert.doesNotMatch(recipientClient, /localStorage|sessionStorage/);
+process.stdout.write("PTL private report distribution regression: passed\n");
