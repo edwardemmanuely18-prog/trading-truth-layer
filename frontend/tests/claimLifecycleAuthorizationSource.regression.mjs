@@ -15,7 +15,7 @@ assert.match(component, /getWorkspaceAuthorizationV2\(workspaceId\)/);
 assert.match(component, /hasClaimLifecycleAuthorization\(authorization, action, claimId\)/);
 assert.match(component, /Lifecycle actions remain disabled/);
 assert.match(component, /claimId: claimSchemaId,\s*authorization: effectiveAuthorization/);
-assert.equal((component.match(/authorization: effectiveAuthorization/g) || []).length, 3);
+assert.equal((component.match(/authorization: effectiveAuthorization/g) || []).length, 6);
 assert.doesNotMatch(component.slice(component.indexOf("function getActionAvailability"), component.indexOf("export default function ClaimLifecycleActions")), /workspaceRole|isOwner|isOperator/);
 
 assert.match(gate, /hasClaimLifecycleAuthorization\(ctx\.authorization, lifecycleAction, ctx\.claimId/);
