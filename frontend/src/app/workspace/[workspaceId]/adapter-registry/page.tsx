@@ -1,9 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 
 import Navbar from "@/components/Navbar";
+import { useEvidenceAcquisitionAutoRefresh } from "@/lib/useEvidenceAcquisitionAutoRefresh";
 import {
   getEvidenceAcquisitionOverview,
   getEvidenceAcquisitionSources,
@@ -120,8 +121,11 @@ export default function AdapterRegistryPage() {
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [engineFilter, setEngineFilter] = useState<EngineFilter>("all");
+  const refreshInProgress = useRef(false);
 
   const load = useCallback(async (quiet = false) => {
+    if (refreshInProgress.current) return;
+    refreshInProgress.current = true;
     if (quiet) setRefreshing(true);
     else setLoading(true);
     setError(null);
@@ -135,6 +139,7 @@ export default function AdapterRegistryPage() {
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "The authorized adapter catalogue could not be loaded.");
     } finally {
+      refreshInProgress.current = false;
       setLoading(false);
       setRefreshing(false);
     }
@@ -148,6 +153,10 @@ export default function AdapterRegistryPage() {
     }
     void load();
   }, [workspaceId, load]);
+
+  useEvidenceAcquisitionAutoRefresh(workspaceId, () => {
+    void load(true);
+  });
 
   const filtered = useMemo(() => {
     const needle = search.trim().toLowerCase();
