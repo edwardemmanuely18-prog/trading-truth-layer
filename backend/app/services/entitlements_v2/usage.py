@@ -95,7 +95,13 @@ _CAPACITY_RETAINED_STORAGE_BYTES_SQL = text(
     """
     SELECT
       COALESCE((
-        SELECT SUM(r.byte_length)::numeric
+        SELECT SUM(
+          r.byte_length
+          + COALESCE(
+              NULLIF(r.producer_metadata_json->>'_integrity_canonical_snapshot_byte_length', '')::bigint,
+              0
+            )
+        )::numeric
         FROM public.ttl_artifact_integrity_records_v2 AS r
         WHERE r.workspace_id = :workspace_id
       ), 0)
