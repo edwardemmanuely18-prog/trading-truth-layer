@@ -7,7 +7,9 @@ import {
   getApiErrorCode,
   isApiError,
   type WorkspaceUsageSummary,
+  type AdministrationV2EffectiveAuthorization,
 } from "../lib/api";
+import { hasClaimLifecycleAuthorization } from "../lib/claimLifecycleAuthorization";
 import { useAuth } from "./AuthProvider";
 import PaywallModal from "./PaywallModal";
 import { useWorkspaceGate } from "../hooks/useWorkspaceGate";
@@ -249,17 +251,13 @@ function getLifecyclePaywallReason(_action: LifecycleActionKey) {
 function getActionAvailability(params: {
   action: LifecycleActionKey;
   normalizedStatus: string;
-  workspaceRole: string | null;
+  authorization: AdministrationV2EffectiveAuthorization | null;
+  claimId: number;
+  authorizationLoading: boolean;
   loadingAction: LifecycleActionKey | null;
 }) {
-  const { action, normalizedStatus, workspaceRole, loadingAction } = params;
-
-  const isOwner = workspaceRole === "owner";
-  const isOperator = workspaceRole === "operator";
-
-  const canVerifyByRole = isOwner || isOperator;
-  const canPublishByRole = isOwner;
-  const canLockByRole = isOwner;
+  const { action, normalizedStatus, authorization, claimId, authorizationLoading, loadingAction } = params;
+  const lifecycleAuthorized = hasClaimLifecycleAuthorization(authorization, action, claimId);
 
   const verifyAvailable = normalizedStatus === "draft";
   const publishAvailable = normalizedStatus === "verified";
@@ -273,65 +271,43 @@ function getActionAvailability(params: {
   const publishCompleted = normalizedStatus === "published" || normalizedStatus === "locked";
   const lockCompleted = normalizedStatus === "locked";
 
-  if (action === "verify") {
-    const roleAllowed = canVerifyByRole;
-    const stateAvailable = verifyAvailable;
-    const completed = verifyCompleted;
+  const stateAvailable = action === "verify"
+    ? verifyAvailable
+    : action === "publish"
+      ? publishAvailable
+      : lockAvailable;
+  const completed = action === "verify"
+    ? verifyCompleted
+    : action === "publish"
+      ? publishCompleted
+      : lockCompleted;
 
-    return {
-      roleAllowed,
-      stateAvailable,
-      completed,
-      disabled: loadingAction !== null || !roleAllowed || !stateAvailable,
-      disabledReason: !roleAllowed
-        ? "Only workspace owners and operators can verify claims."
-        : !stateAvailable
-          ? completed
-            ? "This claim has already moved beyond verification."
-            : "Only draft claims can move into verified state."
-          : null,
-      stateLabel: completed ? "completed" : stateAvailable ? "available" : "not available",
-    };
-  }
-
-  if (action === "publish") {
-    const roleAllowed = canPublishByRole;
-    const stateAvailable = publishAvailable;
-    const completed = publishCompleted;
-
-    return {
-      roleAllowed,
-      stateAvailable,
-      completed,
-      disabled: loadingAction !== null || !roleAllowed || !stateAvailable,
-      disabledReason: !roleAllowed
-        ? "Only workspace owners can publish claims."
-        : !stateAvailable
-          ? completed
-            ? "This claim has already moved beyond publication."
-            : "Only verified claims can move into published state."
-          : null,
-      stateLabel: completed ? "completed" : stateAvailable ? "available" : "not available",
-    };
-  }
-
-  const roleAllowed = canLockByRole;
-  const stateAvailable = lockAvailable;
-  const completed = lockCompleted;
-
-  return {
-    roleAllowed,
-    stateAvailable,
-    completed,
-    disabled: loadingAction !== null || !roleAllowed || !stateAvailable,
-    disabledReason: !roleAllowed
-      ? "Only workspace owners can lock claims."
+  const actionLabel = action === "verify" ? "Approve" : action === "publish" ? "Publish" : "Lock";
+  const disabledReason = authorizationLoading
+    ? "Checking your effective workspace and claim permissions…"
+    : !lifecycleAuthorized
+      ? `Your effective permissions do not include claim-scoped Operating access and the separately approved ${actionLabel} action.`
       : !stateAvailable
         ? completed
-          ? "This claim is already locked."
-          : "Only published claims can move into locked state."
-        : null,
-    stateLabel: completed ? "completed" : stateAvailable ? "available" : "not available",
+          ? action === "verify"
+            ? "This claim has already moved beyond verification."
+            : action === "publish"
+              ? "This claim has already moved beyond publication."
+              : "This claim is already locked."
+          : action === "verify"
+            ? "Only draft claims can move into verified state."
+            : action === "publish"
+              ? "Only verified claims can move into published state."
+              : "Only published claims can move into locked state."
+        : null;
+
+  return {
+    roleAllowed: lifecycleAuthorized,
+    stateAvailable,
+    completed,
+    disabled: authorizationLoading || loadingAction !== null || !lifecycleAuthorized || !stateAvailable,
+    disabledReason,
+    stateLabel: authorizationLoading ? "checking permissions" : completed ? "completed" : stateAvailable ? "available" : "not available",
   };
 }
 
@@ -351,9 +327,37 @@ export default function ClaimLifecycleActions({
   const [copyingLink, setCopyingLink] = useState(false);
 
   const workspaceRole = getWorkspaceRole(workspaceId);
+  const [effectiveAuthorization, setEffectiveAuthorization] = useState<AdministrationV2EffectiveAuthorization | null>(null);
+  const [authorizationLoading, setAuthorizationLoading] = useState(true);
+  const [authorizationError, setAuthorizationError] = useState<string | null>(null);
   const normalizedStatus = normalizeText(status);
   const publicViewAvailable = canExposePublicView(status);
   const publicViewPath = `/claim/${claimSchemaId}/public`;
+
+  useEffect(() => {
+    let active = true;
+    setAuthorizationLoading(true);
+    setAuthorizationError(null);
+    setEffectiveAuthorization(null);
+
+    api.getWorkspaceAuthorizationV2(workspaceId)
+      .then((authorization) => {
+        if (!active) return;
+        setEffectiveAuthorization(authorization);
+      })
+      .catch((err: unknown) => {
+        if (!active) return;
+        setEffectiveAuthorization(null);
+        setAuthorizationError(err instanceof Error ? err.message : "Unable to load effective workspace authorization.");
+      })
+      .finally(() => {
+        if (active) setAuthorizationLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [workspaceId]);
 
   useEffect(() => {
     let active = true;
@@ -380,28 +384,34 @@ export default function ClaimLifecycleActions({
     return getActionAvailability({
       action: "verify",
       normalizedStatus,
-      workspaceRole,
+      authorization: effectiveAuthorization,
+      claimId: claimSchemaId,
+      authorizationLoading,
       loadingAction,
     });
-  }, [normalizedStatus, workspaceRole, loadingAction]);
+  }, [normalizedStatus, effectiveAuthorization, claimSchemaId, authorizationLoading, loadingAction]);
 
   const publishConfig = useMemo(() => {
     return getActionAvailability({
       action: "publish",
       normalizedStatus,
-      workspaceRole,
+      authorization: effectiveAuthorization,
+      claimId: claimSchemaId,
+      authorizationLoading,
       loadingAction,
     });
-  }, [normalizedStatus, workspaceRole, loadingAction]);
+  }, [normalizedStatus, effectiveAuthorization, claimSchemaId, authorizationLoading, loadingAction]);
 
   const lockConfig = useMemo(() => {
     return getActionAvailability({
       action: "lock",
       normalizedStatus,
-      workspaceRole,
+      authorization: effectiveAuthorization,
+      claimId: claimSchemaId,
+      authorizationLoading,
       loadingAction,
     });
-  }, [normalizedStatus, workspaceRole, loadingAction]);
+  }, [normalizedStatus, effectiveAuthorization, claimSchemaId, authorizationLoading, loadingAction]);
 
   const currentPlanName =
     usage?.plan_catalog?.find(
@@ -506,6 +516,8 @@ export default function ClaimLifecycleActions({
         action: "verify_claim",
         workspaceRole,
         claimStatus: status,
+        claimId: claimSchemaId,
+        authorization: effectiveAuthorization,
       },
       async () => {
         await runLifecycleAction("verify", () => api.verifyClaimSchema(claimSchemaId));
@@ -806,6 +818,12 @@ export default function ClaimLifecycleActions({
             onClick={handleLock}
           />
         </div>
+
+        {authorizationError ? (
+          <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+            Effective permissions could not be loaded. Lifecycle actions remain disabled. {authorizationError}
+          </div>
+        ) : null}
 
         {error ? (
           <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">
