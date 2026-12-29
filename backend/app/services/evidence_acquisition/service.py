@@ -162,11 +162,12 @@ class EvidenceAcquisitionService:
                 "ibkr": "interactivebrokers",
             }.get(normalized, normalized)
 
-        catalogue_keys = {
-            (engine, canonical_provider_key(name))
+        catalogue_display_names = {
+            (engine, canonical_provider_key(name)): str(name).strip()
             for engine, name in catalogue_entries
             if str(name).strip()
         }
+        catalogue_keys = set(catalogue_display_names)
         provider_registry: dict[tuple[str, str], dict[str, Any]] = {}
 
         # Inspect the engine-owned provider registries independently from the
@@ -233,7 +234,7 @@ class EvidenceAcquisitionService:
             existing = provider_registry.get(key)
             provider_registry[key] = {
                 **(existing or {}),
-                "name": name,
+                "name": catalogue_display_names.get(key, name),
                 "engine": engine,
                 "provider_type": str(
                     getattr(provider, "metadata", {}).get("provider_type", "Trading provider")
