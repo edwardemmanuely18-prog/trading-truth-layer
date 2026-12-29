@@ -137,7 +137,6 @@ def test_event_and_history_records_are_not_given_snapshot_observation_times():
         EvidenceType.DEAL,
         EvidenceType.ORDER,
         EvidenceType.EXECUTION,
-        EvidenceType.POSITION,
         EvidenceType.ACTIVITY,
         EvidenceType.HISTORY,
     ):
@@ -170,6 +169,17 @@ def test_identical_snapshots_at_different_observation_times_have_distinct_finger
     assert first.metadata.transport.payload_hash == second.metadata.transport.payload_hash
     assert first.metadata.transport.evidence_hash != second.metadata.transport.evidence_hash
     assert first.metadata.transport.evidence_hash == same_capture.metadata.transport.evidence_hash
+
+
+def test_position_snapshot_without_provider_observation_gets_capture_time():
+    evidence = _raw_evidence(EvidenceType.POSITION)
+    captured_at = datetime(2026, 12, 29, 4, 17, tzinfo=timezone.utc)
+
+    assert capture_point_in_time_observation(evidence, captured_at=captured_at)
+    assert evidence.timing.observed_at == captured_at
+    assert evidence.custom_fields["source_observation_basis"] == (
+        "UEA_INGESTION_RESULT_CAPTURE"
+    )
 
 
 def test_existing_provider_observed_at_without_basis_is_labelled_adapter_supplied():
