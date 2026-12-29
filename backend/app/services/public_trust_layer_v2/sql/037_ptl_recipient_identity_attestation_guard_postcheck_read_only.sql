@@ -20,6 +20,7 @@ BEGIN
     OR v_grant_guard NOT ILIKE '%verified_by_user_id%'
     OR v_access_guard NOT ILIKE '%APPROVER_ATTESTED%'
     OR v_access_guard NOT ILIKE '%recipient_attestation_event_id%'
+    OR v_resolver NOT ILIKE '%recipient_attestation_event_id%'
     OR v_resolver NOT ILIKE '%APPROVER_ATTESTED%'
     OR v_resolver NOT ILIKE '%recipient_attestation_event_id%' THEN
   RAISE EXCEPTION 'PTL_RECIPIENT_ATTESTATION_GUARD_POSTCHECK_FUNCTION_CONTRACT_INVALID';
