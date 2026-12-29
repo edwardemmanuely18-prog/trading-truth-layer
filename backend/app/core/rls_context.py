@@ -1075,17 +1075,37 @@ def set_rls_platform_owner_directory_context(session: Session) -> dict[str, str]
     return set_rls_context(session, platform_owner_directory=True, platform_audit_access=None)
 
 
-def set_rls_platform_audit_context(session: Session) -> dict[str, str]:
-    """Enable owner-console audit reads after full platform-owner authorization."""
-    current = context_values(session)
-    if (
-        not current.get("user_id")
-        or current.get("api_client_id")
-        or current.get("platform_user_directory") != "true"
-        or current.get("platform_owner_directory") != "true"
-    ):
-        raise RuntimeError("Platform audit scope requires a verified platform-owner context")
-    return set_rls_context(session, platform_audit_access=True)
+def set_rls_platform_audit_context(
+    session: Session,
+    enabled: bool = True,
+) -> str:
+    """Temporarily enable event-scoped owner-console audit reads.
+
+    This flag is deliberately not stored in Session.info and is never
+    reapplied by the after-begin hook. Callers must clear it after the
+    audit read or insert; rollback also clears the transaction-local value.
+    """
+    bind = session.get_bind()
+    if getattr(getattr(bind, "dialect", None), "name", None) != "postgresql":
+        return ""
+
+    if enabled:
+        current = context_values(session)
+        if not current.get("user_id"):
+            raise RuntimeError("PLATFORM_OWNER_AUDIT_REQUIRES_VERIFIED_USER")
+        if current.get("api_client_id"):
+            raise RuntimeError("PLATFORM_OWNER_AUDIT_REQUIRES_INTERNAL_USER")
+        if current.get("platform_user_directory") != "true":
+            raise RuntimeError("PLATFORM_OWNER_AUDIT_REQUIRES_USER_DIRECTORY_SCOPE")
+        if current.get("platform_owner_directory") != "true":
+            raise RuntimeError("PLATFORM_OWNER_AUDIT_REQUIRES_OWNER_DIRECTORY_SCOPE")
+
+    value = "true" if enabled else ""
+    session.execute(
+        text("SELECT set_config('ttl.platform_audit_access', :value, true)"),
+        {"value": value},
+    )
+    return value
 
 
 def set_rls_workspace_context(session: Session, user_id: int, workspace_id: int) -> dict[str, str]:
@@ -1601,17 +1621,37 @@ def set_rls_platform_user_directory_context(session: Session) -> dict[str, str]:
     return set_rls_context(session, platform_user_directory=True, platform_audit_access=None)
 
 
-def set_rls_platform_audit_context(session: Session) -> dict[str, str]:
-    """Enable owner-console audit reads after full platform-owner authorization."""
-    current = context_values(session)
-    if (
-        not current.get("user_id")
-        or current.get("api_client_id")
-        or current.get("platform_user_directory") != "true"
-        or current.get("platform_owner_directory") != "true"
-    ):
-        raise RuntimeError("Platform audit scope requires a verified platform-owner context")
-    return set_rls_context(session, platform_audit_access=True)
+def set_rls_platform_audit_context(
+    session: Session,
+    enabled: bool = True,
+) -> str:
+    """Temporarily enable event-scoped owner-console audit reads.
+
+    This flag is deliberately not stored in Session.info and is never
+    reapplied by the after-begin hook. Callers must clear it after the
+    audit read or insert; rollback also clears the transaction-local value.
+    """
+    bind = session.get_bind()
+    if getattr(getattr(bind, "dialect", None), "name", None) != "postgresql":
+        return ""
+
+    if enabled:
+        current = context_values(session)
+        if not current.get("user_id"):
+            raise RuntimeError("PLATFORM_OWNER_AUDIT_REQUIRES_VERIFIED_USER")
+        if current.get("api_client_id"):
+            raise RuntimeError("PLATFORM_OWNER_AUDIT_REQUIRES_INTERNAL_USER")
+        if current.get("platform_user_directory") != "true":
+            raise RuntimeError("PLATFORM_OWNER_AUDIT_REQUIRES_USER_DIRECTORY_SCOPE")
+        if current.get("platform_owner_directory") != "true":
+            raise RuntimeError("PLATFORM_OWNER_AUDIT_REQUIRES_OWNER_DIRECTORY_SCOPE")
+
+    value = "true" if enabled else ""
+    session.execute(
+        text("SELECT set_config('ttl.platform_audit_access', :value, true)"),
+        {"value": value},
+    )
+    return value
 
 
 def set_rls_workspace_context(session: Session, user_id: int, workspace_id: int) -> dict[str, str]:
