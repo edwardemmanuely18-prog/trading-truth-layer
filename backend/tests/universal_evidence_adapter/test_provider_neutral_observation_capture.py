@@ -93,7 +93,8 @@ def test_account_snapshot_without_provider_observed_at_gets_shared_capture_time(
     assert evidence.metadata.transport.payload_hash == "provider-payload-hash"
     assert evidence.metadata.transport.evidence_hash == sha256(
         (
-            "UEA_POINT_IN_TIME_SNAPSHOT_V1|ACCOUNT|provider-payload-hash|"
+            "UEA_POINT_IN_TIME_SNAPSHOT_V1|ACCOUNT|42|Future Provider|"
+            "future-provider-api|native-account-1||provider-payload-hash|"
             "2026-12-29T04:15:30.123456+00:00"
         ).encode("utf-8")
     ).hexdigest()
