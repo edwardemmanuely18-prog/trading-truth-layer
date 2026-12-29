@@ -5359,6 +5359,7 @@ export interface EvidenceAcquisitionDiagnostics {
         synchronization_attempts: number;
         successful_synchronizations: number;
         failed_synchronizations: number;
+        successful_synchronization_connection_coverage?: number;
         active_synchronizations: number;
         configured_provider_groups: number;
         certified_provider_groups: number;
