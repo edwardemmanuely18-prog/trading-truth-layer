@@ -1,9 +1,10 @@
--- Founder-bootstrap retirement v1 — idempotent catalog reconciliation entrypoint.
+-- Founder-bootstrap retirement v1 — canonical idempotent reconciliation.
 -- Preserve the provenance table, all historical bootstrap/grant rows, owner
 -- assignments, scopes and audit events. Retire only new bootstrap creation.
 -- Normal pending elevated-permission requests and independent decisions stay live.
 --
--- This replaces the former catalog-only policy reconciliation. Apply after the prior Phase 1A/1B SQL migrations.
+-- Apply after the prior Phase 1A/1B SQL migrations, first on an isolated Neon
+-- acceptance branch, then in production after the acceptance checks pass.
 
 BEGIN;
 SET LOCAL lock_timeout = '10s';
