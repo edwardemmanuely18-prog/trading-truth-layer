@@ -1064,7 +1064,7 @@ def issue_recipient_grant(
     except SQLAlchemyError as exc:
         db.rollback()
         sqlstate = getattr(getattr(exc, "orig", None), "sqlstate", None) or getattr(getattr(exc, "orig", None), "pgcode", None)
-        if sqlstate in {"42501", "22023", "23502", "23503", "23505", "55000", "P0002"}:
+        if sqlstate in {"42501", "22023", "23502", "23503", "23505", "55000", "P0001", "P0002"}:
             raise PTLGovernanceConflict("Recipient grant creation was rejected by the controlled database authorization or integrity checks.") from exc
         raise
     except Exception:
