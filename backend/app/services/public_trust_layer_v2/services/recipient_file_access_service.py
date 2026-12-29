@@ -15,7 +15,11 @@ from sqlalchemy.orm import Session
 from app.models.ptl_recipient_file_access_v2 import (
     PTLArtifactAccessEventV2, PTLArtifactAccessGrantV2, PTLArtifactAccessRequestV2,
 )
-from app.models.ptl_recipient_registry_v2 import PTLRecipientEntityV2, PTLWorkspaceRecipientRegistrationV2
+from app.models.ptl_recipient_registry_v2 import (
+    PTLRecipientEntityV2,
+    PTLWorkspaceRecipientEventV2,
+    PTLWorkspaceRecipientRegistrationV2,
+)
 from app.models.public_trust_layer_v2 import PTLArtifactV2
 from app.services.public_trust_layer_v2.services.publication_governance_service import normalize_recipient_reference
 from app.services.artifact_integrity_v2.verification import (
@@ -574,6 +578,72 @@ def list_private_report_distribution_grants(
     )
 
 
+def _has_valid_approver_attestation(db: Session, registration: PTLWorkspaceRecipientRegistrationV2) -> bool:
+    """Require the exact append-only maker-checker attestation for this registration state."""
+    if (
+        registration.identity_assurance_level != "APPROVER_ATTESTED"
+        or registration.evidence_source_type != "APPROVER_ATTESTATION"
+        or not registration.evidence_reference
+        or not re.fullmatch(r"[0-9a-f]{64}", str(registration.evidence_reference).lower())
+        or registration.evidence_sha256 != registration.evidence_reference
+        or registration.evidence_version != registration.version_number
+        or registration.verified_by_user_id is None
+        or registration.verified_by_user_id == registration.created_by_user_id
+        or registration.verified_at is None
+    ):
+        return False
+
+    events = (
+        db.query(PTLWorkspaceRecipientEventV2)
+        .filter(
+            PTLWorkspaceRecipientEventV2.workspace_id == registration.workspace_id,
+            PTLWorkspaceRecipientEventV2.registration_id == registration.registration_id,
+        )
+        .order_by(PTLWorkspaceRecipientEventV2.event_sequence)
+        .all()
+    )
+    from app.services.public_trust_layer_v2.services.recipient_registry_service import (
+        _verify_registration_event_chain,
+    )
+
+    if not events or not _verify_registration_event_chain(events):
+        return False
+    return any(
+        event.event_type == "GRANT_ATTESTED"
+        and event.new_state == "VERIFIED"
+        and event.actor_user_id == registration.verified_by_user_id
+        and event.evidence_source_type == "APPROVER_ATTESTATION"
+        and event.evidence_reference == registration.evidence_reference
+        and event.evidence_version == registration.version_number
+        and event.evidence_sha256 == registration.evidence_sha256
+        for event in events
+    )
+
+
+def _is_verified_active_allocator(db: Session, registration: PTLWorkspaceRecipientRegistrationV2 | None) -> bool:
+    if (
+        registration is None
+        or registration.lifecycle_state != "VERIFIED"
+        or registration.suspended_at is not None
+        or registration.revoked_at is not None
+        or registration.audience_class != "ALLOCATOR"
+        or registration.verified_by_user_id is None
+        or registration.verified_by_user_id == registration.created_by_user_id
+        or registration.verified_at is None
+    ):
+        return False
+
+    if registration.identity_assurance_level in {"DOCUMENTED", "REGISTRY_CONFIRMED"}:
+        return (
+            registration.evidence_source_type == "EVIDENCE_REGISTRY"
+            and bool(registration.evidence_reference)
+            and bool(re.fullmatch(r"[0-9a-f]{64}", str(registration.evidence_sha256 or "").lower()))
+        )
+    if registration.identity_assurance_level == "APPROVER_ATTESTED":
+        return _has_valid_approver_attestation(db, registration)
+    return False
+
+
 def issue_private_report_distribution_grant(
     db: Session,
     *,
@@ -588,8 +658,8 @@ def issue_private_report_distribution_grant(
     purpose = str(purpose or "").strip()
     if not purpose or len(purpose) > 1000:
         raise PTLFileAccessError("A distribution purpose of 1–1,000 characters is required.")
-    if isinstance(validity_minutes, bool) or not 1 <= int(validity_minutes) <= 15:
-        raise PTLFileAccessError("Grant validity must be between 1 and 15 minutes.")
+    if isinstance(validity_minutes, bool) or not 1 <= int(validity_minutes) <= 60:
+        raise PTLFileAccessError("Grant validity must be between 1 and 60 minutes.")
 
     try:
         reports = _verified_published_report_rows(
@@ -613,20 +683,7 @@ def issue_private_report_distribution_grant(
             .with_for_update()
             .first()
         )
-        if (
-            registration is None
-            or registration.lifecycle_state != "VERIFIED"
-            or registration.suspended_at is not None
-            or registration.revoked_at is not None
-            or registration.audience_class != "ALLOCATOR"
-            or registration.identity_assurance_level not in {"DOCUMENTED", "REGISTRY_CONFIRMED"}
-            or registration.verified_by_user_id is None
-            or registration.verified_by_user_id == registration.created_by_user_id
-            or registration.verified_at is None
-            or registration.evidence_source_type != "EVIDENCE_REGISTRY"
-            or not registration.evidence_reference
-            or not re.fullmatch(r"[0-9a-f]{64}", str(registration.evidence_sha256 or "").lower())
-        ):
+        if not _is_verified_active_allocator(db, registration):
             raise PTLFileAccessError(
                 "Recipient identity is not independently verified and active."
             )
