@@ -187,6 +187,9 @@ export default function Navbar({ workspaceId }: Props) {
     return workspaces.length === 1 ? workspaces[0].workspace_id : null;
   }, [workspaceId, workspaces, currentPath, storedWorkspaceId]);
 
+  const isWorkspaceOneRoute =
+    resolvedWorkspaceId === 1 && /^\/workspace\/1(?:\/|$)/.test(currentPath);
+
   useEffect(() => {
     const routeMatch = currentPath.match(/^\/workspace\/(\d+)(?:\/|$)/);
     if (!routeMatch) return;
@@ -1265,7 +1268,7 @@ export default function Navbar({ workspaceId }: Props) {
               </div>
               <nav
                 aria-label="TTL public and reference navigation"
-                className="hidden min-w-0 items-center gap-1.5 lg:flex"
+                className="hidden min-w-0 flex-wrap items-center gap-1.5 lg:flex xl:flex-nowrap"
               >
                 <Link href={homeHref} className={utilityNavClass(homeActive)}>
                   Home
@@ -1292,6 +1295,16 @@ export default function Navbar({ workspaceId }: Props) {
                     className={utilityNavClass(feedbackCentreActive)}
                   >
                     Feedback Centre
+                  </Link>
+                ) : null}
+                {isWorkspaceOneRoute ? (
+                  <Link
+                    href="/internal/owner"
+                    aria-current={startsWithPath(currentPath, "/internal/owner") ? "page" : undefined}
+                    className={utilityNavClass(startsWithPath(currentPath, "/internal/owner"))}
+                    title="Restricted to the designated workspace 1 founder with an authenticated MFA session"
+                  >
+                    Platform Control Centre
                   </Link>
                 ) : null}
               </nav>
