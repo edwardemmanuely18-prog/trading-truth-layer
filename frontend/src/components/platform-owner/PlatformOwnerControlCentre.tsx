@@ -32,6 +32,14 @@ function dateTime(value: string | null | undefined) {
   }).format(parsed) + " UTC";
 }
 
+function displayLabel(value: string | null | undefined, fallback = "—") {
+  const normalized = String(value || "")
+    .replace(/\\bV2\\b/gi, "")
+    .replace(/\\s{2,}/g, " ")
+    .trim();
+  return normalized || fallback;
+}
+
 function amount(amountMinor: number | null | undefined, currency: string | null | undefined) {
   if (amountMinor === null || amountMinor === undefined || !currency) return "—";
   try {
@@ -298,7 +306,7 @@ export default function PlatformOwnerControlCentre() {
           </Panel>
           <Panel title="Subscription mix" description="Latest subscription per billing account.">
             <div className="divide-y divide-slate-100">
-              {overview?.subscription_mix.length ? overview.subscription_mix.map((p) => <div key={p.plan_key + p.subscription_status} className="flex items-center justify-between gap-3 px-4 py-3"><div><div className="text-xs font-semibold text-slate-900">{p.plan_label}</div><div className="mt-0.5 text-[10px] capitalize text-slate-500">{p.subscription_status.replace(/_/g, " ")}</div></div><div className="text-lg font-semibold tabular-nums">{p.subscription_count}</div></div>) : <Empty>No subscription records yet.</Empty>}
+              {overview?.subscription_mix.length ? overview.subscription_mix.map((p) => <div key={p.plan_key + p.subscription_status} className="flex items-center justify-between gap-3 px-4 py-3"><div><div className="text-xs font-semibold text-slate-900">{displayLabel(p.plan_label)}</div><div className="mt-0.5 text-[10px] capitalize text-slate-500">{p.subscription_status.replace(/_/g, " ")}</div></div><div className="text-lg font-semibold tabular-nums">{p.subscription_count}</div></div>) : <Empty>No subscription records yet.</Empty>}
             </div>
           </Panel>
         </div>
@@ -326,7 +334,7 @@ export default function PlatformOwnerControlCentre() {
               <td className="px-4 py-3"><Pill value={u.email_verified ? "verified" : "unverified"} /></td>
               <td className="px-4 py-3 tabular-nums">{dateTime(u.created_at_utc)}</td>
               <td className="px-4 py-3 font-semibold tabular-nums">{u.workspace_count}</td>
-              <td className="px-4 py-3"><div className="flex max-w-[300px] flex-wrap gap-1">{u.workspaces.slice(0,3).map((w) => <span key={w.workspace_id} className="rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-[10px] text-slate-700">{w.plan_label}</span>)}{u.workspaces.length > 3 ? <span className="text-[10px] text-slate-500">+{u.workspaces.length-3} more</span> : null}{!u.workspaces.length ? "—" : null}</div></td>
+              <td className="px-4 py-3"><div className="flex max-w-[300px] flex-wrap gap-1">{u.workspaces.slice(0,3).map((w) => <span key={w.workspace_id} className="rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-[10px] text-slate-700">{displayLabel(w.plan_label)}</span>)}{u.workspaces.length > 3 ? <span className="text-[10px] text-slate-500">+{u.workspaces.length-3} more</span> : null}{!u.workspaces.length ? "—" : null}</div></td>
               <td className="px-4 py-3"><div>{u.active_membership_count} active</div><div className="mt-0.5 text-[10px] text-slate-500">{u.workspace_count} total</div></td>
               <td className="px-4 py-3"><Link href={BASE + "/users/" + u.user_id} className="whitespace-nowrap text-xs font-semibold text-slate-700 hover:text-slate-950">View profile →</Link></td>
             </tr>)}
@@ -354,7 +362,7 @@ export default function PlatformOwnerControlCentre() {
           {detail.memberships.length ? <div className="divide-y divide-slate-100">{detail.memberships.map((m) => <div key={m.membership_id} className="grid gap-3 p-4 sm:grid-cols-[minmax(0,1fr)_repeat(3,minmax(120px,0.7fr))] sm:items-center">
             <div><div className="text-sm font-semibold text-slate-900">{m.workspace_name}</div><div className="mt-1 text-[10px] text-slate-500">Workspace #{m.workspace_id}{m.is_internal ? " · Internal workspace" : ""}</div></div>
             <div><div className="text-[10px] uppercase tracking-[0.1em] text-slate-400">Membership</div><div className="mt-1"><Pill value={m.membership_status}/></div></div>
-            <div><div className="text-[10px] uppercase tracking-[0.1em] text-slate-400">Access profile</div><div className="mt-1 text-xs font-semibold">{m.access_profile || "No active access profile assignment"}</div></div>
+            <div><div className="text-[10px] uppercase tracking-[0.1em] text-slate-400">Access profile</div><div className="mt-1 text-xs font-semibold">{displayLabel(m.access_profile, "No active access profile assignment")}</div></div>
             <div><div className="text-[10px] uppercase tracking-[0.1em] text-slate-400">Plan context</div><div className="mt-1 text-xs font-semibold">{m.plan_label}</div><div className="mt-1 text-[10px] text-slate-500">{m.plan_source === "subscription" ? "Billing subscription" : "Workspace baseline"}</div></div>
             <div className="sm:col-span-4"><div className="grid gap-2 rounded-xl bg-slate-50 p-3 sm:grid-cols-3">
               <div><div className="text-[10px] text-slate-500">Subscription status</div><div className="mt-1 text-xs font-semibold capitalize">{m.subscription_status?.replace(/_/g," ") || "No subscription record"}</div></div>
@@ -471,7 +479,7 @@ export default function PlatformOwnerControlCentre() {
         {subscriptions.length ? <Table headers={["Billing account", "Plan", "Status", "Interval", "Price", "Period starts (UTC)", "Period ends (UTC)", "Workspaces"]}>
           {subscriptions.map((s) => <tr key={s.subscription_id} className="hover:bg-slate-50">
             <td className="px-4 py-3"><div className="font-semibold text-slate-900">{s.account_label}</div><div className="mt-1 text-[10px] capitalize text-slate-500">{s.account_type} account · {s.account_status}</div></td>
-            <td className="px-4 py-3"><div className="font-semibold">{s.plan_label}</div><div className="mt-1 text-[10px] text-slate-500">Version {s.plan_version}</div></td>
+            <td className="px-4 py-3"><div className="font-semibold">{displayLabel(s.plan_label)}</div><div className="mt-1 text-[10px] text-slate-500">Version {s.plan_version}</div></td>
             <td className="px-4 py-3"><Pill value={s.subscription_status}/>{s.cancel_at_period_end ? <div className="mt-1 text-[10px] text-amber-700">Cancellation scheduled</div> : null}</td>
             <td className="px-4 py-3 capitalize">{s.billing_interval || "—"}</td>
             <td className="px-4 py-3 font-semibold tabular-nums">{amount(s.amount_minor,s.currency)}</td>
