@@ -2503,10 +2503,13 @@ def _build_claim_report(*, db: Session, ucs: ClaimOperationsService, workspace_i
     if expanded:
         cei = _mapping(context.get("claim_evidence_intelligence_detail"))
         cei_snapshot = _mapping(cei.get("snapshot"))
+        cei_source_hash = str(cei_snapshot.get("source_claim_hash") or "").strip().lower()
+        canonical_claim_hash = str(context.get("claim_hash") or "").strip().lower()
         if (
             cei.get("availability") == "AVAILABLE"
             and cei_snapshot.get("provenance_status") == "CURRENT_HASH_MATCH"
-            and cei_snapshot.get("source_claim_hash")
+            and re.fullmatch(r"[0-9a-f]{64}", cei_source_hash)
+            and cei_source_hash == canonical_claim_hash
         ):
             sources.append({
                 "source_ref": f"CEI revision {cei_snapshot.get('snapshot_revision_id') or 'not supplied'}",
@@ -2514,7 +2517,7 @@ def _build_claim_report(*, db: Session, ucs: ClaimOperationsService, workspace_i
                 "object_type": "CURRENT_HASH_MATCHED_CEI_PROJECTION",
                 "source_version": str(cei_snapshot.get("schema_version") or "1.8.0"),
                 "source_snapshot_ref": str(cei_snapshot.get("composite_snapshot_id") or context["canonical_snapshot_ref"]),
-                "content_sha256": str(cei_snapshot["source_claim_hash"]).lower(),
+                "content_sha256": cei_source_hash,
                 "scope": f"Exact claim {context['claim_id']} version {context['version_number']}",
                 "relationship": "SUPPLIES_CLAIM_SPECIFIC_ANALYSIS",
                 "captured_at": datetime.now(timezone.utc),
