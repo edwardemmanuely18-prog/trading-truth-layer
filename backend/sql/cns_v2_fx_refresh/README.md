@@ -87,3 +87,11 @@ small documentation-only push to this implementation branch whose commit
 message contains `[cns-acceptance]`. The acceptance job only runs for that
 exact branch and only reads the acceptance secret. Do not use the production
 `CURRENCY_SYNC_DATABASE_URL` secret for this test.
+
+
+## Acceptance execution trigger
+Acceptance secret presence was confirmed by the repository owner on 2026-12-29.
+This documentation-only commit opts into the acceptance-only worker job. The
+workflow condition restricts that job to this implementation branch and the
+`CURRENCY_SYNC_ACCEPTANCE_DATABASE_URL` secret. The production scheduler
+remains restricted to the default `main` branch.
