@@ -61,4 +61,12 @@ assert.match(recipientClient, /event\.source !== opener/);
 assert.match(recipientClient, /event\.origin !== window\.location\.origin/);
 assert.doesNotMatch(component, /[?&](recipient_file_token|recipient_reference)=/);
 assert.doesNotMatch(recipientClient, /localStorage|sessionStorage/);
-process.stdout.write("PTL private report distribution regression: passed\n");
+
+assert.match(recipientClient, /no successful redemption was recorded/);
+assert.match(recipientClient, /setRecipientFileToken\(""\)/);
+assert.match(recipientClient, /entered values remain available in this page/);
+assert.match(component, /Showing \{\(safeGrantPage - 1\) \* grantsPerPage \+ 1\}/);
+assert.match(component, /visibleGrants\.map/);
+assert.match(component, /Page \{safeGrantPage\} of \{totalGrantPages\}/);
+assert.match(component, /md:grid-cols-2/);
+process.stdout.write("PTL private report distribution regression: passed\\n");
