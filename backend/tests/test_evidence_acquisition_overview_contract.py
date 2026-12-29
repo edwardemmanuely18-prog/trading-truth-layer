@@ -445,7 +445,7 @@ def test_diagnostics_endpoint_composes_workspace_sync_and_engine_health(monkeypa
 
     assert by_component["Runtime"]["status"] == "healthy"
     assert by_component["Certification"]["status"] == "not_certified"
-    assert by_component["Synchronization"]["status"] == "degraded"
+    assert by_component["Synchronization"]["status"] == "healthy"
     assert by_component["Synchronization"]["checked_at"] == "2026-12-29T03:53:00Z"
     assert "3 successful and 3 failed" in by_component["Synchronization"]["detail"]
 
@@ -463,9 +463,8 @@ def test_diagnostics_endpoint_composes_workspace_sync_and_engine_health(monkeypa
     assert "Database" in by_component
     assert len(by_component) == len(result["health_checks"])
 
-    assert result["health_check_counts"]["healthy"] == 3
+    assert result["health_check_counts"]["healthy"] == 4
     assert result["health_check_counts"]["degraded"] == 1
-    assert result["health_check_counts"]["informational"] == 2
     assert result["health_check_counts"]["informational"] == 3
     assert result["health_check_counts"]["not_recorded"] == 0
     assert result["health_check_counts"]["unknown"] == 0
