@@ -9,7 +9,6 @@ import { useWorkspaceTime } from "@/components/WorkspaceTimeProvider";
 import { formatWorkspaceDateTime } from "@/lib/workspace-time";
 import { getApiErrorCode, isApiError } from "@/lib/api";
 import { useAuth } from "@/components/AuthProvider";
-import { normalizeBillingInterval, normalizeBillingPlanKey } from "@/lib/active-workspace-context";
 import {
   createWorkspaceCheckout,
   getEffectiveEntitlementProjection,
@@ -260,21 +259,6 @@ export default function WorkspaceBillingConsole() {
   const [checkoutMessage, setCheckoutMessage] = useState<string | null>(null);
   const [checkoutPolling, setCheckoutPolling] = useState(false);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
-
-  useEffect(() => {
-    // Registration and post-MFA onboarding carry a validated published offer
-    // in the Billing URL. Restore it before billing data finishes loading.
-    const query = new URLSearchParams(window.location.search);
-    const requestedPlan = normalizeBillingPlanKey(query.get("plan"));
-    const requestedInterval = normalizeBillingInterval(query.get("interval"));
-
-    if (requestedPlan && requestedPlan !== "sandbox") {
-      setSelectedPlan(requestedPlan);
-    }
-    if (requestedInterval) {
-      setBillingInterval(requestedInterval);
-    }
-  }, []);
 
   const formatBillingDate = useCallback((value?: string | null): string => {
     if (!value) return "—";
