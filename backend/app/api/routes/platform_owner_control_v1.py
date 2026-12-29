@@ -9,7 +9,9 @@ from sqlalchemy.orm import Session
 
 from app.api.platform_owner_deps import require_ttl_platform_owner
 from app.core.db import get_db
+from app.core.rls_context import set_rls_context, set_rls_platform_audit_context
 from app.models.user import User
+from app.services.audit_service import log_audit_event_without_returning
 
 router = APIRouter(prefix="/platform/owner/v1", tags=["Platform Owner Control Centre"])
 
@@ -24,13 +26,45 @@ def _rows(db: Session, statement: str, params: dict[str, Any] | None = None) -> 
     return [dict(row) for row in db.execute(text(statement), params or {}).mappings().all()]
 
 
+def _audit_read(
+    db: Session,
+    owner: User,
+    resource: str,
+    *,
+    entity_id: str = "directory",
+    metadata: dict[str, Any] | None = None,
+) -> None:
+    """Append a platform-provenance audit event for a successful owner-console read."""
+    set_rls_platform_audit_context(db)
+    try:
+        log_audit_event_without_returning(
+            db,
+            event_type="PLATFORM_OWNER_DIRECTORY_READ",
+            entity_type="platform_owner_resource",
+            entity_id=entity_id,
+            actor_id=str(owner.id),
+            workspace_id=None,
+            provenance_scope="PLATFORM",
+            metadata={"resource": resource, **(metadata or {})},
+            commit=True,
+        )
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        # Keep the read grant separate from the short-lived audit insert grant.
+        set_rls_context(db, platform_audit_access=None)
+
+
 @router.get("/access")
 def platform_owner_access(
     response: Response,
     owner: User = Depends(require_ttl_platform_owner),
+    db: Session = Depends(get_db),
 ):
     """Minimal no-store access handshake for the private frontend shell."""
     _private(response)
+    _audit_read(db, owner, "access_handshake", entity_id="owner-console")
     return {
         "authorized": True,
         "owner_user_id": int(owner.id),
@@ -126,6 +160,7 @@ def platform_owner_overview(
         db,
         "SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS value",
     )
+    _audit_read(db, owner, "overview", metadata={"view": "platform_overview"})
     return {
         "generated_at_utc": generated[0]["value"],
         "metrics": summary[0] if summary else {},
@@ -326,6 +361,24 @@ def list_platform_users(
         """,
         params,
     )
+    _audit_read(
+        db, owner, "users",
+        metadata={
+            "view": "users_directory",
+            "limit": limit,
+            "offset": offset,
+            "total": count,
+            "returned": len(rows),
+            "filter_fields": [
+                key for key, active in (
+                    ("email_verified", email_verified is not None),
+                    ("membership_status", membership_status is not None),
+                    ("plan_key", plan_key is not None),
+                    ("search", bool(q and q.strip())),
+                ) if active
+            ],
+        },
+    )
     return {
         "users": rows,
         "pagination": {"total": count, "limit": limit, "offset": offset, "next_offset": offset + limit if offset + limit < count else None},
@@ -352,6 +405,8 @@ def get_platform_user(
     )
     if not identity:
         raise HTTPException(status_code=404, detail={"code": "platform_user_not_found"})
+    if not identity:
+        raise HTTPException(status_code=404, detail="User not found")
     memberships = _rows(
         db,
         """
@@ -439,6 +494,10 @@ def get_platform_user(
         ORDER BY w.name, wm.id
         """,
         {"user_id": user_id},
+    )
+    _audit_read(
+        db, owner, "user_detail", entity_id=str(user_id),
+        metadata={"view": "user_profile", "workspace_count": len(memberships)},
     )
     return {"user": identity[0], "memberships": memberships, "read_only": True}
 
@@ -555,6 +614,20 @@ def list_platform_workspaces(
         """,
         params,
     )
+    _audit_read(
+        db, owner, "workspaces",
+        metadata={
+            "view": "workspaces_directory",
+            "limit": limit,
+            "offset": offset,
+            "total": total,
+            "returned": len(rows),
+            "filter_fields": [
+                key for key, active in (("plan_key", plan_key is not None), ("search", bool(q and q.strip())))
+                if active
+            ],
+        },
+    )
     return {
         "workspaces": rows,
         "pagination": {"total": total, "limit": limit, "offset": offset, "next_offset": offset + limit if offset + limit < total else None},
@@ -666,6 +739,24 @@ def list_platform_subscriptions(
         LIMIT :limit OFFSET :offset
         """,
         params,
+    )
+    _audit_read(
+        db, owner, "subscriptions",
+        metadata={
+            "view": "subscriptions_directory",
+            "limit": limit,
+            "offset": offset,
+            "total": total,
+            "returned": len(rows),
+            "filter_fields": [
+                key for key, active in (
+                    ("plan_key", plan_key is not None),
+                    ("subscription_status", subscription_status is not None),
+                    ("billing_interval", billing_interval is not None),
+                    ("search", bool(q and q.strip())),
+                ) if active
+            ],
+        },
     )
     return {
         "subscriptions": rows,
