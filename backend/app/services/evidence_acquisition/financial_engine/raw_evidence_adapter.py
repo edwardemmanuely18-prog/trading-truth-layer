@@ -302,6 +302,7 @@ class FinancialPackageRawEvidenceAdapter:
         self._finalize(raw)
         capture_point_in_time_observation(
             raw,
+            captured_at=self._coerce_datetime(evidence.acquired_at),
             capture_basis="FINANCIAL_ACQUISITION_RESULT_CAPTURE",
         )
 
@@ -585,14 +586,33 @@ class FinancialPackageRawEvidenceAdapter:
         if status is not None:
             raw.trading.status = str(status)
 
-        # Semantic timing.
-        observed_at = (
-            value("value_date")
-            or value("valuation_date")
+        # Observation and effective/value dates are different semantics.
+        # An explicit provider observation time wins; otherwise the shared
+        # acquisition helper below records the Financial model's acquired_at.
+        explicit_observed_at = (
+            value("observed_at")
+            or (evidence.metadata or {}).get("source_observed_at")
+            or (evidence.metadata or {}).get("observed_at")
         )
+        if explicit_observed_at is not None:
+            normalized_observed_at = self._coerce_datetime(explicit_observed_at)
+            if normalized_observed_at is not None:
+                raw.timing.observed_at = normalized_observed_at
+                raw.custom_fields.setdefault(
+                    "source_observation_basis",
+                    "FINANCIAL_PROVIDER_OBSERVATION_TIMESTAMP",
+                )
 
-        if observed_at is not None:
-            raw.timing.observed_at = self._coerce_datetime(observed_at)
+        # Preserve provider value/effective dates without mislabelling them as
+        # the time the acquisition result was observed.
+        for source_name, target_name in (
+            ("value_date", "provider_value_date"),
+            ("valuation_date", "provider_valuation_date"),
+            ("effective_date", "provider_effective_date"),
+        ):
+            source_value = value(source_name)
+            if source_value is not None:
+                raw.custom_fields[target_name] = self._serialize_value(source_value)
 
         raw.timing.created_at = self._coerce_datetime(
             value("issue_date")
@@ -607,13 +627,13 @@ class FinancialPackageRawEvidenceAdapter:
         raw.timing.closed_at = self._coerce_datetime(
             value("completed_at")
             or value("settled_at")
-            or value("effective_date")
         )
 
-        raw.timing.synchronized_at = (
-            evidence.synchronized_at
-            or evidence.acquired_at
-        )
+        # Keep synchronization time separate from acquisition/observation time.
+        if evidence.synchronized_at is not None:
+            raw.timing.synchronized_at = self._coerce_datetime(
+                evidence.synchronized_at
+            )
 
         # Preserve stable financial identifiers.
         reference = self._provider_reference(evidence)
