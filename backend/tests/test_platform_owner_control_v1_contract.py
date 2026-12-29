@@ -145,8 +145,9 @@ def test_platform_owner_audit_reads_require_exact_owner_context_and_event_scoped
     assert context.count("def set_rls_platform_audit_context") == 2
     assert context.count("def set_rls_platform_owner_audit_read_context") == 2
     assert context.count("set_config('ttl.platform_owner_audit_read'") == 2
-    # One persistent context-reset key plus two one-shot insert setters.
-    assert context.count("set_config('ttl.platform_audit_access'") == 3
+    # One persistent context reset, one Feedback Centre audit setter,
+    # and the two duplicated platform audit insert setters.
+    assert context.count("set_config('ttl.platform_audit_access'") == 4
     assert context.count("session.execute(") >= 4
     assert "set_rls_context(session, platform_audit_access=True)" not in context
     assert "enabled: bool = True" in context
