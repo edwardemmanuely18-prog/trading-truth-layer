@@ -7,6 +7,7 @@ or treats missing projection rows as negative findings.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+import re
 from typing import Any
 
 from app.services.reporting_v2.contracts.report_blocks import (
@@ -265,6 +266,23 @@ def build_claim_analytical_sections(
 
     detail = _mapping(context.get("claim_evidence_intelligence_detail"))
     availability = str(detail.get("availability") or "CEI_NOT_AVAILABLE").strip().upper()
+    snapshot = _mapping(detail.get("snapshot"))
+    source_claim_hash = str(snapshot.get("source_claim_hash") or "").strip().lower()
+    canonical_claim_hash = str(context.get("claim_hash") or "").strip().lower()
+    if availability == "AVAILABLE" and (
+        snapshot.get("provenance_status") != "CURRENT_HASH_MATCH"
+        or not re.fullmatch(r"[0-9a-f]{64}", source_claim_hash)
+        or not re.fullmatch(r"[0-9a-f]{64}", canonical_claim_hash)
+        or source_claim_hash != canonical_claim_hash
+    ):
+        availability = "NO_CURRENT_HASH_MATCH"
+        detail = {
+            **detail,
+            "notice": (
+                "The CEI projection did not reconcile to the selected canonical claim SHA-256. "
+                "Analytical conclusions are withheld; no historic or differently versioned CEI data is substituted."
+            ),
+        }
     groups = _mapping(detail.get("groups"))
     module_id = claim_type.lower()
     sections: list[ReportSection] = [
