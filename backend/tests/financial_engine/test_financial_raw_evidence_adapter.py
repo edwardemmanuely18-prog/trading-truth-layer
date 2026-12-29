@@ -73,7 +73,14 @@ def test_cash_balance_adapts_to_balance_raw_evidence():
         booked_balance=Decimal("1050.25"),
         pending_balance=Decimal("50.00"),
         currency=Currency(code="USD"),
-        value_date=observed,
+        value_date=datetime(
+            2026,
+            9,
+            1,
+            0,
+            0,
+            tzinfo=timezone.utc,
+        ),
     )
 
     raw = FinancialPackageRawEvidenceAdapter().adapt_evidence(
@@ -95,6 +102,10 @@ def test_cash_balance_adapts_to_balance_raw_evidence():
     assert raw.trading.currency == "USD"
 
     assert raw.observation_time == observed
+    assert raw.custom_fields["provider_value_date"] == "2026-09-01T00:00:00+00:00"
+    assert raw.custom_fields["source_observation_basis"] == (
+        "FINANCIAL_ACQUISITION_RESULT_CAPTURE"
+    )
     assert raw.metadata.additional_metadata["source_engine"] == "FINANCIAL_ENGINE"
     assert raw.metadata.additional_metadata["acquisition_method"] == "provider_api"
 
