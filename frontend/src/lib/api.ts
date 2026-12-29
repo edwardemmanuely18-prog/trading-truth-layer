@@ -5346,6 +5346,8 @@ export interface EvidenceAcquisitionDiagnostics {
         healthy: number;
         degraded: number;
         unhealthy: number;
+        informational?: number;
+        not_recorded?: number;
         unknown: number;
     };
     workspace_id?: number;
@@ -5367,6 +5369,7 @@ export interface EvidenceAcquisitionDiagnostics {
         status: string;
         registered: boolean;
         runtime_healthy: boolean;
+        runtime_status?: string;
         configured_connections: number;
         connected_connections: number;
         healthy_connections: number;
