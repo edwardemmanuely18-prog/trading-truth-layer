@@ -17,7 +17,6 @@ import ProviderConnectionForm from "../ProviderConnectionForm";
 const DEFINITIONS: ProviderFormDefinition[] = [
     metaTrader5FormDefinition,
     metaTrader4FormDefinition,
-    interactiveBrokersFormDefinition,
     cTraderFormDefinition,
     ninjaTraderFormDefinition,
     tradeStationFormDefinition,
