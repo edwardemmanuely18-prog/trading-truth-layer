@@ -5356,11 +5356,13 @@ export interface EvidenceAcquisitionDiagnostics {
         connected_connections: number;
         healthy_connections: number;
         verified_connections: number;
+        failed_connections?: number;
         synchronization_attempts: number;
         successful_synchronizations: number;
         failed_synchronizations: number;
-        successful_synchronization_connection_coverage?: number;
+        successful_synchronization_provider_group_coverage?: number;
         active_synchronizations: number;
+        latest_synchronization?: string | null;
         configured_provider_groups: number;
         certified_provider_groups: number;
     };
@@ -5375,6 +5377,7 @@ export interface EvidenceAcquisitionDiagnostics {
         connected_connections: number;
         healthy_connections: number;
         verified_connections: number;
+        failed_connections?: number;
         detail: string;
     }>;
 }
