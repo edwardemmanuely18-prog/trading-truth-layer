@@ -95,23 +95,45 @@ export default function MFAAuthenticationPage() {
   async function submitCode(event: FormEvent) {
     event.preventDefault();
     if (!challenge) return;
+    let authenticationSucceeded = false;
     try {
       setLoading(true); setError("");
       const result = await api.mfaVerify(challenge, code.trim());
+      authenticationSucceeded = true;
+      // Lock the challenge form immediately after the server accepts MFA.
+      // Session refresh and destination resolution happen after this render.
+      setRedirecting(true);
       window.sessionStorage.removeItem(CHALLENGE_KEY);
       window.sessionStorage.removeItem(SETUP_KEY);
       window.sessionStorage.removeItem(PASSKEY_KEY);
       window.sessionStorage.removeItem(TOTP_KEY);
       setManualKey(""); setManualKeyVisible(false); setSetup(null);
       const issuedRecoveryCodes = result.recovery_codes || [];
-      await refresh();
       if (issuedRecoveryCodes.length > 0) {
+        try {
+          await refresh();
+        } catch {
+          // MFA is already accepted. Keep the recovery-code review available;
+          // the final destination is resolved when the user continues.
+        }
+        setRedirecting(false);
         setRecoveryCodes(issuedRecoveryCodes);
         setVerified(true);
         return;
       }
+      try {
+        await refresh();
+      } catch {
+        // navigateToApplication performs its own authenticated /me check.
+      }
       await navigateToApplication();
     } catch (err) {
+      if (authenticationSucceeded) {
+        // The challenge may already be consumed. Never show it again after
+        // the server has accepted MFA; resolve the authenticated destination.
+        await navigateToApplication();
+        return;
+      }
       setRedirecting(false);
       setError(err instanceof Error ? err.message : "Authenticator verification failed.");
     } finally { setLoading(false); }
@@ -119,18 +141,30 @@ export default function MFAAuthenticationPage() {
 
   async function authenticateWithPasskey() {
     if (!challenge) return;
+    let authenticationSucceeded = false;
     try {
       setPasskeyLoading(true); setError("");
       const options = await api.mfaPasskeyOptions(challenge);
       const credential = await getPasskeyAssertion(options.public_key);
       await api.mfaPasskeyVerify(options.challenge_token, challenge, credential);
+      authenticationSucceeded = true;
+      // Hide and lock the challenge before session refresh or routing.
+      setRedirecting(true);
       window.sessionStorage.removeItem(CHALLENGE_KEY);
       window.sessionStorage.removeItem(SETUP_KEY);
       window.sessionStorage.removeItem(PASSKEY_KEY);
       window.sessionStorage.removeItem(TOTP_KEY);
-      await refresh();
+      try {
+        await refresh();
+      } catch {
+        // The destination resolver performs a fresh authenticated /me read.
+      }
       await navigateToApplication();
     } catch (err) {
+      if (authenticationSucceeded) {
+        await navigateToApplication();
+        return;
+      }
       setRedirecting(false);
       setError(err instanceof Error ? err.message : "Passkey authentication failed. Start a fresh login and try again.");
     } finally { setPasskeyLoading(false); }
