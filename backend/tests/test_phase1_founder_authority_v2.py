@@ -61,18 +61,16 @@ def test_elevated_action_matrix_is_explicit_and_complete():
     assert '("administration", "administer")' not in resolver
 
 
-def test_founder_bootstrap_is_one_time_and_never_retires_assignment_18():
+def test_founder_bootstrap_api_is_retired_and_owner_baseline_remains_protected():
     tree = _tree("api/routes/members_v2.py")
-    bootstrap = _text(_function(tree, "bootstrap_workspace_founder_authority_v2"))
-    assert "WORKSPACE_OWNER_BASELINE_CODE" in bootstrap
-    assert "assignment_version" in bootstrap
-    assert "ELEVATED_PERMISSION_DOMAIN_ACTIONS" in bootstrap
-    assert "permission_manifest_sha256" in bootstrap
-    assert "founder_bootstrap_id" in bootstrap
-    assert "with_for_update" in bootstrap
-    assert "retire_assignment(" not in bootstrap
-    assert "WorkspaceFounderBootstrap" in bootstrap
-    # Assignment 18 is protected on the ordinary access/lifecycle routes.
+    names = {
+        node.name for node in ast.walk(tree)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
+    assert "_founder_bootstrap_status" not in names
+    assert "get_founder_bootstrap_status_v2" not in names
+    assert "bootstrap_workspace_founder_authority_v2" not in names
+
     for name in ("update_workspace_member_lifecycle_v2", "revoke_workspace_member_v2", "replace_workspace_member_access_v2"):
         source = _text(_function(tree, name))
         assert "_ADMINISTER_MEMBERS" in source
@@ -264,25 +262,13 @@ def test_legacy_role_adapter_is_iean_only_and_fail_closed_for_inactive_membershi
     assert "Inactive workspace memberships cannot authorize IEAN operations" in iean
 
 
-def test_founder_sql_policy_pins_the_same_catalog_manifest_and_assignment_scope():
-    import hashlib
-    import json
-
-    matrix = _catalog()
-    manifest = [
-        {"domain": domain, "action": action}
-        for domain in sorted(matrix)
-        for action in sorted(matrix[domain])
-    ]
-    canonical = json.dumps(manifest, sort_keys=True, separators=(",", ":"))
-    digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+def test_founder_sql_policy_is_retired_but_historical_provenance_is_preserved():
     sql = (BACKEND / "sql/phase1ab/01_apply_founder_bootstrap_v2.sql").read_text(encoding="utf-8")
-    assert canonical in sql
-    assert digest in sql
-    assert "count(DISTINCT g.domain_key) = 9" in sql
-    assert "count(DISTINCT s.domain_key) = 9" in sql
-    assert "permission_manifest_json =" in sql
     assert "workspace_founder_bootstraps_v2" in sql
+    assert "CREATE POLICY ttl_phase1ab_founder_bootstrap_insert_v2" not in sql
+    assert "GRANT SELECT, INSERT ON TABLE public.workspace_founder_bootstraps_v2 TO ttl_app_runtime" not in sql
+    assert "GRANT SELECT ON TABLE public.workspace_founder_bootstraps_v2 TO ttl_app_runtime" in sql
+    assert "trg_ttl_phase1ab_founder_bootstrap_immutable_v2" in sql
 
 
 def test_legacy_v2_role_helpers_resolve_effective_domain_authority_not_role_labels():
@@ -302,12 +288,11 @@ def test_members_and_roles_frontend_use_effective_v2_authority():
     assert 'action === "approve"' in roles
     assert "canApproveElevated" in roles
 
-def test_local_api_reconciliation_preserves_temporal_contract_and_exposes_founder_endpoints():
+def test_local_api_reconciliation_preserves_temporal_contract_and_removes_founder_controls():
     api_source = (BACKEND.parent / "frontend/src/lib/api.ts").read_text(encoding="utf-8")
     members = (BACKEND.parent / "frontend/src/app/workspace/[workspaceId]/members/page.tsx").read_text(encoding="utf-8")
     roles = (BACKEND.parent / "frontend/src/app/workspace/[workspaceId]/roles/page.tsx").read_text(encoding="utf-8")
 
-    # Existing temporal provenance and import-timezone work must survive the API merge.
     for contract in (
         "TemporalEventProvenance", "ImportBatchTemporalBasis",
         "opened_at_temporal", "closed_at_temporal", "temporal_provenance_status",
@@ -315,18 +300,13 @@ def test_local_api_reconciliation_preserves_temporal_contract_and_exposes_founde
     ):
         assert contract in api_source
 
-    # The frontend routes must call the exact methods exposed by the reconciled API client.
-    for method in (
-        "getWorkspaceAuthorizationV2", "getFounderBootstrapStatusV2",
-        "bootstrapFounderAuthorityV2",
-    ):
-        assert method in api_source
-    for method in (
-        "getWorkspaceAuthorizationV2", "getFounderBootstrapStatusV2",
-        "bootstrapFounderAuthorityV2",
-    ):
-        assert method in members
+    assert "getWorkspaceAuthorizationV2" in api_source
+    assert "getWorkspaceAuthorizationV2" in members
     assert "getWorkspaceAuthorizationV2" in roles
+    assert "getFounderBootstrapStatusV2" not in api_source
+    assert "bootstrapFounderAuthorityV2" not in api_source
+    assert "One-time founder authority bootstrap" not in members
+    assert "Bootstrap founder authority once" not in members
 
 
 def test_frontend_elevated_action_matrix_matches_backend_catalog():
