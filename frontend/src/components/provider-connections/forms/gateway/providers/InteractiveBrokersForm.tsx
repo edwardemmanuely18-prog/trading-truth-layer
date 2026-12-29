@@ -5,22 +5,24 @@ const definition: ProviderFormDefinition = {
     engine: "gateway",
     title: "Interactive Brokers Gateway",
     description:
-        "Connect TTL directly to an authenticated Trader Workstation (TWS) or IB Gateway TWS socket API session. IBKR Desktop is not a supported TWS API host. This integration does not use TTL Windows Agent and never asks for IBKR usernames or passwords. For hosted TTL, the endpoint must be reachable from the TTL server over an approved customer-managed private network or VPN; never expose the raw TWS API port publicly. A 127.0.0.1 host refers to the TTL server, not your personal computer.",
+        "Connect your already-authenticated IB Gateway or Trader Workstation through the TTL-managed local bridge. Leave Gateway Host empty for the standard paired connection. The bridge connects to 127.0.0.1 locally and initiates an encrypted outbound HTTPS connection to TTL. No IBKR username, password, MFA code, VPN, router configuration, or public socket exposure is required. IBKR Desktop is not a supported TWS API host. Advanced direct private-network connections can still specify a host.",
     fields: [
         {
             name: "host",
-            label: "Gateway Host",
-            placeholder: "Private-network hostname reachable from the TTL server",
-            required: true,
+            label: "Gateway Host (advanced direct connection only)",
+            placeholder: "Leave empty to use TTL-managed bridge pairing",
+            required: false,
+            description:
+                "Only populate this for an institutionally managed private-network connection. Never expose the TWS API socket publicly.",
         },
         {
             name: "port",
-            label: "Gateway Port",
+            label: "Local IB Gateway API Port",
             type: "number",
             defaultValue: "4002",
             placeholder: "4002",
             required: true,
-            description: "Use the port configured in IB Gateway or TWS API settings.",
+            description: "Use the socket port configured in IB Gateway or TWS API settings (for example 4002 for Paper).",
         },
         {
             name: "client_id",
@@ -29,6 +31,7 @@ const definition: ProviderFormDefinition = {
             defaultValue: "1",
             placeholder: "1",
             required: true,
+            description: "Use a client ID that is not already in use by another API client.",
         },
     ],
 };
