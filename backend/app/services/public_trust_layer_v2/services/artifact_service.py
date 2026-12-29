@@ -1499,7 +1499,7 @@ def _load_subject_claim_analytics(
         } for item in mapped],
     }
 
-def _report_document(*, artifact_id: UUID, artifact_version: int, artifact_type: str, title: str, audience: str, classification: str, subject: str | None, sections: list[ReportSection], source_lineage: dict[str, Any], footer: str) -> ReportDocument:
+def _report_document(*, artifact_id: UUID, artifact_version: int, artifact_type: str, title: str, audience: str, classification: str, subject: str | None, sections: list[ReportSection], source_lineage: dict[str, Any], footer: str, layout_id: str = "institutional_standard") -> ReportDocument:
     report_id = f"ptl-{artifact_id.hex}"
     safe_version = str(artifact_version)
     sources = tuple(SourceReference.model_validate(item) for item in source_lineage.get("sources", []))
@@ -1531,8 +1531,8 @@ def _report_document(*, artifact_id: UUID, artifact_version: int, artifact_type:
     return ReportDocument(
         metadata=metadata,
         source_lineage=lineage,
-        layout_id="institutional_standard",
-        layout_version="1.0.0",
+        layout_id=layout_id,
+        layout_version="1.1.0",
         sections=tuple(sections),
         include_cover=True,
         include_contents=True,
@@ -2057,15 +2057,27 @@ def load_recipient_artifact_bytes(
 
 
 def _build_claim_report(*, db: Session, ucs: ClaimOperationsService, workspace_id: int, claim_ref: Any, artifact_type: str, artifact_id: UUID, artifact_version: int, title_override: str | None = None) -> tuple[ReportDocument, dict[str, Any], dict[str, Any], str]:
-    context = _clean_source_claim(db=db, ucs=ucs, workspace_id=workspace_id, claim_id=int(claim_ref.claim_id), version_number=int(claim_ref.version_number))
+    """Compose the exact selected claim report; certificates remain verification-focused."""
+    context = _clean_source_claim(
+        db=db, ucs=ucs, workspace_id=workspace_id,
+        claim_id=int(claim_ref.claim_id), version_number=int(claim_ref.version_number),
+    )
     claim = _mapping(context["public_claim"])
     verification = _mapping(claim.get("verification"))
-    if artifact_type == "VERIFICATION_CERTIFICATE" and (not verification.get("available") or not verification.get("certificate_id")):
-        raise PTLArtifactSourceUnavailable("A claim-specific verification certificate requires an addressable canonical TVS verification record.")
-    if artifact_type == "ALLOCATOR_DUE_DILIGENCE_REPORT":
+    if artifact_type == "VERIFICATION_CERTIFICATE" and (
+        not verification.get("available") or not verification.get("certificate_id")
+    ):
+        raise PTLArtifactSourceUnavailable(
+            "A claim-specific verification certificate requires an addressable canonical TVS verification record."
+        )
+
+    expanded = artifact_type == "INSTITUTIONAL_CLAIM_REPORT"
+    if expanded:
         _load_enrichment(db, ucs=ucs, workspace_id=workspace_id, context=context)
+
     title = title_override or (
-        f"Verification Certificate — {context['claim_name']}" if artifact_type == "VERIFICATION_CERTIFICATE"
+        f"Verification Certificate — {context['claim_name']}"
+        if artifact_type == "VERIFICATION_CERTIFICATE"
         else f"Institutional Claim Report — {context['claim_name']}"
     )
     limitations = list(verification.get("limitations") or [])[:20]
@@ -2092,8 +2104,9 @@ def _build_claim_report(*, db: Session, ucs: ClaimOperationsService, workspace_i
             "relationship": "VERIFIES_CLAIM_VERSION",
             "captured_at": datetime.now(timezone.utc),
         })
-    method = context["method"]
+
     methods = []
+    method = _mapping(context.get("method"))
     if method.get("engine") and method.get("version"):
         methods.append({
             "method_ref": f"{method['engine']}:{method['version']}",
@@ -2101,6 +2114,41 @@ def _build_claim_report(*, db: Session, ucs: ClaimOperationsService, workspace_i
             "method_version": str(method["version"]),
             "description": "Canonical method metadata supplied by the exact Claim Operations claim version.",
         })
+
+    if expanded:
+        cei = _mapping(context.get("claim_evidence_intelligence_detail"))
+        cei_snapshot = _mapping(cei.get("snapshot"))
+        if (
+            cei.get("availability") == "AVAILABLE"
+            and cei_snapshot.get("provenance_status") == "CURRENT_HASH_MATCH"
+            and cei_snapshot.get("source_claim_hash")
+        ):
+            sources.append({
+                "source_ref": f"CEI revision {cei_snapshot.get('snapshot_revision_id') or 'not supplied'}",
+                "source_domain": "CLAIM_OPERATIONS_CEI",
+                "object_type": "CURRENT_HASH_MATCHED_CEI_PROJECTION",
+                "source_version": str(cei_snapshot.get("schema_version") or "1.8.0"),
+                "source_snapshot_ref": str(cei_snapshot.get("composite_snapshot_id") or context["canonical_snapshot_ref"]),
+                "content_sha256": str(cei_snapshot["source_claim_hash"]).lower(),
+                "scope": f"Exact claim {context['claim_id']} version {context['version_number']}",
+                "relationship": "SUPPLIES_CLAIM_SPECIFIC_ANALYSIS",
+                "captured_at": datetime.now(timezone.utc),
+            })
+        ti = _mapping(context.get("trust_intelligence"))
+        ti_assessment = _mapping(ti.get("assessment"))
+        if ti_assessment.get("state_id"):
+            sources.append({
+                "source_ref": f"TI state {ti_assessment['state_id']}",
+                "source_domain": "TRUST_INTELLIGENCE",
+                "object_type": "CANONICAL_TI_STATE_PROJECTION",
+                "source_version": str(ti_assessment.get("methodology_version") or "Not supplied"),
+                "source_snapshot_ref": str(ti_assessment["state_id"]),
+                "content_sha256": None,
+                "scope": f"Exact claim {context['claim_id']} version {context['version_number']}",
+                "relationship": "SUPPLIES_TI_STATE_CONTEXT",
+                "captured_at": datetime.now(timezone.utc),
+            })
+
     render_snapshot = {
         "artifact_type": artifact_type,
         "claim": context,
@@ -2110,10 +2158,16 @@ def _build_claim_report(*, db: Session, ucs: ClaimOperationsService, workspace_i
     lineage = {
         "snapshot_ref": f"PTL_RENDER_INPUT:{artifact_id}:v{artifact_version}",
         "snapshot_sha256": snapshot_hash,
-        "scope_statement": "The report is bound to the selected locked/public UCS claim version; full declared scope and observed evidence scope remain distinct.",
+        "scope_statement": (
+            "This report is bound to the selected locked/public UCS claim version. "
+            "The declared claim scope and observed evidence scope remain distinct. "
+            "The report is not a PTL Profile publication."
+        ),
         "sources": _json_safe(sources),
         "methods": _json_safe(methods),
-        "limitations": limitations + ["PTL artifact generation is not a PTL publication or external disclosure authorization."],
+        "limitations": limitations + [
+            "PTL artifact generation is not a PTL Profile publication, report publication or external disclosure authorization."
+        ],
         "internal_source_refs": {
             "workspace_id": workspace_id,
             "claim_id": context["claim_id"],
@@ -2123,38 +2177,61 @@ def _build_claim_report(*, db: Session, ucs: ClaimOperationsService, workspace_i
                if verification.get("available") is True and verification.get("certificate_id") else {}),
         },
     }
-    sections = _claim_sections(context, include_evidence=True)
-    audience = "ALLOCATOR" if artifact_type == "VERIFICATION_CERTIFICATE" else "ALLOCATOR"
+
+    if expanded:
+        sections = _claim_sections(
+            context,
+            include_evidence=True,
+            include_ti=True,
+            include_history=True,
+            include_analytics=True,
+        )
+        layout_id = "technical_report"
+    else:
+        sections = _claim_sections(context, include_evidence=True)
+        layout_id = "executive_brief"
+
     document = _report_document(
         artifact_id=artifact_id,
         artifact_version=artifact_version,
         artifact_type=artifact_type,
         title=title,
-        audience=audience,
+        audience="ALLOCATOR",
         classification="CONFIDENTIAL",
         subject=context["claim_name"],
         sections=sections,
         source_lineage=lineage,
         footer="INTERNAL PREVIEW — NOT PUBLISHED — NO EXTERNAL ACCESS",
+        layout_id=layout_id,
     )
     scope_json = {
         "claim_number": context.get("claim_number"),
         "claim_type": context.get("claim_type"),
+        "canonical_pillar_number": context.get("pillar_number"),
         "claim_version": context.get("version_number"),
         "period_start": context["scope"].get("period_start"),
         "period_end": context["scope"].get("period_end"),
         "subject_linkage": "NOT_INFERRED_BY_PTL",
     }
     metadata = {
-        "claim_reference": {"claim_id": context["claim_id"], "claim_number": context.get("claim_number"), "version_number": context["version_number"]},
+        "report_product_class": "PTL_REPORT",
+        "profile_publication_is_separate": True,
+        "claim_reference": {
+            "claim_id": context["claim_id"],
+            "claim_number": context.get("claim_number"),
+            "version_number": context["version_number"],
+            "claim_hash": context.get("claim_hash"),
+        },
         "public_record_id": claim.get("public_record_id"),
         "certificate_id": verification.get("certificate_id"),
         "canonical_snapshot_ref": context["canonical_snapshot_ref"],
         "verification_state": verification.get("state"),
         "verification_band": verification.get("band"),
+        "cei_availability": _mapping(context.get("claim_evidence_intelligence_detail")).get("availability", "NOT_REQUESTED"),
         "issued_for": "INTERNAL_REVIEW_PREVIEW_ONLY",
     }
     return document, lineage, scope_json, title
+
 
 
 def _build_allocator_report(*, db: Session, ucs: ClaimOperationsService, workspace_id: int, payload: PTLArtifactCreate, artifact_id: UUID, artifact_version: int) -> tuple[ReportDocument, dict[str, Any], dict[str, Any], str]:
