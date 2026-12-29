@@ -5104,7 +5104,7 @@ class ProviderConnectionsService:
         adapter_provider_key = str(getattr(adapter, "provider_name", "") or "").strip().lower().replace("-", "_")
         is_ibkr_gateway = (
             provider_key in {
-                "interactive_brokers", "interactive brokers", "ibkr",
+                "interactive_brokers", "interactive brokers", "interactive brokers desktop", "ibkr", "ibkr desktop",
                 "ibkr gateway", "ibkr_gateway", "interactive_brokers_gateway",
                 "interactive brokers gateway", "tws",
                 "trader workstation", "trader workstation (tws)",
@@ -7615,7 +7615,7 @@ class ProviderConnectionsService:
             return self._existing_connection_summary(existing)
 
         if provider_key in {
-            "interactive_brokers", "interactive brokers", "ibkr",
+            "interactive_brokers", "interactive brokers", "interactive brokers desktop", "ibkr", "ibkr desktop",
             "ibkr gateway", "ibkr_gateway",
         }:
             normalized_credentials.setdefault("host", os.getenv("IBKR_HOST", "127.0.0.1"))
