@@ -5130,6 +5130,22 @@ class ProviderConnectionsService:
                 except Exception as exc:
                     verification_error = str(exc).strip() or type(exc).__name__
             if verification_error:
+                # Do not leave a socket session running after account discovery
+                # has failed. The persisted connection must not claim that a
+                # runtime is healthy when its required account scope is unknown.
+                try:
+                    disconnect = getattr(provider, "disconnect", None)
+                    if callable(disconnect):
+                        disconnect()
+                except Exception as cleanup_exc:
+                    _LOGGER.warning(
+                        "IBKR Gateway disconnect after failed account verification failed",
+                        exc_info=True,
+                    )
+                    verification_error = (
+                        f"{verification_error}; runtime cleanup failed: "
+                        f"{type(cleanup_exc).__name__}"
+                    )
                 connected = False
 
         # Most provider adapters authenticate during connect(). Generic gRPC
@@ -5871,9 +5887,12 @@ class ProviderConnectionsService:
         if provider_key in {
             "interactive_brokers",
             "interactive brokers",
+            "interactive brokers desktop",
             "ibkr",
+            "ibkr desktop",
             "ibkr gateway",
             "ibkr_gateway",
+            "interactive_brokers_gateway",
             "tws",
             "trader workstation",
             "trader workstation (tws)",
