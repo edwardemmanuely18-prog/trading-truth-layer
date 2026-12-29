@@ -87,7 +87,9 @@ assert.equal(
 // An exact claim-scoped Operating grant and matching independently approved
 // action are accepted for this claim only.
 const resourceGrant = authorization({
-  domain_access: { claim_operations: "no_access" },
+  // Workspace Operating supplies claims.manage; the grant itself is restricted
+  // to this one claim rather than inherited from a workspace-wide action.
+  domain_access: { claim_operations: "operating" },
   elevated_actions: [],
   resource_domain_access: [{
     domain: "claim_operations",
