@@ -218,7 +218,6 @@ class CurrencyRateSyncService:
         existing_rows = (
             db.query(CurrencyRate)
             .filter(
-                CurrencyRate.provider == "ECB",
                 CurrencyRate.from_currency == "EUR",
                 CurrencyRate.to_currency.in_(currency_codes),
                 CurrencyRate.rate_date.in_(publication_dates),
@@ -255,6 +254,13 @@ class CurrencyRateSyncService:
                     )
                     inserted += 1
                     continue
+
+                if str(existing.provider or "").upper() != "ECB":
+                    raise ValueError(
+                        "Currency-rate provenance conflict for EUR/"
+                        f"{currency} on {publication_date}: existing provider is "
+                        f"{existing.provider!r}, not ECB."
+                    )
 
                 existing_value = Decimal(str(existing.exchange_rate))
                 if existing_value == rate:
