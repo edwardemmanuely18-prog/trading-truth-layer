@@ -475,7 +475,8 @@ class PTLRecipientGrantV2(Base):
     purpose_code = Column(String(64), nullable=False)
     recipient_reference_sha256 = Column(String(64), nullable=False)
     # NULL is reserved for historical legacy grants and the INTERNAL_USER
-    # workspace-membership resolution path. New external grants require a verified registration.
+    # workspace-membership resolution path. New external grants require an active
+    # workspace registration and disclosure-bound approver identity attestation.
     recipient_registration_id = Column(Uuid(as_uuid=True), nullable=True)
     token_sha256 = Column(String(64), nullable=False, unique=True)
     issued_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
