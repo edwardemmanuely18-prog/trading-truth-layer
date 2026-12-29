@@ -85,9 +85,12 @@ _CAPACITY_ACTIVE_BROKER_ACCOUNTS_SQL = text(
     """
 )
 
-# Retained storage is measured from the authoritative immutable artifact registry.
-# Legacy PTL and IIS artifact rows are included only when they have not yet been
-# linked to the shared registry, avoiding double-counting migrated artifacts.
+# Retained storage is a workspace-scoped gauge across every durable file store.
+# Legacy IIS/PTL rows are counted only while unlinked from the shared registry;
+# feedback attachments are aggregated by a narrowly scoped SECURITY DEFINER
+# function because their forced RLS policy intentionally hides other submitters'
+# private attachment metadata from ordinary workspace readers. Report Registry
+# rows represent separate local report files and remain counted through revoke.
 _CAPACITY_RETAINED_STORAGE_BYTES_SQL = text(
     """
     SELECT
@@ -107,6 +110,18 @@ _CAPACITY_RETAINED_STORAGE_BYTES_SQL = text(
         FROM public.ttl_ptl_artifacts_v2 AS p
         WHERE p.workspace_id = :workspace_id
           AND p.integrity_artifact_id IS NULL
+      ), 0)
+      + COALESCE((
+        SELECT public.ttl_entitlements_v2_feedback_retained_storage_bytes(
+          :workspace_id
+        )::numeric
+      ), 0)
+      + COALESCE((
+        SELECT SUM(r.file_size)::numeric
+        FROM public.report_registry AS r
+        WHERE r.workspace_id = :workspace_id
+          AND NULLIF(BTRIM(r.storage_key), '') IS NOT NULL
+          AND COALESCE(r.file_size, 0) > 0
       ), 0)
     """
 )
