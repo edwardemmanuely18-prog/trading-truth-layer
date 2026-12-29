@@ -579,6 +579,45 @@ def test_allocator_report_integrates_profile_context_and_all_claim_modules(monke
     assert lineage["internal_source_refs"]["profile_publication_id"] == publication_context["publication_id"]
 
 
+
+def test_claim_analytical_module_withholds_mismatched_canonical_claim_hash() -> None:
+    from app.services.public_trust_layer_v2.services.claim_analytical_report_modules import (
+        build_claim_analytical_sections,
+    )
+
+    context = {
+        "claim_id": 61,
+        "version_number": 2,
+        "claim_hash": "a" * 64,
+        "public_claim": {
+            "claim": {"claim_id": 61, "claim_number": "CLM-061", "claim_type": "IDENTITY"},
+        },
+        "claim_evidence_intelligence_detail": {
+            "availability": "AVAILABLE",
+            "snapshot": {
+                "provenance_status": "CURRENT_HASH_MATCH",
+                "source_claim_hash": "b" * 64,
+            },
+            "groups": {
+                "assessment": {
+                    "decision_summary": {
+                        "state": "ESTABLISHED",
+                        "summary": "Should not be rendered.",
+                    }
+                }
+            },
+        },
+    }
+
+    sections = build_claim_analytical_sections(context)
+
+    assert any(section.section_id == "analytical_identity_withheld" for section in sections)
+    overview = next(section for section in sections if section.section_id == "analytical_identity_overview")
+    availability = overview.blocks[1]
+    assert availability.title == "CEI source availability: NO_CURRENT_HASH_MATCH"
+    assert "reconcile to the selected canonical claim SHA-256" in availability.text
+
+
 def test_pdf_source_read_state_release_expunge_and_collect(monkeypatch):
     from app.services.public_trust_layer_v2.services import artifact_service
 
