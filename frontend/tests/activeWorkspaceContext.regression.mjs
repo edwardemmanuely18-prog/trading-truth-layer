@@ -80,6 +80,7 @@ check(!denialGate.includes("Authorization V2 access assignment"), "member-facing
 check(denialGate.includes("assigned domain access"), "member-facing denial explains assigned domain access");
 
 const verifyEmail = read("src/app/verify-email/page.tsx");
+const billingConsole = read("src/components/billing/WorkspaceBillingConsole.tsx");
 check(register.includes('window.sessionStorage.setItem("ttl_billing_onboarding_pending", "true")'), "registration persists billing onboarding before redirecting to login");
 check(register.includes('new URLSearchParams({ onboarding: "billing" })'), "registration email-verification link carries billing onboarding intent");
 check(register.includes("setRedirecting(true)"), "registration enters a handoff state after successful account creation");
@@ -99,5 +100,11 @@ check(mfa.includes("<fieldset disabled={loading || passkeyLoading}"), "MFA code 
 check(mfa.includes("setRecoveryCodes(issuedRecoveryCodes)"), "MFA one-time recovery codes remain visible for review");
 check(mfa.includes('window.sessionStorage.getItem("ttl_billing_onboarding_pending") === "true"'), "MFA resolves the saved billing onboarding intent after authentication");
 check(mfa.includes('destination.reason === "billing_onboarding"'), "MFA clears onboarding intent only after the billing destination is resolved");
+
+
+check(billingConsole.includes('const requestedPlan = query.get("plan")'), "billing restores the requested plan from the post-MFA onboarding URL");
+check(billingConsole.includes('const requestedInterval = query.get("interval")'), "billing restores the requested interval from the post-MFA onboarding URL");
+check(billingConsole.includes('["professional", "firm", "institutional"].includes(requestedPlan)'), "billing query input is restricted to the published paid plan allowlist");
+check(billingConsole.includes('requestedInterval === "month" || requestedInterval === "year"'), "billing query input is restricted to published monthly and annual intervals");
 
 console.log(`TTL active-workspace context source regression: PASS (${checks} assertions)`);
