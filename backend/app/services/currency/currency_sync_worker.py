@@ -74,6 +74,7 @@ def run_once(database_url: str | None = None) -> dict[str, Any]:
     )
     db: Any = session_factory()
 
+    run_recorded = False
     run = CurrencySyncRun(
         run_id=run_id,
         provider="ECB",
@@ -92,6 +93,7 @@ def run_once(database_url: str | None = None) -> dict[str, Any]:
         _set_writer_context(db)
         db.add(run)
         db.commit()  # Durable RUNNING record survives external fetch failures.
+        run_recorded = True
 
         _set_writer_context(db)
         summary = CurrencySynchronizationService.synchronize_history(
@@ -142,6 +144,8 @@ def run_once(database_url: str | None = None) -> dict[str, Any]:
         db.rollback()
         finished = _utc_now()
         try:
+            if not run_recorded:
+                raise RuntimeError("CURRENCY_SYNC_RUN_NOT_RECORDED")
             _set_writer_context(db)
             persisted_run = (
                 db.query(CurrencySyncRun)
@@ -164,9 +168,10 @@ def run_once(database_url: str | None = None) -> dict[str, Any]:
                     int((finished - started).total_seconds() * 1000),
                 )
                 db.commit()
-        except Exception:
+        except Exception as ledger_exc:
             db.rollback()
-            logger.exception("Failed to persist ECB synchronization failure outcome")
+            if run_recorded:
+                logger.exception("Failed to persist ECB synchronization failure outcome")
         logger.exception("ECB currency synchronization failed; rate changes were rolled back")
         raise
     finally:
