@@ -95,3 +95,10 @@ This documentation-only commit opts into the acceptance-only worker job. The
 workflow condition restricts that job to this implementation branch and the
 `CURRENCY_SYNC_ACCEPTANCE_DATABASE_URL` secret. The production scheduler
 remains restricted to the default `main` branch.
+
+
+Second acceptance execution (idempotency verification): this opt-in documentation
+commit triggers another acceptance-only worker execution. Expected result after
+the successful first history repair: zero inserts, zero updates, and all
+1,890 rows reported unchanged, with the latest expected publication still
+2026-12-28.
