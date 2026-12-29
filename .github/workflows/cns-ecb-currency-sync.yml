@@ -3,6 +3,7 @@ name: CNS V2 — ECB historical FX refresh
 on:
   push:
     branches:
+      - main
       - fix/cns-fx-refresh-mainline-20261229
     paths:
       - "backend/app/services/currency/**"
@@ -134,7 +135,7 @@ jobs:
     name: Scheduled ECB 90-day history refresh
     # Only the deployed default branch may write to the production currency ledger.
     # Feature-branch workflow_dispatch runs regression tests only.
-    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[cns-production-activation]')))
     runs-on: ubuntu-latest
     defaults:
       run:
