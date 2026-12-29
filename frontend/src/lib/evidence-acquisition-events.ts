@@ -7,7 +7,7 @@ export type WorkspaceEvidenceUpdatedDetail = {
 };
 
 function workspaceIdFromPath(path: string): number | null {
-  const match = path.match(/(?:^|\\/)workspaces\\/(\\d+)(?:\\/|$)/i);
+  const match = path.match(/(?:^|\/)workspaces\/(\d+)(?:\/|$)/i);
   if (!match) return null;
   const value = Number(match[1]);
   return Number.isSafeInteger(value) && value > 0 ? value : null;
