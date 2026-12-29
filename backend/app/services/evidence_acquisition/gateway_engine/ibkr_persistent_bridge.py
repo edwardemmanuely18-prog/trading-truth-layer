@@ -30,7 +30,7 @@ STATE_POLL_INTERVAL_SECONDS = 0.5
 MAX_PENDING_COMMANDS = 4
 MAX_RETAINED_RESPONSES = 4
 MAX_RESPONSE_BYTES = 2_000_000
-ALLOWED_COMMANDS = frozenset({"connect", "discover_accounts", "acquire", "health"})
+ALLOWED_COMMANDS = frozenset({"connect", "discover_accounts", "acquire", "health", "disconnect"})
 
 
 class IBKRBridgeAuthorizationError(RuntimeError):
@@ -171,19 +171,22 @@ def _bridge_heartbeat(
     payload = payload if isinstance(payload, dict) else {}
     account_ids = payload.get("account_ids")
     account_ids = [str(item).strip() for item in account_ids if str(item).strip()] if isinstance(account_ids, list) else []
-    if not account_ids:
-        return _error(request_id, "heartbeat", "IBKR_MANAGED_ACCOUNTS_MISSING", "The local bridge has not discovered an authenticated IBKR managed account.")
-
     def apply(state: dict[str, Any], configuration: dict[str, Any], record: ProviderConnectionModel):
         expected_environment = normalize_ibkr_environment(record.environment)
         reported_environment = normalize_ibkr_environment(payload.get("environment"))
         if reported_environment != expected_environment:
             return (_error(request_id, "heartbeat", "IBKR_ENVIRONMENT_MISMATCH", "The local IBKR Gateway environment does not match the saved Provider Connection."), False)
 
-        expected_port = int((configuration.get("ibkr_bridge") or {}).get("local_port") or 4002)
+        bridge_configuration = configuration.get("ibkr_bridge") or {}
+        expected_port = int(bridge_configuration.get("local_port") or 4002)
         reported_port = int(payload.get("local_port") or 0)
         if reported_port != expected_port:
             return (_error(request_id, "heartbeat", "IBKR_LOCAL_PORT_MISMATCH", "The local bridge is using a different IBKR API port from the saved connection."), False)
+        expected_client_id = int(bridge_configuration.get("client_id") or 1)
+        reported_client_id = int(payload.get("client_id") or 1)
+        if reported_client_id != expected_client_id:
+            return (_error(request_id, "heartbeat", "IBKR_CLIENT_ID_MISMATCH", "The local bridge is using a different IBKR API client ID from the saved connection."), False)
+        gateway_connected = bool(payload.get("gateway_connected"))
 
         existing = state.get("session")
         if not isinstance(existing, dict):
@@ -207,18 +210,20 @@ def _bridge_heartbeat(
             "bridge_version": str(payload.get("bridge_version") or BRIDGE_VERSION),
             "gateway_api_version": str(payload.get("gateway_api_version") or ""),
             "connected": True,
+            "gateway_connected": gateway_connected,
             "last_seen": time.time(),
             "pending": list(existing.get("pending") or []),
             "responses": dict(existing.get("responses") or {}),
         }
-        record.connected = True
-        record.status = "connected"
-        record.health = "healthy"
+        record.connected = gateway_connected
+        record.status = "connected" if gateway_connected else "connecting"
+        record.health = "healthy" if gateway_connected else "warning"
         record.updated_at = datetime.utcnow()
         return (_success(request_id, "heartbeat", {
             "session_id": session_id,
             "environment": expected_environment,
             "account_ids": account_ids,
+            "gateway_connected": gateway_connected,
             "bridge_version": BRIDGE_VERSION,
         }), True)
 
