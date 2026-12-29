@@ -9,6 +9,7 @@ import {
   AlertTriangle,
   Building2,
   CreditCard,
+  FileText,
   LayoutDashboard,
   LockKeyhole,
   RefreshCw,
@@ -23,6 +24,7 @@ const NAV = [
   { href: BASE + "/users", label: "Users", description: "Global user directory", icon: Users },
   { href: BASE + "/workspaces", label: "Workspaces", description: "Memberships and plan context", icon: Building2 },
   { href: BASE + "/subscriptions", label: "Subscriptions", description: "Current commercial subscriptions", icon: CreditCard },
+  { href: BASE + "/audit", label: "Access & audit", description: "Owner-console access history", icon: FileText },
 ];
 
 function activePath(pathname: string, href: string) {
@@ -66,6 +68,7 @@ export default function PlatformOwnerControlCentreShell({ children }: { children
     if (pathname.startsWith(BASE + "/users")) return "Registered TTL identities across every workspace";
     if (pathname.startsWith(BASE + "/workspaces")) return "Workspace ownership, membership and billing context";
     if (pathname.startsWith(BASE + "/subscriptions")) return "Authoritative Billing V2 subscription records";
+    if (pathname.startsWith(BASE + "/audit")) return "Audited access to global directories and billing views";
     return "Global visibility with tenant isolation and read-only access";
   }, [pathname]);
 
