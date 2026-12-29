@@ -67,4 +67,10 @@ assert.match(billing, /min-w-0 max-w-\[55%\] break-words/, "plan capacity values
 assert.match(billing, /grid-cols-1 gap-1\.5/, "plan capacity indicators must use readable full-width rows rather than narrow three-column chips");
 assert.match(billing, /lg:grid-cols-\[minmax\(0,1\.35fr\)_minmax\(260px,0\.65fr\)\]/, "plan cards must receive more width relative to checkout selection");
 
+
+assert.match(billing, /const requestedPlan = query\.get\("plan"\)/, "Billing must restore a selected published plan from the onboarding URL");
+assert.match(billing, /const requestedInterval = query\.get\("interval"\)/, "Billing must restore the selected billing interval from the onboarding URL");
+assert.match(billing, /\["professional", "firm", "institutional"\]\.includes\(requestedPlan\)/, "billing query restoration must allow only the published paid plans");
+assert.match(billing, /requestedInterval === "month" \|\| requestedInterval === "year"/, "billing query restoration must allow only published monthly and annual intervals");
+
 console.log("Billing customer-facing copy regressions passed.");
