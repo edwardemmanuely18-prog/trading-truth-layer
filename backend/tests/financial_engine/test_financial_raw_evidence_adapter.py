@@ -58,6 +58,14 @@ def test_cash_balance_adapts_to_balance_raw_evidence():
         0,
         tzinfo=timezone.utc,
     )
+    synchronized = datetime(
+        2026,
+        9,
+        2,
+        10,
+        5,
+        tzinfo=timezone.utc,
+    )
 
     account = build_account()
 
@@ -65,7 +73,7 @@ def test_cash_balance_adapts_to_balance_raw_evidence():
         provider=FinancialProvider.SWIFT,
         evidence_type="cash_balance",
         acquired_at=observed,
-        synchronized_at=observed,
+        synchronized_at=synchronized,
         account=account,
         source_reference="SWIFT-BAL-001",
         available_balance=Decimal("1000.25"),
@@ -73,7 +81,14 @@ def test_cash_balance_adapts_to_balance_raw_evidence():
         booked_balance=Decimal("1050.25"),
         pending_balance=Decimal("50.00"),
         currency=Currency(code="USD"),
-        value_date=observed,
+        value_date=datetime(
+            2026,
+            9,
+            1,
+            0,
+            0,
+            tzinfo=timezone.utc,
+        ),
     )
 
     raw = FinancialPackageRawEvidenceAdapter().adapt_evidence(
@@ -95,6 +110,12 @@ def test_cash_balance_adapts_to_balance_raw_evidence():
     assert raw.trading.currency == "USD"
 
     assert raw.observation_time == observed
+    assert raw.timing.synchronized_at == synchronized
+    assert raw.observation_time != raw.timing.synchronized_at
+    assert raw.custom_fields["provider_value_date"] == "2026-09-01T00:00:00+00:00"
+    assert raw.custom_fields["source_observation_basis"] == (
+        "FINANCIAL_ACQUISITION_RESULT_CAPTURE"
+    )
     assert raw.metadata.additional_metadata["source_engine"] == "FINANCIAL_ENGINE"
     assert raw.metadata.additional_metadata["acquisition_method"] == "provider_api"
 
@@ -173,3 +194,34 @@ def test_accountless_evidence_requires_explicit_account_scope():
         FinancialPackageRawEvidenceAdapter().adapt_evidence(
             evidence,
         )
+
+
+
+def test_financial_point_in_time_snapshot_without_provider_observation_gets_capture_basis():
+    account = build_account()
+    balance = CashBalanceEvidence(
+        provider=FinancialProvider.SWIFT,
+        evidence_type="cash_balance",
+        account=account,
+        source_reference="SWIFT-BAL-CAPTURE-001",
+        available_balance=Decimal("1000.25"),
+        ledger_balance=Decimal("1050.25"),
+        currency=Currency(code="USD"),
+    )
+
+    raw = FinancialPackageRawEvidenceAdapter().adapt_evidence(
+        balance,
+        workspace_id=42,
+        provider_id="pc-fin-001",
+    )
+
+    assert raw.evidence_type is EvidenceType.BALANCE
+    assert raw.timing.observed_at is not None
+    assert raw.custom_fields["source_observation_basis"] == (
+        "FINANCIAL_ACQUISITION_RESULT_CAPTURE"
+    )
+    assert raw.custom_fields["observation_capture_version"] == (
+        "UEA_POINT_IN_TIME_CAPTURE_V1"
+    )
+    assert raw.metadata.transport.payload_hash
+    assert raw.metadata.transport.evidence_hash

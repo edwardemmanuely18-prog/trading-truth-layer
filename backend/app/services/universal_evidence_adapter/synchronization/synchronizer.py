@@ -35,6 +35,9 @@ from uuid import uuid4
 from app.services.universal_evidence_adapter.domain.transport.raw_evidence import (
     RawEvidence,
 )
+from app.services.universal_evidence_adapter.domain.transport.observation_capture import (
+    capture_point_in_time_observation,
+)
 from app.services.universal_evidence_adapter.synchronization.canonicalizer import (
     CanonicalEvidence,
     EvidenceCanonicalizer,
@@ -915,6 +918,10 @@ class EvidenceSynchronizer:
         try:
             current_stage = "Validate transport"
             self._validate_raw_evidence(context.raw)
+            capture_point_in_time_observation(
+                context.raw,
+                captured_at=datetime.now(timezone.utc),
+            )
 
             current_stage = "Buffer"
             self._buffer_evidence(
@@ -1125,6 +1132,22 @@ class EvidenceSynchronizer:
         # this finite batch once so durable duplicate detection can be prefetched
         # per workspace instead of opening one database session/query per item.
         evidence_batch = tuple(evidences)
+        # Apply the same observation policy before duplicate prefetch so the
+        # exact timestamp-aware fingerprints used by synchronization are also
+        # the fingerprints checked against durable Registry state.
+        batch_observed_at = datetime.now(timezone.utc)
+        for evidence in evidence_batch:
+            try:
+                self._validate_raw_evidence(evidence)
+            except Exception:
+                # The per-item synchronizer records the precise validation
+                # failure. Do not mask one bad item or abort its batch peers.
+                continue
+            capture_point_in_time_observation(
+                evidence,
+                captured_at=batch_observed_at,
+            )
+
         duplicate_prefetch_perf_started = time.perf_counter()
         persistent_prefetch_performed = False
         prefetched_persistent_hashes: set[str] | None = None
