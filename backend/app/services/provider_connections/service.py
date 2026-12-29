@@ -6835,8 +6835,9 @@ class ProviderConnectionsService:
         }
 
         if provider_key in {
-            "interactive brokers", "interactive_brokers", "ibkr",
-            "ibkr desktop", "ibkr gateway", "ibkr_gateway",
+            "interactive brokers", "interactive_brokers",
+            "interactive brokers desktop", "interactive_brokers_desktop",
+            "ibkr", "ibkr desktop", "ibkr gateway", "ibkr_gateway",
             "interactive brokers gateway", "interactive_brokers_gateway",
             "trader workstation", "trader workstation (tws)", "tws",
         }:
