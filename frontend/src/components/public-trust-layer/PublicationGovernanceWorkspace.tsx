@@ -392,7 +392,7 @@ export default function PublicationGovernanceWorkspace({ workspaceId }: Props) {
               disabled={loading || items.length === 0}
             >
               {items.length === 0 && <option value="">No publication candidates found</option>}
-              {items.map((item) => <option key={item.publication_id} value={item.publication_id}>{item.publication_id.slice(0, 8)} · {readable(item.lifecycle_state)} · v{item.publication_version}</option>)}
+              {items.map((item) => <option key={item.publication_id} value={item.publication_id}>{item.publication_id.slice(0, 8)} · {readable(item.lifecycle_state)}</option>)}
             </select>
           </label>
           <ActionButton tone="light" onClick={() => void refreshList(selectedId)} disabled={loading || busy}>
@@ -400,12 +400,10 @@ export default function PublicationGovernanceWorkspace({ workspaceId }: Props) {
           </ActionButton>
         </div>
         {publication && (
-          <div className="mt-4 grid gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="mt-4 grid gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 sm:grid-cols-2">
             <div><div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Lifecycle</div><div className="mt-1 text-sm font-semibold text-slate-900">{readable(lifecycle)}</div></div>
-            <div><div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Publication version</div><div className="mt-1 text-sm font-semibold text-slate-900">{publication.publication_version}</div></div>
-            <div><div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Source profile version</div><div className="mt-1 text-sm font-semibold text-slate-900">{publication.source_profile_version ?? "—"}</div></div>
             <div><div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">External access</div><div className="mt-1 text-sm font-semibold text-slate-900">{publication.external_access_enabled ? "Enabled by active grants" : "Not available"}</div></div>
-            <div className="sm:col-span-2 xl:col-span-4 break-all text-[11px] text-slate-500">Publication {publication.publication_id} · Subject {publication.subject_id}</div>
+            <div className="sm:col-span-2 break-all text-[11px] text-slate-500">Publication {publication.publication_id} · Subject {publication.subject_id}</div>
           </div>
         )}
       </Panel>
