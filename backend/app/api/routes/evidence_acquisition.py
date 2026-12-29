@@ -543,11 +543,9 @@ def diagnostics(
     current_workspace_healthy = sum_connections("healthy_connections")
     current_workspace_verified = sum_connections("verified_connections")
     successful_synchronization_coverage = sum(
-        min(
-            int(row.get("successful_synchronizations") or 0),
-            int(row.get("configured_connections") or 0),
-        )
+        1
         for row in configured_rows
+        if int(row.get("successful_synchronizations") or 0) > 0
     )
     if active_synchronizations > 0:
         synchronization_status = "running"
@@ -557,7 +555,7 @@ def diagnostics(
         current_workspace_connections > 0
         and current_workspace_healthy >= current_workspace_connections
         and current_workspace_verified >= current_workspace_connections
-        and successful_synchronization_coverage >= current_workspace_connections
+        and successful_synchronization_coverage >= configured_groups
     ):
         # Historical failed attempts remain visible in the detail, but a
         # complete successful retry with all current connections healthy and
