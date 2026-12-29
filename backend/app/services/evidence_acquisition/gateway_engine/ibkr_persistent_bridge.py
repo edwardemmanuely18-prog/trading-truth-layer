@@ -17,6 +17,8 @@ from uuid import uuid4
 
 from sqlalchemy.orm import Session
 
+from app.core.rls_context import set_rls_context
+
 from app.models.provider_connection import ProviderConnectionModel
 
 
@@ -362,6 +364,10 @@ def request_ibkr_bridge_operation(
 
     def mutate(callback):
         with SessionLocal() as db:
+            # SessionLocal opens a new transaction with no request middleware
+            # context. Establish the verified workspace scope explicitly
+            # before reading or mutating the canonical Provider Connection row.
+            set_rls_context(db, workspace_id=int(workspace_id))
             store = IBKRBridgeStateStore(
                 db=db,
                 workspace_id=workspace_id,
