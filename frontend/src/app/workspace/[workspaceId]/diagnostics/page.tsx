@@ -46,7 +46,7 @@ function toneFor(value: string | null | undefined): Tone {
   if (["healthy", "running", "ready", "success", "workspace_healthy"].includes(state)) return "success";
   if (["degraded", "partial", "attention", "warning"].includes(state)) return "warning";
   if (["unhealthy", "failed", "error"].includes(state)) return "danger";
-  if (["registered", "connected", "workspace_configured", "verified"].includes(state)) return "info";
+  if (["registered", "connected", "workspace_configured", "configured", "verified"].includes(state)) return "info";
   if (["not_registered", "not_applicable", "not_certified", "not_recorded"].includes(state)) return "neutral";
   if (state === "unknown") return "warning";
   return "neutral";
@@ -295,8 +295,9 @@ export default function EvidenceAcquisitionDiagnosticsPage() {
               <MiniMetric label="Healthy" value={count(healthCounts?.healthy)} />
               <MiniMetric label="Degraded" value={count(healthCounts?.degraded)} />
               <MiniMetric label="Unhealthy" value={count(healthCounts?.unhealthy)} />
-              <MiniMetric label="Informational" value={count((healthCounts as typeof healthCounts & { informational?: number } | undefined)?.informational)} />
-              <MiniMetric label="Unknown / not recorded" value={count(healthCounts?.unknown)} />
+              <MiniMetric label="Informational" value={count(healthCounts?.informational)} />
+              <MiniMetric label="Not recorded" value={count(healthCounts?.not_recorded)} />
+              <MiniMetric label="Unknown" value={count(healthCounts?.unknown)} />
             </div>
             <div className="mt-4 flex flex-wrap gap-2 text-[9px] text-slate-500">
               <span>Started / {dateLabel(diagnostics?.started_at)}</span>
