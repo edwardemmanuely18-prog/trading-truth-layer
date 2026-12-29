@@ -62,3 +62,6 @@ assert.match(recipientClient, /event\.origin !== window\.location\.origin/);
 assert.doesNotMatch(component, /[?&](recipient_file_token|recipient_reference)=/);
 assert.doesNotMatch(recipientClient, /localStorage|sessionStorage/);
 process.stdout.write("PTL private report distribution regression: passed\n");
+
+assert.match(recipientClient, /no successful redemption was recorded/);
+assert.match(recipientClient, /setRecipientFileToken\(\);/);
