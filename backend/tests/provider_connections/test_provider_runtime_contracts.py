@@ -132,32 +132,26 @@ def test_hosted_desktop_runtime_rejects_missing_or_loopback_customer_agents(
         )
 
 
-def test_ibkr_desktop_factory_uses_native_host_port_and_client_id(monkeypatch):
-    captured = {}
-
-    class FakeIBKRAdapter:
-        def __init__(self, *, host, port, client_id):
-            captured.update(host=host, port=port, client_id=client_id)
-
-    monkeypatch.delenv("RENDER_SERVICE_ID", raising=False)
-    monkeypatch.setattr(
-        provider_service_module,
-        "load_optional_provider_adapter",
-        lambda **_kwargs: FakeIBKRAdapter,
-    )
-
-    result = _service()._resolve_desktop_adapter(
-        provider="interactive_brokers",
-        environment="live",
-        credentials={"host": "192.0.2.10", "port": "7497", "client_id": "23"},
-    )
-
-    assert isinstance(result, FakeIBKRAdapter)
-    assert captured == {
-        "host": "192.0.2.10",
-        "port": 7497,
-        "client_id": 23,
-    }
+@pytest.mark.parametrize(
+    "provider",
+    [
+        "Interactive Brokers",
+        "interactive_brokers",
+        "IBKR",
+        "IBKR Gateway",
+        "IBKR Desktop",
+        "Interactive Brokers Desktop",
+        "TWS",
+        "Trader Workstation",
+    ],
+)
+def test_ibkr_is_rejected_by_desktop_factory_and_owned_by_gateway(provider):
+    with pytest.raises(ValueError, match="owned by the Gateway Engine"):
+        _service()._resolve_desktop_adapter(
+            provider=provider,
+            environment="live",
+            credentials={"host": "192.0.2.10", "port": "7497", "client_id": "23"},
+        )
 
 
 def test_desktop_test_opens_native_session_verifies_and_always_disconnects(monkeypatch):
@@ -198,8 +192,8 @@ def test_desktop_test_opens_native_session_verifies_and_always_disconnects(monke
 
     result = service.test_desktop_connection(
         workspace_id=41,
-        provider="Interactive Brokers",
-        connection_name="Test IBKR",
+        provider="cTrader",
+        connection_name="Test cTrader",
         environment="live",
         synchronization_profile="institutional",
         evidence_categories=["accounts", "positions"],
@@ -209,7 +203,7 @@ def test_desktop_test_opens_native_session_verifies_and_always_disconnects(monke
     assert result.success is True
     assert events[0] == "connect"
     assert events[1][0] == "verify"
-    assert events[1][1]["expected_provider"] == "Interactive Brokers"
+    assert events[1][1]["expected_provider"] == "cTrader"
     assert events[-1] == "disconnect"
     assert provider.connected is False
     assert result.synchronization == "sync"
@@ -300,7 +294,7 @@ def test_grpc_adapter_marks_connected_only_after_channel_handshake(monkeypatch):
     assert adapter.is_connected is False
 
 
-def test_desktop_bridge_catalogue_covers_all_eleven_advertised_providers():
+def test_desktop_bridge_catalogue_covers_only_desktop_providers():
     from app.services.provider_connections.desktop_bridge_provisioning import (
         DESKTOP_BRIDGE_DEFINITIONS,
         DesktopConnectionMode,
@@ -316,16 +310,13 @@ def test_desktop_bridge_catalogue_covers_all_eleven_advertised_providers():
         "multicharts",
         "quantower",
         "ctrader",
-        "interactive brokers",
         "tradestation",
         "trading technologies",
     }
     assert set(DESKTOP_BRIDGE_DEFINITIONS) == expected
+    with pytest.raises(ValueError, match="Unsupported desktop provider"):
+        get_bridge_definition("IBKR")
 
-    assert get_bridge_definition("IBKR").provider == "Interactive Brokers"
-    assert get_bridge_definition("TWS").provider == "Interactive Brokers"
-    assert get_bridge_definition("IBKR Gateway").provider == "Interactive Brokers"
-    assert get_bridge_definition("Interactive Brokers Gateway").provider == "Interactive Brokers"
     assert get_bridge_definition("Trade Station").provider == "TradeStation"
     assert get_bridge_definition("TT").provider == "Trading Technologies"
     assert get_bridge_definition("SierraChart").provider == "Sierra Chart"
