@@ -87,6 +87,8 @@ assert.equal(
 // An exact claim-scoped Operating grant and matching independently approved
 // action are accepted for this claim only.
 const resourceGrant = authorization({
+  domain_access: { claim_operations: "no_access" },
+  elevated_actions: [],
   resource_scoped_actions: [
     ["claim_operations", "approve", "claim", "claim", "62"],
   ],
