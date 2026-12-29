@@ -119,14 +119,11 @@ function Table({ headers, children }: { headers: string[]; children: React.React
 
     const cells = Children.map(row.props.children, (cell, index) => {
       if (!isValidElement<{ className?: string; children?: React.ReactNode }>(cell)) return cell;
-      const originalClassName = (cell.props.className || "")
-        .replace(/\\bpx-\\d+\\b/g, "")
-        .replace(/\\bpy-\\d+\\b/g, "")
-        .replace(/\\bwhitespace-nowrap\\b/g, "");
+      const originalClassName = cell.props.className || "";
       const label = headers[index] || "Action";
 
       return cloneElement(cell, {
-        className: originalClassName + " block min-w-0 whitespace-normal break-words px-0 py-1 xl:table-cell xl:align-top xl:px-4 xl:py-3",
+        className: originalClassName + " block min-w-0 !whitespace-normal break-words !px-0 !py-1 xl:table-cell xl:align-top xl:!px-4 xl:!py-3",
         children: (
           <>
             <span className="mb-1 block text-[9px] font-bold uppercase tracking-[0.1em] text-slate-400 xl:hidden">{label}</span>
