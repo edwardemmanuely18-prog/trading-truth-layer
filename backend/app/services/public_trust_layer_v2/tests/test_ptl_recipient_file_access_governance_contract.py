@@ -431,3 +431,25 @@ def test_approver_attested_sql_guards_are_workspace_scoped_for_request_grant_and
         assert "attestation.evidence_version=rr.version_number" in function
         assert "attestation.evidence_sha256=rr.evidence_sha256" in function
         assert "workspace_id=1" not in function
+
+
+def test_recipient_redemption_diagnostic_migration_returns_only_internal_denial_codes():
+    sql_path = BACKEND_ROOT / "app/services/public_trust_layer_v2/sql/041_ptl_recipient_redemption_diagnostic_codes_apply.sql"
+    source = sql_path.read_text()
+    service = (BACKEND_ROOT / "app/services/public_trust_layer_v2/services/recipient_file_access_service.py").read_text()
+
+    expected_codes = (
+        "CALLER_OR_CREDENTIAL_FORMAT_INVALID",
+        "TOKEN_DIGEST_NOT_FOUND",
+        "GRANT_TERMINAL_OR_EXPIRED",
+        "REQUEST_NOT_DIRECT_AUTHORIZED",
+        "RECIPIENT_REFERENCE_OR_ATTESTATION_MISMATCH",
+        "GRANT_REDEMPTION_RACE",
+    )
+    for code in expected_codes:
+        assert code in source
+    assert "ttl_ptl_file_access_definer" in source
+    assert "SECURITY DEFINER" not in source  # Function retains SECURITY DEFINER from its canonical definition.
+    assert "logger.warning(\"PTL recipient redemption rejected: reason=%s\"" in service
+    assert "recipient_file_token" not in source.split("COMMENT ON FUNCTION", 1)[1]
+    assert "raw_token" not in source
