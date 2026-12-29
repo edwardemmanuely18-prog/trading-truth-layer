@@ -1,7 +1,7 @@
 """ECB publication calendar and freshness policy.
 
 The ECB reference-rate publication calendar follows TARGET operating days.
-Publication is normally available around 16:00 Europe/Frankfurt time; a
+Publication is normally available around 16:00 Europe/Berlin time; a
 30-minute buffer avoids racing the daily publication.
 """
 from __future__ import annotations
@@ -9,7 +9,7 @@ from __future__ import annotations
 from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-ECB_TIMEZONE = ZoneInfo("Europe/Frankfurt")
+ECB_TIMEZONE = ZoneInfo("Europe/Berlin")
 ECB_PUBLICATION_CUTOFF = time(16, 30)
 
 
