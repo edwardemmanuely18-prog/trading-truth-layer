@@ -1,0 +1,22 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
+const shell = read("../src/components/platform-owner/PlatformOwnerControlCentreShell.tsx");
+const view = read("../src/components/platform-owner/PlatformOwnerControlCentre.tsx");
+const api = read("../src/lib/platform-owner-control-api.ts");
+
+assert.match(shell, /getPlatformOwnerAccess/);
+assert.match(shell, /Restricted platform area/);
+assert.match(shell, /Read-only control plane/);
+assert.match(shell, /workspace 1 founder record/);
+assert.match(shell, /MFA/);
+assert.match(view, /getPlatformOwnerOverview/);
+assert.match(view, /listPlatformOwnerUsers/);
+assert.match(view, /listPlatformOwnerWorkspaces/);
+assert.match(view, /listPlatformOwnerSubscriptions/);
+assert.match(view, /timeZone:\s*"UTC"/);
+assert.match(view, /UTC/);
+assert.match(view, /workspace baseline/);
+assert.doesNotMatch(view, /password_hash|token_hash|paddle_subscription_id|stripe_customer_id|ip_address|user_agent/i);
+assert.match(api, /cache:\s*"no-store"/);
