@@ -531,7 +531,7 @@ def diagnostics(
     elif certified_groups > 0:
         certification_status = "partial"
     else:
-        certification_status = "not_certified"
+        certification_status = "not_recorded"
 
     current_workspace_connections = sum_connections("configured_connections")
     current_workspace_healthy = sum_connections("healthy_connections")
