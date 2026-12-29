@@ -491,7 +491,7 @@ def diagnostics(
         runtime_registered = bool(runtime_check.get("registered"))
         runtime_healthy = bool(runtime_check.get("healthy"))
         if configured == 0:
-            workspace_status = "not_registered"
+            workspace_status = "not_configured"
         elif (
             connected >= configured
             and healthy_connections >= configured
@@ -534,7 +534,7 @@ def diagnostics(
     elif certified_groups > 0:
         certification_status = "partial"
     else:
-        certification_status = "not_recorded"
+        certification_status = "not_certified"
 
     if active_synchronizations > 0:
         synchronization_status = "running"
@@ -604,7 +604,7 @@ def diagnostics(
         "healthy": sum(status in {"healthy", "success", "ready"} for status in statuses),
         "degraded": sum(status in {"degraded", "partial", "attention"} for status in statuses),
         "unhealthy": sum(status in {"unhealthy", "failed", "error"} for status in statuses),
-        "informational": sum(status in {"running", "configured", "not_registered", "not_applicable"} for status in statuses),
+        "informational": sum(status in {"running", "configured", "not_configured", "not_registered", "not_applicable", "not_certified"} for status in statuses),
         "not_recorded": sum(status == "not_recorded" for status in statuses),
         "unknown": sum(status == "unknown" for status in statuses),
     }
