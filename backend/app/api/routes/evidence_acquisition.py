@@ -316,7 +316,6 @@ def sources(
     projection = _workspace_projection(workspace_id, service=service, db=db)
     connections = projection.get("workspace_connections", [])
     definitions = projection.get("provider_definitions", [])
-
     def normalized_engine(value: Any) -> str:
         key = str(value or "").strip().lower().replace("-", "_").replace(" ", "_")
         return {
@@ -435,7 +434,222 @@ def diagnostics(
     service: EvidenceAcquisitionService = Depends(get_evidence_acquisition_service),
     db: Session = Depends(get_db),
 ):
-    return service.diagnostics()
+    # The runtime snapshot is process-local. Compose it with the same
+    # authorized, read-only workspace projection used by Overview and Sources
+    # so saved connection and synchronization activity is not shown as UNKNOWN.
+    snapshot = service.diagnostics()
+    projection = _workspace_projection(workspace_id, service=service, db=db)
+    connections = projection.get("workspace_connections", [])
+
+    def sum_connections(field: str) -> int:
+        return sum(int(row.get(field) or 0) for row in connections)
+
+    configured_rows = [
+        row for row in connections
+        if int(row.get("configured_connections") or 0) > 0
+    ]
+    certified_rows = [row for row in configured_rows if bool(row.get("certified"))]
+    configured_groups = len(configured_rows)
+    certified_groups = len(certified_rows)
+
+    synchronization_attempts = sum_connections("synchronization_count")
+    successful_synchronizations = sum_connections("successful_synchronizations")
+    failed_synchronizations = sum_connections("failed_synchronizations")
+    active_synchronizations = sum_connections("synchronizing_connections")
+    latest_synchronization_values = [
+        row.get("latest_synchronization")
+        for row in connections
+        if row.get("latest_synchronization")
+    ]
+    latest_synchronization = max(
+        latest_synchronization_values,
+        key=lambda value: str(value),
+        default=None,
+    )
+
+    runtime_engine_checks = {
+        str(row.get("engine") or ""): row
+        for row in snapshot.get("engine_checks", [])
+    }
+    workspace_engine_checks: list[dict[str, Any]] = []
+    for bucket, title in (
+        ("desktop", "Desktop Trading Engine"),
+        ("gateway", "Gateway Engine"),
+        ("financial", "Financial Engine"),
+    ):
+        engine_rows = [
+            row for row in connections
+            if _engine_bucket(row.get("engine")) == bucket
+        ]
+        configured = sum(int(row.get("configured_connections") or 0) for row in engine_rows)
+        connected = sum(int(row.get("connected_connections") or 0) for row in engine_rows)
+        healthy_connections = sum(int(row.get("healthy_connections") or 0) for row in engine_rows)
+        verified = sum(int(row.get("verified_connections") or 0) for row in engine_rows)
+        failed = sum(int(row.get("failed_connections") or 0) for row in engine_rows)
+        runtime_check = runtime_engine_checks.get(bucket, {})
+        runtime_registered = bool(runtime_check.get("registered"))
+        runtime_healthy = bool(runtime_check.get("healthy"))
+        if configured == 0:
+            workspace_status = "not_configured"
+        elif failed >= configured:
+            workspace_status = "unhealthy"
+        elif failed > 0:
+            workspace_status = "degraded"
+        elif (
+            connected >= configured
+            and healthy_connections >= configured
+            and verified >= configured
+        ):
+            workspace_status = "healthy"
+        elif connected > 0 or healthy_connections > 0 or verified > 0:
+            workspace_status = "degraded"
+        else:
+            workspace_status = "configured"
+
+        workspace_engine_checks.append({
+            "engine": bucket,
+            "component": title,
+            # Workspace status is derived only from persisted connection rows.
+            # Process-local engine registration is exposed independently.
+            "status": workspace_status,
+            "registered": runtime_registered,
+            "runtime_healthy": runtime_healthy,
+            "runtime_status": (
+                "healthy" if runtime_registered and runtime_healthy
+                else "attention" if runtime_registered
+                else "not_registered"
+            ),
+            "configured_connections": configured,
+            "connected_connections": connected,
+            "healthy_connections": healthy_connections,
+            "verified_connections": verified,
+            "failed_connections": failed,
+            "detail": (
+                f"{configured} configured, {connected} connected, "
+                f"{verified} verified, {healthy_connections} healthy and {failed} failed workspace connections. "
+                f"Process runtime: {'registered and healthy' if runtime_registered and runtime_healthy else 'registered but needs attention' if runtime_registered else 'not registered'}."
+            ),
+        })
+
+    if configured_groups == 0:
+        certification_status = "not_applicable"
+    elif certified_groups == configured_groups:
+        certification_status = "healthy"
+    elif certified_groups > 0:
+        certification_status = "partial"
+    else:
+        certification_status = "not_recorded"
+
+    current_workspace_connections = sum_connections("configured_connections")
+    current_workspace_healthy = sum_connections("healthy_connections")
+    current_workspace_verified = sum_connections("verified_connections")
+    current_workspace_failed = sum_connections("failed_connections")
+    successful_synchronization_coverage = sum(
+        1
+        for row in configured_rows
+        if int(row.get("successful_synchronizations") or 0) > 0
+    )
+    if active_synchronizations > 0:
+        synchronization_status = "running"
+    elif synchronization_attempts == 0:
+        synchronization_status = "not_recorded"
+    elif (
+        current_workspace_connections > 0
+        and current_workspace_healthy >= current_workspace_connections
+        and current_workspace_verified >= current_workspace_connections
+        and current_workspace_failed == 0
+        and successful_synchronization_coverage >= configured_groups
+    ):
+        # Historical failed attempts remain visible in the detail, but a
+        # complete successful retry with all current connections healthy and
+        # verified is the current workspace posture.
+        synchronization_status = "healthy"
+    elif failed_synchronizations > 0 and successful_synchronizations > 0:
+        synchronization_status = "degraded"
+    elif failed_synchronizations > 0:
+        synchronization_status = "unhealthy"
+    elif successful_synchronizations > 0:
+        synchronization_status = "healthy"
+    else:
+        synchronization_status = "not_recorded"
+
+    workspace_health_checks = [
+        {
+            "component": "Runtime",
+            "status": str(snapshot.get("runtime_health") or "unknown"),
+            "checked_at": snapshot.get("last_health_check"),
+            "detail": f"Evidence Acquisition API process is {snapshot.get('runtime_state') or 'not reported'}.",
+        },
+        {
+            "component": "Certification",
+            "status": certification_status,
+            "checked_at": None,
+            "detail": (
+                f"{certified_groups} of {configured_groups} configured provider groups have a positive adapter certification record. "
+                "Connection verification and adapter certification are separate controls."
+                if configured_groups
+                else "No providers are configured in this workspace; adapter certification is not applicable."
+            ),
+        },
+        {
+            "component": "Synchronization",
+            "status": synchronization_status,
+            "checked_at": latest_synchronization,
+            "detail": (
+                f"{successful_synchronizations} successful and {failed_synchronizations} failed of "
+                f"{synchronization_attempts} persisted attempts; {active_synchronizations} currently synchronizing."
+            ),
+        },
+        *workspace_engine_checks,
+    ]
+
+    # Retain useful process-local health checks, but remove generic names that
+    # are now represented by the workspace-aware rows above.
+    replaced_components = {
+        "runtime", "certification", "synchronization",
+        "desktoptradingengine", "gatewayengine", "financialengine",
+    }
+    for check in snapshot.get("health_checks", []):
+        component_key = "".join(
+            character for character in str(check.get("component") or "").lower()
+            if character.isalnum()
+        )
+        if component_key in replaced_components:
+            continue
+        workspace_health_checks.append({
+            **check,
+            "detail": "Additional process-local health-monitor check.",
+        })
+
+    statuses = [str(row.get("status") or "unknown").lower() for row in workspace_health_checks]
+    snapshot["health_checks"] = workspace_health_checks
+    snapshot["health_check_counts"] = {
+        "total": len(statuses),
+        "healthy": sum(status in {"healthy", "success", "ready"} for status in statuses),
+        "degraded": sum(status in {"degraded", "partial", "attention"} for status in statuses),
+        "unhealthy": sum(status in {"unhealthy", "failed", "error"} for status in statuses),
+        "informational": sum(status in {"running", "configured", "not_configured", "not_registered", "not_applicable", "not_certified"} for status in statuses),
+        "not_recorded": sum(status == "not_recorded" for status in statuses),
+        "unknown": sum(status == "unknown" for status in statuses),
+    }
+    snapshot["workspace_summary"] = {
+        "configured_connections": sum_connections("configured_connections"),
+        "connected_connections": sum_connections("connected_connections"),
+        "healthy_connections": sum_connections("healthy_connections"),
+        "verified_connections": sum_connections("verified_connections"),
+        "failed_connections": sum_connections("failed_connections"),
+        "synchronization_attempts": synchronization_attempts,
+        "successful_synchronizations": successful_synchronizations,
+        "failed_synchronizations": failed_synchronizations,
+        "successful_synchronization_provider_group_coverage": successful_synchronization_coverage,
+        "active_synchronizations": active_synchronizations,
+        "latest_synchronization": latest_synchronization,
+        "configured_provider_groups": configured_groups,
+        "certified_provider_groups": certified_groups,
+    }
+    snapshot["workspace_engine_checks"] = workspace_engine_checks
+    snapshot["workspace_id"] = workspace_id
+    return snapshot
 
 
 @bridge_router.post(

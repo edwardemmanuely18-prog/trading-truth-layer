@@ -53,6 +53,12 @@ on:
       - "frontend/src/app/workspace/**/institutional-evidence-connectivity/**"
       - "frontend/src/components/institutional/**"
       - "frontend/src/lib/api.ts"
+      - "frontend/src/lib/evidence-acquisition-events.ts"
+      - "frontend/src/lib/evidence-acquisition-diagnostics-projection.ts"
+      - "frontend/src/lib/useEvidenceAcquisitionAutoRefresh.ts"
+      - "frontend/tests/evidenceAcquisitionDiagnosticsProjection.regression.ts"
+      - "frontend/tests/evidenceAcquisitionEvents.regression.ts"
+      - "frontend/package.json"
       - ".github/workflows/evidence-acquisition-regression.yml"
 
 permissions:
@@ -93,6 +99,7 @@ jobs:
         run: |
           python -m compileall -q \
             app/main.py \
+            app/api/routes/evidence_acquisition.py \
             app/api/routes/claim_operations_v2.py \
             app/services/evidence_registry_v2_service.py \
             app/services/evidence_registry_v2/persistence/database.py \
@@ -142,6 +149,12 @@ jobs:
 
       - name: Install frontend dependencies
         run: npm ci
+
+      - name: Run Evidence Acquisition diagnostics projection regression
+        run: npm run test:evidence-acquisition-diagnostics
+
+      - name: Run Evidence Acquisition mutation refresh regression
+        run: npm run test:evidence-acquisition-events
 
       - name: Build frontend
         run: npm run build

@@ -1,9 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 
 import Navbar from "@/components/Navbar";
+import { useEvidenceAcquisitionAutoRefresh } from "@/lib/useEvidenceAcquisitionAutoRefresh";
+import {
+  buildEvidenceAcquisitionHealthChecks,
+  summarizeEvidenceAcquisitionHealthChecks,
+} from "@/lib/evidence-acquisition-diagnostics-projection";
 import {
   getEvidenceAcquisitionDiagnostics,
   getEvidenceAcquisitionOverview,
@@ -42,10 +47,12 @@ function humanize(value: string | null | undefined): string {
 
 function toneFor(value: string | null | undefined): Tone {
   const state = String(value || "").trim().toLowerCase();
-  if (["healthy", "running", "ready", "success"].includes(state)) return "success";
-  if (["degraded", "attention", "warning", "unknown", "not_registered"].includes(state)) return "warning";
+  if (["healthy", "running", "ready", "success", "workspace_healthy"].includes(state)) return "success";
+  if (["degraded", "partial", "attention", "warning"].includes(state)) return "warning";
   if (["unhealthy", "failed", "error"].includes(state)) return "danger";
-  if (["registered", "connected"].includes(state)) return "info";
+  if (["registered", "connected", "workspace_configured", "configured", "verified"].includes(state)) return "info";
+  if (["not_configured", "not_registered", "not_applicable", "not_certified", "not_recorded"].includes(state)) return "neutral";
+  if (state === "unknown") return "warning";
   return "neutral";
 }
 
@@ -98,8 +105,19 @@ export default function EvidenceAcquisitionDiagnosticsPage() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const refreshInProgress = useRef(false);
+  const refreshQueued = useRef(false);
+  const requestSequence = useRef(0);
+  const loadRef = useRef<(quiet?: boolean) => Promise<void>>(async () => undefined);
 
   const load = useCallback(async (quiet = false) => {
+    if (refreshInProgress.current) {
+      refreshQueued.current = true;
+      return;
+    }
+    refreshInProgress.current = true;
+    const requestId = ++requestSequence.current;
+    const requestedWorkspaceId = workspaceId;
     if (quiet) setRefreshing(true);
     else setLoading(true);
     setError(null);
@@ -108,24 +126,48 @@ export default function EvidenceAcquisitionDiagnosticsPage() {
         getEvidenceAcquisitionDiagnostics(workspaceId),
         getEvidenceAcquisitionOverview(workspaceId),
       ]);
-      setDiagnostics(nextDiagnostics);
-      setOverview(nextOverview);
+      if (requestId === requestSequence.current && requestedWorkspaceId === workspaceId) {
+        setDiagnostics(nextDiagnostics);
+        setOverview(nextOverview);
+      }
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "The authorized diagnostics projection could not be loaded.");
+      if (requestId === requestSequence.current && requestedWorkspaceId === workspaceId) {
+        setError(caught instanceof Error ? caught.message : "The authorized diagnostics projection could not be loaded.");
+      }
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      refreshInProgress.current = false;
+      if (requestId === requestSequence.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
+      if (refreshQueued.current) {
+        refreshQueued.current = false;
+        void loadRef.current(true);
+      }
     }
   }, [workspaceId]);
 
   useEffect(() => {
+    loadRef.current = load;
+  }, [load]);
+
+  useEffect(() => {
+    requestSequence.current += 1;
     if (!Number.isSafeInteger(workspaceId) || workspaceId < 1) {
       setError("A valid workspace could not be identified.");
       setLoading(false);
       return;
     }
+    setDiagnostics(null);
+    setOverview(null);
+    setLoading(true);
+    setError(null);
     void load();
   }, [workspaceId, load]);
+
+  useEvidenceAcquisitionAutoRefresh(workspaceId, () => {
+    void load(true);
+  });
 
   const catalogueByEngine = useMemo(() => {
     const rows = overview?.provider_definitions ?? [];
@@ -136,7 +178,14 @@ export default function EvidenceAcquisitionDiagnosticsPage() {
     };
   }, [overview]);
 
-  const healthCounts = diagnostics?.health_check_counts;
+  const healthChecks = useMemo(
+    () => buildEvidenceAcquisitionHealthChecks(diagnostics),
+    [diagnostics],
+  );
+  const healthCounts = useMemo(
+    () => summarizeEvidenceAcquisitionHealthChecks(healthChecks),
+    [healthChecks],
+  );
   const bridge = diagnostics?.bridge;
 
   if (loading && !diagnostics) {
@@ -200,8 +249,31 @@ export default function EvidenceAcquisitionDiagnosticsPage() {
         <section className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           <MetricCard label="Registered engines" value={count(diagnostics?.registered_engines)} detail={count(diagnostics?.running_engines) + " engines currently running in this process."} accent="blue" />
           <MetricCard label="Runtime providers" value={count(diagnostics?.registered_providers)} detail="Process-local provider registry records, not catalogue identities." accent="teal" />
-          <MetricCard label="Active connections" value={count(diagnostics?.active_connections)} detail="Runtime provider records reporting active connections." />
+          <MetricCard label="Runtime active connections" value={count(diagnostics?.active_connections)} detail="Process-local runtime records; workspace totals are shown below." />
           <MetricCard label="Process sync jobs" value={count(diagnostics?.synchronization_jobs)} detail="Current runtime coordinator jobs, not historical workspace attempts." accent="violet" />
+        </section>
+
+        <section className="mt-5">
+          <div className="mb-3">
+            <p className="text-[9px] font-bold uppercase tracking-[0.18em] text-slate-400">Persisted workspace operations</p>
+            <h2 className="mt-1 text-base font-semibold tracking-tight text-slate-950">Provider connection and synchronization coverage</h2>
+            <p className="mt-1 text-xs leading-5 text-slate-500">Workspace-scoped persisted totals. These are separate from process-local runtime and coordinator counters above.</p>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <MetricCard label="Configured connections" value={count(diagnostics?.workspace_summary?.configured_connections)} detail="Saved provider connection records in this workspace." accent="blue" />
+            <MetricCard label="Connected" value={count(diagnostics?.workspace_summary?.connected_connections)} detail="Persisted connections currently reporting connected." accent="teal" />
+            <MetricCard label="Healthy" value={count(diagnostics?.workspace_summary?.healthy_connections)} detail="Connections with a persisted healthy state." />
+            <MetricCard label="Verified" value={count(diagnostics?.workspace_summary?.verified_connections)} detail="Connections with a successful verification result." accent="violet" />
+            <MetricCard label="Sync attempts" value={count(diagnostics?.workspace_summary?.synchronization_attempts)} detail="All recorded workspace synchronization attempts." />
+            <MetricCard label="Successful syncs" value={count(diagnostics?.workspace_summary?.successful_synchronizations)} detail={count(diagnostics?.workspace_summary?.successful_synchronization_provider_group_coverage) + " configured provider groups with a successful sync."} accent="teal" />
+            <MetricCard label="Failed syncs" value={count(diagnostics?.workspace_summary?.failed_synchronizations)} detail="Historical failed attempts remain visible after recovery." accent="violet" />
+            <MetricCard label="Active syncs" value={count(diagnostics?.workspace_summary?.active_synchronizations)} detail="Workspace connections currently synchronizing." />
+          </div>
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-[10px] text-slate-500">
+            <span>Configured provider groups / {count(diagnostics?.workspace_summary?.configured_provider_groups)}</span>
+            <span>Certified provider groups / {count(diagnostics?.workspace_summary?.certified_provider_groups)}</span>
+            <span>Latest synchronization / {dateLabel(diagnostics?.workspace_summary?.latest_synchronization)}</span>
+          </div>
         </section>
 
         <section className="mt-7">
@@ -213,6 +285,7 @@ export default function EvidenceAcquisitionDiagnosticsPage() {
           <div className="grid gap-3 lg:grid-cols-3">
             {ENGINES.map((engine) => {
               const check = diagnostics?.engine_checks.find((item) => item.engine === engine.key);
+              const workspaceCheck = diagnostics?.workspace_engine_checks?.find((item) => item.engine === engine.key);
               const summary = overview?.engines[engine.key];
               const engineRows = (overview?.provider_definitions ?? []).filter((item) => {
                 const normalized = item.engine.toLowerCase();
@@ -227,7 +300,7 @@ export default function EvidenceAcquisitionDiagnosticsPage() {
                       <p className="text-[9px] font-bold uppercase tracking-[0.15em] text-slate-400">Acquisition engine</p>
                       <h3 className="mt-1 text-sm font-semibold text-slate-950">{engine.title}</h3>
                     </div>
-                    <StatusPill label={humanize(check?.status)} tone={toneFor(check?.status)} />
+                    <StatusPill label={humanize(workspaceCheck?.status ?? check?.status)} tone={toneFor(workspaceCheck?.status ?? check?.status)} />
                   </div>
                   <p className="mt-2 min-h-8 text-[10px] leading-4 text-slate-500">{engine.description}</p>
                   <div className="mt-4 grid grid-cols-2 gap-2">
@@ -242,8 +315,9 @@ export default function EvidenceAcquisitionDiagnosticsPage() {
                     <MiniMetric label="Evidence packages" value={count(summary?.evidence_packages)} />
                   </div>
                   <div className="mt-3 flex flex-wrap gap-2 border-t border-slate-100 pt-3">
-                    <StatusPill label={check?.registered ? "Engine registered" : "Engine not registered"} tone={check?.registered ? "success" : "neutral"} />
+                    <StatusPill label={check?.registered ? "Runtime registered" : "Runtime not registered"} tone={check?.registered ? "success" : "neutral"} />
                     <StatusPill label={summary?.entitled ? "Workspace entitled" : "Entitlement not confirmed"} tone={summary?.entitled ? "info" : "neutral"} />
+                    {workspaceCheck?.detail ? <p className="w-full text-[9px] leading-4 text-slate-500">{workspaceCheck.detail}</p> : null}
                   </div>
                 </article>
               );
@@ -282,6 +356,9 @@ export default function EvidenceAcquisitionDiagnosticsPage() {
               <MiniMetric label="Healthy" value={count(healthCounts?.healthy)} />
               <MiniMetric label="Degraded" value={count(healthCounts?.degraded)} />
               <MiniMetric label="Unhealthy" value={count(healthCounts?.unhealthy)} />
+              <MiniMetric label="Informational" value={count(healthCounts?.informational)} />
+              <MiniMetric label="Not recorded" value={count(healthCounts?.not_recorded)} />
+              <MiniMetric label="Unknown" value={count(healthCounts?.unknown)} />
             </div>
             <div className="mt-4 flex flex-wrap gap-2 text-[9px] text-slate-500">
               <span>Started / {dateLabel(diagnostics?.started_at)}</span>
@@ -299,17 +376,18 @@ export default function EvidenceAcquisitionDiagnosticsPage() {
             <div className="overflow-x-auto">
               <table className="min-w-[700px] w-full text-left">
                 <thead className="bg-slate-50">
-                  <tr>{["Component", "Status", "Last checked"].map((item) => <th key={item} className="px-3 py-2.5 text-[9px] font-bold uppercase tracking-[0.12em] text-slate-500">{item}</th>)}</tr>
+                  <tr>{["Component", "Status", "Details", "Last checked"].map((item) => <th key={item} className="px-3 py-2.5 text-[9px] font-bold uppercase tracking-[0.12em] text-slate-500">{item}</th>)}</tr>
                 </thead>
                 <tbody>
-                  {(diagnostics?.health_checks ?? []).map((check) => (
+                  {healthChecks.map((check) => (
                     <tr key={check.component} className="border-t border-slate-100">
                       <td className="px-3 py-3 text-xs font-semibold text-slate-900">{humanize(check.component)}</td>
                       <td className="px-3 py-3"><StatusPill label={humanize(check.status)} tone={toneFor(check.status)} /></td>
+                      <td className="max-w-[620px] px-3 py-3 text-[10px] leading-5 text-slate-600">{check.detail ?? "Process-local health monitor status."}</td>
                       <td className="px-3 py-3 text-xs text-slate-600">{dateLabel(check.checked_at)}</td>
                     </tr>
                   ))}
-                  {!diagnostics?.health_checks.length ? <tr><td colSpan={3} className="px-4 py-10 text-center text-xs text-slate-500">The runtime has not recorded component health checks yet.</td></tr> : null}
+                  {healthChecks.length === 0 ? <tr><td colSpan={4} className="px-4 py-10 text-center text-xs text-slate-500">The runtime has not recorded component health checks yet.</td></tr> : null}
                 </tbody>
               </table>
             </div>

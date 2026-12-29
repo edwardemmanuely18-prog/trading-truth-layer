@@ -6,6 +6,10 @@ const ACTIVE_WORKSPACE_STORAGE_KEY = "ttl_active_workspace_id";
 
 import { shouldCoalesceApiGet } from "./iis-actor-session-request-policy";
 import { classifyUnexpectedApiResponse } from "./api-response-diagnostics";
+import {
+  getWorkspaceEvidenceUpdateFromRequest,
+  publishWorkspaceEvidenceUpdatedFromRequest,
+} from "./evidence-acquisition-events";
 import type {
     WorkspaceEntitlements,
 } from "./entitlements";
@@ -5338,14 +5342,47 @@ export interface EvidenceAcquisitionDiagnostics {
         component: string;
         status: string;
         checked_at: string | null;
+        detail?: string;
     }>;
     health_check_counts: {
         total: number;
         healthy: number;
         degraded: number;
         unhealthy: number;
+        informational?: number;
+        not_recorded?: number;
         unknown: number;
     };
+    workspace_id?: number;
+    workspace_summary?: {
+        configured_connections: number;
+        connected_connections: number;
+        healthy_connections: number;
+        verified_connections: number;
+        failed_connections?: number;
+        synchronization_attempts: number;
+        successful_synchronizations: number;
+        failed_synchronizations: number;
+        successful_synchronization_provider_group_coverage?: number;
+        active_synchronizations: number;
+        latest_synchronization?: string | null;
+        configured_provider_groups: number;
+        certified_provider_groups: number;
+    };
+    workspace_engine_checks?: Array<{
+        engine: "desktop" | "gateway" | "financial";
+        component: string;
+        status: string;
+        registered: boolean;
+        runtime_healthy: boolean;
+        runtime_status?: string;
+        configured_connections: number;
+        connected_connections: number;
+        healthy_connections: number;
+        verified_connections: number;
+        failed_connections?: number;
+        detail: string;
+    }>;
 }
 
 /* -----------------------------------------------------------
@@ -9158,10 +9195,12 @@ export async function apiFetch<T>(path: string, options?: RequestInit): Promise<
     const responseText = await res.text();
 
     try {
+      const isWorkspaceEvidenceMutation =
+        getWorkspaceEvidenceUpdateFromRequest(finalPath, requestMethod) !== null;
       const parsed = (
         responseText.trim()
           ? JSON.parse(responseText)
-          : isIISMutation
+          : isIISMutation || isWorkspaceEvidenceMutation
             ? null
             : JSON.parse(responseText)
       ) as T;
@@ -9180,6 +9219,7 @@ export async function apiFetch<T>(path: string, options?: RequestInit): Promise<
           workspace_id: getIISWorkspaceId(finalPath),
         });
       }
+      publishWorkspaceEvidenceUpdatedFromRequest(finalPath, requestMethod);
       return parsed;
     } catch (parseError) {
       if (parseError instanceof ApiError) throw parseError;
