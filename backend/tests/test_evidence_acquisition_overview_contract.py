@@ -152,7 +152,7 @@ def _zero_evidence_db():
     return db
 
 
-def test_readonly_overview_exposes_all_17_supported_identities_without_inventing_runtime_or_connections(monkeypatch):
+def test_readonly_overview_exposes_all_16_supported_identities_without_inventing_runtime_or_connections(monkeypatch):
     from app.services.evidence_acquisition.service import EvidenceAcquisitionService
 
     monkeypatch.setattr(
@@ -165,13 +165,13 @@ def test_readonly_overview_exposes_all_17_supported_identities_without_inventing
     projection = service.overview_sources_readonly(41, db=_zero_evidence_db())
     definitions = projection["provider_definitions"]
 
-    assert len(definitions) == 17
+    assert len(definitions) == 16
     counts = {
         engine: sum(item["engine"] == engine for item in definitions)
         for engine in ("desktop_trading", "gateway", "financial")
     }
     assert counts == {
-        "desktop_trading": 11,
+        "desktop_trading": 10,
         "gateway": 5,
         "financial": 1,
     }

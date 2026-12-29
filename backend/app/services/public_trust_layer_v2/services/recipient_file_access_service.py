@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 import secrets
 from datetime import datetime, timedelta, timezone
@@ -32,6 +33,9 @@ from app.services.public_report_verification_v2.report_publication_approval impo
     _load_review,
     _status_from_events,
 )
+
+
+logger = logging.getLogger(__name__)
 
 
 class PTLFileAccessError(RuntimeError):
@@ -350,6 +354,12 @@ def consume_file_access_token(
             return None
         row = value if isinstance(value, dict) else json.loads(value)
         if not isinstance(row, dict):
+            db.rollback()
+            return None
+        denial_code = row.get("_ptl_denial_code")
+        if denial_code:
+            # Internal, non-sensitive reason only. Never log the token or its digest.
+            logger.warning("PTL recipient redemption rejected: reason=%s", str(denial_code))
             db.rollback()
             return None
         # Deliberately leave this transaction open. The caller must establish
