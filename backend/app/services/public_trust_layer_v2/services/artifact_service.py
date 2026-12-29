@@ -30,7 +30,15 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.rls_context import attach_verified_workspace_rls_context
 from app.models.audit_event import AuditEvent
-from app.models.public_trust_layer_v2 import PTLArtifactV2, PTLSubjectV2
+from app.models.public_trust_layer_v2 import (
+    PTLArtifactV2,
+    PTLPublicationSnapshotV2,
+    PTLPublicationV2,
+    PTLPublicationDisclosureSnapshotV2,
+    PTLPublicationApprovalV2,
+    PTLSubjectRelationshipV2,
+    PTLSubjectV2,
+)
 from app.schemas.ptl_artifacts_v2 import PTLArtifactCreate
 from app.services.claim_operations_v2 import ClaimOperationsService
 from app.services.public_trust_layer_v2.services.public_claims_service import (
@@ -38,6 +46,7 @@ from app.services.public_trust_layer_v2.services.public_claims_service import (
     _locate_public_verification_records,
     _project_public_claim,
     _snapshot_public_claim_projections,
+    get_public_claim_cei_detail,
 )
 from app.services.public_trust_layer_v2.services.investigation_disclosure_handoff_service import (
     PTLIISHandoffIntegrityNotEstablished,
@@ -55,6 +64,9 @@ from app.services.reporting_v2.contracts.report_blocks import (
 from app.services.reporting_v2.contracts.report_document import ReportDocument
 from app.services.reporting_v2.contracts.report_metadata import ReportMetadata, ReportAudience, ReportClassification
 from app.services.reporting_v2.contracts.report_sections import ReportSection
+from app.services.public_trust_layer_v2.services.claim_analytical_report_modules import (
+    build_claim_analytical_sections,
+)
 from app.services.reporting_v2.contracts.source_lineage import SourceLineage, SourceReference, MethodReference
 from app.services.reporting_v2.renderers.pdf_renderer import PDFRenderer, PDFRendererRuntimeError
 from app.services.reporting_v2.renderers.reportlab_allocator_renderer import ReportLabAllocatorPDFRenderer
@@ -84,6 +96,7 @@ from app.services.public_trust_layer_v2.services.trust_intelligence_disclosure_s
     PTLTrustIntelligenceSourceUnavailable,
     get_public_claim_trust_intelligence_disclosure,
 )
+from app.services.public_trust_layer_v2.domain.snapshot import canonical_snapshot_sha256
 from app.services.public_trust_layer_v2.services.historical_profile_intelligence_service import (
     PTLHistoricalIntelligenceNotFound,
     PTLHistoricalIntelligenceSourceUnavailable,
@@ -525,6 +538,7 @@ def _clean_source_claim(*, db: Session, ucs: ClaimOperationsService, workspace_i
             "version_number": version_number,
             "name": claim.specification.name,
             "claim_type": _enum(claim.specification.claim_type),
+            "pillar_number": getattr(claim.specification, "pillar_number", None),
             "purpose": claim.specification.purpose,
             "institutional_question": claim.specification.institutional_question,
             "claim_hash": getattr(claim.lineage, "claim_hash", None),
@@ -576,6 +590,7 @@ def _clean_source_claim(*, db: Session, ucs: ClaimOperationsService, workspace_i
         "claim_id": claim_id,
         "version_number": version_number,
         "claim_type": _enum(claim.specification.claim_type),
+        "pillar_number": getattr(claim.specification, "pillar_number", None),
         "claim_name": str(claim.specification.name),
     }
     _log_ptl_performance(
@@ -616,7 +631,16 @@ def _scope_text(scope: Mapping[str, Any]) -> list[str]:
     return rows
 
 
-def _claim_sections(context: Mapping[str, Any], *, include_evidence: bool, include_ti: bool = False, include_history: bool = False, prefix: str = "") -> list[ReportSection]:
+def _claim_sections(
+    context: Mapping[str, Any],
+    *,
+    include_evidence: bool,
+    include_ti: bool = False,
+    include_history: bool = False,
+    include_analytics: bool = False,
+    prefix: str = "",
+) -> list[ReportSection]:
+    """Build the common claim record, exact-version context and optional analytical modules."""
     claim = _mapping(context.get("public_claim"))
     definition = _mapping(claim.get("claim"))
     lifecycle = _mapping(claim.get("claim_lifecycle"))
@@ -631,44 +655,47 @@ def _claim_sections(context: Mapping[str, Any], *, include_evidence: bool, inclu
         f"Canonical TVS result version: {_semantic_text(verification.get('version'))}",
         f"TVS certificate reference: {certificate_id if verification.get('available') is True and certificate_id else 'No addressable canonical certificate record'}",
         f"TVS authority: {_semantic_text(verification.get('authority'), 'TVS')}",
-        "PTL artifact lifecycle: Generated Internal Preview; no expiry, external grant, publication or revocation event is created in this batch.",
+        "PTL artifact lifecycle: Generated Internal Preview; no publication, external grant or revocation event is created by report generation.",
     ]
     sections: list[ReportSection] = [
         ReportSection(section_id=f"{prefix}claim_identity", title="Claim identity and representation", blocks=(
-            ParagraphBlock(block_id="claim-name", text=str(definition.get("name") or context.get("claim_name") or "Canonical claim")),
-            ParagraphBlock(block_id="claim-purpose", text=str(definition.get("purpose") or "No purpose statement was supplied.")),
-            TableBlock(block_id="claim-meta", title="Canonical claim reference", columns=("Field", "Value"), rows=(
+            ParagraphBlock(block_id=f"{prefix}claim-name", text=str(definition.get("name") or context.get("claim_name") or "Canonical claim")),
+            ParagraphBlock(block_id=f"{prefix}claim-purpose", text=str(definition.get("purpose") or "No purpose statement was supplied.")),
+            TableBlock(block_id=f"{prefix}claim-meta", title="Canonical claim reference", columns=("Field", "Value"), rows=(
                 ("Claim number", definition.get("claim_number") or context.get("claim_number") or "Not supplied"),
                 ("Claim type", _semantic_table_value(definition.get("claim_type") or context.get("claim_type") or "Not supplied")),
+                ("Canonical pillar number", context.get("pillar_number") if context.get("pillar_number") is not None else "Not supplied"),
                 ("Claim version", definition.get("version") or context.get("version_number") or "Not supplied"),
+                ("Immutable claim hash", context.get("claim_hash") or "Not supplied"),
                 ("Lifecycle", _semantic_table_value(lifecycle.get("status") or "Not established")),
                 ("Visibility", _semantic_table_value(lifecycle.get("visibility") or "Not established")),
             )),
         )),
         ReportSection(section_id=f"{prefix}claim_scope", title="Declared claim scope and period", blocks=(
-            BulletListBlock(block_id="scope-list", items=tuple(_scope_text(scope))),
-            CalloutBlock(block_id="scope-observed", title="Observed evidence scope", text="Observed evidence scope is a separate canonical projection. It is not a replacement for the full declared claim scope.", tone="information"),
+            BulletListBlock(block_id=f"{prefix}scope-list", items=tuple(_scope_text(scope))),
+            CalloutBlock(block_id=f"{prefix}scope-observed", title="Observed evidence scope", text="Observed evidence scope is a separate canonical projection. It is not a replacement for the full declared claim scope.", tone="information"),
         )),
         ReportSection(section_id=f"{prefix}verification", title="Canonical verification context", blocks=(
-            BulletListBlock(block_id="verification-list", items=tuple(verification_lines)),
-            CalloutBlock(block_id="claim-specific", title="Claim-specific certificate semantics", text="This certificate/report concerns only the identified claim version and stated scope. It is not a general endorsement of the institution, its operations, compliance status or investment merit.", tone="warning"),
+            BulletListBlock(block_id=f"{prefix}verification-list", items=tuple(verification_lines)),
+            CalloutBlock(block_id=f"{prefix}claim-specific", title="Claim-specific certificate semantics", text="This certificate/report concerns only the identified claim version and stated scope. It is not a general endorsement of the institution, its operations, compliance status or investment merit.", tone="warning"),
         )),
         ReportSection(section_id=f"{prefix}methodology", title="Method and limitations", blocks=(
-            TableBlock(block_id="method-table", title="Declared verification method", columns=("Field", "Value"), rows=(
-                ("Engine", _semantic_table_value(context.get("method", {}).get("engine") or "Not supplied")),
-                ("Method version", _semantic_table_value(context.get("method", {}).get("version") or "Not supplied")),
-                ("Rules", ", ".join(format_semantic_label(item) for item in (context.get("method", {}).get("rules") or [])) or "Not supplied"),
-                ("Required reconciliations", ", ".join(format_semantic_label(item) for item in (context.get("method", {}).get("required_reconciliations") or [])) or "Not supplied"),
+            TableBlock(block_id=f"{prefix}method-table", title="Declared verification method", columns=("Field", "Value"), rows=(
+                ("Engine", _semantic_table_value(_mapping(context.get("method")).get("engine") or "Not supplied")),
+                ("Method version", _semantic_table_value(_mapping(context.get("method")).get("version") or "Not supplied")),
+                ("Rules", ", ".join(format_semantic_label(item) for item in (_mapping(context.get("method")).get("rules") or [])) or "Not supplied"),
+                ("Required reconciliations", ", ".join(format_semantic_label(item) for item in (_mapping(context.get("method")).get("required_reconciliations") or [])) or "Not supplied"),
             )),
-            BulletListBlock(block_id="method-limitations", items=tuple(
+            BulletListBlock(block_id=f"{prefix}method-limitations", items=tuple(
                 [_semantic_text(item, str(item)) for item in (verification.get("limitations") or [])[:20]]
                 or ["No additional canonical TVS limitations were supplied in the selected projection."]
             )),
         )),
     ]
+
     if include_evidence:
         sections.append(ReportSection(section_id=f"{prefix}evidence", title="Evidence basis and limitations", blocks=(
-            TableBlock(block_id="evidence-table", columns=("Evidence dimension", "Canonical projection"), rows=(
+            TableBlock(block_id=f"{prefix}evidence-table", columns=("Evidence dimension", "Canonical projection"), rows=(
                 ("Evidence count", basis.get("evidence_count") if basis.get("evidence_count") is not None else "Not supplied"),
                 ("Evidence type count", basis.get("evidence_type_count") if basis.get("evidence_type_count") is not None else "Not supplied"),
                 ("Source count", basis.get("source_count") if basis.get("source_count") is not None else "Not supplied"),
@@ -676,32 +703,129 @@ def _claim_sections(context: Mapping[str, Any], *, include_evidence: bool, inclu
                 ("Condition status", _semantic_table_value(basis.get("condition_status", "NOT_CLASSIFIED_BY_PTL"))),
             ), note="Evidence counts and coverage are source projections. PTL does not reclassify evidence condition or infer completeness from missing values."),
         )))
+
+        transparency = _mapping(context.get("evidence_transparency"))
+        if transparency:
+            source_context = _mapping(transparency.get("source_context"))
+            coverage = _mapping(transparency.get("coverage"))
+            observed_scope = _mapping(transparency.get("observed_evidence_scope"))
+            freshness = _mapping(transparency.get("freshness"))
+            disclosure = _mapping(transparency.get("disclosure"))
+            evidence_rows = (
+                ("Evidence reference candidates", source_context.get("evidence_reference_candidates", "Not supplied")),
+                ("References scanned", source_context.get("references_scanned", "Not supplied")),
+                ("Canonical registry records matched", source_context.get("canonical_registry_records_matched", "Not supplied")),
+                ("Records projected", source_context.get("records_projected", "Not supplied")),
+                ("Unscanned references", source_context.get("unscanned_reference_candidates", "Not supplied")),
+                ("Response-limit omissions", source_context.get("unprojected_records_due_to_response_limit", "Not supplied")),
+                ("Archived records withheld", source_context.get("archived_records_withheld", "Not supplied")),
+                ("Other lifecycle records withheld", source_context.get("other_lifecycle_records_withheld", "Not supplied")),
+                ("Resolution state", _semantic_table_value(source_context.get("resolution_state") or "NOT_ESTABLISHED")),
+                ("Coverage state", _semantic_table_value(coverage.get("status") or coverage.get("availability") or "NOT_ASSESSED_BY_CANONICAL_UPSTREAM")),
+                ("Freshness state", _semantic_table_value(freshness.get("status") or "NOT_ASSESSED_BY_CANONICAL_UPSTREAM")),
+                ("Observed evidence period", _json_safe(observed_scope.get("period")) or "Not supplied"),
+                ("Disclosure level", _semantic_table_value(disclosure.get("level") or "NOT_ESTABLISHED")),
+                ("External disclosure approval", _semantic_table_value(disclosure.get("status") or "NOT_ESTABLISHED")),
+            )
+            limitations = transparency.get("limitations") if isinstance(transparency.get("limitations"), list) else []
+            sections.append(ReportSection(section_id=f"{prefix}evidence_transparency", title="Evidence transparency and provenance boundaries", blocks=(
+                TableBlock(block_id=f"{prefix}evidence-transparency-table", title="Bounded source reconciliation", columns=("Dimension", "Canonical projection"), rows=evidence_rows,
+                    note="The reference scan and response projection are bounded. Counts do not establish completeness, evidence sufficiency, authenticity or claim truth."),
+                BulletListBlock(block_id=f"{prefix}evidence-transparency-limitations",
+                    items=tuple(_semantic_text(item, str(item)) for item in limitations[:16]) or (
+                        "Raw evidence payloads and source-native identifiers are not included.",
+                        "Coverage and freshness are reported only when supplied by the canonical upstream projection.",
+                    )),
+                CalloutBlock(block_id=f"{prefix}evidence-transparency-boundary", title="Disclosure boundary",
+                    text="This transparency section is an internal report projection. It does not expose raw evidence, grant source inspection, publish the PTL Profile or authorize external access.",
+                    tone="warning"),
+            )))
+
     if include_ti:
         ti = _mapping(context.get("trust_intelligence"))
-        state = ti.get("canonical_state") or ti.get("assessment_state") or ti.get("state") or "NOT_ESTABLISHED"
-        sections.append(ReportSection(section_id=f"{prefix}trust_intelligence", title="Trust Intelligence context", blocks=(
-            ParagraphBlock(block_id="ti-state", text=f"Approved Trust Intelligence disclosure state: {_semantic_text(state, 'Not established')}."),
-            BulletListBlock(block_id="ti-limitations", items=tuple(_semantic_text(item, str(item)) for item in (ti.get("limitations") or [])[:12]) or ("No additional approved Trust Intelligence limitation text was available in this projection.",)),
-            CalloutBlock(block_id="ti-owner", title="Canonical ownership", text="Trust Intelligence remains the authority for assessment state and methodology. This artifact presents the supplied projection and does not create a new score or assessment.", tone="information"),
+        assessment = _mapping(ti.get("assessment"))
+        coverage = _mapping(ti.get("coverage"))
+        score_disclosure = _mapping(ti.get("score_and_band_disclosure"))
+        ti_state = assessment.get("state") or "NOT_ESTABLISHED"
+        ti_rows = (
+            ("Canonical TI state", _semantic_table_value(ti_state)),
+            ("Confidence classification", _semantic_table_value(assessment.get("confidence") or "NOT_ESTABLISHED")),
+            ("Readiness", _semantic_table_value(assessment.get("readiness") or "NOT_ESTABLISHED")),
+            ("Stability", _semantic_table_value(assessment.get("stability") or "NOT_ESTABLISHED")),
+            ("Trend", _semantic_table_value(assessment.get("trend") or "NOT_ESTABLISHED")),
+            ("Required pillar count", coverage.get("required_pillar_count", "Not supplied")),
+            ("Represented pillar count", coverage.get("represented_pillar_count", "Not supplied")),
+            ("Stale pillar count", coverage.get("stale_pillar_count", "Not supplied")),
+            ("Missing pillar count", coverage.get("missing_pillar_count", "Not supplied")),
+            ("Methodology version", assessment.get("methodology_version") or "Not supplied"),
+            ("Snapshot contract", assessment.get("snapshot_contract_version") or "Not supplied"),
+            ("Score and band disclosure", _semantic_table_value(score_disclosure.get("status") or "WITHHELD_PENDING_EXPLICIT_DISCLOSURE_APPROVAL")),
+        )
+        ti_limitations = ti.get("limitations") if isinstance(ti.get("limitations"), list) else []
+        if ti.get("limitations_notice"):
+            ti_limitations = [*ti_limitations, ti.get("limitations_notice")]
+        sections.append(ReportSection(section_id=f"{prefix}trust_intelligence", title="Trust Intelligence context and disclosure boundary", blocks=(
+            TableBlock(block_id=f"{prefix}ti-context-table", title="Canonical Trust Intelligence state", columns=("Dimension", "Canonical projection"), rows=ti_rows,
+                note="Trust Intelligence owns its assessment and methodology. PTL does not synthesize or recalculate TI. Pillar representation is not substantive evidence sufficiency."),
+            BulletListBlock(block_id=f"{prefix}ti-limitations", items=tuple(_semantic_text(item, str(item)) for item in ti_limitations[:16]) or (
+                "No additional canonical Trust Intelligence limitations were supplied.",
+            )),
+            CalloutBlock(block_id=f"{prefix}ti-owner", title="Score, band and signals withheld",
+                text="Trust Intelligence score, band, confidence dimensions and detailed signals are not reproduced in this report unless separately authorized by explicit disclosure governance approval.",
+                tone="warning"),
         )))
+
     if include_history:
         history = _mapping(context.get("historical"))
-        summary = _mapping(history.get("summary"))
-        limitations = history.get("limitations") or []
-        sections.append(ReportSection(section_id=f"{prefix}history", title="Historical profile context", blocks=(
-            ParagraphBlock(block_id="history-status", text=f"Historical projection status: {_semantic_text(history.get('status'), 'Not established')}."),
-            BulletListBlock(block_id="history-summary", items=tuple(f"{format_semantic_label(key)}: {format_semantic_label(value) if isinstance(value, str) and re.fullmatch(r'[A-Za-z0-9]+(?:_[A-Za-z0-9]+)*', value) else value}" for key, value in list(summary.items())[:12]) if summary else ("No bounded historical summary was available.",)),
-            BulletListBlock(block_id="history-limitations", items=tuple(_semantic_text(item, str(item)) for item in limitations[:16]) or ("Historical limitations were not supplied.",)),
+        snapshot = _mapping(history.get("canonical_snapshot"))
+        time_axis = _mapping(history.get("time_axis"))
+        tracks = _mapping(history.get("tracks"))
+        register = _mapping(history.get("register"))
+        register_items = register.get("items") if isinstance(register.get("items"), list) else []
+        history_rows = []
+        for item in register_items[:60]:
+            item = _mapping(item)
+            history_rows.append((
+                _semantic_table_value(item.get("record_type") or "NOT_CLASSIFIED"),
+                str(item.get("title") or "Historical source observation")[:180],
+                str(item.get("effective_at") or item.get("observed_at") or item.get("timestamp") or "Not supplied")[:80],
+                str(item.get("source_domain") or item.get("source_type") or "Not supplied")[:80],
+                str(item.get("status") or item.get("availability") or "NOT_CLASSIFIED")[:80],
+            ))
+        history_rows = tuple(history_rows or (("NOT_SUPPLIED", "No historical records were projected", "Not supplied", "Not supplied", "NOT_ESTABLISHED"),))
+        track_rows = tuple(
+            (name.replace("_", " ").title(), _semantic_table_value(_mapping(value).get("status") or "NOT_ESTABLISHED"),
+             _mapping(value).get("record_count", _mapping(value).get("point_count", "Not supplied")))
+            for name, value in tracks.items()
+        ) or (("Historical tracks", "NOT_ESTABLISHED", "Not supplied"),)
+        history_notices = history.get("notices") if isinstance(history.get("notices"), list) else []
+        if history.get("interpretation_guardrails"):
+            for key, value in _mapping(history.get("interpretation_guardrails")).items():
+                history_notices.append(f"{key.replace('_', ' ').title()}: {value}")
+        sections.append(ReportSection(section_id=f"{prefix}history", title="Historical intelligence and temporal context", blocks=(
+            TableBlock(block_id=f"{prefix}history-provenance", title="Exact-version historical source", columns=("Field", "Value"), rows=(
+                ("Reconstructed from exact claim version", snapshot.get("reconstructed_from_exact_claim_version", False)),
+                ("Snapshot revision", snapshot.get("snapshot_revision_id") or "Not supplied"),
+                ("Provenance status", _semantic_table_value(snapshot.get("provenance_status") or "NOT_ESTABLISHED")),
+                ("Current snapshot", snapshot.get("is_current", False)),
+                ("Source claim hash", snapshot.get("source_claim_hash") or "Not supplied"),
+                ("Time-axis basis", time_axis.get("basis") or "Not supplied"),
+                ("Chronology precision", _semantic_table_value(time_axis.get("chronology_precision") or "NOT_ESTABLISHED")),
+            )),
+            TableBlock(block_id=f"{prefix}history-tracks", title="Historical track availability", columns=("Track", "State", "Record / point count"), rows=track_rows,
+                note="PTL reproduces source-owned histories and does not interpolate, infer episodes or establish causation."),
+            TableBlock(block_id=f"{prefix}history-register", title="Bounded chronology register", columns=("Record type", "Observation", "Time", "Source", "State"), rows=history_rows),
+            BulletListBlock(block_id=f"{prefix}history-limitations", items=tuple(_semantic_text(item, str(item)) for item in history_notices[:16]) or (
+                "Chronology and co-movement do not establish causation.",
+                "Missing retained history is not interpreted as historical stability.",
+            )),
         )))
-    if prefix:
-        # Report block identifiers are document-global in the renderer contract.
-        sections = [
-            section.model_copy(update={
-                "blocks": tuple(block.model_copy(update={"block_id": f"{prefix}{block.block_id}"}) for block in section.blocks)
-            })
-            for section in sections
-        ]
+
+    if include_analytics:
+        sections.extend(build_claim_analytical_sections(context, prefix=prefix))
+
     return sections
+
 
 
 def _load_enrichment(db: Session, *, ucs: ClaimOperationsService, workspace_id: int, context: dict[str, Any]) -> None:
@@ -711,6 +835,13 @@ def _load_enrichment(db: Session, *, ucs: ClaimOperationsService, workspace_id: 
     claim_id = int(context["claim_id"])
     version = int(context["version_number"])
     projections = (
+        (
+            "claim_evidence_intelligence_detail",
+            lambda: get_public_claim_cei_detail(
+                db, workspace_id=workspace_id, claim_id=claim_id, version_number=version
+            ),
+            (PTLClaimSourceUnavailable,),
+        ),
         (
             "evidence_transparency",
             lambda: get_public_claim_evidence_transparency(
@@ -812,7 +943,948 @@ def _load_enrichment(db: Session, *, ucs: ClaimOperationsService, workspace_id: 
                 break
 
 
-def _report_document(*, artifact_id: UUID, artifact_version: int, artifact_type: str, title: str, audience: str, classification: str, subject: str | None, sections: list[ReportSection], source_lineage: dict[str, Any], footer: str) -> ReportDocument:
+
+def _profile_claim_mapping_context(
+    db: Session,
+    *,
+    ucs: ClaimOperationsService,
+    workspace_id: int,
+    subject: PTLSubjectV2,
+) -> dict[str, Any]:
+    """Read the validated, profile-owned claim-to-pillar projection without rebuilding it."""
+    subject_type = str(subject.subject_type or "").strip().upper()
+    try:
+        if subject_type == "INSTITUTION":
+            from app.api.routes.institutional_profile_intelligence_v2 import (
+                get_institutional_subject_claims,
+            )
+            projection = get_institutional_subject_claims(
+                workspace_id=workspace_id,
+                subject_id=UUID(str(subject.subject_id)),
+                db=db,
+                ucs=ucs,
+            )
+            source = "INSTITUTION_PROFILE_CANONICAL_SOURCE_CONNECTION_CLAIM_MAPPING"
+        elif subject_type == "ACCOUNT":
+            from app.api.routes.ptl_account_intelligence_v2 import (
+                get_account_subject_claims,
+            )
+            projection = get_account_subject_claims(
+                workspace_id=workspace_id,
+                subject_id=UUID(str(subject.subject_id)),
+                db=db,
+                ucs=ucs,
+            )
+            source = "ACCOUNT_PROFILE_CANONICAL_ACCOUNT_SCOPE_CLAIM_MAPPING"
+        else:
+            return {
+                "availability": "PROFILE_CLAIM_MAPPING_NOT_IMPLEMENTED_FOR_SUBJECT_TYPE",
+                "subject_type": subject_type,
+                "source": "NOT_AVAILABLE",
+                "pillars": [],
+                "mapped_claims": [],
+                "notice": (
+                    "The dedicated Fund or Strategy profile mapping implementation is not yet available "
+                    "in this reporting source adapter. No claim-to-subject relationship is inferred."
+                ),
+            }
+    except Exception as exc:
+        # The validated profile query raises HTTPException for known source
+        # unavailability. Database/ORM failures must not be downgraded to empty data.
+        from fastapi import HTTPException
+        if not isinstance(exc, HTTPException):
+            raise
+        return {
+            "availability": "SOURCE_UNAVAILABLE",
+            "subject_type": subject_type,
+            "source": source if "source" in locals() else f"{subject_type}_PROFILE",
+            "pillars": [],
+            "mapped_claims": [],
+            "failure_category": str((exc.detail or {}).get("code") if isinstance(exc.detail, Mapping) else exc.status_code),
+            "notice": "The canonical profile claim mapping could not be loaded at report-generation time. No mapping is inferred.",
+        }
+
+    mapped: dict[tuple[int, int], list[dict[str, Any]]] = {}
+
+    def walk(value: Any, *, inherited_pillar: int | None = None, inherited_attribution: str | None = None, depth: int = 0) -> None:
+        if depth > 8:
+            return
+        if isinstance(value, Mapping):
+            pillar = inherited_pillar
+            try:
+                if value.get("pillar_number") is not None:
+                    pillar = int(value.get("pillar_number"))
+            except (TypeError, ValueError):
+                pass
+            attribution = inherited_attribution
+            for key in ("account_scope_attribution", "attribution", "mapping_type"):
+                if value.get(key):
+                    attribution = str(value.get(key)).strip().upper()
+                    break
+            claim_id = value.get("claim_id")
+            version_number = value.get("version_number")
+            if claim_id is not None and version_number is not None:
+                try:
+                    pair = (int(claim_id), int(version_number))
+                except (TypeError, ValueError):
+                    pair = None
+                if pair and pair[0] > 0 and pair[1] > 0:
+                    mapped.setdefault(pair, []).append({
+                        "claim_id": pair[0],
+                        "version_number": pair[1],
+                        "pillar_number": pillar,
+                        "pillar_key": str(value.get("pillar_key") or "").strip() or None,
+                        "claim_type": str(value.get("claim_type") or "").strip().upper() or None,
+                        "claim_number": value.get("claim_number"),
+                        "name": str(value.get("name") or value.get("title") or "").strip()[:240] or None,
+                        "attribution": attribution or "EXPLICIT_PROFILE_MAPPING",
+                        "mapping_basis": value.get("mapping_basis"),
+                        "mapping_evidence_types": value.get("mapping_evidence_types") or value.get("matched_required_evidence_types") or [],
+                        "mapping_assertion_terms": value.get("mapping_assertion_terms") or value.get("matched_assertion_terms") or [],
+                    })
+            for key, child in value.items():
+                child_attribution = attribution
+                normalized_key = str(key).strip().lower()
+                if normalized_key in {"direct_claims", "direct_mapped_claims"}:
+                    child_attribution = "DIRECT_ACCOUNT_SCOPE"
+                elif normalized_key in {"contextual_claims", "contextual_mapped_claims"}:
+                    child_attribution = "CONTEXTUAL_ACCOUNT_SCOPE"
+                walk(child, inherited_pillar=pillar, inherited_attribution=child_attribution, depth=depth + 1)
+        elif isinstance(value, (list, tuple)):
+            for child in value[:500]:
+                walk(child, inherited_pillar=inherited_pillar, inherited_attribution=inherited_attribution, depth=depth + 1)
+
+    pillars = projection.get("pillars") if isinstance(projection, Mapping) else []
+    walk(pillars)
+    pillar_rows = []
+    for item in pillars if isinstance(pillars, list) else []:
+        if not isinstance(item, Mapping):
+            continue
+        try:
+            pillar_number = int(item.get("pillar_number"))
+        except (TypeError, ValueError):
+            continue
+        if not 1 <= pillar_number <= 12:
+            continue
+        pillar_rows.append({
+            "pillar_number": pillar_number,
+            "pillar_key": str(item.get("pillar_key") or "").strip() or None,
+            "claim_type": str(item.get("claim_type") or "").strip().upper() or None,
+            "title": str(item.get("title") or "").strip()[:240] or None,
+            "role": str(item.get("role") or "").strip().upper() or None,
+            "assessment_status": str(item.get("assessment_status") or "").strip().upper() or None,
+        })
+    mapped_rows = [
+        row
+        for pair in sorted(mapped)
+        for row in mapped[pair]
+    ]
+    return {
+        "availability": str(projection.get("availability") or "NOT_ESTABLISHED").strip().upper(),
+        "subject_type": subject_type,
+        "source": source,
+        "total_mapped_claim_versions": projection.get("total_mapped_claim_versions")
+            if subject_type == "INSTITUTION"
+            else projection.get("total_direct_mapped_claim_versions"),
+        "total_contextual_claim_versions": projection.get("total_contextual_claim_versions"),
+        "claim_scan": _json_safe(projection.get("claim_scan") or {}),
+        "mapping_notice": str(projection.get("mapping_notice") or "").strip() or None,
+        "pillars": sorted(pillar_rows, key=lambda row: row["pillar_number"]),
+        "mapped_claims": mapped_rows,
+        "trust_intelligence_role": projection.get("trust_intelligence_role"),
+        "trust_intelligence_synthesizes_pillars": projection.get("trust_intelligence_synthesizes_pillars") or [],
+        "generated_at": projection.get("generated_at"),
+        "notice": (
+            "Claim mappings are taken from the canonical subject-scoped profile service. "
+            "A mapped claim version is not, by itself, an assessment or evidence-sufficiency finding."
+        ),
+    }
+
+
+def _profile_publication_context(
+    db: Session,
+    *,
+    workspace_id: int,
+    subject: PTLSubjectV2,
+) -> dict[str, Any]:
+    """Verify current PTL profile publication independently of report publication."""
+    subject_version = int(subject.version)
+    now = datetime.now(timezone.utc)
+    publications = (
+        db.query(PTLPublicationV2)
+        .filter(
+            PTLPublicationV2.workspace_id == workspace_id,
+            PTLPublicationV2.subject_id == subject.subject_id,
+            PTLPublicationV2.lifecycle_state == "PUBLISHED",
+        )
+        .order_by(PTLPublicationV2.published_at.desc(), PTLPublicationV2.publication_version.desc())
+        .limit(20)
+        .all()
+    )
+    if not publications:
+        return {
+            "availability": "NOT_PUBLISHED",
+            "publication_status": "NO_PUBLISHED_PROFILE_VERSION",
+            "subject_type": str(subject.subject_type),
+            "subject_version": subject_version,
+            "profile_publication_is_separate_from_report": True,
+            "external_access": "NOT_ESTABLISHED_BY_REPORT_GENERATION",
+            "notice": "No PUBLISHED PTL Profile publication record was found for this exact subject in this workspace.",
+        }
+
+    current_candidates = [
+        row for row in publications
+        if row.valid_from is None or row.valid_from <= now
+        if row.valid_to is None or row.valid_to > now
+    ]
+    if not current_candidates:
+        latest = publications[0]
+        future = latest.valid_from is not None and latest.valid_from > now
+        return {
+            "availability": "PUBLICATION_NOT_CURRENT",
+            "publication_status": (
+                "PUBLISHED_PROFILE_NOT_YET_VALID"
+                if future else "PUBLISHED_PROFILE_VALIDITY_EXPIRED"
+            ),
+            "publication_id": str(latest.publication_id),
+            "publication_version": int(latest.publication_version),
+            "source_profile_version": int(latest.source_profile_version or 0),
+            "current_profile_version": subject_version,
+            "valid_from": latest.valid_from.isoformat() if latest.valid_from else None,
+            "valid_to": latest.valid_to.isoformat() if latest.valid_to else None,
+            "subject_type": str(subject.subject_type),
+            "profile_publication_is_separate_from_report": True,
+            "notice": (
+                "A PUBLISHED profile version exists, but its validity window has not started. "
+                "Its disclosure is not reused."
+                if future else
+                "A historical PUBLISHED profile version exists, but its validity window has expired. "
+                "Its disclosure is not reused."
+            ),
+        }
+    current = next(
+        (row for row in current_candidates if int(row.source_profile_version or 0) == subject_version),
+        current_candidates[0],
+    )
+    source_current = (
+        str(subject.profile_status or "").upper() == "ACTIVE"
+        and int(current.source_profile_version or 0) == subject_version
+    )
+    if not source_current:
+        return {
+            "availability": "SOURCE_PROFILE_DRIFT",
+            "publication_status": "PUBLISHED_SOURCE_VERSION_NOT_CURRENT",
+            "publication_id": str(current.publication_id),
+            "publication_version": int(current.publication_version),
+            "source_profile_version": int(current.source_profile_version or 0),
+            "current_profile_version": subject_version,
+            "subject_type": str(subject.subject_type),
+            "profile_publication_is_separate_from_report": True,
+            "notice": "A historical profile publication exists, but it does not bind the current PTL subject version. Its disclosure is not reused.",
+        }
+
+    source_snapshot = (
+        db.query(PTLPublicationSnapshotV2)
+        .filter(
+            PTLPublicationSnapshotV2.workspace_id == workspace_id,
+            PTLPublicationSnapshotV2.publication_id == current.publication_id,
+            PTLPublicationSnapshotV2.publication_version == current.publication_version,
+            PTLPublicationSnapshotV2.snapshot_kind == "DRAFT_PREVIEW",
+        )
+        .order_by(PTLPublicationSnapshotV2.created_at.desc())
+        .first()
+    )
+    if (
+        source_snapshot is None
+        or canonical_snapshot_sha256(source_snapshot.snapshot_payload) != str(source_snapshot.snapshot_sha256 or "").lower()
+    ):
+        return {
+            "availability": "SOURCE_SNAPSHOT_UNAVAILABLE_OR_INVALID",
+            "publication_status": "PUBLISHED_PROFILE_SOURCE_SNAPSHOT_NOT_VERIFIED",
+            "publication_id": str(current.publication_id),
+            "publication_version": int(current.publication_version),
+            "source_profile_version": subject_version,
+            "subject_type": str(subject.subject_type),
+            "profile_publication_is_separate_from_report": True,
+            "notice": "The exact source profile snapshot is unavailable or its canonical SHA-256 does not verify. Profile disclosure details are withheld.",
+        }
+
+    disclosure = (
+        db.query(PTLPublicationDisclosureSnapshotV2)
+        .filter(
+            PTLPublicationDisclosureSnapshotV2.workspace_id == workspace_id,
+            PTLPublicationDisclosureSnapshotV2.publication_id == current.publication_id,
+            PTLPublicationDisclosureSnapshotV2.publication_version == current.publication_version,
+            PTLPublicationDisclosureSnapshotV2.source_snapshot_id == source_snapshot.snapshot_id,
+            PTLPublicationDisclosureSnapshotV2.source_snapshot_sha256 == source_snapshot.snapshot_sha256,
+            PTLPublicationDisclosureSnapshotV2.audience_class == "ALLOCATOR",
+            PTLPublicationDisclosureSnapshotV2.purpose_code == "ALLOCATOR_DUE_DILIGENCE",
+        )
+        .order_by(PTLPublicationDisclosureSnapshotV2.created_at.desc())
+        .first()
+    )
+    if disclosure is None:
+        return {
+            "availability": "ALLOCATOR_DISCLOSURE_NOT_ESTABLISHED",
+            "publication_status": "PROFILE_PUBLISHED_BUT_NO_ALLOCATOR_DISCLOSURE_SNAPSHOT",
+            "publication_id": str(current.publication_id),
+            "publication_version": int(current.publication_version),
+            "source_profile_version": subject_version,
+            "subject_type": str(subject.subject_type),
+            "profile_publication_is_separate_from_report": True,
+            "notice": "The profile publication exists, but no immutable ALLOCATOR / ALLOCATOR_DUE_DILIGENCE disclosure snapshot is bound to this exact profile version.",
+        }
+
+    disclosure_hash = canonical_snapshot_sha256(disclosure.disclosure_payload)
+    if disclosure_hash != str(disclosure.disclosure_sha256 or "").lower():
+        return {
+            "availability": "DISCLOSURE_SNAPSHOT_INTEGRITY_FAILURE",
+            "publication_status": "PROFILE_DISCLOSURE_SNAPSHOT_HASH_MISMATCH",
+            "publication_id": str(current.publication_id),
+            "publication_version": int(current.publication_version),
+            "subject_type": str(subject.subject_type),
+            "profile_publication_is_separate_from_report": True,
+            "notice": "The exact profile disclosure snapshot hash did not verify. The disclosed profile content is withheld.",
+        }
+
+    approvals = (
+        db.query(PTLPublicationApprovalV2)
+        .filter(
+            PTLPublicationApprovalV2.workspace_id == workspace_id,
+            PTLPublicationApprovalV2.publication_id == current.publication_id,
+            PTLPublicationApprovalV2.publication_version == current.publication_version,
+            PTLPublicationApprovalV2.disclosure_snapshot_id == disclosure.snapshot_id,
+            PTLPublicationApprovalV2.disclosure_sha256 == disclosure.disclosure_sha256,
+        )
+        .order_by(PTLPublicationApprovalV2.created_at, PTLPublicationApprovalV2.approval_stage)
+        .all()
+    )
+    approved_by_stage: dict[str, Any] = {}
+    for approval in approvals:
+        stage = str(approval.approval_stage or "").strip().upper()
+        if stage in {"INSTITUTIONAL_ATTESTATION", "TTL_PUBLICATION_APPROVAL"}:
+            approved_by_stage[stage] = approval
+    stages_complete = (
+        set(approved_by_stage) == {"INSTITUTIONAL_ATTESTATION", "TTL_PUBLICATION_APPROVAL"}
+        and all(str(item.decision or "").upper() == "APPROVED" for item in approved_by_stage.values())
+    )
+    actors_distinct = (
+        stages_complete
+        and len({int(item.actor_user_id) for item in approved_by_stage.values()}) == 2
+    )
+    from app.models.public_trust_layer_v2 import PTLPublicationGovernanceEventV2
+    from app.services.public_trust_layer_v2.services.publication_governance_service import _verify_event_chain
+
+    governance_events = (
+        db.query(PTLPublicationGovernanceEventV2)
+        .filter(
+            PTLPublicationGovernanceEventV2.workspace_id == workspace_id,
+            PTLPublicationGovernanceEventV2.publication_id == current.publication_id,
+        )
+        .order_by(PTLPublicationGovernanceEventV2.event_sequence)
+        .all()
+    )
+    event_chain_valid = bool(governance_events) and _verify_event_chain(governance_events)
+    if not stages_complete or not actors_distinct or not event_chain_valid:
+        return {
+            "availability": "PROFILE_APPROVAL_OR_GOVERNANCE_NOT_VERIFIED",
+            "publication_status": "PUBLISHED_PROFILE_APPROVAL_OR_EVENT_CHAIN_UNVERIFIED",
+            "publication_id": str(current.publication_id),
+            "publication_version": int(current.publication_version),
+            "source_profile_version": subject_version,
+            "disclosure_snapshot_id": str(disclosure.snapshot_id),
+            "disclosure_sha256": str(disclosure.disclosure_sha256),
+            "approval_stage_status": {
+                stage: str(item.decision or "").upper()
+                for stage, item in approved_by_stage.items()
+            },
+            "independent_approvers": bool(actors_distinct),
+            "governance_event_chain_valid": bool(event_chain_valid),
+            "subject_type": str(subject.subject_type),
+            "profile_publication_is_separate_from_report": True,
+            "notice": "The profile disclosure was not included because exact-version independent approvals and the append-only governance event chain were not both verified.",
+        }
+
+    disclosure_payload = _mapping(disclosure.disclosure_payload)
+    disclosed_subject = _mapping(disclosure_payload.get("subject"))
+    return {
+        "availability": "AVAILABLE",
+        "publication_status": "PUBLISHED_APPROVED_CURRENT",
+        "subject_type": str(subject.subject_type),
+        "subject_id": str(subject.subject_id),
+        "subject_version": subject_version,
+        "publication_id": str(current.publication_id),
+        "publication_version": int(current.publication_version),
+        "published_at": current.published_at.isoformat() if current.published_at else None,
+        "valid_from": current.valid_from.isoformat() if current.valid_from else None,
+        "valid_to": current.valid_to.isoformat() if current.valid_to else None,
+        "source_snapshot_id": str(source_snapshot.snapshot_id),
+        "source_snapshot_sha256": str(source_snapshot.snapshot_sha256),
+        "disclosure_snapshot_id": str(disclosure.snapshot_id),
+        "disclosure_sha256": str(disclosure.disclosure_sha256),
+        "audience_class": disclosure.audience_class,
+        "purpose_code": disclosure.purpose_code,
+        "permitted_fields": list(disclosure.permitted_fields or []),
+        "redacted_fields": list(disclosure.redacted_fields or []),
+        "disclosed_identity": {
+            key: disclosed_subject.get(key)
+            for key in ("subject_type", "display_name", "legal_name", "jurisdiction", "website_url", "description")
+            if disclosed_subject.get(key) is not None
+        },
+        "approval_stage_status": {stage: "APPROVED" for stage in sorted(approved_by_stage)},
+        "independent_approvers": True,
+        "governance_event_chain_valid": True,
+        "profile_publication_is_separate_from_report": True,
+        "external_file_access": "NOT_GRANTED_BY_REPORT",
+        "notice": "This section reuses only the exact current, hash-verified, independently approved allocator disclosure snapshot for the PTL Profile. It does not publish the Profile or grant profile/report file access.",
+    }
+
+
+def _explicit_subject_relationships(
+    db: Session,
+    *,
+    workspace_id: int,
+    subject: PTLSubjectV2,
+) -> list[dict[str, Any]]:
+    """Return only active, persisted subject relationships; never infer ownership."""
+    rows = (
+        db.query(PTLSubjectRelationshipV2)
+        .filter(
+            PTLSubjectRelationshipV2.workspace_id == workspace_id,
+            (PTLSubjectRelationshipV2.source_subject_id == subject.subject_id)
+            | (PTLSubjectRelationshipV2.target_subject_id == subject.subject_id),
+        )
+        .order_by(PTLSubjectRelationshipV2.effective_from, PTLSubjectRelationshipV2.relationship_id)
+        .limit(200)
+        .all()
+    )
+    related_ids = {
+        row.target_subject_id if row.source_subject_id == subject.subject_id else row.source_subject_id
+        for row in rows
+        if row.effective_to is None or row.effective_to > datetime.now(timezone.utc)
+    }
+    related_subjects = {
+        item.subject_id: item
+        for item in db.query(PTLSubjectV2).filter(
+            PTLSubjectV2.workspace_id == workspace_id,
+            PTLSubjectV2.subject_id.in_(tuple(related_ids)) if related_ids else PTLSubjectV2.subject_id == subject.subject_id,
+        ).all()
+    } if related_ids else {}
+    result = []
+    for row in rows:
+        active = row.effective_to is None or row.effective_to > datetime.now(timezone.utc)
+        if not active:
+            continue
+        related_id = row.target_subject_id if row.source_subject_id == subject.subject_id else row.source_subject_id
+        linked = related_subjects.get(related_id)
+        result.append({
+            "relationship_id": str(row.relationship_id),
+            "relationship_type": str(row.relationship_type),
+            "direction": "OUTGOING" if row.source_subject_id == subject.subject_id else "INCOMING",
+            "related_subject_id": str(related_id),
+            "related_subject_type": str(linked.subject_type) if linked else "NOT_RESOLVED",
+            "related_subject_name": str(linked.display_name) if linked else "NOT_RESOLVED",
+            "related_subject_version": int(linked.version) if linked else None,
+            "related_subject_status": str(linked.profile_status) if linked else "NOT_RESOLVED",
+            "effective_from": row.effective_from.isoformat() if row.effective_from else None,
+            "effective_to": row.effective_to.isoformat() if row.effective_to else None,
+            "authority": "PTL_SUBJECT_RELATIONSHIP_V2",
+        })
+    return result
+
+
+def _profile_mapping_crosswalk(
+    selected_claims: list[dict[str, Any]],
+    mapping_context: Mapping[str, Any],
+) -> list[dict[str, Any]]:
+    """Bind selected claims to profile mapping only on exact claim ID and version."""
+    mapped = mapping_context.get("mapped_claims") if isinstance(mapping_context.get("mapped_claims"), list) else []
+    result = []
+    for claim in selected_claims:
+        claim_id = int(claim.get("claim_id") or 0)
+        version = int(claim.get("version_number") or 0)
+        exact = [
+            item for item in mapped
+            if isinstance(item, Mapping)
+            and int(item.get("claim_id") or 0) == claim_id
+            and int(item.get("version_number") or 0) == version
+        ]
+        same_claim_other_version = [
+            item for item in mapped
+            if isinstance(item, Mapping)
+            and int(item.get("claim_id") or 0) == claim_id
+            and int(item.get("version_number") or 0) != version
+        ]
+        if exact:
+            status = "EXACT_VERSION_MAPPED"
+        elif same_claim_other_version:
+            status = "CLAIM_MAPPED_AT_DIFFERENT_VERSION"
+        elif mapping_context.get("availability") in {"SOURCE_UNAVAILABLE", "PROFILE_CLAIM_MAPPING_NOT_IMPLEMENTED_FOR_SUBJECT_TYPE"}:
+            status = str(mapping_context.get("availability"))
+        else:
+            status = "NOT_MAPPED_TO_THIS_PROFILE"
+        result.append({
+            "claim_id": claim_id,
+            "claim_number": claim.get("claim_number"),
+            "claim_type": claim.get("claim_type"),
+            "version_number": version,
+            "mapping_status": status,
+            "mapped_pillars": sorted({
+                int(item["pillar_number"])
+                for item in exact if item.get("pillar_number") is not None
+            }),
+            "mapping_attributions": sorted({
+                str(item.get("attribution") or "EXPLICIT_PROFILE_MAPPING")
+                for item in exact
+            }),
+        })
+    return result
+
+
+def _load_subject_claim_analytics(
+    db: Session,
+    *,
+    ucs: ClaimOperationsService,
+    workspace_id: int,
+    subject: PTLSubjectV2,
+    mapping_context: Mapping[str, Any],
+    claim: dict[str, Any],
+) -> dict[str, Any]:
+    """Read profile-linked DAS/TPS outputs using existing exact-version route contracts."""
+    claim_id = int(claim.get("claim_id") or 0)
+    version_number = int(claim.get("version_number") or 0)
+    mapped = [
+        item for item in (mapping_context.get("mapped_claims") or [])
+        if isinstance(item, Mapping)
+        and int(item.get("claim_id") or 0) == claim_id
+        and int(item.get("version_number") or 0) == version_number
+    ]
+    if not mapped:
+        return {
+            "availability": "NOT_MAPPED_TO_THIS_PROFILE",
+            "notice": "The exact selected claim version is not explicitly mapped by this subject's canonical profile service. Profile-scoped analytics are not requested or inferred.",
+        }
+    subject_type = str(subject.subject_type or "").strip().upper()
+    try:
+        if subject_type == "INSTITUTION":
+            from app.api.routes.institutional_profile_intelligence_v2 import (
+                get_institutional_subject_claim_version_analytics,
+            )
+            projection = get_institutional_subject_claim_version_analytics(
+                workspace_id=workspace_id,
+                subject_id=UUID(str(subject.subject_id)),
+                claim_id=claim_id,
+                version_number=version_number,
+                db=db,
+                ucs=ucs,
+            )
+        elif subject_type == "ACCOUNT":
+            from app.api.routes.ptl_account_intelligence_v2 import (
+                get_account_claim_version_analytics,
+            )
+            direct = [
+                item for item in mapped
+                if str(item.get("attribution") or "").upper().startswith("DIRECT")
+            ]
+            selected_mapping = (direct or mapped)[0]
+            pillar_number = int(selected_mapping.get("pillar_number") or 0)
+            projection = get_account_claim_version_analytics(
+                workspace_id=workspace_id,
+                subject_id=UUID(str(subject.subject_id)),
+                pillar_number=pillar_number,
+                claim_id=claim_id,
+                version_number=version_number,
+                db=db,
+                ucs=ucs,
+            )
+        else:
+            return {
+                "availability": "PROFILE_ANALYTICS_NOT_IMPLEMENTED_FOR_SUBJECT_TYPE",
+                "notice": "The Fund or Strategy profile analytics adapter is not yet implemented. No other subject analytics are substituted.",
+            }
+    except Exception as exc:
+        from fastapi import HTTPException
+        if not isinstance(exc, HTTPException):
+            raise
+        return {
+            "availability": "PROFILE_ANALYTICS_UNAVAILABLE",
+            "notice": "The canonical profile-linked exact-version analytics projection is unavailable. No analytic value is inferred.",
+            "failure_category": str((exc.detail or {}).get("code") if isinstance(exc.detail, Mapping) else exc.status_code),
+        }
+    return {
+        "availability": str(projection.get("availability") or "NOT_ESTABLISHED").upper(),
+        "analytics": _json_safe(projection.get("analytics")),
+        "provenance": _json_safe(projection.get("provenance")),
+        "notice": str(projection.get("notice") or "Source-owned profile analytics; PTL does not recalculate these values."),
+        "mapping": [{
+            "pillar_number": item.get("pillar_number"),
+            "pillar_key": item.get("pillar_key"),
+            "attribution": item.get("attribution"),
+            "mapping_basis": item.get("mapping_basis"),
+        } for item in mapped],
+    }
+
+
+def _allocator_profile_sections(
+    *,
+    mapping_context: Mapping[str, Any],
+    publication_context: Mapping[str, Any],
+    relationships: list[dict[str, Any]],
+    selected_claim_crosswalk: list[dict[str, Any]],
+    profile_analytics: list[dict[str, Any]],
+) -> list[ReportSection]:
+    """Render exact, source-owned profile context without changing profile state."""
+
+    def display(value: Any, fallback: str = "Not supplied", limit: int = 900) -> str:
+        if value is None or value == "":
+            return fallback
+        if isinstance(value, (Mapping, list, tuple)):
+            return str(_json_safe(value))[:limit]
+        if isinstance(value, bool):
+            return "Yes" if value else "No"
+        return str(value).strip()[:limit] or fallback
+
+    sections: list[ReportSection] = []
+
+    # Profile publication is a separate product lifecycle. Only the exact,
+    # current, hash-verified, independently approved allocator disclosure is shown.
+    publication = _mapping(publication_context)
+    publication_availability = str(publication.get("availability") or "NOT_ESTABLISHED").upper()
+    publication_rows: list[tuple[Any, ...]] = [
+        ("Profile publication availability", publication_availability),
+        ("Publication status", display(publication.get("publication_status"))),
+        ("Subject version", display(publication.get("subject_version"))),
+        ("Published profile version", display(publication.get("publication_version"))),
+        ("Source profile version", display(publication.get("source_profile_version"))),
+        ("Published at", display(publication.get("published_at"))),
+        ("Disclosure audience", display(publication.get("audience_class"))),
+        ("Disclosure purpose", display(publication.get("purpose_code"))),
+        ("Source profile snapshot", display(publication.get("source_snapshot_id"))),
+        ("Source snapshot SHA-256", display(publication.get("source_snapshot_sha256"))),
+        ("Allocator disclosure snapshot", display(publication.get("disclosure_snapshot_id"))),
+        ("Disclosure SHA-256", display(publication.get("disclosure_sha256"))),
+        ("Approval stages", display(publication.get("approval_stage_status"))),
+        ("Independent approvers", display(publication.get("independent_approvers"))),
+        ("Governance event chain", display(publication.get("governance_event_chain_valid"))),
+        ("External file access", display(publication.get("external_file_access"), "Not granted by report generation")),
+    ]
+    if publication_availability == "AVAILABLE":
+        disclosed_identity = _mapping(publication.get("disclosed_identity"))
+        for key in ("subject_type", "display_name", "legal_name", "jurisdiction", "website_url", "description"):
+            if disclosed_identity.get(key) is not None:
+                publication_rows.append((f"Approved disclosed {key.replace('_', ' ')}", display(disclosed_identity[key])))
+        publication_rows.extend((
+            ("Permitted disclosure fields", display(publication.get("permitted_fields"), "None listed")),
+            ("Redacted disclosure fields", display(publication.get("redacted_fields"), "None listed")),
+        ))
+    else:
+        publication_rows.append((
+            "Approved disclosed identity",
+            "Withheld: no exact current, hash-verified and independently approved allocator disclosure was established.",
+        ))
+    publication_notice = display(
+        publication.get("notice"),
+        "Profile publication context was not established.",
+    )
+    sections.append(ReportSection(
+        section_id="profile_publication_context",
+        title="PTL Profile publication and allocator disclosure",
+        blocks=(
+            TableBlock(
+                block_id="profile-publication-status",
+                title="Independent PTL Profile publication status",
+                columns=("Publication dimension", "Verified value"),
+                rows=tuple(publication_rows),
+                note=(
+                    "PTL Profile publication and PTL Report publication are separate lifecycles. "
+                    "This report does not publish, amend, approve or grant access to the underlying Profile."
+                ),
+            ),
+            CalloutBlock(
+                block_id="profile-publication-boundary",
+                title="Profile disclosure boundary",
+                text=publication_notice,
+                tone="information" if publication_availability == "AVAILABLE" else "warning",
+            ),
+        ),
+    ))
+
+    # Only persisted, currently effective PTL subject relationships are included.
+    relationship_rows = tuple(
+        (
+            display(item.get("relationship_type")),
+            display(item.get("direction")),
+            display(item.get("related_subject_type")),
+            display(item.get("related_subject_name")),
+            display(item.get("related_subject_version")),
+            display(item.get("related_subject_status")),
+            display(item.get("effective_from")),
+            display(item.get("effective_to")),
+            display(item.get("authority")),
+        )
+        for item in relationships[:200]
+    ) or ((
+        "No active persisted PTL subject relationships were returned",
+        "NOT_ESTABLISHED",
+        "Not established",
+        "Not established",
+        "Not supplied",
+        "Not supplied",
+        "Not supplied",
+        "Not supplied",
+        "PTL_SUBJECT_RELATIONSHIP_V2",
+    ),)
+    sections.append(ReportSection(
+        section_id="subject_relationship_matrix",
+        title="Explicit institutional, fund, strategy and account relationships",
+        blocks=(
+            TableBlock(
+                block_id="subject-relationship-register",
+                title="Persisted active subject relationships",
+                columns=(
+                    "Relationship", "Direction", "Related subject type", "Related subject",
+                    "Version", "Status", "Effective from", "Effective to", "Authority",
+                ),
+                rows=relationship_rows,
+                note=(
+                    "Only active persisted PTL_SUBJECT_RELATIONSHIP_V2 records are shown. "
+                    "Claim selection, shared names or profile co-existence do not establish a relationship."
+                ),
+            ),
+            CalloutBlock(
+                block_id="subject-relationship-boundary",
+                title="No inferred relationships",
+                text=(
+                    "An empty relationship register means no active persisted relationship was returned. "
+                    "PTL does not infer legal, ownership, operational, institution-to-fund, fund-to-strategy "
+                    "or account-to-subject relationships from selected claims."
+                ),
+                tone="warning" if not relationships else "information",
+            ),
+        ),
+    ))
+
+    mapping = _mapping(mapping_context)
+    mapping_availability = str(mapping.get("availability") or "NOT_ESTABLISHED").upper()
+    pillar_items = mapping.get("pillars") if isinstance(mapping.get("pillars"), list) else []
+    pillar_rows = tuple(
+        (
+            display(item.get("pillar_number")),
+            display(item.get("pillar_key")),
+            display(item.get("claim_type")),
+            display(item.get("title")),
+            display(item.get("role")),
+            display(item.get("assessment_status")),
+        )
+        for item in pillar_items[:12]
+        if isinstance(item, Mapping)
+    ) or ((
+        "Not supplied", "Not supplied", "Not supplied", "No canonical pillar rows returned",
+        "NOT_ESTABLISHED", mapping_availability,
+    ),)
+    mapping_summary_rows = (
+        ("Canonical profile mapping availability", mapping_availability),
+        ("Mapping source", display(mapping.get("source"))),
+        ("Total mapped claim versions", display(mapping.get("total_mapped_claim_versions"))),
+        ("Contextual claim versions", display(mapping.get("total_contextual_claim_versions"))),
+        ("Claim scan", display(mapping.get("claim_scan"))),
+        ("Trust Intelligence role", display(mapping.get("trust_intelligence_role"))),
+        ("Pillars synthesized by Trust Intelligence", display(mapping.get("trust_intelligence_synthesizes_pillars"))),
+    )
+    crosswalk_rows = tuple(
+        (
+            display(item.get("claim_number") or item.get("claim_id")),
+            display(item.get("claim_type")),
+            display(item.get("version_number")),
+            display(item.get("mapping_status")),
+            display(item.get("mapped_pillars"), "None"),
+            display(item.get("mapping_attributions"), "None"),
+        )
+        for item in selected_claim_crosswalk
+    ) or ((
+        "No selected claim versions", "Not supplied", "Not supplied", "NOT_APPLICABLE", "None", "None",
+    ),)
+    sections.append(ReportSection(
+        section_id="profile_pillar_mapping",
+        title="Canonical profile claim-to-pillar mapping",
+        blocks=(
+            TableBlock(
+                block_id="profile-mapping-summary",
+                title="Profile-owned mapping source",
+                columns=("Mapping dimension", "Canonical projection"),
+                rows=mapping_summary_rows,
+                note=display(mapping.get("notice"), "Mapping is sourced from the canonical subject profile service."),
+            ),
+            TableBlock(
+                block_id="profile-pillar-register",
+                title="Canonical twelve-pillar profile register",
+                columns=("Pillar", "Key", "Claim type", "Pillar title", "Role", "Assessment status"),
+                rows=pillar_rows,
+                note=(
+                    "Pillar entries are reproduced from the existing Institution or Account profile projection. "
+                    "PTL reporting does not rebuild or recalculate profile pillars."
+                ),
+            ),
+            TableBlock(
+                block_id="profile-selected-claim-crosswalk",
+                title="Exact selected claim-version crosswalk",
+                columns=("Claim", "Claim type", "Version", "Mapping status", "Mapped pillars", "Attribution"),
+                rows=crosswalk_rows,
+                note=(
+                    "A match requires the exact canonical claim_id and version_number. "
+                    "A different version, contextual attribution or absence of a mapping is disclosed explicitly."
+                ),
+            ),
+            CalloutBlock(
+                block_id="profile-mapping-boundary",
+                title="Profile mapping is not an evidence-sufficiency finding",
+                text=(
+                    "The crosswalk reports the profile service's explicit mapping only. "
+                    "A mapped claim version does not prove that the profile pillar is assessed, verified, "
+                    "complete or evidence-sufficient."
+                ),
+                tone="information" if mapping_availability == "AVAILABLE" else "warning",
+            ),
+        ),
+    ))
+
+    # Source-owned profile analytics are displayed only for exact mapped claim
+    # versions. The report never recalculates a DAS or TPS value.
+    analytics_status_rows: list[tuple[Any, ...]] = []
+    analytics_output_rows: list[tuple[Any, ...]] = []
+    analytics_notices: list[str] = []
+    for item in profile_analytics[:100]:
+        result = _mapping(item)
+        claim = _mapping(result.get("claim"))
+        analytics = _mapping(result.get("analytics"))
+        provenance = _mapping(result.get("provenance"))
+        claim_label = (
+            f"{display(claim.get('claim_number') or claim.get('claim_id'))} "
+            f"v{display(claim.get('version_number'))}"
+        )
+        das = _mapping(analytics.get("das"))
+        tps = _mapping(analytics.get("tps"))
+        analytics_status_rows.append((
+            claim_label,
+            display(claim.get("claim_type")),
+            display(result.get("availability")),
+            display(analytics.get("analytics_version")),
+            display(das.get("availability"), "NOT_REPORTED"),
+            display(das.get("output_count"), "Not supplied"),
+            display(tps.get("availability"), "NOT_REPORTED"),
+            display(provenance.get("provenance_status"), "Not supplied"),
+            display(provenance.get("composite_snapshot_id"), "Not supplied"),
+        ))
+        outputs = _mapping(das.get("outputs"))
+        output_states = _mapping(das.get("output_states"))
+        output_metadata = _mapping(das.get("output_metadata"))
+        for key, value in list(outputs.items())[:40]:
+            meta = _mapping(output_metadata.get(key))
+            analytics_output_rows.append((
+                claim_label,
+                "DAS",
+                str(meta.get("title") or meta.get("label") or key)[:180],
+                display(output_states.get(key), "NOT_CLASSIFIED"),
+                display(value, "Not supplied", 700),
+                display(meta.get("unit")),
+            ))
+        for key, state in list(output_states.items())[:40]:
+            if key not in outputs:
+                analytics_output_rows.append((
+                    claim_label, "DAS", str(key)[:180], display(state),
+                    "No output value supplied", "Not supplied",
+                ))
+        metrics = tps.get("metrics") if isinstance(tps.get("metrics"), list) else []
+        for metric in metrics[:40]:
+            metric_map = _mapping(metric)
+            metric_name = (
+                metric_map.get("metric_name") or metric_map.get("name")
+                or metric_map.get("metric_code") or metric_map.get("metric_id")
+                or "Source-reported TPS metric"
+            )
+            metric_value = metric_map.get("value", metric_map.get("metric_value", metric_map.get("observed_value")))
+            analytics_output_rows.append((
+                claim_label, "TPS", str(metric_name)[:180],
+                display(metric_map.get("state") or metric_map.get("status") or metric_map.get("availability"), "NOT_CLASSIFIED"),
+                display(metric_value, "Not supplied", 700),
+                display(metric_map.get("unit")),
+            ))
+        performance = _mapping(tps.get("performance"))
+        for key, value in list(performance.items())[:40]:
+            if value is None or isinstance(value, (Mapping, list, tuple)):
+                continue
+            if str(key).lower() in {"available", "owner"}:
+                continue
+            analytics_output_rows.append((
+                claim_label, "TPS", str(key).replace("_", " ")[:180],
+                display(performance.get("availability"), "SOURCE_REPORTED"),
+                display(value, "Not supplied", 700),
+                display(performance.get("unit")),
+            ))
+        if result.get("notice"):
+            analytics_notices.append(f"{claim_label}: {display(result.get('notice'), limit=700)}")
+        for group_name in ("warnings", "limitations"):
+            values = analytics.get(group_name)
+            if isinstance(values, list):
+                analytics_notices.extend(
+                    f"{claim_label}: {display(value, limit=500)}" for value in values[:8]
+                )
+
+    sections.append(ReportSection(
+        section_id="profile_linked_claim_analytics",
+        title="Exact-version profile-linked analytical outputs",
+        blocks=(
+            TableBlock(
+                block_id="profile-analytics-status",
+                title="Institution and Account profile analytics availability",
+                columns=(
+                    "Claim version", "Claim type", "Availability", "Analytics version",
+                    "DAS state", "DAS outputs", "TPS state", "Provenance state", "Source snapshot",
+                ),
+                rows=tuple(analytics_status_rows) or ((
+                    "No selected claim versions", "Not supplied", "NOT_REQUESTED", "Not supplied",
+                    "NOT_REQUESTED", "Not supplied", "NOT_REQUESTED", "Not supplied", "Not supplied",
+                ),),
+                note=(
+                    "Only analytics returned by the existing subject-scoped exact-version profile route are shown. "
+                    "Unmapped claims and unsupported Fund/Strategy adapters remain unavailable."
+                ),
+            ),
+            TableBlock(
+                block_id="profile-analytics-values",
+                title="Source-reported DAS and TPS values",
+                columns=("Claim version", "Owner", "Output / metric", "Source state", "Source value", "Unit"),
+                rows=tuple(analytics_output_rows[:300]) or ((
+                    "No exact-version source output", "DAS / TPS", "No output materialized",
+                    "NOT_REPORTED", "No value inferred", "Not supplied",
+                ),),
+                note=(
+                    "DAS and TPS own these values. PTL does not recalculate, convert missing values to zero, "
+                    "or promote source-reported metrics to verified facts."
+                ),
+            ),
+            BulletListBlock(
+                block_id="profile-analytics-limitations",
+                items=tuple(analytics_notices[:80]) or (
+                    "No additional profile analytics limitations were supplied.",
+                    "Unavailable or unmapped analytics are not treated as negative findings.",
+                ),
+            ),
+            CalloutBlock(
+                block_id="profile-analytics-boundary",
+                title="Source ownership and exact-version boundary",
+                text=(
+                    "Profile-linked analytics are requested only after the canonical profile mapping service "
+                    "confirms the exact claim_id and version_number. The source projection must reconcile to "
+                    "the current claim hash; PTL does not calculate DAS, TPS or Trust Intelligence scores."
+                ),
+                tone="information",
+            ),
+        ),
+    ))
+    return sections
+
+def _report_document(*, artifact_id: UUID, artifact_version: int, artifact_type: str, title: str, audience: str, classification: str, subject: str | None, sections: list[ReportSection], source_lineage: dict[str, Any], footer: str, layout_id: str = "institutional_standard") -> ReportDocument:
     report_id = f"ptl-{artifact_id.hex}"
     safe_version = str(artifact_version)
     sources = tuple(SourceReference.model_validate(item) for item in source_lineage.get("sources", []))
@@ -844,8 +1916,8 @@ def _report_document(*, artifact_id: UUID, artifact_version: int, artifact_type:
     return ReportDocument(
         metadata=metadata,
         source_lineage=lineage,
-        layout_id="institutional_standard",
-        layout_version="1.0.0",
+        layout_id=layout_id,
+        layout_version="1.1.0",
         sections=tuple(sections),
         include_cover=True,
         include_contents=True,
@@ -1370,15 +2442,27 @@ def load_recipient_artifact_bytes(
 
 
 def _build_claim_report(*, db: Session, ucs: ClaimOperationsService, workspace_id: int, claim_ref: Any, artifact_type: str, artifact_id: UUID, artifact_version: int, title_override: str | None = None) -> tuple[ReportDocument, dict[str, Any], dict[str, Any], str]:
-    context = _clean_source_claim(db=db, ucs=ucs, workspace_id=workspace_id, claim_id=int(claim_ref.claim_id), version_number=int(claim_ref.version_number))
+    """Compose the exact selected claim report; certificates remain verification-focused."""
+    context = _clean_source_claim(
+        db=db, ucs=ucs, workspace_id=workspace_id,
+        claim_id=int(claim_ref.claim_id), version_number=int(claim_ref.version_number),
+    )
     claim = _mapping(context["public_claim"])
     verification = _mapping(claim.get("verification"))
-    if artifact_type == "VERIFICATION_CERTIFICATE" and (not verification.get("available") or not verification.get("certificate_id")):
-        raise PTLArtifactSourceUnavailable("A claim-specific verification certificate requires an addressable canonical TVS verification record.")
-    if artifact_type == "ALLOCATOR_DUE_DILIGENCE_REPORT":
+    if artifact_type == "VERIFICATION_CERTIFICATE" and (
+        not verification.get("available") or not verification.get("certificate_id")
+    ):
+        raise PTLArtifactSourceUnavailable(
+            "A claim-specific verification certificate requires an addressable canonical TVS verification record."
+        )
+
+    expanded = artifact_type == "INSTITUTIONAL_CLAIM_REPORT"
+    if expanded:
         _load_enrichment(db, ucs=ucs, workspace_id=workspace_id, context=context)
+
     title = title_override or (
-        f"Verification Certificate — {context['claim_name']}" if artifact_type == "VERIFICATION_CERTIFICATE"
+        f"Verification Certificate — {context['claim_name']}"
+        if artifact_type == "VERIFICATION_CERTIFICATE"
         else f"Institutional Claim Report — {context['claim_name']}"
     )
     limitations = list(verification.get("limitations") or [])[:20]
@@ -1405,8 +2489,9 @@ def _build_claim_report(*, db: Session, ucs: ClaimOperationsService, workspace_i
             "relationship": "VERIFIES_CLAIM_VERSION",
             "captured_at": datetime.now(timezone.utc),
         })
-    method = context["method"]
+
     methods = []
+    method = _mapping(context.get("method"))
     if method.get("engine") and method.get("version"):
         methods.append({
             "method_ref": f"{method['engine']}:{method['version']}",
@@ -1414,6 +2499,41 @@ def _build_claim_report(*, db: Session, ucs: ClaimOperationsService, workspace_i
             "method_version": str(method["version"]),
             "description": "Canonical method metadata supplied by the exact Claim Operations claim version.",
         })
+
+    if expanded:
+        cei = _mapping(context.get("claim_evidence_intelligence_detail"))
+        cei_snapshot = _mapping(cei.get("snapshot"))
+        if (
+            cei.get("availability") == "AVAILABLE"
+            and cei_snapshot.get("provenance_status") == "CURRENT_HASH_MATCH"
+            and cei_snapshot.get("source_claim_hash")
+        ):
+            sources.append({
+                "source_ref": f"CEI revision {cei_snapshot.get('snapshot_revision_id') or 'not supplied'}",
+                "source_domain": "CLAIM_OPERATIONS_CEI",
+                "object_type": "CURRENT_HASH_MATCHED_CEI_PROJECTION",
+                "source_version": str(cei_snapshot.get("schema_version") or "1.8.0"),
+                "source_snapshot_ref": str(cei_snapshot.get("composite_snapshot_id") or context["canonical_snapshot_ref"]),
+                "content_sha256": str(cei_snapshot["source_claim_hash"]).lower(),
+                "scope": f"Exact claim {context['claim_id']} version {context['version_number']}",
+                "relationship": "SUPPLIES_CLAIM_SPECIFIC_ANALYSIS",
+                "captured_at": datetime.now(timezone.utc),
+            })
+        ti = _mapping(context.get("trust_intelligence"))
+        ti_assessment = _mapping(ti.get("assessment"))
+        if ti_assessment.get("state_id"):
+            sources.append({
+                "source_ref": f"TI state {ti_assessment['state_id']}",
+                "source_domain": "TRUST_INTELLIGENCE",
+                "object_type": "CANONICAL_TI_STATE_PROJECTION",
+                "source_version": str(ti_assessment.get("methodology_version") or "Not supplied"),
+                "source_snapshot_ref": str(ti_assessment["state_id"]),
+                "content_sha256": None,
+                "scope": f"Exact claim {context['claim_id']} version {context['version_number']}",
+                "relationship": "SUPPLIES_TI_STATE_CONTEXT",
+                "captured_at": datetime.now(timezone.utc),
+            })
+
     render_snapshot = {
         "artifact_type": artifact_type,
         "claim": context,
@@ -1423,10 +2543,16 @@ def _build_claim_report(*, db: Session, ucs: ClaimOperationsService, workspace_i
     lineage = {
         "snapshot_ref": f"PTL_RENDER_INPUT:{artifact_id}:v{artifact_version}",
         "snapshot_sha256": snapshot_hash,
-        "scope_statement": "The report is bound to the selected locked/public UCS claim version; full declared scope and observed evidence scope remain distinct.",
+        "scope_statement": (
+            "This report is bound to the selected locked/public UCS claim version. "
+            "The declared claim scope and observed evidence scope remain distinct. "
+            "The report is not a PTL Profile publication."
+        ),
         "sources": _json_safe(sources),
         "methods": _json_safe(methods),
-        "limitations": limitations + ["PTL artifact generation is not a PTL publication or external disclosure authorization."],
+        "limitations": limitations + [
+            "PTL artifact generation is not a PTL Profile publication, report publication or external disclosure authorization."
+        ],
         "internal_source_refs": {
             "workspace_id": workspace_id,
             "claim_id": context["claim_id"],
@@ -1436,44 +2562,70 @@ def _build_claim_report(*, db: Session, ucs: ClaimOperationsService, workspace_i
                if verification.get("available") is True and verification.get("certificate_id") else {}),
         },
     }
-    sections = _claim_sections(context, include_evidence=True)
-    audience = "ALLOCATOR" if artifact_type == "VERIFICATION_CERTIFICATE" else "ALLOCATOR"
+
+    if expanded:
+        sections = _claim_sections(
+            context,
+            include_evidence=True,
+            include_ti=True,
+            include_history=True,
+            include_analytics=True,
+        )
+        layout_id = "technical_report"
+    else:
+        sections = _claim_sections(context, include_evidence=True)
+        layout_id = "executive_brief"
+
     document = _report_document(
         artifact_id=artifact_id,
         artifact_version=artifact_version,
         artifact_type=artifact_type,
         title=title,
-        audience=audience,
+        audience="ALLOCATOR",
         classification="CONFIDENTIAL",
         subject=context["claim_name"],
         sections=sections,
         source_lineage=lineage,
         footer="INTERNAL PREVIEW — NOT PUBLISHED — NO EXTERNAL ACCESS",
+        layout_id=layout_id,
     )
     scope_json = {
         "claim_number": context.get("claim_number"),
         "claim_type": context.get("claim_type"),
+        "canonical_pillar_number": context.get("pillar_number"),
         "claim_version": context.get("version_number"),
         "period_start": context["scope"].get("period_start"),
         "period_end": context["scope"].get("period_end"),
         "subject_linkage": "NOT_INFERRED_BY_PTL",
     }
     metadata = {
-        "claim_reference": {"claim_id": context["claim_id"], "claim_number": context.get("claim_number"), "version_number": context["version_number"]},
+        "report_product_class": "PTL_REPORT",
+        "profile_publication_is_separate": True,
+        "claim_reference": {
+            "claim_id": context["claim_id"],
+            "claim_number": context.get("claim_number"),
+            "version_number": context["version_number"],
+            "claim_hash": context.get("claim_hash"),
+        },
         "public_record_id": claim.get("public_record_id"),
         "certificate_id": verification.get("certificate_id"),
         "canonical_snapshot_ref": context["canonical_snapshot_ref"],
         "verification_state": verification.get("state"),
         "verification_band": verification.get("band"),
+        "cei_availability": _mapping(context.get("claim_evidence_intelligence_detail")).get("availability", "NOT_REQUESTED"),
         "issued_for": "INTERNAL_REVIEW_PREVIEW_ONLY",
     }
     return document, lineage, scope_json, title
 
 
+
 def _build_allocator_report(*, db: Session, ucs: ClaimOperationsService, workspace_id: int, payload: PTLArtifactCreate, artifact_id: UUID, artifact_version: int) -> tuple[ReportDocument, dict[str, Any], dict[str, Any], str]:
     allocator_build_started = perf_counter()
     subject_started = perf_counter()
-    subject = db.query(PTLSubjectV2).filter(PTLSubjectV2.workspace_id == workspace_id, PTLSubjectV2.subject_id == payload.subject_id).first()
+    subject = db.query(PTLSubjectV2).filter(
+        PTLSubjectV2.workspace_id == workspace_id,
+        PTLSubjectV2.subject_id == payload.subject_id,
+    ).first()
     _log_ptl_performance("allocator.subject_lookup", subject_started, workspace_id=workspace_id)
     if subject is None or subject.profile_status != "ACTIVE":
         raise PTLArtifactNotFound("An active PTL institution, fund or strategy subject is required for an allocator report.")
@@ -1488,6 +2640,19 @@ def _build_allocator_report(*, db: Session, ucs: ClaimOperationsService, workspa
         "profile_status": subject.profile_status,
         "description": subject.description,
     }
+
+    # Use existing profile-owned services. These reads do not amend profile
+    # records, materialize claims, or transition either publication lifecycle.
+    mapping_context = _profile_claim_mapping_context(
+        db, ucs=ucs, workspace_id=workspace_id, subject=subject,
+    )
+    publication_context = _profile_publication_context(
+        db, workspace_id=workspace_id, subject=subject,
+    )
+    subject_relationships = _explicit_subject_relationships(
+        db, workspace_id=workspace_id, subject=subject,
+    )
+
     contexts = []
     for item in payload.claims:
         claim_started = perf_counter()
@@ -1517,11 +2682,69 @@ def _build_allocator_report(*, db: Session, ucs: ClaimOperationsService, workspa
             claim_id=int(context["claim_id"]),
             version_number=int(context["version_number"]),
         )
-    title = payload.title or f"Allocator Due-Diligence Report — {subject_data["display_name"]}"
+
+    selected_claims = []
+    for context in contexts:
+        public_claim = _mapping(context.get("public_claim"))
+        definition = _mapping(public_claim.get("claim"))
+        selected_claims.append({
+            "claim_id": int(context["claim_id"]),
+            "claim_number": context.get("claim_number") or definition.get("claim_number"),
+            "claim_type": definition.get("claim_type") or context.get("claim_type"),
+            "name": definition.get("name") or context.get("claim_name"),
+            "version_number": int(context["version_number"]),
+        })
+    selected_claim_crosswalk = _profile_mapping_crosswalk(selected_claims, mapping_context)
+
+    profile_analytics = []
+    for context in contexts:
+        analytics_started = perf_counter()
+        analytics_result = _load_subject_claim_analytics(
+            db,
+            ucs=ucs,
+            workspace_id=workspace_id,
+            subject=subject,
+            mapping_context=mapping_context,
+            claim={
+                "claim_id": int(context["claim_id"]),
+                "version_number": int(context["version_number"]),
+                "claim_number": context.get("claim_number"),
+                "claim_type": context.get("claim_type"),
+            },
+        )
+        profile_analytics.append(analytics_result)
+        _log_ptl_performance(
+            "allocator.profile_claim_analytics",
+            analytics_started,
+            workspace_id=workspace_id,
+            claim_id=int(context["claim_id"]),
+            version_number=int(context["version_number"]),
+            availability=str(analytics_result.get("availability") or "NOT_ESTABLISHED"),
+        )
+
+    title = payload.title or f"Allocator Due-Diligence Report — {subject_data['display_name']}"
     sections: list[ReportSection] = [
         ReportSection(section_id="executive_overview", title="Executive overview", blocks=(
-            ParagraphBlock(block_id="allocator-overview", text=f"This internal allocator due-diligence preview concerns the PTL {subject_data["subject_type"].lower()} subject {subject_data["display_name"]}. It assembles only the selected canonical locked/public claim versions and their available governed projections."),
-            CalloutBlock(block_id="subject-claim-linkage", title="Subject-to-claim relationship boundary", text="The claims in this report were selected explicitly for this report. PTL does not infer a canonical legal, operational or ownership relationship between the selected subject and each claim.", tone="warning"),
+            ParagraphBlock(
+                block_id="allocator-overview",
+                text=(
+                    f"This internal allocator due-diligence preview concerns the PTL "
+                    f"{str(subject_data['subject_type']).lower()} subject {subject_data['display_name']}. "
+                    "It assembles only the selected canonical locked/public claim versions and their "
+                    "available governed projections."
+                ),
+            ),
+            CalloutBlock(
+                block_id="subject-claim-linkage",
+                title="Subject-to-claim relationship boundary",
+                text=(
+                    "The claims in this report were selected explicitly for this report. "
+                    "A claim is treated as profile-linked only where the existing canonical subject "
+                    "profile mapping service returns the exact claim_id and version_number. "
+                    "PTL does not infer a canonical legal, operational or ownership relationship."
+                ),
+                tone="warning",
+            ),
         )),
         ReportSection(section_id="subject_profile", title="Manager / strategy subject", blocks=(
             TableBlock(block_id="subject-profile-fields", columns=("Field", "Value"), rows=(
@@ -1536,11 +2759,16 @@ def _build_allocator_report(*, db: Session, ucs: ClaimOperationsService, workspa
         )),
         ReportSection(section_id="risk_exposure_selection", title="Risk and exposure representation selection", blocks=(
             BulletListBlock(block_id="risk-claims-selected", items=tuple(
-                [f"{c['claim_name']} · {format_semantic_label(c['claim_type'])} · version {c['version_number']}" for c in contexts if str(c.get("claim_type")).upper() == "RISK"]
-                or ["No separate RISK claim was selected for this report; risk or exposure conclusions are not inferred."]
+                [
+                    f"{c['claim_name']} · {format_semantic_label(c['claim_type'])} · version {c['version_number']}"
+                    for c in contexts if str(c.get("claim_type")).upper() == "RISK"
+                ] or [
+                    "No separate RISK claim was selected for this report; risk or exposure conclusions are not inferred."
+                ]
             )),
         )),
     ]
+
     selected_claim_rows = []
     for context in contexts:
         public_claim = _mapping(context.get("public_claim"))
@@ -1564,7 +2792,11 @@ def _build_allocator_report(*, db: Session, ucs: ClaimOperationsService, workspa
         blocks=(
             ParagraphBlock(
                 block_id="selected-claims-intro",
-                text="The following claim versions were explicitly selected for this allocator assessment. Each claim is assessed independently; selection does not imply a canonical legal, operational or ownership relationship with the subject.",
+                text=(
+                    "The following claim versions were explicitly selected for this allocator assessment. "
+                    "Each claim is assessed independently; selection does not imply a canonical legal, "
+                    "operational or ownership relationship with the subject."
+                ),
             ),
             TableBlock(
                 block_id="selected-claims-table",
@@ -1580,17 +2812,34 @@ def _build_allocator_report(*, db: Session, ucs: ClaimOperationsService, workspa
         claim_number = context.get("claim_number") or definition.get("claim_number") or context.get("claim_id")
         claim_name = str(definition.get("name") or context.get("claim_name") or "Canonical claim").strip()[:100]
         claim_sections = _claim_sections(
-            context, include_evidence=True, include_ti=True, include_history=True,
+            context,
+            include_evidence=True,
+            include_ti=True,
+            include_history=True,
+            include_analytics=True,
             prefix=f"claim_{index}_",
         )
         sections.extend(
             section.model_copy(update={"title": f"Claim {claim_number} — {claim_name}: {section.title}"})
             for section in claim_sections
         )
+
+    sections.extend(_allocator_profile_sections(
+        mapping_context=mapping_context,
+        publication_context=publication_context,
+        relationships=subject_relationships,
+        selected_claim_crosswalk=selected_claim_crosswalk,
+        profile_analytics=profile_analytics,
+    ))
+
     sources = []
     methods = []
     source_internal_refs = []
-    limitations = ["Allocator report is an internal preview and is not published or shared with an external recipient.", "Claims are explicitly selected; PTL does not infer a subject-to-claim relationship."]
+    limitations = [
+        "Allocator report is an internal preview and is not published or shared with an external recipient.",
+        "Claims are explicitly selected; PTL does not infer a subject-to-claim relationship.",
+        "PTL Profile publication and PTL Report publication remain separate and independently governed.",
+    ]
     for context in contexts:
         claim = _mapping(context["public_claim"])
         verification = _mapping(claim.get("verification"))
@@ -1607,26 +2856,37 @@ def _build_allocator_report(*, db: Session, ucs: ClaimOperationsService, workspa
                 "does not expose an exact canonical UCS snapshot reference."
             )
         sources.append({
-            "source_ref": f"Canonical claim {context.get('claim_number') or context['claim_id']} · claim ID {context['claim_id']} · version {context['version_number']} · snapshot {canonical_snapshot_ref}",
+            "source_ref": (
+                f"Canonical claim {context.get('claim_number') or context['claim_id']} · "
+                f"claim ID {context['claim_id']} · version {context['version_number']} · "
+                f"snapshot {canonical_snapshot_ref}"
+            ),
             "source_domain": "CLAIM_OPERATIONS_UCS",
             "object_type": "LOCKED_PUBLIC_CLAIM_VERSION",
             "source_version": str(context["version_number"]),
             "source_snapshot_ref": canonical_snapshot_ref,
             "content_sha256": claim_hash,
-            "scope": f"{context['scope'].get('period_start') or 'start not supplied'} to {context['scope'].get('period_end') or 'end not supplied'}",
+            "scope": (
+                f"{context['scope'].get('period_start') or 'start not supplied'} to "
+                f"{context['scope'].get('period_end') or 'end not supplied'}"
+            ),
             "relationship": "SELECTED_REPORT_INPUT",
             "captured_at": datetime.now(timezone.utc),
         })
         if verification.get("certificate_id"):
             sources.append({
                 "source_ref": f"TVS certificate {verification['certificate_id']}",
-                "source_domain": "TVS", "object_type": "CANONICAL_VERIFICATION_RESULT",
+                "source_domain": "TVS",
+                "object_type": "CANONICAL_VERIFICATION_RESULT",
                 "source_version": str(verification.get("version") or "Not supplied"),
-                "source_snapshot_ref": str(context["canonical_snapshot_ref"]), "content_sha256": context.get("claim_hash"),
-                "scope": "Exact selected claim version", "relationship": "VERIFICATION_REFERENCE",
+                "source_snapshot_ref": str(context["canonical_snapshot_ref"]),
+                "content_sha256": claim_hash,
+                "scope": "Exact selected claim version",
+                "relationship": "VERIFICATION_REFERENCE",
                 "captured_at": datetime.now(timezone.utc),
             })
-        method = context["method"]
+
+        method = _mapping(context.get("method"))
         if method.get("engine") and method.get("version"):
             method_ref = f"{method['engine']}:{method['version']}"
             method_entry = {
@@ -1645,25 +2905,224 @@ def _build_allocator_report(*, db: Session, ucs: ClaimOperationsService, workspa
                 raise PTLArtifactValidationError(
                     f"Conflicting canonical method metadata for {method_ref}."
                 )
-        source_internal_refs.append({"claim_id": context["claim_id"], "version_number": context["version_number"], "ucs_snapshot_ref": canonical_snapshot_ref})
+
+        # Bind analytical lineage only to the exact current CEI hash match.
+        cei = _mapping(context.get("claim_evidence_intelligence_detail"))
+        cei_snapshot = _mapping(cei.get("snapshot"))
+        cei_hash = str(cei_snapshot.get("source_claim_hash") or "").strip().lower()
+        if (
+            cei.get("availability") == "AVAILABLE"
+            and cei_snapshot.get("provenance_status") == "CURRENT_HASH_MATCH"
+            and cei_hash == claim_hash
+            and re.fullmatch(r"[0-9a-f]{64}", cei_hash)
+        ):
+            sources.append({
+                "source_ref": f"CEI revision {cei_snapshot.get('snapshot_revision_id') or 'not supplied'}",
+                "source_domain": "CLAIM_OPERATIONS_CEI",
+                "object_type": "CURRENT_HASH_MATCHED_CEI_PROJECTION",
+                "source_version": str(cei_snapshot.get("schema_version") or "Not supplied"),
+                "source_snapshot_ref": str(cei_snapshot.get("composite_snapshot_id") or canonical_snapshot_ref),
+                "content_sha256": cei_hash,
+                "scope": f"Exact claim {context['claim_id']} version {context['version_number']}",
+                "relationship": "SUPPLIES_CLAIM_SPECIFIC_ANALYSIS",
+                "captured_at": datetime.now(timezone.utc),
+            })
+
+        ti = _mapping(context.get("trust_intelligence"))
+        ti_assessment = _mapping(ti.get("assessment"))
+        if ti_assessment.get("state_id"):
+            sources.append({
+                "source_ref": f"Trust Intelligence state {ti_assessment['state_id']}",
+                "source_domain": "TRUST_INTELLIGENCE",
+                "object_type": "CANONICAL_TI_STATE_PROJECTION",
+                "source_version": str(ti_assessment.get("methodology_version") or "Not supplied"),
+                "source_snapshot_ref": str(ti_assessment["state_id"]),
+                "content_sha256": None,
+                "scope": f"Exact claim {context['claim_id']} version {context['version_number']}",
+                "relationship": "SUPPLIES_TI_STATE_CONTEXT",
+                "captured_at": datetime.now(timezone.utc),
+            })
+
+        history = _mapping(context.get("historical"))
+        history_snapshot = _mapping(history.get("canonical_snapshot"))
+        history_hash = str(history_snapshot.get("source_claim_hash") or "").strip().lower()
+        if (
+            history_snapshot.get("provenance_status") == "CURRENT_HASH_MATCH"
+            and history_hash == claim_hash
+            and re.fullmatch(r"[0-9a-f]{64}", history_hash)
+        ):
+            sources.append({
+                "source_ref": f"Historical intelligence snapshot {history_snapshot.get('snapshot_revision_id') or 'not supplied'}",
+                "source_domain": "PTL_HISTORICAL_INTELLIGENCE",
+                "object_type": "CURRENT_HASH_MATCHED_HISTORICAL_PROJECTION",
+                "source_version": str(history_snapshot.get("schema_version") or "Not supplied"),
+                "source_snapshot_ref": str(history_snapshot.get("composite_snapshot_id") or canonical_snapshot_ref),
+                "content_sha256": history_hash,
+                "scope": f"Exact claim {context['claim_id']} version {context['version_number']}",
+                "relationship": "SUPPLIES_TEMPORAL_CONTEXT",
+                "captured_at": datetime.now(timezone.utc),
+            })
+
+        source_internal_refs.append({
+            "claim_id": context["claim_id"],
+            "version_number": context["version_number"],
+            "ucs_snapshot_ref": canonical_snapshot_ref,
+            "claim_hash": claim_hash,
+        })
         for name in ("evidence_transparency", "trust_intelligence", "historical"):
-            proj = _mapping(context.get(name))
-            if proj.get("status") == "SOURCE_UNAVAILABLE":
-                limitations.extend(proj.get("limitations") or [])
-    render_snapshot = {"subject_id": str(subject_data["subject_id"]), "subject_version": int(subject_data["version"]), "claims": contexts, "generated_at": datetime.now(timezone.utc).isoformat()}
-    snapshot_hash = _sha256(_canonical_json(render_snapshot))
+            projection = _mapping(context.get(name))
+            if projection.get("status") == "SOURCE_UNAVAILABLE":
+                limitations.extend(projection.get("limitations") or [])
+            if projection.get("notice") and projection.get("status") not in {"AVAILABLE", "CURRENT_HASH_MATCH"}:
+                limitations.append(str(projection["notice"]))
+
+    # Capture the actual profile/mapping/publication inputs in the immutable
+    # internal render snapshot; the renderer never changes source records.
+    mapping_source = str(mapping_context.get("source") or "").strip()
+    if mapping_source:
+        sources.append({
+            "source_ref": mapping_source,
+            "source_domain": "PTL_PROFILE_CLAIM_MAPPING",
+            "object_type": "PROFILE_OWNED_CLAIM_TO_PILLAR_PROJECTION",
+            "source_version": str(subject_data["version"]),
+            "source_snapshot_ref": None,
+            "content_sha256": None,
+            "scope": f"PTL subject {subject_data['subject_id']}",
+            "relationship": "SUPPLIES_PROFILE_CLAIM_CROSSWALK",
+            "captured_at": datetime.now(timezone.utc),
+        })
+    if publication_context.get("availability") == "AVAILABLE":
+        sources.append({
+            "source_ref": (
+                f"PTL Profile publication {publication_context.get('publication_id')} "
+                f"v{publication_context.get('publication_version')}"
+            ),
+            "source_domain": "PTL_PROFILE_PUBLICATION",
+            "object_type": "APPROVED_ALLOCATOR_DISCLOSURE_SNAPSHOT",
+            "source_version": str(publication_context.get("source_profile_version")),
+            "source_snapshot_ref": str(publication_context.get("disclosure_snapshot_id")),
+            "content_sha256": str(publication_context.get("disclosure_sha256")),
+            "scope": f"Exact PTL subject {subject_data['subject_id']} profile version {subject_data['version']}",
+            "relationship": "AUTHORIZED_PROFILE_DISCLOSURE_CONTEXT",
+            "captured_at": datetime.now(timezone.utc),
+        })
+    else:
+        limitations.append(str(publication_context.get("notice") or "The exact current allocator profile disclosure was not established."))
+
+    if subject_relationships:
+        sources.append({
+            "source_ref": "PTL persisted subject relationship register",
+            "source_domain": "PTL_SUBJECT_RELATIONSHIP_V2",
+            "object_type": "ACTIVE_EXPLICIT_SUBJECT_RELATIONSHIPS",
+            "source_version": str(subject_data["version"]),
+            "source_snapshot_ref": None,
+            "content_sha256": None,
+            "scope": f"PTL subject {subject_data['subject_id']}",
+            "relationship": "SUPPLIES_EXPLICIT_RELATIONSHIP_MATRIX",
+            "captured_at": datetime.now(timezone.utc),
+        })
+    else:
+        limitations.append("No active persisted PTL subject relationships were returned; no related subject is inferred.")
+
+    for analytics_result in profile_analytics:
+        provenance = _mapping(analytics_result.get("provenance"))
+        analytics_hash = str(provenance.get("source_claim_hash") or "").strip().lower()
+        if (
+            provenance.get("provenance_status") == "CURRENT_HASH_MATCH"
+            and analytics_hash
+            and re.fullmatch(r"[0-9a-f]{64}", analytics_hash)
+            and provenance.get("composite_snapshot_id")
+        ):
+            result_claim = _mapping(analytics_result.get("claim"))
+            sources.append({
+                "source_ref": (
+                    f"Profile-linked analytics claim {result_claim.get('claim_id')} "
+                    f"version {result_claim.get('version_number')}"
+                ),
+                "source_domain": "PROFILE_LINKED_DAS_TPS",
+                "object_type": "CURRENT_HASH_MATCHED_PROFILE_ANALYTICS",
+                "source_version": str(_mapping(analytics_result.get("analytics")).get("analytics_version") or "Not supplied"),
+                "source_snapshot_ref": str(provenance["composite_snapshot_id"]),
+                "content_sha256": analytics_hash,
+                "scope": f"Exact claim {result_claim.get('claim_id')} version {result_claim.get('version_number')}",
+                "relationship": "SUPPLIES_PROFILE_LINKED_ANALYTICAL_OUTPUTS",
+                "captured_at": datetime.now(timezone.utc),
+            })
+        elif analytics_result.get("notice"):
+            limitations.append(str(analytics_result.get("notice")))
+
+    snapshot_input = {
+        "subject": {
+            "subject_id": str(subject_data["subject_id"]),
+            "subject_type": str(subject_data["subject_type"]),
+            "subject_version": int(subject_data["version"]),
+        },
+        "claims": contexts,
+        "profile_mapping": mapping_context,
+        "profile_publication": publication_context,
+        "subject_relationships": subject_relationships,
+        "profile_linked_analytics": profile_analytics,
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+    }
+    snapshot_hash = _sha256(_canonical_json(_json_safe(snapshot_input)))
     lineage = {
         "snapshot_ref": f"PTL_RENDER_INPUT:{artifact_id}:v{artifact_version}",
         "snapshot_sha256": snapshot_hash,
-        "scope_statement": "Selected active PTL subject and explicitly selected canonical claim versions; no subject-claim identity is inferred.",
+        "scope_statement": (
+            "Selected active PTL subject and explicitly selected canonical claim versions. "
+            "Profile mappings, publication disclosure and analytics are included only from their "
+            "existing exact-version source services. No subject-to-claim identity is inferred."
+        ),
         "sources": _json_safe(sources),
         "methods": _json_safe(methods),
         "limitations": list(dict.fromkeys(limitations)),
-        "internal_source_refs": {"workspace_id": workspace_id, "subject_id": str(subject_data["subject_id"]), "subject_version": int(subject_data["version"]), "claims": source_internal_refs},
+        "internal_source_refs": {
+            "workspace_id": workspace_id,
+            "subject_id": str(subject_data["subject_id"]),
+            "subject_version": int(subject_data["version"]),
+            "profile_publication_id": (
+                str(publication_context.get("publication_id"))
+                if publication_context.get("availability") == "AVAILABLE" else None
+            ),
+            "profile_disclosure_snapshot_id": (
+                str(publication_context.get("disclosure_snapshot_id"))
+                if publication_context.get("availability") == "AVAILABLE" else None
+            ),
+            "profile_mapping_availability": mapping_context.get("availability"),
+            "subject_relationship_ids": [
+                str(item.get("relationship_id")) for item in subject_relationships
+            ],
+            "claims": source_internal_refs,
+        },
     }
-    document = _report_document(artifact_id=artifact_id, artifact_version=artifact_version, artifact_type="ALLOCATOR_DUE_DILIGENCE_REPORT", title=title, audience="ALLOCATOR", classification="CONFIDENTIAL", subject=subject_data["display_name"], sections=sections, source_lineage=lineage, footer="INTERNAL PREVIEW — NOT PUBLISHED — NO EXTERNAL ACCESS")
-    scope = {"subject_type": subject_data["subject_type"], "subject_code": subject_data["subject_code"], "subject_version": int(subject_data["version"]), "claim_count": len(contexts), "claim_versions": [{"claim_number": c.get("claim_number"), "version_number": c.get("version_number")} for c in contexts]}
-    metadata = {"subject_id": str(subject_data["subject_id"]), "subject_type": subject_data["subject_type"], "subject_version": int(subject_data["version"]), "claim_count": len(contexts), "subject_claim_relationship": "NOT_INFERRED_BY_PTL"}
+    document = _report_document(
+        artifact_id=artifact_id,
+        artifact_version=artifact_version,
+        artifact_type="ALLOCATOR_DUE_DILIGENCE_REPORT",
+        title=title,
+        audience="ALLOCATOR",
+        classification="CONFIDENTIAL",
+        subject=subject_data["display_name"],
+        sections=sections,
+        source_lineage=lineage,
+        footer="INTERNAL PREVIEW — NOT PUBLISHED — NO EXTERNAL ACCESS",
+    )
+    scope = {
+        "subject_type": subject_data["subject_type"],
+        "subject_code": subject_data["subject_code"],
+        "subject_version": int(subject_data["version"]),
+        "claim_count": len(contexts),
+        "claim_versions": [
+            {"claim_number": c.get("claim_number"), "version_number": c.get("version_number")}
+            for c in contexts
+        ],
+        "profile_mapping_availability": mapping_context.get("availability"),
+        "profile_publication_status": publication_context.get("publication_status"),
+        "explicit_subject_relationship_count": len(subject_relationships),
+        "profile_analytics_availability": [
+            item.get("availability") for item in profile_analytics
+        ],
+    }
     _log_ptl_performance(
         "allocator.document_assembly_total",
         allocator_build_started,
@@ -1674,7 +3133,6 @@ def _build_allocator_report(*, db: Session, ucs: ClaimOperationsService, workspa
         method_count=len(lineage["methods"]),
     )
     return document, lineage, scope, title
-
 
 def _safe_investigation_sections(detail: Mapping[str, Any]) -> list[ReportSection]:
     projection = _mapping(detail.get("projection"))
