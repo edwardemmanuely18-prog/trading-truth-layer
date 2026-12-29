@@ -964,7 +964,7 @@ def test_feedback_centre_routes_are_feature_gated_and_inventoried():
     assert len(notification_routes) == 2
     assert {row["method"] for row in notification_routes} == {"GET", "PATCH"}
     assert {row["authorization_scope"] for row in notification_routes} == {"platform_feedback_triage_grant"}
-    assert inventory["route_registration_count"] == 788
+    assert inventory["route_registration_count"] == 789
     assert inventory["unique_method_path_count"] == 784
 
 
@@ -984,7 +984,7 @@ def test_fc_p06_product_improvement_routes_are_submitter_or_grant_scoped():
     assert next(row for row in staff if row["method"] == "GET")["authorization_scope"] == "platform_feedback_investigate_grant"
     assert all(row["authorization_scope"] == "platform_feedback_investigate_grant+platform_feedback_manage_grant"
                for row in staff if row["method"] == "POST")
-    assert inventory["route_registration_count"] == 788
+    assert inventory["route_registration_count"] == 789
     assert inventory["unique_method_path_count"] == 784
 
 
@@ -1109,7 +1109,7 @@ def test_mt5_bridge_inventory_tracks_the_live_connection_scoped_authentication_b
     )
     assert history["added_active_routes"] == [route_id]
     assert len(history["retired_active_routes"]) == 14
-    assert payload["route_registration_count"] == 788
+    assert payload["route_registration_count"] == 789
     assert payload["unique_method_path_count"] == 784
     assert payload["retired_route_count"] == 39
 
@@ -1155,5 +1155,5 @@ def test_ptl_recipient_documentary_evidence_routes_reuse_existing_policies():
     assert "get_ptl_artifact_integrity_runtime" in by_endpoint["download_ptl_recipient_identity_document"]["dependencies"]
     assert "get_ptl_artifact_integrity_runtime" in by_endpoint["post_ptl_recipient_registration_verify_documentary"]["dependencies"]
     assert inventory["router_registration_count"] == 66
-    assert inventory["route_registration_count"] == 788
+    assert inventory["route_registration_count"] == 789
     assert inventory["unique_method_path_count"] == 784
