@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { FormEvent, Suspense, useEffect, useMemo, useState } from "react";
+import { FormEvent, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { api, getStoredActiveWorkspaceId, setStoredActiveWorkspaceId, type RegistrationRequirementsResponse } from "../../lib/api";
 import {
@@ -48,6 +48,7 @@ function RegisterPageInner() {
   const [requirementsError, setRequirementsError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [redirecting, setRedirecting] = useState(false);
+  const postAuthNavigationStarted = useRef(false);
   const [error, setError] = useState<string | null>(null);
 
   const termsRequirement = registrationRequirements?.required_acceptances?.find(
@@ -87,7 +88,8 @@ function RegisterPageInner() {
   }, []);
 
   useEffect(() => {
-    if (authLoading || !isAuthenticated || !user) return;
+    if (authLoading || !isAuthenticated || !user || postAuthNavigationStarted.current) return;
+    postAuthNavigationStarted.current = true;
     const pendingInvite = window.sessionStorage.getItem(PENDING_INVITE_SESSION_KEY);
     const billingOnboarding = (
       selectedBillingIntent.plan !== null
@@ -99,7 +101,6 @@ function RegisterPageInner() {
       if (selectedBillingIntent.interval) window.sessionStorage.setItem("ttl_billing_onboarding_interval", selectedBillingIntent.interval);
     }
     setRedirecting(true);
-    let active = true;
     void (async () => {
       try {
         const destination = await resolvePostAuthenticationDestinationWithAccess(workspaces, {
@@ -109,7 +110,6 @@ function RegisterPageInner() {
           billingInterval: selectedBillingIntent.interval ?? window.sessionStorage.getItem("ttl_billing_onboarding_interval"),
           preferredWorkspaceId: getStoredActiveWorkspaceId(),
         });
-        if (!active) return;
         if (destination.workspaceId !== null) {
           setStoredActiveWorkspaceId(destination.workspaceId);
         }
@@ -120,12 +120,11 @@ function RegisterPageInner() {
         }
         router.replace(destination.href);
       } catch {
-        if (!active) return;
+        postAuthNavigationStarted.current = false;
         setRedirecting(false);
         setError("Your session is active, but TTL could not resolve an authorized destination. Refresh this page or sign in again.");
       }
     })();
-    return () => { active = false; };
   }, [authLoading, isAuthenticated, user, workspaces, router, selectedBillingIntent]);
 
   async function onSubmit(event: FormEvent) {
