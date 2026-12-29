@@ -3484,16 +3484,6 @@ def _build_bundle(*, db: Session, workspace_id: int, included: list[Any], artifa
         "included_types": artifact_types,
         "recipient_access_ready": bool(recipient_access_ready),
     }
-    metadata = {
-        "bundle_manifest_sha256": manifest_sha256,
-        "bundle_manifest_checksum_file": "MANIFEST.sha256",
-        "content_count": len(rows),
-        "max_bundle_bytes": _MAX_BUNDLE_BYTES,
-        "recipient_access_ready": bool(recipient_access_ready),
-        "dossier_schema": "PTL_EVIDENCE_DOSSIER_1.1",
-        "provenance_index_entries": len(bundle_manifest["provenance_index"]),
-        "capture_chronology_entries": len(bundle_manifest["capture_chronology"]),
-    }
     return content, storage_key, lineage, scope, title
 
 
