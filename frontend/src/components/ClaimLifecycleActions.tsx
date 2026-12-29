@@ -307,7 +307,15 @@ function getActionAvailability(params: {
     completed,
     disabled: authorizationLoading || loadingAction !== null || !lifecycleAuthorized || !stateAvailable,
     disabledReason,
-    stateLabel: authorizationLoading ? "checking permissions" : completed ? "completed" : stateAvailable ? "available" : "not available",
+    stateLabel: authorizationLoading
+      ? "checking permissions"
+      : !lifecycleAuthorized
+        ? "authorization required"
+        : completed
+          ? "completed"
+          : stateAvailable
+            ? "available"
+            : "not available",
   };
 }
 
@@ -775,7 +783,7 @@ export default function ClaimLifecycleActions({
             title="Verify"
             description="Moves a draft claim into verified state."
             stateLabel={verifyConfig.stateLabel}
-            isAvailableNow={verifyConfig.stateAvailable}
+            isAvailableNow={verifyConfig.stateAvailable && verifyConfig.roleAllowed}
             isCompleted={verifyConfig.completed}
             disabled={verifyConfig.disabled}
             loading={loadingAction === "verify"}
@@ -792,7 +800,7 @@ export default function ClaimLifecycleActions({
             title="Publish"
             description="Moves a verified claim into governed external exposure and shareable trust-surface eligibility."
             stateLabel={publishConfig.stateLabel}
-            isAvailableNow={publishConfig.stateAvailable}
+            isAvailableNow={publishConfig.stateAvailable && publishConfig.roleAllowed}
             isCompleted={publishConfig.completed}
             disabled={publishConfig.disabled}
             loading={loadingAction === "publish"}
@@ -809,7 +817,7 @@ export default function ClaimLifecycleActions({
             title="Lock"
             description="Finalizes the claim, stores the locked evidence fingerprint, and enables audit-grade integrity review."
             stateLabel={lockConfig.stateLabel}
-            isAvailableNow={lockConfig.stateAvailable}
+            isAvailableNow={lockConfig.stateAvailable && lockConfig.roleAllowed}
             isCompleted={lockConfig.completed}
             disabled={lockConfig.disabled}
             loading={loadingAction === "lock"}
