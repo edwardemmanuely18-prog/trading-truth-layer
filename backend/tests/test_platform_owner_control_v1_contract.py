@@ -1,0 +1,74 @@
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+ROUTE = ROOT / "app" / "api" / "routes" / "platform_owner_control_v1.py"
+DEPENDENCY = ROOT / "app" / "api" / "platform_owner_deps.py"
+RLS_CONTEXT = ROOT / "app" / "core" / "rls_context.py"
+RLS_APPLY = ROOT / "app" / "services" / "platform_owner_control_v1" / "sql" / "002_platform_owner_directory_select_policies_apply.sql"
+
+
+def test_owner_authority_uses_workspace_one_founder_and_v2_owner_assignment():
+    source = DEPENDENCY.read_text(encoding="utf-8")
+    assert "PLATFORM_OWNER_WORKSPACE_ID = 1" in source
+    assert "WorkspaceFounderBootstrap" in source
+    assert "WorkspaceFounderBootstrap.founder_user_id == current_user.id" in source
+    assert 'OWNER_BASELINE_CODE = "workspace_owner_v2"' in source
+    assert 'WorkspaceMemberAccessAssignment.status == "active"' in source
+    assert 'WorkspaceMemberAccessAssignment.baseline_code == OWNER_BASELINE_CODE' in source
+    assert 'ttl_auth_type", None) != "browser_session"' in source
+    assert 'ttl_session_mfa_verified", None) is not True' in source
+    assert "owner@tradingtruthlayer.com" not in source
+    assert "current_user.email" not in source
+    assert "WorkspaceMembership.role" not in source
+
+
+def test_platform_owner_directory_flag_is_transaction_scoped_and_cleared_on_identity_transitions():
+    source = RLS_CONTEXT.read_text(encoding="utf-8")
+    assert '"platform_owner_directory"' in source
+    assert "set_config('ttl.platform_owner_directory', :platform_owner_directory, true)" in source
+    assert "def set_rls_platform_owner_directory_context" in source
+    user_context = source[source.index("def set_rls_user_context"):source.index("def set_rls_session_token_context")]
+    workspace_context = source[source.index("def set_rls_workspace_context"):source.index("def set_rls_api_client_credential_context")]
+    assert "platform_owner_directory=None" in user_context
+    assert "platform_owner_directory=None" in workspace_context
+
+
+def test_platform_owner_api_is_private_read_only_and_exposes_only_allowlisted_fields():
+    source = ROUTE.read_text(encoding="utf-8")
+    assert 'prefix="/platform/owner/v1"' in source
+    assert 'response.headers["Cache-Control"] = "no-store, private"' in source
+    for route in ('@router.get("/access")', '@router.get("/overview")', '@router.get("/users")',
+                  '@router.get("/users/{user_id}")', '@router.get("/workspaces")', '@router.get("/subscriptions")'):
+        assert route in source
+    assert "@router.post" not in source
+    assert "@router.patch" not in source
+    assert "@router.delete" not in source
+    for forbidden in ("password_hash", "token_hash", "paddle_subscription_id", "stripe_customer_id",
+                      "lemon_customer_id", "provider_customer_id", "ip_address", "user_agent"):
+        assert forbidden not in source
+
+
+def test_platform_owner_rls_policies_are_select_only_and_separate_from_workspace_scope():
+    source = RLS_APPLY.read_text(encoding="utf-8")
+    assert "ttl.platform_owner_directory" in source
+    assert source.count("FOR SELECT TO ttl_app_runtime") == 10
+    assert "FOR UPDATE" not in source
+    assert "FOR INSERT" not in source
+    assert "FOR DELETE" not in source
+    for table in ("workspace_memberships", "workspaces", "workspace_member_access_assignments",
+                  "workspace_access_profiles", "workspace_access_profile_versions",
+                  "workspace_founder_bootstraps_v2", "ttl_billing_account_workspaces_v2",
+                  "ttl_billing_accounts_v2", "ttl_subscriptions_v2", "ttl_plan_versions_v2",
+                  "ttl_price_versions_v2"):
+        assert f"public.{table}" in source
+
+
+def test_no_customer_mutation_or_secret_fields_are_added_to_frontend_api_contract():
+    api = (ROOT.parent / "frontend" / "src" / "lib" / "platform-owner-control-api.ts").read_text(encoding="utf-8")
+    assert "cache: \"no-store\"" in api
+    assert "listPlatformOwnerUsers" in api
+    assert "listPlatformOwnerWorkspaces" in api
+    assert "listPlatformOwnerSubscriptions" in api
+    for forbidden in ("password_hash", "token_hash", "paddle_subscription_id", "stripe_customer_id", "ip_address", "user_agent"):
+        assert forbidden not in api
