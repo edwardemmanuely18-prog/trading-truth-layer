@@ -257,3 +257,16 @@ class CurrencyRateSyncService:
             db.add_all(new_rows)
         db.flush()
         return inserted, updated, unchanged
+
+    @staticmethod
+    def _persist_rates(
+        db: Session,
+        rates: dict[str, Decimal],
+        rate_date: date,
+    ) -> None:
+        """Backward-compatible single-publication persistence helper."""
+        CurrencyRateSyncService._persist_history(
+            db=db,
+            snapshots={rate_date: rates},
+        )
+        db.commit()
