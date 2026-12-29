@@ -1131,11 +1131,6 @@ export type AdministrationV2EffectiveAuthorization = {
   capabilities: string[];
 };
 
-export type AdministrationV2FounderBootstrapStatus = {
-  workspace_id: number; eligible: boolean; completed: boolean; bootstrap_id: number | null;
-  bootstrap_created_at: string | null; assignment_id: number | null; assignment_version: number | null; baseline_code: string | null;
-};
-
 export type AdministrationV2ScopeInput = {
   scope_kind: AdministrationV2ScopeKind;
   resource_kind?: string | null;
@@ -11904,20 +11899,6 @@ export const api = {
     return apiFetch<AdministrationV2EffectiveAuthorization>(
       withDevUser(`/workspaces/${workspaceId}/authorization/me`),
       { cache: "no-store" }
-    );
-  },
-
-  getFounderBootstrapStatusV2: async (workspaceId: number): Promise<AdministrationV2FounderBootstrapStatus> => {
-    return apiFetch<AdministrationV2FounderBootstrapStatus>(
-      withDevUser(`/workspaces/${workspaceId}/members/founder-bootstrap/status`),
-      { cache: "no-store" }
-    );
-  },
-
-  bootstrapFounderAuthorityV2: async (workspaceId: number, reason: string) => {
-    return apiFetch<{ workspace_id: number; bootstrap_id: number; assignment_id: number; assignment_version: number; permission_count: number; permission_manifest_sha256: string; assignment_preserved: boolean; independent_approval_policy_unchanged: boolean }>(
-      withDevUser(`/workspaces/${workspaceId}/members/founder-bootstrap`),
-      { method: "POST", body: JSON.stringify({ reason }) }
     );
   },
 
