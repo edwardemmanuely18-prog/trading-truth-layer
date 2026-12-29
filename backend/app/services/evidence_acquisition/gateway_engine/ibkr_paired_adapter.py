@@ -63,10 +63,7 @@ class IBKRPairedGatewayAdapter(BaseGatewayAdapter):
         *,
         timeout_seconds: float | None = None,
     ) -> dict[str, Any]:
-        # request_ibkr_bridge_operation validates the paired session, command
-        # correlation and local bridge response envelope, then returns the
-        # operation's data object (not the outer HTTP envelope).
-        result = request_ibkr_bridge_operation(
+        response = request_ibkr_bridge_operation(
             workspace_id=self.workspace_id,
             connection_id=self.connection_id,
             pairing_token=self.pairing_token,
@@ -76,9 +73,18 @@ class IBKRPairedGatewayAdapter(BaseGatewayAdapter):
                 300.0 if operation == "acquire" else 90.0
             ),
         )
-        if not isinstance(result, dict):
+        if not isinstance(response, dict):
+            raise IBKRBridgeConnectionError("The local IBKR bridge returned an invalid response.")
+        if not response.get("ok"):
+            error = response.get("error")
+            error = error if isinstance(error, dict) else {}
+            raise IBKRBridgeConnectionError(
+                str(error.get("message") or "The local IBKR bridge rejected the requested operation.")
+            )
+        data = response.get("data")
+        if not isinstance(data, dict):
             raise IBKRBridgeConnectionError("The local IBKR bridge returned an invalid response payload.")
-        return result
+        return data
 
     def initialize(self) -> None:
         if self.is_closed:
