@@ -768,35 +768,21 @@ def attest_recipient_registration_for_grant(
             raise PTLGovernanceConflict(
                 "The recipient registration creator cannot attest to or issue a grant for their own registration."
             )
-        if row.lifecycle_state != "VERIFIED":
+        if row.lifecycle_state not in {"PENDING_VERIFICATION", "VERIFIED"}:
             raise PTLGovernanceConflict(
-                "Recipient identity must be independently verified before a grant-specific approver attestation can be recorded."
-            )
-        if row.identity_assurance_level not in {"DOCUMENTED", "REGISTRY_CONFIRMED"}:
-            raise PTLGovernanceConflict(
-                "Grant-specific approver attestation cannot substitute for DOCUMENTED or REGISTRY_CONFIRMED recipient identity evidence."
+                "Only pending or currently verified recipient registrations can receive a new grant attestation."
             )
         if row.suspended_at is not None or row.revoked_at is not None:
             raise PTLGovernanceConflict("Suspended or revoked recipient registrations cannot receive grants.")
-        if (
-            row.verified_by_user_id is None
-            or int(row.verified_by_user_id) == int(row.created_by_user_id)
-            or row.verified_at is None
-            or row.evidence_source_type not in {"EVIDENCE_REGISTRY", "DOCUMENTARY_EVIDENCE"}
-            or not row.evidence_reference
-            or not row.evidence_version
-            or not row.evidence_sha256
-        ):
-            raise PTLGovernanceConflict(
-                "Recipient registration is missing independent verification evidence or its verifier record."
-            )
         entity = db.query(PTLRecipientEntityV2).filter(
             PTLRecipientEntityV2.recipient_entity_id == row.recipient_entity_id
         ).first()
         if entity is None:
             raise PTLGovernanceNotFound("The canonical recipient identity was not found in this workspace context.")
 
-        attested_registration_version = int(row.version_number)
+        attested_registration_version = int(row.version_number) + (
+            1 if row.lifecycle_state == "PENDING_VERIFICATION" else 0
+        )
         attestation_document = {
             "schema_version": 1,
             "attestation_type": "PTL_RECIPIENT_GRANT_IDENTITY",
@@ -858,13 +844,25 @@ def attest_recipient_registration_for_grant(
             }
 
         previous_state = row.lifecycle_state
+        if previous_state == "PENDING_VERIFICATION":
+            row.lifecycle_state = "VERIFIED"
+            row.identity_assurance_level = "APPROVER_ATTESTED"
+            row.evidence_source_type = "APPROVER_ATTESTATION"
+            row.evidence_reference = attestation_sha256
+            row.evidence_version = attested_registration_version
+            row.evidence_sha256 = attestation_sha256
+            row.verified_by_user_id = int(actor_user_id)
+            row.verified_at = _utcnow()
+            row.version_number = int(row.version_number) + 1
+            row.updated_at = _utcnow()
+
         event = _append_registration_event(
             db,
             registration=row,
             actor_user_id=actor_user_id,
             event_type="GRANT_ATTESTED",
             previous_state=previous_state,
-            new_state=row.lifecycle_state,
+            new_state="VERIFIED",
             reason=f"GRANT_APPROVER_ATTESTED: {reason_value}",
             evidence_source_type="APPROVER_ATTESTATION",
             evidence_reference=attestation_sha256,
