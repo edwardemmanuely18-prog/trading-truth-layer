@@ -517,7 +517,7 @@ export default function PublicationGovernanceWorkspace({ workspaceId }: Props) {
                   <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-[11px]">
                     <div className="font-semibold text-slate-800">Disclosure integrity reference</div>
                     <div className="mt-1 break-all font-mono text-slate-600">{selectedDisclosure.disclosure_sha256}</div>
-                    <div className="mt-2 text-slate-600">Policy {selectedDisclosure.policy_version} · {selectedDisclosure.permitted_fields.join(", ")}</div>
+                    <div className="mt-2 text-slate-600">Permitted fields · {selectedDisclosure.permitted_fields.join(", ")}</div>
                     <pre className="mt-3 max-h-48 overflow-auto rounded-lg bg-white p-3 text-[10px] leading-4 text-slate-600">{JSON.stringify(selectedDisclosure.disclosure_payload, null, 2)}</pre>
                   </div>
                 )}
