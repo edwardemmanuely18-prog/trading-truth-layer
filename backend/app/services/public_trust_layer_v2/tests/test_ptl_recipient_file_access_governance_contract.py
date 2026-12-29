@@ -300,6 +300,11 @@ def test_private_distribution_request_guard_supports_exact_approver_attestation_
     request_function = apply[apply.index("CREATE OR REPLACE FUNCTION public.ttl_ptl_file_access_request_insert_guard_v2"):apply.index("COMMENT ON FUNCTION")]
     assert "APPROVER_ATTESTED" in request_function
     assert "attestation.evidence_version=rr.version_number" in request_function
+    # Preserve both exact evidence digests and the complete SQL function block.
+    assert "AND rr.evidence_sha256 ~ '^[0-9a-f]{64}$'" in request_function
+    assert "AND rr.evidence_reference ~ '^[0-9a-f]{64}$'" in request_function
+    assert request_function.count("RETURN NEW;") == 1
+    assert request_function.count("$function$") == 2
     assert "SET LOCAL ROLE ttl_ptl_file_access_definer" in apply[:apply.index("CREATE OR REPLACE FUNCTION public.ttl_ptl_file_access_request_insert_guard_v2")]
     assert "ttl_app_runtime" not in postcheck[postcheck.index("DO $postcheck$"):postcheck.index("$postcheck$;")]
 
