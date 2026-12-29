@@ -758,7 +758,7 @@ export default function PublicationGovernanceWorkspace({ workspaceId }: Props) {
                         </label>
                       </div>
                     ) : (
-                      <p className="mt-1 text-[11px] leading-5 text-slate-600">This registration is already verified. The grant remains bound to its current registration version and existing verification evidence.</p>
+                      <p className="mt-1 text-[11px] leading-5 text-slate-600">This registration is already verified. The grant remains bound to its approved recipient identity and immutable verification evidence.</p>
                     )}
                   </div>
                 )}
@@ -846,14 +846,14 @@ export default function PublicationGovernanceWorkspace({ workspaceId }: Props) {
                       <div className="font-medium text-slate-700">{event.accessed_at ? new Date(event.accessed_at).toLocaleString() : "—"}</div>
                       <div>
                         <div className="font-semibold text-slate-800">{readable(event.audience_class)} / {readable(event.purpose_code)}</div>
-                        <div className="mt-1 text-slate-500">Grant {event.grant_id.slice(0, 8)} · Version {event.publication_version}</div>
+                        <div className="mt-1 text-slate-500">Grant {event.grant_id.slice(0, 8)}</div>
                         <div className="mt-1 font-mono text-slate-500">Recipient fingerprint {event.recipient_reference_fingerprint}</div>
                       </div>
                       <div className="text-slate-500">Snapshot {event.disclosure_snapshot_id.slice(0, 8)}</div>
                     </div>
                   ))}
                 </div>
-                <p className="text-[11px] leading-5 text-slate-500">Recipient access is evaluated at request time against publication state, source-profile version, disclosure hash, audience, purpose, grant expiry and revocation events. Access events record successful payload resolutions only and exclude bearer tokens, plaintext recipient references, client IP addresses and user-agent values.</p>
+                <p className="text-[11px] leading-5 text-slate-500">Recipient access is evaluated at request time against publication state, source-profile snapshot, disclosure hash, audience, purpose, grant expiry and revocation events. Access events record successful payload resolutions only and exclude bearer tokens, plaintext recipient references, client IP addresses and user-agent values.</p>
               </div>
             </Panel>
           </div>
