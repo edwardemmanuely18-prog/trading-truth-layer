@@ -38,6 +38,10 @@ from typing import Any
 
 from collections.abc import Mapping
 from urllib.parse import quote, urlsplit
+from urllib.request import urlopen
+from io import BytesIO
+from zipfile import ZIP_DEFLATED, ZipFile
+import json
 
 import os
 import secrets
@@ -4518,7 +4522,7 @@ class ProviderConnectionsService:
             ),
             "bridge_download_url": (
                 f"/api/workspaces/{int(connection.workspace_id)}/provider-connections/"
-                f"{quote(str(connection.id), safe='')}/ibkr-bridge/download"
+                f"{quote(str(connection.id), safe='')}/bridge/download"
                 if is_ibkr_paired else None
             ),
             "bridge_endpoint": (
@@ -7826,7 +7830,7 @@ class ProviderConnectionsService:
                 "bridge_pairing_state": "pending",
                 "bridge_name": "TTL IBKR Local Bridge",
                 "bridge_version": "1.0",
-                "bridge_download_url": f"/api/workspaces/{workspace_id}/provider-connections/{quote(runtime_connection.id, safe='')}/ibkr-bridge/download",
+                "bridge_download_url": f"/api/workspaces/{workspace_id}/provider-connections/{quote(runtime_connection.id, safe='')}/bridge/download",
                 "bridge_endpoint": "https://www.tradingtruthlayer.com/api/evidence-acquisition/ibkr-bridge",
                 "local_port": local_port,
                 "client_id": client_id,
@@ -8956,16 +8960,189 @@ class ProviderConnectionsService:
         workspace_id: int,
         connection_id: str,
     ) -> tuple[str, bytes, str]:
-        """Generate the personalized MT4 or MT5 Expert Advisor artifact."""
+        """Return a personalized paired IBKR bundle or existing MT4/MT5 EA."""
         persisted_connections = self.persistence.workspace_connections(workspace_id)
-        connection = next((item for item in persisted_connections if item.id == connection_id), None)
+        connection = next(
+            (item for item in persisted_connections if item.id == connection_id),
+            None,
+        )
         if connection is None:
-            raise KeyError(f"Provider connection '{connection_id}' was not found in workspace {workspace_id}.")
-        if connection.engine != "desktop_trading_engine":
-            raise ValueError("Provider connection does not belong to the Desktop Trading Engine.")
+            raise KeyError(
+                f"Provider connection '{connection_id}' was not found in workspace {workspace_id}."
+            )
 
-        provider_key = " ".join(str(connection.provider or "").strip().lower().split())
-        bridge = connection.configuration.get("bridge", {}) or {}
+        provider_key = " ".join(
+            str(connection.provider or "").strip().lower().split()
+        )
+        configuration = (
+            connection.configuration
+            if isinstance(connection.configuration, Mapping) else {}
+        )
+        ibkr_bridge = configuration.get("ibkr_bridge")
+
+        is_ibkr_provider = provider_key in {
+            "interactive brokers", "interactive_brokers",
+            "interactive brokers desktop", "interactive brokers gateway",
+            "interactive_brokers_gateway", "ibkr", "ibkr desktop",
+            "ibkr gateway", "ibkr_gateway", "tws",
+            "trader workstation", "trader workstation (tws)",
+        }
+        if (
+            connection.engine == "gateway_trading_engine"
+            and is_ibkr_provider
+            and isinstance(ibkr_bridge, Mapping)
+            and str(ibkr_bridge.get("mode") or "") == "paired_https"
+        ):
+            envelope = ibkr_bridge.get("pairing_token_envelope")
+            if not isinstance(envelope, Mapping):
+                raise ValueError(
+                    "This IBKR Provider Connection has no active encrypted bridge pairing credential."
+                )
+            token = open_ibkr_bridge_pairing_token(envelope)
+            expected_token_hash = str(
+                ibkr_bridge.get("pairing_token_sha256") or ""
+            ).strip().lower()
+            actual_token_hash = hashlib.sha256(
+                token.encode("utf-8")
+            ).hexdigest()
+            if (
+                len(expected_token_hash) != 64
+                or not hmac.compare_digest(expected_token_hash, actual_token_hash)
+            ):
+                raise ValueError(
+                    "The IBKR bridge pairing credential has been revoked or corrupted."
+                )
+
+            release_url = str(
+                os.getenv("TTL_IBKR_BRIDGE_WINDOWS_RELEASE_URL") or ""
+            ).strip()
+            expected_binary_hash = str(
+                os.getenv("TTL_IBKR_BRIDGE_WINDOWS_SHA256") or ""
+            ).strip().lower()
+            if not release_url.startswith("https://"):
+                raise ProviderRuntimeUnavailable(
+                    provider="TTL IBKR Bridge",
+                    runtime="HTTPS-hosted Windows bridge release",
+                    reason=(
+                        "The production IBKR Bridge release is not configured. "
+                        "Set TTL_IBKR_BRIDGE_WINDOWS_RELEASE_URL and "
+                        "TTL_IBKR_BRIDGE_WINDOWS_SHA256 after publishing the Windows release."
+                    ),
+                )
+            if len(expected_binary_hash) != 64 or any(
+                character not in "0123456789abcdef"
+                for character in expected_binary_hash
+            ):
+                raise ProviderRuntimeUnavailable(
+                    provider="TTL IBKR Bridge",
+                    runtime="pinned Windows bridge release SHA-256",
+                    reason=(
+                        "The production IBKR Bridge checksum is not configured. "
+                        "Set TTL_IBKR_BRIDGE_WINDOWS_SHA256 to the independently verified release digest."
+                    ),
+                )
+
+            try:
+                with urlopen(release_url, timeout=30) as response:
+                    executable = response.read(80 * 1024 * 1024 + 1)
+            except Exception as exc:
+                raise ProviderRuntimeUnavailable(
+                    provider="TTL IBKR Bridge",
+                    runtime="published Windows bridge release",
+                    reason=(
+                        "The published TTL IBKR Bridge executable could not be retrieved "
+                        f"({type(exc).__name__})."
+                    ),
+                ) from exc
+
+            if not executable or len(executable) > 80 * 1024 * 1024:
+                raise ProviderRuntimeUnavailable(
+                    provider="TTL IBKR Bridge",
+                    runtime="bounded Windows bridge release",
+                    reason="The published TTL IBKR Bridge executable is empty or exceeds the 80 MiB download limit.",
+                )
+
+            actual_binary_hash = hashlib.sha256(executable).hexdigest()
+            if not hmac.compare_digest(actual_binary_hash, expected_binary_hash):
+                raise ProviderRuntimeUnavailable(
+                    provider="TTL IBKR Bridge",
+                    runtime="SHA-256 verified Windows bridge release",
+                    reason="The downloaded TTL IBKR Bridge executable does not match the pinned SHA-256 checksum.",
+                )
+
+            environment = (
+                "live"
+                if str(connection.environment.value).strip().lower() == "live"
+                else "demo"
+            )
+            bridge_endpoint = (
+                "https://www.tradingtruthlayer.com/api/evidence-acquisition/ibkr-bridge"
+            )
+            bridge_config = {
+                "bridge_endpoint": bridge_endpoint,
+                "workspace_id": int(connection.workspace_id),
+                "connection_id": str(connection.id),
+                "environment": environment,
+                "local_port": int(ibkr_bridge.get("local_port") or 4002),
+                "client_id": int(ibkr_bridge.get("client_id") or 1),
+                "connection_name": str(connection.connection_name),
+                "pairing_token": token,
+            }
+            readme = (
+                "TTL IBKR Gateway Bridge\r\n"
+                "========================\r\n\r\n"
+                "1. Keep IB Gateway open and logged in to the matching Paper or Live environment.\r\n"
+                "2. Extract this ZIP into a private folder on the same Windows computer as IB Gateway.\r\n"
+                "3. Run TTL-IBKR-Bridge-Windows-x64.exe and keep its window open.\r\n"
+                "4. Return to TTL and select Verify. Synchronization becomes available after managed-account discovery succeeds.\r\n\r\n"
+                "The bridge connects only to 127.0.0.1 on the configured IBKR socket port and makes outbound HTTPS requests to TTL.\r\n"
+                "No VPN, router port forwarding, public IBKR API socket or TTL Windows Agent is used.\r\n"
+                "Never share this ZIP or config.json. The package contains a private, connection-specific pairing credential.\r\n"
+                "The bridge never requests your IBKR username, password or MFA code.\r\n"
+            )
+
+            archive_buffer = BytesIO()
+            with ZipFile(
+                archive_buffer,
+                mode="w",
+                compression=ZIP_DEFLATED,
+                compresslevel=6,
+            ) as archive:
+                archive.writestr(
+                    "TTL IBKR Bridge/TTL-IBKR-Bridge-Windows-x64.exe",
+                    executable,
+                )
+                archive.writestr(
+                    "TTL IBKR Bridge/config.json",
+                    json.dumps(
+                        bridge_config,
+                        ensure_ascii=False,
+                        indent=2,
+                    ).encode("utf-8"),
+                )
+                archive.writestr(
+                    "TTL IBKR Bridge/README.txt",
+                    readme.encode("utf-8"),
+                )
+
+            safe_name = "".join(
+                character
+                if character.isalnum() or character in {"-", "_"}
+                else "_"
+                for character in connection.connection_name
+            ).strip("_") or "connection"
+            return (
+                f"TTL_IBKR_Bridge_{safe_name}.zip",
+                archive_buffer.getvalue(),
+                "application/zip",
+            )
+
+        if connection.engine != "desktop_trading_engine":
+            raise ValueError(
+                "Provider connection does not belong to a supported bridge engine."
+            )
+
+        bridge = configuration.get("bridge", {}) or {}
         if not isinstance(bridge, Mapping):
             raise ValueError("The Provider Connection bridge configuration is invalid.")
 
@@ -8975,11 +9152,15 @@ class ProviderConnectionsService:
             if isinstance(envelope, Mapping):
                 token = open_mt5_bridge_pairing_token(envelope)
             if not token:
-                raise ValueError("This MT5 Provider Connection has no active encrypted pairing credential.")
+                raise ValueError(
+                    "This MT5 Provider Connection has no active encrypted pairing credential."
+                )
             definition = get_bridge_definition("MetaTrader 5")
             safe_name = "".join(
-                ch if ch.isalnum() or ch in {"-", "_"} else "_"
-                for ch in connection.connection_name
+                character
+                if character.isalnum() or character in {"-", "_"}
+                else "_"
+                for character in connection.connection_name
             ).strip("_") or "connection"
             filename = f"TTLBridge_{safe_name}.mq5"
             artifact = build_mql5_artifact(
@@ -9007,12 +9188,16 @@ class ProviderConnectionsService:
         if not token and isinstance(bridge.get("pairing_token_envelope"), Mapping):
             token = open_mt4_bridge_pairing_token(bridge["pairing_token_envelope"])
         if not token:
-            raise ValueError("This MT4 Provider Connection has no active bridge pairing credential.")
+            raise ValueError(
+                "This MT4 Provider Connection has no active bridge pairing credential."
+            )
 
         definition = get_bridge_definition(connection.provider)
         safe_name = "".join(
-            ch if ch.isalnum() or ch in {"-", "_"} else "_"
-            for ch in connection.connection_name
+            character
+            if character.isalnum() or character in {"-", "_"}
+            else "_"
+            for character in connection.connection_name
         ).strip("_") or "connection"
         filename = f"TTLBridge_{safe_name}.mq4"
         artifact = build_mql4_artifact(
