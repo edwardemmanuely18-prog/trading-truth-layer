@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from datetime import datetime, timezone
 
 from app.services.universal_evidence_adapter.domain.transport.raw_evidence import (
@@ -136,13 +137,20 @@ def capture_point_in_time_observation(
         or provider_custom.get("provider_source_context_id")
         or provider_custom.get("psc_id"),
     )
-    fingerprint_material = "|".join((
-        SNAPSHOT_FINGERPRINT_VERSION,
-        evidence_type.value,
-        *(str(value).strip() if value is not None else "" for value in identity_components),
-        str(payload_hash).strip(),
-        observed_at.isoformat(timespec="microseconds"),
-    ))
+    # Encode identity components as a structured array rather than
+    # delimiter-joining strings. Provider/account/context identifiers are
+    # external values and may themselves contain the chosen delimiter.
+    fingerprint_material = json.dumps(
+        [
+            SNAPSHOT_FINGERPRINT_VERSION,
+            evidence_type.value,
+            *(str(value).strip() if value is not None else None for value in identity_components),
+            str(payload_hash).strip(),
+            observed_at.isoformat(timespec="microseconds"),
+        ],
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
     transport.evidence_hash = hashlib.sha256(
         fingerprint_material.encode("utf-8")
     ).hexdigest()
