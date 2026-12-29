@@ -191,6 +191,27 @@ def test_time_series_price_quote_and_market_data_are_not_stamped_with_capture_ti
         assert evidence.metadata.transport.evidence_hash == original_hash
 
 
+def test_snapshot_fingerprint_recomputes_after_source_context_enrichment():
+    evidence = _raw_evidence(EvidenceType.ACCOUNT)
+    captured_at = datetime(2026, 12, 29, 4, 20, tzinfo=timezone.utc)
+
+    assert capture_point_in_time_observation(evidence, captured_at=captured_at)
+    initial_fingerprint = evidence.metadata.transport.evidence_hash
+
+    # Financial adapters can capture before the common UEA boundary attaches
+    # the canonical PSC identity. Re-evaluation must incorporate that context.
+    evidence.custom_fields["provider_source_context_id"] = "psc:context-A"
+    assert capture_point_in_time_observation(evidence, captured_at=captured_at)
+    context_fingerprint = evidence.metadata.transport.evidence_hash
+    assert context_fingerprint != initial_fingerprint
+
+    # Once the same provider/workspace/account/PSC identity is present, retry
+    # remains deterministic and does not alter the original payload hash.
+    assert capture_point_in_time_observation(evidence, captured_at=captured_at)
+    assert evidence.metadata.transport.evidence_hash == context_fingerprint
+    assert evidence.metadata.transport.payload_hash == "provider-payload-hash"
+
+
 def test_identical_snapshots_at_different_observation_times_have_distinct_fingerprints():
     first = _raw_evidence(EvidenceType.BALANCE)
     second = _raw_evidence(EvidenceType.BALANCE)
