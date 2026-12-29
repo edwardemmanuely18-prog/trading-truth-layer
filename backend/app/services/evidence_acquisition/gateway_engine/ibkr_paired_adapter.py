@@ -58,13 +58,24 @@ class IBKRPairedGatewayAdapter(BaseGatewayAdapter):
         self._managed_accounts: list[str] = []
 
     def _request(self, operation: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
-        return request_ibkr_bridge_operation(
+        envelope = request_ibkr_bridge_operation(
             workspace_id=self.workspace_id,
             connection_id=self.connection_id,
             pairing_token=self.pairing_token,
             operation=operation,
             payload=payload or {},
         )
+        if not isinstance(envelope, dict):
+            raise IBKRBridgeConnectionError("The local IBKR bridge returned an invalid response envelope.")
+        if not envelope.get("ok"):
+            error = envelope.get("error") or {}
+            raise IBKRBridgeConnectionError(
+                str(error.get("message") or "The local IBKR bridge rejected the requested operation.")
+            )
+        data = envelope.get("data")
+        if not isinstance(data, dict):
+            raise IBKRBridgeConnectionError("The local IBKR bridge returned an invalid response payload.")
+        return data
 
     def initialize(self) -> None:
         if self.is_closed:
@@ -84,9 +95,6 @@ class IBKRPairedGatewayAdapter(BaseGatewayAdapter):
             })
             if not response.get("connected"):
                 raise IBKRBridgeConnectionError("The local IBKR bridge did not confirm an authenticated Gateway API session.")
-            self._managed_accounts = self.discover_accounts()
-            if not self._managed_accounts:
-                raise IBKRBridgeConnectionError("IBKR Gateway returned no managed accounts.")
             self.mark_connected()
         except Exception as exc:
             self.mark_failed(exc)
