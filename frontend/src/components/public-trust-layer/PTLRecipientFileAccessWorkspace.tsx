@@ -33,14 +33,28 @@ const buttonClass = "inline-flex min-h-9 items-center justify-center gap-2 round
 const primaryClass = "inline-flex min-h-9 items-center justify-center gap-2 rounded-lg bg-slate-950 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40";
 
 function isVerifiedAllocator(item: PTLRecipientRegistration): boolean {
+  const hasIndependentApprover = item.verified_by_user_id !== null
+    && item.verified_by_user_id !== item.created_by_user_id
+    && Boolean(item.verified_at);
+  const hasEvidenceHash = Boolean(item.evidence_sha256 && /^[0-9a-f]{64}$/.test(item.evidence_sha256));
+  const documentedOrRegistryConfirmed = (
+    (item.identity_assurance_level === "DOCUMENTED" || item.identity_assurance_level === "REGISTRY_CONFIRMED")
+    && item.evidence_source_type === "EVIDENCE_REGISTRY"
+    && Boolean(item.evidence_reference)
+    && hasEvidenceHash
+  );
+  const approverAttested = item.identity_assurance_level === "APPROVER_ATTESTED"
+    && item.evidence_source_type === "APPROVER_ATTESTATION"
+    && Boolean(item.evidence_reference && /^[0-9a-f]{64}$/.test(item.evidence_reference))
+    && item.evidence_reference === item.evidence_sha256
+    && item.evidence_version === item.version_number
+    && hasEvidenceHash
+    && item.event_chain_integrity === "VERIFIED"
+    && item.event_count > 0;
   return item.audience_class === "ALLOCATOR"
     && item.lifecycle_state === "VERIFIED"
-    && (item.identity_assurance_level === "DOCUMENTED" || item.identity_assurance_level === "REGISTRY_CONFIRMED")
-    && item.verified_by_user_id !== null
-    && item.verified_by_user_id !== item.created_by_user_id
-    && Boolean(item.verified_at)
-    && item.evidence_source_type === "EVIDENCE_REGISTRY"
-    && Boolean(item.evidence_sha256 && /^[0-9a-f]{64}$/.test(item.evidence_sha256))
+    && hasIndependentApprover
+    && (documentedOrRegistryConfirmed || approverAttested)
     && !item.suspended_at
     && !item.revoked_at;
 }
@@ -89,6 +103,7 @@ export default function PTLRecipientFileAccessWorkspace({ workspaceId }: Props) 
   const [selectedRegistrationId, setSelectedRegistrationId] = useState("");
   const [purpose, setPurpose] = useState("Recipient-specific allocator due-diligence distribution.");
   const [validityMinutes, setValidityMinutes] = useState("14");
+  const [reportPage, setReportPage] = useState(1);
   const [revokeReasons, setRevokeReasons] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -127,6 +142,13 @@ export default function PTLRecipientFileAccessWorkspace({ workspaceId }: Props) 
     () => grants.filter((item) => grantState(item) === "ACTIVE").length,
     [grants],
   );
+  const reportsPerPage = 4;
+  const totalReportPages = Math.max(1, Math.ceil(reports.length / reportsPerPage));
+  const safeReportPage = Math.min(reportPage, totalReportPages);
+  const visibleReports = useMemo(
+    () => reports.slice((safeReportPage - 1) * reportsPerPage, safeReportPage * reportsPerPage),
+    [reports, safeReportPage],
+  );
 
   const run = async (label: string, operation: () => Promise<void>) => {
     setSubmitting(true);
@@ -145,8 +167,8 @@ export default function PTLRecipientFileAccessWorkspace({ workspaceId }: Props) 
   const authorize = () => {
     if (!selectedReport || !selectedRegistrationId || !purpose.trim()) return;
     const duration = Number(validityMinutes);
-    if (!Number.isInteger(duration) || duration < 1 || duration > 15) {
-      setNotice({ tone: "error", message: "Grant validity must be between 1 and 15 minutes." });
+    if (!Number.isInteger(duration) || duration < 1 || duration > 60) {
+      setNotice({ tone: "error", message: "Grant validity must be between 1 and 60 minutes." });
       return;
     }
     void run("Private report distribution was authorized. The one-time credential is displayed below.", async () => {
@@ -192,7 +214,7 @@ export default function PTLRecipientFileAccessWorkspace({ workspaceId }: Props) 
           <div className="max-w-4xl">
             <h2 className="text-sm font-semibold text-slate-950">Private Report Distribution</h2>
             <p className="mt-1 text-xs leading-5 text-slate-600">
-              Controlled distribution of exact report versions that have completed independent Disclosure Review,
+              Controlled distribution of published reports that have completed independent Disclosure Review,
               Publication Authorization and final publication, with trusted AIV2 integrity. This register does not
               initiate or repeat report-review approvals and does not change public-summary publication or source-PDF flags.
             </p>
@@ -231,7 +253,7 @@ export default function PTLRecipientFileAccessWorkspace({ workspaceId }: Props) 
             <div className="min-w-0 flex-1">
               <h3 className="text-xs font-semibold text-amber-950">One-time recipient credential — shown once</h3>
               <p className="mt-2 text-[11px] leading-5 text-amber-900">
-                This authorization is bound to the exact published report version and verified allocator recipient.
+                This authorization is bound to the exact published report and verified allocator recipient.
                 Send both values through an approved out-of-band channel. The token is not retrievable from the register.
               </p>
               <a href="/external/ptl/recipient-file" target="_blank" rel="noopener noreferrer"
@@ -251,7 +273,7 @@ export default function PTLRecipientFileAccessWorkspace({ workspaceId }: Props) 
                 </div>
               </div>
               <div className="mt-2 text-[10px] text-amber-900">
-                {issuedCredential.artifact.title} · v{issuedCredential.artifact.artifact_version} · expires in {Math.ceil(issuedCredential.token_expires_in_seconds / 60)} minutes.
+                {issuedCredential.artifact.title} · expires in {Math.ceil(issuedCredential.token_expires_in_seconds / 60)} minutes.
               </div>
               <button type="button" className="mt-3 text-[10px] font-semibold text-amber-950 underline" onClick={() => setIssuedCredential(null)}>
                 Hide one-time credential
@@ -269,36 +291,52 @@ export default function PTLRecipientFileAccessWorkspace({ workspaceId }: Props) 
         {loading ? <p className="text-xs text-slate-500">Checking publication ledger and AIV2 integrity…</p>
           : reports.length === 0 ? (
             <div className="rounded-xl border border-dashed border-slate-300 p-7 text-center text-xs text-slate-500">
-              No report versions currently satisfy all publication and integrity requirements.
+              No reports currently satisfy all publication and integrity requirements.
             </div>
           ) : (
             <div className="space-y-3">
-              {reports.map((item) => (
-                <article key={item.publication_review_id} className={`rounded-xl border p-4 ${selectedReviewId === item.publication_review_id ? "border-slate-900 bg-slate-50" : "border-slate-200"}`}>
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <h4 className="text-xs font-semibold text-slate-950">{item.artifact.title}</h4>
-                      <p className="mt-1 text-[11px] text-slate-600">Exact report version · v{item.artifact.artifact_version} · {item.artifact.classification} PDF</p>
-                      <p className="mt-1 break-all font-mono text-[10px] text-slate-500">{item.artifact.artifact_id}</p>
-                    </div>
-                    <StateBadge value="AIV2 VERIFIED" />
-                  </div>
-                  <div className="mt-3 flex flex-wrap gap-2">
-                    <StateBadge value="DISCLOSURE REVIEW APPROVED" />
-                    <StateBadge value="PUBLICATION AUTHORIZED" />
-                    <StateBadge value="PUBLISHED" />
-                  </div>
-                  <div className="mt-3 grid gap-2 text-[10px] text-slate-500 sm:grid-cols-2">
-                    <div>Publication review: <span className="font-mono">{item.publication_review_id}</span></div>
-                    <div>Manifest SHA-256: <span className="font-mono">{item.aiv2.manifest_sha256.slice(0, 16)}…</span></div>
-                  </div>
-                  <button type="button" className={`${selectedReviewId === item.publication_review_id ? primaryClass : buttonClass} mt-3`}
-                    onClick={() => setSelectedReviewId(selectedReviewId === item.publication_review_id ? "" : item.publication_review_id)}
-                    disabled={submitting}>
-                    <ShieldCheck className="h-3.5 w-3.5" /> {selectedReviewId === item.publication_review_id ? "Selected for distribution" : "Select report for distribution"}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-[10px] text-slate-500">
+                  Showing {(safeReportPage - 1) * reportsPerPage + 1}–{Math.min(safeReportPage * reportsPerPage, reports.length)} of {reports.length} reports
+                </p>
+                <div className="flex items-center gap-2">
+                  <button type="button" className={buttonClass} onClick={() => setReportPage(Math.max(1, safeReportPage - 1))} disabled={safeReportPage <= 1}>
+                    Previous
                   </button>
-                </article>
-              ))}
+                  <span className="text-[10px] tabular-nums text-slate-500">Page {safeReportPage} of {totalReportPages}</span>
+                  <button type="button" className={buttonClass} onClick={() => setReportPage(Math.min(totalReportPages, safeReportPage + 1))} disabled={safeReportPage >= totalReportPages}>
+                    Next
+                  </button>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                {visibleReports.map((item) => (
+                  <article key={item.publication_review_id} className={`min-w-0 rounded-xl border p-4 ${selectedReviewId === item.publication_review_id ? "border-slate-900 bg-slate-50" : "border-slate-200"}`}>
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <h4 className="text-xs font-semibold text-slate-950">{item.artifact.title}</h4>
+                        <p className="mt-1 text-[11px] text-slate-600">Exact report · {item.artifact.classification} PDF</p>
+                        <p className="mt-1 break-all font-mono text-[10px] text-slate-500">{item.artifact.artifact_id}</p>
+                      </div>
+                      <StateBadge value="AIV2 VERIFIED" />
+                    </div>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <StateBadge value="DISCLOSURE REVIEW APPROVED" />
+                      <StateBadge value="PUBLICATION AUTHORIZED" />
+                      <StateBadge value="PUBLISHED" />
+                    </div>
+                    <div className="mt-3 grid gap-2 text-[10px] text-slate-500">
+                      <div>Publication review: <span className="font-mono break-all">{item.publication_review_id}</span></div>
+                      <div>Manifest SHA-256: <span className="font-mono">{item.aiv2.manifest_sha256.slice(0, 16)}…</span></div>
+                    </div>
+                    <button type="button" className={`${selectedReviewId === item.publication_review_id ? primaryClass : buttonClass} mt-3`}
+                      onClick={() => setSelectedReviewId(selectedReviewId === item.publication_review_id ? "" : item.publication_review_id)}
+                      disabled={submitting}>
+                      <ShieldCheck className="h-3.5 w-3.5" /> {selectedReviewId === item.publication_review_id ? "Selected for distribution" : "Select report for distribution"}
+                    </button>
+                  </article>
+                ))}
+              </div>
             </div>
           )}
       </section>
@@ -315,12 +353,12 @@ export default function PTLRecipientFileAccessWorkspace({ workspaceId }: Props) 
             {selectedReport ? (
               <>
                 <div className="mt-1 font-semibold text-slate-900">{selectedReport.artifact.title}</div>
-                <div className="mt-1 text-[10px] text-slate-600">Version {selectedReport.artifact.artifact_version} · {selectedReport.artifact.classification}</div>
+                <div className="mt-1 text-[10px] text-slate-600">{selectedReport.artifact.classification} report</div>
               </>
             ) : <div className="mt-1 text-slate-500">Select a cleared report above.</div>}
           </div>
           <label className="text-xs font-medium text-slate-700">
-            Independently verified allocator recipient
+            Verified allocator recipient
             <select value={selectedRegistrationId} onChange={(event) => setSelectedRegistrationId(event.target.value)} className={fieldClass}>
               <option value="">Select verified recipient</option>
               {registrations.map((item) => (
@@ -336,7 +374,7 @@ export default function PTLRecipientFileAccessWorkspace({ workspaceId }: Props) 
           <label className="text-xs font-medium text-slate-700">
             Grant validity
             <select value={validityMinutes} onChange={(event) => setValidityMinutes(event.target.value)} className={fieldClass}>
-              {[5, 10, 14, 15].map((minutes) => <option key={minutes} value={minutes}>{minutes} minutes</option>)}
+              {[5, 10, 14, 15, 30, 60].map((minutes) => <option key={minutes} value={minutes}>{minutes} minutes</option>)}
             </select>
           </label>
           <div className="flex items-end lg:col-span-2">
@@ -375,7 +413,7 @@ export default function PTLRecipientFileAccessWorkspace({ workspaceId }: Props) 
                           <StateBadge value={state} />
                           <span className="font-mono text-[10px] text-slate-500">{item.request_id}</span>
                         </div>
-                        <h4 className="mt-2 text-xs font-semibold text-slate-900">{item.artifact_title} · v{item.artifact_version}</h4>
+                        <h4 className="mt-2 text-xs font-semibold text-slate-900">{item.artifact_title}</h4>
                         <p className="mt-1 text-[10px] text-slate-600">{item.recipient_legal_name} · {item.recipient_reference}</p>
                         <p className="mt-1 break-all text-[10px] text-slate-500">Publication review {item.publication_review_id}</p>
                         <p className="mt-1 text-[10px] text-slate-500">Authorized {dateLabel(item.created_at)} by user {item.requester_user_id} · {item.purpose}</p>

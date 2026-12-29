@@ -343,7 +343,7 @@ export default function RecipientRegistryManager({
       const version = Number(detail.evidence_version);
       const digest = String(detail.evidence_hash ?? "").toLowerCase();
       if (!Number.isInteger(version) || version < 1 || !/^[0-9a-f]{64}$/.test(digest)) {
-        throw new Error("The selected Evidence Registry record has an invalid canonical version or SHA-256 fingerprint.");
+        throw new Error("The selected Evidence Registry record or SHA-256 fingerprint is invalid.");
       }
       const metadata = asRecord(detail.metadata);
       const sourceFields = asRecord(metadata.institutional_source_fields);
@@ -867,7 +867,7 @@ export default function RecipientRegistryManager({
                               : registration.lifecycle_state === "REVOKED" ? "bg-rose-100 text-rose-800"
                                 : "bg-amber-100 text-amber-900"
                           }`}>{readable(registration.lifecycle_state)}</span>
-                          <div className="mt-1 text-[10px] text-slate-500">{readable(registration.identity_assurance_level)} · v{registration.version_number}</div>
+                          <div className="mt-1 text-[10px] text-slate-500">{readable(registration.identity_assurance_level)}</div>
                         </td>
                         <td className="min-w-0 px-2 py-3 sm:px-3">
                           <div className="flex min-w-0 flex-wrap gap-1.5">
@@ -954,7 +954,7 @@ export default function RecipientRegistryManager({
                                       <option value="">{evidenceSearching ? "Searching Evidence Registry…" : evidenceCandidates.length ? "Select the matching legal-entity evidence record" : "No eligible search results"}</option>
                                       {evidenceCandidates.map((candidate) => (
                                         <option key={candidate.canonical_evidence_id} value={candidate.canonical_evidence_id}>
-                                          {candidate.canonical_evidence_id} · v{candidate.evidence_version} · {candidate.registered_at ?? "Registered date unavailable"}
+                                          {candidate.canonical_evidence_id} · {candidate.registered_at ?? "Registered date unavailable"}
                                         </option>
                                       ))}
                                     </select>
@@ -968,7 +968,6 @@ export default function RecipientRegistryManager({
                                   {selectedEvidence?.evidenceSourceType === "EVIDENCE_REGISTRY" && (
                                     <div className="grid min-w-0 gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-[10px] sm:grid-cols-2">
                                       <div><div className="font-semibold">Canonical evidence reference</div><div className="mt-1 break-all font-mono">{selectedEvidence.canonicalEvidenceId}</div></div>
-                                      <div><div className="font-semibold">Evidence version</div><div className="mt-1">{selectedEvidence.evidenceVersion}</div></div>
                                       <div className="sm:col-span-2"><div className="font-semibold">Canonical SHA-256</div><div className="mt-1 break-all font-mono">{selectedEvidence.evidenceSha256}</div></div>
                                       <div className="sm:col-span-2"><div className="font-semibold">Provider Source Context</div><div className="mt-1 break-all font-mono">{selectedEvidence.providerSourceContextId}</div></div>
                                     </div>
@@ -1018,7 +1017,7 @@ export default function RecipientRegistryManager({
                                             <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
                                               <div className="min-w-0">
                                                 <div className="break-all text-[11px] font-semibold text-slate-800">{document.file_name}</div>
-                                                <div className="mt-1 break-all font-mono text-[9px] text-slate-500">{document.canonical_evidence_id} · v{document.evidence_version}</div>
+                                                <div className="mt-1 break-all font-mono text-[9px] text-slate-500">{document.canonical_evidence_id}</div>
                                                 <div className="mt-1 text-[9px] text-slate-500">{document.lifecycle} · {(document.byte_length / 1024).toFixed(1)} KiB · uploaded by #{document.uploaded_by_user_id}</div>
                                               </div>
                                               {document.lifecycle === "REGISTERED" && (
@@ -1058,7 +1057,6 @@ export default function RecipientRegistryManager({
                               {selectedEvidence && selectedEvidence.evidenceSourceType === evidenceMode && (
                                 <div className="grid min-w-0 gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-[10px] sm:grid-cols-2">
                                   <div><div className="font-semibold">Selected canonical evidence</div><div className="mt-1 break-all font-mono">{selectedEvidence.canonicalEvidenceId}</div></div>
-                                  <div><div className="font-semibold">Evidence version</div><div className="mt-1">{selectedEvidence.evidenceVersion}</div></div>
                                   <div className="sm:col-span-2"><div className="font-semibold">Server-registered SHA-256</div><div className="mt-1 break-all font-mono">{selectedEvidence.evidenceSha256}</div></div>
                                   {selectedEvidence.providerSourceContextId && <div className="sm:col-span-2"><div className="font-semibold">Provider Source Context</div><div className="mt-1 break-all font-mono">{selectedEvidence.providerSourceContextId}</div></div>}
                                 </div>
@@ -1090,7 +1088,7 @@ export default function RecipientRegistryManager({
                                 <button type="button" className={buttonClass} onClick={() => openVerification(registration)} disabled={busyId !== null}>Cancel</button>
                               </div>
                               <p className="text-[10px] leading-4 text-slate-500">
-                                This optional exception path revalidates workspace, registration lifecycle, identity match, canonical version and hash, evidence source mode, trusted AIV2 signature and immutable bytes where applicable, registry source authority and maker-checker separation. No user-entered hash is accepted as proof.
+                                This optional exception path revalidates workspace, registration lifecycle, identity match, canonical evidence reference and hash, evidence source mode, trusted AIV2 signature and immutable bytes where applicable, registry source authority and maker-checker separation. No user-entered hash is accepted as proof.
                               </p>
                             </div>
                           </td>

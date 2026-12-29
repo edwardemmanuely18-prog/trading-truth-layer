@@ -22,7 +22,7 @@ def test_recipient_file_access_models_bind_exact_workspace_artifact_and_registra
     assert {"token_sha256", "consumed_at", "revoked_at"} <= set(grant.columns.keys())
     assert "event_sha256" in event.columns and "previous_event_sha256" in event.columns
     assert event.c.event_payload.type.__class__.__name__ == "JSONB"
-    assert any("15 minutes" in str(item.sqltext) for item in grant.constraints if hasattr(item, "sqltext"))
+    assert any("60 minutes" in str(item.sqltext) for item in grant.constraints if hasattr(item, "sqltext"))
     assert any("consumed_at IS NOT NULL AND revoked_at IS NOT NULL" in str(item.sqltext) for item in grant.constraints if hasattr(item, "sqltext"))
 
 
@@ -32,7 +32,13 @@ def test_file_access_service_requires_independent_approval_and_verified_allocato
     assert 'registration.lifecycle_state != "VERIFIED"' in source
     assert 'registration.audience_class != "ALLOCATOR"' in source
     assert '"DOCUMENTED", "REGISTRY_CONFIRMED"' in source
+    assert '"APPROVER_ATTESTED"' in source
+    assert '"APPROVER_ATTESTATION"' in source
+    assert 'event.event_type == "GRANT_ATTESTED"' in source
+    assert "_verify_registration_event_chain(events)" in source
+    assert "registration.evidence_version != registration.version_number" in source
     assert "verified_by_user_id == registration.created_by_user_id" in source
+    assert "validity_minutes) <= 60" in source
     assert "secrets.token_urlsafe(48)" in source
     assert "hashlib.sha256(token.encode()).hexdigest()" in source
     assert "ttl_ptl_consume_recipient_file_grant_v2" in source
@@ -222,3 +228,42 @@ def test_file_access_migration_is_additive_rls_guarded_and_has_read_only_postche
     assert "UPDATE public.ttl_ptl_artifacts_v2" not in apply
     assert "DELETE FROM public.ttl_ptl_artifacts_v2" not in apply
     assert "DO $postcheck$" in postcheck
+
+
+def test_attested_recipient_private_distribution_projection_includes_verified_event_count():
+    registry = (BACKEND_ROOT / "app/services/public_trust_layer_v2/services/recipient_registry_service.py").read_text()
+    projection = registry[registry.index("def list_recipient_registrations("):registry.index("\ndef create_recipient_registration(")]
+    assert '"event_chain_integrity": "VERIFIED"' in projection
+    assert '"event_count": len(registration_events)' in projection
+    assert '"events": [' in projection
+    assert "event.event_type" in projection
+    assert "event.event_sha256" in projection
+
+
+def test_private_distribution_attestation_and_60_minute_migration_is_guarded():
+    sql_dir = BACKEND_ROOT / "app/services/public_trust_layer_v2/sql"
+    apply = (sql_dir / "038_ptl_private_distribution_attestation_60m_apply.sql").read_text()
+    preflight = (sql_dir / "038_ptl_private_distribution_attestation_60m_preflight_read_only.sql").read_text()
+    postcheck = (sql_dir / "039_ptl_private_distribution_attestation_60m_postcheck_read_only.sql").read_text()
+
+    assert "current_setting('neon.branch_id',true) IS DISTINCT FROM 'br-wandering-sky-alilqrvr'" in apply
+    assert "current_setting('neon.project_id',true) IS DISTINCT FROM 'delicate-cake-62865462'" in apply
+    assert "interval '60 minutes'" in apply
+    assert "APPROVER_ATTESTED" in apply and "APPROVER_ATTESTATION" in apply
+    assert "GRANT_ATTESTED" in apply and "attestation.actor_user_id=rr.verified_by_user_id" in apply
+    assert "attestation.evidence_version=rr.version_number" in apply
+    assert "CREATE OR REPLACE FUNCTION public.ttl_ptl_file_access_grant_insert_guard_v2()" in apply
+    assert "CREATE OR REPLACE FUNCTION public.ttl_ptl_consume_recipient_file_grant_v2" in apply
+    assert "interval '60 minutes'" in apply
+    consumer = apply[apply.index("CREATE OR REPLACE FUNCTION public.ttl_ptl_consume_recipient_file_grant_v2"):]
+    migration_setup = apply[:apply.index("CREATE OR REPLACE FUNCTION public.ttl_ptl_consume_recipient_file_grant_v2")]
+    assert "UPDATE public.ttl_ptl_workspace_recipient_registrations_v2" not in apply
+    assert "DELETE FROM public.ttl_ptl_workspace_recipient_registrations_v2" not in apply
+    assert "UPDATE public.ttl_ptl_artifact_access_requests_v2" not in apply
+    assert "UPDATE public.ttl_ptl_artifact_access_grants_v2" in consumer
+    assert "UPDATE public.ttl_ptl_artifact_access_grants_v2" not in migration_setup
+
+    assert "SET TRANSACTION READ ONLY" in preflight
+    assert "00:15:00" in preflight
+    assert "SET TRANSACTION READ ONLY" in postcheck
+    assert "01:00:00" in postcheck
