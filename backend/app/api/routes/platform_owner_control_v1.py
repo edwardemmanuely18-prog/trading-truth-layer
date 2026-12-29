@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.api.platform_owner_deps import require_ttl_platform_owner
 from app.core.db import get_db
-from app.core.rls_context import set_rls_context, set_rls_platform_audit_context
+from app.core.rls_context import set_rls_context, set_rls_platform_audit_context, set_rls_platform_owner_audit_read_context
 from app.models.user import User
 from app.services.audit_service import log_audit_event_without_returning
 
@@ -791,7 +791,7 @@ def list_platform_owner_audit_events(
         params["resource"] = resource
     where = " AND ".join(predicate)
 
-    set_rls_platform_audit_context(db)
+    set_rls_platform_owner_audit_read_context(db)
     try:
         total = _rows(
             db,
@@ -818,10 +818,10 @@ def list_platform_owner_audit_events(
         )
     except Exception:
         db.rollback()
-        set_rls_platform_audit_context(db, enabled=False)
+        set_rls_platform_owner_audit_read_context(db, enabled=False)
         raise
     else:
-        set_rls_platform_audit_context(db, enabled=False)
+        set_rls_platform_owner_audit_read_context(db, enabled=False)
 
     _audit_read(
         db, owner, "audit_log",
