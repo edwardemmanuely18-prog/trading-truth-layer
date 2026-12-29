@@ -110,8 +110,8 @@ def test_cash_balance_adapts_to_balance_raw_evidence():
     assert raw.trading.currency == "USD"
 
     assert raw.observation_time == observed
-    assert raw.synchronized_at == synchronized
-    assert raw.observation_time != raw.synchronized_at
+    assert raw.timing.synchronized_at == synchronized
+    assert raw.observation_time != raw.timing.synchronized_at
     assert raw.custom_fields["provider_value_date"] == "2026-09-01T00:00:00+00:00"
     assert raw.custom_fields["source_observation_basis"] == (
         "FINANCIAL_ACQUISITION_RESULT_CAPTURE"
