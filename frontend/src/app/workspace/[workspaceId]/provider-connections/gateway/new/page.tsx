@@ -137,78 +137,41 @@ const ALL_GATEWAY_EVIDENCE_CATEGORIES: GatewayEvidenceCategory[] = [
     "trades",
 ];
 
-const EVIDENCE_GROUPS = [
-    {
-        title: "Infrastructure Evidence",
-        description:
-            "Gateway runtime, authentication, endpoint and account observations.",
-        items: [
-            { label: "Gateways", value: "gateways" },
-            { label: "Sessions", value: "sessions" },
-            { label: "Authentications", value: "authentications" },
-            { label: "Endpoints", value: "endpoints" },
-            { label: "Connections", value: "connections" },
-            { label: "Accounts", value: "accounts" },
-        ],
-    },
-    {
-        title: "Market Evidence",
-        description:
-            "Canonical market observations available from the Gateway acquisition path.",
-        items: [
-            { label: "Instruments", value: "instruments" },
-            { label: "Market Data", value: "market_data" },
-            { label: "Quotes", value: "quotes" },
-        ],
-    },
-    {
-        title: "Trading Evidence",
-        description:
-            "Canonical orders, executions, positions and trade observations.",
-        items: [
-            { label: "Orders", value: "orders" },
-            { label: "Executions", value: "executions" },
-            { label: "Positions", value: "positions" },
-            { label: "Trades", value: "trades" },
-        ],
-    },
-] satisfies {
-    title: string;
-    description: string;
-    items: {
-        label: string;
-        value: GatewayEvidenceCategory;
-    }[];
-}[];
+const GATEWAY_EVIDENCE_OPTIONS: {
+    label: string;
+    value: GatewayEvidenceCategory;
+}[] = [
+    { label: "Gateways", value: "gateways" },
+    { label: "Sessions", value: "sessions" },
+    { label: "Authentications", value: "authentications" },
+    { label: "Endpoints", value: "endpoints" },
+    { label: "Connections", value: "connections" },
+    { label: "Accounts", value: "accounts" },
+    { label: "Instruments", value: "instruments" },
+    { label: "Market Data", value: "market_data" },
+    { label: "Quotes", value: "quotes" },
+    { label: "Orders", value: "orders" },
+    { label: "Executions", value: "executions" },
+    { label: "Positions", value: "positions" },
+    { label: "Trades", value: "trades" },
+];
 
 const SYNCHRONIZATION_PROFILES = [
     {
         value: "complete_verification" as const,
         title: "Complete Verification",
-        description:
-            "Acquire the complete canonical Gateway evidence vocabulary required for institutional verification and due diligence.",
-        recommended: true,
     },
     {
         value: "performance_analytics" as const,
         title: "Performance Analytics",
-        description:
-            "Prioritize trading, execution, position and market evidence used by downstream performance analytics.",
-        recommended: false,
     },
     {
         value: "risk_monitoring" as const,
         title: "Risk Monitoring",
-        description:
-            "Prioritize account, connection, position and market evidence relevant to ongoing risk monitoring.",
-        recommended: false,
     },
     {
         value: "custom" as const,
         title: "Custom Profile",
-        description:
-            "Use the manually selected Gateway evidence categories from the Evidence Selection section.",
-        recommended: false,
     },
 ];
 
@@ -434,6 +397,7 @@ export default function GatewayProviderConnectionNewPage() {
 
             return {
                 ...previous,
+                synchronizationProfile: "custom",
                 evidenceCategories: exists
                     ? previous.evidenceCategories.filter(
                           (item) =>
@@ -453,19 +417,14 @@ export default function GatewayProviderConnectionNewPage() {
             ALL_GATEWAY_EVIDENCE_CATEGORIES.length;
 
         updateConfiguration({
+            synchronizationProfile: "custom",
             evidenceCategories: allSelected
                 ? []
                 : [
                       ...ALL_GATEWAY_EVIDENCE_CATEGORIES,
                   ],
         });
-
-        showFeedback(
-            "success",
-            allSelected
-                ? "All Gateway evidence categories cleared."
-                : "All Gateway evidence categories selected.",
-        );
+        setActionFeedback({ state: "idle", message: "" });
     }
 
     function handleSelectProfile(
@@ -509,15 +468,7 @@ export default function GatewayProviderConnectionNewPage() {
             ],
         });
 
-        showFeedback(
-            "success",
-            `${
-                SYNCHRONIZATION_PROFILES.find(
-                    (item) =>
-                        item.value === profile,
-                )?.title ?? profile
-            } profile selected.`,
-        );
+        setActionFeedback({ state: "idle", message: "" });
     }
 
     function formatEnvironment(
@@ -1025,99 +976,76 @@ export default function GatewayProviderConnectionNewPage() {
 
                 </section>
 
-                {/* ====================================================== */}
-                {/* Evidence Selection */}
-                {/* ====================================================== */}
-
-                <section className="mt-5 rounded-xl border border-slate-200 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:p-5">
-                    <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
+                {/* Evidence acquisition scope */}
+                <section className="mt-5 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+                    <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_280px] sm:items-end">
                         <div>
-                            <h2 className="text-base font-semibold tracking-tight text-slate-950">
-                                Evidence Selection
+                            <p className="text-[9px] font-bold uppercase tracking-[0.16em] text-slate-400">
+                                Evidence acquisition scope
+                            </p>
+                            <h2 className="mt-1 text-base font-semibold text-slate-950">
+                                Synchronization preset
                             </h2>
-
-                            <p className="mt-1.5 max-w-4xl text-xs leading-5 text-slate-500">
-                                Select the canonical Gateway evidence categories
-                                that should be included in the connection's
-                                acquisition scope.
+                            <p className="mt-1 text-xs leading-5 text-slate-500">
+                                Choose the canonical Gateway evidence TTL should acquire. Selecting individual categories changes the preset to Custom.
                             </p>
                         </div>
+                        <label className="block">
+                            <span className="mb-1.5 block text-xs font-semibold text-slate-700">
+                                Synchronization preset
+                            </span>
+                            <select
+                                aria-label="Synchronization preset"
+                                value={configuration.synchronizationProfile}
+                                onChange={(event) =>
+                                    handleSelectProfile(
+                                        event.target.value as SynchronizationProfile,
+                                    )
+                                }
+                                disabled={submitting}
+                                className="min-h-10 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none transition focus:border-blue-400 focus:ring-2 focus:ring-blue-100 disabled:cursor-not-allowed disabled:bg-slate-50"
+                            >
+                                {SYNCHRONIZATION_PROFILES.map((profile) => (
+                                    <option key={profile.value} value={profile.value}>
+                                        {profile.value === "custom" ? "Custom" : profile.title}
+                                    </option>
+                                ))}
+                            </select>
+                        </label>
+                    </div>
 
+                    <div className="mt-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                        {GATEWAY_EVIDENCE_OPTIONS.map((item) => (
+                            <label
+                                key={item.value}
+                                className="flex min-h-10 cursor-pointer items-center gap-2 rounded-lg border border-slate-100 bg-slate-50 px-3 py-2 text-xs text-slate-700 transition hover:border-slate-200"
+                            >
+                                <input
+                                    type="checkbox"
+                                    checked={configuration.evidenceCategories.includes(item.value)}
+                                    onChange={() => toggleEvidenceCategory(item.value)}
+                                    disabled={submitting}
+                                    className="h-4 w-4 shrink-0 accent-blue-700"
+                                />
+                                <span>{item.label}</span>
+                            </label>
+                        ))}
+                    </div>
+
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-[10px] text-slate-500" aria-live="polite">
+                            {configuration.evidenceCategories.length} of {ALL_GATEWAY_EVIDENCE_CATEGORIES.length} evidence categories selected.
+                        </p>
                         <button
                             type="button"
                             onClick={handleSelectAllEvidence}
-                            className="rounded-lg border px-5 py-2 text-sm font-medium hover:bg-slate-100"
+                            disabled={submitting}
+                            className="min-h-8 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-[10px] font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
                         >
-                            {configuration.evidenceCategories.length ===
-                            ALL_GATEWAY_EVIDENCE_CATEGORIES.length
+                            {configuration.evidenceCategories.length === ALL_GATEWAY_EVIDENCE_CATEGORIES.length
                                 ? "Clear All"
                                 : "Select All"}
                         </button>
-                    </div>
-
-                    <div className="mt-10 grid gap-6 lg:grid-cols-3">
-                        {EVIDENCE_GROUPS.map(
-                            (group) => (
-                                <EvidenceGroup
-                                    key={group.title}
-                                    title={group.title}
-                                    description={
-                                        group.description
-                                    }
-                                    items={group.items}
-                                    selectedCategories={
-                                        configuration.evidenceCategories
-                                    }
-                                    onToggle={
-                                        toggleEvidenceCategory
-                                    }
-                                />
-                            ),
-                        )}
-                    </div>
-                </section>
-
-                {/* ====================================================== */}
-                {/* Synchronization Profile */}
-                {/* ====================================================== */}
-
-                <section className="mt-5 rounded-xl border border-slate-200 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:p-5">
-                    <div>
-                        <h2 className="text-base font-semibold tracking-tight text-slate-950">
-                            Synchronization Profile
-                        </h2>
-
-                        <p className="mt-1.5 max-w-4xl text-xs leading-5 text-slate-500">
-                            Profiles provide a predefined Gateway evidence
-                            acquisition scope. Selecting a profile updates the
-                            evidence selection above.
-                        </p>
-                    </div>
-
-                    <div className="mt-10 grid gap-6 lg:grid-cols-2">
-                        {SYNCHRONIZATION_PROFILES.map(
-                            (profile) => (
-                                <ProfileCard
-                                    key={profile.value}
-                                    title={profile.title}
-                                    description={
-                                        profile.description
-                                    }
-                                    recommended={
-                                        profile.recommended
-                                    }
-                                    selected={
-                                        configuration.synchronizationProfile ===
-                                        profile.value
-                                    }
-                                    onSelect={() =>
-                                        handleSelectProfile(
-                                            profile.value,
-                                        )
-                                    }
-                                />
-                            ),
-                        )}
                     </div>
                 </section>
 
@@ -1125,17 +1053,16 @@ export default function GatewayProviderConnectionNewPage() {
                 {/* Connection Actions */}
                 {/* ====================================================== */}
 
-                <section className="mt-5 rounded-xl border border-slate-200 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:p-5">
+                <section className="mt-5 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
                     <div>
-                        <h2 className="text-base font-semibold tracking-tight text-slate-950">
-                            Connection Actions
+                        <p className="text-[9px] font-bold uppercase tracking-[0.16em] text-slate-400">
+                            Gateway workflow
+                        </p>
+                        <h2 className="mt-1 text-base font-semibold text-slate-950">
+                            Connection actions
                         </h2>
-
-                        <p className="mt-1.5 max-w-4xl text-xs leading-5 text-slate-500">
-                            Execute the Gateway Engine provider connection workflow.
-                            Test Connection performs the authenticated backend test
-                            against the selected provider. Create Provider Connection
-                            is enabled only after a successful provider test.
+                        <p className="mt-1 max-w-4xl text-xs leading-5 text-slate-500">
+                            Test the configured TWS or IB Gateway endpoint first. Creating the workspace connection is enabled only after the authenticated Gateway test succeeds.
                         </p>
                     </div>
 
@@ -1145,7 +1072,7 @@ export default function GatewayProviderConnectionNewPage() {
 
                     {actionFeedback.state !== "idle" ? (
                         <div
-                            className={`mt-6 rounded-xl border p-5 ${
+                            className={`mt-4 rounded-lg border p-3 text-sm ${
                                 actionFeedback.state === "working"
                                     ? "border-blue-200 bg-blue-50 text-blue-800"
                                     : actionFeedback.state === "success"
@@ -1170,7 +1097,7 @@ export default function GatewayProviderConnectionNewPage() {
                     ) : null}
 
                     {testResponse ? (
-                        <div className="mt-6 rounded-xl border border-slate-200 bg-white p-6">
+                        <div className="mt-4 rounded-lg border border-slate-200 bg-white p-4">
                             <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
                                 <div>
                                     <div className="text-lg font-semibold text-slate-900">
@@ -1196,7 +1123,7 @@ export default function GatewayProviderConnectionNewPage() {
                                 </div>
                             </div>
 
-                            <div className="mt-6 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+                            <div className="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
                                 <ResultCard
                                     label="Provider"
                                     value={
@@ -1240,15 +1167,15 @@ export default function GatewayProviderConnectionNewPage() {
                         </div>
                     ) : null}
 
-                    <div className="mt-10 flex flex-wrap gap-4">
+                    <div className="mt-5 flex flex-wrap items-center gap-2">
                         <button
                             type="button"
                             onClick={handleTestConnection}
                             disabled={submitting}
-                            className="rounded-xl border px-6 py-3 font-medium hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
+                            className="inline-flex min-h-10 items-center justify-center rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
                         >
                             {workflowState === "testing"
-                                ? "Testing Connection..."
+                                ? "Testing Connection…"
                                 : "Test Connection"}
                         </button>
 
@@ -1259,10 +1186,11 @@ export default function GatewayProviderConnectionNewPage() {
                                 submitting ||
                                 workflowState !== "test_success"
                             }
-                            className="rounded-xl bg-slate-900 px-8 py-3 font-medium text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
+                            aria-describedby="gateway-create-connection-help"
+                            className="inline-flex min-h-10 items-center justify-center rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"
                         >
                             {workflowState === "creating"
-                                ? "Creating Connection..."
+                                ? "Creating Connection…"
                                 : "Create Provider Connection"}
                         </button>
 
@@ -1274,7 +1202,7 @@ export default function GatewayProviderConnectionNewPage() {
                                 )
                             }
                             disabled={submitting}
-                            className="rounded-xl border px-6 py-3 font-medium hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
+                            className="inline-flex min-h-10 items-center justify-center rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
                         >
                             Cancel
                         </button>
@@ -1283,11 +1211,14 @@ export default function GatewayProviderConnectionNewPage() {
                             type="button"
                             onClick={handleReset}
                             disabled={submitting}
-                            className="rounded-xl border border-red-300 px-6 py-3 font-medium text-red-600 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
+                            className="inline-flex min-h-10 items-center justify-center rounded-lg border border-rose-200 bg-white px-4 py-2.5 text-sm font-semibold text-rose-700 transition hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-50"
                         >
                             Reset Form
                         </button>
                     </div>
+                    <p id="gateway-create-connection-help" className="mt-2 text-[10px] leading-4 text-slate-500">
+                        Create Provider Connection becomes available after Test Connection succeeds.
+                    </p>
 
 
                 </section>
@@ -1386,113 +1317,6 @@ function BoundaryStep({
             <div className="mt-2 text-sm leading-6 text-slate-500">
                 {description}
             </div>
-        </div>
-    );
-}
-
-function EvidenceGroup({
-    title,
-    description,
-    items,
-    selectedCategories,
-    onToggle,
-}: {
-    title: string;
-    description: string;
-    items: {
-        label: string;
-        value: GatewayEvidenceCategory;
-    }[];
-    selectedCategories: GatewayEvidenceCategory[];
-    onToggle: (
-        category: GatewayEvidenceCategory,
-    ) => void;
-}) {
-    return (
-        <div className="rounded-xl border bg-slate-50 p-6">
-            <div className="text-xl font-semibold text-slate-900">
-                {title}
-            </div>
-
-            <div className="mt-2 text-sm leading-6 text-slate-500">
-                {description}
-            </div>
-
-            <div className="mt-6 space-y-4">
-                {items.map((item) => (
-                    <label
-                        key={item.value}
-                        className="flex cursor-pointer items-center justify-between gap-4"
-                    >
-                        <span className="text-sm font-medium text-slate-700">
-                            {item.label}
-                        </span>
-
-                        <input
-                            type="checkbox"
-                            checked={selectedCategories.includes(
-                                item.value,
-                            )}
-                            onChange={() =>
-                                onToggle(
-                                    item.value,
-                                )
-                            }
-                            className="h-4 w-4"
-                        />
-                    </label>
-                ))}
-            </div>
-        </div>
-    );
-}
-
-function ProfileCard({
-    title,
-    description,
-    recommended = false,
-    selected = false,
-    onSelect,
-}: {
-    title: string;
-    description: string;
-    recommended?: boolean;
-    selected?: boolean;
-    onSelect: () => void;
-}) {
-    return (
-        <div
-            className={`rounded-xl border p-6 ${
-                selected
-                    ? "border-slate-900 bg-slate-100"
-                    : "bg-slate-50"
-            }`}
-        >
-            <div className="flex items-center justify-between gap-4">
-                <div className="text-xl font-semibold text-slate-900">
-                    {title}
-                </div>
-
-                {recommended ? (
-                    <div className="rounded-full bg-emerald-100 px-3 py-1 text-xs font-semibold text-emerald-700">
-                        RECOMMENDED
-                    </div>
-                ) : null}
-            </div>
-
-            <div className="mt-4 text-sm leading-7 text-slate-600">
-                {description}
-            </div>
-
-            <button
-                type="button"
-                onClick={onSelect}
-                className="mt-8 rounded-lg bg-slate-900 px-5 py-2 text-sm font-medium text-white hover:bg-slate-800"
-            >
-                {selected
-                    ? "Selected"
-                    : "Select Profile"}
-            </button>
         </div>
     );
 }

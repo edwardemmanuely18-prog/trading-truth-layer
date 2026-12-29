@@ -27,7 +27,7 @@ type AuthContextValue = {
   logoutStatus: LogoutStatus;
   logoutError: string | null;
   refresh: () => Promise<void>;
-  logout: (redirectTo?: string) => Promise<void>;
+  logout: (redirectTo?: string, onComplete?: (destination: string) => void) => Promise<void>;
   getWorkspaceRole: (workspaceId: number) => string | null;
   hasWorkspaceRole: (workspaceId: number, roles: string[]) => boolean;
   updateWorkspaceName: (workspaceId: number, workspaceName: string) => void;
@@ -243,7 +243,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return operation;
   }, [syncAuthenticatedSession]);
 
-  const logout = useCallback((redirectTo?: string): Promise<void> => {
+  const logout = useCallback((redirectTo?: string, onComplete?: (destination: string) => void): Promise<void> => {
     if (logoutPromiseRef.current) return logoutPromiseRef.current;
 
     const attempt = (async () => {
@@ -281,8 +281,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       clearAuthenticatedSnapshot(false);
       setLogoutStatus("success");
-      if (typeof window !== "undefined") {
-        window.location.href = redirectTo || "/login?logout=success";
+      const destination = redirectTo || "/login?logout=success";
+      if (onComplete) {
+        // The Navbar can complete logout with a client-side route replacement,
+        // avoiding a full document reload and duplicate login-page paint.
+        try {
+          onComplete(destination);
+        } catch {
+          // Preserve the established hard-navigation fallback if client routing
+          // cannot be started. The server session has already been revoked.
+          if (typeof window !== "undefined") window.location.href = destination;
+        }
+      } else if (typeof window !== "undefined") {
+        window.location.href = destination;
       }
     })();
 
