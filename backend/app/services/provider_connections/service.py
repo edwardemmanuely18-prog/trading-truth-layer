@@ -4529,6 +4529,14 @@ class ProviderConnectionsService:
                 "https://www.tradingtruthlayer.com/api/evidence-acquisition/ibkr-bridge"
                 if is_ibkr_paired else None
             ),
+            "bridge_local_port": (
+                int(ibkr_bridge_configuration.get("local_port") or 4002)
+                if is_ibkr_paired else None
+            ),
+            "bridge_client_id": (
+                int(ibkr_bridge_configuration.get("client_id") or 1)
+                if is_ibkr_paired else None
+            ),
             "created_at": (
                 connection.created_at.isoformat()
                 if connection.created_at
@@ -7674,6 +7682,7 @@ class ProviderConnectionsService:
             "bridge_endpoint": "https://www.tradingtruthlayer.com/api/evidence-acquisition/ibkr-bridge",
             "local_port": int(bridge.get("local_port") or 4002),
             "client_id": int(bridge.get("client_id") or 1),
+            "bridge_endpoint": "https://www.tradingtruthlayer.com/api/evidence-acquisition/ibkr-bridge",
         }
 
     def create_gateway_connection(
