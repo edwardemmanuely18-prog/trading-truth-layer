@@ -36,6 +36,13 @@ function failureMessage(status: number): string {
 }
 
 export default function PTLRecipientFileDownloadClient() {
+  const [recipientFileToken, setRecipientFileToken] = useState("");
+  const [recipientReference, setRecipientReference] = useState("");
+  const [status, setStatus] = useState<DownloadStatus>("idle");
+  const [message, setMessage] = useState(
+    "Enter the one-time file token and the exact recipient reference supplied by the issuer."
+  );
+
   useEffect(() => {
     if (typeof window === "undefined" || !window.opener) return;
     const params = new URLSearchParams(window.location.hash.replace(/^#/, ""));
@@ -82,13 +89,6 @@ export default function PTLRecipientFileDownloadClient() {
       window.removeEventListener("message", onMessage);
     };
   }, []);
-  const [recipientFileToken, setRecipientFileToken] = useState("");
-  const [recipientReference, setRecipientReference] = useState("");
-  const [status, setStatus] = useState<DownloadStatus>("idle");
-  const [message, setMessage] = useState(
-    "Enter the one-time file token and the exact recipient reference supplied by the issuer."
-  );
-
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (status === "loading") return;
