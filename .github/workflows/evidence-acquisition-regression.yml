@@ -21,6 +21,11 @@ on:
       - "backend/app/services/provider_connections/persistence/**"
       - "backend/app/services/evidence_registry_v2/persistence/database.py"
       - "backend/app/services/universal_evidence_adapter/synchronization/evidence_registry.py"
+      - "backend/app/services/universal_evidence_adapter/synchronization/synchronizer.py"
+      - "backend/app/services/universal_evidence_adapter/domain/transport/observation_capture.py"
+      - "backend/app/services/evidence_acquisition/financial_engine/raw_evidence_adapter.py"
+      - "backend/tests/universal_evidence_adapter/test_provider_neutral_observation_capture.py"
+      - "backend/tests/financial_engine/test_financial_raw_evidence_adapter.py"
       - "backend/app/services/institutional_evidence_connectivity/**"
       - "backend/tests/test_evidence_registry_claim_query_performance.py"
       - "backend/tests/test_claim_registry_memory_projection.py"
@@ -108,6 +113,9 @@ jobs:
             app/services/claim_operations_v2/memory_telemetry.py \
             app/services/evidence_acquisition/desktop_trading_engine \
             app/services/evidence_acquisition/gateway_engine \
+            app/services/evidence_acquisition/financial_engine/raw_evidence_adapter.py \
+            app/services/universal_evidence_adapter/domain/transport/observation_capture.py \
+            app/services/universal_evidence_adapter/synchronization/synchronizer.py \
             app/services/reporting_v2/renderers/browser_runtime.py
 
       - name: Run Evidence Acquisition projection regressions
@@ -129,6 +137,8 @@ jobs:
             tests/test_source_native_contract_v2.py \
             tests/test_claim_source_environment_scope.py \
             app/services/institutional_evidence_connectivity/tests/test_institutional_uea_adapter.py \
+            tests/universal_evidence_adapter/test_provider_neutral_observation_capture.py \
+            tests/financial_engine/test_financial_raw_evidence_adapter.py \
             -q
 
   frontend-build:
