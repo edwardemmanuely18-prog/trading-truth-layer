@@ -5,13 +5,12 @@ const definition: ProviderFormDefinition = {
     engine: "gateway",
     title: "Interactive Brokers Gateway",
     description:
-        "Connect TTL to an already authenticated IB Gateway or Trader Workstation API session. Authenticate in the customer-side IBKR application; TTL never asks for IBKR usernames or passwords.",
+        "Connect TTL directly to an authenticated Trader Workstation (TWS) or IB Gateway TWS socket API session. IBKR Desktop is not a supported TWS API host. This integration does not use TTL Windows Agent and never asks for IBKR usernames or passwords. For hosted TTL, the endpoint must be reachable from the TTL server over an approved customer-managed private network or VPN; never expose the raw TWS API port publicly. A 127.0.0.1 host refers to the TTL server, not your personal computer.",
     fields: [
         {
             name: "host",
             label: "Gateway Host",
-            defaultValue: "127.0.0.1",
-            placeholder: "127.0.0.1",
+            placeholder: "Private-network hostname reachable from the TTL server",
             required: true,
         },
         {

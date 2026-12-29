@@ -5100,15 +5100,58 @@ class ProviderConnectionsService:
         gateway_type = getattr(adapter, "gateway_type", None) or getattr(provider, "gateway_type", None)
         gateway_type_value = getattr(gateway_type, "value", gateway_type)
 
+        provider_key = str(connection.provider or provider_name).strip().lower().replace("-", "_")
+        adapter_provider_key = str(getattr(adapter, "provider_name", "") or "").strip().lower().replace("-", "_")
+        is_ibkr_gateway = (
+            provider_key in {
+                "interactive_brokers", "interactive brokers", "interactive brokers desktop",
+                "ibkr", "ibkr desktop", "ibkr gateway", "ibkr_gateway",
+                "interactive brokers gateway", "interactive_brokers_gateway",
+                "tws", "trader workstation", "trader workstation (tws)",
+            }
+            or adapter_provider_key in {"interactive_brokers", "ibkr", "interactive_brokers_gateway"}
+            or str(gateway_type_value or "").strip().lower() == "ibkr_gateway"
+        )
+        account_ids = []
+        verification_error = None
+
+        # A socket handshake alone does not prove the broker account scope.
+        # Require IBKR's provider-native managedAccounts callback.
+        if connected and is_ibkr_gateway:
+            discover_accounts = getattr(adapter, "discover_accounts", None)
+            if not callable(discover_accounts):
+                verification_error = "IBKR Gateway adapter does not expose managed-account discovery."
+            else:
+                try:
+                    account_ids = list(discover_accounts() or [])
+                    if not account_ids:
+                        verification_error = "IBKR Gateway returned no managed accounts."
+                except Exception as exc:
+                    verification_error = str(exc).strip() or type(exc).__name__
+            if verification_error:
+                try:
+                    disconnect = getattr(provider, "disconnect", None)
+                    if callable(disconnect):
+                        disconnect()
+                except Exception:
+                    _LOGGER.warning("IBKR Gateway cleanup after failed account verification failed", exc_info=True)
+                connected = False
+
         # Most provider adapters authenticate during connect(). Generic gRPC
         # channels only prove transport/TLS reachability unless the remote
         # service exposes an application-level health RPC.
         verification_scope = (
-            "transport_only"
+            "provider_account_discovery"
+            if is_ibkr_gateway
+            else "transport_only"
             if str(connection.provider).strip().lower() in {"grpc", "grpc services"}
             else "provider_connection"
         )
-        verified = bool(connected and verification_scope != "transport_only")
+        verified = bool(
+            connected
+            and verification_scope != "transport_only"
+            and (not is_ibkr_gateway or account_ids)
+        )
 
         connection.connected = bool(connected)
         connection.verified = verified
@@ -5144,8 +5187,11 @@ class ProviderConnectionsService:
             "provider": provider_name,
             "provider_version": getattr(adapter, "provider_version", None),
             "gateway_type": gateway_type_value,
-            "successful": bool(connected),
+            "successful": bool(verified),
             "verified": verified,
+            "account_ids": account_ids,
+            "account_count": len(account_ids),
+            "verification_error": verification_error,
             "connected": bool(connected),
             "status": connection.status.value,
             "health_state": connection.health.value,
@@ -5157,13 +5203,19 @@ class ProviderConnectionsService:
             "health": health,
             "diagnostics": diagnostics,
             "message": (
-                "Gateway provider connection established."
+                "IBKR Gateway connection and managed-account discovery verified."
+                if verified and is_ibkr_gateway
+                else "Gateway provider connection established."
                 if verified
                 else (
-                    "Gateway transport is reachable, but application-level "
-                    "provider verification is not implemented for this protocol."
-                    if connected
-                    else "Gateway provider connection could not be established."
+                    f"IBKR Gateway verification failed: {verification_error}"
+                    if is_ibkr_gateway and verification_error
+                    else (
+                        "Gateway transport is reachable, but application-level "
+                        "provider verification is not implemented for this protocol."
+                        if connected
+                        else "Gateway provider connection could not be established."
+                    )
                 )
             ),
         }
@@ -5824,7 +5876,10 @@ class ProviderConnectionsService:
         if provider_key in {
             "interactive_brokers",
             "interactive brokers",
+            "interactive brokers desktop",
+            "interactive_brokers_gateway",
             "ibkr",
+            "ibkr desktop",
             "ibkr gateway",
             "ibkr_gateway",
             "tws",
@@ -6768,83 +6823,16 @@ class ProviderConnectionsService:
             "trade_station": DesktopTradeStationAdapter,
         }
 
-        ibkr_aliases = {
-            "interactive brokers",
-            "interactive_brokers",
-            "ibkr",
-            "ibkr desktop",
-            "ibkr gateway",
-            "ibkr_gateway",
-            "interactive brokers gateway",
-            "interactive_brokers_gateway",
-            "trader workstation",
-            "trader workstation (tws)",
-            "tws",
-        }
-        if provider_key in ibkr_aliases:
-            adapter_type = load_optional_provider_adapter(
-                module_name=(
-                    "app.services.evidence_acquisition.desktop_trading_engine.adapters.ibkr_adapter"
-                ),
-                attribute_name="IBKRAdapter",
-                provider="interactive_brokers_desktop",
-                dependency="ibapi",
-            )
-
-            host = (
-                adapter_credentials.get("host")
-                or adapter_credentials.get("ibkr_host")
-                or os.getenv("IBKR_HOST")
-            )
-            if not host:
-                if _is_hosted_backend_runtime():
-                    raise ProviderRuntimeUnavailable(
-                        provider="Interactive Brokers Desktop",
-                        runtime="customer TWS / IB Gateway network endpoint",
-                        reason=(
-                            "Configure a reachable TWS or IB Gateway host, port "
-                            "and client ID. A hosted TTL backend cannot use its "
-                            "own localhost as the customer's trading terminal."
-                        ),
-                    )
-                host = "127.0.0.1"
-
-            if _is_hosted_backend_runtime() and _is_loopback_host(host):
-                raise ProviderRuntimeUnavailable(
-                    provider="Interactive Brokers Desktop",
-                    runtime="customer TWS / IB Gateway network endpoint",
-                    reason=(
-                        "The configured IBKR endpoint resolves to localhost, "
-                        "which is the hosted TTL server. Configure the reachable "
-                        "customer TWS or IB Gateway endpoint."
-                    ),
-                )
-
-            try:
-                port = int(
-                    adapter_credentials.get("port")
-                    or adapter_credentials.get("ibkr_port")
-                    or os.getenv("IBKR_PORT")
-                    or 7497
-                )
-                client_id = int(
-                    adapter_credentials.get("client_id")
-                    or adapter_credentials.get("ibkr_client_id")
-                    or os.getenv("IBKR_CLIENT_ID")
-                    or 1
-                )
-            except (TypeError, ValueError) as exc:
-                raise ValueError(
-                    "IBKR Desktop port and client_id must be integers."
-                ) from exc
-            if not 1 <= port <= 65535 or client_id < 0:
-                raise ValueError(
-                    "IBKR Desktop port must be 1-65535 and client_id cannot be negative."
-                )
-            return adapter_type(
-                host=str(host).strip(),
-                port=port,
-                client_id=client_id,
+        if provider_key in {
+            "interactive brokers", "interactive_brokers",
+            "interactive brokers desktop", "interactive_brokers_desktop",
+            "ibkr", "ibkr desktop", "ibkr gateway", "ibkr_gateway",
+            "interactive brokers gateway", "interactive_brokers_gateway",
+            "trader workstation", "trader workstation (tws)", "tws",
+        }:
+            raise ValueError(
+                "Interactive Brokers is owned by the Gateway Engine. "
+                "Create and manage this provider through Gateway Provider Connections."
             )
 
         adapter_type = adapter_map.get(provider_key)
@@ -7076,9 +7064,15 @@ class ProviderConnectionsService:
             if normalized_provider in {
                 "interactive_brokers",
                 "interactive brokers",
+                "interactive brokers desktop",
+                "interactive_brokers_gateway",
                 "ibkr",
+                "ibkr desktop",
                 "ibkr gateway",
                 "ibkr_gateway",
+                "tws",
+                "trader workstation",
+                "trader workstation (tws)",
             }
             else "gateway"
         )
@@ -7400,6 +7394,8 @@ class ProviderConnectionsService:
         cleanup_complete = True
         error_payload: dict[str, str] | None = None
         result_payload: dict[str, Any]
+        is_ibkr_gateway = False
+        account_ids: list[str] = []
 
         try:
             connector = self._build_gateway_connector(
@@ -7421,17 +7417,45 @@ class ProviderConnectionsService:
                     f"{provider} connector returned without an established connection."
                 )
 
+            provider_key = provider.strip().lower().replace("-", "_")
+            adapter_provider_key = str(getattr(adapter, "provider_name", "") or "").strip().lower().replace("-", "_")
+            gateway_type = getattr(adapter, "gateway_type", None)
+            gateway_type_value = getattr(gateway_type, "value", gateway_type)
+            is_ibkr_gateway = (
+                provider_key in {
+                    "interactive_brokers", "interactive brokers", "interactive brokers desktop",
+                    "ibkr", "ibkr desktop", "ibkr gateway", "ibkr_gateway",
+                    "interactive brokers gateway", "interactive_brokers_gateway",
+                    "tws", "trader workstation", "trader workstation (tws)",
+                }
+                or adapter_provider_key in {"interactive_brokers", "ibkr", "interactive_brokers_gateway"}
+                or str(gateway_type_value or "").strip().lower() == "ibkr_gateway"
+            )
+            if is_ibkr_gateway:
+                discover_accounts = getattr(adapter, "discover_accounts", None)
+                if not callable(discover_accounts):
+                    raise RuntimeError("IBKR Gateway adapter does not expose managed-account discovery.")
+                account_ids = list(discover_accounts() or [])
+                if not account_ids:
+                    raise RuntimeError("IBKR Gateway returned no managed accounts.")
+
             gateway_type = getattr(adapter, "gateway_type", None)
             gateway_type_value = getattr(gateway_type, "value", gateway_type)
             provider_version = getattr(adapter, "provider_version", None)
             verification_scope = (
-                "transport_only"
+                "provider_account_discovery"
+                if is_ibkr_gateway
+                else "transport_only"
                 if provider.lower() in {"grpc", "grpc services"}
                 else "provider_connection"
             )
             result_payload = {
                 "success": True,
-                "message": "Gateway provider connectivity test completed successfully.",
+                "message": (
+                    "IBKR Gateway connection and managed-account discovery verified."
+                    if is_ibkr_gateway
+                    else "Gateway provider connectivity test completed successfully."
+                ),
                 "connection": {
                     "workspace_id": workspace_id,
                     "provider": provider,
@@ -7446,10 +7470,10 @@ class ProviderConnectionsService:
                     "provider_version": provider_version,
                     "gateway_type": gateway_type_value,
                     "connected": True,
-                    "verified": verification_scope != "transport_only",
+                    "verified": verification_scope != "transport_only" and (not is_ibkr_gateway or bool(account_ids)),
                     "verification_scope": verification_scope,
-                    "account_ids": [],
-                    "account_count": 0,
+                    "account_ids": account_ids,
+                    "account_count": len(account_ids),
                     "evidence_categories": list(evidence_categories or []),
                     "evidence_counts": {},
                     "synchronization_id": None,
@@ -7479,6 +7503,10 @@ class ProviderConnectionsService:
                 },
             }
         except Exception as exc:
+            if is_ibkr_gateway:
+                # The broker socket may have opened, but a failed managed-
+                # account callback is not a verified usable connection.
+                connected = False
             error_payload = {
                 "type": type(exc).__name__,
                 "message": (str(exc).strip() or "Unknown Gateway connection test error.")[:1000],
@@ -7500,9 +7528,9 @@ class ProviderConnectionsService:
                     "provider_version": getattr(adapter, "provider_version", None) if adapter is not None else None,
                     "connected": connected,
                     "verified": False,
-                    "verification_scope": "provider_connection",
-                    "account_ids": [],
-                    "account_count": 0,
+                    "verification_scope": "provider_account_discovery" if is_ibkr_gateway else "provider_connection",
+                    "account_ids": account_ids,
+                    "account_count": len(account_ids),
                     "evidence_categories": list(evidence_categories or []),
                     "evidence_counts": {},
                     "synchronization_id": None,
@@ -7592,8 +7620,10 @@ class ProviderConnectionsService:
             return self._existing_connection_summary(existing)
 
         if provider_key in {
-            "interactive_brokers", "interactive brokers", "ibkr",
-            "ibkr gateway", "ibkr_gateway",
+            "interactive_brokers", "interactive brokers", "interactive brokers desktop",
+            "interactive_brokers_gateway", "ibkr", "ibkr desktop",
+            "ibkr gateway", "ibkr_gateway", "tws",
+            "trader workstation", "trader workstation (tws)",
         }:
             normalized_credentials.setdefault("host", os.getenv("IBKR_HOST", "127.0.0.1"))
             normalized_credentials.setdefault("port", int(os.getenv("IBKR_PORT", "4002")))
@@ -7655,6 +7685,28 @@ class ProviderConnectionsService:
         try:
             gateway_provider.initialize()
             gateway_provider.connect()
+
+            adapter = connector.adapter
+            provider_key = provider.strip().lower().replace("-", "_")
+            adapter_provider_key = str(getattr(adapter, "provider_name", "") or "").strip().lower().replace("-", "_")
+            gateway_type = getattr(adapter, "gateway_type", None)
+            gateway_type_value = getattr(gateway_type, "value", gateway_type)
+            is_ibkr_gateway = (
+                provider_key in {
+                    "interactive_brokers", "interactive brokers", "interactive brokers desktop",
+                    "ibkr", "ibkr desktop", "ibkr gateway", "ibkr_gateway",
+                    "interactive brokers gateway", "interactive_brokers_gateway",
+                    "tws", "trader workstation", "trader workstation (tws)",
+                }
+                or adapter_provider_key in {"interactive_brokers", "ibkr", "interactive_brokers_gateway"}
+                or str(gateway_type_value or "").strip().lower() == "ibkr_gateway"
+            )
+            if is_ibkr_gateway:
+                discover_accounts = getattr(adapter, "discover_accounts", None)
+                if not callable(discover_accounts):
+                    raise RuntimeError("IBKR Gateway adapter does not expose managed-account discovery.")
+                if not list(discover_accounts() or []):
+                    raise RuntimeError("IBKR Gateway returned no managed accounts during durable connection creation.")
         except Exception:
             if staged:
                 self._abort_staged_provider_connection_create(

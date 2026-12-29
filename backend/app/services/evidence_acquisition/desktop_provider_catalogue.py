@@ -8,7 +8,6 @@ connector, terminal or adapter packages.
 DESKTOP_PROVIDER_NAMES: tuple[str, ...] = (
     "MetaTrader 4",
     "MetaTrader 5",
-    "Interactive Brokers",
     "cTrader",
     "MotiveWave",
     "MultiCharts",
