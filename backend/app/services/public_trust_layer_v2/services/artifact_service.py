@@ -631,7 +631,16 @@ def _scope_text(scope: Mapping[str, Any]) -> list[str]:
     return rows
 
 
-def _claim_sections(context: Mapping[str, Any], *, include_evidence: bool, include_ti: bool = False, include_history: bool = False, include_analytics: bool = False, prefix: str = "") -> list[ReportSection]:
+def _claim_sections(
+    context: Mapping[str, Any],
+    *,
+    include_evidence: bool,
+    include_ti: bool = False,
+    include_history: bool = False,
+    include_analytics: bool = False,
+    prefix: str = "",
+) -> list[ReportSection]:
+    """Build the common claim record, exact-version context and optional analytical modules."""
     claim = _mapping(context.get("public_claim"))
     definition = _mapping(claim.get("claim"))
     lifecycle = _mapping(claim.get("claim_lifecycle"))
@@ -646,44 +655,47 @@ def _claim_sections(context: Mapping[str, Any], *, include_evidence: bool, inclu
         f"Canonical TVS result version: {_semantic_text(verification.get('version'))}",
         f"TVS certificate reference: {certificate_id if verification.get('available') is True and certificate_id else 'No addressable canonical certificate record'}",
         f"TVS authority: {_semantic_text(verification.get('authority'), 'TVS')}",
-        "PTL artifact lifecycle: Generated Internal Preview; no expiry, external grant, publication or revocation event is created in this batch.",
+        "PTL artifact lifecycle: Generated Internal Preview; no publication, external grant or revocation event is created by report generation.",
     ]
     sections: list[ReportSection] = [
         ReportSection(section_id=f"{prefix}claim_identity", title="Claim identity and representation", blocks=(
-            ParagraphBlock(block_id="claim-name", text=str(definition.get("name") or context.get("claim_name") or "Canonical claim")),
-            ParagraphBlock(block_id="claim-purpose", text=str(definition.get("purpose") or "No purpose statement was supplied.")),
-            TableBlock(block_id="claim-meta", title="Canonical claim reference", columns=("Field", "Value"), rows=(
+            ParagraphBlock(block_id=f"{prefix}claim-name", text=str(definition.get("name") or context.get("claim_name") or "Canonical claim")),
+            ParagraphBlock(block_id=f"{prefix}claim-purpose", text=str(definition.get("purpose") or "No purpose statement was supplied.")),
+            TableBlock(block_id=f"{prefix}claim-meta", title="Canonical claim reference", columns=("Field", "Value"), rows=(
                 ("Claim number", definition.get("claim_number") or context.get("claim_number") or "Not supplied"),
                 ("Claim type", _semantic_table_value(definition.get("claim_type") or context.get("claim_type") or "Not supplied")),
+                ("Canonical pillar number", context.get("pillar_number") if context.get("pillar_number") is not None else "Not supplied"),
                 ("Claim version", definition.get("version") or context.get("version_number") or "Not supplied"),
+                ("Immutable claim hash", context.get("claim_hash") or "Not supplied"),
                 ("Lifecycle", _semantic_table_value(lifecycle.get("status") or "Not established")),
                 ("Visibility", _semantic_table_value(lifecycle.get("visibility") or "Not established")),
             )),
         )),
         ReportSection(section_id=f"{prefix}claim_scope", title="Declared claim scope and period", blocks=(
-            BulletListBlock(block_id="scope-list", items=tuple(_scope_text(scope))),
-            CalloutBlock(block_id="scope-observed", title="Observed evidence scope", text="Observed evidence scope is a separate canonical projection. It is not a replacement for the full declared claim scope.", tone="information"),
+            BulletListBlock(block_id=f"{prefix}scope-list", items=tuple(_scope_text(scope))),
+            CalloutBlock(block_id=f"{prefix}scope-observed", title="Observed evidence scope", text="Observed evidence scope is a separate canonical projection. It is not a replacement for the full declared claim scope.", tone="information"),
         )),
         ReportSection(section_id=f"{prefix}verification", title="Canonical verification context", blocks=(
-            BulletListBlock(block_id="verification-list", items=tuple(verification_lines)),
-            CalloutBlock(block_id="claim-specific", title="Claim-specific certificate semantics", text="This certificate/report concerns only the identified claim version and stated scope. It is not a general endorsement of the institution, its operations, compliance status or investment merit.", tone="warning"),
+            BulletListBlock(block_id=f"{prefix}verification-list", items=tuple(verification_lines)),
+            CalloutBlock(block_id=f"{prefix}claim-specific", title="Claim-specific certificate semantics", text="This certificate/report concerns only the identified claim version and stated scope. It is not a general endorsement of the institution, its operations, compliance status or investment merit.", tone="warning"),
         )),
         ReportSection(section_id=f"{prefix}methodology", title="Method and limitations", blocks=(
-            TableBlock(block_id="method-table", title="Declared verification method", columns=("Field", "Value"), rows=(
-                ("Engine", _semantic_table_value(context.get("method", {}).get("engine") or "Not supplied")),
-                ("Method version", _semantic_table_value(context.get("method", {}).get("version") or "Not supplied")),
-                ("Rules", ", ".join(format_semantic_label(item) for item in (context.get("method", {}).get("rules") or [])) or "Not supplied"),
-                ("Required reconciliations", ", ".join(format_semantic_label(item) for item in (context.get("method", {}).get("required_reconciliations") or [])) or "Not supplied"),
+            TableBlock(block_id=f"{prefix}method-table", title="Declared verification method", columns=("Field", "Value"), rows=(
+                ("Engine", _semantic_table_value(_mapping(context.get("method")).get("engine") or "Not supplied")),
+                ("Method version", _semantic_table_value(_mapping(context.get("method")).get("version") or "Not supplied")),
+                ("Rules", ", ".join(format_semantic_label(item) for item in (_mapping(context.get("method")).get("rules") or [])) or "Not supplied"),
+                ("Required reconciliations", ", ".join(format_semantic_label(item) for item in (_mapping(context.get("method")).get("required_reconciliations") or [])) or "Not supplied"),
             )),
-            BulletListBlock(block_id="method-limitations", items=tuple(
+            BulletListBlock(block_id=f"{prefix}method-limitations", items=tuple(
                 [_semantic_text(item, str(item)) for item in (verification.get("limitations") or [])[:20]]
                 or ["No additional canonical TVS limitations were supplied in the selected projection."]
             )),
         )),
     ]
+
     if include_evidence:
         sections.append(ReportSection(section_id=f"{prefix}evidence", title="Evidence basis and limitations", blocks=(
-            TableBlock(block_id="evidence-table", columns=("Evidence dimension", "Canonical projection"), rows=(
+            TableBlock(block_id=f"{prefix}evidence-table", columns=("Evidence dimension", "Canonical projection"), rows=(
                 ("Evidence count", basis.get("evidence_count") if basis.get("evidence_count") is not None else "Not supplied"),
                 ("Evidence type count", basis.get("evidence_type_count") if basis.get("evidence_type_count") is not None else "Not supplied"),
                 ("Source count", basis.get("source_count") if basis.get("source_count") is not None else "Not supplied"),
@@ -691,32 +703,129 @@ def _claim_sections(context: Mapping[str, Any], *, include_evidence: bool, inclu
                 ("Condition status", _semantic_table_value(basis.get("condition_status", "NOT_CLASSIFIED_BY_PTL"))),
             ), note="Evidence counts and coverage are source projections. PTL does not reclassify evidence condition or infer completeness from missing values."),
         )))
+
+        transparency = _mapping(context.get("evidence_transparency"))
+        if transparency:
+            source_context = _mapping(transparency.get("source_context"))
+            coverage = _mapping(transparency.get("coverage"))
+            observed_scope = _mapping(transparency.get("observed_evidence_scope"))
+            freshness = _mapping(transparency.get("freshness"))
+            disclosure = _mapping(transparency.get("disclosure"))
+            evidence_rows = (
+                ("Evidence reference candidates", source_context.get("evidence_reference_candidates", "Not supplied")),
+                ("References scanned", source_context.get("references_scanned", "Not supplied")),
+                ("Canonical registry records matched", source_context.get("canonical_registry_records_matched", "Not supplied")),
+                ("Records projected", source_context.get("records_projected", "Not supplied")),
+                ("Unscanned references", source_context.get("unscanned_reference_candidates", "Not supplied")),
+                ("Response-limit omissions", source_context.get("unprojected_records_due_to_response_limit", "Not supplied")),
+                ("Archived records withheld", source_context.get("archived_records_withheld", "Not supplied")),
+                ("Other lifecycle records withheld", source_context.get("other_lifecycle_records_withheld", "Not supplied")),
+                ("Resolution state", _semantic_table_value(source_context.get("resolution_state") or "NOT_ESTABLISHED")),
+                ("Coverage state", _semantic_table_value(coverage.get("status") or coverage.get("availability") or "NOT_ASSESSED_BY_CANONICAL_UPSTREAM")),
+                ("Freshness state", _semantic_table_value(freshness.get("status") or "NOT_ASSESSED_BY_CANONICAL_UPSTREAM")),
+                ("Observed evidence period", _json_safe(observed_scope.get("period")) or "Not supplied"),
+                ("Disclosure level", _semantic_table_value(disclosure.get("level") or "NOT_ESTABLISHED")),
+                ("External disclosure approval", _semantic_table_value(disclosure.get("status") or "NOT_ESTABLISHED")),
+            )
+            limitations = transparency.get("limitations") if isinstance(transparency.get("limitations"), list) else []
+            sections.append(ReportSection(section_id=f"{prefix}evidence_transparency", title="Evidence transparency and provenance boundaries", blocks=(
+                TableBlock(block_id=f"{prefix}evidence-transparency-table", title="Bounded source reconciliation", columns=("Dimension", "Canonical projection"), rows=evidence_rows,
+                    note="The reference scan and response projection are bounded. Counts do not establish completeness, evidence sufficiency, authenticity or claim truth."),
+                BulletListBlock(block_id=f"{prefix}evidence-transparency-limitations",
+                    items=tuple(_semantic_text(item, str(item)) for item in limitations[:16]) or (
+                        "Raw evidence payloads and source-native identifiers are not included.",
+                        "Coverage and freshness are reported only when supplied by the canonical upstream projection.",
+                    )),
+                CalloutBlock(block_id=f"{prefix}evidence-transparency-boundary", title="Disclosure boundary",
+                    text="This transparency section is an internal report projection. It does not expose raw evidence, grant source inspection, publish the PTL Profile or authorize external access.",
+                    tone="warning"),
+            )))
+
     if include_ti:
         ti = _mapping(context.get("trust_intelligence"))
-        state = ti.get("canonical_state") or ti.get("assessment_state") or ti.get("state") or "NOT_ESTABLISHED"
-        sections.append(ReportSection(section_id=f"{prefix}trust_intelligence", title="Trust Intelligence context", blocks=(
-            ParagraphBlock(block_id="ti-state", text=f"Approved Trust Intelligence disclosure state: {_semantic_text(state, 'Not established')}."),
-            BulletListBlock(block_id="ti-limitations", items=tuple(_semantic_text(item, str(item)) for item in (ti.get("limitations") or [])[:12]) or ("No additional approved Trust Intelligence limitation text was available in this projection.",)),
-            CalloutBlock(block_id="ti-owner", title="Canonical ownership", text="Trust Intelligence remains the authority for assessment state and methodology. This artifact presents the supplied projection and does not create a new score or assessment.", tone="information"),
+        assessment = _mapping(ti.get("assessment"))
+        coverage = _mapping(ti.get("coverage"))
+        score_disclosure = _mapping(ti.get("score_and_band_disclosure"))
+        ti_state = assessment.get("state") or "NOT_ESTABLISHED"
+        ti_rows = (
+            ("Canonical TI state", _semantic_table_value(ti_state)),
+            ("Confidence classification", _semantic_table_value(assessment.get("confidence") or "NOT_ESTABLISHED")),
+            ("Readiness", _semantic_table_value(assessment.get("readiness") or "NOT_ESTABLISHED")),
+            ("Stability", _semantic_table_value(assessment.get("stability") or "NOT_ESTABLISHED")),
+            ("Trend", _semantic_table_value(assessment.get("trend") or "NOT_ESTABLISHED")),
+            ("Required pillar count", coverage.get("required_pillar_count", "Not supplied")),
+            ("Represented pillar count", coverage.get("represented_pillar_count", "Not supplied")),
+            ("Stale pillar count", coverage.get("stale_pillar_count", "Not supplied")),
+            ("Missing pillar count", coverage.get("missing_pillar_count", "Not supplied")),
+            ("Methodology version", assessment.get("methodology_version") or "Not supplied"),
+            ("Snapshot contract", assessment.get("snapshot_contract_version") or "Not supplied"),
+            ("Score and band disclosure", _semantic_table_value(score_disclosure.get("status") or "WITHHELD_PENDING_EXPLICIT_DISCLOSURE_APPROVAL")),
+        )
+        ti_limitations = ti.get("limitations") if isinstance(ti.get("limitations"), list) else []
+        if ti.get("limitations_notice"):
+            ti_limitations = [*ti_limitations, ti.get("limitations_notice")]
+        sections.append(ReportSection(section_id=f"{prefix}trust_intelligence", title="Trust Intelligence context and disclosure boundary", blocks=(
+            TableBlock(block_id=f"{prefix}ti-context-table", title="Canonical Trust Intelligence state", columns=("Dimension", "Canonical projection"), rows=ti_rows,
+                note="Trust Intelligence owns its assessment and methodology. PTL does not synthesize or recalculate TI. Pillar representation is not substantive evidence sufficiency."),
+            BulletListBlock(block_id=f"{prefix}ti-limitations", items=tuple(_semantic_text(item, str(item)) for item in ti_limitations[:16]) or (
+                "No additional canonical Trust Intelligence limitations were supplied.",
+            )),
+            CalloutBlock(block_id=f"{prefix}ti-owner", title="Score, band and signals withheld",
+                text="Trust Intelligence score, band, confidence dimensions and detailed signals are not reproduced in this report unless separately authorized by explicit disclosure governance approval.",
+                tone="warning"),
         )))
+
     if include_history:
         history = _mapping(context.get("historical"))
-        summary = _mapping(history.get("summary"))
-        limitations = history.get("limitations") or []
-        sections.append(ReportSection(section_id=f"{prefix}history", title="Historical profile context", blocks=(
-            ParagraphBlock(block_id="history-status", text=f"Historical projection status: {_semantic_text(history.get('status'), 'Not established')}."),
-            BulletListBlock(block_id="history-summary", items=tuple(f"{format_semantic_label(key)}: {format_semantic_label(value) if isinstance(value, str) and re.fullmatch(r'[A-Za-z0-9]+(?:_[A-Za-z0-9]+)*', value) else value}" for key, value in list(summary.items())[:12]) if summary else ("No bounded historical summary was available.",)),
-            BulletListBlock(block_id="history-limitations", items=tuple(_semantic_text(item, str(item)) for item in limitations[:16]) or ("Historical limitations were not supplied.",)),
+        snapshot = _mapping(history.get("canonical_snapshot"))
+        time_axis = _mapping(history.get("time_axis"))
+        tracks = _mapping(history.get("tracks"))
+        register = _mapping(history.get("register"))
+        register_items = register.get("items") if isinstance(register.get("items"), list) else []
+        history_rows = []
+        for item in register_items[:60]:
+            item = _mapping(item)
+            history_rows.append((
+                _semantic_table_value(item.get("record_type") or "NOT_CLASSIFIED"),
+                str(item.get("title") or "Historical source observation")[:180],
+                str(item.get("effective_at") or item.get("observed_at") or item.get("timestamp") or "Not supplied")[:80],
+                str(item.get("source_domain") or item.get("source_type") or "Not supplied")[:80],
+                str(item.get("status") or item.get("availability") or "NOT_CLASSIFIED")[:80],
+            ))
+        history_rows = tuple(history_rows or (("NOT_SUPPLIED", "No historical records were projected", "Not supplied", "Not supplied", "NOT_ESTABLISHED"),))
+        track_rows = tuple(
+            (name.replace("_", " ").title(), _semantic_table_value(_mapping(value).get("status") or "NOT_ESTABLISHED"),
+             _mapping(value).get("record_count", _mapping(value).get("point_count", "Not supplied")))
+            for name, value in tracks.items()
+        ) or (("Historical tracks", "NOT_ESTABLISHED", "Not supplied"),)
+        history_notices = history.get("notices") if isinstance(history.get("notices"), list) else []
+        if history.get("interpretation_guardrails"):
+            for key, value in _mapping(history.get("interpretation_guardrails")).items():
+                history_notices.append(f"{key.replace('_', ' ').title()}: {value}")
+        sections.append(ReportSection(section_id=f"{prefix}history", title="Historical intelligence and temporal context", blocks=(
+            TableBlock(block_id=f"{prefix}history-provenance", title="Exact-version historical source", columns=("Field", "Value"), rows=(
+                ("Reconstructed from exact claim version", snapshot.get("reconstructed_from_exact_claim_version", False)),
+                ("Snapshot revision", snapshot.get("snapshot_revision_id") or "Not supplied"),
+                ("Provenance status", _semantic_table_value(snapshot.get("provenance_status") or "NOT_ESTABLISHED")),
+                ("Current snapshot", snapshot.get("is_current", False)),
+                ("Source claim hash", snapshot.get("source_claim_hash") or "Not supplied"),
+                ("Time-axis basis", time_axis.get("basis") or "Not supplied"),
+                ("Chronology precision", _semantic_table_value(time_axis.get("chronology_precision") or "NOT_ESTABLISHED")),
+            )),
+            TableBlock(block_id=f"{prefix}history-tracks", title="Historical track availability", columns=("Track", "State", "Record / point count"), rows=track_rows,
+                note="PTL reproduces source-owned histories and does not interpolate, infer episodes or establish causation."),
+            TableBlock(block_id=f"{prefix}history-register", title="Bounded chronology register", columns=("Record type", "Observation", "Time", "Source", "State"), rows=history_rows),
+            BulletListBlock(block_id=f"{prefix}history-limitations", items=tuple(_semantic_text(item, str(item)) for item in history_notices[:16]) or (
+                "Chronology and co-movement do not establish causation.",
+                "Missing retained history is not interpreted as historical stability.",
+            )),
         )))
-    if prefix:
-        # Report block identifiers are document-global in the renderer contract.
-        sections = [
-            section.model_copy(update={
-                "blocks": tuple(block.model_copy(update={"block_id": f"{prefix}{block.block_id}"}) for block in section.blocks)
-            })
-            for section in sections
-        ]
+
+    if include_analytics:
+        sections.extend(build_claim_analytical_sections(context, prefix=prefix))
+
     return sections
+
 
 
 def _load_enrichment(db: Session, *, ucs: ClaimOperationsService, workspace_id: int, context: dict[str, Any]) -> None:
