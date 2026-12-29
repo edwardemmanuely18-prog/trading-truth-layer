@@ -14,6 +14,30 @@ function workspaceIdFromPath(path: string): number | null {
 }
 
 /**
+ * Pure request classifier for regression coverage. Only successful mutating
+ * API requests are published; reads and unrelated workspace routes are ignored.
+ */
+export function getWorkspaceEvidenceUpdateFromRequest(
+  path: string,
+  method: string,
+): WorkspaceEvidenceUpdatedDetail | null {
+  if (["GET", "HEAD", "OPTIONS"].includes(method.toUpperCase())) return null;
+  const workspaceId = workspaceIdFromPath(path);
+  if (!workspaceId) return null;
+
+  const normalizedPath = path.toLowerCase();
+  let source: WorkspaceEvidenceUpdatedDetail["source"] | null = null;
+  if (normalizedPath.includes("/provider-connections")) {
+    source = "provider-connection";
+  } else if (normalizedPath.includes("/evidence-acquisition")) {
+    source = "evidence-acquisition";
+  } else if (normalizedPath.includes("/evidence-registry")) {
+    source = "evidence-registry";
+  }
+  return source ? { workspaceId, source } : null;
+}
+
+/**
  * Publish a successful operation so open Evidence Acquisition pages refresh
  * without requiring a manual reload. The storage event propagates to other tabs.
  */
@@ -42,18 +66,6 @@ export function publishWorkspaceEvidenceUpdatedFromRequest(
   path: string,
   method: string,
 ): void {
-  if (["GET", "HEAD", "OPTIONS"].includes(method.toUpperCase())) return;
-  const workspaceId = workspaceIdFromPath(path);
-  if (!workspaceId) return;
-
-  const normalizedPath = path.toLowerCase();
-  let source: WorkspaceEvidenceUpdatedDetail["source"] | null = null;
-  if (normalizedPath.includes("/provider-connections")) {
-    source = "provider-connection";
-  } else if (normalizedPath.includes("/evidence-acquisition")) {
-    source = "evidence-acquisition";
-  } else if (normalizedPath.includes("/evidence-registry")) {
-    source = "evidence-registry";
-  }
-  if (source) publishWorkspaceEvidenceUpdated({ workspaceId, source });
+  const detail = getWorkspaceEvidenceUpdateFromRequest(path, method);
+  if (detail) publishWorkspaceEvidenceUpdated(detail);
 }
