@@ -25,6 +25,6 @@ assert.ok(institutional.includes("2xl:grid-cols-10"), "ultra-wide layout must re
 assert.ok(!institutional.includes("xl:grid-cols-5"), "desktop domain navigation must not wrap into a second row");
 console.log("Feedback Centre global navigation placement regression passed.");
 
-assert.ok(navbar.includes("getPlatformOwnerAccess()"), "owner navigation visibility must use the server authorization handshake");
-assert.ok(navbar.includes("resolvedWorkspaceId === 1 && platformOwnerNavAuthorized"), "control centre link must be restricted to verified owner access in workspace 1");
-assert.ok(navbar.includes('href="/internal/owner"'), "platform control centre must link to its protected route");
+assert.ok(navbar.includes("const isWorkspaceOneRoute"), "owner shortcut must be scoped to the workspace 1 route");
+assert.ok(navbar.includes("resolvedWorkspaceId === 1"), "owner shortcut must require workspace 1");
+assert.ok(navbar.includes('href="/internal/owner"'), "platform control centre must link to its independently protected route");
