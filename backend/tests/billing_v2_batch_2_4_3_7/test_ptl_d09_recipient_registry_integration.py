@@ -47,24 +47,15 @@ def test_registry_service_binds_workspace_audience_verification_and_append_only_
     assert "SUSPENDED" in service and "REVOKED" in service
 
 
-def test_external_grant_issue_requires_independent_attestation_and_exact_workspace_registration():
+def test_external_grant_issue_uses_atomic_recipient_identity_attestation_and_exact_workspace_registration():
     service = _read("backend/app/services/public_trust_layer_v2/services/publication_governance_service.py")
     issue = service.split("def issue_recipient_grant(", 1)[1].split("def revoke_recipient_grant(", 1)[0]
     assert "PTLWorkspaceRecipientRegistrationV2.workspace_id == workspace_id" in issue
     assert 'PTLWorkspaceRecipientRegistrationV2.lifecycle_state.in_(("PENDING_VERIFICATION", "VERIFIED"))' in issue
     assert 'PTLWorkspaceRecipientRegistrationV2.audience_class == snapshot.audience_class' in issue
-    assert 'if candidate_registration.lifecycle_state != "VERIFIED":' in issue
-    assert 'candidate_registration.identity_assurance_level not in {"DOCUMENTED", "REGISTRY_CONFIRMED"}' in issue
-    assert "Verify this registration against an immutable Evidence Registry record" in issue
+    assert "if candidate_registration.lifecycle_state != \"VERIFIED\":" not in issue
+    assert "candidate_registration.identity_assurance_level not in" not in issue
     assert "attest_recipient_registration_for_grant(" in issue
-    registry_service = _read("backend/app/services/public_trust_layer_v2/services/recipient_registry_service.py")
-    grant_attestation = registry_service.split("def attest_recipient_registration_for_grant(", 1)[1].split("def suspend_recipient_registration(", 1)[0]
-    assert 'if row.lifecycle_state != "VERIFIED":' in grant_attestation
-    assert 'row.identity_assurance_level not in {"DOCUMENTED", "REGISTRY_CONFIRMED"}' in grant_attestation
-    assert 'row.identity_assurance_level = "APPROVER_ATTESTED"' not in grant_attestation
-    assert 'row.lifecycle_state = "VERIFIED"' not in grant_attestation
-    assert ".with_for_update(of=PTLWorkspaceRecipientRegistrationV2)" in issue
-    assert ".with_for_update()" not in issue.split("candidate_registration = (", 1)[1].split("if candidate_registration is None:", 1)[0]
     assert "recipient_identity_attested is not True" in issue
     assert "recipient_attestation_reason" in issue
     assert "attestation_sha256" in issue and "attestation_event_id" in issue
@@ -75,6 +66,18 @@ def test_external_grant_issue_requires_independent_attestation_and_exact_workspa
     assert "request_fingerprint" in issue
     assert '"idempotent_replay": True' in issue
     assert '"recipient_token": None' in issue
+    registry_service = _read("backend/app/services/public_trust_layer_v2/services/recipient_registry_service.py")
+    attestation = registry_service.split("def attest_recipient_registration_for_grant(", 1)[1].split("def suspend_recipient_registration(", 1)[0]
+    assert 'row.lifecycle_state = "VERIFIED"' in attestation
+    assert 'row.identity_assurance_level = "APPROVER_ATTESTED"' in attestation
+    assert 'row.evidence_source_type = "APPROVER_ATTESTATION"' in attestation
+    assert 'event_type="GRANT_ATTESTED"' in attestation
+    assert '_verify_registration_event_chain(events)' in attestation
+    assert "db.flush()" in attestation
+    assert "db.commit()" not in attestation
+    assert ".with_for_update(of=PTLWorkspaceRecipientRegistrationV2)" in issue
+    assert ".with_for_update()" not in issue.split("candidate_registration = (", 1)[1].split("if candidate_registration is None:", 1)[0]
+
 
 
 def test_recipient_reference_is_canonical_and_public_external_audiences_are_not_added():
@@ -236,3 +239,29 @@ def test_recipient_grant_idempotency_uses_portable_json_string_accessor():
     issue = service.split("def issue_recipient_grant(", 1)[1].split("def revoke_recipient_grant(", 1)[0]
     assert issue.count('.as_string() == request_fingerprint') == 2
     assert ".astext" not in issue
+
+
+def test_external_grant_sql_contract_maps_trigger_conflicts_and_restores_attestation_guards():
+    service = _read("backend/app/services/public_trust_layer_v2/services/publication_governance_service.py")
+    issue = service.split("def issue_recipient_grant(", 1)[1].split("def revoke_recipient_grant(", 1)[0]
+    assert '"P0001"' in issue
+
+    migration = _read("backend/app/services/public_trust_layer_v2/sql/036_ptl_recipient_identity_attestation_guard_apply.sql")
+    assert "CREATE OR REPLACE FUNCTION public.ttl_ptl_issue_recipient_grant_v2" in migration
+    assert "CREATE OR REPLACE FUNCTION public.ttl_ptl_recipient_require_verified_grant_registration_v2" in migration
+    assert "CREATE OR REPLACE FUNCTION public.ttl_ptl_recipient_access_event_registration_guard_v2" in migration
+    assert "CREATE OR REPLACE FUNCTION public.ttl_ptl_resolve_recipient_access_v2" in migration
+    assert "APPROVER_ATTESTED" in migration
+    assert "GRANT_ATTESTED" in migration
+    assert "recipient_attestation_event_id" in migration
+    assert "attestation.actor_user_id <> registration.created_by_user_id" in migration
+    assert "attestation.actor_user_id <> v_created_by" in migration
+    assert "PTL_RECIPIENT_REGISTRATION_NOT_VERIFIED" in migration
+    assert "ERRCODE='55000'" in migration
+    assert "DELETE FROM public.ttl_ptl_workspace_recipient_registrations_v2" not in migration
+    assert "UPDATE public.ttl_ptl_workspace_recipient_registrations_v2" not in migration
+    postcheck = _read("backend/app/services/public_trust_layer_v2/sql/037_ptl_recipient_identity_attestation_guard_postcheck_read_only.sql")
+    assert "APPROVER_ATTESTED" in postcheck
+    assert "recipient_attestation_event_id" in postcheck
+
+

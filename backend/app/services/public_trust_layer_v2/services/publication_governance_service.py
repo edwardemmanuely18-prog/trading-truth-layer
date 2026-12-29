@@ -857,26 +857,6 @@ def issue_recipient_grant(
         )
         if candidate_registration is None:
             raise PTLGovernanceConflict("Recipient grant issuance requires an active workspace registration for the exact recipient and audience.")
-        if candidate_registration.lifecycle_state != "VERIFIED":
-            raise PTLGovernanceConflict(
-                "Recipient registration is pending independent identity verification. Verify this registration against an immutable Evidence Registry record with DOCUMENTED or REGISTRY_CONFIRMED assurance before issuing a grant."
-            )
-        if candidate_registration.identity_assurance_level not in {"DOCUMENTED", "REGISTRY_CONFIRMED"}:
-            raise PTLGovernanceConflict(
-                "Approver attestation for a grant cannot replace independent recipient identity verification. Verify the registration against canonical Evidence Registry evidence first."
-            )
-        if (
-            candidate_registration.verified_by_user_id is None
-            or int(candidate_registration.verified_by_user_id) == int(candidate_registration.created_by_user_id)
-            or candidate_registration.verified_at is None
-            or candidate_registration.evidence_source_type not in {"EVIDENCE_REGISTRY", "DOCUMENTARY_EVIDENCE"}
-            or not candidate_registration.evidence_reference
-            or not candidate_registration.evidence_version
-            or not candidate_registration.evidence_sha256
-        ):
-            raise PTLGovernanceConflict(
-                "Recipient registration is missing its independent verifier or immutable Evidence Registry evidence. Complete recipient verification before issuing a grant."
-            )
         # Import locally to avoid a module-level cycle: the registry service uses
         # the canonical governance serializer and conflict types from this module.
         from app.services.public_trust_layer_v2.services.recipient_registry_service import (
@@ -1084,7 +1064,7 @@ def issue_recipient_grant(
     except SQLAlchemyError as exc:
         db.rollback()
         sqlstate = getattr(getattr(exc, "orig", None), "sqlstate", None) or getattr(getattr(exc, "orig", None), "pgcode", None)
-        if sqlstate in {"42501", "22023", "23502", "23503", "23505", "55000", "P0002"}:
+        if sqlstate in {"42501", "22023", "23502", "23503", "23505", "55000", "P0001", "P0002"}:
             raise PTLGovernanceConflict("Recipient grant creation was rejected by the controlled database authorization or integrity checks.") from exc
         raise
     except Exception:
