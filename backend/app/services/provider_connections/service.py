@@ -5877,6 +5877,7 @@ class ProviderConnectionsService:
             "interactive_brokers",
             "interactive brokers",
             "interactive brokers desktop",
+            "interactive_brokers_gateway",
             "ibkr",
             "ibkr desktop",
             "ibkr gateway",
@@ -7063,9 +7064,15 @@ class ProviderConnectionsService:
             if normalized_provider in {
                 "interactive_brokers",
                 "interactive brokers",
+                "interactive brokers desktop",
+                "interactive_brokers_gateway",
                 "ibkr",
+                "ibkr desktop",
                 "ibkr gateway",
                 "ibkr_gateway",
+                "tws",
+                "trader workstation",
+                "trader workstation (tws)",
             }
             else "gateway"
         )
@@ -7608,8 +7615,10 @@ class ProviderConnectionsService:
             return self._existing_connection_summary(existing)
 
         if provider_key in {
-            "interactive_brokers", "interactive brokers", "ibkr",
-            "ibkr gateway", "ibkr_gateway",
+            "interactive_brokers", "interactive brokers", "interactive brokers desktop",
+            "interactive_brokers_gateway", "ibkr", "ibkr desktop",
+            "ibkr gateway", "ibkr_gateway", "tws",
+            "trader workstation", "trader workstation (tws)",
         }:
             normalized_credentials.setdefault("host", os.getenv("IBKR_HOST", "127.0.0.1"))
             normalized_credentials.setdefault("port", int(os.getenv("IBKR_PORT", "4002")))
