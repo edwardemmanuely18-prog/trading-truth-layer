@@ -454,3 +454,16 @@ def test_recipient_redemption_diagnostic_migration_returns_only_internal_denial_
     assert "logger.warning(\"PTL recipient redemption rejected: reason=%s\"" in service
     assert "recipient_file_token" not in source.split("COMMENT ON FUNCTION", 1)[1]
     assert "raw_token" not in source
+
+
+def test_recipient_redemption_diagnostic_migration_is_pinned_to_production_neon_target():
+    source = (
+        BACKEND_ROOT
+        / "app/services/public_trust_layer_v2/sql/041_ptl_recipient_redemption_diagnostic_codes_apply.sql"
+    ).read_text()
+    assert "current_user<>'neondb_owner'" in source
+    assert "session_user<>'neondb_owner'" in source
+    assert "current_setting('neon.branch_id',true) IS DISTINCT FROM 'br-wandering-sky-alilqrvr'" in source
+    assert "current_setting('neon.project_id',true) IS DISTINCT FROM 'delicate-cake-62865462'" in source
+    assert "SET LOCAL ROLE ttl_ptl_file_access_definer" in source
+    assert "RESET ROLE" in source
