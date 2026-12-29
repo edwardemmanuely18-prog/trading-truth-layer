@@ -7677,12 +7677,11 @@ class ProviderConnectionsService:
             "bridge_version": str(bridge.get("version") or "1.0"),
             "bridge_download_url": (
                 f"/api/workspaces/{int(connection.workspace_id)}/provider-connections/"
-                f"{quote(str(connection.id), safe='')}/ibkr-bridge/download"
+                f"{quote(str(connection.id), safe='')}/bridge/download"
             ),
             "bridge_endpoint": "https://www.tradingtruthlayer.com/api/evidence-acquisition/ibkr-bridge",
             "local_port": int(bridge.get("local_port") or 4002),
             "client_id": int(bridge.get("client_id") or 1),
-            "bridge_endpoint": "https://www.tradingtruthlayer.com/api/evidence-acquisition/ibkr-bridge",
         }
 
     def create_gateway_connection(
