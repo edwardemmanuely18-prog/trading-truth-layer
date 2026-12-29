@@ -122,10 +122,18 @@ export default function AdapterRegistryPage() {
   const [search, setSearch] = useState("");
   const [engineFilter, setEngineFilter] = useState<EngineFilter>("all");
   const refreshInProgress = useRef(false);
+  const refreshQueued = useRef(false);
+  const requestSequence = useRef(0);
+  const loadRef = useRef<(quiet?: boolean) => Promise<void>>(async () => undefined);
 
   const load = useCallback(async (quiet = false) => {
-    if (refreshInProgress.current) return;
+    if (refreshInProgress.current) {
+      refreshQueued.current = true;
+      return;
+    }
     refreshInProgress.current = true;
+    const requestId = ++requestSequence.current;
+    const requestedWorkspaceId = workspaceId;
     if (quiet) setRefreshing(true);
     else setLoading(true);
     setError(null);
@@ -134,23 +142,40 @@ export default function AdapterRegistryPage() {
         getEvidenceAcquisitionSources(workspaceId),
         getEvidenceAcquisitionOverview(workspaceId),
       ]);
-      setSources(nextSources);
-      setOverview(nextOverview);
+      if (requestId === requestSequence.current && requestedWorkspaceId === workspaceId) {
+        setSources(nextSources);
+        setOverview(nextOverview);
+      }
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "The authorized adapter catalogue could not be loaded.");
+      if (requestId === requestSequence.current && requestedWorkspaceId === workspaceId) {
+        setError(caught instanceof Error ? caught.message : "The authorized adapter catalogue could not be loaded.");
+      }
     } finally {
       refreshInProgress.current = false;
-      setLoading(false);
-      setRefreshing(false);
+      if (requestId === requestSequence.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
+      if (refreshQueued.current) {
+        refreshQueued.current = false;
+        void loadRef.current(true);
+      }
     }
   }, [workspaceId]);
 
   useEffect(() => {
+    loadRef.current = load;
+  }, [load]);
+
+  useEffect(() => {
+    requestSequence.current += 1;
     if (!Number.isSafeInteger(workspaceId) || workspaceId < 1) {
       setError("A valid workspace could not be identified.");
       setLoading(false);
       return;
     }
+    setLoading(true);
+    setError(null);
     void load();
   }, [workspaceId, load]);
 
