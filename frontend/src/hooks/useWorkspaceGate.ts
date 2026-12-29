@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useMemo, useState } from "react";
-import type { WorkspaceUsageSummary } from "../lib/api";
+import type { AdministrationV2EffectiveAuthorization, WorkspaceUsageSummary } from "../lib/api";
+import { hasClaimLifecycleAuthorization } from "../lib/claimLifecycleAuthorization";
 
 type GateReason =
   | "claim_limit_reached"
@@ -23,6 +24,8 @@ type GateContext = {
   usage?: WorkspaceUsageSummary | null;
   workspaceRole?: string | null;
   claimStatus?: string | null;
+  claimId?: number | string | null;
+  authorization?: AdministrationV2EffectiveAuthorization | null;
 };
 
 type GateResult =
@@ -136,33 +139,18 @@ function buildLifecycleBlockedMessage(
   }
 
   if (action === "verify_claim") {
-    if (normalizedStatus !== "draft") {
-      return "Only draft claims can be verified.";
-    }
-    if (!operator) {
-      return "Only workspace owners and operators can verify claims.";
-    }
-    return "Claim verification is currently blocked for this workspace.";
+    if (normalizedStatus !== "draft") return "Only draft claims can be verified.";
+    return "Your effective Claim Operations permissions do not include claim-scoped Operating access and the separately approved Approve action.";
   }
 
   if (action === "publish_claim") {
-    if (normalizedStatus !== "verified") {
-      return "Only verified claims can be published.";
-    }
-    if (!owner) {
-      return "Only workspace owners can publish claims.";
-    }
-    return "Claim publication is currently blocked for this workspace.";
+    if (normalizedStatus !== "verified") return "Only verified claims can be published.";
+    return "Your effective Claim Operations permissions do not include claim-scoped Operating access and the separately approved Publish action.";
   }
 
   if (action === "lock_claim") {
-    if (normalizedStatus !== "published") {
-      return "Only published claims can be locked.";
-    }
-    if (!owner) {
-      return "Only workspace owners can lock claims.";
-    }
-    return "Claim locking is currently blocked for this workspace.";
+    if (normalizedStatus !== "published") return "Only published claims can be locked.";
+    return "Your effective Claim Operations permissions do not include claim-scoped Operating access and the separately approved Lock action.";
   }
 
   if (action === "compare_claims") {
@@ -212,20 +200,17 @@ export function useWorkspaceGate() {
     const claimStatus = normalizeText(ctx.claimStatus);
     const actionLabel = getActionLabel(action);
 
-    if (action === "publish_claim" || action === "lock_claim") {
-      if (!isOwner(workspaceRole)) {
+    if (action === "verify_claim" || action === "publish_claim" || action === "lock_claim") {
+      const lifecycleAction = action === "verify_claim" ? "verify" : action === "publish_claim" ? "publish" : "lock";
+      if (!hasClaimLifecycleAuthorization(ctx.authorization, lifecycleAction, ctx.claimId ?? "")) {
         return {
           allowed: false,
-          reason: "feature_locked",
+          reason: "lifecycle_action_locked",
           message: buildLifecycleBlockedMessage(action, ctx.claimStatus, workspaceRole),
           actionLabel,
         };
       }
-    } else if (
-      action === "verify_claim" ||
-      action === "edit_draft" ||
-      action === "create_claim_version"
-    ) {
+    } else if (action === "edit_draft" || action === "create_claim_version") {
       if (!isOperator(workspaceRole)) {
         return {
           allowed: false,
