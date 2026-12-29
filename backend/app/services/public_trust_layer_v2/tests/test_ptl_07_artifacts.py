@@ -792,7 +792,8 @@ def test_evidence_bundle_contains_structured_provenance_capture_and_integrity_in
     assert integrity["entries"][0]["byte_length"] > 0
     assert "MANIFEST.json" in names
     assert "MANIFEST.sha256" in names
-    assert "CLAIM_OPERATIONS_UCS" in str(lineage["sources"])
+    assert manifest["provenance_index"][0]["source_domain"] == "CLAIM_OPERATIONS_UCS"
+    assert lineage["sources"][0]["source_domain"] == "PUBLIC_TRUST_LAYER"
     assert scope["recipient_access_ready"] is False
 
 
