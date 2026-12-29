@@ -58,6 +58,14 @@ def test_cash_balance_adapts_to_balance_raw_evidence():
         0,
         tzinfo=timezone.utc,
     )
+    synchronized = datetime(
+        2026,
+        9,
+        2,
+        10,
+        5,
+        tzinfo=timezone.utc,
+    )
 
     account = build_account()
 
@@ -65,7 +73,7 @@ def test_cash_balance_adapts_to_balance_raw_evidence():
         provider=FinancialProvider.SWIFT,
         evidence_type="cash_balance",
         acquired_at=observed,
-        synchronized_at=observed,
+        synchronized_at=synchronized,
         account=account,
         source_reference="SWIFT-BAL-001",
         available_balance=Decimal("1000.25"),
@@ -102,6 +110,8 @@ def test_cash_balance_adapts_to_balance_raw_evidence():
     assert raw.trading.currency == "USD"
 
     assert raw.observation_time == observed
+    assert raw.synchronized_at == synchronized
+    assert raw.observation_time != raw.synchronized_at
     assert raw.custom_fields["provider_value_date"] == "2026-09-01T00:00:00+00:00"
     assert raw.custom_fields["source_observation_basis"] == (
         "FINANCIAL_ACQUISITION_RESULT_CAPTURE"
