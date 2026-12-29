@@ -405,16 +405,29 @@ def validate_route_coverage(
         if row.get("coverage_status") == "platform_owner_guard_verified":
             route = actual_by_id.get(row["route_id"])
             dependency_names = set(route.get("dependency_names", ())) if route else set()
+            is_legacy_platform_owner_route = (
+                row.get("path") == "/verify/debug/all"
+                and row.get("endpoint") == "debug_all_claim_hashes"
+                and row.get("authorization_scope") == "platform_owner"
+                and "require_platform_owner" in dependency_names
+            )
+            is_workspace_one_founder_owner_route = (
+                str(row.get("path", "")).startswith("/api/platform/owner/v1/")
+                and row.get("module") == "app.api.routes.platform_owner_control_v1"
+                and row.get("authorization_scope") == "platform_owner_workspace_1_founder_mfa"
+                and row.get("authorization_basis") == (
+                    "verified_browser_session_with_mfa_and_active_workspace_1_founder_bootstrap_owner_v2_assignment"
+                )
+                and "require_ttl_platform_owner" in dependency_names
+            )
             valid_contract = (
                 row.get("method") == "GET"
-                and row.get("path") == "/verify/debug/all"
-                and row.get("endpoint") == "debug_all_claim_hashes"
                 and row.get("security_class") == "platform_admin"
-                and row.get("authorization_scope") == "platform_owner"
                 and row.get("policy_id") is None
                 and row.get("required_domain") is None
                 and row.get("minimum_level") is None
-                and {"get_db", "require_platform_owner"}.issubset(dependency_names)
+                and "get_db" in dependency_names
+                and (is_legacy_platform_owner_route or is_workspace_one_founder_owner_route)
             )
             if not valid_contract:
                 platform_owner_guard_bindings_missing.append(row["route_id"])
