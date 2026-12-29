@@ -187,6 +187,9 @@ export default function Navbar({ workspaceId }: Props) {
     return workspaces.length === 1 ? workspaces[0].workspace_id : null;
   }, [workspaceId, workspaces, currentPath, storedWorkspaceId]);
 
+  const isWorkspaceOneRoute =
+    resolvedWorkspaceId === 1 && /^\/workspace\/1(?:\/|$)/.test(currentPath);
+
   useEffect(() => {
     const routeMatch = currentPath.match(/^\/workspace\/(\d+)(?:\/|$)/);
     if (!routeMatch) return;
@@ -1294,7 +1297,7 @@ export default function Navbar({ workspaceId }: Props) {
                     Feedback Centre
                   </Link>
                 ) : null}
-                {resolvedWorkspaceId === 1 ? (
+                {isWorkspaceOneRoute ? (
                   <Link
                     href="/internal/owner"
                     aria-current={startsWithPath(currentPath, "/internal/owner") ? "page" : undefined}
