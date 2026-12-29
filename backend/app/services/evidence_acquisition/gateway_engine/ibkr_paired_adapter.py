@@ -9,7 +9,6 @@ from typing import Any
 
 from .models import GatewayType
 from .adapters.base_adapter import BaseGatewayAdapter
-from .adapters.ibkr_gateway_adapter import IBKRGatewaySnapshot
 from .registry import ProviderDescriptor
 from .ibkr_persistent_bridge import (
     IBKRBridgeAuthorizationError,
@@ -108,19 +107,15 @@ class IBKRPairedGatewayAdapter(BaseGatewayAdapter):
     def accounts(self) -> list[str]:
         return list(self._managed_accounts)
 
-    def acquire(self) -> IBKRGatewaySnapshot:
+    def acquire(self) -> dict[str, Any]:
         if not self.is_connected:
             raise IBKRBridgeConnectionError("The paired IBKR Gateway bridge is not connected.")
         response = self._request("acquire")
         snapshot = response.get("snapshot")
         if not isinstance(snapshot, dict):
             raise IBKRBridgeConnectionError("The local IBKR bridge returned an invalid evidence snapshot.")
-        allowed = set(IBKRGatewaySnapshot.__dataclass_fields__)
-        clean = {key: value for key, value in snapshot.items() if key in allowed}
-        for key in allowed:
-            clean.setdefault(key, [])
         self.record_acquisition()
-        return IBKRGatewaySnapshot(**clean)
+        return snapshot
 
     def health(self) -> dict[str, Any]:
         if not self.is_connected:
