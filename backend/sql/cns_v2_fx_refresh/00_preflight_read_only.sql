@@ -32,7 +32,7 @@ ORDER BY rate_date DESC
 LIMIT 15;
 
 -- Expected before apply:
--- * database_name = neondb, PostgreSQL 17.x
+-- * database_name = neondb; record and verify the reported Neon PostgreSQL version
 -- * currency_rates exists with its existing 8-column structure
 -- * ttl_app_runtime is SELECT-only on currency_rates
 -- * ttl_currency_writer has SELECT/INSERT/UPDATE only and ECB-only RLS
