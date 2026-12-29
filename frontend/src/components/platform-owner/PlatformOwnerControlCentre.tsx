@@ -7,9 +7,11 @@ import {
   getPlatformOwnerOverview,
   getPlatformOwnerUser,
   listPlatformOwnerSubscriptions,
+  listPlatformOwnerAuditEvents,
   listPlatformOwnerUsers,
   listPlatformOwnerWorkspaces,
   type PlatformOwnerSubscriptionRow,
+  type PlatformOwnerAuditEventRow,
   type PlatformOwnerUserRow,
   type PlatformOwnerWorkspaceRow,
 } from "@/lib/platform-owner-control-api";
@@ -128,6 +130,7 @@ export default function PlatformOwnerControlCentre() {
     : pathname.startsWith(BASE + "/users") ? "users"
     : pathname.startsWith(BASE + "/workspaces") ? "workspaces"
     : pathname.startsWith(BASE + "/subscriptions") ? "subscriptions"
+    : pathname.startsWith(BASE + "/audit") ? "audit"
     : "overview";
 
   const [loading, setLoading] = useState(true);
@@ -136,6 +139,8 @@ export default function PlatformOwnerControlCentre() {
   const [users, setUsers] = useState<PlatformOwnerUserRow[]>([]);
   const [workspaces, setWorkspaces] = useState<PlatformOwnerWorkspaceRow[]>([]);
   const [subscriptions, setSubscriptions] = useState<PlatformOwnerSubscriptionRow[]>([]);
+  const [auditEvents, setAuditEvents] = useState<PlatformOwnerAuditEventRow[]>([]);
+  const [auditResourceFilter, setAuditResourceFilter] = useState("");
   const [detail, setDetail] = useState<Awaited<ReturnType<typeof getPlatformOwnerUser>> | null>(null);
   const [pagination, setPagination] = useState({ total: 0, limit: 25, offset: 0 });
   const [search, setSearch] = useState("");
@@ -163,6 +168,14 @@ export default function PlatformOwnerControlCentre() {
         setPagination(result.pagination);
       } else if (section === "user-detail") {
         setDetail(await getPlatformOwnerUser(userId));
+      } else if (section === "audit") {
+        const result = await listPlatformOwnerAuditEvents({
+          resource: auditResourceFilter || undefined,
+          limit: 25,
+          offset: pagination.offset,
+        });
+        setAuditEvents(result.events);
+        setPagination(result.pagination);
       } else if (section === "workspaces") {
         const result = await listPlatformOwnerWorkspaces({ q: appliedSearch || undefined, plan_key: planFilter || undefined, limit: 25, offset: pagination.offset });
         setWorkspaces(result.workspaces);
@@ -184,7 +197,7 @@ export default function PlatformOwnerControlCentre() {
     } finally {
       setLoading(false);
     }
-  }, [section, userId, appliedSearch, verifiedFilter, statusFilter, planFilter, pagination.offset]);
+  }, [section, userId, appliedSearch, verifiedFilter, statusFilter, planFilter, auditResourceFilter, pagination.offset]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -194,6 +207,7 @@ export default function PlatformOwnerControlCentre() {
     "user-detail": "User account profile",
     workspaces: "Workspace directory",
     subscriptions: "Subscription register",
+    audit: "Access & audit",
   }[section]), [section]);
 
   const submitSearch = (event: FormEvent) => {
@@ -310,6 +324,67 @@ export default function PlatformOwnerControlCentre() {
               <div><div className="text-[10px] text-slate-500">Current period ends</div><div className="mt-1 text-xs font-semibold tabular-nums">{dateTime(m.current_period_end_utc)}</div></div>
             </div></div>
           </div>)}</div> : <Empty>This account has no workspace memberships.</Empty>}
+        </Panel>
+      </div>
+    );
+  }
+
+  if (section === "audit") {
+    const resourceLabel = (resource: unknown) => {
+      const value = String(resource || "unknown");
+      return ({
+        access_handshake: "Access verification",
+        overview: "Platform overview",
+        users: "Users directory",
+        user_detail: "Individual user profile",
+        workspaces: "Workspaces directory",
+        subscriptions: "Subscriptions register",
+        audit_log: "Access audit register",
+      } as Record<string, string>)[value] || value.replace(/_/g, " ");
+    };
+    return (
+      <div className="space-y-4">
+        <Panel title="Access audit register" description="Successful reads of platform-wide owner-console resources. Search terms, customer emails, IP addresses and device details are not stored in these events.">
+          <div className="grid gap-3 p-4 sm:grid-cols-[minmax(220px,340px)_auto] sm:items-end">
+            <FilterInput label="Resource">
+              <select
+                value={auditResourceFilter}
+                onChange={(event) => {
+                  setAuditResourceFilter(event.target.value);
+                  setPagination((current) => ({ ...current, offset: 0 }));
+                }}
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-xs"
+              >
+                <option value="">All owner-console resources</option>
+                <option value="access_handshake">Access verification</option>
+                <option value="overview">Platform overview</option>
+                <option value="users">Users directory</option>
+                <option value="user_detail">Individual user profile</option>
+                <option value="workspaces">Workspaces directory</option>
+                <option value="subscriptions">Subscriptions register</option>
+                <option value="audit_log">Access audit register</option>
+              </select>
+            </FilterInput>
+            <div className="flex items-end">
+              <button type="button" onClick={() => void load()} className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"><RefreshCw size={14} /> Refresh</button>
+            </div>
+          </div>
+        </Panel>
+        <Panel title="Owner-console access events" description="Platform-provenance events restricted to the TTL Platform Owner Control Centre. All timestamps are UTC.">
+          {auditEvents.length ? (
+            <Table headers={["Time (UTC)", "Resource", "Actor", "Reference", "Event"]} minWidth="850px">
+              {auditEvents.map((event) => (
+                <tr key={event.id} className="hover:bg-slate-50">
+                  <td className="whitespace-nowrap px-4 py-3 tabular-nums">{dateTime(event.created_at_utc)}</td>
+                  <td className="px-4 py-3 font-semibold text-slate-900">{resourceLabel(event.metadata?.resource)}</td>
+                  <td className="px-4 py-3">{event.actor_id ? "Platform owner #" + event.actor_id : "Unknown actor"}</td>
+                  <td className="px-4 py-3 font-mono text-[11px] text-slate-600">{event.entity_id === "directory" ? "Directory" : event.entity_id === "owner-console" ? "Owner console" : "User reference #" + event.entity_id}</td>
+                  <td className="px-4 py-3"><Pill value="read recorded" /></td>
+                </tr>
+              ))}
+            </Table>
+          ) : <Empty>No platform-owner directory access events match this filter.</Empty>}
+          <Pager total={pagination.total} limit={pagination.limit} offset={pagination.offset} onChange={(nextOffset) => setPagination((current) => ({ ...current, offset: nextOffset }))} />
         </Panel>
       </div>
     );
