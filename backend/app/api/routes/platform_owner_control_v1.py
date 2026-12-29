@@ -141,7 +141,7 @@ def list_platform_users(
     q: str | None = Query(default=None, max_length=120),
     email_verified: bool | None = Query(default=None),
     membership_status: str | None = Query(default=None, pattern="^(active|suspended|revoked)$"),
-    plan_key: str | None = Query(default=None, pattern="^(internal|sandbox|professional|firm|institutional)$"),
+    plan_key: str | None = Query(default=None, pattern="^(internal|starter|sandbox|professional|firm|institutional)$"),
     limit: int = Query(default=25, ge=1, le=100),
     offset: int = Query(default=0, ge=0, le=1000000),
     owner: User = Depends(require_ttl_platform_owner),
@@ -239,6 +239,7 @@ def list_platform_users(
                         'plan_label', COALESCE(commercial.plan_label,
                             CASE w.plan_code
                                 WHEN 'internal' THEN 'Internal'
+                                WHEN 'starter' THEN 'Starter'
                                 WHEN 'sandbox' THEN 'Sandbox'
                                 WHEN 'professional' THEN 'Professional'
                                 WHEN 'firm' THEN 'Firm'
@@ -521,7 +522,7 @@ def list_platform_workspaces(
             count(wm.id) FILTER (WHERE wm.membership_status = 'active')::int AS active_member_count,
             COALESCE(commercial.plan_key, w.plan_code) AS plan_key,
             COALESCE(commercial.plan_label,
-                CASE w.plan_code WHEN 'internal' THEN 'Internal' WHEN 'sandbox' THEN 'Sandbox'
+                CASE w.plan_code WHEN 'internal' THEN 'Internal' WHEN 'starter' THEN 'Starter' WHEN 'sandbox' THEN 'Sandbox'
                     WHEN 'professional' THEN 'Professional' WHEN 'firm' THEN 'Firm'
                     WHEN 'institutional' THEN 'Institutional'
                     ELSE initcap(replace(w.plan_code, '_', ' ')) END) AS plan_label,
