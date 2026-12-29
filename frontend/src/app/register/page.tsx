@@ -98,25 +98,32 @@ function RegisterPageInner() {
       if (selectedBillingIntent.plan) window.sessionStorage.setItem("ttl_billing_onboarding_plan", selectedBillingIntent.plan);
       if (selectedBillingIntent.interval) window.sessionStorage.setItem("ttl_billing_onboarding_interval", selectedBillingIntent.interval);
     }
+    setRedirecting(true);
     let active = true;
     void (async () => {
-      const destination = await resolvePostAuthenticationDestinationWithAccess(workspaces, {
-        pendingInvite: Boolean(pendingInvite),
-        billingOnboarding,
-        billingPlan: selectedBillingIntent.plan ?? window.sessionStorage.getItem("ttl_billing_onboarding_plan"),
-        billingInterval: selectedBillingIntent.interval ?? window.sessionStorage.getItem("ttl_billing_onboarding_interval"),
-        preferredWorkspaceId: getStoredActiveWorkspaceId(),
-      });
-      if (!active) return;
-      if (destination.workspaceId !== null) {
-        setStoredActiveWorkspaceId(destination.workspaceId);
+      try {
+        const destination = await resolvePostAuthenticationDestinationWithAccess(workspaces, {
+          pendingInvite: Boolean(pendingInvite),
+          billingOnboarding,
+          billingPlan: selectedBillingIntent.plan ?? window.sessionStorage.getItem("ttl_billing_onboarding_plan"),
+          billingInterval: selectedBillingIntent.interval ?? window.sessionStorage.getItem("ttl_billing_onboarding_interval"),
+          preferredWorkspaceId: getStoredActiveWorkspaceId(),
+        });
+        if (!active) return;
+        if (destination.workspaceId !== null) {
+          setStoredActiveWorkspaceId(destination.workspaceId);
+        }
+        if (destination.reason === "billing_onboarding") {
+          window.sessionStorage.removeItem("ttl_billing_onboarding_pending");
+          window.sessionStorage.removeItem("ttl_billing_onboarding_plan");
+          window.sessionStorage.removeItem("ttl_billing_onboarding_interval");
+        }
+        router.replace(destination.href);
+      } catch {
+        if (!active) return;
+        setRedirecting(false);
+        setError("Your session is active, but TTL could not resolve an authorized destination. Refresh this page or sign in again.");
       }
-      if (destination.reason === "billing_onboarding") {
-        window.sessionStorage.removeItem("ttl_billing_onboarding_pending");
-        window.sessionStorage.removeItem("ttl_billing_onboarding_plan");
-        window.sessionStorage.removeItem("ttl_billing_onboarding_interval");
-      }
-      router.replace(destination.href);
     })();
     return () => { active = false; };
   }, [authLoading, isAuthenticated, user, workspaces, router, selectedBillingIntent]);
