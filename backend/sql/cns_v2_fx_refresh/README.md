@@ -54,3 +54,26 @@ secret configuration causes a visible safe skip. Manual dispatch is supported.
 only on the operational ledger. Only `ttl_currency_writer` can update ECB rates
 and write its synchronization-run ledger. No broad grants or production
 environment-variable changes are included.
+
+
+## Acceptance and production cutover
+The acceptance migration has been applied and postchecked on the Neon acceptance
+branch only. The production branch has not been changed.
+
+Before enabling the scheduled production job:
+1. Configure the protected GitHub Actions repository secret
+   `CURRENCY_SYNC_DATABASE_URL` with the dedicated synchronous
+   `ttl_currency_writer` connection string for the production Neon branch.
+2. Run the worker manually against the acceptance branch using its own
+   writer connection and inspect the resulting `currency_sync_runs` record.
+3. Verify that the latest expected publication is complete, missed dates in
+   the feed window have been recovered, repeat execution is idempotent, and a
+   simulated fetch/publication failure leaves rates unchanged while recording
+   FAILED.
+4. Compare the accepted schema and data against production. Apply only the
+   missing additive ledger schema and any genuinely missing ECB publication
+   rows through a reviewed preflight/apply/postcheck sequence.
+
+The scheduled job runs only from the default `main` branch. Running
+workflow_dispatch from a feature branch runs regressions only; it cannot write
+to production. Do not merge or deploy a branch with failing focused checks.
