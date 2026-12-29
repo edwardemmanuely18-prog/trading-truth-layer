@@ -128,6 +128,14 @@ def test_platform_owner_audit_reads_require_exact_owner_context_and_event_scoped
     context = RLS_CONTEXT.read_text(encoding="utf-8")
     apply = RLS_APPLY.read_text(encoding="utf-8")
     route = ROUTE.read_text(encoding="utf-8")
+    preflight = (ROOT / "app" / "services" / "platform_owner_control_v1" / "sql" / "001_platform_owner_directory_preflight_read_only.sql").read_text(encoding="utf-8")
+    postcheck = (ROOT / "app" / "services" / "platform_owner_control_v1" / "sql" / "003_platform_owner_directory_postcheck_read_only.sql").read_text(encoding="utf-8")
+    inventory = (ROOT / "app" / "services" / "authorization_v2" / "route_policy_inventory.json").read_text(encoding="utf-8")
+
+    assert preflight.count("'audit_events'") == 2
+    assert "'audit_events'" in postcheck
+    assert "ttl_platform_owner_directory_audit_select_v1" in postcheck
+    assert "GET|/api/platform/owner/v1/audit|app.api.routes.platform_owner_control_v1.list_platform_owner_audit_events" in inventory
 
     # Both duplicate helper definitions must fail closed unless the full owner
     # directory context is active and the principal is an internal human user.
