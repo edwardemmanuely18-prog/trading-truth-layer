@@ -1,0 +1,66 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
+const pagePath = resolve(
+  "src/app/workspace/[workspaceId]/provider-connections/gateway/new/page.tsx",
+);
+const source = readFileSync(pagePath, "utf8");
+let assertions = 0;
+
+function check(condition, message) {
+  assert.ok(condition, message);
+  assertions += 1;
+}
+
+const evidenceOptionsStart = source.indexOf("const GATEWAY_EVIDENCE_OPTIONS");
+const evidenceOptionsEnd = source.indexOf("\n];", evidenceOptionsStart);
+assert.ok(evidenceOptionsStart >= 0 && evidenceOptionsEnd > evidenceOptionsStart, "Gateway evidence options are explicitly defined");
+const categoryBlock = source.slice(evidenceOptionsStart, evidenceOptionsEnd);
+const categories = [...categoryBlock.matchAll(/value: "([a-z_]+)"/g)].map((match) => match[1]);
+const expectedCategories = [
+  "gateways",
+  "sessions",
+  "authentications",
+  "endpoints",
+  "connections",
+  "accounts",
+  "instruments",
+  "market_data",
+  "quotes",
+  "orders",
+  "executions",
+  "positions",
+  "trades",
+];
+assert.deepEqual(categories, expectedCategories, "All 13 canonical Gateway evidence categories remain available");
+assertions += 1;
+
+check(source.includes("Evidence acquisition scope"), "IBKR uses the shared evidence acquisition scope section label");
+check(source.includes("Synchronization preset"), "IBKR exposes the synchronization preset selector");
+check(source.includes("value={configuration.synchronizationProfile}"), "Preset selection is controlled by the current Gateway configuration");
+check(source.includes("handleSelectProfile("), "Preset selection uses the existing Gateway profile application logic");
+check(source.includes("GATEWAY_EVIDENCE_OPTIONS.map((item) => ("), "Evidence categories render in a single compact option grid");
+check(source.includes("configuration.evidenceCategories.includes(item.value)"), "Evidence options reflect the selected Gateway categories");
+check(source.includes("onChange={() => toggleEvidenceCategory(item.value)}"), "Evidence selection remains interactive");
+check(source.includes("synchronizationProfile: \"custom\""), "Manual category changes switch the preset to Custom");
+check(source.includes("of {ALL_GATEWAY_EVIDENCE_CATEGORIES.length} evidence categories selected."), "Selected category count remains visible");
+check(source.includes("onClick={handleSelectAllEvidence}"), "Select All and Clear All remain available");
+check(!source.includes("const EVIDENCE_GROUPS = ["), "Legacy oversized evidence group cards are removed");
+check(!source.includes("function EvidenceGroup("), "Legacy evidence group card component is removed");
+check(!source.includes("function ProfileCard("), "Legacy synchronization profile cards are removed");
+check(!source.includes("Synchronization Profile</h2>"), "The separate legacy Synchronization Profile section is removed");
+
+check(source.includes("Connection actions"), "Connection actions use the updated compact section heading");
+check(source.includes("onClick={handleTestConnection}"), "Gateway Test Connection action remains available");
+check(source.includes("onClick={handleCreateConnection}"), "Gateway connection creation action remains available");
+check(source.includes('workflowState !== "test_success"'), "Connection creation remains gated by a successful test");
+check(source.includes("Create Provider Connection becomes available after Test Connection succeeds."), "The create gate is explained in the UI");
+check(source.includes("testResponse.discovery?.provider"), "Gateway test discovery details remain visible");
+check(source.includes("testResponse.synchronization"), "Gateway synchronization test result remains visible");
+check(source.includes("onClick={handleReset}"), "Reset Form remains available");
+
+check(source.includes("testGatewayConnection"), "The authenticated Gateway test API remains wired");
+check(source.includes("createGatewayConnection"), "The Gateway connection creation API remains wired");
+
+console.log(`IBKR Gateway form layout regression: PASS (${assertions} assertions)`);
