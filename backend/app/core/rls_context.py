@@ -1076,9 +1076,14 @@ def set_rls_platform_owner_directory_context(session: Session) -> dict[str, str]
 
 
 def set_rls_platform_audit_context(session: Session) -> dict[str, str]:
-    """Enable NULL-workspace platform audit reads after platform-owner authorization."""
+    """Enable owner-console audit reads after full platform-owner authorization."""
     current = context_values(session)
-    if not current.get("user_id") or current.get("platform_user_directory") != "true":
+    if (
+        not current.get("user_id")
+        or current.get("api_client_id")
+        or current.get("platform_user_directory") != "true"
+        or current.get("platform_owner_directory") != "true"
+    ):
         raise RuntimeError("Platform audit scope requires a verified platform-owner context")
     return set_rls_context(session, platform_audit_access=True)
 
@@ -1597,9 +1602,14 @@ def set_rls_platform_user_directory_context(session: Session) -> dict[str, str]:
 
 
 def set_rls_platform_audit_context(session: Session) -> dict[str, str]:
-    """Enable NULL-workspace platform audit reads after platform-owner authorization."""
+    """Enable owner-console audit reads after full platform-owner authorization."""
     current = context_values(session)
-    if not current.get("user_id") or current.get("platform_user_directory") != "true":
+    if (
+        not current.get("user_id")
+        or current.get("api_client_id")
+        or current.get("platform_user_directory") != "true"
+        or current.get("platform_owner_directory") != "true"
+    ):
         raise RuntimeError("Platform audit scope requires a verified platform-owner context")
     return set_rls_context(session, platform_audit_access=True)
 
