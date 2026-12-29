@@ -127,6 +127,7 @@ export default function AdapterRegistryPage() {
   const loadRef = useRef<(quiet?: boolean) => Promise<void>>(async () => undefined);
 
   const load = useCallback(async (quiet = false) => {
+    if (!Number.isSafeInteger(workspaceId) || workspaceId < 1) return;
     if (refreshInProgress.current) {
       refreshQueued.current = true;
       return;
@@ -169,6 +170,9 @@ export default function AdapterRegistryPage() {
 
   useEffect(() => {
     requestSequence.current += 1;
+    requestSequence.current += 1;
+    setSources([]);
+    setOverview(null);
     requestSequence.current += 1;
     setSources([]);
     setOverview(null);
