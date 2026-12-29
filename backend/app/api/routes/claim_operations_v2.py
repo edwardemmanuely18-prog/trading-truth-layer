@@ -2356,10 +2356,10 @@ class UCSUpdateDraftClaimRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    # When present, this list replaces the builder-managed source-environment
-    # and institutional source-connection boundaries only. Other canonical
-    # boundaries remain owned by the existing claim. An empty list clears both
-    # builder-managed restrictions.
+    # When present, this list updates only builder-managed ACCOUNT,
+    # SOURCE_ENVIRONMENT and INSTITUTIONAL_SOURCE_CONNECTION boundaries.
+    # Other canonical boundaries are preserved. Omitting ACCOUNT preserves
+    # the existing account selection; account_ids=[] explicitly clears it.
     boundaries: list[UCSClaimScopeBoundaryRequest] | None = None
     # Omitted preserves the existing account scope; [] explicitly means all eligible
     # provider accounts and keeps current Claim Builder ALL-mode semantics.
