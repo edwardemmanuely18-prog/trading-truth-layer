@@ -169,6 +169,9 @@ export default function AdapterRegistryPage() {
 
   useEffect(() => {
     requestSequence.current += 1;
+    requestSequence.current += 1;
+    setSources([]);
+    setOverview(null);
     if (!Number.isSafeInteger(workspaceId) || workspaceId < 1) {
       setError("A valid workspace could not be identified.");
       setLoading(false);
