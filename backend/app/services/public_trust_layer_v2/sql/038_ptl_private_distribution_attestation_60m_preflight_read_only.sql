@@ -10,7 +10,7 @@ BEGIN
  END IF;
  IF NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='public.ttl_ptl_artifact_access_grants_v2'::regclass
    AND conname='ck_ptl_file_grant_expiry_v2' AND convalidated
-   AND pg_get_constraintdef(oid) LIKE '%15 minutes%') THEN
+   AND pg_get_constraintdef(oid) LIKE '%00:15:00%') THEN
   RAISE EXCEPTION 'PTL_PRIVATE_ATTESTATION_60M_PREFLIGHT_EXPIRY_CONSTRAINT_INVALID';
  END IF;
  IF NOT EXISTS(SELECT 1 FROM pg_trigger t WHERE t.tgrelid='public.ttl_ptl_artifact_access_grants_v2'::regclass
