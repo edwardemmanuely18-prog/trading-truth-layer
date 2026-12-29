@@ -14,6 +14,6 @@ WHERE n.nspname = 'public'
     'workspace_access_profiles', 'workspace_access_profile_versions',
     'workspace_founder_bootstraps_v2', 'ttl_billing_account_workspaces_v2',
     'ttl_billing_accounts_v2', 'ttl_subscriptions_v2',
-    'ttl_plan_versions_v2', 'ttl_price_versions_v2'
+    'ttl_plan_versions_v2', 'ttl_price_versions_v2', 'audit_events'
   )
 ORDER BY c.relname;
