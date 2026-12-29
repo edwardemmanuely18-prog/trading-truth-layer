@@ -467,3 +467,27 @@ def test_recipient_redemption_diagnostic_migration_is_pinned_to_production_neon_
     assert "current_setting('neon.project_id',true) IS DISTINCT FROM 'delicate-cake-62865462'" in source
     assert "SET LOCAL ROLE ttl_ptl_file_access_definer" in source
     assert "RESET ROLE" in source
+
+
+def test_recipient_redemption_row_lock_migration_is_least_privilege_and_preserves_immutability():
+    source = (
+        BACKEND_ROOT
+        / "app/services/public_trust_layer_v2/sql/042_ptl_recipient_registration_redemption_lock_policy_apply.sql"
+    ).read_text()
+
+    assert "GRANT UPDATE (registration_id)" in source
+    assert "FOR UPDATE TO ttl_ptl_file_access_definer" in source
+    assert "CURRENT_USER='ttl_ptl_file_access_definer'" in source
+    assert "relforcerowsecurity" in source
+    assert "trg_ttl_ptl_recipient_registration_guard_v2" in source
+    assert "NEW.registration_id IS DISTINCT FROM OLD.registration_id" in source
+    assert "NEW.version_number <> OLD.version_number + 1" in source
+    assert "has_table_privilege('ttl_ptl_file_access_definer'" in source
+    assert "has_column_privilege('ttl_ptl_file_access_definer'" in source
+    assert "lifecycle_state','UPDATE'" in source
+    assert "suspended_at','UPDATE'" in source
+    assert "revoked_at','UPDATE'" in source
+    assert "evidence_sha256','UPDATE'" in source
+    assert "version_number','UPDATE'" in source
+    assert "current_setting('neon.branch_id',true) IS DISTINCT FROM 'br-wandering-sky-alilqrvr'" in source
+    assert "current_setting('neon.project_id',true) IS DISTINCT FROM 'delicate-cake-62865462'" in source
