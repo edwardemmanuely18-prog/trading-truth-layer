@@ -16,6 +16,8 @@ def test_owner_authority_uses_workspace_one_founder_and_v2_owner_assignment():
     assert 'OWNER_BASELINE_CODE = "workspace_owner_v2"' in source
     assert 'WorkspaceMemberAccessAssignment.status == "active"' in source
     assert 'WorkspaceMemberAccessAssignment.baseline_code == OWNER_BASELINE_CODE' in source
+    assert 'WorkspaceMemberAccessAssignment.id == founder.assignment_id' in source
+    assert 'WorkspaceMemberAccessAssignment.assignment_version == founder.assignment_version' in source
     assert 'ttl_auth_type", None) != "browser_session"' in source
     assert 'ttl_session_mfa_verified", None) is not True' in source
     assert "owner@tradingtruthlayer.com" not in source
@@ -72,3 +74,28 @@ def test_no_customer_mutation_or_secret_fields_are_added_to_frontend_api_contrac
     assert "listPlatformOwnerSubscriptions" in api
     for forbidden in ("password_hash", "token_hash", "paddle_subscription_id", "stripe_customer_id", "ip_address", "user_agent"):
         assert forbidden not in api
+
+
+def test_platform_owner_mfa_is_bound_to_a_verified_browser_session():
+    auth_deps = (ROOT / "app" / "api" / "deps.py").read_text(encoding="utf-8")
+    mfa_policy = (ROOT / "app" / "services" / "authentication_v2" / "mfa.py").read_text(encoding="utf-8")
+    auth_routes = (ROOT / "app" / "api" / "routes" / "auth.py").read_text(encoding="utf-8")
+    founder_policy = (ROOT.parent / "sql" / "phase1ab" / "01_apply_founder_bootstrap_v2.sql").read_text(encoding="utf-8")
+
+    # Founder bootstrap is minted only for the owner membership; owner is an MFA-required role.
+    assert "wm.role='owner'" in founder_policy
+    assert '"owner"' in mfa_policy
+    assert "WorkspaceMembership.role.in_(privileged_roles)" in mfa_policy
+    assert "if user_requires_mfa(db, user.id) or mfa_configured:" in auth_routes
+
+    # Authentication records MFA on the server-managed session row; the owner
+    # dependency accepts only this browser-session signal, never service auth.
+    assert "mfa_verified = session_row.mfa_verified_at is not None" in auth_deps
+    assert 'request.state.ttl_auth_type = "browser_session"' in auth_deps
+    assert "request.state.ttl_session_mfa_verified = mfa_verified" in auth_deps
+    assert 'getattr(request.state, "ttl_auth_type", None) != "browser_session"' in (
+        DEPENDENCY.read_text(encoding="utf-8")
+    )
+    assert 'getattr(request.state, "ttl_session_mfa_verified", None) is not True' in (
+        DEPENDENCY.read_text(encoding="utf-8")
+    )
