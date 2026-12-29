@@ -86,7 +86,9 @@ assertEqual(checks.filter((item) => item.component === "Certification").length, 
 const counts = summarizeEvidenceAcquisitionHealthChecks(checks);
 assertEqual(counts.healthy, 3, "runtime, desktop and database are healthy");
 assertEqual(counts.degraded, 1, "mixed sync history is degraded");
-assertEqual(counts.unknown, 3, "not-recorded and unregistered states remain separately counted");
+assertEqual(counts.informational, 2, "unregistered engines are informational");
+assertEqual(counts.not_recorded, 1, "missing certification is not recorded");
+assertEqual(counts.unknown, 0, "derived workspace states are not mislabeled unknown");
 
 const noWorkspace = buildEvidenceAcquisitionHealthChecks(diagnostics, null);
 assertEqual(new Map(noWorkspace.map((item) => [item.component, item])).get("Synchronization")?.status, "unknown", "missing workspace projection is not fabricated");
