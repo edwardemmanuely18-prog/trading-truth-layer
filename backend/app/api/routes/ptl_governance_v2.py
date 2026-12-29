@@ -8,6 +8,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, File, Form, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from app.api.authorization_v2_deps import V2WorkspaceAuthorization, require_v2_optional_mapped_entitlement
@@ -756,6 +757,16 @@ def _require_private_report_distribution_publisher(
     )
 
 
+def _is_private_distribution_database_conflict(exc: DBAPIError) -> bool:
+    original = getattr(exc, "orig", None)
+    diagnostic = getattr(original, "diag", None)
+    primary = getattr(diagnostic, "message_primary", None)
+    return primary in {
+        "PTL_FILE_ACCESS_REQUEST_RECIPIENT_NOT_VERIFIED",
+        "PTL_DISTRIBUTION_REQUIRES_EXACT_ACTIVE_PUBLISHED_REPORT",
+    }
+
+
 def _raise_private_distribution_error(exc: Exception) -> None:
     message = str(exc)
     if "not found" in message.lower() or "not currently cleared" in message.lower():
@@ -834,6 +845,16 @@ def post_ptl_private_report_distribution_grant(
         )
     except (PermissionError, PTLFileAccessError, PTLGovernanceNotFound, PTLGovernanceConflict, PTLGovernanceValidationError) as exc:
         _raise_private_distribution_error(exc)
+    except DBAPIError as exc:
+        if _is_private_distribution_database_conflict(exc):
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "ptl_private_distribution_conflict",
+                    "message": "The recipient or published report is no longer eligible for private distribution. Refresh the register and retry.",
+                },
+            ) from exc
+        raise
 
 
 @router.post("/recipient-file-distribution/grants/{grant_id}/revoke")
