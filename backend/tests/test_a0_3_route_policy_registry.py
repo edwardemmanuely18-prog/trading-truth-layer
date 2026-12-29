@@ -461,7 +461,7 @@ def test_live_fastapi_route_graph_matches_the_source_controlled_inventory():
     assert report.policy_bindings_missing == ()
     assert report.legacy_compatibility_route_count == 7
     assert report.security_review_required_count == 431
-    assert report.platform_owner_guard_route_count == 7
+    assert report.platform_owner_guard_route_count == 8
     assert report.platform_owner_guard_bindings_missing == ()
     assert report.public_verification_access_gate_route_count == 2
     assert report.public_verification_access_gate_bindings_missing == ()
