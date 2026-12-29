@@ -58,3 +58,16 @@ DROP POLICY IF EXISTS ttl_platform_owner_directory_price_versions_select_v1 ON p
 CREATE POLICY ttl_platform_owner_directory_price_versions_select_v1
     ON public.ttl_price_versions_v2 FOR SELECT TO ttl_app_runtime
     USING (current_setting('ttl.platform_owner_directory', true) = 'true');
+
+
+-- Platform-owner audit reads are limited to the owner-console directory access events.
+DROP POLICY IF EXISTS ttl_platform_owner_directory_audit_select_v1 ON public.audit_events;
+CREATE POLICY ttl_platform_owner_directory_audit_select_v1
+    ON public.audit_events FOR SELECT TO ttl_app_runtime
+    USING (
+        current_setting('ttl.platform_audit_access', true) = 'true'
+        AND provenance_scope = 'PLATFORM'
+        AND workspace_id IS NULL
+        AND event_type = 'PLATFORM_OWNER_DIRECTORY_READ'
+        AND entity_type = 'platform_owner_resource'
+    );
