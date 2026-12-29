@@ -426,3 +426,8 @@ __all__ += [
     "PTLArtifactAccessGrantV2",
     "PTLArtifactAccessEventV2",
 ]
+
+
+# Durable ECB currency synchronization audit ledger.
+from app.models.currency_sync_run import CurrencySyncRun
+__all__.append("CurrencySyncRun")
