@@ -65,33 +65,41 @@ function LoginPageInner() {
   useEffect(() => {
     // The submit handler performs the post-login redirect while loading.
     // Avoid starting a second navigation from the authenticated-session effect.
-    if (authLoading || loading || redirecting || postAuthNavigationStarted.current || !isAuthenticated || !user) return;
+    if (authLoading || loading || postAuthNavigationStarted.current || !isAuthenticated || !user) return;
+    postAuthNavigationStarted.current = true;
     setRedirecting(true);
     let active = true;
     void (async () => {
-      const pendingInvite = window.sessionStorage.getItem(PENDING_INVITE_SESSION_KEY);
-      const billingOnboardingPending = billingOnboarding || window.sessionStorage.getItem("ttl_billing_onboarding_pending") === "true";
-      const destination = await resolvePostAuthenticationDestinationWithAccess(workspaces, {
-        pendingInvite: Boolean(pendingInvite),
-        billingOnboarding: billingOnboardingPending,
-        billingPlan: billingPlan ?? window.sessionStorage.getItem("ttl_billing_onboarding_plan"),
-        billingInterval: billingInterval ?? window.sessionStorage.getItem("ttl_billing_onboarding_interval"),
-        preferredWorkspaceId: getStoredActiveWorkspaceId(),
-        redirect: safeRedirect,
-      });
-      if (!active) return;
-      if (destination.workspaceId !== null) {
-        setStoredActiveWorkspaceId(destination.workspaceId);
+      try {
+        const pendingInvite = window.sessionStorage.getItem(PENDING_INVITE_SESSION_KEY);
+        const billingOnboardingPending = billingOnboarding || window.sessionStorage.getItem("ttl_billing_onboarding_pending") === "true";
+        const destination = await resolvePostAuthenticationDestinationWithAccess(workspaces, {
+          pendingInvite: Boolean(pendingInvite),
+          billingOnboarding: billingOnboardingPending,
+          billingPlan: billingPlan ?? window.sessionStorage.getItem("ttl_billing_onboarding_plan"),
+          billingInterval: billingInterval ?? window.sessionStorage.getItem("ttl_billing_onboarding_interval"),
+          preferredWorkspaceId: getStoredActiveWorkspaceId(),
+          redirect: safeRedirect,
+        });
+        if (!active) return;
+        if (destination.workspaceId !== null) {
+          setStoredActiveWorkspaceId(destination.workspaceId);
+        }
+        if (destination.reason === "billing_onboarding") {
+          window.sessionStorage.removeItem("ttl_billing_onboarding_pending");
+          window.sessionStorage.removeItem("ttl_billing_onboarding_plan");
+          window.sessionStorage.removeItem("ttl_billing_onboarding_interval");
+        }
+        router.replace(destination.href);
+      } catch {
+        if (!active) return;
+        postAuthNavigationStarted.current = false;
+        setRedirecting(false);
+        setError("Your session is active, but TTL could not resolve an authorized destination. Refresh this page or sign in again.");
       }
-      if (destination.reason === "billing_onboarding") {
-        window.sessionStorage.removeItem("ttl_billing_onboarding_pending");
-        window.sessionStorage.removeItem("ttl_billing_onboarding_plan");
-        window.sessionStorage.removeItem("ttl_billing_onboarding_interval");
-      }
-      router.replace(destination.href);
     })();
     return () => { active = false; };
-  }, [authLoading, loading, redirecting, isAuthenticated, user, safeRedirect, workspaces, router, billingOnboarding, billingPlan, billingInterval]);
+  }, [authLoading, loading, isAuthenticated, user, safeRedirect, workspaces, router, billingOnboarding, billingPlan, billingInterval]);
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
