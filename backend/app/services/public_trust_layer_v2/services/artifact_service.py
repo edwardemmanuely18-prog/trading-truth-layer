@@ -34,6 +34,8 @@ from app.models.public_trust_layer_v2 import (
     PTLArtifactV2,
     PTLPublicationSnapshotV2,
     PTLPublicationV2,
+    PTLPublicationDisclosureSnapshotV2,
+    PTLPublicationApprovalV2,
     PTLSubjectRelationshipV2,
     PTLSubjectV2,
 )
@@ -94,6 +96,7 @@ from app.services.public_trust_layer_v2.services.trust_intelligence_disclosure_s
     PTLTrustIntelligenceSourceUnavailable,
     get_public_claim_trust_intelligence_disclosure,
 )
+from app.services.public_trust_layer_v2.domain.snapshot import canonical_snapshot_sha256
 from app.services.public_trust_layer_v2.services.historical_profile_intelligence_service import (
     PTLHistoricalIntelligenceNotFound,
     PTLHistoricalIntelligenceSourceUnavailable,
@@ -723,6 +726,13 @@ def _load_enrichment(db: Session, *, ucs: ClaimOperationsService, workspace_id: 
     claim_id = int(context["claim_id"])
     version = int(context["version_number"])
     projections = (
+        (
+            "claim_evidence_intelligence_detail",
+            lambda: get_public_claim_cei_detail(
+                db, workspace_id=workspace_id, claim_id=claim_id, version_number=version
+            ),
+            (PTLClaimSourceUnavailable,),
+        ),
         (
             "evidence_transparency",
             lambda: get_public_claim_evidence_transparency(
