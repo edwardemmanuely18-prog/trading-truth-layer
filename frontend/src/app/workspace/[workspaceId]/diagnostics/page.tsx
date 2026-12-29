@@ -158,6 +158,8 @@ export default function EvidenceAcquisitionDiagnosticsPage() {
       setLoading(false);
       return;
     }
+    setDiagnostics(null);
+    setOverview(null);
     setLoading(true);
     setError(null);
     void load();
@@ -247,8 +249,31 @@ export default function EvidenceAcquisitionDiagnosticsPage() {
         <section className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           <MetricCard label="Registered engines" value={count(diagnostics?.registered_engines)} detail={count(diagnostics?.running_engines) + " engines currently running in this process."} accent="blue" />
           <MetricCard label="Runtime providers" value={count(diagnostics?.registered_providers)} detail="Process-local provider registry records, not catalogue identities." accent="teal" />
-          <MetricCard label="Active connections" value={count(diagnostics?.active_connections)} detail="Runtime provider records reporting active connections." />
+          <MetricCard label="Runtime active connections" value={count(diagnostics?.active_connections)} detail="Process-local runtime records; workspace totals are shown below." />
           <MetricCard label="Process sync jobs" value={count(diagnostics?.synchronization_jobs)} detail="Current runtime coordinator jobs, not historical workspace attempts." accent="violet" />
+        </section>
+
+        <section className="mt-5">
+          <div className="mb-3">
+            <p className="text-[9px] font-bold uppercase tracking-[0.18em] text-slate-400">Persisted workspace operations</p>
+            <h2 className="mt-1 text-base font-semibold tracking-tight text-slate-950">Provider connection and synchronization coverage</h2>
+            <p className="mt-1 text-xs leading-5 text-slate-500">Workspace-scoped persisted totals. These are separate from process-local runtime and coordinator counters above.</p>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <MetricCard label="Configured connections" value={count(diagnostics?.workspace_summary?.configured_connections)} detail="Saved provider connection records in this workspace." accent="blue" />
+            <MetricCard label="Connected" value={count(diagnostics?.workspace_summary?.connected_connections)} detail="Persisted connections currently reporting connected." accent="teal" />
+            <MetricCard label="Healthy" value={count(diagnostics?.workspace_summary?.healthy_connections)} detail="Connections with a persisted healthy state." />
+            <MetricCard label="Verified" value={count(diagnostics?.workspace_summary?.verified_connections)} detail="Connections with a successful verification result." accent="violet" />
+            <MetricCard label="Sync attempts" value={count(diagnostics?.workspace_summary?.synchronization_attempts)} detail="All recorded workspace synchronization attempts." />
+            <MetricCard label="Successful syncs" value={count(diagnostics?.workspace_summary?.successful_synchronizations)} detail={count(diagnostics?.workspace_summary?.successful_synchronization_provider_group_coverage) + " configured provider groups with a successful sync."} accent="teal" />
+            <MetricCard label="Failed syncs" value={count(diagnostics?.workspace_summary?.failed_synchronizations)} detail="Historical failed attempts remain visible after recovery." accent="violet" />
+            <MetricCard label="Active syncs" value={count(diagnostics?.workspace_summary?.active_synchronizations)} detail="Workspace connections currently synchronizing." />
+          </div>
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-[10px] text-slate-500">
+            <span>Configured provider groups / {count(diagnostics?.workspace_summary?.configured_provider_groups)}</span>
+            <span>Certified provider groups / {count(diagnostics?.workspace_summary?.certified_provider_groups)}</span>
+            <span>Latest synchronization / {dateLabel(diagnostics?.workspace_summary?.latest_synchronization)}</span>
+          </div>
         </section>
 
         <section className="mt-7">
