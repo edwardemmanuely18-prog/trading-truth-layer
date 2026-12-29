@@ -96,7 +96,7 @@ def test_forward_migration_is_guarded_and_has_read_only_preflight_postcheck():
     assert "ELEVATED_GRANT_POLICY_HAS_UNRECOGNIZED_MANIFEST" in apply
     assert "current_manifest_digest_present" in postcheck
     assert "legacy_manifest_digest_present" in postcheck
-    assert not re.search(r"\\b(workspace_id|membership_id|founder_user_id)\\s*=\\s*[0-9]+\\b", apply)
+    assert not re.search(r"\b(workspace_id|membership_id|founder_user_id)\s*=\s*[0-9]+\b", apply)
 
 
 def test_bootstrap_is_workspace_local_once_only_and_owner_v2_only():
