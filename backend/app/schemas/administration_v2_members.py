@@ -94,10 +94,6 @@ class WorkspaceMemberLifecycleUpdate(BaseModel):
     reason: str | None = Field(default=None, max_length=2000)
 
 
-class FounderAuthorityBootstrapInput(BaseModel):
-    reason: str = Field(min_length=10, max_length=2000)
-
-
 class WorkspaceMemberAccessReplace(BaseModel):
     """Versioned member-specific base-access matrix replacement."""
 
