@@ -103,7 +103,7 @@ def test_resource_scope_is_exact_and_can_override_workspace_access():
     assert "resource_scoped_actions.add" in resolver
 
 
-def test_role_mutations_require_administer_and_approvals_require_approve():
+def test_role_mutations_require_administer_and_elevated_approvals_require_designated_workspace_admin():
     tree = _tree("api/routes/roles_v2.py")
     for name in (
         "create_workspace_access_profile", "create_workspace_access_profile_version",
@@ -114,7 +114,9 @@ def test_role_mutations_require_administer_and_approvals_require_approve():
     ):
         assert "_ADMINISTER_ROLES" in _text(_function(tree, name))
     for name in ("approve_workspace_elevated_permission", "reject_workspace_elevated_permission"):
-        assert "_APPROVE_ADMIN_ELEVATED" in _text(_function(tree, name))
+        source = _text(_function(tree, name))
+        assert "_require_workspace_administrator_decision_authority" in source
+        assert "_reject_self_or_beneficiary_decision" in source
     decision_source = _text(_function(tree, "approve_workspace_elevated_permission"))
     assert "grant.requested_by_user_id" in decision_source
     assert "access.user_id" in decision_source
