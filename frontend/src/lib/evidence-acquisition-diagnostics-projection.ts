@@ -195,14 +195,13 @@ export function buildEvidenceAcquisitionHealthChecks(
 
 export function summarizeEvidenceAcquisitionHealthChecks(
   checks: DiagnosticsHealthCheckRow[],
-): { total: number; healthy: number; degraded: number; unhealthy: number; unknown: number } {
+): { total: number; healthy: number; degraded: number; unhealthy: number; informational: number; unknown: number } {
   return {
     total: checks.length,
     healthy: checks.filter((item) => ["healthy", "success", "ready"].includes(item.status.toLowerCase())).length,
     degraded: checks.filter((item) => ["degraded", "partial", "attention"].includes(item.status.toLowerCase())).length,
     unhealthy: checks.filter((item) => ["unhealthy", "failed", "error"].includes(item.status.toLowerCase())).length,
-    unknown: checks.filter((item) => ![
-      "healthy", "success", "ready", "degraded", "partial", "attention", "unhealthy", "failed", "error",
-    ].includes(item.status.toLowerCase())).length,
+    informational: checks.filter((item) => ["running", "workspace_configured", "not_registered", "not_applicable"].includes(item.status.toLowerCase())).length,
+    unknown: checks.filter((item) => ["unknown", "not_recorded"].includes(item.status.toLowerCase())).length,
   };
 }
