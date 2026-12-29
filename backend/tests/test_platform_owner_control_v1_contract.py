@@ -41,7 +41,8 @@ def test_platform_owner_api_is_private_read_only_and_exposes_only_allowlisted_fi
     assert 'prefix="/platform/owner/v1"' in source
     assert 'response.headers["Cache-Control"] = "no-store, private"' in source
     for route in ('@router.get("/access")', '@router.get("/overview")', '@router.get("/users")',
-                  '@router.get("/users/{user_id}")', '@router.get("/workspaces")', '@router.get("/subscriptions")'):
+                  '@router.get("/users/{user_id}")', '@router.get("/workspaces")', '@router.get("/subscriptions")',
+                  '@router.get("/audit")'):
         assert route in source
     assert "@router.post" not in source
     assert "@router.patch" not in source
@@ -54,7 +55,7 @@ def test_platform_owner_api_is_private_read_only_and_exposes_only_allowlisted_fi
 def test_platform_owner_rls_policies_are_select_only_and_separate_from_workspace_scope():
     source = RLS_APPLY.read_text(encoding="utf-8")
     assert "ttl.platform_owner_directory" in source
-    assert source.count("FOR SELECT TO ttl_app_runtime") == 11
+    assert source.count("FOR SELECT TO ttl_app_runtime") == 12
     assert "FOR UPDATE" not in source
     assert "FOR INSERT" not in source
     assert "FOR DELETE" not in source
@@ -62,7 +63,7 @@ def test_platform_owner_rls_policies_are_select_only_and_separate_from_workspace
                   "workspace_access_profiles", "workspace_access_profile_versions",
                   "workspace_founder_bootstraps_v2", "ttl_billing_account_workspaces_v2",
                   "ttl_billing_accounts_v2", "ttl_subscriptions_v2", "ttl_plan_versions_v2",
-                  "ttl_price_versions_v2"):
+                  "ttl_price_versions_v2", "audit_events"):
         assert f"public.{table}" in source
 
 
@@ -111,7 +112,7 @@ def test_platform_owner_directory_reads_write_platform_provenance_audit_events()
     assert "set_rls_platform_audit_context(db)" in source
     assert "set_rls_context(db, platform_audit_access=None)" in source
     for resource in (
-        "access_handshake", "overview", "users", "user_detail", "workspaces", "subscriptions"
+        "access_handshake", "overview", "users", "user_detail", "workspaces", "subscriptions", "audit_log"
     ):
         assert f'"{resource}"' in source
     # Search terms and direct customer identifiers are deliberately not copied
@@ -121,3 +122,38 @@ def test_platform_owner_directory_reads_write_platform_provenance_audit_events()
     assert "email" not in audit_helper
     assert "user_agent" not in audit_helper
     assert "ip_address" not in audit_helper
+
+
+def test_platform_owner_audit_reads_require_exact_owner_context_and_event_scoped_rls():
+    context = RLS_CONTEXT.read_text(encoding="utf-8")
+    apply = RLS_APPLY.read_text(encoding="utf-8")
+    route = ROUTE.read_text(encoding="utf-8")
+
+    # Both duplicate helper definitions must fail closed unless the full owner
+    # directory context is active and the principal is an internal human user.
+    assert context.count('current.get("platform_owner_directory") != "true"') == 2
+    assert context.count('current.get("api_client_id")') >= 2
+    assert context.count("def set_rls_platform_audit_context") == 2
+
+    policy = apply[apply.index("CREATE POLICY ttl_platform_owner_directory_audit_select_v1"):]
+    assert "ON public.audit_events FOR SELECT TO ttl_app_runtime" in policy
+    assert "current_setting('ttl.platform_audit_access', true) = 'true'" in policy
+    assert "provenance_scope = 'PLATFORM'" in policy
+    assert "workspace_id IS NULL" in policy
+    assert "event_type = 'PLATFORM_OWNER_DIRECTORY_READ'" in policy
+    assert "entity_type = 'platform_owner_resource'" in policy
+
+    audit_route = route[route.index('@router.get("/audit")'):]
+    for restriction in (
+        "provenance_scope = 'PLATFORM'",
+        "workspace_id IS NULL",
+        "event_type = 'PLATFORM_OWNER_DIRECTORY_READ'",
+        "entity_type = 'platform_owner_resource'",
+        "set_rls_platform_audit_context(db)",
+        "metadata_json::jsonb",
+    ):
+        assert restriction in audit_route
+    assert "password_hash" not in audit_route
+    assert "token_hash" not in audit_route
+    assert "ip_address" not in audit_route
+    assert "user_agent" not in audit_route
