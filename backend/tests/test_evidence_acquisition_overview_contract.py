@@ -322,3 +322,194 @@ def test_sources_endpoint_matches_short_persisted_mt5_identity_to_catalogue_entr
     assert by_name["MetaTrader 5"]["evidence_packages"] == 1
     assert by_name["cTrader"]["configured_connections"] == 0
     assert by_name["cTrader"]["state"] == "not_configured"
+
+
+def test_diagnostics_endpoint_composes_workspace_sync_and_engine_health(monkeypatch):
+    projection = {
+        "provider_definitions": [
+            {
+                "name": "MetaTrader 4",
+                "engine": "desktop_trading",
+                "certified": False,
+            },
+            {
+                "name": "cTrader",
+                "engine": "desktop_trading",
+                "certified": False,
+            },
+            {
+                "name": "MetaTrader 5",
+                "engine": "desktop_trading",
+                "certified": False,
+            },
+        ],
+        "workspace_connections": [
+            {
+                "engine": "desktop_trading",
+                "provider": "mt4",
+                "configured_connections": 1,
+                "connected_connections": 1,
+                "healthy_connections": 1,
+                "verified_connections": 1,
+                "synchronizing_connections": 0,
+                "synchronization_count": 2,
+                "successful_synchronizations": 1,
+                "failed_synchronizations": 1,
+                "evidence_packages": 1,
+                "latest_synchronization": "2026-12-29T03:30:00Z",
+            },
+            {
+                "engine": "desktop_trading",
+                "provider": "ctrader",
+                "configured_connections": 1,
+                "connected_connections": 1,
+                "healthy_connections": 1,
+                "verified_connections": 1,
+                "synchronizing_connections": 0,
+                "synchronization_count": 2,
+                "successful_synchronizations": 1,
+                "failed_synchronizations": 1,
+                "evidence_packages": 1,
+                "latest_synchronization": "2026-12-29T03:40:00Z",
+            },
+            {
+                "engine": "desktop_trading",
+                "provider": "mt5",
+                "configured_connections": 1,
+                "connected_connections": 1,
+                "healthy_connections": 1,
+                "verified_connections": 1,
+                "synchronizing_connections": 0,
+                "synchronization_count": 2,
+                "successful_synchronizations": 1,
+                "failed_synchronizations": 1,
+                "evidence_packages": 1,
+                "latest_synchronization": "2026-12-29T03:53:00Z",
+            },
+        ],
+    }
+    monkeypatch.setattr(
+        evidence_acquisition,
+        "_workspace_projection",
+        lambda workspace_id, *, service, db: projection,
+    )
+
+    service = SimpleNamespace(
+        diagnostics=lambda: {
+            "runtime_state": "running",
+            "runtime_health": "healthy",
+            "registered_engines": 2,
+            "registered_providers": 0,
+            "active_connections": 0,
+            "synchronization_jobs": 0,
+            "running_engines": 2,
+            "failed_engines": 0,
+            "certified_providers": 0,
+            "runtime_version": "test",
+            "started_at": None,
+            "stopped_at": None,
+            "last_health_check": "2026-12-29T03:53:00Z",
+            "bridge": {"healthy": True},
+            "engine_checks": [
+                {"engine": "desktop", "registered": True, "healthy": True, "status": "healthy", "provider_count": 11},
+                {"engine": "gateway", "registered": False, "healthy": False, "status": "not_registered", "provider_count": 0},
+                {"engine": "financial", "registered": False, "healthy": False, "status": "not_registered", "provider_count": 0},
+            ],
+            "health_checks": [
+                {"component": "Runtime", "status": "healthy", "checked_at": "2026-12-29T03:53:00Z"},
+                {"component": "Certification", "status": "unknown", "checked_at": None},
+                {"component": "Synchronization", "status": "unknown", "checked_at": None},
+                {"component": "Desktop Trading Engine", "status": "unknown", "checked_at": None},
+                {"component": "Financial Engine", "status": "unknown", "checked_at": None},
+                {"component": "Database", "status": "healthy", "checked_at": "2026-12-29T03:53:00Z"},
+            ],
+            "health_check_counts": {"total": 6, "healthy": 2, "degraded": 0, "unhealthy": 0, "unknown": 4},
+        }
+    )
+
+    endpoint = getattr(
+        evidence_acquisition.diagnostics,
+        "__wrapped__",
+        evidence_acquisition.diagnostics,
+    )
+    result = endpoint(workspace_id=41, service=service, db=object())
+    by_component = {item["component"]: item for item in result["health_checks"]}
+    by_engine = {item["engine"]: item for item in result["workspace_engine_checks"]}
+
+    assert result["workspace_id"] == 41
+    assert result["workspace_summary"]["configured_connections"] == 3
+    assert result["workspace_summary"]["connected_connections"] == 3
+    assert result["workspace_summary"]["verified_connections"] == 3
+    assert result["workspace_summary"]["successful_synchronizations"] == 3
+    assert result["workspace_summary"]["failed_synchronizations"] == 3
+
+    assert by_component["Runtime"]["status"] == "healthy"
+    assert by_component["Certification"]["status"] == "not_recorded"
+    assert by_component["Synchronization"]["status"] == "degraded"
+    assert by_component["Synchronization"]["checked_at"] == "2026-12-29T03:53:00Z"
+    assert "3 successful and 3 failed" in by_component["Synchronization"]["detail"]
+
+    assert by_engine["desktop"]["status"] == "healthy"
+    assert by_engine["desktop"]["configured_connections"] == 3
+    assert by_engine["desktop"]["connected_connections"] == 3
+    assert by_engine["desktop"]["verified_connections"] == 3
+    assert by_engine["gateway"]["status"] == "not_registered"
+    assert by_engine["financial"]["status"] == "not_registered"
+
+    assert "Desktop Trading Engine" in by_component
+    assert "Financial Engine" in by_component
+    assert "Certification" in by_component
+    assert "Synchronization" in by_component
+    assert "Database" in by_component
+    assert len(by_component) == len(result["health_checks"])
+
+    assert result["health_check_counts"]["healthy"] == 3
+    assert result["health_check_counts"]["degraded"] == 1
+    assert result["health_check_counts"]["informational"] == 2
+    assert result["health_check_counts"]["not_recorded"] == 1
+    assert result["health_check_counts"]["unknown"] == 0
+
+
+def test_diagnostics_endpoint_reports_workspace_without_connections_as_not_registered(monkeypatch):
+    monkeypatch.setattr(
+        evidence_acquisition,
+        "_workspace_projection",
+        lambda workspace_id, *, service, db: {
+            "provider_definitions": [],
+            "workspace_connections": [],
+        },
+    )
+    service = SimpleNamespace(diagnostics=lambda: {
+        "runtime_state": "running",
+        "runtime_health": "healthy",
+        "registered_engines": 2,
+        "registered_providers": 0,
+        "active_connections": 0,
+        "synchronization_jobs": 0,
+        "running_engines": 2,
+        "failed_engines": 0,
+        "certified_providers": 0,
+        "runtime_version": "test",
+        "started_at": None,
+        "stopped_at": None,
+        "last_health_check": None,
+        "bridge": {"healthy": True},
+        "engine_checks": [],
+        "health_checks": [],
+        "health_check_counts": {"total": 0, "healthy": 0, "degraded": 0, "unhealthy": 0, "unknown": 0},
+    })
+
+    endpoint = getattr(
+        evidence_acquisition.diagnostics,
+        "__wrapped__",
+        evidence_acquisition.diagnostics,
+    )
+    result = endpoint(workspace_id=41, service=service, db=object())
+    by_component = {item["component"]: item for item in result["health_checks"]}
+
+    assert by_component["Certification"]["status"] == "not_applicable"
+    assert by_component["Synchronization"]["status"] == "not_recorded"
+    assert by_component["Desktop Trading Engine"]["status"] == "not_registered"
+    assert by_component["Gateway Engine"]["status"] == "not_registered"
+    assert by_component["Financial Engine"]["status"] == "not_registered"
+    assert result["workspace_summary"]["configured_connections"] == 0
