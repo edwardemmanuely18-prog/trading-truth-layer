@@ -52,13 +52,13 @@ assert.equal(inventory.retired_routes.filter((row) => row.path.includes("/recipi
 
 assert.match(component, /openRecipientDownloadPage/);
 assert.match(component, /TTL_PTL_RECIPIENT_FILE_HANDOFF/);
-assert.match(component, /event\\.origin !== window\\.location\\.origin/);
-assert.match(component, /recipient_file_token: issuedCredential\\.recipient_file_token/);
+assert.match(component, /event\.origin !== window\.location\.origin/);
+assert.match(component, /recipient_file_token: issuedCredential\.recipient_file_token/);
 assert.match(recipientClient, /TTL_PTL_RECIPIENT_FILE_HANDOFF_READY/);
 assert.match(recipientClient, /TTL_PTL_RECIPIENT_FILE_HANDOFF_ACCEPTED/);
-assert.match(recipientClient, /window\\.history\\.replaceState/);
-assert.match(recipientClient, /event\\.source !== opener/);
-assert.match(recipientClient, /event\\.origin !== window\\.location\\.origin/);
+assert.match(recipientClient, /window\.history\.replaceState/);
+assert.match(recipientClient, /event\.source !== opener/);
+assert.match(recipientClient, /event\.origin !== window\.location\.origin/);
 assert.doesNotMatch(component, /[?&](recipient_file_token|recipient_reference)=/);
 assert.doesNotMatch(recipientClient, /localStorage|sessionStorage/);
 process.stdout.write("PTL private report distribution regression: passed\n");
