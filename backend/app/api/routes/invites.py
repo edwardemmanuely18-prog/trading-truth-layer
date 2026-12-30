@@ -11,7 +11,6 @@ from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 
 from app.api.authorization_v2_deps import (
-    require_v2_elevated_permission,
     V2WorkspaceAuthorization,
     require_v2_capability_and_optional_mapped_entitlement,
     require_v2_optional_mapped_entitlement,
