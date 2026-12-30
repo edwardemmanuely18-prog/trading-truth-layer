@@ -13,6 +13,8 @@ on:
       - "backend/app/services/public_trust_layer_v2/commercial_entitlements.py"
       - "backend/app/services/entitlements_v2/resource_mappings.py"
       - "backend/app/services/reporting_v2/renderers/**"
+      - "backend/app/services/reporting_v2/contracts/report_document.py"
+      - "backend/app/services/reporting_v2/tests/test_contracts.py"
       - "backend/app/services/reporting_v2/tests/test_pdf_renderer.py"
       - "backend/app/services/reporting_v2/tests/test_pdf_renderer_browser_runtime.py"
       - "backend/app/services/reporting_v2/tests/test_reportlab_allocator_renderer.py"
@@ -97,7 +99,9 @@ jobs:
             tests/artifact_integrity_v2/test_ptl_artifact_integrity_bridge.py \
             app/services/public_trust_layer_v2/commercial_entitlements.py \
             app/services/entitlements_v2/resource_mappings.py \
+            app/services/reporting_v2/contracts/report_document.py \
             app/services/reporting_v2/renderers \
+            app/services/reporting_v2/tests/test_contracts.py \
             app/services/reporting_v2/tests/test_pdf_renderer_browser_runtime.py \
             app/services/reporting_v2/tests/test_reportlab_allocator_renderer.py
 
@@ -112,6 +116,7 @@ jobs:
             tests/artifact_integrity_v2/test_registration_service.py \
             tests/billing_v2_batch_2_4_4_d5/test_storage_bytes_quota_adapter.py \
             tests/billing_v2_batch_2_4_4_d5/test_retained_storage_gauge_contract.py \
+            app/services/reporting_v2/tests/test_contracts.py \
             app/services/reporting_v2/tests/test_pdf_renderer.py \
             app/services/reporting_v2/tests/test_pdf_renderer_browser_runtime.py \
             app/services/reporting_v2/tests/test_reportlab_allocator_renderer.py
