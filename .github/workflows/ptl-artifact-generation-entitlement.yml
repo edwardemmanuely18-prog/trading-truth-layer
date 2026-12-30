@@ -20,6 +20,9 @@ on:
       - "backend/app/main.py"
       - "backend/render_build.sh"
       - "backend/tests/test_ptl_artifact_generation_entitlement_contract.py"
+      - "backend/tests/billing_v2_batch_2_4_4_d5/test_storage_bytes_quota_adapter.py"
+      - "backend/tests/billing_v2_batch_2_4_4_d5/test_retained_storage_gauge_contract.py"
+      - "backend/tests/artifact_integrity_v2/test_registration_service.py"
       - ".gitignore"
       - ".github/workflows/ptl-artifact-generation-entitlement.yml"
 
@@ -105,6 +108,9 @@ jobs:
             app/services/public_trust_layer_v2/tests/test_ptl_07_report_display_qr.py \
             tests/artifact_integrity_v2/test_ptl_artifact_integrity_bridge.py \
             tests/test_artifact_public_verification_v2.py \
+            tests/artifact_integrity_v2/test_registration_service.py \
+            tests/billing_v2_batch_2_4_4_d5/test_storage_bytes_quota_adapter.py \
+            tests/billing_v2_batch_2_4_4_d5/test_retained_storage_gauge_contract.py \
             app/services/reporting_v2/tests/test_pdf_renderer.py \
             app/services/reporting_v2/tests/test_pdf_renderer_browser_runtime.py \
             app/services/reporting_v2/tests/test_reportlab_allocator_renderer.py
