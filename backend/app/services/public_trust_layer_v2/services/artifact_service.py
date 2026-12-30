@@ -382,6 +382,17 @@ def _canonical_json(value: Any) -> bytes:
     return json.dumps(_json_safe(value), sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
 
 
+def _claim_scoped_source_ref(source_ref: str, context: Mapping[str, Any]) -> str:
+    """Make a report-lineage reference unique while retaining its source identifier."""
+    claim_id = int(context["claim_id"])
+    version_number = int(context["version_number"])
+    claim_number = str(context.get("claim_number") or claim_id).strip()
+    return (
+        f"{str(source_ref).strip()} · claim {claim_number} "
+        f"(ID {claim_id}) version {version_number}"
+    )
+
+
 def _table_display_value(value: Any) -> Any:
     """Convert structured canonical projections to deterministic scalar table text."""
     normalized = _json_safe(value)
@@ -2519,7 +2530,7 @@ def _build_claim_report(*, db: Session, ucs: ClaimOperationsService, workspace_i
     }]
     if verification.get("available") is True and verification.get("certificate_id"):
         sources.append({
-            "source_ref": f"TVS certificate {verification['certificate_id']}",
+            "source_ref": _claim_scoped_source_ref(f"TVS certificate {verification['certificate_id']}", context),
             "source_domain": "TVS",
             "object_type": "CANONICAL_VERIFICATION_RESULT",
             "source_version": str(verification.get("version") or "Not supplied"),
@@ -2552,7 +2563,7 @@ def _build_claim_report(*, db: Session, ucs: ClaimOperationsService, workspace_i
             and cei_source_hash == canonical_claim_hash
         ):
             sources.append({
-                "source_ref": f"CEI revision {cei_snapshot.get('snapshot_revision_id') or 'not supplied'}",
+                "source_ref": _claim_scoped_source_ref(f"CEI revision {cei_snapshot.get('snapshot_revision_id') or 'not supplied'}", context),
                 "source_domain": "CLAIM_OPERATIONS_CEI",
                 "object_type": "CURRENT_HASH_MATCHED_CEI_PROJECTION",
                 "source_version": str(cei_snapshot.get("schema_version") or "1.8.0"),
@@ -2975,7 +2986,7 @@ def _build_allocator_report(*, db: Session, ucs: ClaimOperationsService, workspa
         ti_assessment = _mapping(ti.get("assessment"))
         if ti_assessment.get("state_id"):
             sources.append({
-                "source_ref": f"Trust Intelligence state {ti_assessment['state_id']}",
+                "source_ref": _claim_scoped_source_ref(f"Trust Intelligence state {ti_assessment['state_id']}", context),
                 "source_domain": "TRUST_INTELLIGENCE",
                 "object_type": "CANONICAL_TI_STATE_PROJECTION",
                 "source_version": str(ti_assessment.get("methodology_version") or "Not supplied"),
@@ -2995,7 +3006,7 @@ def _build_allocator_report(*, db: Session, ucs: ClaimOperationsService, workspa
             and re.fullmatch(r"[0-9a-f]{64}", history_hash)
         ):
             sources.append({
-                "source_ref": f"Historical intelligence snapshot {history_snapshot.get('snapshot_revision_id') or 'not supplied'}",
+                "source_ref": _claim_scoped_source_ref(f"Historical intelligence snapshot {history_snapshot.get('snapshot_revision_id') or 'not supplied'}", context),
                 "source_domain": "PTL_HISTORICAL_INTELLIGENCE",
                 "object_type": "CURRENT_HASH_MATCHED_HISTORICAL_PROJECTION",
                 "source_version": str(history_snapshot.get("schema_version") or "Not supplied"),
