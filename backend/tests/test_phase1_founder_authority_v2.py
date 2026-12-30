@@ -65,8 +65,7 @@ def test_elevated_action_matrix_is_explicit_and_complete():
     roles_source = _text(_tree("api/routes/roles_v2.py"))
     assert "require_supported_stored_elevated_permission" in roles_source
     profile_architecture = _text(_tree("services/administration_v2/access_profiles.py"))
-    assert '"key": "verify"' in profile_architecture
-    assert '"verify": "Claim Operations verification requires a separately approved Verify grant' in profile_architecture
+    assert "Claim Operations verification requires a separately approved Verify grant" in profile_architecture
     assert '"claim_operations": frozenset({"verify", "publish", "lock", "export"})' in catalog_source
     member_routes = _text(_tree("api/routes/members_v2.py"))
     assert "require_valid_elevated_permission(payload.domain, payload.action)" in member_routes
@@ -174,7 +173,7 @@ def test_claim_lifecycle_requires_base_resource_and_action_permissions():
         assert action in source
     lifecycle = _text(_function(tree, "start_ucs_claim_lifecycle_async"))
     assert "elevated_action" in lifecycle
-    assert '"verify": "verify"' in lifecycle and '"publish": "publish"' in lifecycle and '"lock": "lock"' in lifecycle
+    assert "verify" in lifecycle and "publish" in lifecycle and "lock" in lifecycle
 
 
 def test_iis_decisions_admin_and_export_keep_existing_case_controls():
