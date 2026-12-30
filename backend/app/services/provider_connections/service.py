@@ -9028,6 +9028,26 @@ class ProviderConnectionsService:
             try:
                 bridge_script = bridge_script_path.read_bytes()
                 bridge_requirements = bridge_requirements_path.read_bytes()
+                bridge_package_files = []
+                total_package_bytes = len(bridge_script) + len(bridge_requirements)
+                package_root = bridge_source / "app"
+                for package_file in sorted(package_root.rglob("*.py")):
+                    if package_file.is_symlink() or not package_file.is_file():
+                        continue
+                    content = package_file.read_bytes()
+                    total_package_bytes += len(content)
+                    if total_package_bytes > 2_000_000:
+                        raise ProviderRuntimeUnavailable(
+                            provider="TTL IBKR Bridge",
+                            runtime="bounded bridge package source",
+                            reason="The TTL IBKR Bridge source package exceeds its configured size limit.",
+                        )
+                    bridge_package_files.append((
+                        package_file.relative_to(bridge_source).as_posix(),
+                        content,
+                    ))
+            except ProviderRuntimeUnavailable:
+                raise
             except OSError as exc:
                 raise ProviderRuntimeUnavailable(
                     provider="TTL IBKR Bridge",
@@ -9037,11 +9057,15 @@ class ProviderConnectionsService:
                         "Deploy the bridge package files before enabling IBKR pairing downloads."
                     ),
                 ) from exc
-            if len(bridge_script) > 2_000_000 or len(bridge_requirements) > 32_000:
+            if (
+                len(bridge_script) > 2_000_000
+                or len(bridge_requirements) > 32_000
+                or not bridge_package_files
+            ):
                 raise ProviderRuntimeUnavailable(
                     provider="TTL IBKR Bridge",
-                    runtime="bounded bridge package source",
-                    reason="The TTL IBKR Bridge source package exceeds its configured size limits.",
+                    runtime="complete bounded bridge package source",
+                    reason="The TTL IBKR Bridge source package is incomplete or exceeds its configured size limits.",
                 )
 
             environment = (
@@ -9063,16 +9087,18 @@ class ProviderConnectionsService:
                 "pairing_token": token,
             }
             readme = (
-                "TTL IBKR Gateway Bridge\r\n"
-                "========================\r\n\r\n"
-                "1. Keep IB Gateway open and logged in to the matching Paper or Live environment.\r\n"
-                "2. Extract this ZIP into a private folder on the same Windows computer as IB Gateway.\r\n"
-                "3. Run TTL-IBKR-Bridge-Windows-x64.exe and keep its window open.\r\n"
-                "4. Return to TTL and select Verify. Synchronization becomes available after managed-account discovery succeeds.\r\n\r\n"
-                "The bridge connects only to 127.0.0.1 on the configured IBKR socket port and makes outbound HTTPS requests to TTL.\r\n"
-                "No VPN, router port forwarding, public IBKR API socket or TTL Windows Agent is used.\r\n"
-                "Never share this ZIP or config.json. The package contains a private, connection-specific pairing credential.\r\n"
-                "The bridge never requests your IBKR username, password or MFA code.\r\n"
+                "TTL IBKR Gateway Bridge\\r\\n"
+                "========================\\r\\n\\r\\n"
+                "1. Keep IB Gateway open and logged in to the matching Paper or Live environment.\\r\\n"
+                "2. Extract this ZIP into a private folder on the same Windows computer as IB Gateway.\\r\\n"
+                "3. Install Python 3.11 or newer if it is not already installed.\\r\\n"
+                "4. Double-click run_bridge.bat. The first run creates a private .venv and installs the pinned dependencies.\\r\\n"
+                "5. Keep the bridge window open, then return to TTL and select Verify.\\r\\n"
+                "6. Verification succeeds only after IBKR managed-account discovery succeeds; evidence synchronization remains a separate action.\\r\\n\\r\\n"
+                "The bridge connects only to 127.0.0.1 on the configured IBKR socket port and makes outbound HTTPS requests to TTL.\\r\\n"
+                "No VPN, router port forwarding, public IBKR API socket or TTL Windows Agent is used.\\r\\n"
+                "Never share this ZIP or config.json. The package contains a private, connection-specific pairing credential.\\r\\n"
+                "The bridge never requests your IBKR username, password or MFA code.\\r\\n"
             )
 
             archive_buffer = BytesIO()
@@ -9090,6 +9116,11 @@ class ProviderConnectionsService:
                     "TTL IBKR Bridge/requirements.txt",
                     bridge_requirements,
                 )
+                for package_path, package_content in bridge_package_files:
+                    archive.writestr(
+                        f"TTL IBKR Bridge/{package_path}",
+                        package_content,
+                    )
                 archive.writestr(
                     "TTL IBKR Bridge/config.json",
                     json.dumps(
