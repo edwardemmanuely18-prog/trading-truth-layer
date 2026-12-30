@@ -286,7 +286,7 @@ export default function ProviderConnectionDetailPage() {
                                 <p className="text-[9px] font-bold uppercase tracking-[0.16em] text-slate-400">IBKR paired local bridge</p>
                                 <h2 className="mt-1 text-sm font-semibold text-slate-950">Connect IB Gateway on this computer</h2>
                                 <p className="mt-2 max-w-3xl text-xs leading-5 text-slate-600">
-                                    This connection uses its own TTL IBKR Bridge. The bridge connects to the local IB Gateway API socket and makes outbound HTTPS requests to TTL. It does not use TTL Windows Agent.
+                                    This connection uses its own TTL IBKR Bridge. The bridge connects to the local IB Gateway API socket and makes outbound HTTPS requests to TTL.
                                 </p>
                             </div>
                             <StatusPill
