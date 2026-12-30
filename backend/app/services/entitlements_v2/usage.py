@@ -100,8 +100,10 @@ _CAPACITY_ACTIVE_BROKER_ACCOUNTS_SQL = text(
 # - Claim materialization: every immutable revision's bundle_json and separate
 #   data_governance_context_json. The bundle stores a compact Evidence Registry
 #   projection, not raw source payloads, so original evidence remains charged
-#   only in Evidence Registry. Legacy snapshots are counted only when no revision
-#   exists for the exact workspace/claim/version.
+#   only in Evidence Registry. Embedded governance_history is excluded because
+#   canonical governance records are counted once in the governance relation.
+#   Legacy snapshots are counted only when no revision exists for the exact
+#   workspace/claim/version.
 # - Legacy claims: retained ClaimSchema text/JSON content and claim governance
 #   and dispute narratives. Scalar IDs, hashes and lifecycle metadata are excluded.
 # - Files: existing AIV2 CAS, unlinked legacy IIS/PTL, Feedback Centre and
@@ -169,7 +171,7 @@ _CAPACITY_RETAINED_STORAGE_BYTES_SQL = text(
       ), 0)
       + COALESCE((
         SELECT SUM(
-          COALESCE(pg_column_size(s.bundle_json), 0)
+          GREATEST(0, COALESCE(pg_column_size(s.bundle_json), 0) - COALESCE(pg_column_size(s.bundle_json->'governance_history'), 0))
           + COALESCE(pg_column_size(s.data_governance_context_json), 0)
         )::numeric
         FROM public.ucs_claim_snapshot_revisions AS s
@@ -177,7 +179,7 @@ _CAPACITY_RETAINED_STORAGE_BYTES_SQL = text(
       ), 0)
       + COALESCE((
         SELECT SUM(
-          COALESCE(pg_column_size(s.bundle_json - 'governance_history'), 0)
+          GREATEST(0, COALESCE(pg_column_size(s.bundle_json), 0) - COALESCE(pg_column_size(s.bundle_json->'governance_history'), 0))
           + COALESCE(pg_column_size(s.data_governance_context_json), 0)
         )::numeric
         FROM public.ucs_claim_snapshots AS s
