@@ -71,6 +71,8 @@ DECLARE
   v_beneficiary_user_id integer;
   v_assignment_status text;
   v_membership_status text;
+  v_beneficiary_assignment_starts_at timestamptz;
+  v_beneficiary_assignment_expires_at timestamptz;
   v_actor_assignment_id bigint;
   v_actor_membership_id integer;
   v_actor_active_assignment_count integer;
@@ -103,8 +105,9 @@ BEGIN
       USING ERRCODE='42501';
   END IF;
 
-  SELECT a.status, wm.membership_status, wm.user_id
-    INTO v_assignment_status, v_membership_status, v_beneficiary_user_id
+  SELECT a.status, wm.membership_status, wm.user_id, a.starts_at, a.expires_at
+    INTO v_assignment_status, v_membership_status, v_beneficiary_user_id,
+         v_beneficiary_assignment_starts_at, v_beneficiary_assignment_expires_at
   FROM public.workspace_member_access_assignments a
   JOIN public.workspace_memberships wm
     ON wm.id=a.membership_id AND wm.workspace_id=a.workspace_id
@@ -260,6 +263,10 @@ BEGIN
   -- updates fail closed, preventing direct decision metadata spoofing.
   IF OLD.status='pending_approval' AND NEW.status='active' THEN
     IF NOT v_admin_profile_authorized
+       OR v_assignment_status <> 'active'
+       OR v_membership_status <> 'active'
+       OR (v_beneficiary_assignment_starts_at IS NOT NULL AND v_beneficiary_assignment_starts_at > now())
+       OR (v_beneficiary_assignment_expires_at IS NOT NULL AND v_beneficiary_assignment_expires_at <= now())
        OR v_actor_id=OLD.requested_by_user_id
        OR v_actor_id=v_beneficiary_user_id
        OR NEW.approved_by_user_id IS DISTINCT FROM v_actor_id
@@ -298,6 +305,10 @@ BEGIN
 
   ELSIF OLD.status='pending_approval' AND NEW.status='rejected' THEN
     IF NOT v_admin_profile_authorized
+       OR v_assignment_status <> 'active'
+       OR v_membership_status <> 'active'
+       OR (v_beneficiary_assignment_starts_at IS NOT NULL AND v_beneficiary_assignment_starts_at > now())
+       OR (v_beneficiary_assignment_expires_at IS NOT NULL AND v_beneficiary_assignment_expires_at <= now())
        OR v_actor_id=OLD.requested_by_user_id
        OR v_actor_id=v_beneficiary_user_id
        OR NEW.approved_by_user_id IS NOT NULL
