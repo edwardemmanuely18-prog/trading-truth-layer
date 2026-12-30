@@ -18,6 +18,8 @@ from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 import httpx
 
+from app.core.config import settings
+
 
 REPOSITORY_OWNER = "edwardemmanuely18-prog"
 REPOSITORY_NAME = "trading-truth-layer"
@@ -85,20 +87,47 @@ def _validated_release_asset(
 ) -> tuple[str, int, str]:
     api_url = f"{RELEASE_API_BASE}/{quote(release_tag, safe='')}"
     try:
-        metadata_response = client.get(
-            api_url,
-            headers={
-                "Accept": "application/vnd.github+json",
-                "X-GitHub-Api-Version": "2022-11-28",
-                "User-Agent": "Trading-Truth-Layer-IBKR-Bridge",
-            },
-        )
+        request_headers = {
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "Trading-Truth-Layer-IBKR-Bridge",
+        }
+        configured_token = settings.TTL_GITHUB_ACTIONS_READ_TOKEN
+        token_value = (
+            configured_token.get_secret_value()
+            if configured_token is not None
+            else ""
+        ).strip()
+        if token_value:
+            request_headers["Authorization"] = f"Bearer {token_value}"
+        elif settings.environment_name == "production":
+            raise IBKRBridgeArtifactError(
+                "The TTL_GITHUB_ACTIONS_READ_TOKEN is not configured. "
+                "A read-only GitHub token is required to retrieve the pinned IBKR Bridge release."
+            )
+
+        metadata_response = client.get(api_url, headers=request_headers)
         metadata_response.raise_for_status()
         release = metadata_response.json()
+    except httpx.HTTPStatusError as exc:
+        status_code = int(exc.response.status_code)
+        if status_code in {403, 429}:
+            raise IBKRBridgeArtifactError(
+                "GitHub release metadata access was rate-limited or forbidden "
+                f"(HTTP {status_code}). Verify TTL_GITHUB_ACTIONS_READ_TOKEN has "
+                "read access to this repository and retry after the GitHub rate limit resets."
+            ) from exc
+        if status_code == 404:
+            raise IBKRBridgeArtifactError(
+                "The pinned TTL IBKR Bridge release or executable is not published."
+            ) from exc
+        raise IBKRBridgeArtifactError(
+            f"GitHub release metadata retrieval failed (HTTP {status_code})."
+        ) from exc
     except (httpx.HTTPError, ValueError) as exc:
         raise IBKRBridgeArtifactError(
-            "The published TTL IBKR Bridge release could not be checked. "
-            "The executable may not have been published yet."
+            "The published TTL IBKR Bridge release metadata could not be retrieved. "
+            "Check GitHub connectivity and the configured read-only token."
         ) from exc
 
     if (
