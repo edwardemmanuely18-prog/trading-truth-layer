@@ -56,15 +56,11 @@ _DATA_GOVERNANCE_AUDIT_ENTITY_TYPES = (
 
 
 def _workspace_settings_audit_event_filter():
-    """Limit the Settings register to workspace Settings and explicit DG events.
-
-    Data Governance writes entity-specific audit records. They remain visible
-    only within their workspace and only through the existing ADMIN_AUDIT_READ
-    route; the Settings register does not become a general audit browser.
-    """
+    """Restrict the Settings register to workspace Settings and explicit DG events."""
     return or_(
         and_(
-            _workspace_settings_audit_event_filter(),
+            AuditEvent.entity_type == "workspace",
+            AuditEvent.event_type.like("workspace.settings.%"),
         ),
         and_(
             AuditEvent.entity_type.in_(_DATA_GOVERNANCE_AUDIT_ENTITY_TYPES),
@@ -129,8 +125,7 @@ def get_workspace_settings_audit_page(
     query = db.query(AuditEvent).filter(
         AuditEvent.workspace_id == str(workspace_id),
         AuditEvent.provenance_scope == "WORKSPACE",
-        AuditEvent.entity_type == "workspace",
-        AuditEvent.event_type.like("workspace.settings.%"),
+        _workspace_settings_audit_event_filter(),
     )
     total_items = int(query.order_by(None).count())
     total_pages = (total_items + size - 1) // size
