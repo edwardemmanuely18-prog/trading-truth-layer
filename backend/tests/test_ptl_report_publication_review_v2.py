@@ -203,7 +203,7 @@ def test_confidential_and_restricted_artifacts_require_redacted_summary_disclosu
 
 
 def test_report_review_rejects_internal_access_boilerplate_before_persisting():
-    from app.services.public_trust_layer_v2.source_adapters import ReportSourceAssessment
+    from app.services.public_report_verification_v2.source_adapters import ReportSourceAssessment
 
     assessment = ReportSourceAssessment(
         source_domain="PUBLIC_TRUST_LAYER",
