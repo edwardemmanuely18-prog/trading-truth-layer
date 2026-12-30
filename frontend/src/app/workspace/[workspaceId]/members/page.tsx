@@ -25,7 +25,7 @@ import {
 } from "../../../../lib/api";
 import { TTL_DOMAINS } from "../../../../components/administration-access-v2/shared/domainCatalog";
 import { DOMAIN_ACCESS_LEVEL_LABELS } from "../../../../components/administration-access-v2/shared/accessLevels";
-import { ELEVATED_PERMISSION_LABELS, ELEVATED_PERMISSION_DOMAIN_ACTIONS } from "../../../../components/administration-access-v2/shared/elevatedPermissions";
+import { ELEVATED_PERMISSION_LABELS, ELEVATED_PERMISSION_DOMAIN_ACTIONS, getElevatedPermissionLabel } from "../../../../components/administration-access-v2/shared/elevatedPermissions";
 
 const SCOPE_KINDS: AdministrationV2ScopeKind[] = [
   "workspace", "institution", "fund", "strategy", "account", "claim", "investigation", "record",
@@ -838,7 +838,7 @@ function WorkspaceMembersPageContent() {
                       grant.domain === editElevatedDomain && ["pending_approval", "active", "suspended"].includes(grant.status)
                     ).map((grant: any) => (
                       <div key={grant.id} className="flex flex-wrap items-center gap-2">
-                        <span>{ELEVATED_PERMISSION_LABELS[grant.action as AdministrationV2ElevatedAction]}</span>
+                        <span>{getElevatedPermissionLabel(grant.domain, grant.action as AdministrationV2ElevatedAction)}</span>
                         <StatusPill value={grant.status} />
                         <span className="text-slate-500">{scopeDescription(grant.scope)}</span>
                       </div>
