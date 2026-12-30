@@ -132,7 +132,7 @@ def test_dg04b_sensitive_payload_secret_and_free_text_fields_are_never_projected
     for key, reader in dg_support._SOURCE_SUPPORT_READERS.items():
         sql = str(reader.statement)
         for field in forbidden:
-            assert not re.search(r"(?<![A-Za-z0-9_])" + re.escape(forbidden) + r"(?![A-Za-z0-9_])", sql, flags=re.IGNORECASE)
+            assert not re.search(r"(?<![A-Za-z0-9_])" + re.escape(field) + r"(?![A-Za-z0-9_])", sql, flags=re.IGNORECASE)
 
 
 def test_dg04b_administration_profile_reads_exclude_global_profiles_and_follow_custom_profile_lineage():
