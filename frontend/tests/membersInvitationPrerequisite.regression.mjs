@@ -77,7 +77,7 @@ assert.match(membersSource, /\{canProposeInvitations && canInviteByPlan \? \(/);
 assert.match(membersSource, /\{canProposeInvitations && !canInviteByPlan \? \(/);
 assert.match(membersSource, /\{canProposeInvitations \? \(/);
 assert.match(membersSource, /workspace owner invitation authority/i);
-assert.match(membersSource, /<strong>Workspace owner invitation authority\\.<\\/strong>/);
+assert.ok(membersSource.includes("<strong>Workspace owner invitation authority.</strong>"));
 assert.match(membersSource, /invitesError \?/);
 assert.match(membersSource, /workspaceAuthorizationError \?/);
 assert.match(
