@@ -85,18 +85,10 @@ _CAPACITY_ACTIVE_BROKER_ACCOUNTS_SQL = text(
     """
 )
 
-# Retained storage is a workspace-scoped gauge across every durable file store.
-# Legacy IIS/PTL rows are counted only while unlinked from the shared registry;
-# feedback attachments are aggregated by a narrowly scoped SECURITY DEFINER
-# function because their forced RLS policy intentionally hides other submitters'
-# private attachment metadata from ordinary workspace readers. Report Registry
-# rows represent separate local report files and remain counted through revoke.
-# Retained customer files are measured from durable file registries. The
-# AIV2 byte_length represents the original customer artifact; its canonical
-# snapshot is an internal integrity sidecar, not charged to plan storage.
-# Legacy IIS/PTL artifacts count only while unlinked to AIV2. Feedback Centre
-# attachments are aggregated by a workspace-context-checked SECURITY DEFINER
-# function because forced RLS intentionally hides other users' private files.
+# Customer storage is measured as a workspace-scoped retained-file gauge.
+# Include immutable AIV2 original CAS objects, only unlinked legacy IIS/PTL rows,
+# retained legacy Report Registry PDFs, and retained/quarantined feedback uploads.
+# Canonical snapshots are internal integrity sidecars and excluded from quota.
 _CAPACITY_RETAINED_STORAGE_BYTES_SQL = text(
     """
     SELECT
