@@ -23378,6 +23378,28 @@
         "The audit reader returns no IP addresses, device metadata, authentication secrets, raw search terms or payment processor identifiers.",
         "No data mutation API is added."
       ]
+    },
+    {
+      "date": "2026-12-30",
+      "change": "ibkr_paired_gateway_bridge_route_reconciliation",
+      "source_artifact": "IBKR paired Gateway HTTPS bridge transport with connection-scoped bearer authentication before workspace RLS",
+      "prior_router_registration_count": 66,
+      "router_registration_count": 66,
+      "prior_route_registration_count": 789,
+      "route_registration_count": 790,
+      "prior_unique_method_path_count": 785,
+      "unique_method_path_count": 786,
+      "known_duplicate_method_path_groups": 4,
+      "added_active_routes": [
+        "POST|/api/evidence-acquisition/ibkr-bridge|app.api.routes.evidence_acquisition.ibkr_bridge_transport"
+      ],
+      "notes": [
+        "One connection-scoped bearer transport route is added under the existing Evidence Acquisition bridge router. The route is authenticated before workspace RLS context is established.",
+        "The verifier binds the bearer-token digest to the exact workspace and Provider Connection, IBKR provider identity, Gateway engine and paired HTTPS mode. Existing workspace-scoped rendezvous state remains on the Provider Connection.",
+        "The transport reuses the canonical Gateway adapter and evidence-acquisition pipeline. It does not introduce a new evidence engine, modify MT4/MT5 bridge flows, or reintroduce TTL Windows Agent.",
+        "The IBKR external protocol remains security-review debt for replay resistance, credential rotation, pairing revocation, and end-to-end acceptance. Inventory registration does not mark the route authorization-ready.",
+        "The four established duplicate method/path exemption groups remain unchanged."
+      ]
     }
   ]
 }
