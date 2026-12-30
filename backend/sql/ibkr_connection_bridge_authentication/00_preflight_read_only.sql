@@ -6,7 +6,6 @@ SELECT
     session_user AS session_role,
     to_regclass('public.provider_connections') IS NOT NULL AS provider_connections_present,
     EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ttl_app_runtime') AS ttl_app_runtime_role_present,
-    to_regprocedure('pg_catalog.sha256(bytea)') IS NOT NULL AS sha256_function_present,
     EXISTS (
         SELECT 1
           FROM information_schema.columns
