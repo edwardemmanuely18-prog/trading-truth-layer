@@ -226,6 +226,40 @@ _CAPACITY_RETAINED_STORAGE_BYTES_SQL = text(
         )::numeric
         FROM public.ucs_claim_governance_records AS g
         WHERE g.workspace_id = :workspace_id
+          AND NOT EXISTS (
+            SELECT 1
+            FROM (
+              SELECT workspace_id, claim_id, version_number, bundle_json
+              FROM public.ucs_claim_snapshot_revisions
+              UNION ALL
+              SELECT legacy.workspace_id, legacy.claim_id, legacy.version_number, legacy.bundle_json
+              FROM public.ucs_claim_snapshots AS legacy
+              WHERE legacy.workspace_id = g.workspace_id
+                AND NOT EXISTS (
+                  SELECT 1 FROM public.ucs_claim_snapshot_revisions AS current_revision
+                  WHERE current_revision.workspace_id = legacy.workspace_id
+                    AND current_revision.claim_id = legacy.claim_id
+                    AND current_revision.version_number = legacy.version_number
+                )
+            ) AS snapshot
+            WHERE snapshot.workspace_id = g.workspace_id
+              AND snapshot.claim_id = g.claim_id
+              AND snapshot.version_number = g.version_number
+              AND COALESCE(
+                snapshot.bundle_json #> ARRAY[
+                  'governance_history',
+                  CASE g.record_type
+                    WHEN 'AUDIT' THEN 'audit_timeline'
+                    WHEN 'REVIEW' THEN 'reviews'
+                    WHEN 'DISPUTE' THEN 'disputes'
+                    WHEN 'CHALLENGE' THEN 'challenges'
+                    WHEN 'APPROVAL' THEN 'approvals'
+                    ELSE 'unknown'
+                  END
+                ],
+                '[]'::jsonb
+              ) @> jsonb_build_array(jsonb_build_object('id', g.id))
+          )
       ), 0)
     """
 )
