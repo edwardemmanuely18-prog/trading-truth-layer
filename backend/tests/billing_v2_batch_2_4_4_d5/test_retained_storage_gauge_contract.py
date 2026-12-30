@@ -54,12 +54,14 @@ def test_storage_gauge_counts_canonical_evidence_and_claim_content_without_dupli
     assert "pg_column_size(e.metadata)" in sql
     assert "pg_column_size(c.canonical_json)" in sql
     assert "pg_column_size(c.authoring_contract_json)" in sql
-    assert "pg_column_size(s.bundle_json)" in sql
+    assert "pg_column_size(s.bundle_json - 'governance_history')" in sql
     assert "pg_column_size(s.data_governance_context_json)" in sql
     assert "revision.claim_id = s.claim_id" in sql
     assert "revision.version_number = s.version_number" in sql
     assert "revision.workspace_id = s.workspace_id" in sql
     assert "NOT EXISTS" in sql
+    assert "governance_history" in sql
+    assert "pg_column_size(g.payload_json)" in sql
 
 
 def test_every_new_retained_content_source_is_workspace_scoped():
@@ -78,21 +80,20 @@ def test_storage_gauge_is_workspace_scoped_and_excludes_internal_snapshot_sideca
     assert "ttl_usage_events_v2" not in sql
 
 
-def test_migration_uses_guarded_workspace_scoped_security_definer_aggregate():
+def test_migration_preserves_existing_workspace_scoped_security_definer_aggregate():
     apply = (MIGRATION_ROOT / "01_workspace_retained_storage_gauge.sql").read_text(encoding="utf-8")
     assert "current_database() <> 'neondb' OR current_user <> 'neondb_owner'" in apply
     assert "exactly one validated storage-byte resource mapping" in apply
-    assert "SECURITY DEFINER" in apply
-    assert "SET search_path TO 'pg_catalog','public'" in apply
-    assert "current_setting('ttl.workspace_id', true)" in apply
-    assert "current_setting('ttl.user_id', true)" in apply
-    assert "membership_status = 'active'" in apply
-    assert "REVOKE ALL ON FUNCTION" in apply
-    assert "GRANT EXECUTE ON FUNCTION" in apply
-    assert "ALTER TABLE PUBLIC.TTL_FEEDBACK_ATTACHMENTS_V1" not in apply.upper()
+    assert "existing Feedback Centre aggregate" in apply
+    assert "CREATE OR REPLACE FUNCTION" not in apply
+    assert "REVOKE ALL" not in apply
+    assert "GRANT EXECUTE" not in apply
+    assert "ttl_entitlements_v22_feedback_retained_storage_bytes(integer)" in apply
+    assert "has_function_privilege('ttl_app_runtime'" in apply
+    assert "p.prosecdef" in apply
     assert "DROP POLICY" not in apply.upper()
-    assert "CREATE POLICY" not in apply.upper()  # no table policy is weakened or replaced
-
+    assert "CREATE POLICY" not in apply.upper()
+    assert "ALTER TABLE" not in apply.upper()
 
 def test_migration_preflight_and_postcheck_are_read_only_and_cover_scope():
     preflight = (MIGRATION_ROOT / "00_preflight_read_only.sql").read_text(encoding="utf-8")
@@ -107,3 +108,8 @@ def test_migration_preflight_and_postcheck_are_read_only_and_cover_scope():
     assert "public_can_execute" in postcheck
     assert "runtime_can_execute" in postcheck
     assert "force_rls" in postcheck
+    assert "feedback_aggregate_security_contract_present" in preflight
+    assert "feedback_aggregate_not_yet_installed" not in preflight
+    assert "pg_column_size(s.bundle_json - 'governance_history')" in preflight
+    assert "pg_column_size(s.bundle_json - 'governance_history')" in postcheck
+    assert "COALESCE(pg_column_size(name),0)" in preflight
