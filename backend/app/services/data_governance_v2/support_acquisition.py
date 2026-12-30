@@ -864,6 +864,61 @@ _SOURCE_SUPPORT_READERS: dict[tuple[str, str], SourceSupportReader] = {
             LIMIT :fetch_limit OFFSET :offset
         """),
     ),
+    ("PROVIDER_REPORT", "ttl_artifact_integrity_components_v2"): SourceSupportReader(
+        "PROVIDER_REPORT", "ttl_artifact_integrity_components_v2", "AIV2_ARTIFACT_VERSION_COMPOSITE_PARENT",
+        text("""
+            SELECT 'PROVIDER_REPORT' AS record_type_code,
+                   'ttl_artifact_integrity_components_v2' AS source_relation,
+                   source_row.component_id::text AS source_record_key,
+                   source_row.artifact_id::text || ':' || source_row.artifact_version::text AS parent_record_key,
+                   to_jsonb(source_row) AS record_metadata
+            FROM (
+                SELECT c.workspace_id, c.artifact_id, c.artifact_version,
+                       c.component_id, c.component_type, c.ordinal,
+                       c.byte_length, c.media_type, c.content_sha256,
+                       c.canonical_sha256, c.created_at
+                FROM public.ttl_artifact_integrity_components_v2 AS c
+                INNER JOIN public.ttl_artifact_integrity_records_v2 AS r
+                  ON r.workspace_id = c.workspace_id
+                 AND r.artifact_id = c.artifact_id
+                 AND r.artifact_version = c.artifact_version
+                WHERE c.workspace_id = :workspace_id
+                  AND r.producer_domain = 'PROVIDER_REPORTING'
+                  AND r.producer_kind = 'RAW_PROVIDER_REPORT'
+                  AND r.artifact_role = 'SOURCE_REPORT'
+            ) AS source_row
+            ORDER BY source_row.artifact_id, source_row.artifact_version,
+                     source_row.ordinal, source_row.component_id
+            LIMIT :fetch_limit OFFSET :offset
+        """),
+    ),
+    ("PROVIDER_REPORT", "ttl_artifact_integrity_events_v2"): SourceSupportReader(
+        "PROVIDER_REPORT", "ttl_artifact_integrity_events_v2", "AIV2_ARTIFACT_VERSION_COMPOSITE_PARENT",
+        text("""
+            SELECT 'PROVIDER_REPORT' AS record_type_code,
+                   'ttl_artifact_integrity_events_v2' AS source_relation,
+                   source_row.event_id::text AS source_record_key,
+                   source_row.artifact_id::text || ':' || source_row.artifact_version::text AS parent_record_key,
+                   to_jsonb(source_row) AS record_metadata
+            FROM (
+                SELECT e.event_id, e.workspace_id, e.artifact_id,
+                       e.artifact_version, e.event_type, e.event_sha256,
+                       e.actor_user_id, e.created_at
+                FROM public.ttl_artifact_integrity_events_v2 AS e
+                INNER JOIN public.ttl_artifact_integrity_records_v2 AS r
+                  ON r.workspace_id = e.workspace_id
+                 AND r.artifact_id = e.artifact_id
+                 AND r.artifact_version = e.artifact_version
+                WHERE e.workspace_id = :workspace_id
+                  AND r.producer_domain = 'PROVIDER_REPORTING'
+                  AND r.producer_kind = 'RAW_PROVIDER_REPORT'
+                  AND r.artifact_role = 'SOURCE_REPORT'
+            ) AS source_row
+            ORDER BY source_row.artifact_id, source_row.artifact_version,
+                     source_row.created_at, source_row.event_id
+            LIMIT :fetch_limit OFFSET :offset
+        """),
+    ),
     ("PUBLIC_TRUST_RECORD", "ttl_ptl_recipient_access_events_v2"): SourceSupportReader(
         "PUBLIC_TRUST_RECORD", "ttl_ptl_recipient_access_events_v2", "GRANT_PUBLICATION_DISCLOSURE_COMPOSITE_LINEAGE",
         text("""
