@@ -311,7 +311,7 @@ export default function GatewayProviderConnectionNewPage() {
         [provider],
     );
 
-    const normalizedProvider = provider.trim().toLowerCase().replace(/[\\s-]+/g, "_");
+    const normalizedProvider = provider.trim().toLowerCase().replace(/[\s-]+/g, "_");
     const isIbkrProvider = [
         "interactive_brokers",
         "interactive_brokers_gateway",
