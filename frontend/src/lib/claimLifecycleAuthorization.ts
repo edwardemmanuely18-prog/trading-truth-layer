@@ -16,7 +16,7 @@ export type ClaimLifecycleAuthorization = {
 };
 
 const REQUIRED_ACTION: Record<ClaimLifecycleAction, string> = {
-  verify: "approve",
+  verify: "verify",
   publish: "publish",
   lock: "lock",
 };
