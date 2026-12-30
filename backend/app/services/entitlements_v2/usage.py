@@ -95,15 +95,49 @@ _CAPACITY_RETAINED_STORAGE_BYTES_SQL = text(
     """
     SELECT
       COALESCE((
-        SELECT SUM(
-          r.byte_length
-          + COALESCE(
-              NULLIF(r.producer_metadata_json->>'_integrity_canonical_snapshot_byte_length', '')::bigint,
-              0
-            )
-        )::numeric
-        FROM public.ttl_artifact_integrity_records_v2 AS r
-        WHERE r.workspace_id = :workspace_id
+        SELECT SUM(stored.byte_length)::numeric
+        FROM (
+          SELECT
+            objects.storage_provider,
+            objects.storage_key,
+            objects.storage_version_id,
+            max(objects.byte_length)::numeric AS byte_length
+          FROM (
+            SELECT
+              r.storage_provider,
+              r.storage_key,
+              r.storage_version_id,
+              r.byte_length::numeric AS byte_length
+            FROM public.ttl_artifact_integrity_records_v2 AS r
+            WHERE r.workspace_id = :workspace_id
+
+            UNION ALL
+
+            SELECT
+              r.manifest_json #>> '{canonical_snapshot,storage_reference,provider}' AS storage_provider,
+              r.manifest_json #>> '{canonical_snapshot,storage_reference,key}' AS storage_key,
+              r.manifest_json #>> '{canonical_snapshot,storage_reference,version_id}' AS storage_version_id,
+              NULLIF(
+                r.producer_metadata_json->>'_integrity_canonical_snapshot_byte_length',
+                ''
+              )::numeric AS byte_length
+            FROM public.ttl_artifact_integrity_records_v2 AS r
+            WHERE r.workspace_id = :workspace_id
+              AND r.manifest_json ? 'canonical_snapshot'
+              AND NULLIF(
+                r.producer_metadata_json->>'_integrity_canonical_snapshot_byte_length',
+                ''
+              ) IS NOT NULL
+          ) AS objects
+          WHERE objects.storage_provider IS NOT NULL
+            AND objects.storage_key IS NOT NULL
+            AND objects.storage_version_id IS NOT NULL
+            AND objects.byte_length IS NOT NULL
+          GROUP BY
+            objects.storage_provider,
+            objects.storage_key,
+            objects.storage_version_id
+        ) AS stored
       ), 0)
       + COALESCE((
         SELECT SUM(i.byte_length)::numeric
@@ -118,7 +152,7 @@ _CAPACITY_RETAINED_STORAGE_BYTES_SQL = text(
           AND p.integrity_artifact_id IS NULL
       ), 0)
       + COALESCE((
-        SELECT public.ttl_entitlements_v2_feedback_retained_storage_bytes(
+        SELECT public.ttl_entitlements_v22_feedback_retained_storage_bytes(
           :workspace_id
         )::numeric
       ), 0)
