@@ -108,8 +108,8 @@ _CAPACITY_ACTIVE_BROKER_ACCOUNTS_SQL = text(
 #   Report Registry file accounting remains unchanged.
 # - Exclude read-optimized projections, operational event/request logs,
 #   reusable templates/presets, indexes and PostgreSQL relation bloat.
-# Each JSONB/text value is measured with pg_column_size; this is logical
-# retained-content accounting, not physical database allocation accounting.
+# JSONB is counted as UTF-8 bytes of its text representation; text fields are UTF-8
+# byte accounting. This is logical content, not physical PostgreSQL allocation.
 _CAPACITY_RETAINED_STORAGE_BYTES_SQL = text(
     """
     SELECT
