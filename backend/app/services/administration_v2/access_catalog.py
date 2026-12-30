@@ -30,6 +30,7 @@ class DomainAccessLevel(StrEnum):
 
 class ElevatedPermissionAction(StrEnum):
     APPROVE = "approve"
+    VERIFY = "verify"
     PUBLISH = "publish"
     LOCK = "lock"
     EXPORT = "export"
@@ -123,7 +124,7 @@ ELEVATED_PERMISSION_DOMAIN_ACTIONS: dict[str, frozenset[str]] = {
     "dashboard": frozenset({"export"}),
     "evidence_acquisition": frozenset({"export", "administer"}),
     "evidence_registry": frozenset({"export", "administer"}),
-    "claim_operations": frozenset({"approve", "publish", "lock", "export"}),
+    "claim_operations": frozenset({"approve", "verify", "publish", "lock", "export"}),
     "market_environment": frozenset({"export", "administer"}),
     "trust_intelligence": frozenset({"export"}),
     "iis": frozenset({"approve", "export", "administer"}),
