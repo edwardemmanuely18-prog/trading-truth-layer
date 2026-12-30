@@ -8,13 +8,14 @@ import Navbar from "@/components/Navbar";
 import { decodeProviderConnectionRouteParam } from "@/lib/providerConnectionRoute";
 import {
     deleteProviderConnection,
+    downloadDesktopBridge,
     getProviderConnection,
     synchronizeProviderConnection,
     verifyProviderConnection,
     type ProviderConnectionDetail,
 } from "@/lib/api";
 
-type Action = "idle" | "verify" | "synchronize" | "delete";
+type Action = "idle" | "verify" | "synchronize" | "delete" | "download_bridge";
 type Tone = "success" | "warning" | "danger" | "neutral";
 
 function humanize(value: string | null | undefined): string {
@@ -133,6 +134,42 @@ export default function ProviderConnectionDetailPage() {
         }
     }
 
+    async function handleBridgeDownload() {
+        if (!connection?.bridge_required || connection.bridge_mode !== "paired_https" || !connection.bridge_download_url) {
+            setFeedback({
+                tone: "error",
+                message: "The paired IBKR bridge download is not available for this connection.",
+            });
+            return;
+        }
+        setAction("download_bridge");
+        setFeedback(null);
+        try {
+            const safeName = connection.connection_name
+                .replace(/[^a-zA-Z0-9_-]+/g, "_")
+                .replace(/^_+|_+$/g, "") || "connection";
+            await downloadDesktopBridge(
+                workspaceId,
+                connectionId,
+                connection.bridge_download_url,
+                "TTL_IBKR_Bridge_" + safeName + ".zip",
+            );
+            setFeedback({
+                tone: "success",
+                message: "The connection-specific TTL IBKR Bridge package was downloaded. Extract it beside IB Gateway and follow README.txt.",
+            });
+        } catch (caught) {
+            setFeedback({
+                tone: "error",
+                message: caught instanceof Error
+                    ? caught.message
+                    : "The TTL IBKR Bridge package could not be downloaded.",
+            });
+        } finally {
+            setAction("idle");
+        }
+    }
+
     async function handleSynchronize() {
         if (!connection?.verified) {
             setFeedback({ tone: "error", message: "Verify this connection before requesting synchronization." });
@@ -240,6 +277,53 @@ export default function ProviderConnectionDetailPage() {
                 {error ? <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900" role="status">{error}</div> : null}
                 {feedback ? (
                     <div className={"mt-4 rounded-xl border p-3 text-xs " + (feedback.tone === "success" ? "border-emerald-200 bg-emerald-50 text-emerald-800" : "border-rose-200 bg-rose-50 text-rose-800")} role="status">{feedback.message}</div>
+                ) : null}
+
+                {connection.bridge_required && connection.bridge_mode === "paired_https" ? (
+                    <section className="mt-5 rounded-xl border border-slate-200 bg-white p-5">
+                        <div className="flex flex-wrap items-start justify-between gap-3">
+                            <div>
+                                <p className="text-[9px] font-bold uppercase tracking-[0.16em] text-slate-400">IBKR paired local bridge</p>
+                                <h2 className="mt-1 text-sm font-semibold text-slate-950">Connect IB Gateway on this computer</h2>
+                                <p className="mt-2 max-w-3xl text-xs leading-5 text-slate-600">
+                                    This connection uses its own TTL IBKR Bridge. The bridge connects to the local IB Gateway API socket and makes outbound HTTPS requests to TTL. It does not use TTL Windows Agent.
+                                </p>
+                            </div>
+                            <StatusPill
+                                label={"Bridge " + humanize(connection.bridge_pairing_state)}
+                                tone={connection.bridge_pairing_state === "paired" ? "success" : "warning"}
+                            />
+                        </div>
+                        <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                            <div className="rounded-lg border border-slate-100 bg-slate-50 p-3">
+                                <p className="text-[9px] font-bold uppercase tracking-[0.12em] text-slate-500">Local IBKR API port</p>
+                                <p className="mt-1 text-sm font-semibold text-slate-900 tabular-nums">{connection.bridge_local_port ?? 4002}</p>
+                            </div>
+                            <div className="rounded-lg border border-slate-100 bg-slate-50 p-3">
+                                <p className="text-[9px] font-bold uppercase tracking-[0.12em] text-slate-500">API client ID</p>
+                                <p className="mt-1 text-sm font-semibold text-slate-900 tabular-nums">{connection.bridge_client_id ?? 1}</p>
+                            </div>
+                        </div>
+                        <ol className="mt-4 list-decimal space-y-2 pl-5 text-xs leading-5 text-slate-600">
+                            <li>Keep IB Gateway open and manually logged in to the matching {humanize(connection.environment)} environment.</li>
+                            <li>Enable socket API clients in IB Gateway settings and confirm the API port shown above. Keep the API listener local; do not expose it publicly.</li>
+                            <li>Download and extract the package on the same Windows computer as IB Gateway. Install Python 3.11 or newer if required.</li>
+                            <li>Run <span className="font-semibold text-slate-800">run_bridge.bat</span> and leave its window open.</li>
+                            <li>Return here and select <span className="font-semibold text-slate-800">Verify</span>. TTL verifies only after successful IBKR managed-account discovery.</li>
+                            <li>After verification succeeds, select <span className="font-semibold text-slate-800">Synchronize</span> to run the separate Gateway evidence acquisition workflow.</li>
+                        </ol>
+                        <div className="mt-4 flex flex-wrap items-center gap-2">
+                            <button
+                                type="button"
+                                disabled={busy || !connection.bridge_download_url}
+                                onClick={() => void handleBridgeDownload()}
+                                className="rounded-lg bg-slate-900 px-4 py-2.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                                {action === "download_bridge" ? "Preparing download…" : "Download TTL IBKR Bridge"}
+                            </button>
+                            <span className="text-[10px] text-slate-500">Keep the downloaded ZIP private. It contains a connection-specific pairing credential.</span>
+                        </div>
+                    </section>
                 ) : null}
 
                 <section className="mt-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
