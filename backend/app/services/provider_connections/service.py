@@ -38,6 +38,10 @@ from typing import Any
 
 from collections.abc import Mapping
 from urllib.parse import quote, urlsplit
+from pathlib import Path
+from io import BytesIO
+from zipfile import ZIP_DEFLATED, ZipFile
+import json
 
 import os
 import secrets
@@ -4501,7 +4505,15 @@ class ProviderConnectionsService:
                 f"Provider connection not found: {connection_id}"
             )
 
-        bridge_configuration = connection.configuration.get("bridge", {}) or {}
+        configuration = connection.configuration if isinstance(connection.configuration, Mapping) else {}
+        bridge_configuration = configuration.get("bridge", {}) or {}
+        ibkr_bridge_configuration = configuration.get("ibkr_bridge", {}) or {}
+        is_ibkr_paired = (
+            isinstance(ibkr_bridge_configuration, Mapping)
+            and str(ibkr_bridge_configuration.get("mode") or "").strip().lower() == "paired_https"
+        )
+        if is_ibkr_paired:
+            bridge_configuration = ibkr_bridge_configuration
 
         return {
             "id": connection.id,
@@ -4515,7 +4527,7 @@ class ProviderConnectionsService:
             "verified": connection.verified,
             "connected": connection.connected,
             "bridge_required": bool(
-                bridge_configuration.get("mode") in {
+                is_ibkr_paired or bridge_configuration.get("mode") in {
                     DesktopConnectionMode.LOCAL_BRIDGE.value,
                     DesktopConnectionMode.PAIRING_AGENT.value,
                     DesktopConnectionMode.NATIVE_CONNECTOR.value,
@@ -4526,6 +4538,23 @@ class ProviderConnectionsService:
             "bridge_version": bridge_configuration.get("version"),
             "bridge_pairing_state": bridge_configuration.get(
                 "pairing_state", BridgePairingState.NOT_APPLICABLE.value
+            ),
+            "bridge_download_url": (
+                f"/api/workspaces/{int(connection.workspace_id)}/provider-connections/"
+                f"{quote(str(connection.id), safe='')}/bridge/download"
+                if is_ibkr_paired else None
+            ),
+            "bridge_endpoint": (
+                "https://www.tradingtruthlayer.com/api/evidence-acquisition/ibkr-bridge"
+                if is_ibkr_paired else None
+            ),
+            "bridge_local_port": (
+                int(ibkr_bridge_configuration.get("local_port") or 4002)
+                if is_ibkr_paired else None
+            ),
+            "bridge_client_id": (
+                int(ibkr_bridge_configuration.get("client_id") or 1)
+                if is_ibkr_paired else None
             ),
             "created_at": (
                 connection.created_at.isoformat()
