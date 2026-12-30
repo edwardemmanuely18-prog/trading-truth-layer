@@ -249,7 +249,7 @@ BEGIN
           AND owner_membership.membership_status='active'
           AND owner_membership.role='owner'
           AND owner_assignment.status='active'
-          AND owner_assignment.baseline_code IN ('workspace_owner_v1','workspace_owner_v2')
+          AND owner_assignment.baseline_code IN ('workspace_owner_v1','workspace_owner_v2','customer_pre_subscription_v2')
           AND owner_assignment.assignment_source IN ('manual','profile')
           AND (owner_assignment.starts_at IS NULL OR owner_assignment.starts_at <= now())
           AND (owner_assignment.expires_at IS NULL OR owner_assignment.expires_at > now())
