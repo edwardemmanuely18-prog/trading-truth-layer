@@ -90,6 +90,13 @@ function WorkspaceMembersPageContent() {
     [workspaceId, workspaces],
   );
   const [workspaceAuthorization, setWorkspaceAuthorization] = useState<AdministrationV2EffectiveAuthorization | null>(null);
+  // Invitation proposals are deliberately a lower-risk Membership Manage operation.
+  // Owners with Administration Operating can invite a designated Workspace Administrator
+  // without receiving the separate Administration:Administer action or approval authority.
+  const canProposeInvitations = Boolean(
+    workspaceAuthorization?.membership_status === "active" &&
+    workspaceAuthorization?.capabilities?.includes("membership.manage")
+  );
   const canManage = Boolean(
     workspaceAuthorization?.membership_status === "active" &&
     workspaceAuthorization?.capabilities?.includes("membership.manage") &&
@@ -104,8 +111,10 @@ function WorkspaceMembersPageContent() {
 
   const [members, setMembers] = useState<WorkspaceMemberV2[]>([]);
   const [invites, setInvites] = useState<WorkspaceInviteV2[]>([]);
+  const [invitesError, setInvitesError] = useState<unknown>(null);
   const [accessProfiles, setAccessProfiles] = useState<AdministrationV2AccessProfile[]>([]);
   const [accessProfilesError, setAccessProfilesError] = useState<unknown>(null);
+  const [workspaceAuthorizationError, setWorkspaceAuthorizationError] = useState<unknown>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -230,24 +239,38 @@ function WorkspaceMembersPageContent() {
     setLoading(true);
     setError(null);
     setWorkspaceAuthorization(null);
+    setWorkspaceAuthorizationError(null);
+    setInvitesError(null);
     setAccessProfilesError(null);
     try {
-      const [memberRows, inviteRows, profileResult, authorization] = await Promise.all([
+      const [memberRows, inviteResult, profileResult, authorizationResult] = await Promise.all([
         api.listWorkspaceMembersV2(workspaceId),
-        api.listWorkspaceInvitesV2(workspaceId).catch(() => []),
+        api.listWorkspaceInvitesV2(workspaceId)
+          .then((rows) => ({ rows, error: null as unknown }))
+          .catch((inviteError: unknown) => ({
+            rows: [] as WorkspaceInviteV2[],
+            error: inviteError,
+          })),
         api.listWorkspaceAccessProfilesV2(workspaceId)
           .then((profiles) => ({ profiles, error: null as unknown }))
           .catch((profileError: unknown) => ({
             profiles: [] as AdministrationV2AccessProfile[],
             error: profileError,
           })),
-        api.getWorkspaceAuthorizationV2(workspaceId).catch(() => null),
+        api.getWorkspaceAuthorizationV2(workspaceId)
+          .then((authorization) => ({ authorization, error: null as unknown }))
+          .catch((authorizationError: unknown) => ({
+            authorization: null as AdministrationV2EffectiveAuthorization | null,
+            error: authorizationError,
+          })),
       ]);
       setMembers(memberRows);
-      setInvites(inviteRows);
+      setInvites(inviteResult.rows);
+      setInvitesError(inviteResult.error);
       setAccessProfiles(profileResult.profiles);
       setAccessProfilesError(profileResult.error);
-      setWorkspaceAuthorization(authorization);
+      setWorkspaceAuthorization(authorizationResult.authorization);
+      setWorkspaceAuthorizationError(authorizationResult.error);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to load Members.");
     } finally {
@@ -362,7 +385,7 @@ function WorkspaceMembersPageContent() {
 
   async function handleInvite(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!workspaceId) return;
+    if (!workspaceId || !canProposeInvitations) return;
     if (!selectedInviteProfileVersion) {
       setError(new Error(
         "Select an active, published access profile before creating the invitation. If none are available, open Roles & Permissions and publish an access profile first.",
@@ -467,7 +490,7 @@ function WorkspaceMembersPageContent() {
   }
 
   async function handleRevokeInvite(invite: WorkspaceInviteV2) {
-    if (!workspaceId || !window.confirm(`Revoke the invitation for ${invite.email}?`)) return;
+    if (!workspaceId || !canProposeInvitations || !window.confirm(`Revoke the invitation for ${invite.email}?`)) return;
     setSaving(true);
     setError(null);
     try {
@@ -536,7 +559,13 @@ function WorkspaceMembersPageContent() {
         </header>
 
         {error ? <WorkspaceRequestFailureNotice error={error} areaLabel="Members" fallbackMessage="TTL could not complete the workspace member request. Refresh this page or contact your workspace administrator." /> : null}
+        {workspaceAuthorizationError ? <WorkspaceRequestFailureNotice error={workspaceAuthorizationError} areaLabel="workspace member authorization" fallbackMessage="TTL could not verify your effective workspace permissions. Administrative controls remain hidden until this authorization check succeeds; refresh the page to retry." /> : null}
         {notice ? <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{notice}</div> : null}
+        {canProposeInvitations && !canManage ? (
+          <section className="rounded-2xl border border-slate-200 bg-white px-5 py-4 text-sm leading-6 text-slate-600">
+            <strong>Workspace owner invitation authority.</strong> Your Administration Operating access permits you to create and revoke pending invitation proposals. Select the published Workspace Administrator profile to designate an independent decision-maker for elevated permission requests. That authority becomes effective only after the invitee accepts and their active profile assignment is established; inviting them does not give you the authority to approve their requests. Editing existing member assignments and changing membership lifecycle still require the separate Administration: Administer authorization.
+          </section>
+        ) : null}
         {issuedInviteLink ? (
           <section className="rounded-2xl border border-emerald-200 bg-white p-5">
             <div className="text-sm font-semibold text-emerald-900">One-time invitation link created</div>
@@ -563,7 +592,7 @@ function WorkspaceMembersPageContent() {
           ))}
         </section>
 
-        {canManage && canInviteByPlan ? (
+        {canProposeInvitations && canInviteByPlan ? (
           <section className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
             <div className="mb-5">
               <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">Member onboarding</div>
@@ -887,7 +916,7 @@ function WorkspaceMembersPageContent() {
           </section>
         ) : null}
 
-        {canManage && !canInviteByPlan ? (
+        {canProposeInvitations && !canInviteByPlan ? (
           <section className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
             {inviteEntitlement.state === "loading"
               ? "Verifying the workspace member-invitation entitlement…"
@@ -898,10 +927,12 @@ function WorkspaceMembersPageContent() {
           </section>
         ) : null}
 
-        {canManage ? (
+        {canProposeInvitations ? (
           <section className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
             <div className="mb-4"><div className="text-xs font-semibold uppercase tracking-wider text-slate-500">Membership lifecycle</div><h2 className="mt-1 text-xl font-semibold">Invitation register</h2><p className="mt-1 text-sm text-slate-600">Invitation statuses distinguish proposed, delivered, accepted, expired and revoked states. No raw invitation token is displayed after creation.</p></div>
-            {invites.length === 0 ? <div className="rounded-xl bg-slate-50 p-5 text-sm text-slate-500">No invitation records.</div> : <div className="overflow-x-auto"><table className="min-w-full text-sm"><thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500"><tr><th className="px-3 py-3">Invitee</th><th className="px-3 py-3">Status</th><th className="px-3 py-3">Configuration</th><th className="px-3 py-3">Created / expires</th><th className="px-3 py-3">Elevated requests</th><th className="px-3 py-3">Action</th></tr></thead><tbody>{invites.map((invite) => <tr key={invite.id} className="border-t border-slate-100 align-top"><td className="px-3 py-4"><div className="font-medium">{invite.full_name || invite.email}</div><div className="text-xs text-slate-500">{invite.email}</div><div className="mt-1 text-[11px] text-slate-400">Invitation #{invite.id}</div></td><td className="px-3 py-4"><StatusPill value={invite.invitation_status || invite.status} /></td><td className="px-3 py-4"><div className="text-xs text-slate-600">{invite.proposed_access?.profile ? invite.proposed_access.profile.profile_name : "Profile metadata unavailable"}</div><div className="mt-1 text-xs text-slate-500">{Object.values(invite.proposed_access?.domain_access || {}).filter((value) => value !== "no_access").length} domain(s) with base access</div></td><td className="px-3 py-4 text-xs text-slate-600"><div>{formatDate(invite.created_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)}</div><div className="mt-1 text-slate-400">Expires {formatDate(invite.expires_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)}</div></td><td className="px-3 py-4 text-xs">{invite.proposed_access?.elevated_permissions?.length ? invite.proposed_access.elevated_permissions.map((item) => <div key={item.id} className="mb-1"><span className="font-medium">{item.action}</span> · <StatusPill value={item.status} /></div>) : <span className="text-slate-400">None</span>}</td><td className="px-3 py-4">{invite.status === "pending" ? <button type="button" disabled={saving} onClick={() => void handleRevokeInvite(invite)} className="rounded-lg border border-rose-200 px-3 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-50">Revoke invitation</button> : <span className="text-xs text-slate-400">—</span>}</td></tr>)}</tbody></table></div>}
+            {invitesError ? <WorkspaceRequestFailureNotice error={invitesError} areaLabel="invitation register" fallbackMessage="TTL could not retrieve invitation records for this workspace. The member register remains available; refresh to retry." /> : null}
+            {!invitesError && invites.length === 0 ? <div className="rounded-xl bg-slate-50 p-5 text-sm text-slate-500">No invitation records.</div> : null}
+            {!invitesError && invites.length > 0 ? <div className="overflow-x-auto"><table className="min-w-full text-sm"><thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500"><tr><th className="px-3 py-3">Invitee</th><th className="px-3 py-3">Status</th><th className="px-3 py-3">Configuration</th><th className="px-3 py-3">Created / expires</th><th className="px-3 py-3">Elevated requests</th><th className="px-3 py-3">Action</th></tr></thead><tbody>{invites.map((invite) => <tr key={invite.id} className="border-t border-slate-100 align-top"><td className="px-3 py-4"><div className="font-medium">{invite.full_name || invite.email}</div><div className="text-xs text-slate-500">{invite.email}</div><div className="mt-1 text-[11px] text-slate-400">Invitation #{invite.id}</div></td><td className="px-3 py-4"><StatusPill value={invite.invitation_status || invite.status} /></td><td className="px-3 py-4"><div className="text-xs text-slate-600">{invite.proposed_access?.profile ? invite.proposed_access.profile.profile_name : "Profile metadata unavailable"}</div><div className="mt-1 text-xs text-slate-500">{Object.values(invite.proposed_access?.domain_access || {}).filter((value) => value !== "no_access").length} domain(s) with base access</div></td><td className="px-3 py-4 text-xs text-slate-600"><div>{formatDate(invite.created_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)}</div><div className="mt-1 text-slate-400">Expires {formatDate(invite.expires_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)}</div></td><td className="px-3 py-4 text-xs">{invite.proposed_access?.elevated_permissions?.length ? invite.proposed_access.elevated_permissions.map((item) => <div key={item.id} className="mb-1"><span className="font-medium">{item.action}</span> · <StatusPill value={item.status} /></div>) : <span className="text-slate-400">None</span>}</td><td className="px-3 py-4">{invite.status === "pending" ? <button type="button" disabled={saving} onClick={() => void handleRevokeInvite(invite)} className="rounded-lg border border-rose-200 px-3 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-50">Revoke invitation</button> : <span className="text-xs text-slate-400">—</span>}</td></tr>)}</tbody></table></div> : null}
           </section>
         ) : null}
 

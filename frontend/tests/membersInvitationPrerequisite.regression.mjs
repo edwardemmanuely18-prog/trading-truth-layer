@@ -68,5 +68,24 @@ assert.doesNotMatch(
   membersSource,
   /api\.listWorkspaceAccessProfilesV2\(workspaceId\)\.catch\(\(\) => \[\]\)/,
 );
+assert.match(
+  membersSource,
+  /const canProposeInvitations = Boolean\([\s\S]*?capabilities\?\.includes\("membership\.manage"\)/,
+  "workspace owners with Administration Operating must receive invitation-proposal controls without an elevated Administer grant",
+);
+assert.match(membersSource, /\{canProposeInvitations && canInviteByPlan \? \(/);
+assert.match(membersSource, /\{canProposeInvitations && !canInviteByPlan \? \(/);
+assert.match(membersSource, /\{canProposeInvitations \? \(/);
+assert.match(membersSource, /workspace owner invitation authority/i);
+assert.ok(membersSource.includes("<strong>Workspace owner invitation authority.</strong>"));
+assert.match(membersSource, /invitesError \?/);
+assert.match(membersSource, /workspaceAuthorizationError \?/);
+assert.match(
+  membersSource,
+  /const canManage = Boolean\([\s\S]*?elevated_actions\?\.some\(\(\[domain, action\]\) => domain === "administration" && action === "administer"\)/,
+  "editing member access and lifecycle remain behind the separate Administration Administer authorization",
+);
+assert.doesNotMatch(membersSource, /\{canManage && canInviteByPlan \? \(/);
+assert.doesNotMatch(membersSource, /\{canManage && !canInviteByPlan \? \(/);
 
-console.log("TTL member invitation prerequisite regression: PASS (11 assertions)");
+console.log("TTL workspace-owner member invitation and authorization-surface regression: PASS");
