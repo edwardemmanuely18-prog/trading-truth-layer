@@ -101,9 +101,17 @@ _CAPACITY_RETAINED_STORAGE_BYTES_SQL = text(
     """
     SELECT
       COALESCE((
-        SELECT SUM(r.byte_length)::numeric
-        FROM public.ttl_artifact_integrity_records_v2 AS r
-        WHERE r.workspace_id = :workspace_id
+        SELECT SUM(stored.byte_length)::numeric
+        FROM (
+          SELECT
+            r.storage_provider,
+            r.storage_key,
+            r.storage_version_id,
+            max(r.byte_length)::numeric AS byte_length
+          FROM public.ttl_artifact_integrity_records_v2 AS r
+          WHERE r.workspace_id = :workspace_id
+          GROUP BY r.storage_provider, r.storage_key, r.storage_version_id
+        ) AS stored
       ), 0)
       + COALESCE((
         SELECT SUM(i.byte_length)::numeric
