@@ -108,7 +108,7 @@ SELECT 'claim_revisions', count(*),
 FROM public.ucs_claim_snapshot_revisions WHERE workspace_id=1
 UNION ALL
 SELECT 'legacy_claim_snapshots', count(*),
-       COALESCE(sum(COALESCE(pg_column_size(s.bundle_json),0)
+       COALESCE(sum(COALESCE(pg_column_size(s.bundle_json - 'governance_history'),0)
          + COALESCE(pg_column_size(s.data_governance_context_json),0)),0)
 FROM public.ucs_claim_snapshots s WHERE s.workspace_id=1
   AND NOT EXISTS (SELECT 1 FROM public.ucs_claim_snapshot_revisions revision
