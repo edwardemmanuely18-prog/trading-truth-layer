@@ -53,7 +53,7 @@ def test_dg06_wlc_uses_exact_dg05_current_approval_chain():
     ):
         assert required in body
     assert "v.status='APPROVED'" not in body
-    assert "policy versions remain immutable in DRAFT" in body
+    assert "immutable DRAFT records" in body
 
 
 def test_dg06_preflight_and_postcheck_are_read_only_and_assert_the_draft_contract():
