@@ -8985,7 +8985,7 @@ class ProviderConnectionsService:
         workspace_id: int,
         connection_id: str,
     ) -> tuple[str, bytes, str]:
-        """Generate the personalized MT4 or MT5 Expert Advisor artifact."""
+        """Generate a provider-specific bridge artifact for supported connection engines."""
         persisted_connections = self.persistence.workspace_connections(workspace_id)
         connection = next((item for item in persisted_connections if item.id == connection_id), None)
         if connection is None:
