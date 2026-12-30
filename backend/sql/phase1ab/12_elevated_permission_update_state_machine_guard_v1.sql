@@ -72,6 +72,7 @@ DECLARE
   v_assignment_status text;
   v_membership_status text;
   v_actor_assignment_id bigint;
+  v_actor_membership_id integer;
   v_actor_active_assignment_count integer;
   v_admin_profile_authorized boolean := false;
   v_administer_authorized boolean := false;
@@ -117,8 +118,8 @@ BEGIN
 
   -- Resolve exactly one current actor assignment, matching the V2 fail-closed
   -- behavior for ambiguous active assignments.
-  SELECT count(*), min(a.id)
-    INTO v_actor_active_assignment_count, v_actor_assignment_id
+  SELECT count(*), min(a.id), min(wm.id)
+    INTO v_actor_active_assignment_count, v_actor_assignment_id, v_actor_membership_id
   FROM public.workspace_memberships wm
   JOIN public.workspace_member_access_assignments a
     ON a.membership_id=wm.id AND a.workspace_id=wm.workspace_id
@@ -230,11 +231,21 @@ BEGIN
                  AND ba.membership_id=b.membership_id
                 WHERE b.id=eg.founder_bootstrap_id
                   AND b.workspace_id=eg.workspace_id
-                  AND b.membership_id=wm.id
+                  AND b.membership_id=v_actor_membership_id
                   AND b.founder_user_id=v_actor_id
+                  AND b.created_by_user_id=v_actor_id
                   AND b.assignment_id=v_actor_assignment_id
+                  AND b.assignment_version=ba.assignment_version
                   AND bm.membership_status='active'
+                  AND bm.role='owner'
                   AND ba.status='active'
+                  AND ba.baseline_code='workspace_owner_v2'
+                  AND eg.requested_by_user_id=v_actor_id
+                  AND eg.granted_by_user_id=v_actor_id
+                  AND eg.decided_by_user_id=v_actor_id
+                  AND eg.approved_by_user_id IS NULL
+                  AND eg.decided_at IS NOT NULL
+                  AND eg.decision_reason = 'founder_bootstrap_v1:' || b.bootstrap_key || ':one-time founder authority bootstrap'
                   AND b.permission_manifest_json::jsonb @>
                       jsonb_build_array(jsonb_build_object('domain','administration','action','administer'))
               )
