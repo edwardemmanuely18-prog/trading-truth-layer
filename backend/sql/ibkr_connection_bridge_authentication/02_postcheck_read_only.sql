@@ -9,11 +9,12 @@ SELECT
         'public.ttl_ibkr_connection_bridge_authenticate_v1(integer,character varying,character varying)',
         'EXECUTE'
     ) AS runtime_can_execute,
-    has_function_privilege(
-        'public',
-        'public.ttl_ibkr_connection_bridge_authenticate_v1(integer,character varying,character varying)',
-        'EXECUTE'
-    ) AS public_can_execute
+    NOT EXISTS (
+        SELECT 1
+          FROM aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) AS acl
+         WHERE acl.grantee = 0
+           AND acl.privilege_type = 'EXECUTE'
+    ) AS public_cannot_execute
 FROM pg_proc AS p
 WHERE p.oid = to_regprocedure(
     'public.ttl_ibkr_connection_bridge_authenticate_v1(integer,character varying,character varying)'
