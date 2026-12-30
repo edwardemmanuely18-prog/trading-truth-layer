@@ -70,6 +70,7 @@ def test_owner_baseline_marker_projects_workspace_settings_capability():
     access = _effective_access(baseline_code=WORKSPACE_OWNER_BASELINE_CODE)
     assert access.domain_access["administration"] == "operating"
     assert WORKSPACE_SETTINGS_MANAGE in access.capabilities
+    assert ("administration", "administer") in access.elevated_actions
 
 
 def test_migrated_canonical_profile_owner_marker_projects_workspace_settings_capability():
@@ -79,12 +80,14 @@ def test_migrated_canonical_profile_owner_marker_projects_workspace_settings_cap
     )
     assert access.domain_access["administration"] == "operating"
     assert WORKSPACE_SETTINGS_MANAGE in access.capabilities
+    assert ("administration", "administer") in access.elevated_actions
 
 
 def test_administration_operating_without_owner_marker_does_not_project_workspace_settings_capability():
     access = _effective_access(baseline_code=None)
     assert access.domain_access["administration"] == "operating"
     assert WORKSPACE_SETTINGS_MANAGE not in access.capabilities
+    assert ("administration", "administer") not in access.elevated_actions
 
 
 def test_workspace_administrator_profile_without_owner_marker_does_not_project_workspace_settings_capability():
@@ -94,6 +97,7 @@ def test_workspace_administrator_profile_without_owner_marker_does_not_project_w
     )
     assert access.domain_access["administration"] == "operating"
     assert WORKSPACE_SETTINGS_MANAGE not in access.capabilities
+    assert ("administration", "administer") not in access.elevated_actions
 
 
 def test_owner_marker_does_not_override_read_only_administration():
@@ -102,6 +106,7 @@ def test_owner_marker_does_not_override_read_only_administration():
         admin_level="read_only",
     )
     assert WORKSPACE_SETTINGS_MANAGE not in access.capabilities
+    assert ("administration", "administer") not in access.elevated_actions
 
 
 def test_owner_marker_does_not_promote_resource_scoped_administration_to_workspace_scope():
@@ -111,6 +116,7 @@ def test_owner_marker_does_not_promote_resource_scoped_administration_to_workspa
     )
     assert access.domain_access["administration"] == "no_access"
     assert WORKSPACE_SETTINGS_MANAGE not in access.capabilities
+    assert ("administration", "administer") not in access.elevated_actions
 
 
 def test_initial_owner_provisioning_sets_v2_baseline_marker(monkeypatch):
