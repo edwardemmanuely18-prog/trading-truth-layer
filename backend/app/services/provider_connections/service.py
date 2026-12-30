@@ -38,8 +38,8 @@ from typing import Any
 
 from collections.abc import Mapping
 from urllib.parse import quote, urlsplit
-from urllib.request import urlopen
 from io import BytesIO
+from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 import json
 
@@ -9021,61 +9021,27 @@ class ProviderConnectionsService:
                     "The IBKR bridge pairing credential has been revoked or corrupted."
                 )
 
-            release_url = str(
-                os.getenv("TTL_IBKR_BRIDGE_WINDOWS_RELEASE_URL") or ""
-            ).strip()
-            expected_binary_hash = str(
-                os.getenv("TTL_IBKR_BRIDGE_WINDOWS_SHA256") or ""
-            ).strip().lower()
-            if not release_url.startswith("https://"):
-                raise ProviderRuntimeUnavailable(
-                    provider="TTL IBKR Bridge",
-                    runtime="HTTPS-hosted Windows bridge release",
-                    reason=(
-                        "The production IBKR Bridge release is not configured. "
-                        "Set TTL_IBKR_BRIDGE_WINDOWS_RELEASE_URL and "
-                        "TTL_IBKR_BRIDGE_WINDOWS_SHA256 after publishing the Windows release."
-                    ),
-                )
-            if len(expected_binary_hash) != 64 or any(
-                character not in "0123456789abcdef"
-                for character in expected_binary_hash
-            ):
-                raise ProviderRuntimeUnavailable(
-                    provider="TTL IBKR Bridge",
-                    runtime="pinned Windows bridge release SHA-256",
-                    reason=(
-                        "The production IBKR Bridge checksum is not configured. "
-                        "Set TTL_IBKR_BRIDGE_WINDOWS_SHA256 to the independently verified release digest."
-                    ),
-                )
-
+            repository_root = Path(__file__).resolve().parents[4]
+            bridge_source = repository_root / "desktop" / "ibkr-bridge"
+            bridge_script_path = bridge_source / "ttl_ibkr_bridge.py"
+            bridge_requirements_path = bridge_source / "requirements.txt"
             try:
-                with urlopen(release_url, timeout=30) as response:
-                    executable = response.read(80 * 1024 * 1024 + 1)
-            except Exception as exc:
+                bridge_script = bridge_script_path.read_bytes()
+                bridge_requirements = bridge_requirements_path.read_bytes()
+            except OSError as exc:
                 raise ProviderRuntimeUnavailable(
                     provider="TTL IBKR Bridge",
-                    runtime="published Windows bridge release",
+                    runtime="versioned local bridge package",
                     reason=(
-                        "The published TTL IBKR Bridge executable could not be retrieved "
-                        f"({type(exc).__name__})."
+                        "The TTL IBKR Bridge source package is not present in this backend release. "
+                        "Deploy the bridge package files before enabling IBKR pairing downloads."
                     ),
                 ) from exc
-
-            if not executable or len(executable) > 80 * 1024 * 1024:
+            if len(bridge_script) > 2_000_000 or len(bridge_requirements) > 32_000:
                 raise ProviderRuntimeUnavailable(
                     provider="TTL IBKR Bridge",
-                    runtime="bounded Windows bridge release",
-                    reason="The published TTL IBKR Bridge executable is empty or exceeds the 80 MiB download limit.",
-                )
-
-            actual_binary_hash = hashlib.sha256(executable).hexdigest()
-            if not hmac.compare_digest(actual_binary_hash, expected_binary_hash):
-                raise ProviderRuntimeUnavailable(
-                    provider="TTL IBKR Bridge",
-                    runtime="SHA-256 verified Windows bridge release",
-                    reason="The downloaded TTL IBKR Bridge executable does not match the pinned SHA-256 checksum.",
+                    runtime="bounded bridge package source",
+                    reason="The TTL IBKR Bridge source package exceeds its configured size limits.",
                 )
 
             environment = (
@@ -9117,8 +9083,12 @@ class ProviderConnectionsService:
                 compresslevel=6,
             ) as archive:
                 archive.writestr(
-                    "TTL IBKR Bridge/TTL-IBKR-Bridge-Windows-x64.exe",
-                    executable,
+                    "TTL IBKR Bridge/ttl_ibkr_bridge.py",
+                    bridge_script,
+                )
+                archive.writestr(
+                    "TTL IBKR Bridge/requirements.txt",
+                    bridge_requirements,
                 )
                 archive.writestr(
                     "TTL IBKR Bridge/config.json",
@@ -9126,6 +9096,22 @@ class ProviderConnectionsService:
                         bridge_config,
                         ensure_ascii=False,
                         indent=2,
+                    ).encode("utf-8"),
+                )
+                archive.writestr(
+                    "TTL IBKR Bridge/run_bridge.bat",
+                    (
+                        "@echo off\\r\\n"
+                        "setlocal\\r\\n"
+                        "cd /d \"%~dp0\"\\r\\n"
+                        "where py >nul 2>nul\\r\\n"
+                        "if errorlevel 1 (echo Python Launcher was not found. Install Python 3.11 or newer from python.org. & pause & exit /b 1)\\r\\n"
+                        "if not exist .venv\\Scripts\\python.exe py -3 -m venv .venv\\r\\n"
+                        "if errorlevel 1 (echo Could not create the private bridge environment. & pause & exit /b 1)\\r\\n"
+                        ".venv\\Scripts\\python.exe -m pip install --disable-pip-version-check -r requirements.txt\\r\\n"
+                        "if errorlevel 1 (echo Could not install bridge dependencies. & pause & exit /b 1)\\r\\n"
+                        ".venv\\Scripts\\python.exe ttl_ibkr_bridge.py\\r\\n"
+                        "pause\\r\\n"
                     ).encode("utf-8"),
                 )
                 archive.writestr(
