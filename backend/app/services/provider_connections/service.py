@@ -8975,11 +8975,158 @@ class ProviderConnectionsService:
         connection = next((item for item in persisted_connections if item.id == connection_id), None)
         if connection is None:
             raise KeyError(f"Provider connection '{connection_id}' was not found in workspace {workspace_id}.")
-        if connection.engine != "desktop_trading_engine":
-            raise ValueError("Provider connection does not belong to the Desktop Trading Engine.")
-
         provider_key = " ".join(str(connection.provider or "").strip().lower().split())
-        bridge = connection.configuration.get("bridge", {}) or {}
+        configuration = (
+            connection.configuration
+            if isinstance(connection.configuration, Mapping) else {}
+        )
+        ibkr_bridge = configuration.get("ibkr_bridge")
+
+        is_ibkr_provider = provider_key in {
+            "interactive brokers", "interactive_brokers",
+            "interactive brokers gateway", "interactive_brokers_gateway",
+            "ibkr", "ibkr gateway", "ibkr_gateway", "tws",
+            "trader workstation", "trader workstation (tws)",
+        }
+        if (
+            connection.engine == "gateway_trading_engine"
+            and is_ibkr_provider
+            and isinstance(ibkr_bridge, Mapping)
+            and str(ibkr_bridge.get("mode") or "") == "paired_https"
+        ):
+            envelope = ibkr_bridge.get("pairing_token_envelope")
+            if not isinstance(envelope, Mapping):
+                raise ValueError(
+                    "This IBKR Provider Connection has no active encrypted bridge pairing credential."
+                )
+            token = open_ibkr_bridge_pairing_token(envelope)
+            expected_hash = str(ibkr_bridge.get("pairing_token_sha256") or "").strip().lower()
+            actual_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+            if len(expected_hash) != 64 or not hmac.compare_digest(expected_hash, actual_hash):
+                raise ValueError("The IBKR bridge pairing credential has been revoked or corrupted.")
+
+            repository_root = Path(__file__).resolve().parents[4]
+            bridge_source = repository_root / "desktop" / "ibkr-bridge"
+            try:
+                bridge_script = (bridge_source / "ttl_ibkr_bridge.py").read_bytes()
+                bridge_requirements = (bridge_source / "requirements.txt").read_bytes()
+                bridge_launcher = (bridge_source / "run_bridge.bat").read_bytes()
+                bridge_package_files: list[tuple[str, bytes]] = []
+                total_package_bytes = len(bridge_script) + len(bridge_requirements) + len(bridge_launcher)
+                for package_file in sorted((bridge_source / "app").rglob("*.py")):
+                    if package_file.is_symlink() or not package_file.is_file():
+                        continue
+                    content = package_file.read_bytes()
+                    total_package_bytes += len(content)
+                    if total_package_bytes > 2_500_000:
+                        raise ProviderRuntimeUnavailable(
+                            provider="TTL IBKR Bridge",
+                            runtime="bounded local bridge package",
+                            reason="The TTL IBKR Bridge package exceeds its configured source size limit.",
+                        )
+                    bridge_package_files.append((
+                        package_file.relative_to(bridge_source).as_posix(),
+                        content,
+                    ))
+            except ProviderRuntimeUnavailable:
+                raise
+            except OSError as exc:
+                raise ProviderRuntimeUnavailable(
+                    provider="TTL IBKR Bridge",
+                    runtime="versioned local source package",
+                    reason=(
+                        "The TTL IBKR Bridge package is incomplete in this backend release. "
+                        "Deploy the complete desktop/ibkr-bridge source directory before enabling downloads."
+                    ),
+                ) from exc
+
+            if not bridge_package_files or len(bridge_requirements) > 32_000:
+                raise ProviderRuntimeUnavailable(
+                    provider="TTL IBKR Bridge",
+                    runtime="complete local source package",
+                    reason="The TTL IBKR Bridge package is incomplete or exceeds a configured file limit.",
+                )
+
+            environment = (
+                "live"
+                if str(connection.environment.value).strip().lower() == "live"
+                else "demo"
+            )
+            bridge_config = {
+                "bridge_endpoint": (
+                    "https://www.tradingtruthlayer.com/api/evidence-acquisition/ibkr-bridge"
+                ),
+                "workspace_id": int(connection.workspace_id),
+                "connection_id": str(connection.id),
+                "environment": environment,
+                "local_port": int(ibkr_bridge.get("local_port") or 4002),
+                "client_id": int(ibkr_bridge.get("client_id") or 1),
+                "connection_name": str(connection.connection_name),
+                "pairing_token": token,
+            }
+            readme = (
+                "TTL IBKR Gateway Bridge\\r\\n"
+                "========================\\r\\n\\r\\n"
+                "1. Keep IB Gateway open and logged in to the matching Paper or Live environment.\\r\\n"
+                "2. Extract this ZIP into a private folder on the same Windows computer as IB Gateway.\\r\\n"
+                "3. Install Python 3.11 or newer if it is not already installed.\\r\\n"
+                "4. Double-click run_bridge.bat. The first run creates a private .venv and installs the pinned dependencies.\\r\\n"
+                "5. Keep the bridge window open, then return to TTL and select Verify.\\r\\n"
+                "6. Verification succeeds only after IBKR managed-account discovery succeeds; synchronization is a separate action.\\r\\n\\r\\n"
+                "The bridge connects only to 127.0.0.1 on the configured IBKR API port and makes outbound HTTPS requests to TTL.\\r\\n"
+                "No VPN, router port forwarding, public IBKR API socket, or TTL Windows Agent is used.\\r\\n"
+                "Never share this ZIP or config.json. The package contains a private connection-specific pairing credential.\\r\\n"
+                "The bridge never requests your IBKR username, password, or MFA code.\\r\\n"
+            )
+            archive_buffer = BytesIO()
+            with ZipFile(
+                archive_buffer,
+                mode="w",
+                compression=ZIP_DEFLATED,
+                compresslevel=6,
+            ) as archive:
+                archive.writestr(
+                    "TTL IBKR Bridge/ttl_ibkr_bridge.py",
+                    bridge_script,
+                )
+                archive.writestr(
+                    "TTL IBKR Bridge/requirements.txt",
+                    bridge_requirements,
+                )
+                archive.writestr(
+                    "TTL IBKR Bridge/run_bridge.bat",
+                    bridge_launcher,
+                )
+                for package_path, package_content in bridge_package_files:
+                    archive.writestr(
+                        f"TTL IBKR Bridge/{package_path}",
+                        package_content,
+                    )
+                archive.writestr(
+                    "TTL IBKR Bridge/config.json",
+                    json.dumps(bridge_config, ensure_ascii=False, indent=2).encode("utf-8"),
+                )
+                archive.writestr(
+                    "TTL IBKR Bridge/README.txt",
+                    readme.encode("utf-8"),
+                )
+
+            safe_name = "".join(
+                character
+                if character.isalnum() or character in {"-", "_"}
+                else "_"
+                for character in connection.connection_name
+            ).strip("_") or "connection"
+            return (
+                f"TTL_IBKR_Bridge_{safe_name}.zip",
+                archive_buffer.getvalue(),
+                "application/zip",
+            )
+
+        if connection.engine != "desktop_trading_engine":
+            raise ValueError("Provider connection does not belong to a supported bridge engine.")
+
+        bridge = configuration.get("bridge", {}) or {}
         if not isinstance(bridge, Mapping):
             raise ValueError("The Provider Connection bridge configuration is invalid.")
 
