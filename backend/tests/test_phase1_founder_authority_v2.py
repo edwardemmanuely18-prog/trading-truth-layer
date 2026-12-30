@@ -64,6 +64,10 @@ def test_elevated_action_matrix_is_explicit_and_complete():
     assert "effective_elevated_action(domain, action)" in resolver_source
     roles_source = _text(_tree("api/routes/roles_v2.py"))
     assert "require_supported_stored_elevated_permission" in roles_source
+    profile_architecture = _text(_tree("services/administration_v2/access_profiles.py"))
+    assert '"key": "verify"' in profile_architecture
+    assert '"verify": "Claim Operations verification requires a separately approved Verify grant' in profile_architecture
+    assert '"claim_operations": frozenset({"verify", "publish", "lock", "export"})' in catalog_source
     member_routes = _text(_tree("api/routes/members_v2.py"))
     assert "require_valid_elevated_permission(payload.domain, payload.action)" in member_routes
     guard_migration = (BACKEND / "sql" / "phase1ab" / "10_claim_verify_legacy_approve_insert_guard_v1.sql").read_text(encoding="utf-8")
