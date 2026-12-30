@@ -4,6 +4,12 @@ import { readFileSync } from "node:fs";
 const page = readFileSync("src/components/public-trust-layer/PublicationGovernanceWorkspace.tsx", "utf8");
 const reports = readFileSync("src/components/public-trust-layer/PTLReportPublicationWorkspace.tsx", "utf8");
 const api = readFileSync("src/lib/public-trust-layer-api.ts", "utf8");
+const verification = readFileSync("src/app/verify/report/[reportId]/page.tsx", "utf8");
+assert.match(verification, /src=\{\`\/api\/public\/verify\/report\/\$\{encodeURIComponent\(report\.report_id\)\}\/qr\`\}/);
+assert.doesNotMatch(verification, /Document access is not authorized/);
+assert.doesNotMatch(verification, /not permission to download/);
+assert.doesNotMatch(verification, /original report document is not made available/);
+
 
 assert.match(page, /Institutional profile &amp; recipients/);
 assert.match(page, /Report publication/);
