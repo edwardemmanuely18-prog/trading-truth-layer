@@ -54,9 +54,6 @@ from app.services.administration_v2.access_catalog import DOMAIN_KEYS
 router = APIRouter(prefix="/invites", tags=["invites"])
 workspace_invites_router = APIRouter(tags=["administration-v2-members"])
 
-_INVITE_ADMINISTER = require_v2_elevated_permission("administration", "administer")
-
-
 class WorkspaceInviteAccept(BaseModel):
     token: str
 
@@ -409,7 +406,6 @@ def create_workspace_invite_v2(
             "feature.administration.members.invite",
         )
     ),
-    _administer: V2WorkspaceAuthorization = Depends(_INVITE_ADMINISTER),
 ):
     _workspace_access_matches(workspace_id, access)
     _normalize_invite_request(payload)
@@ -626,7 +622,6 @@ def revoke_workspace_invite_v2(
             "administration:members",
         )
     ),
-    _administer: V2WorkspaceAuthorization = Depends(_INVITE_ADMINISTER),
 ):
     _workspace_access_matches(workspace_id, access)
     invite = (

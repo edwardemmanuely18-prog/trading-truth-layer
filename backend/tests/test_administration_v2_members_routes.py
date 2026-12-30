@@ -186,3 +186,26 @@ def test_revoked_membership_can_be_restored_only_by_accepting_a_fresh_invitation
     assert "'revoked_at',v_membership_revoked_at" in migration
     assert "updated_by_user_id=v_user_id" in migration
     assert "'seat_required',(NOT v_membership_exists OR v_membership_status='revoked')" in migration
+
+
+def test_workspace_owner_can_propose_and_revoke_invitation_without_elevated_administer():
+    from app.api.routes.invites import create_workspace_invite_v2, revoke_workspace_invite_v2
+
+    create_signature = inspect.signature(create_workspace_invite_v2)
+    revoke_signature = inspect.signature(revoke_workspace_invite_v2)
+    assert "access" in create_signature.parameters
+    assert "_invite_entitlement" in create_signature.parameters
+    assert "_administer" not in create_signature.parameters
+    assert "access" in revoke_signature.parameters
+    assert "_administer" not in revoke_signature.parameters
+
+    invites_source = inspect.getsource(__import__("app.api.routes.invites", fromlist=["x"]))
+    assert "_INVITE_ADMINISTER" not in invites_source
+    # The independent decision boundary remains a Roles V2 responsibility.
+    roles_source = (
+        Path(__file__).resolve().parents[1] / "app" / "api" / "routes" / "roles_v2.py"
+    ).read_text(encoding="utf-8")
+    assert "def _require_workspace_administrator_decision_authority" in roles_source
+    assert "Only an active Workspace Administrator with workspace-wide Administration Operating access may decide elevated permission requests." in roles_source
+    assert "_reject_self_or_beneficiary_decision" in roles_source
+
