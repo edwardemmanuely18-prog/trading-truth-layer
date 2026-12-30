@@ -22,8 +22,29 @@ BEGIN
      OR to_regclass('public.ttl_artifact_integrity_records_v2') IS NULL
      OR to_regclass('public.ttl_iis_report_artifacts_v2') IS NULL
      OR to_regclass('public.ttl_ptl_artifacts_v2') IS NULL
-     OR to_regclass('public.report_registry') IS NULL THEN
+     OR to_regclass('public.report_registry') IS NULL
+     OR to_regclass('public.v2_evidence_registry') IS NULL
+     OR to_regclass('public.ucs_claims') IS NULL
+     OR to_regclass('public.ucs_claim_snapshot_revisions') IS NULL
+     OR to_regclass('public.ucs_claim_snapshots') IS NULL
+     OR to_regclass('public.claim_schemas') IS NULL
+     OR to_regclass('public.claim_disputes') IS NULL
+     OR to_regclass('public.ucs_claim_governance_records') IS NULL THEN
     RAISE EXCEPTION 'TTL Batch 2.4.4-D5 stopped: one or more retained-storage source tables are missing';
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM pg_class c
+    WHERE c.oid IN (
+      'public.v2_evidence_registry'::regclass,
+      'public.ucs_claims'::regclass,
+      'public.ucs_claim_snapshot_revisions'::regclass,
+      'public.ucs_claim_snapshots'::regclass,
+      'public.claim_schemas'::regclass,
+      'public.claim_disputes'::regclass,
+      'public.ucs_claim_governance_records'::regclass
+    ) AND NOT c.relrowsecurity
+  ) THEN
+    RAISE EXCEPTION 'TTL Batch 2.4.4-D5 stopped: every new retained-content source must have RLS enabled';
   END IF;
   IF NOT EXISTS (
     SELECT 1 FROM pg_class c
@@ -159,7 +180,7 @@ GRANT EXECUTE ON FUNCTION public.ttl_entitlements_v22_feedback_retained_storage_
 
 UPDATE public.ttl_entitlement_resource_mappings_v2 m
 SET source_reference =
-  'TTL customer-retained-file gauge: unique shared AIV2 original CAS objects plus unlinked legacy IIS/PTL artifacts, retained Report Registry PDFs, and quarantined or retained Feedback Centre attachments. Internal canonical snapshots are excluded from the customer storage allowance; private attachment totals are returned only as a workspace-scoped aggregate. All sources are workspace scoped; linked legacy IIS/PTL rows are excluded to avoid double counting.'
+  'TTL product-wide workspace retained-content gauge: unique shared AIV2 original CAS objects, unlinked legacy IIS/PTL artifacts, retained Report Registry PDFs, retained/quarantined Feedback Centre attachments, canonical Evidence Registry payloads, canonical UCS claim definitions, immutable claim revisions, non-duplicated legacy snapshots, legacy ClaimSchema content, and claim governance/dispute narratives. Each relational source is workspace-filtered and protected by existing RLS. Derived projections, operational logs, templates, indexes and relation bloat are excluded.'
 FROM public.ttl_entitlement_definitions_v2 d
 WHERE d.entitlement_id=m.entitlement_id
   AND d.entitlement_key='quota.storage.bytes'
