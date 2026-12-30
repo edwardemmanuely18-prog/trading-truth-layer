@@ -85,7 +85,7 @@ def _rss_kib() -> int | None:
     return None
 
 
-def _log(stage: str, started: float, **fields: Any) -> None:
+def _log(stage: str, started: float, *, artifact_type: str = "PTL_ARTIFACT", **fields: Any) -> None:
     try:
         from time import perf_counter
         print(
@@ -93,7 +93,7 @@ def _log(stage: str, started: float, **fields: Any) -> None:
             {
                 "stage": stage,
                 "elapsed_ms": round((perf_counter() - started) * 1000.0, 3),
-                "artifact_type": "ALLOCATOR_DUE_DILIGENCE_REPORT",
+                "artifact_type": str(artifact_type).strip().upper(),
                 "rss_kib": _rss_kib(),
                 **fields,
             },
@@ -253,7 +253,7 @@ class _TTLDocument(BaseDocTemplate):
         page_width, page_height = A4
         canvas.setTitle(self._report_title)
         canvas.setAuthor("Trading Truth Layer")
-        canvas.setSubject("Internal allocator due-diligence preview")
+        canvas.setSubject("Internal PTL artifact preview")
         canvas.setStrokeColor(BORDER)
         canvas.setLineWidth(0.55)
         canvas.roundRect(6 * mm, 6 * mm, page_width - 12 * mm, page_height - 12 * mm, 2 * mm, stroke=1, fill=0)
@@ -300,8 +300,8 @@ class _TTLDocument(BaseDocTemplate):
         self.notify("TOCEntry", (level, label, self.page, key))
 
 
-class ReportLabAllocatorPDFRenderer:
-    """Render allocator due-diligence reports without Chromium or browser subprocesses."""
+class ReportLabPTLPDFRenderer:
+    """Render governed PTL artifacts without Chromium or browser subprocesses."""
 
     def render(
         self,
@@ -457,13 +457,13 @@ class ReportLabAllocatorPDFRenderer:
                 Paragraph(escape(verification_uri), styles["small"]),
             ])
 
-        _log("pdf.reportlab_story_build", started, section_count=len(document.sections), story_items=len(story))
+        _log("pdf.reportlab_story_build", started, artifact_type=document.metadata.report_type, section_count=len(document.sections), story_items=len(story))
         build_started = perf_counter()
         doc.multiBuild(story, maxPasses=3)
         pdf_bytes = buffer.getvalue()
         if not pdf_bytes.startswith(b"%PDF-"):
             raise RuntimeError("ReportLab did not produce a valid PDF")
-        _log("pdf.reportlab_pdf_emit", build_started, pdf_bytes=len(pdf_bytes))
+        _log("pdf.reportlab_pdf_emit", build_started, artifact_type=document.metadata.report_type, pdf_bytes=len(pdf_bytes))
         safe_report_id = "".join(ch for ch in document.metadata.report_id if ch.isalnum() or ch in "-_")[:80]
         filename = f"{safe_report_id or 'ttl-report'}_v{document.metadata.version}.pdf"
         try:
@@ -479,7 +479,7 @@ class ReportLabAllocatorPDFRenderer:
             renderer_version="1.0.0",
             engine_version=engine,
         )
-        _log("pdf.reportlab_renderer_total", started, pdf_bytes=len(pdf_bytes), byte_length=len(pdf_bytes))
+        _log("pdf.reportlab_renderer_total", started, artifact_type=document.metadata.report_type, pdf_bytes=len(pdf_bytes), byte_length=len(pdf_bytes))
         return artifact
 
     def render_with_verification(
@@ -757,4 +757,10 @@ class ReportLabAllocatorPDFRenderer:
         return output
 
 
-__all__ = ["ReportLabAllocatorPDFRenderer"]
+
+
+# Backward-compatible import name retained for existing allocator-specific callers.
+ReportLabAllocatorPDFRenderer = ReportLabPTLPDFRenderer
+
+
+__all__ = ["ReportLabPTLPDFRenderer", "ReportLabAllocatorPDFRenderer"]
