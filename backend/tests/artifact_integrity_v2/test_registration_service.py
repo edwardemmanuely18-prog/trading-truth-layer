@@ -221,7 +221,7 @@ def test_registration_preserves_signs_and_registers_in_caller_transaction(tmp_pa
 
 
 def test_registration_replay_is_idempotent_and_does_not_resign_or_insert(tmp_path, monkeypatch):
-    service, session, repository = _service(tmp_path)
+    service, session, repository = _service(tmp_path, monkeypatch=monkeypatch)
     first = service.register(_request())
     second = service.register(_request())
 
