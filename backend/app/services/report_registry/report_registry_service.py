@@ -30,6 +30,10 @@ from app.services.report_registry.urls import (
     build_private_report_verification_url,
     build_report_verification_url,
 )
+from app.services.report_registry.storage_quota import (
+    commit_report_pdf_storage,
+    reserve_report_pdf_storage,
+)
 
 
 # ==========================================================
@@ -143,50 +147,65 @@ class ReportRegistryService:
         has been successfully rendered.
         """
 
-        fingerprint = compute_report_hash(
-            pdf_bytes,
-        )
+        if not isinstance(pdf_bytes, bytes) or not pdf_bytes:
+            raise ValueError("pdf_bytes must be non-empty bytes")
 
-        stored = store_report(
-
+        storage_reservation = reserve_report_pdf_storage(
+            self.db,
+            workspace_id=reserved_report.workspace_id,
             report_id=reserved_report.report_id,
-
-            file_name=file_name,
-
             pdf_bytes=pdf_bytes,
-
+            actor_user_id=generated_by,
         )
+        if storage_reservation.get("reservation_status") != "reserved":
+            raise RuntimeError("report_storage_reservation_not_open")
 
-        reserved_report.storage_key = stored.storage_key
+        stored = None
+        commit_started = False
+        try:
+            fingerprint = compute_report_hash(pdf_bytes)
+            stored = store_report(
+                report_id=reserved_report.report_id,
+                file_name=file_name,
+                pdf_bytes=pdf_bytes,
+            )
 
-        reserved_report.file_name = stored.file_name
+            reserved_report.storage_key = stored.storage_key
+            reserved_report.file_name = stored.file_name
+            reserved_report.sha256 = fingerprint.sha256
+            reserved_report.file_size = fingerprint.file_size
+            reserved_report.metadata = {
+                **(reserved_report.metadata or {}),
+                **(metadata or {}),
+            }
+            reserved_report.status = ReportStatus.GENERATED
 
-        reserved_report.sha256 = fingerprint.sha256
-
-        reserved_report.file_size = fingerprint.file_size
-
-        reserved_report.metadata = {
-            **(reserved_report.metadata or {}),
-            **(metadata or {}),
-        }
-
-        reserved_report.status = (
-            ReportStatus.GENERATED
-        )
-
-        self.repository.create(
-
-            report=reserved_report,
-
-            report_title=report_title,
-
-            report_version=report_version,
-
-            claim_id=claim_id,
-
-            generated_by=generated_by,
-
-        )
+            self.repository.create(
+                report=reserved_report,
+                report_title=report_title,
+                report_version=report_version,
+                claim_id=claim_id,
+                generated_by=generated_by,
+                commit=False,
+            )
+            commit_report_pdf_storage(
+                self.db,
+                workspace_id=reserved_report.workspace_id,
+                report_id=reserved_report.report_id,
+                pdf_bytes=pdf_bytes,
+                reservation=storage_reservation,
+                actor_user_id=generated_by,
+            )
+            commit_started = True
+            self.db.commit()
+        except Exception:
+            self.db.rollback()
+            if stored is not None and not commit_started:
+                try:
+                    stored.absolute_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            raise
 
         return reserved_report
 

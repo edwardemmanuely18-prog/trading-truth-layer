@@ -46,6 +46,7 @@ class ReportRegistryRepository:
         report_version: str = "1.0",
         claim_id: int | None = None,
         generated_by: int | None = None,
+        commit: bool = True,
     ) -> ReportRegistry:
 
         record = ReportRegistry(
@@ -84,7 +85,10 @@ class ReportRegistryRepository:
             record,
         )
 
-        self.db.commit()
+        self.db.flush()
+
+        if commit:
+            self.db.commit()
 
         self.db.refresh(
             record,
