@@ -109,11 +109,12 @@ def get_workspace_settings_audit_page(
     page: int = 1,
     page_size: int = 20,
 ) -> dict[str, Any]:
-    """Return one bounded page of workspace Settings audit events.
+    """Return one bounded page of workspace Settings and Data Governance audit events.
 
-    The query is restricted to the exact workspace and Settings event family,
-    uses deterministic newest-first ordering, and returns pagination metadata.
-    Authorization and workspace RLS context must be established by the caller.
+    The query is restricted to the exact workspace and explicit Settings/Data
+    Governance event families, uses deterministic newest-first ordering, and
+    returns pagination metadata. Authorization and workspace RLS context must
+    be established by the caller.
     """
     page_number = int(page)
     size = int(page_size)
