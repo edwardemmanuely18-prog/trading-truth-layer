@@ -62,6 +62,7 @@ from app.services.reporting_v2.contracts.report_blocks import (
     SemanticCodeValue,
 )
 from app.services.reporting_v2.contracts.report_document import ReportDocument
+from app.services.reporting_v2.layouts import LAYOUTS
 from app.services.reporting_v2.contracts.report_metadata import ReportMetadata, ReportAudience, ReportClassification
 from app.services.reporting_v2.contracts.report_sections import ReportSection
 from app.services.public_trust_layer_v2.services.claim_analytical_report_modules import (
@@ -1928,7 +1929,7 @@ def _report_document(*, artifact_id: UUID, artifact_version: int, artifact_type:
         metadata=metadata,
         source_lineage=lineage,
         layout_id=layout_id,
-        layout_version="1.1.0",
+        layout_version=LAYOUTS[layout_id].layout_version,
         sections=tuple(sections),
         include_cover=True,
         include_contents=True,
