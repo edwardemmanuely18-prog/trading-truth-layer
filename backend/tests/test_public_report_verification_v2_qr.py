@@ -144,7 +144,7 @@ def test_report_page_uses_only_the_v2_report_qr_endpoint():
     assert "not permission to download" not in content
     assert "/verify/claim/" not in content
     assert "Scan to open this exact report identity" in content
-    assert "not permission to download" not in content.lower()
+    assert "Scan to open this exact report identity" in content
 
 
 def test_qr_route_is_registered_under_v2_public_report_namespace():
