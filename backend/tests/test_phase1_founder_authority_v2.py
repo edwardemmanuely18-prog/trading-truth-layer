@@ -52,10 +52,10 @@ def test_elevated_action_matrix_is_explicit_and_complete():
         "iis", "public_trust_layer", "administration",
     }
     all_actions = set().union(*matrix.values())
-    assert all_actions == {"approve", "publish", "lock", "export", "administer"}
+    assert all_actions == {"approve", "verify", "publish", "lock", "export", "administer"}
     assert "approve" not in matrix["trust_intelligence"]
     assert "administer" not in matrix["dashboard"]
-    assert "publish" in matrix["claim_operations"]
+    assert matrix["claim_operations"] == {"approve", "verify", "publish", "lock", "export"}
     # Administration authority must not mint an unrelated Billing V2 action.
     resolver = _text(_tree("services/authorization_v2/member_access_resolver.py"))
     assert '("administration", "administer")' not in resolver
@@ -126,7 +126,7 @@ def test_role_mutations_require_administer_and_elevated_approvals_require_design
 def test_claim_lifecycle_requires_base_resource_and_action_permissions():
     tree = _tree("api/routes/claim_operations_v2.py")
     for name, action in (
-        ("verify_ucs_claim", "_CLAIM_APPROVE_ACTION"),
+        ("verify_ucs_claim", "_CLAIM_VERIFY_ACTION"),
         ("publish_ucs_claim", "_CLAIM_PUBLISH_ACTION"),
         ("lock_ucs_claim", "_CLAIM_LOCK_ACTION"),
     ):
@@ -136,7 +136,7 @@ def test_claim_lifecycle_requires_base_resource_and_action_permissions():
         assert action in source
     lifecycle = _text(_function(tree, "start_ucs_claim_lifecycle_async"))
     assert "elevated_action" in lifecycle
-    assert "verify" in lifecycle and "approve" in lifecycle and "publish" in lifecycle and "lock" in lifecycle
+    assert '"verify": "verify"' in lifecycle and '"publish": "publish"' in lifecycle and '"lock": "lock"' in lifecycle
 
 
 def test_iis_decisions_admin_and_export_keep_existing_case_controls():
