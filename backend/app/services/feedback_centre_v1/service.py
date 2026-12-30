@@ -1015,21 +1015,16 @@ def confirm_customer_feedback_attachment(
             "retention_expires_at": attachment.retention_expires_at,
         }
     except FeedbackAttachmentInfected as scan_exc:
-        try:
-            storage.delete_all_versions(quarantine_key)
-        except Exception as cleanup_exc:
-            # The flushed QUARANTINED record is now the retained-byte source.
-            # Release the temporary hold in this same transaction so the gauge
-            # counts the object exactly once.
-            release_storage_bytes(
-                db,
-                workspace_id=workspace_id,
-                byte_length=int(attachment.byte_length),
-                idempotency_key=reservation_args["idempotency_key"],
-                operation_key=reservation_args["operation_key"],
-                operation_reference=reservation_args["operation_reference"],
-                actor_user_id=user_id,
-            )
+        cleanup_errors: list[Exception] = []
+        for cleanup_key in (quarantine_key, clean_key):
+            try:
+                storage.delete_all_versions(cleanup_key)
+            except Exception as cleanup_exc:
+                cleanup_errors.append(cleanup_exc)
+        if cleanup_errors:
+            # Keep the reservation open while either provider key may still
+            # contain bytes. The durable QUARANTINED row remains the source
+            # gauge, and the open reservation is a conservative cleanup hold.
             log_audit_event(
                 db,
                 event_type="FEEDBACK_ATTACHMENT_CLEANUP_PENDING",
@@ -1037,13 +1032,16 @@ def confirm_customer_feedback_attachment(
                 entity_id=str(attachment_id),
                 actor_id=str(user_id),
                 workspace_id=str(workspace_id),
-                metadata={"reason_code": "MALWARE_REJECTION_STORAGE_DELETE_FAILED"},
+                metadata={
+                    "reason_code": "MALWARE_REJECTION_STORAGE_DELETE_FAILED",
+                    "failed_key_count": len(cleanup_errors),
+                },
                 commit=False,
             )
             db.commit()
             raise FeedbackAttachmentStorageError(
                 "FEEDBACK_ATTACHMENT_CLEANUP_PENDING"
-            ) from cleanup_exc
+            ) from cleanup_errors[0]
         attachment.scan_status = "REJECTED"
         attachment.uploaded_at = now
         attachment.opaque_storage_key = quarantine_key
@@ -1071,18 +1069,13 @@ def confirm_customer_feedback_attachment(
         db.commit()
         raise
     except (FeedbackAttachmentScanError, FeedbackAttachmentValidationError) as scan_exc:
-        try:
-            storage.delete_all_versions(quarantine_key)
-        except Exception as cleanup_exc:
-            release_storage_bytes(
-                db,
-                workspace_id=workspace_id,
-                byte_length=int(attachment.byte_length),
-                idempotency_key=reservation_args["idempotency_key"],
-                operation_key=reservation_args["operation_key"],
-                operation_reference=reservation_args["operation_reference"],
-                actor_user_id=user_id,
-            )
+        cleanup_errors: list[Exception] = []
+        for cleanup_key in (quarantine_key, clean_key):
+            try:
+                storage.delete_all_versions(cleanup_key)
+            except Exception as cleanup_exc:
+                cleanup_errors.append(cleanup_exc)
+        if cleanup_errors:
             log_audit_event(
                 db,
                 event_type="FEEDBACK_ATTACHMENT_CLEANUP_PENDING",
@@ -1090,13 +1083,16 @@ def confirm_customer_feedback_attachment(
                 entity_id=str(attachment_id),
                 actor_id=str(user_id),
                 workspace_id=str(workspace_id),
-                metadata={"reason_code": "SCANNER_FAILURE_STORAGE_DELETE_FAILED"},
+                metadata={
+                    "reason_code": "SCANNER_FAILURE_STORAGE_DELETE_FAILED",
+                    "failed_key_count": len(cleanup_errors),
+                },
                 commit=False,
             )
             db.commit()
             raise FeedbackAttachmentStorageError(
                 "FEEDBACK_ATTACHMENT_CLEANUP_PENDING"
-            ) from cleanup_exc
+            ) from cleanup_errors[0]
         attachment.scan_status = "ERROR"
         attachment.uploaded_at = now
         attachment.storage_version_id = None
@@ -1128,10 +1124,13 @@ def confirm_customer_feedback_attachment(
         # Successful deletion releases the reservation; uncertain deletion
         # preserves the on-disk object and the pending quota hold.
         db.rollback()
-        try:
-            storage.delete_all_versions(quarantine_key)
-            storage.delete_all_versions(clean_key)
-        except Exception as cleanup_exc:
+        cleanup_errors: list[Exception] = []
+        for cleanup_key in (quarantine_key, clean_key):
+            try:
+                storage.delete_all_versions(cleanup_key)
+            except Exception as cleanup_exc:
+                cleanup_errors.append(cleanup_exc)
+        if cleanup_errors:
             set_rls_feedback_context(db, attachment_scan_access=True)
             retained = (
                 db.query(FeedbackAttachmentV1)
@@ -1190,7 +1189,7 @@ def confirm_customer_feedback_attachment(
                 db.commit()
             raise FeedbackAttachmentStorageError(
                 "FEEDBACK_ATTACHMENT_CLEANUP_PENDING"
-            ) from cleanup_exc
+            ) from cleanup_errors[0]
 
         set_rls_feedback_context(db, attachment_scan_access=True)
         failed = (
@@ -1456,21 +1455,73 @@ def delete_expired_feedback_attachment_intents(
     )
     cleaned = 0
     failed = 0
+    from app.services.entitlements_v2.storage import release_storage_bytes
+
     for row in rows:
-        try:
-            if row.scan_status != "EXPIRED":
-                storage.delete_all_versions(row.opaque_storage_key)
-                if row.opaque_storage_key.startswith("feedback/quarantine/"):
-                    clean_key = row.opaque_storage_key.replace(
-                        "feedback/quarantine/", "feedback/clean/", 1
-                    )
-                    storage.delete_all_versions(clean_key)
-                row.scan_status = "EXPIRED"
-                row.storage_version_id = None
-                row.retention_state = "UNSET"
-                cleaned += 1
-        except Exception:
+        # Quarantine and clean are separate provider keys. Attempt both even
+        # when the first deletion fails; only mark EXPIRED after both succeed.
+        if row.opaque_storage_key.startswith("feedback/quarantine/"):
+            quarantine_key = row.opaque_storage_key
+            clean_key = row.opaque_storage_key.replace(
+                "feedback/quarantine/", "feedback/clean/", 1
+            )
+        elif row.opaque_storage_key.startswith("feedback/clean/"):
+            clean_key = row.opaque_storage_key
+            quarantine_key = row.opaque_storage_key.replace(
+                "feedback/clean/", "feedback/quarantine/", 1
+            )
+        else:
             failed += 1
+            continue
+
+        cleanup_errors: list[Exception] = []
+        for cleanup_key in (quarantine_key, clean_key):
+            try:
+                storage.delete_all_versions(cleanup_key)
+            except Exception as cleanup_exc:
+                cleanup_errors.append(cleanup_exc)
+
+        if cleanup_errors:
+            failed += 1
+            log_audit_event(
+                db,
+                event_type="FEEDBACK_ATTACHMENT_CLEANUP_PENDING",
+                entity_type="feedback_attachment",
+                entity_id=str(row.attachment_id),
+                actor_id="SYSTEM",
+                workspace_id=str(row.workspace_id),
+                metadata={
+                    "reason_code": "EXPIRED_INTENT_STORAGE_DELETE_FAILED",
+                    "failed_key_count": len(cleanup_errors),
+                },
+                commit=False,
+            )
+            continue
+
+        row.scan_status = "EXPIRED"
+        row.storage_version_id = None
+        row.retention_state = "UNSET"
+        cleaned += 1
+
+        # A platform cleanup session may not carry a workspace scope and must
+        # never manufacture one. Release only when the current transaction is
+        # already bound to this exact verified workspace and an authenticated
+        # user; otherwise the existing short reservation TTL remains the
+        # bounded cleanup hold and expires naturally.
+        current_scope = context_values(db)
+        if (
+            current_scope.get("workspace_id") == str(row.workspace_id)
+            and current_scope.get("user_id")
+        ):
+            release_storage_bytes(
+                db,
+                workspace_id=row.workspace_id,
+                byte_length=int(row.byte_length),
+                idempotency_key=f"feedback-attachment:{row.attachment_id}",
+                operation_key="feedback.attachment.retained_upload",
+                operation_reference=str(row.attachment_id),
+                actor_user_id=int(current_scope["user_id"]),
+            )
     db.commit()
     return {"cleaned": cleaned, "failed": failed}
 
