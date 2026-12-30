@@ -351,11 +351,11 @@ BEGIN
        OR NEW.effective_at IS DISTINCT FROM OLD.effective_at
        OR NEW.revoked_at IS DISTINCT FROM OLD.revoked_at
        OR NEW.revocation_reason IS DISTINCT FROM OLD.revocation_reason
-       OR NEW.status <> CASE
-            WHEN OLD.approved_by_user_id IS NOT NULL AND OLD.granted_by_user_id IS NOT NULL
-              THEN 'active'
-            ELSE 'pending_approval'
-          END
+       OR (
+            (OLD.approved_by_user_id IS NOT NULL AND OLD.granted_by_user_id IS NOT NULL AND NEW.status <> 'active')
+            OR
+            ((OLD.approved_by_user_id IS NULL OR OLD.granted_by_user_id IS NULL) AND NEW.status <> 'pending_approval')
+          )
        OR NOT v_administer_authorized THEN
       RAISE EXCEPTION 'ELEVATED_PERMISSION_REACTIVATION_REQUIRES_GOVERNED_MEMBERSHIP_LIFECYCLE'
         USING ERRCODE='42501';
