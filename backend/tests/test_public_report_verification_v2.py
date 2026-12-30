@@ -118,6 +118,26 @@ def test_public_summary_rejects_internal_preview_and_document_access_boilerplate
             validate_public_report_summary(summary)
 
 
+def test_register_public_report_rejects_internal_access_boilerplate_before_persistence():
+    session = _workspace_session()
+    with pytest.raises(PublicReportSummaryDisclosureError):
+        service.register_public_report_v2(
+            session,
+            workspace_id=12,
+            actor_user_id=5,
+            integrity_artifact_id=UUID("b33b71cc-7c84-461a-9994-bf4a05fc6e59"),
+            integrity_artifact_version=1,
+            source_classification="INTERNAL",
+            report_type="ALLOCATOR_DUE_DILIGENCE_REPORT",
+            report_title="Allocator due-diligence report",
+            public_summary=(
+                "Confidential source documents, underlying evidence and internal assessments "
+                "are excluded from this publication. Access to those materials remains separately governed."
+            ),
+        )
+    assert session.inserted == []
+
+
 def test_public_verification_is_disabled_by_default(monkeypatch):
     monkeypatch.delenv("TTL_ARTIFACT_PUBLIC_VERIFICATION_V2_MODE", raising=False)
     monkeypatch.delenv("TTL_PUBLIC_REPORT_VERIFICATION_V2_MODE", raising=False)
