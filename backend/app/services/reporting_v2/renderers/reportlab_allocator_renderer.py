@@ -526,7 +526,7 @@ class ReportLabPTLPDFRenderer:
             if section.page_break_before:
                 story.append(_ClaimHeaderMarker(doc, None))
                 story.append(PageBreak())
-            is_claim_chapter = section.section_id.startswith("claim_") and section.section_id.endswith("_claim_identity")
+            is_claim_chapter = section.section_id.startswith("claim_") and section.section_id.endswith("_identity")
             if is_claim_chapter:
                 story.append(_ClaimHeaderMarker(doc, section.title))
             elif section.section_id.startswith(("profile_", "subject_relationship")):
