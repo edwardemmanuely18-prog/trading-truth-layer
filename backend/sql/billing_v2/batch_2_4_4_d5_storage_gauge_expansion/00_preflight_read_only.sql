@@ -83,26 +83,28 @@ FROM pg_roles r
 WHERE r.rolname IN ('neondb_owner','ttl_app_runtime')
 ORDER BY r.rolname;
 
-SELECT count(*) AS workspace_report_registry_rows,
-       COALESCE(sum(file_size),0) AS workspace_report_registry_bytes
+SELECT workspace_id, count(*) AS report_registry_rows,
+       COALESCE(sum(file_size),0) AS report_registry_bytes
 FROM public.report_registry
-WHERE workspace_id=1
-  AND NULLIF(BTRIM(storage_key),'') IS NOT NULL
-  AND COALESCE(file_size,0)>0;
+WHERE NULLIF(BTRIM(storage_key),'') IS NOT NULL
+  AND COALESCE(file_size,0)>0
+GROUP BY workspace_id
+ORDER BY workspace_id;
 
-SELECT 'iis' AS source,
+SELECT workspace_id, 'iis' AS source,
        count(*) AS total_rows,
        count(*) FILTER (WHERE integrity_artifact_id IS NULL) AS unlinked_legacy_rows,
        COALESCE(sum(byte_length) FILTER (WHERE integrity_artifact_id IS NULL),0) AS unlinked_legacy_bytes
 FROM public.ttl_iis_report_artifacts_v2
-WHERE workspace_id=1
+GROUP BY workspace_id
 UNION ALL
-SELECT 'ptl',
+SELECT workspace_id, 'ptl',
        count(*),
        count(*) FILTER (WHERE integrity_artifact_id IS NULL),
        COALESCE(sum(byte_length) FILTER (WHERE integrity_artifact_id IS NULL),0)
 FROM public.ttl_ptl_artifacts_v2
-WHERE workspace_id=1;
+GROUP BY workspace_id
+ORDER BY workspace_id, source;
 
 WITH counted_snapshots AS (
   SELECT workspace_id, claim_id, version_number, bundle_json
@@ -184,11 +186,10 @@ SELECT workspace_id, 'claim_governance_not_embedded', count(*),
          + COALESCE(pg_column_size(outcome),0)
          + COALESCE(pg_column_size(payload_json),0)),0)
 FROM unembedded_governance GROUP BY workspace_id;
-SELECT scan_status,retention_state,count(*) AS records,
+SELECT workspace_id, scan_status, retention_state,count(*) AS records,
        COALESCE(sum(byte_length),0) AS declared_bytes
 FROM public.ttl_feedback_attachments_v1
-WHERE workspace_id=1
-GROUP BY scan_status,retention_state
-ORDER BY scan_status,retention_state;
+GROUP BY workspace_id,scan_status,retention_state
+ORDER BY workspace_id,scan_status,retention_state;
 
 COMMIT;
