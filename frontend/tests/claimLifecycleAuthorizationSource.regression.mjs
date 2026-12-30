@@ -9,6 +9,7 @@ assert.match(helper, /claims\.manage/);
 assert.match(helper, /resource_domain_access/);
 assert.match(helper, /resource_scoped_actions/);
 assert.match(helper, /elevated_actions/);
+assert.match(helper, /verify: "verify"/);
 assert.match(helper, /no_access/);
 
 assert.match(component, /getWorkspaceAuthorizationV2\(workspaceId\)/);
