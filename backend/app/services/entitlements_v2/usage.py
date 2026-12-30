@@ -91,53 +91,19 @@ _CAPACITY_ACTIVE_BROKER_ACCOUNTS_SQL = text(
 # function because their forced RLS policy intentionally hides other submitters'
 # private attachment metadata from ordinary workspace readers. Report Registry
 # rows represent separate local report files and remain counted through revoke.
+# Retained customer files are measured from durable file registries. The
+# AIV2 byte_length represents the original customer artifact; its canonical
+# snapshot is an internal integrity sidecar, not charged to plan storage.
+# Legacy IIS/PTL artifacts count only while unlinked to AIV2. Feedback Centre
+# attachments are aggregated by a workspace-context-checked SECURITY DEFINER
+# function because forced RLS intentionally hides other users' private files.
 _CAPACITY_RETAINED_STORAGE_BYTES_SQL = text(
     """
     SELECT
       COALESCE((
-        SELECT SUM(stored.byte_length)::numeric
-        FROM (
-          SELECT
-            objects.storage_provider,
-            objects.storage_key,
-            objects.storage_version_id,
-            max(objects.byte_length)::numeric AS byte_length
-          FROM (
-            SELECT
-              r.storage_provider,
-              r.storage_key,
-              r.storage_version_id,
-              r.byte_length::numeric AS byte_length
-            FROM public.ttl_artifact_integrity_records_v2 AS r
-            WHERE r.workspace_id = :workspace_id
-
-            UNION ALL
-
-            SELECT
-              r.manifest_json #>> '{canonical_snapshot,storage_reference,provider}' AS storage_provider,
-              r.manifest_json #>> '{canonical_snapshot,storage_reference,key}' AS storage_key,
-              r.manifest_json #>> '{canonical_snapshot,storage_reference,version_id}' AS storage_version_id,
-              NULLIF(
-                r.producer_metadata_json->>'_integrity_canonical_snapshot_byte_length',
-                ''
-              )::numeric AS byte_length
-            FROM public.ttl_artifact_integrity_records_v2 AS r
-            WHERE r.workspace_id = :workspace_id
-              AND r.manifest_json ? 'canonical_snapshot'
-              AND NULLIF(
-                r.producer_metadata_json->>'_integrity_canonical_snapshot_byte_length',
-                ''
-              ) IS NOT NULL
-          ) AS objects
-          WHERE objects.storage_provider IS NOT NULL
-            AND objects.storage_key IS NOT NULL
-            AND objects.storage_version_id IS NOT NULL
-            AND objects.byte_length IS NOT NULL
-          GROUP BY
-            objects.storage_provider,
-            objects.storage_key,
-            objects.storage_version_id
-        ) AS stored
+        SELECT SUM(r.byte_length)::numeric
+        FROM public.ttl_artifact_integrity_records_v2 AS r
+        WHERE r.workspace_id = :workspace_id
       ), 0)
       + COALESCE((
         SELECT SUM(i.byte_length)::numeric
