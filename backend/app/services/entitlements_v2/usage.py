@@ -85,16 +85,25 @@ _CAPACITY_ACTIVE_BROKER_ACCOUNTS_SQL = text(
     """
 )
 
-# Retained storage is measured from the authoritative immutable artifact registry.
-# Legacy PTL and IIS artifact rows are included only when they have not yet been
-# linked to the shared registry, avoiding double-counting migrated artifacts.
+# Customer storage is measured as a workspace-scoped retained-file gauge.
+# Include immutable AIV2 original CAS objects, only unlinked legacy IIS/PTL rows,
+# retained legacy Report Registry PDFs, and retained/quarantined feedback uploads.
+# Canonical snapshots are internal integrity sidecars and excluded from quota.
 _CAPACITY_RETAINED_STORAGE_BYTES_SQL = text(
     """
     SELECT
       COALESCE((
-        SELECT SUM(r.byte_length)::numeric
-        FROM public.ttl_artifact_integrity_records_v2 AS r
-        WHERE r.workspace_id = :workspace_id
+        SELECT SUM(stored.byte_length)::numeric
+        FROM (
+          SELECT
+            r.storage_provider,
+            r.storage_key,
+            r.storage_version_id,
+            max(r.byte_length)::numeric AS byte_length
+          FROM public.ttl_artifact_integrity_records_v2 AS r
+          WHERE r.workspace_id = :workspace_id
+          GROUP BY r.storage_provider, r.storage_key, r.storage_version_id
+        ) AS stored
       ), 0)
       + COALESCE((
         SELECT SUM(i.byte_length)::numeric
@@ -107,6 +116,18 @@ _CAPACITY_RETAINED_STORAGE_BYTES_SQL = text(
         FROM public.ttl_ptl_artifacts_v2 AS p
         WHERE p.workspace_id = :workspace_id
           AND p.integrity_artifact_id IS NULL
+      ), 0)
+      + COALESCE((
+        SELECT public.ttl_entitlements_v22_feedback_retained_storage_bytes(
+          :workspace_id
+        )::numeric
+      ), 0)
+      + COALESCE((
+        SELECT SUM(r.file_size)::numeric
+        FROM public.report_registry AS r
+        WHERE r.workspace_id = :workspace_id
+          AND NULLIF(BTRIM(r.storage_key), '') IS NOT NULL
+          AND COALESCE(r.file_size, 0) > 0
       ), 0)
     """
 )
@@ -1058,7 +1079,13 @@ def commit_quota_reservation(
     if current_window_start != reservation["window_start"] or current_window_end != reservation["window_end"]:
         raise UsageReservationError("reservation_window_is_stale")
     event_id: str | None = None
-    if window_type == "capacity":
+    if window_type == "capacity" or (
+        window_type == "gauge" and reservation["quota_key"] == "quota.storage.bytes"
+    ):
+        # Retained storage is a gauge: its source registry is authoritative.
+        # After the producer has written the retained row, remeasure it in
+        # this transaction and finalize the reservation without fabricating a
+        # metered usage event in ttl_usage_events_v2.
         used = _measure_capacity(
             db,
             workspace_id=workspace_id,

@@ -130,9 +130,10 @@ PROVIDER_DISPATCH_ENTITLEMENT_RESOURCE_MAPPINGS: dict[str, tuple[str, str]] = {
 }
 
 
-# Storage is a current retained-byte gauge, not an event-ledger approximation.
-# The authoritative source is the shared immutable Artifact Integrity registry;
-# unlinked legacy PTL/IIS artifacts are included until migrated to that registry.
+# Storage is a current customer-retained-file gauge, not an event-ledger
+# approximation. It includes shared immutable AIV2 originals, unlinked legacy
+# PTL/IIS artifacts, Report Registry PDFs and retained Feedback Centre uploads.
+# Internal canonical snapshots are excluded from the customer storage allowance.
 STORAGE_BYTES_ENTITLEMENT_RESOURCE_MAPPINGS: dict[str, tuple[str, str]] = {
     "quota.storage.bytes": (
         "operation", "ttl_artifact_integrity_records_v2.retained_workspace_bytes"

@@ -63,7 +63,7 @@ const DOMAIN_LABELS: Record<string, string> = {
 
 const QUOTA_LABELS: Record<string, string> = {
   "quota.accounts": "Connected accounts",
-  "quota.api_requests.monthly": "API requests",
+  "quota.api_requests.monthly": "External API requests",
   "quota.claims.monthly": "Claims",
   "quota.external_requests.monthly": "External requests",
   "quota.iean.external_requests.monthly": "IEAN external requests",
@@ -83,9 +83,15 @@ function formatQuotaValue(value: unknown, key: string, unitLabel?: string | null
   const numeric = Number(value);
   if (!Number.isFinite(numeric)) return String(value ?? "—");
   if (key === "quota.storage.bytes") {
+    const kib = numeric / 1024;
+    const mib = numeric / (1024 ** 2);
     const gib = numeric / (1024 ** 3);
-    if (gib >= 1024) return `${(gib / 1024).toFixed(1)} TB`;
-    return `${gib.toFixed(gib >= 100 ? 0 : 1)} GB`;
+    const tib = numeric / (1024 ** 4);
+    if (tib >= 1) return `${tib.toFixed(tib >= 100 ? 0 : 1)} TB`;
+    if (gib >= 1) return `${gib.toFixed(gib >= 100 ? 0 : 1)} GB`;
+    if (mib >= 1) return `${mib.toFixed(mib >= 100 ? 0 : 1)} MB`;
+    if (kib >= 1) return `${kib.toFixed(kib >= 100 ? 0 : 1)} KB`;
+    return `${new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 }).format(numeric)} bytes`;
   }
   const formatted = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 }).format(numeric);
   return unitLabel ? `${formatted} ${unitLabel}` : formatted;
