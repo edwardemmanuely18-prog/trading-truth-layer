@@ -24,6 +24,8 @@ on:
       - "backend/app/services/authorization_v2/member_access_resolver.py"
       - "backend/tests/test_administration_v2_*.py"
       - "frontend/src/app/workspace/[workspaceId]/members/page.tsx"
+      - "frontend/src/lib/member-governance-presentation.ts"
+      - "frontend/tests/memberGovernanceColumnPresentation.regression.mjs"
       - "frontend/src/app/workspace/[workspaceId]/roles/page.tsx"
       - "frontend/src/lib/workspace-access-messaging.ts"
       - "frontend/tests/membersInvitationPrerequisite.regression.mjs"
@@ -98,6 +100,8 @@ jobs:
         run: node tests/rolesArchivedProfiles.regression.mjs
       - name: Test member invitation prerequisites and error messaging
         run: node tests/membersInvitationPrerequisite.regression.mjs
+      - name: Test Members governance column presentation and authorization boundary
+        run: node tests/memberGovernanceColumnPresentation.regression.mjs
       - name: Test platform owner control centre security and read-only views
         run: node tests/platformOwnerControlCentre.source.regression.mjs
       - name: Lint updated access governance screens and API
