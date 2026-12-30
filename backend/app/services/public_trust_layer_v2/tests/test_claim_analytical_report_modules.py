@@ -137,7 +137,7 @@ def test_cei_withholds_analytical_output_when_current_hash_does_not_match() -> N
     overview = next(section for section in sections if section.section_id.endswith("_overview"))
     availability = next(block for block in overview.blocks if isinstance(block, CalloutBlock))
     assert availability.title == "CEI source availability: No current hash-matched snapshot available"
-    assert "historic or draft CEI data is not substituted" in availability.text
+    assert "No historic or differently versioned CEI data is substituted." in availability.text
 
 
 def test_cei_preserves_provisional_alignment_and_distinct_source_categories() -> None:
