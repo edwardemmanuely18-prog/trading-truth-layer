@@ -320,7 +320,9 @@ export default function GatewayProviderConnectionNewPage() {
         "tws",
         "trader_workstation",
     ].includes(normalizedProvider);
-    const isPairedIbkr = isIbkrProvider && !String(credentials.host ?? "").trim();function showFeedback(
+    const isPairedIbkr = isIbkrProvider && !String(credentials.host ?? "").trim();
+
+    function showFeedback(
         state: "idle" | "working" | "success" | "error",
         message: string,
     ) {
@@ -787,15 +789,19 @@ export default function GatewayProviderConnectionNewPage() {
 
             setWorkflowState("created");
 
+            // The backend is authoritative: an environment-backed IBKR_HOST
+            // or credential reference may keep this connection on direct mode
+            // even when the browser host field is empty.
+            const responseIsPairedIbkr = response.bridge_mode === "paired_https";
             showFeedback(
                 "success",
-                isPairedIbkr
+                responseIsPairedIbkr
                     ? `Gateway connection "${response.connection_name}" created. Download and run the TTL IBKR Bridge, then verify the saved connection.`
                     : `Gateway provider connection "${response.connection_name}" created successfully.`,
             );
 
             router.push(
-                isPairedIbkr
+                responseIsPairedIbkr
                     ? `/workspace/${workspaceId}/provider-connections/${encodeURIComponent(response.id)}`
                     : `/workspace/${workspaceId}/provider-connections`,
             );
