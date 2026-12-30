@@ -136,7 +136,11 @@ def test_store_authenticates_connection_scoped_token_and_workspace(monkeypatch):
     assert db.commits == 1
     assert db.rollbacks == 0
 
-    wrong_token, wrong_token_db, _ = _store(monkeypatch, token="another-token-that-is-also-long-enough")
+    wrong_token, wrong_token_db, _ = _store(
+        monkeypatch,
+        record=_record(),
+        token="another-token-that-is-also-long-enough",
+    )
     with pytest.raises(bridge.IBKRBridgeAuthorizationError):
         wrong_token.mutate(lambda *_args: (None, False))
     assert wrong_token_db.rollbacks == 1
