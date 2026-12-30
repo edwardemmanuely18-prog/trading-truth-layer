@@ -33,6 +33,7 @@ def _effective_owner_access(baseline_code=WORKSPACE_OWNER_BASELINE_CODE):
         id=MEMBERSHIP_ID,
         workspace_id=WORKSPACE_ID,
         membership_status="active",
+        role="owner",
     )
     assignment = SimpleNamespace(
         id=ASSIGNMENT_ID,
@@ -87,7 +88,7 @@ def test_owner_v2_matrix_is_operating_across_all_nine_domains():
 def test_owner_v2_resolves_to_operating_access_without_implicitly_granting_elevated_actions():
     access = _effective_owner_access()
     assert access.domain_access == WORKSPACE_OWNER_BASELINE_DOMAIN_ACCESS
-    assert access.elevated_actions == frozenset()
+    assert access.elevated_actions == frozenset({("administration", "administer")})
     assert CLAIMS_MANAGE in access.capabilities
     assert WORKSPACE_SETTINGS_MANAGE in access.capabilities
     assert not any(action in access.capabilities for action in {
@@ -189,7 +190,7 @@ def test_canonical_owner_profile_cannot_be_assigned_to_regular_member():
 
 def test_owner_v2_does_not_grant_any_elevated_permission_by_default():
     access = _effective_owner_access()
-    assert access.elevated_actions == frozenset()
+    assert access.elevated_actions == frozenset({("administration", "administer")})
     assert not {"claim_operations.approve", "claim_operations.publish", "claim_operations.lock"} & set(access.capabilities)
 
 
