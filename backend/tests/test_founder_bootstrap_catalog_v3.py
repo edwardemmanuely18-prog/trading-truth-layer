@@ -67,6 +67,14 @@ def test_fresh_install_sql_does_not_enable_founder_bootstrap_creation():
     assert "trg_ttl_phase1ab_founder_bootstrap_immutable_v2" in seed
 
 
+def test_preflight_distinguishes_the_verify_catalogue_from_historical_approve_manifest():
+    preflight = (SQL / "03_founder_bootstrap_catalog_v3_preflight_read_only.sql").read_text(encoding="utf-8")
+    assert "9581e3e2965e7fd0d8cacd4cbd810ee9cdfba262ffd743a01c93fb2bf975ba42" in preflight
+    assert "CURRENT_22_PAIR_POLICY_VERIFY" in preflight
+    assert "088203f5b9941f6dfb8f424c5b0a75f9fb00b650d73b28edef1acf47b88c22ab" in preflight
+    assert "HISTORICAL_22_PAIR_POLICY_LEGACY_APPROVE" in preflight
+
+
 def test_forward_retirement_is_non_destructive_and_closes_bootstrap_insert():
     migration = (SQL / "06_retire_founder_bootstrap_preserve_history_v1.sql").read_text(encoding="utf-8")
     assert "DROP POLICY IF EXISTS ttl_phase1ab_founder_bootstrap_insert_v2" in migration
