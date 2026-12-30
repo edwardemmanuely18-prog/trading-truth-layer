@@ -21,7 +21,8 @@ SELECT tablename,policyname,cmd,roles,
            AND position('founder_bootstrap_id' IN COALESCE(with_check,''))>0
            AND position('founder_bootstrap_v1' IN COALESCE(with_check,''))=0 THEN 'RETIREMENT_POLICY'
          WHEN position('177b7eceabb1202d4c04c345e78d4e348cec333f65a769c8dcb2bf17eb78f4c0' IN COALESCE(with_check,''))>0 THEN 'LEGACY_20_PAIR_POLICY'
-         WHEN position('088203f5b9941f6dfb8f424c5b0a75f9fb00b650d73b28edef1acf47b88c22ab' IN COALESCE(with_check,''))>0 THEN 'CURRENT_22_PAIR_POLICY'
+         WHEN position('9581e3e2965e7fd0d8cacd4cbd810ee9cdfba262ffd743a01c93fb2bf975ba42' IN COALESCE(with_check,''))>0 THEN 'CURRENT_22_PAIR_POLICY_VERIFY'
+         WHEN position('088203f5b9941f6dfb8f424c5b0a75f9fb00b650d73b28edef1acf47b88c22ab' IN COALESCE(with_check,''))>0 THEN 'HISTORICAL_22_PAIR_POLICY_LEGACY_APPROVE'
          ELSE 'UNRECOGNIZED_POLICY — REVIEW'
        END AS policy_state
 FROM pg_policies
