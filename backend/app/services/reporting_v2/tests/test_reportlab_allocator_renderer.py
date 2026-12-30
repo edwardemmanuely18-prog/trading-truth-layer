@@ -224,3 +224,23 @@ def test_native_ptl_renderer_preserves_all_verification_qr_presentations(
     assert artifact.sha256
     assert artifact.byte_length == len(artifact.content)
 
+
+
+def test_renderer_value_formatter_humanizes_statuses_and_timestamps_without_inventing_timezone():
+    from app.services.reporting_v2.renderers.reportlab_allocator_renderer import _value_text
+
+    rendered = _value_text({
+        "observed_start": "2026-10-21T04:28:00Z",
+        "observed_end": "2026-10-21T11:28:00Z",
+        "provenance_status": "CURRENT_HASH_MATCH",
+        "source_reference": "CLAIM_SOURCE_059_V1",
+    })
+
+    assert "21 October 2026, 04:28:00 UTC" in rendered
+    assert "21 October 2026, 11:28:00 UTC" in rendered
+    assert "Current source hash verified" in rendered
+    assert "CLAIM_SOURCE_059_V1" in rendered
+    assert "{" not in rendered and "}" not in rendered
+
+    assert _value_text("2026-10-21T04:28:00") == "Timezone not provided by source"
+    assert _value_text("NO_CURRENT_HASH_MATCH") == "No current hash-matched snapshot available"

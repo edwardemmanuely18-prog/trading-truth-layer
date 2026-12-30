@@ -7,6 +7,7 @@ or treats missing projection rows as negative findings.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from datetime import datetime
 import re
 from typing import Any
 
@@ -17,6 +18,7 @@ from app.services.reporting_v2.contracts.report_blocks import (
     TableBlock,
 )
 from app.services.reporting_v2.contracts.report_sections import ReportSection
+from app.services.reporting_v2.presentation import format_semantic_label, format_timestamp
 
 
 # The module registry is deliberately explicit: every canonical claim type has a
@@ -25,13 +27,13 @@ from app.services.reporting_v2.contracts.report_sections import ReportSection
 CLAIM_ANALYTICAL_MODULES: dict[str, dict[str, Any]] = {
     "IDENTITY": {
         "title": "Identity and Legal Existence Analysis",
-        "focus": "identity representation, legal identifiers, subject consistency and evidence-backed relationships",
+        "focus": "identity representation, legal identifiers, subject consistency and registry-linked source-reference observations",
         "sources": (
             ("decision_intelligence", "key_findings", "Identity findings"),
             ("decision_intelligence", "supporting_findings", "Supporting identity observations"),
             ("evidence_quality", "weaknesses_limitations", "Identity limitations"),
             ("evidence_quality", "observed_controls", "Observed identity controls"),
-            ("continuous_assurance", "relationship_dependencies.evidence_backed_edges", "Evidence-backed identity relationships"),
+            ("continuous_assurance", "relationship_dependencies.evidence_backed_edges", "Registry-linked source-reference observations"),
         ),
     },
     "INFRASTRUCTURE": {
@@ -171,12 +173,48 @@ def _mapping(value: Any) -> Mapping[str, Any]:
     return value if isinstance(value, Mapping) else {}
 
 
-def _text(value: Any, fallback: str = "Not supplied", limit: int = 1200) -> str:
+def _text(value: Any, fallback: str = "Not supplied", limit: int = 1200, *, depth: int = 0) -> str:
+    """Render CEI source values without leaking Python dictionary/list syntax."""
     if value is None or value == "":
         return fallback
-    if isinstance(value, (dict, list, tuple)):
-        return str(value)[:limit]
-    return str(value).strip()[:limit] or fallback
+    if isinstance(value, datetime):
+        if value.tzinfo is None or value.utcoffset() is None:
+            return "Timezone not provided by source"
+        return format_timestamp(value)[:limit]
+    if depth > 3:
+        return "Structured source detail retained in the source projection"
+    if isinstance(value, bool):
+        return "Yes" if value else "No"
+    if isinstance(value, Mapping):
+        parts = [
+            f"{format_semantic_label(str(key))}: {_text(item, fallback, 350, depth=depth + 1)}"
+            for key, item in list(value.items())[:18]
+            if item not in (None, "", [], {})
+        ]
+        return "; ".join(parts)[:limit] if parts else fallback
+    if isinstance(value, (list, tuple)):
+        parts = [
+            _text(item, fallback, 350, depth=depth + 1)
+            for item in list(value)[:18]
+            if item not in (None, "", [], {})
+        ]
+        return "; ".join(part for part in parts if part)[:limit] if parts else fallback
+    if isinstance(value, str):
+        raw = value.strip()
+        try:
+            parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        except ValueError:
+            parsed = None
+        if parsed is not None:
+            if parsed.tzinfo is not None and parsed.utcoffset() is not None:
+                return format_timestamp(parsed)[:limit]
+            return "Timezone not provided by source"
+        if re.match(r"^\d{4}-\d{2}-\d{2}[T ]", raw):
+            return "Timezone not provided by source"
+        if re.fullmatch(r"[A-Za-z0-9]+(?:_[A-Za-z0-9]+)*", raw):
+            return format_semantic_label(raw)[:limit]
+        return raw[:limit] or fallback
+    return str(value)[:limit]
 
 
 def _path_value(root: Mapping[str, Any], path: str) -> Any:
@@ -207,9 +245,30 @@ def _item_narrative(item: Mapping[str, Any]) -> str:
     return " ".join([main[:1200], *qualifiers])[:2200] or "The canonical CEI projection supplied a structured item without a narrative field."
 
 
-def _module_source_rows(groups: Mapping[str, Any], sources: Sequence[tuple[str, str, str]]) -> tuple[tuple[Any, ...], ...]:
-    rows: list[tuple[Any, ...]] = []
+def _source_category(group_key: str, path: str) -> str:
+    if "observed_controls" in path:
+        return "Observed controls"
+    if "requirement_assessments" in path:
+        return "Requirement assessments"
+    if "weaknesses_limitations" in path:
+        return "Unresolved evidence gaps"
+    if "observed_risks" in path:
+        return "Risk signals requiring review"
+    if "revalidation" in path or "revalidation_triggers" in path:
+        return "Revalidation triggers"
+    if "follow_up_actions" in path:
+        return "Follow-up actions"
+    return "Source-reported indicators"
+
+
+def _module_source_rows(
+    groups: Mapping[str, Any],
+    sources: Sequence[tuple[str, str, str]],
+) -> dict[str, tuple[tuple[Any, ...], ...]]:
+    """Keep unlike CEI observations in separate semantic presentation categories."""
+    grouped: dict[str, list[tuple[Any, ...]]] = {}
     for group_key, path, label in sources:
+        category = _source_category(group_key, path)
         group = _mapping(groups.get(group_key))
         value = _path_value(group, path)
         if isinstance(value, Mapping):
@@ -224,6 +283,7 @@ def _module_source_rows(groups: Mapping[str, Any], sources: Sequence[tuple[str, 
             items, state, empty_reason = value, "AVAILABLE" if value else "NOT_SUPPLIED", "No item detail was supplied in this projection."
         else:
             items, state, empty_reason = [], "NOT_SUPPLIED", "This source section was not supplied by the current CEI projection."
+        rows = grouped.setdefault(category, [])
         if not items:
             rows.append((label, state, empty_reason, "Not classified", "No conclusion is inferred from this empty or unavailable projection."))
             continue
@@ -232,10 +292,11 @@ def _module_source_rows(groups: Mapping[str, Any], sources: Sequence[tuple[str, 
             if item_map:
                 status = _text(item_map.get("status") or item_map.get("assessment_state") or item_map.get("state"), "Not classified", 80)
                 materiality = _text(item_map.get("materiality") or item_map.get("priority") or item_map.get("severity"), "Not classified", 80)
-                rows.append((label, status, _item_narrative(item_map), materiality, _text(item_map.get("what_it_does_not_establish") or item_map.get("limitation"), "Not separately supplied", 500)))
+                qualification = _text(item_map.get("what_it_does_not_establish") or item_map.get("limitation"), "Not separately supplied", 500)
+                rows.append((label, status, _item_narrative(item_map), materiality, qualification))
             else:
                 rows.append((label, "Not classified", _text(item, limit=1200), "Not classified", "No additional qualification was supplied."))
-    return tuple(rows or (("No mapped source items", "NOT_SUPPLIED", "No relevant items were supplied by the exact current CEI projection.", "Not classified", "No positive or negative conclusion is inferred."),))
+    return {name: tuple(rows) for name, rows in grouped.items()}
 
 
 def build_claim_analytical_sections(
@@ -297,7 +358,7 @@ def build_claim_analytical_sections(
                 ),
                 CalloutBlock(
                     block_id=f"{prefix}analytical_{module_id}_availability",
-                    title=f"CEI source availability: {availability}",
+                    title=f"CEI source availability: {format_semantic_label(availability)}",
                     text=(
                         "The current exact-version CEI projection is available. The sections below reproduce bounded CEI outputs and qualifications; they are not a new score, verification decision or evidence-sufficiency determination."
                         if availability == "AVAILABLE"
@@ -335,6 +396,8 @@ def build_claim_analytical_sections(
     requirement_summary = _mapping(assessment.get("requirement_summary"))
     requirements = assessment.get("requirement_assessments") if isinstance(assessment.get("requirement_assessments"), list) else []
     question_rows = (
+        ("Selected claim ID", _text(context.get("claim_id"))),
+        ("Selected claim version", _text(context.get("version_number"))),
         ("Canonical question", _text(questions.get("canonical_question"))),
         ("Submitted question", _text(questions.get("submitted_question"))),
         ("Effective decision question", _text(questions.get("effective_decision_question"))),
@@ -351,58 +414,114 @@ def build_claim_analytical_sections(
         ("Evaluated requirements", _text(requirement_summary.get("evaluated_requirement_count"))),
         ("Not evaluated requirements", _text(requirement_summary.get("not_evaluated_requirement_count"))),
     )
-    sections.append(
-        ReportSection(
-            section_id=f"{prefix}analytical_{module_id}_assessment",
-            title="CEI question, assessment and requirement context",
-            blocks=(
-                ParagraphBlock(
-                    block_id=f"{prefix}analytical_{module_id}_decision",
-                    text=f"{_text(decision.get('title'), 'Canonical CEI decision summary')}: {_text(decision.get('summary'), 'No decision summary supplied.')}",
-                ),
-                TableBlock(
-                    block_id=f"{prefix}analytical_{module_id}_assessment_table",
-                    title="Canonical CEI assessment projection",
-                    columns=("Assessment dimension", "Exact-version projection"),
-                    rows=question_rows,
-                    note=_text(decision.get("boundary"), "Requirement presence and registry population are context only; they are not evidence-sufficiency scores or proof of satisfaction.", 900),
-                ),
-                TableBlock(
-                    block_id=f"{prefix}analytical_{module_id}_requirements",
-                    title="Bounded requirement assessments",
-                    columns=("Requirement", "Assessment state", "Applicability", "Evidence-class coverage", "Qualification"),
-                    rows=tuple(
-                        (
-                            _text(item.get("requirement_title") or item.get("requirement_code") or item.get("requirement_id"), "Requirement not identified", 180),
-                            _text(item.get("assessment_state") or item.get("status") or item.get("state"), "NOT_EVALUATED", 80),
-                            _text(item.get("applicability_state") or item.get("applicability"), "Not supplied", 100),
-                            _text(item.get("evidence_coverage"), "Not supplied", 900),
-                            _text(item.get("limitation") or item.get("qualification") or item.get("next_step"), "No qualification supplied", 500),
-                        )
-                        for item in requirements[:12]
-                    ) or (("No requirement rows in projection", "NOT_SUPPLIED", "Not supplied", "Not supplied", "No requirement conclusion is inferred."),),
-                    note="Requirement assessments are bounded CEI representations. A requirement marked evaluated or observed is not, by itself, proof of satisfaction.",
-                ),
-            ),
-        )
+    alignment_state = str(questions.get("alignment_state") or "").strip().upper()
+    effective_question_state = str(questions.get("effective_question_state") or "").strip().upper()
+    decision_state = str(decision.get("state") or "").strip().upper()
+    provisional_alignment = (
+        "REQUIRES_PROFILE_ALIGNMENT" in alignment_state
+        or "PROVISIONAL" in effective_question_state
+        or "PROVISIONAL" in decision_state
     )
+    assessment_blocks: list[Any] = [
+        ParagraphBlock(
+            block_id=f"{prefix}analytical_{module_id}_decision",
+            text=f"{_text(decision.get('title'), 'Canonical CEI decision summary')}: {_text(decision.get('summary'), 'No decision summary supplied.')}",
+        ),
+    ]
+    if provisional_alignment:
+        assessment_blocks.append(CalloutBlock(
+            block_id=f"{prefix}analytical_{module_id}_provisional_alignment",
+            title="Provisional question alignment — profile alignment required",
+            text=(
+                "The current CEI decision remains provisional pending the required profile alignment. "
+                "Term matching establishes traceable linkage, not semantic equivalence. This state must remain visible "
+                "and must not be converted into a final supported/unsupported conclusion or a real-world breach finding."
+            ),
+            tone="warning",
+        ))
+    assessment_blocks.extend((
+        TableBlock(
+            block_id=f"{prefix}analytical_{module_id}_assessment_table",
+            title="Canonical CEI assessment projection",
+            columns=("Assessment dimension", "Exact-version projection"),
+            rows=question_rows,
+            note=_text(decision.get("boundary"), "Requirement presence and registry population are context only; they are not evidence-sufficiency scores or proof of satisfaction.", 900),
+        ),
+        TableBlock(
+            block_id=f"{prefix}analytical_{module_id}_requirements",
+            title="Bounded requirement assessments",
+            columns=("Requirement", "Assessment state", "Applicability", "Evidence-class coverage", "Qualification"),
+            rows=tuple(
+                (
+                    _text(item.get("requirement_title") or item.get("requirement_code") or item.get("requirement_id"), "Requirement not identified", 180),
+                    _text(item.get("assessment_state") or item.get("status") or item.get("state"), "NOT_EVALUATED", 80),
+                    _text(item.get("applicability_state") or item.get("applicability"), "Not supplied", 100),
+                    _text(item.get("evidence_coverage"), "Not supplied", 900),
+                    _text(item.get("limitation") or item.get("qualification") or item.get("next_step"), "No qualification supplied", 500),
+                )
+                for item in requirements[:12]
+            ) or (("No requirement rows in projection", "Not supplied", "Not supplied", "Not supplied", "No requirement conclusion is inferred."),),
+            note="Requirement assessments are bounded CEI representations. NOT_SUPPORTED is the state of this assessment and is not proof of a real-world breach; an evaluated or observed requirement is not, by itself, proof of satisfaction.",
+        ),
+    ))
+    sections.append(ReportSection(
+        section_id=f"{prefix}analytical_{module_id}_assessment",
+        title="CEI question, assessment and requirement context",
+        blocks=tuple(assessment_blocks),
+    ))
 
     sources = module["sources"]
-    sections.append(
-        ReportSection(
-            section_id=f"{prefix}analytical_{module_id}_findings",
-            title=f"{module['title']} — source-backed analytical detail",
-            blocks=(
-                TableBlock(
-                    block_id=f"{prefix}analytical_{module_id}_findings_table",
-                    title="Findings, controls, risks and temporal dependencies",
-                    columns=("CEI source section", "Source state", "Projected observation", "Materiality / priority", "Qualification"),
-                    rows=_module_source_rows(groups, sources),
-                    note="Only bounded CEI projection fields are displayed. Empty sections and omitted items are not interpreted as proof of absence; temporal proximity is not causation and candidate relationships are not established relationships.",
-                ),
+    source_categories = _module_source_rows(groups, sources)
+    source_blocks: list[Any] = [
+        CalloutBlock(
+            block_id=f"{prefix}analytical_{module_id}_source-category-boundary",
+            title="Distinct source and assessment categories",
+            text=(
+                "Source-reported indicators, observed controls, requirement assessments, unresolved evidence gaps, "
+                "risk signals and revalidation triggers are separate categories. A source-reported signal or temporal "
+                "reference does not, by itself, establish a breach, loss, cause or control failure."
             ),
+            tone="information",
         )
+    ]
+    category_order = (
+        "Source-reported indicators", "Observed controls", "Unresolved evidence gaps",
+        "Risk signals requiring review", "Revalidation triggers", "Follow-up actions",
     )
+    for category_index, category in enumerate(category_order, start=1):
+        rows = source_categories.get(category)
+        if not rows:
+            continue
+        source_blocks.append(TableBlock(
+            block_id=f"{prefix}analytical_{module_id}_category_{category_index}",
+            title=category,
+            columns=("CEI source section", "Source state", "Projected observation", "Materiality / priority", "Qualification"),
+            rows=rows,
+            note="Only bounded fields from the exact current CEI projection are shown. An observed reference or signal does not establish an actual breach, loss or causal relationship.",
+        ))
+    if len(source_blocks) == 1:
+        source_blocks.append(CalloutBlock(
+            block_id=f"{prefix}analytical_{module_id}_no_source_items",
+            title="No source-backed detail projected",
+            text="The exact current CEI projection supplied no mapped items for the source categories above. No positive or negative conclusion is inferred.",
+            tone="information",
+        ))
+    if claim_type == "IDENTITY":
+        source_blocks.append(CalloutBlock(
+            block_id=f"{prefix}analytical_{module_id}_identity-reference-boundary",
+            title="Registry source-reference boundary",
+            text=(
+                "A registry-object reference match is a source-reference observation only. It does not independently "
+                "establish source authority, a real-world identity relationship or whole-claim evidence sufficiency. "
+                "Any identity relationship conclusion requires its own authoritative source and assessment."
+            ),
+            tone="warning",
+        ))
+    sections.append(ReportSection(
+        section_id=f"{prefix}analytical_{module_id}_findings",
+        title=f"{module['title']} — source-backed analytical detail",
+        blocks=tuple(source_blocks),
+    ))
 
     snapshot = _mapping(detail.get("snapshot"))
     notices = detail.get("notices") if isinstance(detail.get("notices"), list) else []

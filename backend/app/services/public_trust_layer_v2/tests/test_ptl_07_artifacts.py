@@ -486,21 +486,52 @@ def test_allocator_report_integrates_profile_context_and_all_claim_modules(monke
             "claim_number": "CLM-061",
             "claim_type": "IDENTITY",
             "version_number": 2,
+            "claim_hash": "a" * 64,
         },
         "analytics": {
             "analytics_version": "3.1",
             "das": {
                 "availability": "AVAILABLE",
                 "output_count": 1,
-                "outputs": {"identity_control_coverage": 0.9},
-                "output_states": {"identity_control_coverage": "COMPUTED"},
+                "outputs": {
+                    "identity_control_coverage": 0.9,
+                    "identity_relationship_graph": {
+                        "nodes": [{"id": "A"}, {"id": "B"}],
+                        "edges": [{"source": "A", "target": "B", "relationship": "source_reference", "label": "Registry reference", "explicit": True}],
+                    },
+                    "identity_evidence_class_profile": [
+                        {"evidence_class": "LEGAL_IDENTITY_RECORD", "count": 4, "observed": True},
+                    ],
+                    "identity_evidence_coverage_profile": {
+                        "observations": [{
+                            "dimension": "Legal identity",
+                            "coverage": 0.8,
+                            "required": 5,
+                            "observed_count": 4,
+                            "covered": False,
+                        }],
+                    },
+                    "account_context": {
+                        "account_evidence_count": 12,
+                        "providers": [{"name": "MT5", "evidence_count": 7}],
+                        "evidence_types": [{"type": "TRADE_HISTORY", "count": 5}],
+                    },
+                },
+                "output_states": {
+                    "identity_control_coverage": "COMPUTED",
+                    "identity_relationship_graph": "AVAILABLE",
+                    "identity_evidence_class_profile": "AVAILABLE",
+                    "identity_evidence_coverage_profile": "AVAILABLE",
+                    "account_context": "AVAILABLE",
+                    "unavailable_identity_context": "NOT_REPORTED",
+                },
             },
             "tps": {"availability": "NOT_APPLICABLE", "metrics": []},
         },
         "provenance": {
-            "provenance_status": "CURRENT_HASH_MATCH",
-            "composite_snapshot_id": "cei-composite-61-v2",
             "source_claim_hash": "a" * 64,
+            "provenance_status": "CURRENT_HASH_MATCH",
+            "composite_snapshot_id": "ucs-v2r:61:2:analytics",
         },
         "notice": "Exact-version profile analytics.",
     }
@@ -560,6 +591,21 @@ def test_allocator_report_integrates_profile_context_and_all_claim_modules(monke
 
     section_ids = {section.section_id for section in document.sections}
     source_domains = {item["source_domain"] for item in lineage["sources"]}
+    from app.services.reporting_v2.contracts.report_blocks import TableBlock
+    analytics_section = next(section for section in document.sections if section.section_id == "profile_linked_claim_analytics")
+    analytics_tables = {
+        block.title: block
+        for block in analytics_section.blocks
+        if isinstance(block, TableBlock)
+    }
+    assert "Institution and Account profile analytics availability" in analytics_tables
+    assert "Source-reported DAS and TPS metrics" in analytics_tables
+    assert "Source-reported relationship graph summary" in analytics_tables
+    assert "Evidence-class profile" in analytics_tables
+    assert "Coverage and requirement schedule" in analytics_tables
+    assert "Account scope and context" in analytics_tables
+    assert "Account context source schedules" in analytics_tables
+    assert any("CLM-061" in str(row[0]) for row in analytics_tables["Evidence-class profile"].rows)
     assert calls["include_analytics"] is True
     assert {
         "profile_publication_context",
@@ -614,12 +660,12 @@ def test_claim_analytical_module_withholds_mismatched_canonical_claim_hash() -> 
     assert any(section.section_id == "analytical_identity_withheld" for section in sections)
     overview = next(section for section in sections if section.section_id == "analytical_identity_overview")
     availability = overview.blocks[1]
-    assert availability.title == "CEI source availability: NO_CURRENT_HASH_MATCH"
+    assert availability.title == "CEI source availability: No current hash-matched snapshot available"
     assert "reconcile to the selected canonical claim SHA-256" in availability.text
 
 
 
-def test_allocator_relationship_matrix_includes_only_current_active_subject_links() -> None:
+def test_allocator_relationship_matrix_includes_all_persisted_subject_links() -> None:
     from datetime import date, datetime, timedelta, timezone
     from types import SimpleNamespace
     from uuid import uuid4
@@ -686,10 +732,18 @@ def test_allocator_relationship_matrix_includes_only_current_active_subject_link
         FakeDB(), workspace_id=1, subject=subject,
     )
 
-    assert len(result) == 1
-    assert result[0]["related_subject_id"] == str(active_id)
-    assert result[0]["relationship_type"] == "INSTITUTION_MANAGES_FUND"
-    assert result[0]["related_subject_name"] == "Fund 1"
+    assert len(result) == 3
+    assert {item["related_subject_id"] for item in result} == {
+        str(active_id), str(future_id), str(ended_id)
+    }
+    active_result = next(item for item in result if item["related_subject_id"] == str(active_id))
+    future_result = next(item for item in result if item["related_subject_id"] == str(future_id))
+    ended_result = next(item for item in result if item["related_subject_id"] == str(ended_id))
+    assert active_result["relationship_type"] == "INSTITUTION_MANAGES_FUND"
+    assert active_result["related_subject_name"] == "Fund 1"
+    assert active_result["relationship_effective_state"] == "EFFECTIVE_DATED"
+    assert future_result["relationship_effective_state"] == "FUTURE_EFFECTIVE"
+    assert ended_result["relationship_effective_state"] == "ENDED"
 
 
 def _run_bundle_builder_for_test(monkeypatch, *, recipient_access_ready: bool = False):
@@ -1028,24 +1082,27 @@ def test_claim_report_observed_evidence_period_serializes_as_scalar_table_value(
 
     sections = _claim_sections(context, include_evidence=True)
     section = next(item for item in sections if item.section_id == "evidence_transparency")
-    table = next(block for block in section.blocks if isinstance(block, TableBlock))
-    observed_period = next(row[1] for row in table.rows if row[0] == "Observed evidence period")
+    table = next(block for block in section.blocks if isinstance(block, TableBlock) and block.title == "Observed evidence window")
+    observed = dict(table.rows)
 
-    assert isinstance(observed_period, str)
-    assert '"period_start":"2026-10-21T04:28:00Z"' in observed_period
-    assert '"period_end":"2026-10-21T11:28:00Z"' in observed_period
-    assert '"basis":"CANONICAL_UCS_OBSERVED_EVIDENCE_SCOPE"' in observed_period
-    assert '"not_claim_declared_scope":true' in observed_period
-    assert '"timezone_state":"EXPLICIT_TIMEZONE_NORMALIZED_TO_UTC"' in observed_period
+    assert observed["Start"] == "21 October 2026, 04:28:00 UTC"
+    assert observed["End"] == "21 October 2026, 11:28:00 UTC"
+    assert observed["Observed duration"] == "7 hours"
+    assert observed["Timezone"] == "Normalized to UTC"
+    assert observed["Separate from declared claim period"] == "Yes"
+    assert all("period_start" not in str(row) and "period_end" not in str(row) for row in table.rows)
 
 
-def test_table_display_value_preserves_scalars_and_serializes_structured_values() -> None:
+def test_table_display_value_renders_structured_values_as_readable_fields() -> None:
     from app.services.public_trust_layer_v2.services.artifact_service import _table_display_value
 
     assert _table_display_value("CANONICAL_STATUS") == "CANONICAL_STATUS"
     assert _table_display_value(7) == 7
-    assert _table_display_value({"b": 2, "a": 1}) == '{"a":1,"b":2}'
-    assert _table_display_value([]) is None
+    rendered = _table_display_value({"b": 2, "a": 1})
+    assert "a: 1" in rendered
+    assert "b: 2" in rendered
+    assert "{" not in rendered and "}" not in rendered
+    assert _table_display_value([]) == "Not supplied"
 
 def test_allocator_lineage_source_refs_are_unique_per_exact_claim_version() -> None:
     from app.services.public_trust_layer_v2.services.artifact_service import _claim_scoped_source_ref
@@ -1090,3 +1147,132 @@ def test_allocator_lineage_source_refs_are_unique_per_exact_claim_version() -> N
     )
     assert len({source.source_ref for source in lineage.sources}) == 2
 
+
+
+@pytest.mark.parametrize(
+    ("source_hash", "expected_availability"),
+    (("a" * 64, "AVAILABLE"), ("b" * 64, "UNRESOLVED_MAPPING")),
+)
+def test_allocator_profile_analytics_requires_exact_claim_hash(
+    monkeypatch, source_hash: str, expected_availability: str
+) -> None:
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from app.api.routes import institutional_profile_intelligence_v2
+    from app.services.public_trust_layer_v2.services.artifact_service import (
+        _load_subject_claim_analytics,
+    )
+
+    monkeypatch.setattr(
+        institutional_profile_intelligence_v2,
+        "get_institutional_subject_claim_version_analytics",
+        lambda **_kwargs: {
+            "availability": "AVAILABLE",
+            "analytics": {
+                "analytics_version": "1.9",
+                "das": {
+                    "availability": "AVAILABLE",
+                    "output_count": 1,
+                    "outputs": {"identity_reference_coverage": 1},
+                    "output_states": {"identity_reference_coverage": "COMPUTED"},
+                },
+                "tps": {"availability": "NOT_APPLICABLE", "metrics": []},
+            },
+            "provenance": {
+                "source_claim_hash": source_hash,
+                "provenance_status": "CURRENT_HASH_MATCH",
+                "composite_snapshot_id": "ucs-v2r:59:1:test",
+            },
+        },
+    )
+    result = _load_subject_claim_analytics(
+        SimpleNamespace(),
+        ucs=SimpleNamespace(),
+        workspace_id=1,
+        subject=SimpleNamespace(subject_type="INSTITUTION", subject_id=uuid4()),
+        mapping_context={
+            "mapped_claims": [{
+                "claim_id": 59,
+                "version_number": 1,
+                "pillar_number": 10,
+                "attribution": "DIRECT",
+            }]
+        },
+        claim={
+            "claim_id": 59,
+            "claim_number": "CLM-059",
+            "claim_type": "COMPLIANCE",
+            "version_number": 1,
+            "claim_hash": "a" * 64,
+        },
+    )
+
+    assert result["availability"] == expected_availability
+    assert result["claim"]["claim_id"] == 59
+    assert result["claim"]["version_number"] == 1
+    assert result["claim"]["claim_type"] == "COMPLIANCE"
+    if expected_availability == "AVAILABLE":
+        assert result["analytics"]["analytics_version"] == "1.9"
+    else:
+        assert "analytics" not in result
+        assert "UNRESOLVED_MAPPING" in result["availability"]
+
+
+def test_allocator_relationship_reader_preserves_related_subject_draft_status() -> None:
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from app.models.public_trust_layer_v2 import PTLSubjectRelationshipV2, PTLSubjectV2
+    from app.services.public_trust_layer_v2.services.artifact_service import (
+        _explicit_subject_relationships,
+    )
+
+    subject_id, related_id = uuid4(), uuid4()
+    relationship = SimpleNamespace(
+        relationship_id=uuid4(),
+        source_subject_id=subject_id,
+        target_subject_id=related_id,
+        relationship_type="INSTITUTION_HAS_FUND",
+        effective_from=None,
+        effective_to=None,
+        ended_at=None,
+    )
+    related = SimpleNamespace(
+        subject_id=related_id,
+        subject_type="FUND",
+        display_name="Draft Fund",
+        version=2,
+        profile_status="DRAFT",
+    )
+
+    class Query:
+        def __init__(self, rows):
+            self.rows = rows
+
+        def filter(self, *_args, **_kwargs):
+            return self
+
+        def order_by(self, *_args, **_kwargs):
+            return self
+
+        def limit(self, *_args, **_kwargs):
+            return self
+
+        def all(self):
+            return self.rows
+
+    class FakeDB:
+        def query(self, model):
+            if model is PTLSubjectRelationshipV2:
+                return Query([relationship])
+            if model is PTLSubjectV2:
+                return Query([related])
+            raise AssertionError(f"Unexpected model query: {model}")
+
+    result = _explicit_subject_relationships(
+        FakeDB(), workspace_id=1, subject=SimpleNamespace(subject_id=subject_id),
+    )
+    assert len(result) == 1
+    assert result[0]["related_subject_status"] == "DRAFT"
+    assert result[0]["relationship_effective_state"] == "EFFECTIVE_DATE_NOT_SUPPLIED"

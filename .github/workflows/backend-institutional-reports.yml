@@ -18,7 +18,13 @@ on:
       - "backend/app/services/report_registry/**"
       - "backend/app/services/reports/*_report_service.py"
       - "backend/app/services/reporting_v2/renderers/**"
+      - "backend/app/services/reporting_v2/presentation/**"
+      - "backend/app/services/reporting_v2/tests/test_reportlab_allocator_renderer.py"
       - "backend/app/services/reporting_v2/contracts/report_document.py"
+      - "backend/app/services/public_trust_layer_v2/services/artifact_service.py"
+      - "backend/app/services/public_trust_layer_v2/services/claim_analytical_report_modules.py"
+      - "backend/app/services/public_trust_layer_v2/tests/test_ptl_07_artifacts.py"
+      - "backend/app/services/public_trust_layer_v2/tests/test_claim_analytical_report_modules.py"
       - "backend/app/services/reporting_v2/tests/test_contracts.py"
       - "backend/tests/test_institutional_report_framework_batch.py"
       - "backend/tests/test_report_registry_storage_quota.py"
@@ -76,7 +82,13 @@ jobs:
             app/api/routes/report_registry.py \
             app/services/reports \
             app/services/reporting_v2/contracts/report_document.py \
+            app/services/reporting_v2/presentation \
             app/services/reporting_v2/renderers/reportlab_allocator_renderer.py \
+            app/services/public_trust_layer_v2/services/artifact_service.py \
+            app/services/public_trust_layer_v2/services/claim_analytical_report_modules.py \
+            app/services/public_trust_layer_v2/tests/test_ptl_07_artifacts.py \
+            app/services/public_trust_layer_v2/tests/test_claim_analytical_report_modules.py \
+            app/services/reporting_v2/tests/test_reportlab_allocator_renderer.py \
             app/services/reporting_v2/tests/test_contracts.py \
             tests/test_institutional_report_framework_batch.py
 
@@ -87,7 +99,9 @@ jobs:
             tests/test_report_registry_storage_quota.py \
             app/services/reporting_v2/tests/test_contracts.py \
             app/services/reporting_v2/tests/test_reportlab_allocator_renderer.py \
-            app/services/reporting_v2/tests/test_pdf_renderer.py
+            app/services/reporting_v2/tests/test_pdf_renderer.py \
+            app/services/public_trust_layer_v2/tests/test_ptl_07_artifacts.py \
+            app/services/public_trust_layer_v2/tests/test_claim_analytical_report_modules.py
 
       - name: Upload generated report PDF acceptance samples
         if: always()
