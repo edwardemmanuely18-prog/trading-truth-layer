@@ -66,8 +66,8 @@ jobs:
       - name: Optional Authenticode signing
         shell: pwsh
         env:
-          IBKR_BRIDGE_CERT_PFX_BASE64: \${{ secrets.IBKR_BRIDGE_CERT_PFX_BASE64 }}
-          IBKR_BRIDGE_CERT_PASSWORD: \${{ secrets.IBKR_BRIDGE_CERT_PASSWORD }}
+          IBKR_BRIDGE_CERT_PFX_BASE64: ${{ secrets.IBKR_BRIDGE_CERT_PFX_BASE64 }}
+          IBKR_BRIDGE_CERT_PASSWORD: ${{ secrets.IBKR_BRIDGE_CERT_PASSWORD }}
         run: |
           $hasCertificate = -not [string]::IsNullOrWhiteSpace($env:IBKR_BRIDGE_CERT_PFX_BASE64)
           $hasPassword = -not [string]::IsNullOrWhiteSpace($env:IBKR_BRIDGE_CERT_PASSWORD)
@@ -85,7 +85,7 @@ jobs:
             $certificatePath,
             [Convert]::FromBase64String($env:IBKR_BRIDGE_CERT_PFX_BASE64)
           )
-          $kitRoot = Join-Path $env:ProgramFiles "(x86)\Windows Kits\10\bin"
+          $kitRoot = Join-Path ${env:ProgramFiles(x86)} "Windows Kits\10\bin"
           $signtool = Get-ChildItem $kitRoot -Filter signtool.exe -Recurse |
             Where-Object { $_.FullName -match "\\x64\\signtool.exe$" } |
             Sort-Object FullName -Descending |
@@ -152,7 +152,7 @@ jobs:
       - name: Publish immutable versioned GitHub Release
         shell: pwsh
         env:
-          GH_TOKEN: \${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           $manifest = Get-Content "desktop/ibkr-bridge/release.json" -Raw | ConvertFrom-Json
           $tag = [string]$manifest.release_tag
