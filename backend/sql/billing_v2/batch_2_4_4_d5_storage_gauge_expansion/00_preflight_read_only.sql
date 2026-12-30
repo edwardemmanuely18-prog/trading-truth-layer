@@ -26,8 +26,17 @@ SELECT
   to_regclass('public.claim_schemas') IS NOT NULL AS legacy_claim_schemas_present,
   to_regclass('public.claim_disputes') IS NOT NULL AS claim_disputes_present,
   to_regclass('public.ucs_claim_governance_records') IS NOT NULL AS claim_governance_present,
-  to_regprocedure('public.ttl_entitlements_v22_feedback_retained_storage_bytes(integer)') IS NULL
-    AS feedback_aggregate_not_yet_installed;
+  EXISTS (
+    SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+    WHERE n.nspname='public'
+      AND p.proname='ttl_entitlements_v22_feedback_retained_storage_bytes'
+      AND p.pronargs=1 AND p.proargtypes[0]='integer'::regtype
+      AND p.prosecdef
+      AND 'search_path=pg_catalog, public' = ANY(p.proconfig)
+      AND has_function_privilege('ttl_app_runtime',p.oid,'EXECUTE')
+      AND NOT EXISTS (SELECT 1 FROM aclexplode(COALESCE(p.proacl,acldefault('f',p.proowner))) acl
+        WHERE acl.grantee=0 AND acl.privilege_type='EXECUTE')
+  ) AS feedback_aggregate_security_contract_present;
 
 SELECT d.entitlement_key,d.quota_window,d.enforcement_class,
        m.resource_type,m.resource_key,m.mapping_status,m.source_reference
@@ -96,40 +105,47 @@ FROM public.ttl_ptl_artifacts_v2
 WHERE workspace_id=1;
 
 SELECT 'evidence_registry' AS source, count(*) AS records,
-       COALESCE(sum(pg_column_size(canonical_payload) + pg_column_size(provenance_payload) + pg_column_size(metadata)),0) AS measured_bytes
+       COALESCE(sum(COALESCE(pg_column_size(canonical_payload),0)
+         + COALESCE(pg_column_size(provenance_payload),0)
+         + COALESCE(pg_column_size(metadata),0)),0) AS measured_bytes
 FROM public.v2_evidence_registry WHERE workspace_id=1
 UNION ALL
 SELECT 'canonical_claims', count(*),
-       COALESCE(sum(pg_column_size(canonical_json) + pg_column_size(authoring_contract_json)),0)
+       COALESCE(sum(COALESCE(pg_column_size(canonical_json),0)
+         + COALESCE(pg_column_size(authoring_contract_json),0)),0)
 FROM public.ucs_claims WHERE workspace_id=1
 UNION ALL
 SELECT 'claim_revisions', count(*),
-       COALESCE(sum(pg_column_size(bundle_json) + pg_column_size(data_governance_context_json)),0)
+       COALESCE(sum(COALESCE(pg_column_size(bundle_json),0)
+         + COALESCE(pg_column_size(data_governance_context_json),0)),0)
 FROM public.ucs_claim_snapshot_revisions WHERE workspace_id=1
 UNION ALL
 SELECT 'legacy_claim_snapshots', count(*),
-       COALESCE(sum(pg_column_size(s.bundle_json) + pg_column_size(s.data_governance_context_json)),0)
+       COALESCE(sum(COALESCE(pg_column_size(s.bundle_json),0)
+         + COALESCE(pg_column_size(s.data_governance_context_json),0)),0)
 FROM public.ucs_claim_snapshots s WHERE s.workspace_id=1
   AND NOT EXISTS (SELECT 1 FROM public.ucs_claim_snapshot_revisions revision
     WHERE revision.workspace_id=s.workspace_id AND revision.claim_id=s.claim_id
       AND revision.version_number=s.version_number)
 UNION ALL
 SELECT 'legacy_claim_schemas', count(*),
-       COALESCE(sum(pg_column_size(name) + pg_column_size(period_start) + pg_column_size(period_end)
-         + pg_column_size(included_member_ids_json) + pg_column_size(included_symbols_json)
-         + pg_column_size(excluded_trade_ids_json) + pg_column_size(methodology_notes)
-         + pg_column_size(integrity_snapshot_json) + pg_column_size(locked_trade_ids_json)),0)
+       COALESCE(sum(COALESCE(pg_column_size(name),0) + COALESCE(pg_column_size(period_start),0)
+         + COALESCE(pg_column_size(period_end),0) + COALESCE(pg_column_size(included_member_ids_json),0)
+         + COALESCE(pg_column_size(included_symbols_json),0) + COALESCE(pg_column_size(excluded_trade_ids_json),0)
+         + COALESCE(pg_column_size(methodology_notes),0) + COALESCE(pg_column_size(integrity_snapshot_json),0)
+         + COALESCE(pg_column_size(locked_trade_ids_json),0)),0)
 FROM public.claim_schemas WHERE workspace_id=1
 UNION ALL
 SELECT 'claim_disputes', count(*),
-       COALESCE(sum(pg_column_size(summary) + pg_column_size(evidence_note) + pg_column_size(resolution_note)),0)
+       COALESCE(sum(COALESCE(pg_column_size(summary),0) + COALESCE(pg_column_size(evidence_note),0)
+         + COALESCE(pg_column_size(resolution_note),0)),0)
 FROM public.claim_disputes WHERE workspace_id=1
 UNION ALL
 SELECT 'claim_governance', count(*),
-       COALESCE(sum(pg_column_size(title) + pg_column_size(summary) + pg_column_size(reason)
-         + pg_column_size(outcome) + pg_column_size(payload_json)),0)
+       COALESCE(sum(COALESCE(pg_column_size(title),0) + COALESCE(pg_column_size(summary),0)
+         + COALESCE(pg_column_size(reason),0) + COALESCE(pg_column_size(outcome),0)
+         + COALESCE(pg_column_size(payload_json),0)),0)
 FROM public.ucs_claim_governance_records WHERE workspace_id=1;
-
 SELECT scan_status,retention_state,count(*) AS records,
        COALESCE(sum(byte_length),0) AS declared_bytes
 FROM public.ttl_feedback_attachments_v1
