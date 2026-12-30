@@ -194,13 +194,45 @@ def _bridge_heartbeat(
             return (_error(request_id, "heartbeat", "IBKR_CLIENT_ID_MISMATCH", "The local bridge is using a different IBKR API client ID from the saved connection."), False)
         gateway_connected = bool(payload.get("gateway_connected"))
 
+        supplied_session_id = str(message.get("session_id") or "").strip()
+        if not supplied_session_id:
+            return (_error(
+                request_id,
+                "heartbeat",
+                "IBKR_SESSION_ID_MISSING",
+                "The paired IBKR bridge heartbeat must identify its local session.",
+            ), False)
+
+        now = time.time()
         existing = state.get("session")
         if not isinstance(existing, dict):
             existing = {}
-        supplied_session_id = str(message.get("session_id") or "").strip()
-        session_id = supplied_session_id or str(existing.get("session_id") or uuid4())
-        if existing.get("session_id") not in (None, session_id):
-            existing = {}
+        existing_session_id = str(existing.get("session_id") or "").strip()
+        if existing_session_id and existing_session_id != supplied_session_id:
+            last_seen = float(existing.get("last_seen") or 0)
+            existing_session_active = bool(existing.get("connected")) and (
+                now - last_seen <= SESSION_TTL_SECONDS
+            )
+            if existing_session_active:
+                return (_error(
+                    request_id,
+                    "heartbeat",
+                    "IBKR_BRIDGE_SESSION_ALREADY_ACTIVE",
+                    "Another local IBKR bridge session is still active for this connection.",
+                ), False)
+
+            # A stale session can be replaced, but keep its durable command
+            # and response state. Release old command leases so the new
+            # session can safely resume work after the previous heartbeat TTL.
+            existing = copy.deepcopy(existing)
+            recovered_pending = existing.get("pending")
+            recovered_pending = recovered_pending if isinstance(recovered_pending, list) else []
+            for pending_item in recovered_pending:
+                if isinstance(pending_item, dict):
+                    pending_item["claimed_at"] = None
+            existing["pending"] = recovered_pending
+
+        session_id = supplied_session_id
 
         bridge = configuration.get("ibkr_bridge")
         if isinstance(bridge, dict) and bridge.get("pairing_state") != "paired":
