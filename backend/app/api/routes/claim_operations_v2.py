@@ -762,8 +762,8 @@ _CLAIM_RESOURCE_OPERATING_ACCESS = require_v2_resource_domain_access(
     "claim_operations", "operating",
     scope_kind="claim", resource_kind="claim", resource_id_parameter="claim_id",
 )
-_CLAIM_APPROVE_ACTION = require_v2_elevated_permission(
-    "claim_operations", "approve", scope_kind="claim", resource_kind="claim", resource_id_parameter="claim_id"
+_CLAIM_VERIFY_ACTION = require_v2_elevated_permission(
+    "claim_operations", "verify", scope_kind="claim", resource_kind="claim", resource_id_parameter="claim_id"
 )
 _CLAIM_PUBLISH_ACTION = require_v2_elevated_permission(
     "claim_operations", "publish", scope_kind="claim", resource_kind="claim", resource_id_parameter="claim_id"
@@ -1992,7 +1992,7 @@ def start_ucs_claim_lifecycle_async(
         raise HTTPException(status_code=404, detail="Claim not found")
 
     claim = result.claim
-    elevated_action = {"verify": "approve", "publish": "publish", "lock": "lock"}[action]
+    elevated_action = {"verify": "verify", "publish": "publish", "lock": "lock"}[action]
     assert_v2_elevated_permission(
         access, "claim_operations", elevated_action,
         scope_kind="claim", resource_kind="claim", resource_id=claim_id,
@@ -4599,7 +4599,7 @@ def verify_ucs_claim(
     current_user: User = Depends(get_current_user),
     access: V2WorkspaceAuthorization = Depends(_MANAGE_CLAIM_OPERATIONS_ACCESS),
     _resource_access: V2WorkspaceAuthorization = Depends(_CLAIM_RESOURCE_OPERATING_ACCESS),
-    _elevated_action: V2WorkspaceAuthorization = Depends(_CLAIM_APPROVE_ACTION),
+    _elevated_action: V2WorkspaceAuthorization = Depends(_CLAIM_VERIFY_ACTION),
     ucs: ClaimOperationsService = Depends(get_ucs_service),
     db: Session = Depends(get_db),
 ):
