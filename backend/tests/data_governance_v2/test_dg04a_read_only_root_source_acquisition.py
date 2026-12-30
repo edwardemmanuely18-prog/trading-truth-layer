@@ -144,7 +144,7 @@ def test_dg04_sensitive_columns_are_not_projected_from_workspace_or_provider_sou
     for code, reader in dg_source._SOURCE_ROOT_READERS.items():
         sql = str(reader.statement).lower()
         for field in forbidden:
-            assert not re.search(r"(?<![A-Za-z0-9_])" + re.escape(forbidden) + r"(?![A-Za-z0-9_])", sql, flags=re.IGNORECASE)
+            assert not re.search(r"(?<![A-Za-z0-9_])" + re.escape(field) + r"(?![A-Za-z0-9_])", sql, flags=re.IGNORECASE)
 
 
 def test_dg04_special_root_scopes_preserve_identity_and_workspace_boundaries():
