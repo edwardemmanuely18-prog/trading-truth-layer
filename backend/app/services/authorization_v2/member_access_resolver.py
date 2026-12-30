@@ -31,6 +31,8 @@ from app.services.administration_v2.access_catalog import (
     ELEVATED_PERMISSION_ACTIONS,
     WORKSPACE_OWNER_BASELINE_CODES,
     is_valid_elevated_permission,
+    is_supported_stored_elevated_permission,
+    effective_elevated_action,
 )
 from .capabilities import (
     ACCESS_ASSIGNMENT_MANAGE,
@@ -534,8 +536,9 @@ def build_effective_member_access(
         action = str(getattr(grant, "action_key", "") or "").strip().lower()
         if domain not in DOMAIN_KEYS or action not in ELEVATED_PERMISSION_ACTIONS:
             continue
-        if not is_valid_elevated_permission(domain, action):
+        if not is_supported_stored_elevated_permission(domain, action):
             continue
+        resolved_action = effective_elevated_action(domain, action)
         if int(getattr(grant, "assignment_id", 0) or 0) != int(assignment.id):
             continue
         if int(getattr(grant, "workspace_id", 0) or 0) != int(workspace_id):
@@ -612,7 +615,7 @@ def build_effective_member_access(
         scope_kind = str(getattr(scope, "scope_kind", "") or "").strip().lower()
         if scope_kind == "workspace":
             if domain_access.get(domain, "no_access") in {"read_only", "operating"}:
-                elevated_actions.add((domain, action))
+                elevated_actions.add((domain, resolved_action))
             continue
 
         resource_key = (
@@ -626,7 +629,7 @@ def build_effective_member_access(
             and resource_key[3]
             and resource_domain_access.get(resource_key) in {"read_only", "operating"}
         ):
-            resource_scoped_actions.add((domain, action, *resource_key[1:]))
+            resource_scoped_actions.add((domain, resolved_action, *resource_key[1:]))
 
     capabilities = set(capabilities_for_domain_access(domain_access, frozenset(elevated_actions)))
     # Workspace display/configuration settings are an owner-baseline-only
