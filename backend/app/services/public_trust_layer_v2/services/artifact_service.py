@@ -70,7 +70,7 @@ from app.services.public_trust_layer_v2.services.claim_analytical_report_modules
 )
 from app.services.reporting_v2.contracts.source_lineage import SourceLineage, SourceReference, MethodReference
 from app.services.reporting_v2.renderers.pdf_renderer import PDFRenderer, PDFRendererRuntimeError
-from app.services.reporting_v2.renderers.reportlab_allocator_renderer import ReportLabAllocatorPDFRenderer
+from app.services.reporting_v2.renderers.reportlab_allocator_renderer import ReportLabPTLPDFRenderer
 from app.services.reporting_v2.presentation import format_semantic_label
 from app.services.reporting_v2.renderers.service import ReportRenderService
 from app.services.reporting_v2.storage.artifact_storage import LocalArtifactStorage
@@ -142,12 +142,21 @@ class PTLArtifactSourceUnavailable(RuntimeError):
     pass
 
 
-def _use_native_allocator_pdf_renderer(artifact_type: str) -> bool:
-    """Use browser-free ReportLab rendering only for Render allocator reports."""
+def _use_native_ptl_pdf_renderer(artifact_type: str) -> bool:
+    """Use the browser-free native renderer for PTL PDFs on memory-constrained Render."""
     return (
-        str(artifact_type).strip().upper() == "ALLOCATOR_DUE_DILIGENCE_REPORT"
+        str(artifact_type).strip().upper() in {
+            "VERIFICATION_CERTIFICATE",
+            "ALLOCATOR_DUE_DILIGENCE_REPORT",
+            "INSTITUTIONAL_CLAIM_REPORT",
+            "INVESTIGATION_REPORT_PROJECTION",
+        }
         and os.getenv("RENDER", "").strip().lower() == "true"
     )
+
+
+# Compatibility alias for existing allocator-renderer selection tests/callers.
+_use_native_allocator_pdf_renderer = _use_native_ptl_pdf_renderer
 
 
 _PTL_PDF_ARTIFACT_TYPES = frozenset({
@@ -3772,10 +3781,10 @@ def create_artifact(db: Session, *, ucs: ClaimOperationsService, workspace_id: i
 
         # Embed the exact canonical TVS locator before the final PDF bytes are
         # hashed, stored and registered. The QR is a locator, not PDF-byte proof.
-        use_native_allocator_renderer = _use_native_allocator_pdf_renderer(artifact_type)
+        use_native_ptl_renderer = _use_native_ptl_pdf_renderer(artifact_type)
         renderer = (
-            ReportLabAllocatorPDFRenderer()
-            if use_native_allocator_renderer
+            ReportLabPTLPDFRenderer()
+            if use_native_ptl_renderer
             else PDFRenderer()
         )
         logical_storage_key = f"reports/{artifact_id}/{artifact_version}/{artifact_id}_v{artifact_version}.pdf"
@@ -3808,14 +3817,14 @@ def create_artifact(db: Session, *, ucs: ClaimOperationsService, workspace_id: i
                 pdf_render_started,
                 workspace_id=workspace_id,
                 artifact_type=artifact_type,
-                renderer_path=("REPORTLAB_NATIVE" if use_native_allocator_renderer else "PLAYWRIGHT_CHROMIUM"),
+                renderer_path=("REPORTLAB_NATIVE" if use_native_ptl_renderer else "PLAYWRIGHT_CHROMIUM"),
                 byte_length=len(rendered.content),
             )
             renderer_json = {
                 "renderer_id": rendered.renderer_id,
                 "renderer_version": rendered.renderer_version,
                 "engine_version": rendered.engine_version,
-                "render_path": ("REPORTLAB_NATIVE" if use_native_allocator_renderer else "PLAYWRIGHT_CHROMIUM"),
+                "render_path": ("REPORTLAB_NATIVE" if use_native_ptl_renderer else "PLAYWRIGHT_CHROMIUM"),
                 "layout_id": rendered.layout_id,
                 "layout_version": rendered.layout_version,
                 "rendered_at": rendered.rendered_at.isoformat(),
