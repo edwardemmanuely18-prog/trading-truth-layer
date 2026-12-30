@@ -31,6 +31,7 @@ from .publication_authorization import (
     public_report_projection_sha256,
     publish_authorized_public_report_v2,
 )
+from .contracts import validate_public_report_summary
 from .source_adapters import ReportSourceAssessment
 
 
@@ -428,7 +429,10 @@ def create_report_publication_review_v2(
     if isinstance(report_version, bool) or not isinstance(report_version, int) or report_version < 1:
         raise PTLReportReviewValidationError("report_version must be a positive integer")
     title = str(report_title or "").strip()
-    summary = str(public_summary or "").strip()
+    try:
+        summary = validate_public_report_summary(public_summary)
+    except ValueError as exc:
+        raise PTLReportReviewValidationError(str(exc)) from exc
     mode = str(disclosure_mode or "").strip().upper()
     if not title or len(title) > 240:
         raise PTLReportReviewValidationError("report_title must contain 1-240 characters")

@@ -75,6 +75,7 @@ from app.services.feedback_centre_v1.forms import validate_form_version
 from app.services.feedback_centre_v1.attachments import (
     MAX_ATTACHMENT_BYTES,
     FeedbackAttachmentError,
+    FeedbackAttachmentStorageError,
     FeedbackAttachmentUnavailable,
 )
 from app.services.feedback_centre_v1.attachment_storage import (
@@ -532,6 +533,8 @@ async def upload_feedback_attachment_content(
     except FeedbackAttachmentConflict as exc:
         raise HTTPException(status_code=409, detail={"code": str(exc)}) from exc
     except FeedbackAttachmentUnavailable as exc:
+        raise HTTPException(status_code=503, detail={"code": str(exc)}) from exc
+    except FeedbackAttachmentStorageError as exc:
         raise HTTPException(status_code=503, detail={"code": str(exc)}) from exc
     except FeedbackAttachmentError as exc:
         raise HTTPException(status_code=422, detail={"code": str(exc)}) from exc

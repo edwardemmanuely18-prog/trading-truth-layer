@@ -29,6 +29,7 @@ from app.services.artifact_integrity_v2.registration import (
     derive_artifact_identity,
 )
 from app.services.artifact_integrity_v2.signing import Ed25519ManifestSigner
+from app.services.entitlements_v2.contracts import QuotaExceeded
 
 
 class _ScalarResult:
@@ -161,8 +162,31 @@ def _request(content=b'{"status":"final"}', **overrides):
     return ProducerArtifactRegistration(**values)
 
 
-def _service(tmp_path, session=None):
+def _service(tmp_path, session=None, monkeypatch=None, *, commit_replay=False):
     current = session or _Session()
+    calls = {"reserve": [], "commit": []}
+
+    def reserve_storage(_db, **kwargs):
+        calls["reserve"].append(kwargs)
+        return {
+            "usage_reservation_id": "00000000-0000-4000-8000-000000000091",
+            "reservation_status": "reserved",
+            "idempotent_replay": False,
+        }
+
+    def commit_storage(_db, **kwargs):
+        calls["commit"].append(kwargs)
+        return {
+            "usage_reservation_id": kwargs["reservation_id"],
+            "reservation_status": "committed",
+            "idempotent_replay": bool(commit_replay),
+        }
+
+    if monkeypatch is not None:
+        import app.services.entitlements_v2.storage as storage_quota
+        monkeypatch.setattr(storage_quota, "reserve_storage_bytes", reserve_storage)
+        monkeypatch.setattr(storage_quota, "commit_storage_bytes", commit_storage)
+
     store = FileSystemContentAddressedStore(tmp_path / "objects")
     preservation = ArtifactPreservationService(store, allow_application_append_only=True)
     repository = _Repository(current)
@@ -172,11 +196,12 @@ def _service(tmp_path, session=None):
         signer=_signer(),
         repository=repository,
     )
+    current.storage_quota_calls = calls
     return service, current, repository
 
 
-def test_registration_preserves_signs_and_registers_in_caller_transaction(tmp_path):
-    service, session, repository = _service(tmp_path)
+def test_registration_preserves_signs_and_registers_in_caller_transaction(tmp_path, monkeypatch):
+    service, session, repository = _service(tmp_path, monkeypatch=monkeypatch)
     result = service.register(_request())
 
     assert result.workspace_id == 17
@@ -189,10 +214,14 @@ def test_registration_preserves_signs_and_registers_in_caller_transaction(tmp_pa
     assert repository.last_signed.manifest.canonical_snapshot is not None
     assert any("pg_advisory_xact_lock" in statement for statement, _ in session.statements)
     assert not any("COMMIT" in statement.upper() for statement, _ in session.statements)
+    assert session.storage_quota_calls["reserve"][0]["byte_length"] == len(_request().content)
+    assert session.storage_quota_calls["reserve"][0]["operation_key"] == "artifact_integrity.retained_artifact.register"
+    assert session.storage_quota_calls["commit"][0]["byte_length"] == len(_request().content)
+    assert session.storage_quota_calls["commit"][0]["reservation_id"] == "00000000-0000-4000-8000-000000000091"
 
 
-def test_registration_replay_is_idempotent_and_does_not_resign_or_insert(tmp_path):
-    service, session, repository = _service(tmp_path)
+def test_registration_replay_is_idempotent_and_does_not_resign_or_insert(tmp_path, monkeypatch):
+    service, session, repository = _service(tmp_path, monkeypatch=monkeypatch)
     first = service.register(_request())
     second = service.register(_request())
 
@@ -203,26 +232,26 @@ def test_registration_replay_is_idempotent_and_does_not_resign_or_insert(tmp_pat
     assert repository.calls == 1
 
 
-def test_same_producer_version_with_different_bytes_is_a_conflict(tmp_path):
-    service, _, repository = _service(tmp_path)
+def test_same_producer_version_with_different_bytes_is_a_conflict(tmp_path, monkeypatch):
+    service, _, repository = _service(tmp_path, monkeypatch=monkeypatch)
     service.register(_request())
     with pytest.raises(RegistrationIdempotencyConflict):
         service.register(_request(b'{"status":"changed"}'))
     assert repository.calls == 1
 
 
-def test_workspace_context_must_match_request(tmp_path):
+def test_workspace_context_must_match_request(tmp_path, monkeypatch):
     session = _Session(workspace_id=18)
-    service, _, repository = _service(tmp_path, session)
+    service, _, repository = _service(tmp_path, session, monkeypatch=monkeypatch)
     with pytest.raises(WorkspaceContextMismatch):
         service.register(_request())
     assert repository.calls == 0
 
 
-def test_sensitive_metadata_keys_are_rejected_before_registration(tmp_path):
+def test_sensitive_metadata_keys_are_rejected_before_registration(tmp_path, monkeypatch):
     with pytest.raises(SensitiveProducerMetadataError):
         _request(producer_metadata={"connection_id": "abc", "pairing_token": "must-not-leak"})
-    service, _, repository = _service(tmp_path)
+    service, _, repository = _service(tmp_path, monkeypatch=monkeypatch)
     with pytest.raises(SensitiveProducerMetadataError):
         service.register(_request(producer_metadata={"api_key": "must-not-leak"}))
     assert repository.calls == 0
@@ -247,6 +276,38 @@ def test_disabled_mode_is_explicit_and_does_not_call_registrar():
     coordinator = ArtifactIntegrityCoordinator(ArtifactIntegrityMode.DISABLED, _Never())
     assert coordinator.register(_request()) is None
     assert coordinator.enabled is False
+
+
+
+def test_storage_quota_rejection_happens_before_preservation_or_registration(tmp_path, monkeypatch):
+    service, session, repository = _service(tmp_path, monkeypatch=monkeypatch)
+
+    import app.services.entitlements_v2.storage as storage_quota
+
+    def reject_storage(_db, **kwargs):
+        raise QuotaExceeded("quota_exceeded:quota.storage.bytes")
+
+    monkeypatch.setattr(storage_quota, "reserve_storage_bytes", reject_storage)
+
+    with pytest.raises(QuotaExceeded, match="quota.storage.bytes"):
+        service.register(_request())
+
+    assert repository.calls == 0
+    assert session.storage_quota_calls["commit"] == []
+    assert list((tmp_path / "objects").rglob("*")) == []
+
+
+def test_storage_quota_commit_replay_fails_closed(tmp_path, monkeypatch):
+    service, _, repository = _service(
+        tmp_path,
+        monkeypatch=monkeypatch,
+        commit_replay=True,
+    )
+
+    with pytest.raises(Exception, match="artifact_storage_quota_commit_replayed"):
+        service.register(_request())
+
+    assert repository.calls == 1
 
 
 def test_invalid_mode_is_rejected():

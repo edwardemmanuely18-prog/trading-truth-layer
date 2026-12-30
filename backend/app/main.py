@@ -39,6 +39,8 @@ from sqlalchemy import inspect, text
 
 from app.core.db import Base, engine, SessionLocal
 from app.core.config import settings
+from app.services.entitlements_v2.contracts import EntitlementError
+
 from app.services.authentication_v2.sessions import (
     is_valid_session_cookie,
     session_cookie_name,
@@ -457,6 +459,14 @@ app.add_exception_handler(
     RateLimitExceeded,
     _rate_limit_exceeded_handler,
 )
+
+@app.exception_handler(EntitlementError)
+async def entitlement_error_handler(request: Request, exc: EntitlementError):
+    """Translate governed entitlement and quota failures into stable API errors."""
+    return JSONResponse(
+        status_code=int(exc.http_status),
+        content={"detail": {"code": str(exc.code)}},
+    )
 
 
 

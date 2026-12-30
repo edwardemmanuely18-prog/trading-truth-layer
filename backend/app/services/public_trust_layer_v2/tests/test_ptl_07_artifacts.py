@@ -929,3 +929,45 @@ def test_ptl_heap_release_is_portable_when_malloc_trim_is_unavailable(monkeypatc
     )
 
     assert artifact_service._trim_released_process_heap() is False
+
+def test_ptl_report_documents_use_registered_layout_versions_and_render() -> None:
+    from app.services.public_trust_layer_v2.services.artifact_service import _report_document
+    from app.services.reporting_v2.contracts import ParagraphBlock, ReportSection
+    from app.services.reporting_v2.layouts import LAYOUTS
+    from app.services.reporting_v2.renderers.html_document import HTMLDocumentRenderer
+
+    renderer = HTMLDocumentRenderer()
+    for layout_id, layout in LAYOUTS.items():
+        document = _report_document(
+            artifact_id=uuid4(),
+            artifact_version=1,
+            artifact_type="VERIFICATION_CERTIFICATE",
+            title="PTL verification certificate",
+            audience="ALLOCATOR",
+            classification="CONFIDENTIAL",
+            subject="Layout version regression",
+            sections=[
+                ReportSection(
+                    section_id="executive-summary",
+                    title="Executive summary",
+                    blocks=(ParagraphBlock(
+                        block_id="summary",
+                        text="A governed PTL report document uses the registered layout version.",
+                    ),),
+                )
+            ],
+            source_lineage={
+                "snapshot_ref": "ptl-layout-version-regression:v1",
+                "snapshot_sha256": "a" * 64,
+                "sources": [],
+                "methods": [],
+            },
+            footer="INTERNAL PREVIEW — NOT PUBLISHED",
+            layout_id=layout_id,
+        )
+
+        assert document.layout_version == layout.layout_version
+        html = renderer.render_html(document)
+        assert f'<meta name="layout-id" content="{layout_id}"/>' in html
+        assert f'<meta name="layout-version" content="{layout.layout_version}"/>' in html
+

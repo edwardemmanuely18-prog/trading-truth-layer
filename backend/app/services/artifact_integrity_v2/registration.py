@@ -365,6 +365,28 @@ class ArtifactIntegrityRegistrationService:
             return self._assert_idempotent_match(request, artifact_id, existing)
 
         inspection = self._adapters.inspect(request.content, request.media_type, request.file_name)
+
+        # The storage quota measures customer-retained source bytes in the
+        # registry. The canonical snapshot is an internal integrity sidecar and
+        # is deliberately excluded from this customer storage allowance.
+        from app.services.entitlements_v2.storage import (
+            reserve_storage_bytes,
+            commit_storage_bytes,
+        )
+
+        storage_reservation = reserve_storage_bytes(
+            self._session,
+            workspace_id=request.workspace_id,
+            byte_length=len(request.content),
+            idempotency_key=f"aiv2-artifact:{request.workspace_id}:{registration_key}",
+            operation_key="artifact_integrity.retained_artifact.register",
+            operation_reference=str(registration_key),
+            actor_user_id=request.actor_user_id,
+            ttl_seconds=3600,
+        )
+        if storage_reservation.get("reservation_status") != "reserved":
+            raise ArtifactRegistrationError("artifact_storage_quota_reservation_not_open")
+
         receipt = self._preservation.preserve(
             workspace_id=request.workspace_id,
             original_bytes=request.content,
@@ -384,6 +406,7 @@ class ArtifactIntegrityRegistrationService:
             "_integrity_preservation_level": receipt.preservation_level,
             "_integrity_original_storage_provider": receipt.original.storage_reference.provider,
             "_integrity_snapshot_storage_provider": receipt.canonical_snapshot.storage_reference.provider,
+            "_integrity_canonical_snapshot_byte_length": receipt.canonical_snapshot_byte_length,
         })
         manifest = ArtifactManifest(
             identity=identity,
@@ -403,6 +426,15 @@ class ArtifactIntegrityRegistrationService:
             registration_key=registration_key,
             actor_user_id=request.actor_user_id,
         )
+        committed_storage = commit_storage_bytes(
+            self._session,
+            workspace_id=request.workspace_id,
+            reservation_id=str(storage_reservation["usage_reservation_id"]),
+            byte_length=len(request.content),
+            actor_user_id=request.actor_user_id,
+        )
+        if committed_storage.get("idempotent_replay") is True:
+            raise ArtifactRegistrationError("artifact_storage_quota_commit_replayed")
         return ArtifactRegistrationResult(
             workspace_id=request.workspace_id,
             artifact_id=artifact_id,

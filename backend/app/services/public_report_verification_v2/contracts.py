@@ -8,6 +8,39 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 _REPORT_ID_RE = re.compile(r"^RPT2-([0-9a-f]{32})$")
+_PUBLIC_SUMMARY_RESTRICTION_PATTERNS = (
+    r"\binternal[\s-]+preview\b",
+    r"\bdocument\s+access\s+is\s+not\s+authorized\b",
+    r"\bconfidential\s+source\s+documents?\b",
+    r"\binternal\s+assessments?\b",
+    r"\baccess\s+to\s+those\s+materials\s+remains\s+separately\s+governed\b",
+    r"\bpublication\s+of\s+this\s+summary\s+does\s+not\s+authorize\s+access\b",
+    r"\boriginal\s+report\s+document\s+is\s+not\s+made\s+available\b",
+    r"\boriginal\s+report\s+pdf\s+(?:is|are)\s+excluded\b",
+    r"\bnot\s+permission\s+to\s+download\b",
+    r"\bsource\s+pdf\s+remains\s+private\b",
+    r"\bseparate\s+recipient[- ]file[- ]access\s+grant\b",
+)
+
+
+class PublicReportSummaryDisclosureError(ValueError):
+    """The proposed public summary contains internal workflow/access-control language."""
+
+
+def validate_public_report_summary(value: str) -> str:
+    """Reject internal preview and document-access boilerplate in public summaries.
+
+    This does not redact or rewrite content. It fails publication review so the
+    submitter can prepare a clean summary that is then independently approved.
+    """
+    summary = str(value or "").strip()
+    normalized = " ".join(summary.casefold().split())
+    if any(re.search(pattern, normalized) for pattern in _PUBLIC_SUMMARY_RESTRICTION_PATTERNS):
+        raise PublicReportSummaryDisclosureError(
+            "The proposed public summary contains internal workflow or document-access restriction language. "
+            "Remove those operational statements before submitting the summary for disclosure review."
+        )
+    return summary
 
 
 class PublicReportVerificationContractError(ValueError):
@@ -83,7 +116,6 @@ class PublicReportSummary(_StrictModel):
 class PublicReportPublication(_StrictModel):
     status: str = "PUBLISHED"
     disclosure_mode: str
-    document_access: str = "NOT_AUTHORIZED"
 
     @field_validator("status")
     @classmethod
@@ -91,14 +123,6 @@ class PublicReportPublication(_StrictModel):
         normalized = value.strip().upper()
         if normalized != "PUBLISHED":
             raise ValueError("only published report projections can be returned")
-        return normalized
-
-    @field_validator("document_access")
-    @classmethod
-    def _no_implicit_document_access(cls, value: str) -> str:
-        normalized = value.strip().upper()
-        if normalized != "NOT_AUTHORIZED":
-            raise ValueError("the V2 public report summary does not grant document access")
         return normalized
 
 
@@ -111,7 +135,6 @@ class PublicReportArtifactProof(_StrictModel):
     content_sha256: str | None
     byte_length: int | None
     media_type: str | None
-    artifact_role: str | None
     artifact_status: str
 
     @field_validator("verification_status")
@@ -155,4 +178,3 @@ class PublicReportVerificationResponse(_StrictModel):
     report: PublicReportSummary
     publication: PublicReportPublication
     artifact_integrity: PublicReportArtifactProof
-    notices: list[str]

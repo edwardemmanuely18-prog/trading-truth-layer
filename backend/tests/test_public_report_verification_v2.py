@@ -13,7 +13,9 @@ from app.services.public_report_verification_v2.contracts import (
     PublicReportSummary,
     PublicReportVerificationContractError,
     PublicReportVerificationResponse,
+    PublicReportSummaryDisclosureError,
     validate_public_report_id,
+    validate_public_report_summary,
 )
 from app.services.public_report_verification_v2 import service
 
@@ -51,7 +53,6 @@ def test_public_contract_is_strict_and_summary_only():
     publication = PublicReportPublication(
         status="PUBLISHED",
         disclosure_mode="SUMMARY_ONLY",
-        document_access="NOT_AUTHORIZED",
     )
     proof = PublicReportArtifactProof(
         verification_status="VERIFIED",
@@ -62,24 +63,28 @@ def test_public_contract_is_strict_and_summary_only():
         content_sha256="b" * 64,
         byte_length=1200,
         media_type="application/pdf",
-        artifact_role="IIS_PUBLIC_REPORT_PROJECTION",
         artifact_status="NOT_REVOKED",
     )
     response = PublicReportVerificationResponse(
         report=report,
         publication=publication,
         artifact_integrity=proof,
-        notices=["Public summary only."],
     )
-    assert response.publication.document_access == "NOT_AUTHORIZED"
+    assert "document_access" not in response.model_dump()["publication"]
+    assert "notices" not in response.model_dump()
     assert "workspace_id" not in response.model_dump()
     assert "storage_key" not in response.model_dump()
     assert "artifact_id" not in response.model_dump()
+    assert "artifact_role" not in response.model_dump()["artifact_integrity"]
 
 
-def test_public_contract_rejects_document_access_and_extra_fields():
+def test_public_contract_rejects_access_control_fields_and_extra_fields():
     with pytest.raises(ValidationError):
-        PublicReportPublication(document_access="AUTHORIZED")
+        PublicReportPublication(
+            status="PUBLISHED",
+            disclosure_mode="SUMMARY_ONLY",
+            document_access="AUTHORIZED",
+        )
     with pytest.raises(ValidationError):
         PublicReportSummary(
             report_id=report_id(),
@@ -93,6 +98,44 @@ def test_public_contract_rejects_document_access_and_extra_fields():
             published_at=NOW,
             workspace_id=7,
         )
+
+
+def test_public_summary_rejects_internal_preview_and_document_access_boilerplate():
+    clean = "The report assesses the manager's mandate history, risk oversight and verified operating record."
+    assert validate_public_report_summary(clean) == clean
+
+    forbidden = [
+        "This document is an internal preview and is not published.",
+        "Document access is not authorized.",
+        "Confidential source documents and internal assessments are excluded from this publication.",
+        "Access to those materials remains separately governed.",
+        "Publication of this summary does not authorize access to the original report PDF.",
+        "The original report document is not made available by this verification page.",
+        "The source PDF remains private and requires a separate recipient-file-access grant.",
+    ]
+    for summary in forbidden:
+        with pytest.raises(PublicReportSummaryDisclosureError):
+            validate_public_report_summary(summary)
+
+
+def test_register_public_report_rejects_internal_access_boilerplate_before_persistence():
+    session = _workspace_session()
+    with pytest.raises(PublicReportSummaryDisclosureError):
+        service.register_public_report_v2(
+            session,
+            workspace_id=12,
+            actor_user_id=5,
+            integrity_artifact_id=UUID("b33b71cc-7c84-461a-9994-bf4a05fc6e59"),
+            integrity_artifact_version=1,
+            source_classification="INTERNAL",
+            report_type="ALLOCATOR_DUE_DILIGENCE_REPORT",
+            report_title="Allocator due-diligence report",
+            public_summary=(
+                "Confidential source documents, underlying evidence and internal assessments "
+                "are excluded from this publication. Access to those materials remains separately governed."
+            ),
+        )
+    assert session.inserted == []
 
 
 def test_public_verification_is_disabled_by_default(monkeypatch):
@@ -226,7 +269,8 @@ def test_public_resolver_returns_safe_projection_and_exact_aiv2_proof(monkeypatc
 
     assert result["report"]["report_id"] == row["report_id"]
     assert result["artifact_integrity"]["verification_status"] == "VERIFIED"
-    assert result["publication"]["document_access"] == "NOT_AUTHORIZED"
+    assert "document_access" not in result["publication"]
+    assert "notices" not in result
     assert captured["workspace_id"] == row["workspace_id"]
     assert captured["artifact_id"] == row["integrity_artifact_id"]
     assert captured["expected_manifest_sha256"] == row["integrity_manifest_sha256"]
