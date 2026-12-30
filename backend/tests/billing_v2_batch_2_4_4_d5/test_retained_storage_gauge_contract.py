@@ -36,6 +36,41 @@ def test_storage_mapping_provenance_covers_all_customer_retained_file_sources():
     assert "SUM(r.file_size)" in sql
 
 
+def test_storage_gauge_counts_canonical_evidence_and_claim_content_without_duplicate_snapshots():
+    sql = str(usage._CAPACITY_RETAINED_STORAGE_BYTES_SQL)
+    expected_sources = (
+        "v2_evidence_registry",
+        "ucs_claims",
+        "ucs_claim_snapshot_revisions",
+        "ucs_claim_snapshots",
+        "claim_schemas",
+        "claim_disputes",
+        "ucs_claim_governance_records",
+    )
+    for source in expected_sources:
+        assert f"public.{source}" in sql
+    assert "pg_column_size(e.canonical_payload)" in sql
+    assert "pg_column_size(e.provenance_payload)" in sql
+    assert "pg_column_size(e.metadata)" in sql
+    assert "pg_column_size(c.canonical_json)" in sql
+    assert "pg_column_size(c.authoring_contract_json)" in sql
+    assert "pg_column_size(s.bundle_json)" in sql
+    assert "pg_column_size(s.data_governance_context_json)" in sql
+    assert "revision.claim_id = s.claim_id" in sql
+    assert "revision.version_number = s.version_number" in sql
+    assert "revision.workspace_id = s.workspace_id" in sql
+    assert "NOT EXISTS" in sql
+
+
+def test_every_new_retained_content_source_is_workspace_scoped():
+    sql = str(usage._CAPACITY_RETAINED_STORAGE_BYTES_SQL)
+    for alias in ("e", "c", "s", "d", "g"):
+        assert f"{alias}.workspace_id = :workspace_id" in sql
+    assert "ttl_usage_events_v2" not in sql
+    assert "trust_projection_json" not in sql
+    assert "public_claim_directory_projection_json" not in sql
+
+
 def test_storage_gauge_is_workspace_scoped_and_excludes_internal_snapshot_sidecars():
     sql = str(usage._CAPACITY_RETAINED_STORAGE_BYTES_SQL)
     assert sql.count(":workspace_id") >= 5
