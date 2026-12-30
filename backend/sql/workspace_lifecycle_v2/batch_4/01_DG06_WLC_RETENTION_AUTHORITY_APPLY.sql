@@ -1,6 +1,7 @@
--- TTL DG-06 / WLC-04
--- Additive replacement of one existing read-only dependency collector.
--- No tables, columns, constraints, policies, grants or historical rows are changed.
+-- Rebuilt from the exact installed production function definition. Only the
+-- retention-authority count and its explanatory note differ from the deployed
+-- function body; all other WLC03B checks, counts, lock/security behavior and
+-- explicit source-coverage gaps are preserved.
 BEGIN;
 
 DO $dg06_wlc_guard$
@@ -67,12 +68,12 @@ BEGIN
 END
 $dg06_wlc_guard$;
 
-CREATE FUNCTION public.ttl_wlc_collect_disposition_evidence_v2(p_workspace_id integer)
-RETURNS jsonb
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path TO 'pg_catalog','public'
-SET statement_timeout TO '5s'
+CREATE OR REPLACE FUNCTION public.ttl_wlc_collect_disposition_evidence_v2(p_workspace_id integer)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'pg_catalog', 'public'
+ SET statement_timeout TO '5s'
 AS $function$
 DECLARE
   v_user_id integer;
@@ -139,9 +140,9 @@ BEGIN
     AND rc.is_active IS TRUE AND rc.effective_from <= now()
     AND (rc.effective_until IS NULL OR rc.effective_until > now());
 
-  -- DG-05 keeps policy-version rows immutable in DRAFT. Approval authority is
-  -- established by the independent decision ledger and the exact current
-  -- activation projection. Count only that complete, workspace-bound chain.
+  -- DG-05 policy versions are immutable DRAFT records. Approved retention
+  -- authority comes from the independent decision ledger and the exact current
+  -- activation projection, not from a mutable policy-version status.
   SELECT count(DISTINCT rc.record_type_code) INTO v_approved_retention_count
   FROM public.ttl_dg_record_catalogue_v2 rc
   JOIN public.ttl_dg_retention_policy_current_v2 current_policy
@@ -232,7 +233,7 @@ BEGIN
 
   SELECT count(*),count(*) FILTER (WHERE lower(status) NOT IN ('resolved','closed'))
     INTO v_integrity_alert_count,v_unresolved_alert_count
-  FROM public.ttl_integrity_alert_effective_v2 WHERE workspace_id=p_workspace_id;
+  FROM public.integrity_alerts WHERE workspace_id=p_workspace_id;
 
   SELECT count(*),count(*) FILTER (WHERE connected IS TRUE)
     INTO v_provider_connection_count,v_connected_provider_count
@@ -330,7 +331,8 @@ BEGIN
     'dependency_snapshot_sha256',v_hash,
     'snapshot',v_snapshot);
 END;
-$function$;
+$function$
+
 
 COMMENT ON FUNCTION public.ttl_wlc_collect_disposition_evidence_v2(integer) IS
   'WLC DG-06: read-only, workspace-scoped disposition dependency collector. Retention authority is recognized only through the exact DG-05 current projection, activation event, immutable submission and independent APPROVED decision. No retention-version status mutation or record disposition is performed.';
