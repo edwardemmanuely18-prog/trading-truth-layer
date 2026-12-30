@@ -971,3 +971,24 @@ def test_ptl_report_documents_use_registered_layout_versions_and_render() -> Non
         assert f'<meta name="layout-id" content="{layout_id}"/>' in html
         assert f'<meta name="layout-version" content="{layout.layout_version}"/>' in html
 
+def test_render_uses_native_pdf_renderer_for_every_ptl_pdf_type_on_render(monkeypatch) -> None:
+    from app.services.public_trust_layer_v2.services.artifact_service import (
+        _use_native_ptl_pdf_renderer,
+    )
+
+    monkeypatch.setenv("RENDER", "true")
+    for artifact_type in (
+        "VERIFICATION_CERTIFICATE",
+        "INSTITUTIONAL_CLAIM_REPORT",
+        "ALLOCATOR_DUE_DILIGENCE_REPORT",
+        "INVESTIGATION_REPORT_PROJECTION",
+    ):
+        assert _use_native_ptl_pdf_renderer(artifact_type) is True
+
+    # Non-PTL artifact classes retain the general Chromium renderer.
+    assert _use_native_ptl_pdf_renderer("EVIDENCE_BUNDLE") is False
+    assert _use_native_ptl_pdf_renderer("OTHER_REPORT") is False
+
+    monkeypatch.setenv("RENDER", "false")
+    assert _use_native_ptl_pdf_renderer("VERIFICATION_CERTIFICATE") is False
+

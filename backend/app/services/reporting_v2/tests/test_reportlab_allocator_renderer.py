@@ -154,3 +154,73 @@ def test_allocator_semantic_status_display_preserves_opaque_identifiers():
     assert "ESTABLISHMENT_READY" not in displayed
     assert "NOT_ESTABLISHED" not in displayed
     assert "XAU_USD" in displayed
+
+@pytest.mark.parametrize(
+    "artifact_type",
+    (
+        "VERIFICATION_CERTIFICATE",
+        "INSTITUTIONAL_CLAIM_REPORT",
+        "ALLOCATOR_DUE_DILIGENCE_REPORT",
+        "INVESTIGATION_REPORT_PROJECTION",
+    ),
+)
+def test_native_ptl_renderer_generates_valid_pdf_for_each_ptl_artifact_type(sample_document, artifact_type):
+    from app.services.reporting_v2.renderers.reportlab_allocator_renderer import ReportLabPTLPDFRenderer
+
+    source = _allocator_document(sample_document)
+    metadata = source.metadata.model_copy(update={
+        "report_id": f"PTL-{artifact_type}-TEST-001",
+        "report_type": artifact_type,
+        "title": f"{artifact_type.replace('_', ' ').title()} — internal preview",
+    })
+    document = source.model_copy(update={"metadata": metadata})
+
+    artifact = ReportLabPTLPDFRenderer().render(document)
+    reader = PdfReader(BytesIO(artifact.content), strict=True)
+    extracted = "\\n".join(page.extract_text() or "" for page in reader.pages)
+
+    assert artifact.content.startswith(b"%PDF-")
+    assert artifact.media_type == "application/pdf"
+    assert artifact.renderer_id == "reportlab-platypus"
+    assert artifact.layout_id == document.layout_id
+    assert artifact.layout_version == document.layout_version
+    assert artifact.sha256
+    assert artifact.byte_length == len(artifact.content)
+    assert reader.metadata.title == document.metadata.title
+    assert document.metadata.report_type in extracted or document.metadata.title in extracted
+
+
+@pytest.mark.parametrize(
+    ("verification_kind", "expected_title", "expected_reference_label"),
+    (
+        ("REPORT_ARTIFACT", "VERIFY REPORT AUTHENTICITY", "Artifact reference"),
+        ("TVS_CLAIM", "Canonical TVS verification", "TVS certificate reference"),
+        ("PUBLIC_REPORT_V2", "PUBLIC REPORT VERIFICATION V2", "RPT2 report reference"),
+    ),
+)
+def test_native_ptl_renderer_preserves_all_verification_qr_presentations(
+    sample_document, verification_kind, expected_title, expected_reference_label
+):
+    from app.services.reporting_v2.renderers.reportlab_allocator_renderer import ReportLabPTLPDFRenderer
+
+    document = _allocator_document(sample_document)
+    verification_ref = f"{verification_kind}-TEST-0001"
+    verification_uri = f"https://www.tradingtruthlayer.com/verify/{verification_kind.lower()}/{verification_ref}"
+
+    artifact = ReportLabPTLPDFRenderer().render_with_verification(
+        document,
+        verification_uri=verification_uri,
+        verification_ref=verification_ref,
+        verification_kind=verification_kind,
+    )
+    reader = PdfReader(BytesIO(artifact.content), strict=True)
+    extracted = "\\n".join(page.extract_text() or "" for page in reader.pages)
+
+    assert artifact.content.startswith(b"%PDF-")
+    assert expected_title in extracted
+    assert expected_reference_label in extracted
+    assert verification_ref in extracted
+    assert verification_uri in extracted
+    assert artifact.sha256
+    assert artifact.byte_length == len(artifact.content)
+
