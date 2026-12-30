@@ -9,17 +9,17 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 _REPORT_ID_RE = re.compile(r"^RPT2-([0-9a-f]{32})$")
 _PUBLIC_SUMMARY_RESTRICTION_PATTERNS = (
-    r"\\binternal[\\s-]+preview\\b",
-    r"\\bdocument\\s+access\\s+is\\s+not\\s+authorized\\b",
-    r"\\bconfidential\\s+source\\s+documents?\\b",
-    r"\\binternal\\s+assessments?\\b",
-    r"\\baccess\\s+to\\s+those\\s+materials\\s+remains\\s+separately\\s+governed\\b",
-    r"\\bpublication\\s+of\\s+this\\s+summary\\s+does\\s+not\\s+authorize\\s+access\\b",
-    r"\\boriginal\\s+report\\s+document\\s+is\\s+not\\s+made\\s+available\\b",
-    r"\\boriginal\\s+report\\s+pdf\\s+(?:is|are)\\s+excluded\\b",
-    r"\\bnot\\s+permission\\s+to\\s+download\\b",
-    r"\\bsource\\s+pdf\\s+remains\\s+private\\b",
-    r"\\bseparate\\s+recipient[- ]file[- ]access\\s+grant\\b",
+    r"\binternal[\s-]+preview\b",
+    r"\bdocument\s+access\s+is\s+not\s+authorized\b",
+    r"\bconfidential\s+source\s+documents?\b",
+    r"\binternal\s+assessments?\b",
+    r"\baccess\s+to\s+those\s+materials\s+remains\s+separately\s+governed\b",
+    r"\bpublication\s+of\s+this\s+summary\s+does\s+not\s+authorize\s+access\b",
+    r"\boriginal\s+report\s+document\s+is\s+not\s+made\s+available\b",
+    r"\boriginal\s+report\s+pdf\s+(?:is|are)\s+excluded\b",
+    r"\bnot\s+permission\s+to\s+download\b",
+    r"\bsource\s+pdf\s+remains\s+private\b",
+    r"\bseparate\s+recipient[- ]file[- ]access\s+grant\b",
 )
 
 
