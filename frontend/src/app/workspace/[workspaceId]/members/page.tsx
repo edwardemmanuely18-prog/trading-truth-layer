@@ -142,7 +142,7 @@ function WorkspaceMembersPageContent() {
   const [editAccessSubmitting, setEditAccessSubmitting] = useState(false);
   const [editAccessError, setEditAccessError] = useState<unknown>(null);
   const [editElevatedDomain, setEditElevatedDomain] = useState<MemberElevatedDomain>("claim_operations");
-  const [editElevatedAction, setEditElevatedAction] = useState<AdministrationV2ElevatedAction>("approve");
+  const [editElevatedAction, setEditElevatedAction] = useState<AdministrationV2ElevatedAction>("verify");
   const [editElevatedScopeId, setEditElevatedScopeId] = useState("");
   const [editElevatedReason, setEditElevatedReason] = useState("");
   const [editElevatedSubmitting, setEditElevatedSubmitting] = useState(false);
