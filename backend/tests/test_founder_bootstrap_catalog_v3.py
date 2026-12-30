@@ -85,6 +85,20 @@ def test_forward_retirement_is_non_destructive_and_closes_bootstrap_insert():
     assert "DISABLE ROW LEVEL SECURITY" not in migration
 
 
+def test_verify_elevated_action_migration_is_forward_only_and_preserves_existing_grants():
+    migration = (SQL / "08_claim_verify_elevated_action_v1.sql").read_text(encoding="utf-8")
+    postcheck = (SQL / "09_claim_verify_elevated_action_postcheck_read_only.sql").read_text(encoding="utf-8")
+    assert "CHECK (action_key IN ('approve','verify','publish','lock','export','administer'))" in migration
+    assert "LOCK TABLE public.workspace_elevated_permission_grants IN SHARE ROW EXCLUSIVE MODE" in migration
+    assert "NOT VALID" in migration and "VALIDATE CONSTRAINT ck_elevated_permission_action" in migration
+    assert "UPDATE public.workspace_elevated_permission_grants" not in migration
+    assert "DELETE FROM public.workspace_elevated_permission_grants" not in migration
+    assert "relrowsecurity" in migration and "relforcerowsecurity" in migration
+    assert "verify_action_supported" in postcheck
+    assert "invalid_elevated_action_rows" in postcheck
+    assert "UPDATE" not in postcheck and "DELETE" not in postcheck
+
+
 def test_retirement_postcheck_is_read_only_and_preserves_history_visibility():
     postcheck = (SQL / "07_retire_founder_bootstrap_postcheck_read_only.sql").read_text(encoding="utf-8")
     sql_only = "\n".join(line.split("--", 1)[0] for line in postcheck.splitlines())
