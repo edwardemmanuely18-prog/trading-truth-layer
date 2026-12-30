@@ -107,6 +107,24 @@ def test_verify_elevated_action_migration_is_forward_only_and_preserves_existing
     assert "UPDATE" not in postcheck and "DELETE" not in postcheck
 
 
+def test_legacy_claim_approve_insert_guard_is_restrictive_and_non_destructive():
+    migration = (SQL / "10_claim_verify_legacy_approve_insert_guard_v1.sql").read_text(encoding="utf-8")
+    postcheck = (SQL / "11_claim_verify_legacy_approve_insert_guard_postcheck_read_only.sql").read_text(encoding="utf-8")
+    assert "AS RESTRICTIVE" in migration
+    assert "FOR INSERT TO ttl_app_runtime" in migration
+    assert "domain_key = 'claim_operations'" in migration
+    assert "action_key = 'approve'" in migration
+    assert "NOT (" in migration
+    assert "CREATE POLICY ttl_claim_verify_legacy_approve_insert_guard_v1" in migration
+    assert "DROP POLICY" not in migration
+    assert "UPDATE public.workspace_elevated_permission_grants" not in migration
+    assert "DELETE FROM public.workspace_elevated_permission_grants" not in migration
+    assert "RLS remains enabled" in migration
+    assert "RESTRICTIVE" in postcheck
+    assert "historical_claim_approve_rows_preserved" in postcheck
+    assert "UPDATE" not in postcheck and "DELETE" not in postcheck
+
+
 def test_retirement_postcheck_is_read_only_and_preserves_history_visibility():
     postcheck = (SQL / "07_retire_founder_bootstrap_postcheck_read_only.sql").read_text(encoding="utf-8")
     sql_only = "\n".join(line.split("--", 1)[0] for line in postcheck.splitlines())
