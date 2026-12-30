@@ -39,7 +39,12 @@ def test_legacy_report_registration_reserves_before_storage_and_commits_atomical
     stored_path = tmp_path / "INV-TEST-001.pdf"
 
     def reserve(_db, **kwargs):
-        events.append(("reserve", kwargs["byte_length"], kwargs["operation_key"]))
+        events.append((
+            "reserve",
+            kwargs["workspace_id"],
+            kwargs["report_id"],
+            len(kwargs["pdf_bytes"]),
+        ))
         return {"usage_reservation_id": "reservation-1", "reservation_status": "reserved"}
 
     def store(**kwargs):
@@ -74,7 +79,7 @@ def test_legacy_report_registration_reserves_before_storage_and_commits_atomical
     assert result.file_size == len(content)
     assert stored_path.exists()
     assert events == [
-        ("reserve", len(content), "report_registry.retained_pdf"),
+        ("reserve", 17, "INV-TEST-001", len(content)),
         ("store", len(content)),
         ("repository.create", False, "Investigation", "1.0"),
         ("settle", "reservation-1", len(content)),
