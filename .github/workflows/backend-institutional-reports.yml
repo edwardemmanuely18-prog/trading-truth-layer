@@ -18,6 +18,8 @@ on:
       - "backend/app/services/report_registry/**"
       - "backend/app/services/reports/*_report_service.py"
       - "backend/app/services/reporting_v2/renderers/**"
+      - "backend/app/services/reporting_v2/contracts/report_document.py"
+      - "backend/app/services/reporting_v2/tests/test_contracts.py"
       - "backend/tests/test_institutional_report_framework_batch.py"
       - "backend/tests/test_report_registry_storage_quota.py"
       - ".github/workflows/backend-institutional-reports.yml"
@@ -73,7 +75,9 @@ jobs:
             app/services/report_registry \
             app/api/routes/report_registry.py \
             app/services/reports \
+            app/services/reporting_v2/contracts/report_document.py \
             app/services/reporting_v2/renderers/reportlab_allocator_renderer.py \
+            app/services/reporting_v2/tests/test_contracts.py \
             tests/test_institutional_report_framework_batch.py
 
       - name: Run shared report framework and renderer regressions
@@ -81,6 +85,7 @@ jobs:
           python -m pytest -q \
             tests/test_institutional_report_framework_batch.py \
             tests/test_report_registry_storage_quota.py \
+            app/services/reporting_v2/tests/test_contracts.py \
             app/services/reporting_v2/tests/test_reportlab_allocator_renderer.py \
             app/services/reporting_v2/tests/test_pdf_renderer.py
 
