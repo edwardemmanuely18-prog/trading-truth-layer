@@ -40,7 +40,7 @@ AS $function$
        AND lower(btrim(pc.engine)) = 'gateway_trading_engine'
        AND lower(COALESCE(pc.configuration #>> '{ibkr_bridge,mode}', '')) = 'paired_https'
        AND lower(COALESCE(pc.configuration #>> '{ibkr_bridge,pairing_state}', 'pending'))
-            NOT IN ('expired', 'revoked', 'not_applicable')
+            IN ('pending', 'paired')
        AND pc.configuration #>> '{ibkr_bridge,pairing_token_sha256}' = p_token_hash
      LIMIT 1
 $function$;
