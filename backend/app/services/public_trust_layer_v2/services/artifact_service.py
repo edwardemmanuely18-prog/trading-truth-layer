@@ -393,6 +393,78 @@ def _claim_scoped_source_ref(source_ref: str, context: Mapping[str, Any]) -> str
     )
 
 
+def _ensure_unique_allocator_source_refs(
+    sources: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], int, tuple[str, ...]]:
+    """Disambiguate allocator-only source labels without dropping lineage rows.
+
+    Source identity remains fully represented by the source-domain, object type,
+    version, snapshot, hash, scope and relationship fields. This helper changes
+    only the human-readable source_ref label when two rows reuse the same label.
+    """
+    totals: dict[str, int] = {}
+    for source in sources:
+        source_ref = str(source.get("source_ref") or "").strip()
+        totals[source_ref] = totals.get(source_ref, 0) + 1
+
+    used: set[str] = set()
+    identical_identity_occurrences: dict[tuple[str, str], int] = {}
+    collision_count = 0
+    collision_domains: set[str] = set()
+    normalized: list[dict[str, Any]] = []
+
+    for raw_source in sources:
+        source = dict(raw_source)
+        original_ref = str(source.get("source_ref") or "").strip()
+        if len(original_ref) < 2:
+            raise PTLArtifactValidationError("Allocator source lineage contains a blank source_ref.")
+        candidate = original_ref
+
+        if totals.get(original_ref, 0) > 1:
+            collision_count += 1
+            domain = str(source.get("source_domain") or "UNKNOWN").strip()
+            object_type = str(source.get("object_type") or "UNKNOWN").strip()
+            collision_domains.add(domain)
+
+            identity = {
+                key: source.get(key)
+                for key in (
+                    "source_domain",
+                    "object_type",
+                    "source_version",
+                    "source_snapshot_ref",
+                    "content_sha256",
+                    "scope",
+                    "relationship",
+                )
+            }
+            identity_digest = hashlib.sha256(_canonical_json(identity)).hexdigest()[:12]
+            occurrence_key = (original_ref, identity_digest)
+            occurrence = identical_identity_occurrences.get(occurrence_key, 0) + 1
+            identical_identity_occurrences[occurrence_key] = occurrence
+
+            suffix = f" · {domain}/{object_type} · {identity_digest}"
+            if occurrence > 1:
+                suffix += f" · occurrence {occurrence}"
+
+            max_prefix = max(2, 300 - len(suffix))
+            candidate = f"{original_ref[:max_prefix].rstrip()}{suffix}"
+
+        ordinal = 1
+        base_candidate = candidate
+        while not candidate or candidate in used:
+            ordinal += 1
+            ordinal_suffix = f" · ref {ordinal}"
+            max_prefix = max(2, 300 - len(ordinal_suffix))
+            candidate = f"{base_candidate[:max_prefix].rstrip()}{ordinal_suffix}"
+
+        source["source_ref"] = candidate
+        used.add(candidate)
+        normalized.append(source)
+
+    return normalized, collision_count, tuple(sorted(collision_domains))
+
+
 def _table_display_value(value: Any) -> Any:
     """Convert structured canonical projections to deterministic scalar table text."""
     normalized = _json_safe(value)
@@ -3104,6 +3176,17 @@ def _build_allocator_report(*, db: Session, ucs: ClaimOperationsService, workspa
             })
         elif analytics_result.get("notice"):
             limitations.append(str(analytics_result.get("notice")))
+
+    source_ref_normalization_started = perf_counter()
+    sources, duplicate_source_ref_count, duplicate_source_domains = _ensure_unique_allocator_source_refs(sources)
+    if duplicate_source_ref_count:
+        _log_ptl_performance(
+            "allocator.source_lineage_reference_disambiguation",
+            source_ref_normalization_started,
+            workspace_id=workspace_id,
+            disambiguated_source_reference_count=duplicate_source_ref_count,
+            source_domains=duplicate_source_domains,
+        )
 
     snapshot_input = {
         "subject": {

@@ -109,3 +109,73 @@ def test_report_document_rejects_sections_above_allocator_capacity(sample_docume
     with pytest.raises(ValidationError, match="at most 320 items"):
         ReportDocument.model_validate(payload)
 
+def test_allocator_lineage_helper_uniquifies_colliding_labels_without_dropping_sources(sample_document):
+    from app.services.public_trust_layer_v2.services.artifact_service import (
+        _ensure_unique_allocator_source_refs,
+    )
+    from app.services.reporting_v2.validation import validate_document
+
+    sources = [
+        {
+            "source_ref": "Shared source ID",
+            "source_domain": "TVS",
+            "object_type": "CANONICAL_VERIFICATION_RESULT",
+            "source_version": "1",
+            "source_snapshot_ref": "snapshot:claim-41:v3",
+            "content_sha256": "a" * 64,
+            "scope": "Exact claim 41 version 3",
+            "relationship": "VERIFICATION_REFERENCE",
+        },
+        {
+            "source_ref": "Shared source ID",
+            "source_domain": "TVS",
+            "object_type": "CANONICAL_VERIFICATION_RESULT",
+            "source_version": "1",
+            "source_snapshot_ref": "snapshot:claim-42:v1",
+            "content_sha256": "b" * 64,
+            "scope": "Exact claim 42 version 1",
+            "relationship": "VERIFICATION_REFERENCE",
+        },
+        {
+            "source_ref": "Shared source ID",
+            "source_domain": "TVS",
+            "object_type": "CANONICAL_VERIFICATION_RESULT",
+            "source_version": "1",
+            "source_snapshot_ref": "snapshot:claim-42:v1",
+            "content_sha256": "b" * 64,
+            "scope": "Exact claim 42 version 1",
+            "relationship": "VERIFICATION_REFERENCE",
+        },
+    ]
+
+    normalized, collision_count, domains = _ensure_unique_allocator_source_refs(sources)
+
+    assert len(normalized) == len(sources)
+    assert len({item["source_ref"] for item in normalized}) == len(sources)
+    assert collision_count == 3
+    assert domains == ("TVS",)
+    assert all(item["source_ref"].startswith("Shared source ID") for item in normalized)
+
+    original_lineage = sample_document.source_lineage
+    new_lineage = SourceLineage.model_validate({
+        **original_lineage.model_dump(),
+        "sources": normalized,
+    })
+    document = sample_document.model_copy(update={"source_lineage": new_lineage})
+    result = validate_document(document)
+    assert result.is_valid
+    assert "DUPLICATE_SOURCE_REF" not in {issue.code for issue in result.errors}
+
+    # All immutable source identity fields remain intact.
+    for index, source in enumerate(sources):
+        for key in (
+            "source_domain",
+            "object_type",
+            "source_version",
+            "source_snapshot_ref",
+            "content_sha256",
+            "scope",
+            "relationship",
+        ):
+            assert normalized[index][key] == source[key]
+
