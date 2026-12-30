@@ -108,6 +108,7 @@ def test_claim_report_source_ref_contains_tvs_certificate_only_when_exact_verifi
         "claim_name": "Institutional Trust Assessment",
     }
     monkeypatch.setattr(artifact_service, "_clean_source_claim", lambda **kwargs: claim_context)
+    monkeypatch.setattr(artifact_service, "_load_enrichment", lambda *_args, **_kwargs: None)
 
     _, unavailable_lineage, _, _ = artifact_service._build_claim_report(
         db=object(),

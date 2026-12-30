@@ -89,6 +89,7 @@ jobs:
           python -m compileall -q \
             app/main.py \
             app/services/public_trust_layer_v2/services/artifact_service.py \
+            app/services/public_trust_layer_v2/services/claim_analytical_report_modules.py \
             app/services/artifact_integrity_v2/public_verification.py \
             tests/artifact_integrity_v2/test_ptl_artifact_integrity_bridge.py \
             app/services/public_trust_layer_v2/commercial_entitlements.py \
