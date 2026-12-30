@@ -104,6 +104,37 @@ SELECT 'ptl',
 FROM public.ttl_ptl_artifacts_v2
 WHERE workspace_id=1;
 
+WITH counted_snapshots AS (
+  SELECT workspace_id, claim_id, version_number, bundle_json
+  FROM public.ucs_claim_snapshot_revisions
+  UNION ALL
+  SELECT legacy.workspace_id, legacy.claim_id, legacy.version_number, legacy.bundle_json
+  FROM public.ucs_claim_snapshots legacy
+  WHERE NOT EXISTS (
+    SELECT 1 FROM public.ucs_claim_snapshot_revisions revision
+    WHERE revision.workspace_id=legacy.workspace_id
+      AND revision.claim_id=legacy.claim_id
+      AND revision.version_number=legacy.version_number
+  )
+),
+unembedded_governance AS (
+  SELECT g.*
+  FROM public.ucs_claim_governance_records g
+  WHERE NOT EXISTS (
+    SELECT 1 FROM counted_snapshots s
+    WHERE s.workspace_id=g.workspace_id
+      AND s.claim_id=g.claim_id
+      AND s.version_number=g.version_number
+      AND COALESCE(s.bundle_json #> ARRAY['governance_history', CASE g.record_type
+        WHEN 'AUDIT' THEN 'audit_timeline'
+        WHEN 'REVIEW' THEN 'reviews'
+        WHEN 'DISPUTE' THEN 'disputes'
+        WHEN 'CHALLENGE' THEN 'challenges'
+        WHEN 'APPROVAL' THEN 'approvals'
+        ELSE 'unknown' END], '[]'::jsonb)
+        @> jsonb_build_array(jsonb_build_object('id',g.id))
+  )
+)
 SELECT workspace_id, 'evidence_registry' AS source, count(*) AS records,
        COALESCE(sum(COALESCE(pg_column_size(canonical_payload),0)
          + COALESCE(pg_column_size(provenance_payload),0)
@@ -116,14 +147,12 @@ SELECT workspace_id, 'canonical_claims', count(*),
 FROM public.ucs_claims GROUP BY workspace_id
 UNION ALL
 SELECT workspace_id, 'claim_revisions', count(*),
-       COALESCE(sum(GREATEST(0, COALESCE(pg_column_size(bundle_json),0)
-         - COALESCE(pg_column_size(bundle_json->'governance_history'),0))
+       COALESCE(sum(COALESCE(pg_column_size(bundle_json),0)
          + COALESCE(pg_column_size(data_governance_context_json),0)),0)
 FROM public.ucs_claim_snapshot_revisions GROUP BY workspace_id
 UNION ALL
 SELECT s.workspace_id, 'legacy_claim_snapshots', count(*),
-       COALESCE(sum(GREATEST(0, COALESCE(pg_column_size(s.bundle_json),0)
-         - COALESCE(pg_column_size(s.bundle_json->'governance_history'),0))
+       COALESCE(sum(COALESCE(pg_column_size(s.bundle_json),0)
          + COALESCE(pg_column_size(s.data_governance_context_json),0)),0)
 FROM public.ucs_claim_snapshots s
 WHERE NOT EXISTS (SELECT 1 FROM public.ucs_claim_snapshot_revisions revision
@@ -148,13 +177,13 @@ SELECT workspace_id, 'claim_disputes', count(*),
          + COALESCE(pg_column_size(resolution_note),0)),0)
 FROM public.claim_disputes GROUP BY workspace_id
 UNION ALL
-SELECT workspace_id, 'claim_governance', count(*),
+SELECT workspace_id, 'claim_governance_not_embedded', count(*),
        COALESCE(sum(COALESCE(pg_column_size(title),0)
          + COALESCE(pg_column_size(summary),0)
          + COALESCE(pg_column_size(reason),0)
          + COALESCE(pg_column_size(outcome),0)
          + COALESCE(pg_column_size(payload_json),0)),0)
-FROM public.ucs_claim_governance_records GROUP BY workspace_id;
+FROM unembedded_governance GROUP BY workspace_id;
 SELECT scan_status,retention_state,count(*) AS records,
        COALESCE(sum(byte_length),0) AS declared_bytes
 FROM public.ttl_feedback_attachments_v1
