@@ -55,7 +55,8 @@ def test_elevated_action_matrix_is_explicit_and_complete():
     assert all_actions == {"approve", "verify", "publish", "lock", "export", "administer"}
     assert "approve" not in matrix["trust_intelligence"]
     assert "administer" not in matrix["dashboard"]
-    assert matrix["claim_operations"] == {"approve", "verify", "publish", "lock", "export"}
+    assert matrix["claim_operations"] == {"verify", "publish", "lock", "export"}
+    assert "approve" not in matrix["claim_operations"]
     # Administration authority must not mint an unrelated Billing V2 action.
     resolver = _text(_tree("services/authorization_v2/member_access_resolver.py"))
     assert '("administration", "administer")' not in resolver
