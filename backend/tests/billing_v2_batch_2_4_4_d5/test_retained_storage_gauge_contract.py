@@ -54,7 +54,12 @@ def test_storage_gauge_counts_canonical_evidence_and_claim_content_without_dupli
     assert "pg_column_size(e.metadata)" in sql
     assert "pg_column_size(c.canonical_json)" in sql
     assert "pg_column_size(c.authoring_contract_json)" in sql
-    assert "pg_column_size(s.bundle_json - 'governance_history')" in sql
+    assert "pg_column_size(s.bundle_json)" in sql
+    assert "snapshot.bundle_json #> ARRAY[" in sql
+    assert "snapshot.workspace_id = g.workspace_id" in sql
+    assert "snapshot.claim_id = g.claim_id" in sql
+    assert "snapshot.version_number = g.version_number" in sql
+    assert "jsonb_build_array(jsonb_build_object('id', g.id))" in sql
     assert "pg_column_size(s.data_governance_context_json)" in sql
     assert "revision.claim_id = s.claim_id" in sql
     assert "revision.version_number = s.version_number" in sql
@@ -84,7 +89,7 @@ def test_migration_preserves_existing_workspace_scoped_security_definer_aggregat
     apply = (MIGRATION_ROOT / "01_workspace_retained_storage_gauge.sql").read_text(encoding="utf-8")
     assert "current_database() <> 'neondb' OR current_user <> 'neondb_owner'" in apply
     assert "exactly one validated storage-byte resource mapping" in apply
-    assert "existing Feedback Centre aggregate" in apply
+    assert "Feedback Centre aggregate was installed" in apply
     assert "CREATE OR REPLACE FUNCTION" not in apply
     assert "REVOKE ALL" not in apply
     assert "GRANT EXECUTE" not in apply
@@ -110,6 +115,12 @@ def test_migration_preflight_and_postcheck_are_read_only_and_cover_scope():
     assert "force_rls" in postcheck
     assert "feedback_aggregate_security_contract_present" in preflight
     assert "feedback_aggregate_not_yet_installed" not in preflight
-    assert "pg_column_size(s.bundle_json - 'governance_history')" in preflight
-    assert "pg_column_size(s.bundle_json - 'governance_history')" in postcheck
+    assert "WITH counted_snapshots AS (" in preflight
+    assert "WITH counted_snapshots AS (" in postcheck
+    assert "claim_governance_not_embedded" in preflight
+    assert "claim_governance_not_embedded" in postcheck
+    assert "GROUP BY workspace_id" in preflight
+    assert "GROUP BY workspace_id" in postcheck
+    assert "jsonb_build_array(jsonb_build_object('id',g.id))" in preflight
+    assert "jsonb_build_array(jsonb_build_object('id',g.id))" in postcheck
     assert "COALESCE(pg_column_size(name),0)" in preflight
