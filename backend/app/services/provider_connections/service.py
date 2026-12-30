@@ -164,6 +164,8 @@ from .credential_references import (
     seal_mt4_bridge_pairing_token,
     open_mt5_bridge_pairing_token,
     seal_mt5_bridge_pairing_token,
+    open_ibkr_bridge_pairing_token,
+    seal_ibkr_bridge_pairing_token,
     open_provider_account_identity,
     persist_provider_credential_overrides,
     prepare_desktop_connection_credentials,
@@ -241,6 +243,10 @@ from app.services.evidence_acquisition.gateway_engine.connectors import (
 
 from app.services.evidence_acquisition.gateway_engine.gateway_connector import (
     GatewayConnector,
+)
+
+from app.services.evidence_acquisition.gateway_engine.ibkr_paired_adapter import (
+    IBKRPairedGatewayAdapter,
 )
 
 from app.services.evidence_acquisition.gateway_engine.normalizer import (
