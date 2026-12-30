@@ -24,7 +24,8 @@ JOIN pg_namespace n ON n.oid=p.pronamespace
 JOIN pg_roles owner_role ON owner_role.oid=p.proowner
 WHERE n.nspname='public'
   AND p.proname='ttl_entitlements_v22_feedback_retained_storage_bytes'
-  AND pg_get_function_identity_arguments(p.oid)='p_workspace_id integer';
+  AND p.pronargs=1
+  AND p.proargtypes[0]='integer'::regtype;
 
 SELECT
   position('current_setting(''ttl.workspace_id''' in pg_get_functiondef(
