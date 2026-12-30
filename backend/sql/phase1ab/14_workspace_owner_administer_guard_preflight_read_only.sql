@@ -38,7 +38,7 @@ BEGIN
   END IF;
 
   IF position('v_administer_authorized' IN v_function_definition) = 0
-     OR position('v_administer_authorized' IN v_function_definition) = 0 THEN
+     OR position('workspace_owner_v2' IN v_function_definition) = 0 THEN
     RAISE EXCEPTION 'OWNER_ADMINISTER_PREFLIGHT_UNRECOGNIZED_TRIGGER_FUNCTION';
   END IF;
 END
