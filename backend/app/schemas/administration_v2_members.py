@@ -29,7 +29,7 @@ ScopeKind = Literal[
     "investigation",
     "record",
 ]
-ElevatedAction = Literal["approve", "publish", "lock", "export", "administer"]
+ElevatedAction = Literal["approve", "verify", "publish", "lock", "export", "administer"]
 
 
 class DomainAccessInput(BaseModel):
