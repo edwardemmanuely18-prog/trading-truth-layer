@@ -1167,15 +1167,9 @@ def confirm_customer_feedback_attachment(
                 retained.retention_state = "ACTIVE"
 
             if retained is not None:
-                release_storage_bytes(
-                    db,
-                    workspace_id=workspace_id,
-                    byte_length=int(retained.byte_length),
-                    idempotency_key=reservation_args["idempotency_key"],
-                    operation_key=reservation_args["operation_key"],
-                    operation_reference=reservation_args["operation_reference"],
-                    actor_user_id=user_id,
-                )
+                # Do not release the reservation: one or both provider keys
+                # may still contain bytes. The source aggregate suppresses
+                # overlapping QUARANTINED/CLEAN bytes while this hold is open.
                 log_audit_event(
                     db,
                     event_type="FEEDBACK_ATTACHMENT_CLEANUP_PENDING",
