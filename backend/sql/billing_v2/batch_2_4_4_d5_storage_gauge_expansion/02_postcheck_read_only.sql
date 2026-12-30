@@ -172,56 +172,5 @@ SELECT workspace_id, 'claim_governance_not_embedded', count(*),
          + COALESCE(pg_column_size(outcome),0)
          + COALESCE(pg_column_size(payload_json),0)),0)
 FROM unembedded_governance GROUP BY workspace_id;
-SELECT workspace_id, 'evidence_registry' AS source, count(*) AS records,
-       COALESCE(sum(COALESCE(pg_column_size(canonical_payload),0)
-         + COALESCE(pg_column_size(provenance_payload),0)
-         + COALESCE(pg_column_size(metadata),0)),0) AS measured_bytes
-FROM public.v2_evidence_registry GROUP BY workspace_id
-UNION ALL
-SELECT workspace_id, 'canonical_claims', count(*),
-       COALESCE(sum(COALESCE(pg_column_size(canonical_json),0)
-         + COALESCE(pg_column_size(authoring_contract_json),0)),0)
-FROM public.ucs_claims GROUP BY workspace_id
-UNION ALL
-SELECT workspace_id, 'claim_revisions', count(*),
-       COALESCE(sum(GREATEST(0, COALESCE(pg_column_size(bundle_json),0)
-         - COALESCE(pg_column_size(bundle_json->'governance_history'),0))
-         + COALESCE(pg_column_size(data_governance_context_json),0)),0)
-FROM public.ucs_claim_snapshot_revisions GROUP BY workspace_id
-UNION ALL
-SELECT s.workspace_id, 'legacy_claim_snapshots', count(*),
-       COALESCE(sum(GREATEST(0, COALESCE(pg_column_size(s.bundle_json),0)
-         - COALESCE(pg_column_size(s.bundle_json->'governance_history'),0))
-         + COALESCE(pg_column_size(s.data_governance_context_json),0)),0)
-FROM public.ucs_claim_snapshots s
-WHERE NOT EXISTS (SELECT 1 FROM public.ucs_claim_snapshot_revisions revision
-  WHERE revision.workspace_id=s.workspace_id AND revision.claim_id=s.claim_id
-    AND revision.version_number=s.version_number)
-GROUP BY s.workspace_id
-UNION ALL
-SELECT workspace_id, 'legacy_claim_schemas', count(*),
-       COALESCE(sum(COALESCE(pg_column_size(name),0)
-         + COALESCE(pg_column_size(period_start),0) + COALESCE(pg_column_size(period_end),0)
-         + COALESCE(pg_column_size(included_member_ids_json),0)
-         + COALESCE(pg_column_size(included_symbols_json),0)
-         + COALESCE(pg_column_size(excluded_trade_ids_json),0)
-         + COALESCE(pg_column_size(methodology_notes),0)
-         + COALESCE(pg_column_size(integrity_snapshot_json),0)
-         + COALESCE(pg_column_size(locked_trade_ids_json),0)),0)
-FROM public.claim_schemas GROUP BY workspace_id
-UNION ALL
-SELECT workspace_id, 'claim_disputes', count(*),
-       COALESCE(sum(COALESCE(pg_column_size(summary),0)
-         + COALESCE(pg_column_size(evidence_note),0)
-         + COALESCE(pg_column_size(resolution_note),0)),0)
-FROM public.claim_disputes GROUP BY workspace_id
-UNION ALL
-SELECT workspace_id, 'claim_governance', count(*),
-       COALESCE(sum(COALESCE(pg_column_size(title),0)
-         + COALESCE(pg_column_size(summary),0)
-         + COALESCE(pg_column_size(reason),0)
-         + COALESCE(pg_column_size(outcome),0)
-         + COALESCE(pg_column_size(payload_json),0)),0)
-FROM public.ucs_claim_governance_records GROUP BY workspace_id;
 
 COMMIT;
