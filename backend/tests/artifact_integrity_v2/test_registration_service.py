@@ -200,7 +200,7 @@ def _service(tmp_path, session=None, monkeypatch=None, *, commit_replay=False):
     return service, current, repository
 
 
-def test_registration_preserves_signs_and_registers_in_caller_transaction(tmp_path):
+def test_registration_preserves_signs_and_registers_in_caller_transaction(tmp_path, monkeypatch):
     service, session, repository = _service(tmp_path, monkeypatch=monkeypatch)
     result = service.register(_request())
 
@@ -220,7 +220,7 @@ def test_registration_preserves_signs_and_registers_in_caller_transaction(tmp_pa
     assert session.storage_quota_calls["commit"][0]["reservation_id"] == "00000000-0000-4000-8000-000000000091"
 
 
-def test_registration_replay_is_idempotent_and_does_not_resign_or_insert(tmp_path):
+def test_registration_replay_is_idempotent_and_does_not_resign_or_insert(tmp_path, monkeypatch):
     service, session, repository = _service(tmp_path)
     first = service.register(_request())
     second = service.register(_request())
@@ -232,15 +232,15 @@ def test_registration_replay_is_idempotent_and_does_not_resign_or_insert(tmp_pat
     assert repository.calls == 1
 
 
-def test_same_producer_version_with_different_bytes_is_a_conflict(tmp_path):
-    service, _, repository = _service(tmp_path)
+def test_same_producer_version_with_different_bytes_is_a_conflict(tmp_path, monkeypatch):
+    service, _, repository = _service(tmp_path, monkeypatch=monkeypatch)
     service.register(_request())
     with pytest.raises(RegistrationIdempotencyConflict):
         service.register(_request(b'{"status":"changed"}'))
     assert repository.calls == 1
 
 
-def test_workspace_context_must_match_request(tmp_path):
+def test_workspace_context_must_match_request(tmp_path, monkeypatch):
     session = _Session(workspace_id=18)
     service, _, repository = _service(tmp_path, session, monkeypatch=monkeypatch)
     with pytest.raises(WorkspaceContextMismatch):
@@ -248,10 +248,10 @@ def test_workspace_context_must_match_request(tmp_path):
     assert repository.calls == 0
 
 
-def test_sensitive_metadata_keys_are_rejected_before_registration(tmp_path):
+def test_sensitive_metadata_keys_are_rejected_before_registration(tmp_path, monkeypatch):
     with pytest.raises(SensitiveProducerMetadataError):
         _request(producer_metadata={"connection_id": "abc", "pairing_token": "must-not-leak"})
-    service, _, repository = _service(tmp_path)
+    service, _, repository = _service(tmp_path, monkeypatch=monkeypatch)
     with pytest.raises(SensitiveProducerMetadataError):
         service.register(_request(producer_metadata={"api_key": "must-not-leak"}))
     assert repository.calls == 0
