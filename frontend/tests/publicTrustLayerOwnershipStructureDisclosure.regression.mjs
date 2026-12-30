@@ -69,7 +69,7 @@ const checks = [
   [
     "Account ownership remains a separate account-scoped contract",
     profile.includes('id="account-ownership"') &&
-      profile.includes("No institution-level ownership record is copied into an account."),
+      profile.includes("Institutional ownership is never copied into this Account."),
   ],
   [
     "Institutional ownership disclosure is limited to declared records",
