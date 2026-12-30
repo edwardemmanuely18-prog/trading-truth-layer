@@ -295,6 +295,22 @@ class TTLIBKRBridge:
         print("Waiting for TTL pairing and commands. Keep this window open.")
         print("")
 
+        # Establish the durable server-side bridge session before polling.
+        # Starting the poll loop first can produce an initial 404-like session
+        # error and makes startup appear broken even when the next heartbeat
+        # would have created the session.
+        while not self.stop_event.is_set():
+            try:
+                self._heartbeat_once()
+                break
+            except Exception as exc:
+                LOG.warning("Waiting for TTL bridge pairing: %s", exc)
+                self.stop_event.wait(POLL_RETRY_SECONDS)
+
+        if self.stop_event.is_set():
+            self.http.close()
+            return
+
         heartbeat = threading.Thread(target=self._heartbeat_loop, name="ttl-ibkr-heartbeat", daemon=True)
         heartbeat.start()
 
