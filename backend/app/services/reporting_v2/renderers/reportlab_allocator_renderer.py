@@ -7,6 +7,7 @@ the browser renderer, including its typed blocks and canonical source lineage.
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import date, datetime
 from hashlib import sha1
 from html import escape
@@ -168,6 +169,26 @@ def _display_semantic_codes(value: str) -> str:
         "NOT_CLASSIFIED_BY_PTL",
         "TVS_V1",
         "TVS_V2",
+        "NO_CURRENT_HASH_MATCH",
+        "NOT_ASSESSED",
+        "NOT_SUPPORTED",
+        "CURRENT_HASH_MATCH",
+        "DOMAIN_PILLAR",
+        "CROSS_PILLAR_SYNTHESIS",
+        "REQUIRES_PROFILE_ALIGNMENT",
+        "PROVISIONAL_PENDING_PROFILE_ALIGNMENT",
+        "PROVISIONAL_PROFILE_ALIGNMENT_REQUIRED",
+        "LEGACY_HASH_UNVERIFIED",
+        "DRAFT",
+        "UNRESOLVED_MAPPING",
+        "FUTURE_EFFECTIVE",
+        "EFFECTIVE_DATED",
+        "EXPLICIT_TIMEZONE_NORMALIZED_TO_UTC",
+        "NOT_REPORTED",
+        "NOT_EVALUATED",
+        "NOT_APPLICABLE",
+        "SOURCE_REPORTED",
+        "CONFIGURED_NOT_OBSERVED",
     }
     raw = str(value or "")
     return re.sub(
@@ -178,25 +199,69 @@ def _display_semantic_codes(value: str) -> str:
     )
 
 def _markdown_markup(value: str) -> str:
-    safe = escape(_display_semantic_codes(str(value or "")))
+    safe = escape(_display_semantic_codes(_humanize_timestamp_tokens(str(value or ""))))
     safe = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", safe)
     safe = re.sub(r"(?<!\*)\*([^*]+)\*(?!\*)", r"<i>\1</i>", safe)
     return safe.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "<br/>")
 
 
-def _value_text(value: Any) -> str:
+def _humanize_timestamp_tokens(value: str) -> str:
+    """Format ISO timestamps/dates only when their source timezone is explicit."""
+    timestamp_pattern = re.compile(
+        r"(?<![0-9])\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?(?![A-Za-z0-9])"
+    )
+
+    def replace_timestamp(match: re.Match[str]) -> str:
+        raw = match.group(0)
+        try:
+            parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        except ValueError:
+            return "Timezone not provided by source"
+        if parsed.tzinfo is None or parsed.utcoffset() is None:
+            return "Timezone not provided by source"
+        return format_timestamp(parsed)
+
+    value = timestamp_pattern.sub(replace_timestamp, value)
+    date_pattern = re.compile(r"(?<![0-9])\d{4}-\d{2}-\d{2}(?![0-9T])")
+    def replace_date(match: re.Match[str]) -> str:
+        try:
+            parsed_date = date.fromisoformat(match.group(0))
+        except ValueError:
+            return match.group(0)
+        return parsed_date.strftime("%d %B %Y")
+    return date_pattern.sub(replace_date, value)
+
+
+def _value_text(value: Any, *, depth: int = 0) -> str:
+    """Render typed values without leaking raw Python dictionaries or ISO timestamps."""
     if value is None:
         return "Not supplied"
     if isinstance(value, SemanticCodeValue):
         return format_semantic_label(value.code)
     if isinstance(value, datetime):
-        return format_timestamp(value)
+        return format_timestamp(value) if value.tzinfo is not None and value.utcoffset() is not None else "Timezone not provided by source"
     if isinstance(value, date):
-        return value.isoformat()
+        return value.strftime("%d %B %Y")
     if isinstance(value, bool):
         return "Yes" if value else "No"
-    if isinstance(value, (dict, list, tuple, set)):
-        return str(value)
+    if depth > 3:
+        return "Structured source detail retained in the provenance record"
+    if isinstance(value, Mapping):
+        parts = [
+            f"{format_semantic_label(str(key))}: {_value_text(item, depth=depth + 1)}"
+            for key, item in list(value.items())[:24]
+            if item not in (None, "", [], {})
+        ]
+        return "; ".join(parts) if parts else "Not supplied"
+    if isinstance(value, (list, tuple, set)):
+        parts = [
+            _value_text(item, depth=depth + 1)
+            for item in list(value)[:24]
+            if item not in (None, "", [], {})
+        ]
+        return "; ".join(part for part in parts if part) if parts else "Not supplied"
+    if isinstance(value, str):
+        return _display_semantic_codes(_humanize_timestamp_tokens(value))
     return str(value)
 
 
@@ -227,11 +292,35 @@ class _VerificationQR(Flowable):
         self.canv.restoreState()
 
 
+class _ClaimHeaderMarker(Flowable):
+    """Update the claim context used by the running header before a new chapter page."""
+
+    def __init__(self, document: "_TTLDocument", label: str | None):
+        super().__init__()
+        self.document = document
+        self.label = label
+        self.width = 0
+        self.height = 0
+
+    def wrap(self, available_width: float, available_height: float) -> tuple[float, float]:
+        return 0, 0
+
+    def draw(self) -> None:
+        self.document._active_claim_header = self.label
+        if self.label:
+            self.canv.saveState()
+            self.canv.setFillColor(MUTED)
+            self.canv.setFont("Helvetica-Bold", 6.2)
+            self.canv.drawString(16 * mm, A4[1] - 20.5 * mm, self.label[:115])
+            self.canv.restoreState()
+
+
 class _TTLDocument(BaseDocTemplate):
     def __init__(self, buffer: BytesIO, *, title: str, classification: str, footer: str):
         self._report_title = title
         self._classification = classification
         self._footer = footer
+        self._active_claim_header: str | None = None
         self._toc_keys: set[str] = set()
         self._toc_index = 0
         super().__init__(
@@ -239,7 +328,7 @@ class _TTLDocument(BaseDocTemplate):
             pagesize=A4,
             leftMargin=16 * mm,
             rightMargin=16 * mm,
-            topMargin=19 * mm,
+            topMargin=22 * mm,
             bottomMargin=18 * mm,
         )
         frame = Frame(
@@ -263,6 +352,9 @@ class _TTLDocument(BaseDocTemplate):
             canvas.drawString(16 * mm, page_height - 12 * mm, "TRADING TRUTH LAYER")
             canvas.setFont("Helvetica", 7)
             canvas.drawRightString(page_width - 16 * mm, page_height - 12 * mm, self._classification)
+            if self._active_claim_header:
+                canvas.setFont("Helvetica-Bold", 6.2)
+                canvas.drawString(16 * mm, page_height - 17 * mm, self._active_claim_header[:115])
             canvas.setStrokeColor(BORDER)
             canvas.line(16 * mm, page_height - 14 * mm, page_width - 16 * mm, page_height - 14 * mm)
         canvas.setFillColor(MUTED)
@@ -272,6 +364,7 @@ class _TTLDocument(BaseDocTemplate):
         canvas.restoreState()
 
     def beforeDocument(self) -> None:
+        self._active_claim_header = None
         # multiBuild lays out the document more than once. ReportLab requires
         # TOC notifications on every pass; reset pass-local outline tracking
         # while keeping bookmark keys deterministic for stable destinations.
@@ -297,7 +390,11 @@ class _TTLDocument(BaseDocTemplate):
                 self.canv.addOutlineEntry(label[:120], key, level=level, closed=False)
             except (ValueError, KeyError):
                 pass
-        self.notify("TOCEntry", (level, label, self.page, key))
+        include_in_contents = bool(
+            getattr(flowable, "_ttl_include_in_contents", style_name == "TTLSection")
+        )
+        if include_in_contents:
+            self.notify("TOCEntry", (level, label, self.page, key))
 
 
 class ReportLabPTLPDFRenderer:
@@ -427,13 +524,22 @@ class ReportLabPTLPDFRenderer:
 
         for section in document.sections:
             if section.page_break_before:
+                story.append(_ClaimHeaderMarker(doc, None))
                 story.append(PageBreak())
-            story.append(Paragraph(escape(section.title), styles["section"]))
+            is_claim_chapter = section.section_id.startswith("claim_") and section.section_id.endswith("_claim_identity")
+            if is_claim_chapter:
+                story.append(_ClaimHeaderMarker(doc, section.title))
+            elif section.section_id.startswith(("profile_", "subject_relationship")):
+                story.append(_ClaimHeaderMarker(doc, None))
+            heading = Paragraph(escape(section.title), styles["section"])
+            heading._ttl_include_in_contents = bool(section.include_in_contents)
+            story.append(heading)
             if section.description:
                 story.append(Paragraph(escape(section.description), styles["small"]))
             for block in section.blocks:
                 story.extend(self._block_flowables(block, styles, doc.width))
 
+        story.append(_ClaimHeaderMarker(doc, None))
         story.extend(self._source_lineage_flowables(document, styles, doc.width))
         if bool(verification_uri) != bool(verification_ref):
             raise ValueError("verification_uri and verification_ref must be supplied together")
@@ -709,27 +815,38 @@ class ReportLabPTLPDFRenderer:
         output: list[Any] = [
             PageBreak(),
             Paragraph("Source register and lineage", styles["section"]),
-            Paragraph("This register identifies the canonical sources and methods referenced by the report input snapshot. It is not a publication approval.", styles["body"]),
             Paragraph(
-                f"<b>Snapshot reference:</b> {escape(format_semantic_label(lineage.snapshot_ref.split(':', 1)[0]) + (':' + lineage.snapshot_ref.split(':', 1)[1] if ':' in lineage.snapshot_ref else ''))}",
+                "The readable register identifies the source authorities, versions and relationships used by this report. "
+                "Full identifiers and cryptographic references are preserved separately in the technical provenance appendix.",
+                styles["body"],
+            ),
+            Paragraph(
+                f"<b>Scope:</b> {escape(lineage.scope_statement or 'Not supplied')}",
                 styles["small"],
             ),
-            Paragraph(f"<b>Snapshot SHA-256:</b> {escape(lineage.snapshot_sha256 or 'Not supplied')}", styles["small"]),
-            Paragraph(f"<b>Captured:</b> {escape(format_timestamp(lineage.captured_at))}", styles["small"]),
         ]
-        if lineage.scope_statement:
-            output.append(Paragraph(f"<b>Scope:</b> {escape(lineage.scope_statement)}", styles["body"]))
+
         if lineage.sources:
-            data = [[Paragraph(label, styles["table_header"]) for label in ("Source reference", "Domain / object", "Version / relationship", "Integrity reference")]]
+            output.append(Paragraph("Readable source register", styles["subsection"]))
+            readable_data = [[
+                Paragraph(label, styles["table_header"])
+                for label in ("Source", "Authority", "Source version", "Relationship", "Scope")
+            ]]
             for source in lineage.sources:
-                data.append([
-                    Paragraph(escape(source.source_ref), styles["table_cell"]),
-                    Paragraph(escape(f"{format_semantic_label(source.source_domain)} / {format_semantic_label(source.object_type)}"), styles["table_cell"]),
-                    Paragraph(escape(f"{source.source_version} / {format_semantic_label(source.relationship)}"), styles["table_cell"]),
-                    Paragraph(escape(source.content_sha256 or source.source_snapshot_ref or "Not supplied"), styles["table_cell"]),
+                readable_data.append([
+                    Paragraph(escape(_value_text(source.source_ref)), styles["table_cell"]),
+                    Paragraph(escape(format_semantic_label(source.source_domain)), styles["table_cell"]),
+                    Paragraph(escape(_value_text(source.source_version)), styles["table_cell"]),
+                    Paragraph(escape(format_semantic_label(source.relationship)), styles["table_cell"]),
+                    Paragraph(escape(_value_text(source.scope)), styles["table_cell"]),
                 ])
-            table = LongTable(data, colWidths=[width * 0.24, width * 0.22, width * 0.24, width * 0.30], repeatRows=1, hAlign="LEFT")
-            table.setStyle(TableStyle([
+            readable_table = LongTable(
+                readable_data,
+                colWidths=[width * 0.25, width * 0.15, width * 0.12, width * 0.20, width * 0.28],
+                repeatRows=1,
+                hAlign="LEFT",
+            )
+            readable_table.setStyle(TableStyle([
                 ("BACKGROUND", (0, 0), (-1, 0), INK),
                 ("ROWBACKGROUNDS", (0, 1), (-1, -1), [WHITE, SURFACE]),
                 ("GRID", (0, 0), (-1, -1), 0.3, BORDER),
@@ -739,13 +856,56 @@ class ReportLabPTLPDFRenderer:
                 ("TOPPADDING", (0, 0), (-1, -1), 4),
                 ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
             ]))
-            output.extend([table, Spacer(1, 5)])
+            output.extend([readable_table, Spacer(1, 5)])
+
+            output.extend([
+                PageBreak(),
+                Paragraph("Technical provenance appendix", styles["section"]),
+                Paragraph(
+                    "The canonical source identifiers, immutable snapshot references, complete SHA-256 values and capture timestamps below "
+                    "are retained for audit and independent reconciliation. Missing upstream values remain explicitly unavailable.",
+                    styles["body"],
+                ),
+                Paragraph(f"<b>Report snapshot reference:</b> {escape(_value_text(lineage.snapshot_ref))}", styles["small"]),
+                Paragraph(f"<b>Report snapshot SHA-256:</b> {escape(_value_text(lineage.snapshot_sha256))}", styles["small"]),
+                Paragraph(f"<b>Report captured:</b> {escape(_value_text(lineage.captured_at))}", styles["small"]),
+            ])
+            technical_data = [[
+                Paragraph(label, styles["table_header"])
+                for label in ("Source reference / identifier", "Object type", "Snapshot reference", "Content SHA-256", "Captured")
+            ]]
+            for source in lineage.sources:
+                technical_data.append([
+                    Paragraph(escape(_value_text(source.source_ref)), styles["table_cell"]),
+                    Paragraph(escape(format_semantic_label(source.object_type)), styles["table_cell"]),
+                    Paragraph(escape(_value_text(source.source_snapshot_ref)), styles["table_cell"]),
+                    Paragraph(escape(_value_text(source.content_sha256)), styles["table_cell"]),
+                    Paragraph(escape(_value_text(source.captured_at)), styles["table_cell"]),
+                ])
+            technical_table = LongTable(
+                technical_data,
+                colWidths=[width * 0.22, width * 0.14, width * 0.24, width * 0.25, width * 0.15],
+                repeatRows=1,
+                hAlign="LEFT",
+            )
+            technical_table.setStyle(TableStyle([
+                ("BACKGROUND", (0, 0), (-1, 0), INK),
+                ("ROWBACKGROUNDS", (0, 1), (-1, -1), [WHITE, SURFACE]),
+                ("GRID", (0, 0), (-1, -1), 0.3, BORDER),
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                ("LEFTPADDING", (0, 0), (-1, -1), 4),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+                ("TOPPADDING", (0, 0), (-1, -1), 4),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+            ]))
+            output.extend([technical_table, Spacer(1, 5)])
+
         if lineage.methods:
             output.append(Paragraph("Methods", styles["subsection"]))
             output.extend(
                 Paragraph(
-                    f"<b>{escape(format_semantic_label(method.method_name))}</b> · {escape(method.method_version)}"
-                    + f"<br/><b>Method reference:</b> {escape(method.method_ref)}"
+                    f"<b>{escape(format_semantic_label(method.method_name))}</b> · {escape(_value_text(method.method_version))}"
+                    + f"<br/><b>Method reference:</b> {escape(_value_text(method.method_ref))}"
                     + (f"<br/>{escape(method.description)}" if method.description else ""),
                     styles["body"],
                 )
@@ -755,8 +915,6 @@ class ReportLabPTLPDFRenderer:
             output.append(Paragraph("Limitations", styles["subsection"]))
             output.extend(self._bullet_flowables(lineage.limitations, styles))
         return output
-
-
 
 
 # Backward-compatible import name retained for existing allocator-specific callers.
