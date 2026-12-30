@@ -20,6 +20,7 @@ import time
 import uuid
 from dataclasses import asdict, is_dataclass
 from datetime import date, datetime
+from decimal import Decimal
 from enum import Enum
 from pathlib import Path
 from typing import Any
@@ -46,9 +47,11 @@ class BridgeTransportError(RuntimeError):
 
 
 def _json_default(value: Any) -> Any:
-    """Serialize provider-native IBKR timestamps and enum values over HTTPS."""
+    """Serialize provider-native IBKR values without losing decimal precision."""
     if isinstance(value, (datetime, date)):
         return value.isoformat()
+    if isinstance(value, Decimal):
+        return str(value)
     if isinstance(value, Enum):
         return value.value
     raise TypeError(f"Unsupported JSON value: {type(value).__name__}")
