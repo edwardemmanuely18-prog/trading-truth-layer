@@ -63,7 +63,6 @@ def test_public_contract_is_strict_and_summary_only():
         content_sha256="b" * 64,
         byte_length=1200,
         media_type="application/pdf",
-        artifact_role="IIS_PUBLIC_REPORT_PROJECTION",
         artifact_status="NOT_REVOKED",
     )
     response = PublicReportVerificationResponse(
@@ -76,6 +75,7 @@ def test_public_contract_is_strict_and_summary_only():
     assert "workspace_id" not in response.model_dump()
     assert "storage_key" not in response.model_dump()
     assert "artifact_id" not in response.model_dump()
+    assert "artifact_role" not in response.model_dump()["artifact_integrity"]
 
 
 def test_public_contract_rejects_access_control_fields_and_extra_fields():
