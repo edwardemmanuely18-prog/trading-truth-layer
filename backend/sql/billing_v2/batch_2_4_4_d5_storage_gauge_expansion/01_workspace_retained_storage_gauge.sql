@@ -9,7 +9,6 @@ SET LOCAL search_path TO 'pg_catalog','public';
 DO $ttl_d5_storage_guard$
 DECLARE
   v_mapping_count integer;
-  v_old_function_exists boolean;
   v_runtime_superuser boolean;
   v_runtime_bypassrls boolean;
 BEGIN
