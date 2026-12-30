@@ -23,6 +23,29 @@ if (remaining.length > 0) {
   );
 }
 
+const ibkrPortableBridgeContract = [
+  "TTL_IBKR_Bridge.exe",
+  "Double-click",
+  "same Windows computer as IB Gateway",
+];
+const missingPortableBridgeContent = ibkrPortableBridgeContract.filter(
+  (token) => !source.includes(token),
+);
+if (missingPortableBridgeContent.length > 0) {
+  throw new Error(
+    `IBKR detail setup must describe the portable executable workflow: ${missingPortableBridgeContent.join(", ")}`,
+  );
+}
+const retiredIbkrRuntimeSteps = ["Python 3.11 or newer", "run_bridge.bat"];
+const remainingIbkrRuntimeSteps = retiredIbkrRuntimeSteps.filter(
+  (token) => source.includes(token),
+);
+if (remainingIbkrRuntimeSteps.length > 0) {
+  throw new Error(
+    `IBKR detail page still requires the retired Python launcher flow: ${remainingIbkrRuntimeSteps.join(", ")}`,
+  );
+}
+
 if (!source.includes('label="Immutable connection key"')) {
   throw new Error("Provider connection detail page must identify the record key as immutable");
 }

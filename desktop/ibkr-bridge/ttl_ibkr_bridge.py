@@ -34,6 +34,7 @@ from app.services.evidence_acquisition.gateway_engine.adapters.ibkr_gateway_adap
 
 LOG = logging.getLogger("ttl_ibkr_bridge")
 PROTOCOL_VERSION = "1.0"
+BRIDGE_VERSION = "1.0.0"
 HEARTBEAT_SECONDS = 15
 POLL_RETRY_SECONDS = 2
 
@@ -203,7 +204,7 @@ class TTLIBKRBridge:
                 "gateway_connected": self._gateway_connected(),
                 "account_ids": accounts,
                 "active_request_id": active_request_id,
-                "bridge_version": "1.0.0",
+                "bridge_version": BRIDGE_VERSION,
                 "gateway_api_version": str(getattr(getattr(self.adapter, "session", None), "serverVersion", "")),
             },
         )
@@ -366,6 +367,7 @@ class TTLIBKRBridge:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="TTL IBKR Gateway Bridge")
+    parser.add_argument("--version", action="version", version=f"TTL IBKR Bridge {BRIDGE_VERSION}")
     parser.add_argument("--config", type=Path, default=None, help="Optional path to config.json")
     parser.add_argument("--verbose", action="store_true")
     args = parser.parse_args()

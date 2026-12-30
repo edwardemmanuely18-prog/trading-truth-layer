@@ -156,7 +156,7 @@ export default function ProviderConnectionDetailPage() {
             );
             setFeedback({
                 tone: "success",
-                message: "The connection-specific TTL IBKR Bridge package was downloaded. Extract it beside IB Gateway and follow README.txt.",
+                message: "The connection-specific TTL IBKR Bridge package was downloaded. Extract it into a private folder on the same computer as IB Gateway, then launch TTL_IBKR_Bridge.exe.",
             });
         } catch (caught) {
             setFeedback({
@@ -307,8 +307,8 @@ export default function ProviderConnectionDetailPage() {
                         <ol className="mt-4 list-decimal space-y-2 pl-5 text-xs leading-5 text-slate-600">
                             <li>Keep IB Gateway open and manually logged in to the matching {humanize(connection.environment)} environment.</li>
                             <li>Enable socket API clients in IB Gateway settings and confirm the API port shown above. Keep the API listener local; do not expose it publicly.</li>
-                            <li>Download and extract the package on the same Windows computer as IB Gateway. Install Python 3.11 or newer if required.</li>
-                            <li>Run <span className="font-semibold text-slate-800">run_bridge.bat</span> and leave its window open.</li>
+                            <li>Download and extract the package into a private folder on the same Windows computer as IB Gateway.</li>
+                            <li>Double-click <span className="font-semibold text-slate-800">TTL_IBKR_Bridge.exe</span> and leave its console window open.</li>
                             <li>Return here and select <span className="font-semibold text-slate-800">Verify</span>. TTL verifies only after successful IBKR managed-account discovery.</li>
                             <li>After verification succeeds, select <span className="font-semibold text-slate-800">Synchronize</span> to run the separate Gateway evidence acquisition workflow.</li>
                         </ol>
