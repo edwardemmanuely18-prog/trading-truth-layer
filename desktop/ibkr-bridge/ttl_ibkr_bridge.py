@@ -121,6 +121,7 @@ class TTLIBKRBridge:
         self.session_lock = threading.Lock()
         self.accounts_lock = threading.Lock()
         self.account_ids: list[str] = []
+        self.active_request_id: str | None = None
         self.adapter: IBKRGatewayAdapter | None = None
         self.http = httpx.Client(
             verify=True,
@@ -188,6 +189,8 @@ class TTLIBKRBridge:
     def _heartbeat_once(self) -> None:
         with self.accounts_lock:
             accounts = list(self.account_ids)
+        with self.session_lock:
+            active_request_id = self.active_request_id
         self._post(
             "heartbeat",
             {
@@ -196,6 +199,7 @@ class TTLIBKRBridge:
                 "client_id": self.config["client_id"],
                 "gateway_connected": self._gateway_connected(),
                 "account_ids": accounts,
+                "active_request_id": active_request_id,
                 "bridge_version": "1.0.0",
                 "gateway_api_version": str(getattr(getattr(self.adapter, "session", None), "serverVersion", "")),
             },
@@ -324,6 +328,9 @@ class TTLIBKRBridge:
                         command = poll_data
                     if not isinstance(command, dict) or not command.get("request_id"):
                         continue
+                    command_id = str(command.get("request_id") or "")
+                    with self.session_lock:
+                        self.active_request_id = command_id
                     try:
                         result = self._execute(command)
                         self._send_command_response(command, result, None)
@@ -334,6 +341,10 @@ class TTLIBKRBridge:
                             self._send_command_response(command, None, exc)
                         except Exception as response_exc:
                             LOG.warning("Could not return command failure to TTL: %s", response_exc)
+                    finally:
+                        with self.session_lock:
+                            if self.active_request_id == command_id:
+                                self.active_request_id = None
                 except BridgeTransportError as exc:
                     LOG.warning("TTL bridge connection unavailable: %s", exc)
                     self.stop_event.wait(POLL_RETRY_SECONDS)
