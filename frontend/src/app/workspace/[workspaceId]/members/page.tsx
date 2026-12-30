@@ -127,7 +127,7 @@ function WorkspaceMembersPageContent() {
   const [inviteResourceKind, setInviteResourceKind] = useState("");
   const [inviteResourceId, setInviteResourceId] = useState("");
   const [elevatedDomain, setElevatedDomain] = useState<AdministrationV2DomainKey>("claim_operations");
-  const [elevatedAction, setElevatedAction] = useState<AdministrationV2ElevatedAction>("approve");
+  const [elevatedAction, setElevatedAction] = useState<AdministrationV2ElevatedAction>("verify");
   const [elevatedReason, setElevatedReason] = useState("");
 
   const [editDesignation, setEditDesignation] = useState("");
