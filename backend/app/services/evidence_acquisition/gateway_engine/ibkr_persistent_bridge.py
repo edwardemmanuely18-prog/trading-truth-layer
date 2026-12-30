@@ -412,12 +412,28 @@ def request_ibkr_bridge_operation(
 
         result = mutate(take_response)
         if result is not None:
+            # The rendezvous stores the complete client response envelope
+            # ({request_id, operation, ok, data, error}), not the nested
+            # operation payload. Unwrap it here so Gateway adapters consume
+            # the same provider-native contract as the direct IBKR adapter.
+            if str(result.get("request_id") or "") != request_id:
+                raise IBKRBridgeConnectionError(
+                    "The IBKR bridge returned a response for a different command."
+                )
+            if str(result.get("operation") or "") != normalized_operation:
+                raise IBKRBridgeConnectionError(
+                    "The IBKR bridge response operation does not match the queued command."
+                )
             if not result.get("ok"):
-                error = result.get("error") or {}
-                raise IBKRBridgeConnectionError(str(error.get("message") or "The IBKR bridge command failed."))
+                error = result.get("error")
+                error = error if isinstance(error, dict) else {}
+                message = str(error.get("message") or "The local IBKR operation failed.")
+                raise IBKRBridgeConnectionError(message[:1000])
             data = result.get("data")
             if not isinstance(data, dict):
-                raise IBKRBridgeConnectionError("The IBKR bridge returned an invalid command response.")
+                raise IBKRBridgeConnectionError(
+                    "The IBKR bridge returned an invalid command response payload."
+                )
             return data
         time.sleep(STATE_POLL_INTERVAL_SECONDS)
 
