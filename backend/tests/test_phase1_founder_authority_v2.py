@@ -69,6 +69,28 @@ def test_elevated_action_matrix_is_explicit_and_complete():
     assert '("administration", "administer")' not in resolver
 
 
+def test_claim_operations_approve_is_legacy_verify_alias_only():
+    from app.services.administration_v2.access_catalog import (
+        effective_elevated_action,
+        is_supported_stored_elevated_permission,
+        is_valid_elevated_permission,
+        require_valid_elevated_permission,
+    )
+
+    assert is_valid_elevated_permission("claim_operations", "verify") is True
+    assert is_valid_elevated_permission("claim_operations", "approve") is False
+    assert is_supported_stored_elevated_permission("claim_operations", "approve") is True
+    assert effective_elevated_action("claim_operations", "approve") == "verify"
+    assert effective_elevated_action("claim_operations", "publish") == "publish"
+    assert is_valid_elevated_permission("iis", "approve") is True
+    try:
+        require_valid_elevated_permission("claim_operations", "approve")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("New Claim Operations Approve requests must be rejected.")
+
+
 def test_founder_bootstrap_api_is_retired_and_owner_baseline_remains_protected():
     tree = _tree("api/routes/members_v2.py")
     names = {
