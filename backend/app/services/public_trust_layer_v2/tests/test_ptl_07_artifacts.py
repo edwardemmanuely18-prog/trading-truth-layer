@@ -1047,3 +1047,46 @@ def test_table_display_value_preserves_scalars_and_serializes_structured_values(
     assert _table_display_value({"b": 2, "a": 1}) == '{"a":1,"b":2}'
     assert _table_display_value([]) is None
 
+def test_allocator_lineage_source_refs_are_unique_per_exact_claim_version() -> None:
+    from app.services.public_trust_layer_v2.services.artifact_service import _claim_scoped_source_ref
+    from app.services.reporting_v2.contracts import SourceReference, SourceLineage
+
+    source_id = "TVS certificate TVS-SHARED-REFERENCE"
+    first_context = {"claim_id": 41, "claim_number": "CLM-041", "version_number": 3}
+    second_context = {"claim_id": 42, "claim_number": "CLM-042", "version_number": 1}
+
+    first_ref = _claim_scoped_source_ref(source_id, first_context)
+    second_ref = _claim_scoped_source_ref(source_id, second_context)
+
+    assert first_ref != second_ref
+    assert source_id in first_ref and source_id in second_ref
+    assert "claim CLM-041 (ID 41) version 3" in first_ref
+    assert "claim CLM-042 (ID 42) version 1" in second_ref
+
+    lineage = SourceLineage(
+        snapshot_ref="PTL_RENDER_INPUT:allocator-lineage-regression:v1",
+        sources=(
+            SourceReference(
+                source_ref=first_ref,
+                source_domain="TVS",
+                object_type="CANONICAL_VERIFICATION_RESULT",
+                source_version="1",
+                source_snapshot_ref="snapshot:claim-41:v3",
+                content_sha256="a" * 64,
+                scope="Exact selected claim 41 version 3",
+                relationship="VERIFICATION_REFERENCE",
+            ),
+            SourceReference(
+                source_ref=second_ref,
+                source_domain="TVS",
+                object_type="CANONICAL_VERIFICATION_RESULT",
+                source_version="1",
+                source_snapshot_ref="snapshot:claim-42:v1",
+                content_sha256="b" * 64,
+                scope="Exact selected claim 42 version 1",
+                relationship="VERIFICATION_REFERENCE",
+            ),
+        ),
+    )
+    assert len({source.source_ref for source in lineage.sources}) == 2
+
