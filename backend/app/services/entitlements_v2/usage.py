@@ -85,10 +85,33 @@ _CAPACITY_ACTIVE_BROKER_ACCOUNTS_SQL = text(
     """
 )
 
-# Customer storage is measured as a workspace-scoped retained-file gauge.
-# Include immutable AIV2 original CAS objects, only unlinked legacy IIS/PTL rows,
-# retained legacy Report Registry PDFs, and retained/quarantined feedback uploads.
-# Canonical snapshots are internal integrity sidecars and excluded from quota.
+# Product-wide workspace storage is a current retained-content gauge.
+# Count canonical Evidence Registry JSON payloads, canonical claim definitions,
+# immutable claim-materialization revisions, unsuperseded legacy snapshots,
+# legacy ClaimSchema content, claim governance/dispute narratives, and the
+# retained-file sources below. All relational sources are workspace-filtered
+# and additionally protected by their existing workspace RLS policies.
+#
+# Canonical byte rules:
+# - Evidence: canonical_payload, provenance_payload and metadata JSONB values
+#   for every persisted v2_evidence_registry row. The optional evidence_payload_size
+#   hint is not used because it is not a measured size of these stored columns.
+# - Claim authoring: canonical_json and authoring_contract_json from ucs_claims.
+# - Claim materialization: every immutable revision's bundle_json and separate
+#   data_governance_context_json. The bundle stores a compact Evidence Registry
+#   projection, not raw source payloads, so original evidence remains charged
+#   only in Evidence Registry. Governance records embedded in a counted snapshot
+#   are represented by that bundle and are not charged again from the governance
+#   relation. Standalone governance records remain separately counted. Legacy
+#   snapshots are counted only when no revision exists for the exact workspace/claim/version.
+# - Legacy claims: retained ClaimSchema text/JSON content and claim governance
+#   and dispute narratives. Scalar IDs, hashes and lifecycle metadata are excluded.
+# - Files: existing AIV2 CAS, unlinked legacy IIS/PTL, Feedback Centre and
+#   Report Registry file accounting remains unchanged.
+# - Exclude read-optimized projections, operational event/request logs,
+#   reusable templates/presets, indexes and PostgreSQL relation bloat.
+# JSONB/text values use PostgreSQL datum-size accounting (pg_column_size).
+# This measures retained column values, not indexes or relation/page bloat.
 _CAPACITY_RETAINED_STORAGE_BYTES_SQL = text(
     """
     SELECT
@@ -128,6 +151,115 @@ _CAPACITY_RETAINED_STORAGE_BYTES_SQL = text(
         WHERE r.workspace_id = :workspace_id
           AND NULLIF(BTRIM(r.storage_key), '') IS NOT NULL
           AND COALESCE(r.file_size, 0) > 0
+      ), 0)
+      + COALESCE((
+        SELECT SUM(
+          COALESCE(pg_column_size(e.canonical_payload), 0)
+          + COALESCE(pg_column_size(e.provenance_payload), 0)
+          + COALESCE(pg_column_size(e.metadata), 0)
+        )::numeric
+        FROM public.v2_evidence_registry AS e
+        WHERE e.workspace_id = :workspace_id
+      ), 0)
+      + COALESCE((
+        SELECT SUM(
+          COALESCE(pg_column_size(c.canonical_json), 0)
+          + COALESCE(pg_column_size(c.authoring_contract_json), 0)
+        )::numeric
+        FROM public.ucs_claims AS c
+        WHERE c.workspace_id = :workspace_id
+      ), 0)
+      + COALESCE((
+        SELECT SUM(
+          COALESCE(pg_column_size(s.bundle_json), 0)
+          + COALESCE(pg_column_size(s.data_governance_context_json), 0)
+        )::numeric
+        FROM public.ucs_claim_snapshot_revisions AS s
+        WHERE s.workspace_id = :workspace_id
+      ), 0)
+      + COALESCE((
+        SELECT SUM(
+          COALESCE(pg_column_size(s.bundle_json), 0)
+          + COALESCE(pg_column_size(s.data_governance_context_json), 0)
+        )::numeric
+        FROM public.ucs_claim_snapshots AS s
+        WHERE s.workspace_id = :workspace_id
+          AND NOT EXISTS (
+            SELECT 1
+            FROM public.ucs_claim_snapshot_revisions AS revision
+            WHERE revision.workspace_id = s.workspace_id
+              AND revision.claim_id = s.claim_id
+              AND revision.version_number = s.version_number
+          )
+      ), 0)
+      + COALESCE((
+        SELECT SUM(
+          COALESCE(pg_column_size(c.name), 0)
+          + COALESCE(pg_column_size(c.period_start), 0)
+          + COALESCE(pg_column_size(c.period_end), 0)
+          + COALESCE(pg_column_size(c.included_member_ids_json), 0)
+          + COALESCE(pg_column_size(c.included_symbols_json), 0)
+          + COALESCE(pg_column_size(c.excluded_trade_ids_json), 0)
+          + COALESCE(pg_column_size(c.methodology_notes), 0)
+          + COALESCE(pg_column_size(c.integrity_snapshot_json), 0)
+          + COALESCE(pg_column_size(c.locked_trade_ids_json), 0)
+        )::numeric
+        FROM public.claim_schemas AS c
+        WHERE c.workspace_id = :workspace_id
+      ), 0)
+      + COALESCE((
+        SELECT SUM(
+          COALESCE(pg_column_size(d.summary), 0)
+          + COALESCE(pg_column_size(d.evidence_note), 0)
+          + COALESCE(pg_column_size(d.resolution_note), 0)
+        )::numeric
+        FROM public.claim_disputes AS d
+        WHERE d.workspace_id = :workspace_id
+      ), 0)
+      + COALESCE((
+        SELECT SUM(
+          COALESCE(pg_column_size(g.title), 0)
+          + COALESCE(pg_column_size(g.summary), 0)
+          + COALESCE(pg_column_size(g.reason), 0)
+          + COALESCE(pg_column_size(g.outcome), 0)
+          + COALESCE(pg_column_size(g.payload_json), 0)
+        )::numeric
+        FROM public.ucs_claim_governance_records AS g
+        WHERE g.workspace_id = :workspace_id
+          AND NOT EXISTS (
+            SELECT 1
+            FROM (
+              SELECT workspace_id, claim_id, version_number, bundle_json
+              FROM public.ucs_claim_snapshot_revisions
+              UNION ALL
+              SELECT legacy.workspace_id, legacy.claim_id, legacy.version_number, legacy.bundle_json
+              FROM public.ucs_claim_snapshots AS legacy
+              WHERE legacy.workspace_id = g.workspace_id
+                AND NOT EXISTS (
+                  SELECT 1 FROM public.ucs_claim_snapshot_revisions AS current_revision
+                  WHERE current_revision.workspace_id = legacy.workspace_id
+                    AND current_revision.claim_id = legacy.claim_id
+                    AND current_revision.version_number = legacy.version_number
+                )
+            ) AS snapshot
+            WHERE snapshot.workspace_id = g.workspace_id
+              AND snapshot.claim_id = g.claim_id
+              AND snapshot.version_number = g.version_number
+              AND COALESCE(
+                snapshot.bundle_json #> ARRAY[
+                  'governance_history',
+                  CASE g.record_type
+                    WHEN 'AUDIT' THEN 'audit_timeline'
+                    WHEN 'REVIEW' THEN 'reviews'
+                    WHEN 'DISPUTE' THEN 'disputes'
+                    WHEN 'CHALLENGE' THEN 'challenges'
+                    WHEN 'APPROVAL' THEN 'approvals'
+                    ELSE 'unknown'
+                  END
+                ],
+                '[]'::jsonb
+              ) @> jsonb_build_array(jsonb_build_object('id', g.id))
+          )
       ), 0)
     """
 )

@@ -22,8 +22,29 @@ BEGIN
      OR to_regclass('public.ttl_artifact_integrity_records_v2') IS NULL
      OR to_regclass('public.ttl_iis_report_artifacts_v2') IS NULL
      OR to_regclass('public.ttl_ptl_artifacts_v2') IS NULL
-     OR to_regclass('public.report_registry') IS NULL THEN
+     OR to_regclass('public.report_registry') IS NULL
+     OR to_regclass('public.v2_evidence_registry') IS NULL
+     OR to_regclass('public.ucs_claims') IS NULL
+     OR to_regclass('public.ucs_claim_snapshot_revisions') IS NULL
+     OR to_regclass('public.ucs_claim_snapshots') IS NULL
+     OR to_regclass('public.claim_schemas') IS NULL
+     OR to_regclass('public.claim_disputes') IS NULL
+     OR to_regclass('public.ucs_claim_governance_records') IS NULL THEN
     RAISE EXCEPTION 'TTL Batch 2.4.4-D5 stopped: one or more retained-storage source tables are missing';
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM pg_class c
+    WHERE c.oid IN (
+      'public.v2_evidence_registry'::regclass,
+      'public.ucs_claims'::regclass,
+      'public.ucs_claim_snapshot_revisions'::regclass,
+      'public.ucs_claim_snapshots'::regclass,
+      'public.claim_schemas'::regclass,
+      'public.claim_disputes'::regclass,
+      'public.ucs_claim_governance_records'::regclass
+    ) AND NOT c.relrowsecurity
+  ) THEN
+    RAISE EXCEPTION 'TTL Batch 2.4.4-D5 stopped: every new retained-content source must have RLS enabled';
   END IF;
   IF NOT EXISTS (
     SELECT 1 FROM pg_class c
@@ -44,8 +65,32 @@ BEGIN
   IF v_mapping_count <> 1 THEN
     RAISE EXCEPTION 'TTL Batch 2.4.4-D5 stopped: expected exactly one validated storage-byte resource mapping; found %', v_mapping_count;
   END IF;
-  IF to_regprocedure('public.ttl_entitlements_v22_feedback_retained_storage_bytes(integer)') IS NOT NULL THEN
-    RAISE EXCEPTION 'TTL Batch 2.4.4-D5 stopped: feedback retained-storage aggregate already exists; inspect before applying';
+  -- The Feedback Centre aggregate was installed by the earlier retained-file
+  -- quota release. Preserve that function and its existing ACLs verbatim.
+  -- This additive expansion only reuses it after validating its security contract.
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_proc p
+    JOIN pg_namespace n ON n.oid=p.pronamespace
+    WHERE n.nspname='public'
+      AND p.proname='ttl_entitlements_v22_feedback_retained_storage_bytes'
+      AND p.pronargs=1
+      AND p.proargtypes[0]='integer'::regtype
+      AND p.prosecdef
+      AND 'search_path=pg_catalog, public' = ANY(p.proconfig)
+      AND has_function_privilege('ttl_app_runtime',p.oid,'EXECUTE')
+      AND NOT EXISTS (
+        SELECT 1
+        FROM aclexplode(COALESCE(p.proacl,acldefault('f',p.proowner))) acl
+        WHERE acl.grantee=0 AND acl.privilege_type='EXECUTE'
+      )
+      AND position('current_setting(''ttl.workspace_id''' in pg_get_functiondef(p.oid)) > 0
+      AND position('current_setting(''ttl.user_id''' in pg_get_functiondef(p.oid)) > 0
+      AND position('membership_status' in pg_get_functiondef(p.oid)) > 0
+      AND position('ttl_feedback_attachments_v1' in pg_get_functiondef(p.oid)) > 0
+      AND position('ttl_usage_reservations_v2' in pg_get_functiondef(p.oid)) > 0
+  ) THEN
+    RAISE EXCEPTION 'TTL Batch 2.4.4-D5 stopped: installed Feedback Centre aggregate is missing or fails its existing security contract';
   END IF;
   SELECT rolsuper,rolbypassrls
   INTO v_runtime_superuser,v_runtime_bypassrls
@@ -57,109 +102,12 @@ BEGIN
 END
 $ttl_d5_storage_guard$;
 
-CREATE OR REPLACE FUNCTION public.ttl_entitlements_v22_feedback_retained_storage_bytes(
-  p_workspace_id integer
-)
-RETURNS bigint
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path TO 'pg_catalog','public'
-SET statement_timeout TO '5s'
-AS $function$
-DECLARE
-  v_context_workspace_id integer;
-  v_context_user_id integer;
-  v_membership_count integer;
-  v_retained_bytes bigint;
-BEGIN
-  IF p_workspace_id IS NULL OR p_workspace_id < 1 THEN
-    RAISE EXCEPTION 'workspace_id must be a positive integer'
-      USING ERRCODE='22023';
-  END IF;
-
-  v_context_workspace_id := NULLIF(current_setting('ttl.workspace_id', true), '')::integer;
-  v_context_user_id := NULLIF(current_setting('ttl.user_id', true), '')::integer;
-  IF v_context_workspace_id IS DISTINCT FROM p_workspace_id OR v_context_user_id IS NULL THEN
-    RAISE EXCEPTION 'verified workspace context is required'
-      USING ERRCODE='42501';
-  END IF;
-
-  SELECT count(*)::integer
-  INTO v_membership_count
-  FROM public.workspace_memberships wm
-  WHERE wm.workspace_id = p_workspace_id
-    AND wm.user_id = v_context_user_id
-    AND wm.membership_status = 'active';
-  IF v_membership_count <> 1 THEN
-    RAISE EXCEPTION 'one active workspace membership is required'
-      USING ERRCODE='42501';
-  END IF;
-
-  -- Quarantined bytes still consume physical capacity while scanning.
-  -- Rejected/expired/purged rows are excluded only after their object cleanup
-  -- has completed. Clean files remain charged while under retention or legal hold.
-  SELECT COALESCE(sum(a.byte_length), 0)::bigint
-  INTO v_retained_bytes
-  FROM public.ttl_feedback_attachments_v1 a
-  WHERE a.workspace_id = p_workspace_id
-    AND (
-      (
-        a.scan_status = 'QUARANTINED'
-        AND NOT EXISTS (
-          SELECT 1
-          FROM public.ttl_usage_reservations_v2 r
-          WHERE r.workspace_id = a.workspace_id
-            AND r.quota_key = 'quota.storage.bytes'
-            AND r.idempotency_key = 'feedback-attachment:' || a.attachment_id::text
-            AND r.reservation_status = 'reserved'
-            AND r.expires_at > clock_timestamp()
-        )
-      )
-      -- A process may stop after the private object write but before the
-      -- QUARANTINED state flush. Expired PENDING intents remain charged until
-      -- the governed cleanup worker confirms deletion and marks them EXPIRED.
-      OR (
-        -- Legacy pending intents from before quota enforcement have no hold;
-        -- count them immediately. New pending intents are covered by their
-        -- active reservation until the row transitions to a retained state.
-        a.scan_status = 'PENDING'
-        AND NOT EXISTS (
-          SELECT 1
-          FROM public.ttl_usage_reservations_v2 r
-          WHERE r.workspace_id = a.workspace_id
-            AND r.quota_key = 'quota.storage.bytes'
-            AND r.idempotency_key = 'feedback-attachment:' || a.attachment_id::text
-            AND r.reservation_status = 'reserved'
-            AND r.expires_at > clock_timestamp()
-        )
-      )
-      OR (
-        a.scan_status = 'CLEAN'
-        AND a.retention_state IN ('ACTIVE','LEGAL_HOLD','PURGE_PENDING')
-        AND NOT EXISTS (
-          SELECT 1
-          FROM public.ttl_usage_reservations_v2 r
-          WHERE r.workspace_id = a.workspace_id
-            AND r.quota_key = 'quota.storage.bytes'
-            AND r.idempotency_key = 'feedback-attachment:' || a.attachment_id::text
-            AND r.reservation_status = 'reserved'
-            AND r.expires_at > clock_timestamp()
-        )
-      )
-    );
-
-  RETURN v_retained_bytes;
-END
-$function$;
-
-REVOKE ALL ON FUNCTION public.ttl_entitlements_v22_feedback_retained_storage_bytes(integer)
-  FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.ttl_entitlements_v22_feedback_retained_storage_bytes(integer)
-  TO ttl_app_runtime;
+-- Existing Feedback Centre helper deliberately remains unchanged.
+-- Its security-definer body, owner, search_path and ACLs were validated above.
 
 UPDATE public.ttl_entitlement_resource_mappings_v2 m
 SET source_reference =
-  'TTL customer-retained-file gauge: unique shared AIV2 original CAS objects plus unlinked legacy IIS/PTL artifacts, retained Report Registry PDFs, and quarantined or retained Feedback Centre attachments. Internal canonical snapshots are excluded from the customer storage allowance; private attachment totals are returned only as a workspace-scoped aggregate. All sources are workspace scoped; linked legacy IIS/PTL rows are excluded to avoid double counting.'
+  'TTL product-wide workspace retained-content gauge: unique shared AIV2 original CAS objects, unlinked legacy IIS/PTL artifacts, retained Report Registry PDFs, retained/quarantined Feedback Centre attachments, canonical Evidence Registry payloads, canonical UCS claim definitions, immutable claim revisions, non-duplicated legacy snapshots, legacy ClaimSchema content, and claim governance/dispute narratives. Each relational source is workspace-filtered and protected by existing RLS. Derived projections, operational logs, templates, indexes and relation bloat are excluded.'
 FROM public.ttl_entitlement_definitions_v2 d
 WHERE d.entitlement_id=m.entitlement_id
   AND d.entitlement_key='quota.storage.bytes'
