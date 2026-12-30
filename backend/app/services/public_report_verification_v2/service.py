@@ -280,7 +280,8 @@ def resolve_public_report_verification(
                 "disclosure_mode": str(row["disclosure_mode"]),
             },
             "artifact_integrity": proof,
-        }    except SQLAlchemyError as exc:
+        }
+    except SQLAlchemyError as exc:
         raise PublicReportVerificationUnavailable("The public report verification store is unavailable.") from exc
 
 
