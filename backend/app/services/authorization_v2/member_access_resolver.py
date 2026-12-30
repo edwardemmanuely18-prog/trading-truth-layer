@@ -643,6 +643,7 @@ def build_effective_member_access(
         and "administration" not in conflicting_domains
         and "administration" not in resource_scoped_domains
         and str(getattr(assignment, "assignment_source", "") or "").strip().lower() in {"manual", "profile"}
+        and str(getattr(membership, "role", "") or "").strip().lower() == "owner"
     )
     if owner_baseline_has_workspace_admin:
         capabilities.add(WORKSPACE_SETTINGS_MANAGE)
