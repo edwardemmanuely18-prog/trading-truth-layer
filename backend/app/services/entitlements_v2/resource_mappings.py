@@ -130,10 +130,12 @@ PROVIDER_DISPATCH_ENTITLEMENT_RESOURCE_MAPPINGS: dict[str, tuple[str, str]] = {
 }
 
 
-# Storage is a current customer-retained-file gauge, not an event-ledger
-# approximation. It includes shared immutable AIV2 originals, unlinked legacy
-# PTL/IIS artifacts, Report Registry PDFs and retained Feedback Centre uploads.
-# Internal canonical snapshots are excluded from the customer storage allowance.
+# Storage is the product-wide, workspace-scoped retained-content byte gauge.
+# It includes Evidence Registry payloads, canonical UCS claims, immutable claim
+# revisions, non-duplicated legacy snapshots, legacy ClaimSchema content,
+# governance/dispute narratives and the existing retained files.
+# Read projections, operational logs, templates/presets, indexes and relation
+# bloat are excluded. The existing entitlement/resource identity is unchanged.
 STORAGE_BYTES_ENTITLEMENT_RESOURCE_MAPPINGS: dict[str, tuple[str, str]] = {
     "quota.storage.bytes": (
         "operation", "ttl_artifact_integrity_records_v2.retained_workspace_bytes"
