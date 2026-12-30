@@ -2530,7 +2530,7 @@ def _build_claim_report(*, db: Session, ucs: ClaimOperationsService, workspace_i
     }]
     if verification.get("available") is True and verification.get("certificate_id"):
         sources.append({
-            "source_ref": _claim_scoped_source_ref(f"TVS certificate {verification['certificate_id']}", context),
+            "source_ref": f"TVS certificate {verification['certificate_id']}",
             "source_domain": "TVS",
             "object_type": "CANONICAL_VERIFICATION_RESULT",
             "source_version": str(verification.get("version") or "Not supplied"),
@@ -2563,7 +2563,7 @@ def _build_claim_report(*, db: Session, ucs: ClaimOperationsService, workspace_i
             and cei_source_hash == canonical_claim_hash
         ):
             sources.append({
-                "source_ref": _claim_scoped_source_ref(f"CEI revision {cei_snapshot.get('snapshot_revision_id') or 'not supplied'}", context),
+                "source_ref": f"CEI revision {cei_snapshot.get('snapshot_revision_id') or 'not supplied'}",
                 "source_domain": "CLAIM_OPERATIONS_CEI",
                 "object_type": "CURRENT_HASH_MATCHED_CEI_PROJECTION",
                 "source_version": str(cei_snapshot.get("schema_version") or "1.8.0"),
@@ -2929,7 +2929,7 @@ def _build_allocator_report(*, db: Session, ucs: ClaimOperationsService, workspa
         })
         if verification.get("certificate_id"):
             sources.append({
-                "source_ref": f"TVS certificate {verification['certificate_id']}",
+                "source_ref": _claim_scoped_source_ref(f"TVS certificate {verification['certificate_id']}", context),
                 "source_domain": "TVS",
                 "object_type": "CANONICAL_VERIFICATION_RESULT",
                 "source_version": str(verification.get("version") or "Not supplied"),
@@ -2971,7 +2971,7 @@ def _build_allocator_report(*, db: Session, ucs: ClaimOperationsService, workspa
             and re.fullmatch(r"[0-9a-f]{64}", cei_hash)
         ):
             sources.append({
-                "source_ref": f"CEI revision {cei_snapshot.get('snapshot_revision_id') or 'not supplied'}",
+                "source_ref": _claim_scoped_source_ref(f"CEI revision {cei_snapshot.get('snapshot_revision_id') or 'not supplied'}", context),
                 "source_domain": "CLAIM_OPERATIONS_CEI",
                 "object_type": "CURRENT_HASH_MATCHED_CEI_PROJECTION",
                 "source_version": str(cei_snapshot.get("schema_version") or "Not supplied"),
