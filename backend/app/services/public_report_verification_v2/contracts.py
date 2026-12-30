@@ -135,7 +135,6 @@ class PublicReportArtifactProof(_StrictModel):
     content_sha256: str | None
     byte_length: int | None
     media_type: str | None
-    artifact_role: str | None
     artifact_status: str
 
     @field_validator("verification_status")
