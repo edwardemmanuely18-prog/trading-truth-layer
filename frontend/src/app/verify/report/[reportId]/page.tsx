@@ -30,7 +30,6 @@ type PublicReportVerificationResponse = {
     content_sha256: string | null;
     byte_length: number | null;
     media_type: string | null;
-    artifact_role: string | null;
     artifact_status: "NOT_REVOKED" | "REVOKED" | "UNRESOLVED";
   };
 };
