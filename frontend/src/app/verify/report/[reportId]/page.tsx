@@ -1,4 +1,3 @@
-import Image from "next/image";
 import { notFound } from "next/navigation";
 
 interface PageProps {
@@ -20,7 +19,6 @@ type PublicReportVerificationResponse = {
   publication: {
     status: "PUBLISHED";
     disclosure_mode: string;
-    document_access: "NOT_AUTHORIZED";
   };
   artifact_integrity: {
     verification_status: "VERIFIED" | "NOT_VERIFIED";
@@ -31,10 +29,8 @@ type PublicReportVerificationResponse = {
     content_sha256: string | null;
     byte_length: number | null;
     media_type: string | null;
-    artifact_role: string | null;
     artifact_status: "NOT_REVOKED" | "REVOKED" | "UNRESOLVED";
   };
-  notices: string[];
 };
 
 const RAW_API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8001";
@@ -194,22 +190,19 @@ export default async function PublicReportVerificationPage({ params }: PageProps
                 Public report verification QR
               </div>
               <div className="mt-3 flex flex-col items-center rounded-xl border border-slate-200 bg-white p-4">
-                <Image
-                  src={`${API_BASE_URL}/public/verify/report/${encodeURIComponent(report.report_id)}/qr`}
+                <img
+                  src={`/api/public/verify/report/${encodeURIComponent(report.report_id)}/qr`}
                   alt={`QR code linking to TTL Public Report Verification for report ${report.report_id}`}
                   width={224}
                   height={224}
-                  priority
-                  unoptimized
+                  loading="eager"
+                  decoding="async"
                   className="h-56 w-56 max-w-full object-contain"
                 />
                 <p className="mt-3 max-w-xs text-center text-xs leading-5 text-slate-600">
                   Scan to open this exact report identity and recheck its live publication and Artifact Integrity status.
                 </p>
               </div>
-              <p className="mt-3 text-[11px] leading-5 text-slate-500">
-                This QR is a public locator, not a cryptographic proof and not permission to download the report.
-              </p>
             </div>
           </aside>
         </div>
@@ -225,12 +218,9 @@ export default async function PublicReportVerificationPage({ params }: PageProps
         </section>
 
         <section className="border-t border-slate-200 px-6 py-6 sm:px-9">
-          <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-950">
-            <strong>Document access is not authorized.</strong> This registry page verifies the report's public disclosure record and linked artifact integrity. It does not provide the original PDF, expose internal evidence or establish the truth of the report's conclusions.
-          </div>
-          <ul className="mt-5 space-y-2 text-xs leading-5 text-slate-500">
-            {result.notices.map((notice, index) => <li key={`${index}-${notice}`}>{notice}</li>)}
-          </ul>
+          <p className="text-xs leading-5 text-slate-500">
+            Publication state and artifact-integrity verification are independently established records.
+          </p>
         </section>
 
         <footer className="border-t border-slate-200 bg-slate-50 px-6 py-4 text-[10px] text-slate-500 sm:px-9">

@@ -202,6 +202,49 @@ def test_confidential_and_restricted_artifacts_require_redacted_summary_disclosu
         )
 
 
+def test_report_review_rejects_internal_access_boilerplate_before_persisting():
+    from app.services.public_report_verification_v2.source_adapters import ReportSourceAssessment
+
+    assessment = ReportSourceAssessment(
+        source_domain="PUBLIC_TRUST_LAYER",
+        source_type="INVESTIGATION_REPORT_PROJECTION",
+        workspace_id=41,
+        source_reference="PTL_IIS_HANDOFF:IIS-RPT-DIST-EXAMPLE",
+        source_version="3",
+        artifact_id=uuid4(),
+        artifact_version=3,
+        manifest_sha256="a" * 64,
+        classification="RESTRICTED",
+        title="Investigation report projection",
+        public_report_id=f"RPT2-{uuid4().hex}",
+        aiv2_verification_status="VERIFIED",
+        publication_ready=False,
+        blockers=("PTL_REPORT_LEVEL_PUBLICATION_AUTHORIZATION_NOT_AVAILABLE",),
+        review_eligible=True,
+    )
+    session = SimpleNamespace(
+        info={"ttl_rls_context": {"workspace_id": "41", "user_id": "12"}}
+    )
+    with pytest.raises(
+        approval.PTLReportReviewValidationError,
+        match="internal workflow or document-access restriction language",
+    ):
+        approval.create_report_publication_review_v2(
+            session,
+            assessment=assessment,
+            workspace_id=41,
+            actor_user_id=12,
+            ptl_artifact_id=uuid4(),
+            ptl_artifact_version=3,
+            report_title="Allocator due diligence",
+            public_summary=(
+                "Confidential source documents, underlying evidence and internal assessments "
+                "are excluded from this publication. Access to those materials remains separately governed."
+            ),
+            disclosure_mode="REDACTED_SUMMARY",
+        )
+
+
 def test_event_chain_rejects_event_attached_to_another_review_or_workspace():
     review, events = _approved_chain()
     tampered_event = {**events[2], "workspace_id": events[2]["workspace_id"] + 1}

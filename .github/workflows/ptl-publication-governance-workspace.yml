@@ -18,6 +18,10 @@ on:
       - "frontend/src/components/public-trust-layer/PTLRecipientFileDownloadClient.tsx"
       - "frontend/tests/ptlPrivateReportDistribution.regression.mjs"
       - "backend/app/services/public_report_verification_v2/service.py"
+      - "backend/app/services/public_report_verification_v2/contracts.py"
+      - "backend/app/api/routes/public_report_verification_v2.py"
+      - "backend/tests/test_public_report_verification_v2_qr.py"
+      - "frontend/src/app/verify/report/[reportId]/page.tsx"
       - "backend/app/services/artifact_integrity_v2/runtime_configuration.py"
       - "backend/app/services/artifact_integrity_v2/verification.py"
       - "backend/tests/artifact_integrity_v2/test_signing.py"
@@ -61,6 +65,10 @@ on:
     branches: [main]
     paths:
       - "backend/app/api/routes/ptl_report_publication_v2.py"
+      - "backend/app/services/public_report_verification_v2/contracts.py"
+      - "backend/app/api/routes/public_report_verification_v2.py"
+      - "backend/tests/test_public_report_verification_v2_qr.py"
+      - "frontend/src/app/verify/report/[reportId]/page.tsx"
       - "backend/app/api/routes/ptl_governance_v2.py"
       - "backend/app/api/routes/ptl_recipient_access_v2.py"
       - "backend/app/models/ptl_recipient_file_access_v2.py"
@@ -140,7 +148,7 @@ jobs:
         env:
           # Import-time settings require a URL, but these policy tests do not connect to a database.
           DATABASE_URL: postgresql+psycopg://ci:ci@127.0.0.1:5432/ttl_ci_test
-        run: python -m pytest -q tests/test_ptl_report_publication_review_v2.py tests/test_public_report_verification_v2.py tests/artifact_integrity_v2/test_signing.py tests/test_a0_3_route_policy_registry.py tests/test_ptl_recipient_registry_foundation_model_contract.py tests/billing_v2_batch_2_4_3_7/test_ptl_d09_recipient_registry_integration.py app/services/public_trust_layer_v2/tests/test_ptl_recipient_file_access_governance_contract.py
+        run: python -m pytest -q tests/test_ptl_report_publication_review_v2.py tests/test_public_report_verification_v2.py tests/test_public_report_verification_v2_qr.py tests/artifact_integrity_v2/test_signing.py tests/test_a0_3_route_policy_registry.py tests/test_ptl_recipient_registry_foundation_model_contract.py tests/billing_v2_batch_2_4_3_7/test_ptl_d09_recipient_registry_integration.py app/services/public_trust_layer_v2/tests/test_ptl_recipient_file_access_governance_contract.py
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -172,7 +180,7 @@ jobs:
 
       - name: Lint changed PTL components and API
         working-directory: frontend
-        run: npx eslint src/components/public-trust-layer/PublicationGovernanceWorkspace.tsx src/components/public-trust-layer/PTLReportPublicationWorkspace.tsx src/components/public-trust-layer/PTLRecipientFileAccessWorkspace.tsx src/components/public-trust-layer/PTLRecipientFileDownloadClient.tsx src/components/public-trust-layer/RecipientRegistryManager.tsx src/lib/public-trust-layer-api.ts
+        run: npx eslint "src/app/verify/report/[reportId]/page.tsx" src/components/public-trust-layer/PublicationGovernanceWorkspace.tsx src/components/public-trust-layer/PTLReportPublicationWorkspace.tsx src/components/public-trust-layer/PTLRecipientFileAccessWorkspace.tsx src/components/public-trust-layer/PTLRecipientFileDownloadClient.tsx src/components/public-trust-layer/RecipientRegistryManager.tsx src/lib/public-trust-layer-api.ts
 
       - name: Build frontend
         working-directory: frontend

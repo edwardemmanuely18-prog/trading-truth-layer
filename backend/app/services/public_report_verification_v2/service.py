@@ -18,7 +18,7 @@ from app.services.artifact_integrity_v2.verification import (
 
 from app.core.rls_context import context_values
 
-from .contracts import validate_public_report_id
+from .contracts import validate_public_report_id, validate_public_report_summary
 
 
 _PUBLIC_REPORT_MODE_ENV = PUBLIC_REPORT_VERIFICATION_MODE_ENV
@@ -228,7 +228,6 @@ def resolve_public_report_verification(
                 "content_sha256": verified.get("content_sha256"),
                 "byte_length": verified.get("byte_length"),
                 "media_type": verified.get("media_type"),
-                "artifact_role": verified.get("artifact_role"),
                 "artifact_status": "NOT_REVOKED",
             }
         except ArtifactIntegrityVerificationError:
@@ -241,7 +240,6 @@ def resolve_public_report_verification(
                 "content_sha256": None,
                 "byte_length": None,
                 "media_type": None,
-                "artifact_role": None,
                 "artifact_status": "UNRESOLVED",
             }
 
@@ -278,16 +276,8 @@ def resolve_public_report_verification(
             "publication": {
                 "status": "PUBLISHED",
                 "disclosure_mode": str(row["disclosure_mode"]),
-                "document_access": "NOT_AUTHORIZED",
             },
             "artifact_integrity": proof,
-            "notices": [
-                "This page verifies the exact registered artifact manifest, signature and signing-key trust state.",
-                "Publication status confirms an authorized disclosure event; it does not certify the truth of the report conclusions.",
-                "The original report document is not made available by this verification page.",
-            ] + ([] if proof["verification_status"] == "VERIFIED" else [
-                "The report is registered as published, but its artifact-integrity verification could not be established."
-            ]),
         }
     except SQLAlchemyError as exc:
         raise PublicReportVerificationUnavailable("The public report verification store is unavailable.") from exc
@@ -385,7 +375,7 @@ def register_public_report_v2(
     if not _REPORT_TYPE_RE.fullmatch(normalized_type):
         raise ValueError("report_type must be a bounded uppercase domain identifier")
     normalized_title = str(report_title or "").strip()
-    normalized_summary = str(public_summary or "").strip()
+    normalized_summary = validate_public_report_summary(public_summary)
     if not normalized_title or len(normalized_title) > 240:
         raise ValueError("report_title must contain 1-240 characters")
     if not normalized_summary or len(normalized_summary) > 4000:
