@@ -47,12 +47,13 @@ def _canonical_manifest() -> tuple[str, str]:
     return canonical, hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-def test_current_catalog_has_22_pairs_and_expected_digest():
+def test_current_catalog_has_23_pairs_and_expected_digest():
     canonical, digest = _canonical_manifest()
     manifest = json.loads(canonical)
-    assert len(manifest) == 22
-    assert digest == "088203f5b9941f6dfb8f424c5b0a75f9fb00b650d73b28edef1acf47b88c22ab"
+    assert len(manifest) == 23
+    assert digest == "476b502623477c6dab4b5b32362ece579e76eaf62e1bbf64c606296f6def30f3"
     assert {"domain": "claim_operations", "action": "approve"} in manifest
+    assert {"domain": "claim_operations", "action": "verify"} in manifest
     assert {"domain": "claim_operations", "action": "publish"} in manifest
     assert {"domain": "claim_operations", "action": "lock"} in manifest
 
@@ -133,7 +134,7 @@ def test_normal_elevated_request_and_independent_approval_remain_governed():
 def test_claim_lifecycle_routes_require_base_resource_and_action_permissions():
     tree = _tree("api/routes/claim_operations_v2.py")
     for name, elevated in (
-        ("verify_ucs_claim", "_CLAIM_APPROVE_ACTION"),
+        ("verify_ucs_claim", "_CLAIM_VERIFY_ACTION"),
         ("publish_ucs_claim", "_CLAIM_PUBLISH_ACTION"),
         ("lock_ucs_claim", "_CLAIM_LOCK_ACTION"),
     ):
