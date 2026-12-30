@@ -315,7 +315,7 @@ BEGIN
        OR NEW.decided_by_user_id IS DISTINCT FROM v_actor_id
        OR NEW.decided_at IS NULL OR NEW.decided_at > now()
        OR length(btrim(COALESCE(NEW.decision_reason,''))) < 10
-       OR NEW.revoked_at IS NOT DISTINCT FROM OLD.revoked_at AND NEW.revoked_at IS NOT NULL
+       OR NEW.revoked_at IS DISTINCT FROM OLD.revoked_at
        OR NEW.revocation_reason IS DISTINCT FROM OLD.revocation_reason
        OR NEW.effective_at IS DISTINCT FROM OLD.effective_at THEN
       RAISE EXCEPTION 'ELEVATED_PERMISSION_REJECTION_NOT_AUTHORIZED_OR_NOT_INDEPENDENT'
