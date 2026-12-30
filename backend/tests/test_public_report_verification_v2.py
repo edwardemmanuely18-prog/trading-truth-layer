@@ -13,7 +13,9 @@ from app.services.public_report_verification_v2.contracts import (
     PublicReportSummary,
     PublicReportVerificationContractError,
     PublicReportVerificationResponse,
+    PublicReportSummaryDisclosureError,
     validate_public_report_id,
+    validate_public_report_summary,
 )
 from app.services.public_report_verification_v2 import service
 
@@ -51,7 +53,6 @@ def test_public_contract_is_strict_and_summary_only():
     publication = PublicReportPublication(
         status="PUBLISHED",
         disclosure_mode="SUMMARY_ONLY",
-        document_access="NOT_AUTHORIZED",
     )
     proof = PublicReportArtifactProof(
         verification_status="VERIFIED",
@@ -69,17 +70,21 @@ def test_public_contract_is_strict_and_summary_only():
         report=report,
         publication=publication,
         artifact_integrity=proof,
-        notices=["Public summary only."],
     )
-    assert response.publication.document_access == "NOT_AUTHORIZED"
+    assert "document_access" not in response.model_dump()["publication"]
+    assert "notices" not in response.model_dump()
     assert "workspace_id" not in response.model_dump()
     assert "storage_key" not in response.model_dump()
     assert "artifact_id" not in response.model_dump()
 
 
-def test_public_contract_rejects_document_access_and_extra_fields():
+def test_public_contract_rejects_access_control_fields_and_extra_fields():
     with pytest.raises(ValidationError):
-        PublicReportPublication(document_access="AUTHORIZED")
+        PublicReportPublication(
+            status="PUBLISHED",
+            disclosure_mode="SUMMARY_ONLY",
+            document_access="AUTHORIZED",
+        )
     with pytest.raises(ValidationError):
         PublicReportSummary(
             report_id=report_id(),
@@ -93,6 +98,24 @@ def test_public_contract_rejects_document_access_and_extra_fields():
             published_at=NOW,
             workspace_id=7,
         )
+
+
+def test_public_summary_rejects_internal_preview_and_document_access_boilerplate():
+    clean = "The report assesses the manager's mandate history, risk oversight and verified operating record."
+    assert validate_public_report_summary(clean) == clean
+
+    forbidden = [
+        "This document is an internal preview and is not published.",
+        "Document access is not authorized.",
+        "Confidential source documents and internal assessments are excluded from this publication.",
+        "Access to those materials remains separately governed.",
+        "Publication of this summary does not authorize access to the original report PDF.",
+        "The original report document is not made available by this verification page.",
+        "The source PDF remains private and requires a separate recipient-file-access grant.",
+    ]
+    for summary in forbidden:
+        with pytest.raises(PublicReportSummaryDisclosureError):
+            validate_public_report_summary(summary)
 
 
 def test_public_verification_is_disabled_by_default(monkeypatch):
@@ -226,7 +249,8 @@ def test_public_resolver_returns_safe_projection_and_exact_aiv2_proof(monkeypatc
 
     assert result["report"]["report_id"] == row["report_id"]
     assert result["artifact_integrity"]["verification_status"] == "VERIFIED"
-    assert result["publication"]["document_access"] == "NOT_AUTHORIZED"
+    assert "document_access" not in result["publication"]
+    assert "notices" not in result
     assert captured["workspace_id"] == row["workspace_id"]
     assert captured["artifact_id"] == row["integrity_artifact_id"]
     assert captured["expected_manifest_sha256"] == row["integrity_manifest_sha256"]
