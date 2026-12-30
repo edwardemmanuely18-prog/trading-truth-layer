@@ -73,3 +73,39 @@ def test_report_identity_and_version_are_path_safe():
         ReportMetadata(report_id="CON", report_type="test", domain="IIS", title="Test report")
     with pytest.raises(ValidationError):
         ReportMetadata(report_id="RPT-001", report_type="test", domain="IIS", title="Test report", version="1.0.")
+
+def _report_sections(count: int) -> list[dict]:
+    from app.services.reporting_v2.contracts import ParagraphBlock
+
+    return [
+        ReportSection(
+            section_id=f"allocator-section-{index:03d}",
+            title=f"Allocator section {index}",
+            blocks=(
+                ParagraphBlock(
+                    block_id=f"allocator-block-{index:03d}",
+                    text="Bounded allocator due-diligence section content.",
+                ),
+            ),
+        ).model_dump()
+        for index in range(count)
+    ]
+
+
+def test_report_document_accepts_allocator_report_section_capacity(sample_document):
+    payload = sample_document.to_contract_dict()
+
+    # 132 matches the production failure; 320 is the documented hard bound.
+    for count in (132, 320):
+        payload["sections"] = _report_sections(count)
+        document = ReportDocument.model_validate(payload)
+        assert len(document.sections) == count
+
+
+def test_report_document_rejects_sections_above_allocator_capacity(sample_document):
+    payload = sample_document.to_contract_dict()
+    payload["sections"] = _report_sections(321)
+
+    with pytest.raises(ValidationError, match="at most 320 items"):
+        ReportDocument.model_validate(payload)
+
