@@ -676,7 +676,7 @@ def test_recent_and_paginated_settings_audit_share_the_same_workspace_scoped_eve
     from app.services.workspace_settings_v2 import service
 
     source = Path(service.__file__).read_text(encoding="utf-8")
-    assert source.count("_workspace_settings_audit_event_filter()") == 2
+    assert source.count("_workspace_settings_audit_event_filter()") == 3  # definition plus both query paths
     assert source.count('AuditEvent.workspace_id == str(workspace_id)') == 2
     assert source.count('AuditEvent.provenance_scope == "WORKSPACE"') == 2
 
