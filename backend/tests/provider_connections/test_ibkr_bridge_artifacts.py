@@ -1,0 +1,209 @@
+from __future__ import annotations
+
+from contextlib import contextmanager
+from hashlib import sha256
+from io import BytesIO
+import json
+from pathlib import Path
+from zipfile import ZipFile
+
+import pytest
+
+from app.services.provider_connections import ibkr_bridge_artifacts as artifacts
+
+
+RELEASE_TAG = "ttl-ibkr-bridge-v1.0.0"
+ASSET_NAME = "TTL_IBKR_Bridge.exe"
+EXECUTABLE = b"MZ" + (b"portable-ibkr-bridge" * 4096)
+EXECUTABLE_DIGEST = sha256(EXECUTABLE).hexdigest()
+
+
+class _Response:
+    def __init__(self, *, payload=None, content=b"", url="https://github.com/"):
+        self._payload = payload
+        self._content = content
+        self.url = url
+
+    def raise_for_status(self):
+        return None
+
+    def json(self):
+        return self._payload
+
+    def iter_bytes(self, chunk_size=1024 * 1024):
+        for offset in range(0, len(self._content), chunk_size):
+            yield self._content[offset:offset + chunk_size]
+
+
+class _Client:
+    def __init__(self, release, binary=EXECUTABLE, *, final_url=None):
+        self.release = release
+        self.binary = binary
+        self.final_url = final_url or (
+            "https://release-assets.githubusercontent.com/asset"
+        )
+        self.stream_url = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        return False
+
+    def get(self, url, headers=None):
+        assert url.endswith("/" + RELEASE_TAG)
+        assert headers["Accept"] == "application/vnd.github+json"
+        return _Response(payload=self.release)
+
+    @contextmanager
+    def stream(self, method, url):
+        assert method == "GET"
+        self.stream_url = url
+        yield _Response(content=self.binary, url=self.final_url)
+
+
+def _release(*, digest=f"sha256:{EXECUTABLE_DIGEST}", size=len(EXECUTABLE), state="uploaded"):
+    return {
+        "tag_name": RELEASE_TAG,
+        "draft": False,
+        "prerelease": False,
+        "assets": [{
+            "name": ASSET_NAME,
+            "state": state,
+            "size": size,
+            "digest": digest,
+            "browser_download_url": (
+                "https://github.com/edwardemmanuely18-prog/trading-truth-layer/"
+                f"releases/download/{RELEASE_TAG}/{ASSET_NAME}"
+            ),
+        }],
+    }
+
+
+def _repository(tmp_path: Path) -> Path:
+    bridge_dir = tmp_path / "desktop" / "ibkr-bridge"
+    bridge_dir.mkdir(parents=True)
+    (bridge_dir / "release.json").write_text(
+        json.dumps({
+            "schema_version": 1,
+            "release_tag": RELEASE_TAG,
+            "asset_name": ASSET_NAME,
+            "max_size_bytes": 100_000_000,
+        }),
+        encoding="utf-8",
+    )
+    return tmp_path
+
+
+def _config():
+    return {
+        "bridge_endpoint": "https://www.tradingtruthlayer.com/api/evidence-acquisition/ibkr-bridge",
+        "workspace_id": 42,
+        "connection_id": "42:interactive_brokers:IBKR Paper",
+        "environment": "demo",
+        "local_port": 4002,
+        "client_id": 1,
+        "connection_name": "IBKR Paper",
+        "pairing_token": "pairing-token-that-is-long-enough-for-the-bridge",
+    }
+
+
+def test_package_contains_only_portable_executable_and_connection_config(tmp_path, monkeypatch):
+    repository_root = _repository(tmp_path)
+    client = _Client(_release())
+    monkeypatch.setattr(artifacts.httpx, "Client", lambda **_kwargs: client)
+    artifacts._download_release_asset_cached.cache_clear()
+
+    package = artifacts.build_ibkr_bridge_package(
+        repository_root=repository_root,
+        bridge_config=_config(),
+        readme="Double-click TTL_IBKR_Bridge.exe.",
+    )
+
+    with ZipFile(BytesIO(package)) as archive:
+        names = set(archive.namelist())
+        assert names == {
+            "TTL IBKR Bridge/TTL_IBKR_Bridge.exe",
+            "TTL IBKR Bridge/config.json",
+            "TTL IBKR Bridge/README.txt",
+        }
+        assert archive.read("TTL IBKR Bridge/TTL_IBKR_Bridge.exe") == EXECUTABLE
+        config = json.loads(archive.read("TTL IBKR Bridge/config.json"))
+        assert config["connection_id"] == _config()["connection_id"]
+        assert config["pairing_token"] == _config()["pairing_token"]
+        assert b"Double-click" in archive.read("TTL IBKR Bridge/README.txt")
+
+    assert client.stream_url.startswith("https://")
+    artifacts._download_release_asset_cached.cache_clear()
+
+
+def test_release_download_is_cached_for_repeated_connection_packages(tmp_path, monkeypatch):
+    repository_root = _repository(tmp_path)
+    calls = {"clients": 0}
+    client = _Client(_release())
+
+    def build_client(**_kwargs):
+        calls["clients"] += 1
+        return client
+
+    monkeypatch.setattr(artifacts.httpx, "Client", build_client)
+    artifacts._download_release_asset_cached.cache_clear()
+
+    first = artifacts.load_ibkr_bridge_executable(repository_root=repository_root)
+    second = artifacts.load_ibkr_bridge_executable(repository_root=repository_root)
+
+    assert first == EXECUTABLE
+    assert second == EXECUTABLE
+    assert calls["clients"] == 1
+    artifacts._download_release_asset_cached.cache_clear()
+
+
+@pytest.mark.parametrize(
+    ("release", "final_url", "expected_message"),
+    [
+        (_release(digest="sha256:invalid"), None, "SHA-256 release digest"),
+        (_release(digest=f"sha256:{'0' * 64}"), None, "SHA-256 integrity check"),
+        (_release(state="starter"), None, "incomplete"),
+        (_release(), "http://release-assets.githubusercontent.com/asset", "untrusted host"),
+        (_release(size=100_000_001), None, "incomplete"),
+    ],
+)
+def test_release_download_fails_closed_on_untrusted_or_invalid_asset(
+    tmp_path, monkeypatch, release, final_url, expected_message
+):
+    repository_root = _repository(tmp_path)
+    client = _Client(release, final_url=final_url)
+    monkeypatch.setattr(artifacts.httpx, "Client", lambda **_kwargs: client)
+    artifacts._download_release_asset_cached.cache_clear()
+
+    with pytest.raises(artifacts.IBKRBridgeArtifactError, match=expected_message):
+        artifacts.load_ibkr_bridge_executable(repository_root=repository_root)
+
+    artifacts._download_release_asset_cached.cache_clear()
+
+
+def test_package_rejects_invalid_connection_configuration(tmp_path, monkeypatch):
+    repository_root = _repository(tmp_path)
+    bad_config = {**_config(), "bridge_endpoint": "http://localhost"}
+    with pytest.raises(artifacts.IBKRBridgeArtifactError, match="configuration failed validation"):
+        artifacts.build_ibkr_bridge_package(
+            repository_root=repository_root,
+            bridge_config=bad_config,
+            readme="instructions",
+        )
+
+
+def test_release_manifest_rejects_unpinned_asset_or_tag(tmp_path):
+    repository_root = _repository(tmp_path)
+    manifest_path = repository_root / "desktop" / "ibkr-bridge" / "release.json"
+    manifest_path.write_text(
+        json.dumps({
+            "schema_version": 1,
+            "release_tag": "../unexpected",
+            "asset_name": "anything.exe",
+            "max_size_bytes": 100_000_000,
+        }),
+        encoding="utf-8",
+    )
+    with pytest.raises(artifacts.IBKRBridgeArtifactError, match="invalid artifact metadata"):
+        artifacts._load_manifest(repository_root)
