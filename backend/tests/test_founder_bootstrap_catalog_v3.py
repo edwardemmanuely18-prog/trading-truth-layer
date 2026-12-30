@@ -47,12 +47,12 @@ def _canonical_manifest() -> tuple[str, str]:
     return canonical, hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-def test_current_catalog_has_23_pairs_and_expected_digest():
+def test_current_catalog_has_22_pairs_and_expected_digest():
     canonical, digest = _canonical_manifest()
     manifest = json.loads(canonical)
-    assert len(manifest) == 23
-    assert digest == "476b502623477c6dab4b5b32362ece579e76eaf62e1bbf64c606296f6def30f3"
-    assert {"domain": "claim_operations", "action": "approve"} in manifest
+    assert len(manifest) == 22
+    assert digest == "9581e3e2965e7fd0d8cacd4cbd810ee9cdfba262ffd743a01c93fb2bf975ba42"
+    assert {"domain": "claim_operations", "action": "approve"} not in manifest
     assert {"domain": "claim_operations", "action": "verify"} in manifest
     assert {"domain": "claim_operations", "action": "publish"} in manifest
     assert {"domain": "claim_operations", "action": "lock"} in manifest
