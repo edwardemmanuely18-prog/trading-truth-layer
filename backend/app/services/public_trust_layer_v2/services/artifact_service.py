@@ -417,7 +417,7 @@ def _ensure_unique_allocator_source_refs(
         source = dict(raw_source)
         original_ref = str(source.get("source_ref") or "").strip()
         if len(original_ref) < 2:
-            raise ValueError("Allocator source lineage contains a blank source_ref.")
+            raise PTLArtifactValidationError("Allocator source lineage contains a blank source_ref.")
         candidate = original_ref
 
         if totals.get(original_ref, 0) > 1:
