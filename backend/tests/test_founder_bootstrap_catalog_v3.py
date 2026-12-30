@@ -138,7 +138,7 @@ def test_elevated_grant_update_state_machine_guard_is_least_privilege_and_preser
     assert "ELEVATED_PERMISSION_RETIREMENT_MUST_PRESERVE_DECISION_HISTORY" in migration
     assert "ELEVATED_PERMISSION_REVOCATION_NOT_AUTHORIZED" in migration
     assert "ELEVATED_PERMISSION_STATUS_TRANSITION_NOT_SUPPORTED" in migration
-    assert "NEW.founder_bootstrap_id" not in migration
+    assert "NEW.founder_bootstrap_id IS DISTINCT FROM OLD.founder_bootstrap_id" in migration
     assert "OLD.founder_bootstrap_id IS NOT NULL" in migration
     assert "v_admin_profile_authorized" in migration
     assert "v_administer_authorized" in migration
