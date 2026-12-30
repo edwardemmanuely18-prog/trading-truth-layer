@@ -563,7 +563,7 @@ function WorkspaceMembersPageContent() {
         {notice ? <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{notice}</div> : null}
         {canProposeInvitations && !canManage ? (
           <section className="rounded-2xl border border-slate-200 bg-white px-5 py-4 text-sm leading-6 text-slate-600">
-            **Workspace owner invitation authority.** Your Administration Operating access permits you to create and revoke pending invitation proposals. Select the published Workspace Administrator profile to designate an independent decision-maker for elevated permission requests. That authority becomes effective only after the invitee accepts and their active profile assignment is established; inviting them does not give you the authority to approve their requests. Editing existing member assignments and changing membership lifecycle still require the separate Administration: Administer authorization.
+            <strong>Workspace owner invitation authority.</strong> Your Administration Operating access permits you to create and revoke pending invitation proposals. Select the published Workspace Administrator profile to designate an independent decision-maker for elevated permission requests. That authority becomes effective only after the invitee accepts and their active profile assignment is established; inviting them does not give you the authority to approve their requests. Editing existing member assignments and changing membership lifecycle still require the separate Administration: Administer authorization.
           </section>
         ) : null}
         {issuedInviteLink ? (
