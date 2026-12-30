@@ -396,3 +396,87 @@ def test_paired_adapter_rejects_empty_managed_account_discovery(monkeypatch):
 
     with pytest.raises(bridge.IBKRBridgeConnectionError, match="no managed accounts"):
         adapter.discover_accounts()
+
+
+def test_heartbeat_requires_explicit_session_identity(monkeypatch):
+    store, db, record = _store(monkeypatch)
+    message = _heartbeat(session_id="")
+    response = bridge._bridge_heartbeat(message, store, "heartbeat-missing-session")
+
+    assert response["ok"] is False
+    assert response["error"]["code"] == "IBKR_SESSION_ID_MISSING"
+    assert record.configuration["ibkr_bridge"]["pairing_state"] == "pending"
+    assert "session" not in record.configuration["ibkr_bridge"]["runtime_state"]
+    assert db.flushes == 0
+
+
+def test_heartbeat_rejects_replacement_of_a_live_session(monkeypatch):
+    now = 20_000.0
+    monkeypatch.setattr(bridge.time, "time", lambda: now)
+    runtime_state = {
+        "session": {
+            "session_id": "existing-live-session",
+            "connected": True,
+            "last_seen": now - 5,
+            "pending": [{
+                "request": {"request_id": "pending-1", "operation": "acquire", "payload": {}},
+                "claimed_at": now - 1,
+                "attempts": 1,
+                "queued_at": now - 10,
+            }],
+            "responses": {"completed-1": {"ok": True}},
+        }
+    }
+    store, db, record = _store(monkeypatch, _record(runtime_state=runtime_state))
+
+    response = bridge._bridge_heartbeat(
+        _heartbeat(session_id="replacement-session"),
+        store,
+        "heartbeat-live-session-conflict",
+    )
+
+    session = record.configuration["ibkr_bridge"]["runtime_state"]["session"]
+    assert response["ok"] is False
+    assert response["error"]["code"] == "IBKR_BRIDGE_SESSION_ALREADY_ACTIVE"
+    assert session["session_id"] == "existing-live-session"
+    assert session["pending"][0]["claimed_at"] == now - 1
+    assert session["responses"]["completed-1"] == {"ok": True}
+    assert record.configuration["ibkr_bridge"]["pairing_state"] == "pending"
+    assert db.flushes == 0
+
+
+def test_heartbeat_recovers_stale_session_without_dropping_pending_work(monkeypatch):
+    now = 30_000.0
+    monkeypatch.setattr(bridge.time, "time", lambda: now)
+    runtime_state = {
+        "session": {
+            "session_id": "expired-local-session",
+            "connected": True,
+            "last_seen": now - bridge.SESSION_TTL_SECONDS - 1,
+            "pending": [{
+                "request": {"request_id": "recover-acquire-1", "operation": "acquire", "payload": {}},
+                "claimed_at": now - 40,
+                "attempts": 2,
+                "queued_at": now - 50,
+            }],
+            "responses": {"completed-1": {"ok": True, "data": {"retained": True}}},
+        }
+    }
+    store, db, record = _store(monkeypatch, _record(runtime_state=runtime_state))
+
+    response = bridge._bridge_heartbeat(
+        _heartbeat(session_id="replacement-after-ttl"),
+        store,
+        "heartbeat-stale-session-recovery",
+    )
+
+    session = record.configuration["ibkr_bridge"]["runtime_state"]["session"]
+    assert response["ok"] is True
+    assert session["session_id"] == "replacement-after-ttl"
+    assert session["connected"] is True
+    assert session["pending"][0]["request"]["request_id"] == "recover-acquire-1"
+    assert session["pending"][0]["claimed_at"] is None
+    assert session["pending"][0]["attempts"] == 2
+    assert session["responses"]["completed-1"]["data"]["retained"] is True
+    assert record.configuration["ibkr_bridge"]["pairing_state"] == "paired"
+    assert db.flushes == 1
