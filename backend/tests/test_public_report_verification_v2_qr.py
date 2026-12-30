@@ -91,7 +91,6 @@ def test_public_qr_route_returns_non_cacheable_locator_only_for_published_report
     assert response.headers["cache-control"] == "no-store"
     assert response.headers["x-ttl-qr-role"] == "PUBLIC_REPORT_VERIFICATION_LOCATOR_V2"
     assert response.headers["x-ttl-qr-proof"] == "NOT_CRYPTOGRAPHIC_PROOF"
-    assert response.headers["x-ttl-document-access"] == "NOT_AUTHORIZED"
     assert calls == [("https://reports.example", rid)]
     assert closed == [fake_db]
 
@@ -138,8 +137,11 @@ def test_report_page_uses_only_the_v2_report_qr_endpoint():
     page = Path(__file__).parents[2] / "frontend" / "src" / "app" / "verify" / "report" / "[reportId]" / "page.tsx"
     content = page.resolve().read_text(encoding="utf-8")
 
+    assert 'src={`/api/public/verify/report/${encodeURIComponent(report.report_id)}/qr`}' in content
     assert "/public/verify/report/" in content
     assert "/qr" in content
+    assert "Document access is not authorized" not in content
+    assert "not permission to download" not in content
     assert "/verify/claim/" not in content
     assert 'not a cryptographic proof' in content.lower()
 
