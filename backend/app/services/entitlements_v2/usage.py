@@ -1079,7 +1079,13 @@ def commit_quota_reservation(
     if current_window_start != reservation["window_start"] or current_window_end != reservation["window_end"]:
         raise UsageReservationError("reservation_window_is_stale")
     event_id: str | None = None
-    if window_type == "capacity":
+    if window_type == "capacity" or (
+        window_type == "gauge" and reservation["quota_key"] == "quota.storage.bytes"
+    ):
+        # Retained storage is a gauge: its source registry is authoritative.
+        # After the producer has written the retained row, remeasure it in
+        # this transaction and finalize the reservation without fabricating a
+        # metered usage event in ttl_usage_events_v2.
         used = _measure_capacity(
             db,
             workspace_id=workspace_id,
