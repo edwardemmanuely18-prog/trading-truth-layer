@@ -7720,8 +7720,17 @@ class ProviderConnectionsService:
             "ibkr gateway", "ibkr_gateway", "tws",
             "trader workstation", "trader workstation (tws)",
         }
+        # Resolve a direct host from either browser-supplied non-secret
+        # settings or a server-side credential reference. Keep the existing
+        # IBKR_HOST deployment fallback for established direct deployments.
         explicit_host = (
-            str((credentials or {}).get("host") or (credentials or {}).get("ibkr_host") or "").strip()
+            str(
+                (credentials or {}).get("host")
+                or (credentials or {}).get("ibkr_host")
+                or normalized_credentials.get("host")
+                or normalized_credentials.get("ibkr_host")
+                or ""
+            ).strip()
             or str(os.getenv("IBKR_HOST") or "").strip()
         )
         if is_ibkr_provider and not explicit_host:
