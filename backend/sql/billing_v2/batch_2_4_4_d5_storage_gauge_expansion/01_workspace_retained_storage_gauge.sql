@@ -119,8 +119,10 @@ BEGIN
       -- QUARANTINED state flush. Expired PENDING intents remain charged until
       -- the governed cleanup worker confirms deletion and marks them EXPIRED.
       OR (
+        -- Legacy pending intents from before quota enforcement have no hold;
+        -- count them immediately. New pending intents are covered by their
+        -- active reservation until the row transitions to a retained state.
         a.scan_status = 'PENDING'
-        AND a.upload_expires_at <= clock_timestamp()
         AND NOT EXISTS (
           SELECT 1
           FROM public.ttl_usage_reservations_v2 r
