@@ -26,6 +26,10 @@ from app.services.report_registry.urls import (
 from app.services.report_registry.repositories.report_registry_repository import (
     ReportRegistryRepository,
 )
+from app.services.report_registry.storage_quota import (
+    commit_report_pdf_storage,
+    reserve_report_pdf_storage,
+)
 
 
 # ==========================================================
@@ -101,78 +105,69 @@ def register_report(
     # Fingerprint
     #
 
-    fingerprint = compute_report_hash(
-        pdf_bytes,
-    )
+    if not isinstance(pdf_bytes, bytes) or not pdf_bytes:
+        raise ValueError("pdf_bytes must be non-empty bytes")
 
-    #
-    # Storage
-    #
-
-    stored = store_report(
-
+    # Reserve before writing any retained bytes. The reservation and registry
+    # insert share this session transaction; failed admission creates no file.
+    storage_reservation = reserve_report_pdf_storage(
+        db,
+        workspace_id=workspace_id,
         report_id=report_id,
-
-        file_name=file_name,
-
         pdf_bytes=pdf_bytes,
-
     )
+    if storage_reservation.get("reservation_status") != "reserved":
+        raise RuntimeError("report_storage_reservation_not_open")
 
-    #
-    # Verification URL
-    #
-
-    verification_url = (
-
-        build_report_verification_url(
-
+    stored = None
+    commit_started = False
+    try:
+        fingerprint = compute_report_hash(pdf_bytes)
+        stored = store_report(
             report_id=report_id,
-
+            file_name=file_name,
+            pdf_bytes=pdf_bytes,
+        )
+        verification_url = build_report_verification_url(report_id=report_id)
+        registered = RegisteredReport(
+            report_id=report_id,
+            report_type=report_type,
+            workspace_id=workspace_id,
+            generated_at=datetime.utcnow(),
+            status=ReportStatus.GENERATED,
+            verification_url=verification_url,
+            storage_key=stored.storage_key,
+            file_name=stored.file_name,
+            sha256=fingerprint.sha256,
+            file_size=fingerprint.file_size,
+            metadata=metadata or {},
+        )
+        repository = ReportRegistryRepository(db)
+        repository.create(
+            report=registered,
+            report_title=str((metadata or {}).get("report_title") or file_name),
+            commit=False,
+        )
+        commit_report_pdf_storage(
+            db,
+            workspace_id=workspace_id,
+            report_id=report_id,
+            pdf_bytes=pdf_bytes,
+            reservation=storage_reservation,
         )
 
-    )
-
-    #
-    # Domain model
-    #
-
-    registered = RegisteredReport(
-
-        report_id=report_id,
-
-        report_type=report_type,
-
-        workspace_id=workspace_id,
-
-        generated_at=datetime.utcnow(),
-
-        status=ReportStatus.GENERATED,
-
-        verification_url=verification_url,
-
-        storage_key=stored.storage_key,
-
-        file_name=stored.file_name,
-
-        sha256=fingerprint.sha256,
-
-        file_size=fingerprint.file_size,
-
-        metadata=metadata or {},
-
-    )
-
-    #
-    # Persist
-    #
-
-    repository = ReportRegistryRepository(
-        db,
-    )
-
-    repository.create(
-        registered,
-    )
+        commit_started = True
+        db.commit()
+    except Exception:
+        db.rollback()
+        # Before database commit is attempted, remove the unpublished file.
+        # Once commit starts, keep the bytes for post-incident reconciliation
+        # because the database may have accepted the commit before a disconnect.
+        if stored is not None and not commit_started:
+            try:
+                stored.absolute_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        raise
 
     return registered
