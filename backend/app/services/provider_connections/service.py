@@ -297,6 +297,15 @@ from app.services.evidence_acquisition.financial_engine.raw_evidence_adapter imp
 _LOGGER = logging.getLogger(__name__)
 
 
+def _default_ibkr_gateway_api_port(environment: Any) -> int:
+    """Resolve the provider's environment-appropriate local TWS API port."""
+    configured_port = str(os.getenv("IBKR_PORT") or "").strip()
+    if configured_port:
+        return int(configured_port)
+    normalized_environment = str(environment or "").strip().lower()
+    return 4001 if normalized_environment in {"live", "production", "prod"} else 4002
+
+
 def _is_hosted_backend_runtime() -> bool:
     """Return whether provider code is executing in a hosted application runtime."""
     return any(
@@ -6008,8 +6017,7 @@ class ProviderConnectionsService:
                 port = int(
                     credentials.get("port")
                     or credentials.get("ibkr_port")
-                    or os.getenv("IBKR_PORT")
-                    or 4002
+                    or _default_ibkr_gateway_api_port(environment)
                 )
                 client_id = int(
                     credentials.get("client_id")
@@ -7856,7 +7864,7 @@ class ProviderConnectionsService:
             }
 
         if is_ibkr_provider:
-            normalized_credentials.setdefault("port", int(os.getenv("IBKR_PORT", "4002")))
+            normalized_credentials.setdefault("port", _default_ibkr_gateway_api_port(environment))
             normalized_credentials.setdefault("client_id", int(os.getenv("IBKR_CLIENT_ID", "1")))
 
         runtime_connection = ProviderConnection(
