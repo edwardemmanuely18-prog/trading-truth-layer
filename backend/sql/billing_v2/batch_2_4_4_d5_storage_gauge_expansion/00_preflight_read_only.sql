@@ -105,46 +105,46 @@ FROM public.ttl_ptl_artifacts_v2
 WHERE workspace_id=1;
 
 SELECT 'evidence_registry' AS source, count(*) AS records,
-       COALESCE(sum(COALESCE(pg_column_size(canonical_payload),0)
-         + COALESCE(pg_column_size(provenance_payload),0)
-         + COALESCE(pg_column_size(metadata),0)),0) AS measured_bytes
+       COALESCE(sum(COALESCE(octet_length(canonical_payload::text),0)
+         + COALESCE(octet_length(provenance_payload::text),0)
+         + COALESCE(octet_length(metadata::text),0)),0) AS measured_bytes
 FROM public.v2_evidence_registry WHERE workspace_id=1
 UNION ALL
 SELECT 'canonical_claims', count(*),
-       COALESCE(sum(COALESCE(pg_column_size(canonical_json),0)
-         + COALESCE(pg_column_size(authoring_contract_json),0)),0)
+       COALESCE(sum(COALESCE(octet_length(canonical_json::text),0)
+         + COALESCE(octet_length(authoring_contract_json::text),0)),0)
 FROM public.ucs_claims WHERE workspace_id=1
 UNION ALL
 SELECT 'claim_revisions', count(*),
-       COALESCE(sum(COALESCE(pg_column_size(bundle_json),0)
-         + COALESCE(pg_column_size(data_governance_context_json),0)),0)
+       COALESCE(sum(COALESCE(octet_length((bundle_json - 'governance_history')::text),0)
+         + COALESCE(octet_length(data_governance_context_json::text),0)),0)
 FROM public.ucs_claim_snapshot_revisions WHERE workspace_id=1
 UNION ALL
 SELECT 'legacy_claim_snapshots', count(*),
-       COALESCE(sum(COALESCE(pg_column_size(s.bundle_json - 'governance_history'),0)
-         + COALESCE(pg_column_size(s.data_governance_context_json),0)),0)
+       COALESCE(sum(COALESCE(octet_length((s.bundle_json - 'governance_history')::text),0)
+         + COALESCE(octet_length(s.data_governance_context_json::text),0)),0)
 FROM public.ucs_claim_snapshots s WHERE s.workspace_id=1
   AND NOT EXISTS (SELECT 1 FROM public.ucs_claim_snapshot_revisions revision
     WHERE revision.workspace_id=s.workspace_id AND revision.claim_id=s.claim_id
       AND revision.version_number=s.version_number)
 UNION ALL
 SELECT 'legacy_claim_schemas', count(*),
-       COALESCE(sum(COALESCE(pg_column_size(name),0) + COALESCE(pg_column_size(period_start),0)
-         + COALESCE(pg_column_size(period_end),0) + COALESCE(pg_column_size(included_member_ids_json),0)
-         + COALESCE(pg_column_size(included_symbols_json),0) + COALESCE(pg_column_size(excluded_trade_ids_json),0)
-         + COALESCE(pg_column_size(methodology_notes),0) + COALESCE(pg_column_size(integrity_snapshot_json),0)
-         + COALESCE(pg_column_size(locked_trade_ids_json),0)),0)
+       COALESCE(sum(COALESCE(octet_length(name),0) + COALESCE(octet_length(period_start),0)
+         + COALESCE(octet_length(period_end),0) + COALESCE(octet_length(included_member_ids_json),0)
+         + COALESCE(octet_length(included_symbols_json),0) + COALESCE(octet_length(excluded_trade_ids_json),0)
+         + COALESCE(octet_length(methodology_notes),0) + COALESCE(octet_length(integrity_snapshot_json),0)
+         + COALESCE(octet_length(locked_trade_ids_json),0)),0)
 FROM public.claim_schemas WHERE workspace_id=1
 UNION ALL
 SELECT 'claim_disputes', count(*),
-       COALESCE(sum(COALESCE(pg_column_size(summary),0) + COALESCE(pg_column_size(evidence_note),0)
-         + COALESCE(pg_column_size(resolution_note),0)),0)
+       COALESCE(sum(COALESCE(octet_length(summary),0) + COALESCE(octet_length(evidence_note),0)
+         + COALESCE(octet_length(resolution_note),0)),0)
 FROM public.claim_disputes WHERE workspace_id=1
 UNION ALL
 SELECT 'claim_governance', count(*),
-       COALESCE(sum(COALESCE(pg_column_size(title),0) + COALESCE(pg_column_size(summary),0)
-         + COALESCE(pg_column_size(reason),0) + COALESCE(pg_column_size(outcome),0)
-         + COALESCE(pg_column_size(payload_json),0)),0)
+       COALESCE(sum(COALESCE(octet_length(title),0) + COALESCE(octet_length(summary),0)
+         + COALESCE(octet_length(reason),0) + COALESCE(octet_length(outcome),0)
+         + COALESCE(octet_length(payload_json),0)),0)
 FROM public.ucs_claim_governance_records WHERE workspace_id=1;
 SELECT scan_status,retention_state,count(*) AS records,
        COALESCE(sum(byte_length),0) AS declared_bytes
