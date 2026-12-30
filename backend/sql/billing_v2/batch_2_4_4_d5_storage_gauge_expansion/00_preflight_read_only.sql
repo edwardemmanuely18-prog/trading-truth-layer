@@ -19,6 +19,13 @@ SELECT
   to_regclass('public.ttl_ptl_artifacts_v2') IS NOT NULL AS ptl_registry_present,
   to_regclass('public.report_registry') IS NOT NULL AS report_registry_present,
   to_regclass('public.ttl_feedback_attachments_v1') IS NOT NULL AS feedback_attachments_present,
+  to_regclass('public.v2_evidence_registry') IS NOT NULL AS evidence_registry_present,
+  to_regclass('public.ucs_claims') IS NOT NULL AS canonical_claims_present,
+  to_regclass('public.ucs_claim_snapshot_revisions') IS NOT NULL AS claim_revisions_present,
+  to_regclass('public.ucs_claim_snapshots') IS NOT NULL AS legacy_claim_snapshots_present,
+  to_regclass('public.claim_schemas') IS NOT NULL AS legacy_claim_schemas_present,
+  to_regclass('public.claim_disputes') IS NOT NULL AS claim_disputes_present,
+  to_regclass('public.ucs_claim_governance_records') IS NOT NULL AS claim_governance_present,
   to_regprocedure('public.ttl_entitlements_v22_feedback_retained_storage_bytes(integer)') IS NULL
     AS feedback_aggregate_not_yet_installed;
 
@@ -51,7 +58,14 @@ WHERE c.relnamespace='public'::regnamespace
     'ttl_ptl_artifacts_v2',
     'ttl_feedback_attachments_v1',
     'report_registry',
-    'ttl_usage_reservations_v2'
+    'ttl_usage_reservations_v2',
+    'v2_evidence_registry',
+    'ucs_claims',
+    'ucs_claim_snapshot_revisions',
+    'ucs_claim_snapshots',
+    'claim_schemas',
+    'claim_disputes',
+    'ucs_claim_governance_records'
   )
 ORDER BY c.relname;
 
@@ -80,6 +94,41 @@ SELECT 'ptl',
        COALESCE(sum(byte_length) FILTER (WHERE integrity_artifact_id IS NULL),0)
 FROM public.ttl_ptl_artifacts_v2
 WHERE workspace_id=1;
+
+SELECT 'evidence_registry' AS source, count(*) AS records,
+       COALESCE(sum(pg_column_size(canonical_payload) + pg_column_size(provenance_payload) + pg_column_size(metadata)),0) AS measured_bytes
+FROM public.v2_evidence_registry WHERE workspace_id=1
+UNION ALL
+SELECT 'canonical_claims', count(*),
+       COALESCE(sum(pg_column_size(canonical_json) + pg_column_size(authoring_contract_json)),0)
+FROM public.ucs_claims WHERE workspace_id=1
+UNION ALL
+SELECT 'claim_revisions', count(*),
+       COALESCE(sum(pg_column_size(bundle_json) + pg_column_size(data_governance_context_json)),0)
+FROM public.ucs_claim_snapshot_revisions WHERE workspace_id=1
+UNION ALL
+SELECT 'legacy_claim_snapshots', count(*),
+       COALESCE(sum(pg_column_size(s.bundle_json) + pg_column_size(s.data_governance_context_json)),0)
+FROM public.ucs_claim_snapshots s WHERE s.workspace_id=1
+  AND NOT EXISTS (SELECT 1 FROM public.ucs_claim_snapshot_revisions revision
+    WHERE revision.workspace_id=s.workspace_id AND revision.claim_id=s.claim_id
+      AND revision.version_number=s.version_number)
+UNION ALL
+SELECT 'legacy_claim_schemas', count(*),
+       COALESCE(sum(pg_column_size(name) + pg_column_size(period_start) + pg_column_size(period_end)
+         + pg_column_size(included_member_ids_json) + pg_column_size(included_symbols_json)
+         + pg_column_size(excluded_trade_ids_json) + pg_column_size(methodology_notes)
+         + pg_column_size(integrity_snapshot_json) + pg_column_size(locked_trade_ids_json)),0)
+FROM public.claim_schemas WHERE workspace_id=1
+UNION ALL
+SELECT 'claim_disputes', count(*),
+       COALESCE(sum(pg_column_size(summary) + pg_column_size(evidence_note) + pg_column_size(resolution_note)),0)
+FROM public.claim_disputes WHERE workspace_id=1
+UNION ALL
+SELECT 'claim_governance', count(*),
+       COALESCE(sum(pg_column_size(title) + pg_column_size(summary) + pg_column_size(reason)
+         + pg_column_size(outcome) + pg_column_size(payload_json)),0)
+FROM public.ucs_claim_governance_records WHERE workspace_id=1;
 
 SELECT scan_status,retention_state,count(*) AS records,
        COALESCE(sum(byte_length),0) AS declared_bytes
