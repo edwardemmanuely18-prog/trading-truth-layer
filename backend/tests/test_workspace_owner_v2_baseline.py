@@ -10,6 +10,7 @@ from app.services.administration_v2.access_catalog import (
     WORKSPACE_OWNER_BASELINE_CODE_V1,
     WORKSPACE_OWNER_BASELINE_DOMAIN_ACCESS,
     WORKSPACE_OWNER_BASELINE_CODES,
+    WORKSPACE_OWNER_DOMAIN_ACCESS_BY_BASELINE,
     WORKSPACE_OWNER_V1_DOMAIN_ACCESS,
     WORKSPACE_OWNER_DOMAIN_ACCESS_BY_BASELINE,
 )
@@ -28,12 +29,12 @@ MEMBERSHIP_ID = 510
 ASSIGNMENT_ID = 810
 
 
-def _effective_owner_access(baseline_code=WORKSPACE_OWNER_BASELINE_CODE):
+def _effective_owner_access(baseline_code=WORKSPACE_OWNER_BASELINE_CODE, *, role="owner"):
     membership = SimpleNamespace(
         id=MEMBERSHIP_ID,
         workspace_id=WORKSPACE_ID,
         membership_status="active",
-        role="owner",
+        role=role,
     )
     assignment = SimpleNamespace(
         id=ASSIGNMENT_ID,
@@ -62,7 +63,9 @@ def _effective_owner_access(baseline_code=WORKSPACE_OWNER_BASELINE_CODE):
             assignment_id=ASSIGNMENT_ID,
             workspace_id=WORKSPACE_ID,
             domain_key=domain,
-            access_level=WORKSPACE_OWNER_BASELINE_DOMAIN_ACCESS[domain],
+            access_level=WORKSPACE_OWNER_DOMAIN_ACCESS_BY_BASELINE.get(
+                baseline_code, WORKSPACE_OWNER_BASELINE_DOMAIN_ACCESS
+            )[domain],
             status="active",
             expires_at=None,
             scope_assignment_id=9000 + index,
@@ -85,7 +88,7 @@ def test_owner_v2_matrix_is_operating_across_all_nine_domains():
     assert WORKSPACE_OWNER_BASELINE_CODE_V1 in WORKSPACE_OWNER_BASELINE_CODES
 
 
-def test_owner_v2_resolves_to_operating_access_without_implicitly_granting_elevated_actions():
+def test_owner_v2_resolves_to_governance_administer_without_claim_lifecycle_grants():
     access = _effective_owner_access()
     assert access.domain_access == WORKSPACE_OWNER_BASELINE_DOMAIN_ACCESS
     assert access.elevated_actions == frozenset({("administration", "administer")})
@@ -94,6 +97,37 @@ def test_owner_v2_resolves_to_operating_access_without_implicitly_granting_eleva
     assert not any(action in access.capabilities for action in {
         "claim_operations.approve", "claim_operations.publish", "claim_operations.lock"
     })
+
+
+def test_owner_v2_governance_administer_is_limited_to_active_designated_owner():
+    owner_access = _effective_owner_access()
+    regular_member_access = _effective_owner_access(role="member")
+
+    assert ("administration", "administer") in owner_access.elevated_actions
+    assert ("administration", "administer") not in regular_member_access.elevated_actions
+    assert WORKSPACE_SETTINGS_MANAGE not in regular_member_access.capabilities
+
+
+def test_workspace_administrator_operating_profile_does_not_receive_owner_administer():
+    delegated_access = _effective_owner_access(baseline_code=None, role="member")
+
+    assert delegated_access.domain_access["administration"] == "operating"
+    assert ("administration", "administer") not in delegated_access.elevated_actions
+
+
+def test_owner_v1_historical_baseline_keeps_administer_for_designated_owner():
+    access = _effective_owner_access(WORKSPACE_OWNER_BASELINE_CODE_V1)
+
+    assert access.domain_access["administration"] == "operating"
+    assert ("administration", "administer") in access.elevated_actions
+    assert access.domain_access["claim_operations"] == "read_only"
+
+
+def test_owner_marker_without_owner_membership_role_fails_closed():
+    access = _effective_owner_access(role="member")
+
+    assert ("administration", "administer") not in access.elevated_actions
+    assert WORKSPACE_SETTINGS_MANAGE not in access.capabilities
 
 
 def test_historical_owner_v1_matrix_is_retained_for_existing_assignments():
@@ -188,10 +222,14 @@ def test_canonical_owner_profile_cannot_be_assigned_to_regular_member():
     assert error.value.status_code == 409
 
 
-def test_owner_v2_does_not_grant_any_elevated_permission_by_default():
+def test_owner_v2_grants_only_administration_administer_and_not_claim_or_admin_approval():
     access = _effective_owner_access()
+
     assert access.elevated_actions == frozenset({("administration", "administer")})
-    assert not {"claim_operations.approve", "claim_operations.publish", "claim_operations.lock"} & set(access.capabilities)
+    assert ("administration", "approve") not in access.elevated_actions
+    assert ("claim_operations", "verify") not in access.elevated_actions
+    assert ("claim_operations", "publish") not in access.elevated_actions
+    assert ("claim_operations", "lock") not in access.elevated_actions
 
 
 def test_v1_owner_baseline_keeps_its_historical_matrix():
