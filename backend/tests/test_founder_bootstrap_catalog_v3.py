@@ -125,6 +125,32 @@ def test_legacy_claim_approve_insert_guard_is_restrictive_and_non_destructive():
     assert "UPDATE" not in postcheck and "DELETE" not in postcheck
 
 
+def test_elevated_grant_update_state_machine_guard_is_least_privilege_and_preserves_history():
+    migration = (SQL / "12_elevated_permission_update_state_machine_guard_v1.sql").read_text(encoding="utf-8")
+    postcheck = (SQL / "13_elevated_permission_update_state_machine_guard_postcheck_read_only.sql").read_text(encoding="utf-8")
+    assert "SECURITY DEFINER" in migration
+    assert "SET search_path TO pg_catalog, public" in migration
+    assert "CREATE TRIGGER trg_ttl_elevated_permission_update_guard_v1" in migration
+    assert "ELEVATED_PERMISSION_APPROVAL_NOT_AUTHORIZED_OR_NOT_INDEPENDENT" in migration
+    assert "ELEVATED_PERMISSION_REJECTION_NOT_AUTHORIZED_OR_NOT_INDEPENDENT" in migration
+    assert "ELEVATED_PERMISSION_SUSPENSION_REQUIRES_GOVERNED_MEMBERSHIP_LIFECYCLE" in migration
+    assert "ELEVATED_PERMISSION_REACTIVATION_REQUIRES_GOVERNED_MEMBERSHIP_LIFECYCLE" in migration
+    assert "ELEVATED_PERMISSION_RETIREMENT_MUST_PRESERVE_DECISION_HISTORY" in migration
+    assert "ELEVATED_PERMISSION_REVOCATION_NOT_AUTHORIZED" in migration
+    assert "ELEVATED_PERMISSION_STATUS_TRANSITION_NOT_SUPPORTED" in migration
+    assert "NEW.founder_bootstrap_id" not in migration
+    assert "OLD.founder_bootstrap_id IS NOT NULL" in migration
+    assert "v_admin_profile_authorized" in migration
+    assert "v_administer_authorized" in migration
+    assert "REVOKE UPDATE ON TABLE public.workspace_elevated_permission_grants FROM ttl_app_runtime" in migration
+    assert "GRANT UPDATE (" in migration
+    assert "grant_key," not in migration.split("GRANT UPDATE (", 1)[1]
+    assert "runtime_can_call_trigger_function_directly" in postcheck
+    assert "bootstrap_history_rows" in postcheck
+    assert "historical_claim_approve_rows" in postcheck
+    assert "UPDATE " not in postcheck and "DELETE " not in postcheck
+
+
 def test_retirement_postcheck_is_read_only_and_preserves_history_visibility():
     postcheck = (SQL / "07_retire_founder_bootstrap_postcheck_read_only.sql").read_text(encoding="utf-8")
     sql_only = "\n".join(line.split("--", 1)[0] for line in postcheck.splitlines())
