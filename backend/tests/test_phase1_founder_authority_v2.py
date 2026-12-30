@@ -57,6 +57,13 @@ def test_elevated_action_matrix_is_explicit_and_complete():
     assert "administer" not in matrix["dashboard"]
     assert matrix["claim_operations"] == {"verify", "publish", "lock", "export"}
     assert "approve" not in matrix["claim_operations"]
+    catalog_source = _text(_tree("services/administration_v2/access_catalog.py"))
+    assert "is_legacy_claim_verify_permission" in catalog_source
+    assert "effective_elevated_action" in catalog_source
+    resolver_source = _text(_tree("services/authorization_v2/member_access_resolver.py"))
+    assert "effective_elevated_action(domain, action)" in resolver_source
+    roles_source = _text(_tree("api/routes/roles_v2.py"))
+    assert "require_supported_stored_elevated_permission" in roles_source
     # Administration authority must not mint an unrelated Billing V2 action.
     resolver = _text(_tree("services/authorization_v2/member_access_resolver.py"))
     assert '("administration", "administer")' not in resolver
