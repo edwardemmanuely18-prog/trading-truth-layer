@@ -155,8 +155,12 @@ def _use_native_ptl_pdf_renderer(artifact_type: str) -> bool:
     )
 
 
-# Compatibility alias for existing allocator-renderer selection tests/callers.
-_use_native_allocator_pdf_renderer = _use_native_ptl_pdf_renderer
+def _use_native_allocator_pdf_renderer(artifact_type: str) -> bool:
+    """Preserve the allocator-only selector contract for existing callers."""
+    return (
+        str(artifact_type).strip().upper() == "ALLOCATOR_DUE_DILIGENCE_REPORT"
+        and os.getenv("RENDER", "").strip().lower() == "true"
+    )
 
 
 _PTL_PDF_ARTIFACT_TYPES = frozenset({
