@@ -58,7 +58,6 @@ def get_public_report_verification_v2(report_id: str) -> JSONResponse:
                 "Cache-Control": "no-store",
                 "X-TTL-Verification-Role": "PUBLIC_REPORT_REGISTRY_V2",
                 "X-TTL-Artifact-Integrity": response.artifact_integrity.verification_status,
-                "X-TTL-Document-Access": "NOT_AUTHORIZED",
             },
         )
     except HTTPException:
@@ -115,7 +114,6 @@ def get_public_report_verification_qr_v2(report_id: str) -> Response:
                 "Cache-Control": "no-store",
                 "X-TTL-QR-Role": "PUBLIC_REPORT_VERIFICATION_LOCATOR_V2",
                 "X-TTL-QR-Proof": "NOT_CRYPTOGRAPHIC_PROOF",
-                "X-TTL-Document-Access": "NOT_AUTHORIZED",
             },
         )
     except HTTPException:
