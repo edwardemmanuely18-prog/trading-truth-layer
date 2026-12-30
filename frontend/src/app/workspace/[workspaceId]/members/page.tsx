@@ -351,7 +351,7 @@ function WorkspaceMembersPageContent() {
         throw new Error("The elevated-permission response did not confirm a pending-only request with the existing assignment preserved.");
       }
       setEditElevatedReason("");
-      setNotice(`${TTL_DOMAINS.find((item) => item.key === result.domain)?.label || result.domain} · ${ELEVATED_PERMISSION_LABELS[result.action]} is pending independent approval for ${selectedMember.name || selectedMember.email}. Existing access remains unchanged.`);
+      setNotice(`${TTL_DOMAINS.find((item) => item.key === result.domain)?.label || result.domain} · ${getElevatedPermissionLabel(result.domain, result.action)} is pending independent approval for ${selectedMember.name || selectedMember.email}. Existing access remains unchanged.`);
       await loadPage();
     } catch (err) {
       setEditElevatedError(err);
