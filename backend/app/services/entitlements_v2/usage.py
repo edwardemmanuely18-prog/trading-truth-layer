@@ -152,33 +152,33 @@ _CAPACITY_RETAINED_STORAGE_BYTES_SQL = text(
       ), 0)
       + COALESCE((
         SELECT SUM(
-          COALESCE(pg_column_size(e.canonical_payload), 0)
-          + COALESCE(pg_column_size(e.provenance_payload), 0)
-          + COALESCE(pg_column_size(e.metadata), 0)
+          COALESCE(octet_length((e.canonical_payload)::text), 0)
+          + COALESCE(octet_length((e.provenance_payload)::text), 0)
+          + COALESCE(octet_length((e.metadata)::text), 0)
         )::numeric
         FROM public.v2_evidence_registry AS e
         WHERE e.workspace_id = :workspace_id
       ), 0)
       + COALESCE((
         SELECT SUM(
-          COALESCE(pg_column_size(c.canonical_json), 0)
-          + COALESCE(pg_column_size(c.authoring_contract_json), 0)
+          COALESCE(octet_length((c.canonical_json)::text), 0)
+          + COALESCE(octet_length((c.authoring_contract_json)::text), 0)
         )::numeric
         FROM public.ucs_claims AS c
         WHERE c.workspace_id = :workspace_id
       ), 0)
       + COALESCE((
         SELECT SUM(
-          COALESCE(pg_column_size(s.bundle_json - 'governance_history'), 0)
-          + COALESCE(pg_column_size(s.data_governance_context_json), 0)
+          COALESCE(octet_length((s.bundle_json - 'governance_history')::text), 0)
+          + COALESCE(octet_length((s.data_governance_context_json)::text), 0)
         )::numeric
         FROM public.ucs_claim_snapshot_revisions AS s
         WHERE s.workspace_id = :workspace_id
       ), 0)
       + COALESCE((
         SELECT SUM(
-          COALESCE(pg_column_size(s.bundle_json - 'governance_history'), 0)
-          + COALESCE(pg_column_size(s.data_governance_context_json), 0)
+          COALESCE(octet_length((s.bundle_json - 'governance_history')::text), 0)
+          + COALESCE(octet_length((s.data_governance_context_json)::text), 0)
         )::numeric
         FROM public.ucs_claim_snapshots AS s
         WHERE s.workspace_id = :workspace_id
@@ -192,35 +192,35 @@ _CAPACITY_RETAINED_STORAGE_BYTES_SQL = text(
       ), 0)
       + COALESCE((
         SELECT SUM(
-          COALESCE(pg_column_size(c.name), 0)
-          + COALESCE(pg_column_size(c.period_start), 0)
-          + COALESCE(pg_column_size(c.period_end), 0)
-          + COALESCE(pg_column_size(c.included_member_ids_json), 0)
-          + COALESCE(pg_column_size(c.included_symbols_json), 0)
-          + COALESCE(pg_column_size(c.excluded_trade_ids_json), 0)
-          + COALESCE(pg_column_size(c.methodology_notes), 0)
-          + COALESCE(pg_column_size(c.integrity_snapshot_json), 0)
-          + COALESCE(pg_column_size(c.locked_trade_ids_json), 0)
+          COALESCE(octet_length((c.name)::text), 0)
+          + COALESCE(octet_length((c.period_start)::text), 0)
+          + COALESCE(octet_length((c.period_end)::text), 0)
+          + COALESCE(octet_length((c.included_member_ids_json)::text), 0)
+          + COALESCE(octet_length((c.included_symbols_json)::text), 0)
+          + COALESCE(octet_length((c.excluded_trade_ids_json)::text), 0)
+          + COALESCE(octet_length((c.methodology_notes)::text), 0)
+          + COALESCE(octet_length((c.integrity_snapshot_json)::text), 0)
+          + COALESCE(octet_length((c.locked_trade_ids_json)::text), 0)
         )::numeric
         FROM public.claim_schemas AS c
         WHERE c.workspace_id = :workspace_id
       ), 0)
       + COALESCE((
         SELECT SUM(
-          COALESCE(pg_column_size(d.summary), 0)
-          + COALESCE(pg_column_size(d.evidence_note), 0)
-          + COALESCE(pg_column_size(d.resolution_note), 0)
+          COALESCE(octet_length((d.summary)::text), 0)
+          + COALESCE(octet_length((d.evidence_note)::text), 0)
+          + COALESCE(octet_length((d.resolution_note)::text), 0)
         )::numeric
         FROM public.claim_disputes AS d
         WHERE d.workspace_id = :workspace_id
       ), 0)
       + COALESCE((
         SELECT SUM(
-          COALESCE(pg_column_size(g.title), 0)
-          + COALESCE(pg_column_size(g.summary), 0)
-          + COALESCE(pg_column_size(g.reason), 0)
-          + COALESCE(pg_column_size(g.outcome), 0)
-          + COALESCE(pg_column_size(g.payload_json), 0)
+          COALESCE(octet_length((g.title)::text), 0)
+          + COALESCE(octet_length((g.summary)::text), 0)
+          + COALESCE(octet_length((g.reason)::text), 0)
+          + COALESCE(octet_length((g.outcome)::text), 0)
+          + COALESCE(octet_length((g.payload_json)::text), 0)
         )::numeric
         FROM public.ucs_claim_governance_records AS g
         WHERE g.workspace_id = :workspace_id
