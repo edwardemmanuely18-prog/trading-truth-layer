@@ -64,6 +64,10 @@ def test_elevated_action_matrix_is_explicit_and_complete():
     assert "effective_elevated_action(domain, action)" in resolver_source
     roles_source = _text(_tree("api/routes/roles_v2.py"))
     assert "require_supported_stored_elevated_permission" in roles_source
+    member_routes = _text(_tree("api/routes/members_v2.py"))
+    assert "require_valid_elevated_permission(payload.domain, payload.action)" in member_routes
+    guard_migration = (BACKEND / "sql" / "phase1ab" / "10_claim_verify_legacy_approve_insert_guard_v1.sql").read_text(encoding="utf-8")
+    assert "AS RESTRICTIVE" in guard_migration and "action_key = 'approve'" in guard_migration
     # Administration authority must not mint an unrelated Billing V2 action.
     resolver = _text(_tree("services/authorization_v2/member_access_resolver.py"))
     assert '("administration", "administer")' not in resolver
