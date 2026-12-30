@@ -77,10 +77,12 @@ def _mapping(code: str, *, status: str = "MAPPED_METADATA_ONLY", binding: str = 
     }
 
 
-def test_dg04_root_readers_cover_every_mapped_record_family_and_no_deferred_family():
-    mapped_codes = set(registered_workspace_record_types()) - {"PROVIDER_REPORT"}
-    assert set(dg_source._SOURCE_ROOT_READERS) == mapped_codes
-    assert "PROVIDER_REPORT" not in dg_source._SOURCE_ROOT_READERS
+def test_dg04_root_readers_cover_every_registered_record_family():
+    assert set(dg_source._SOURCE_ROOT_READERS) == set(registered_workspace_record_types())
+
+    provider_report = dg_source._SOURCE_ROOT_READERS["PROVIDER_REPORT"]
+    assert provider_report.source_relations == ("ttl_artifact_integrity_records_v2",)
+    assert provider_report.record_type_code == "PROVIDER_REPORT"
 
     for code, reader in dg_source._SOURCE_ROOT_READERS.items():
         contract = get_adapter_contract_definition(code)
@@ -142,7 +144,7 @@ def test_dg04_sensitive_columns_are_not_projected_from_workspace_or_provider_sou
     for code, reader in dg_source._SOURCE_ROOT_READERS.items():
         sql = str(reader.statement).lower()
         for field in forbidden:
-            assert not re.search(rf"\b{re.escape(field)}\b", sql), (code, field)
+            assert not re.search(r"(?<![A-Za-z0-9_])" + re.escape(forbidden) + r"(?![A-Za-z0-9_])", sql, flags=re.IGNORECASE)
 
 
 def test_dg04_special_root_scopes_preserve_identity_and_workspace_boundaries():
@@ -243,16 +245,46 @@ def test_dg04_returns_a_bounded_page_and_does_not_commit_or_flush(monkeypatch):
     assert db.flush_called is False
 
 
-def test_dg04_deferred_provider_report_never_executes_a_source_query(monkeypatch):
-    db = FakeSession()
-    monkeypatch.setattr(dg_source, "resolve_workspace_record_path", lambda *a, **k: _mapping("PROVIDER_REPORT", status="DEFERRED"))
-    result = dg_source.get_workspace_source_record_page(
-        db, workspace_id=12, record_type_code="PROVIDER_REPORT"
+def test_dg04_provider_report_reads_only_bound_aiv2_source_report_metadata(monkeypatch):
+    db = FakeSession(records=[{
+        "record_type_code": "PROVIDER_REPORT",
+        "source_relation": "ttl_artifact_integrity_records_v2",
+        "source_record_key": "artifact-1:1",
+        "record_metadata": {
+            "workspace_id": 12, "artifact_id": "artifact-1",
+            "artifact_version": 1, "producer_domain": "PROVIDER_REPORTING",
+            "producer_kind": "RAW_PROVIDER_REPORT", "artifact_role": "SOURCE_REPORT",
+            "provider_id": "mt5", "report_id": "trade-history",
+            "content_sha256": "a" * 64, "manifest_sha256": "b" * 64,
+            "byte_length": 1024, "storage_immutable": True,
+        },
+    }])
+    monkeypatch.setattr(
+        dg_source, "resolve_workspace_record_path",
+        lambda *a, **k: _mapping("PROVIDER_REPORT", status="PARTIAL_METADATA_ONLY"),
     )
-    assert result["source_acquisition_status"] == "DEFERRED"
-    assert result["deferred_reason"] == "The platform contract intentionally defers this record family."
-    assert result["records"] == []
-    assert len(db.calls) == 1  # verified RLS scope only; no record/source SELECT
+
+    result = dg_source.get_workspace_source_record_page(
+        db, workspace_id=12, record_type_code="PROVIDER_REPORT", page_size=10
+    )
+
+    assert result["source_acquisition_status"] == "ROOT_METADATA_ACQUIRED"
+    assert result["source_relations_acquired"] == ["ttl_artifact_integrity_records_v2"]
+    assert result["records"][0]["record_metadata"]["provider_id"] == "mt5"
+    assert result["records"][0]["record_metadata"]["report_id"] == "trade-history"
+    assert result["activation_enabled"] is False
+    assert result["archival_execution_enabled"] is False
+    assert result["automatic_disposition_enabled"] is False
+    sql, params = db.calls[-1]
+    assert "producer_domain = 'PROVIDER_REPORTING'" in sql
+    assert "producer_kind = 'RAW_PROVIDER_REPORT'" in sql
+    assert "artifact_role = 'SOURCE_REPORT'" in sql
+    assert "workspace_id = :workspace_id" in sql
+    assert params == {"workspace_id": 12, "fetch_limit": 11, "offset": 0}
+    for forbidden in ("storage_key", "manifest_json", "manifest_signature_base64",
+                      "producer_metadata_json", "source_lineage_json"):
+        assert not re.search(r"(?<![A-Za-z0-9_])" + re.escape(forbidden) + r"(?![A-Za-z0-9_])", sql, flags=re.IGNORECASE)
+    assert db.commit_called is False and db.flush_called is False
 
 
 def test_dg04_unregistered_and_invalid_requests_fail_before_source_query():
