@@ -1099,8 +1099,8 @@ def test_table_display_value_renders_structured_values_as_readable_fields() -> N
     assert _table_display_value("CANONICAL_STATUS") == "CANONICAL_STATUS"
     assert _table_display_value(7) == 7
     rendered = _table_display_value({"b": 2, "a": 1})
-    assert "a: 1" in rendered
-    assert "b: 2" in rendered
+    assert "A: 1" in rendered
+    assert "B: 2" in rendered
     assert "{" not in rendered and "}" not in rendered
     assert _table_display_value([]) == "Not supplied"
 
