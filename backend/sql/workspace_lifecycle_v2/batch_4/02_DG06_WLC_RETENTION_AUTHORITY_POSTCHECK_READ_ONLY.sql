@@ -27,7 +27,7 @@ SELECT jsonb_pretty(jsonb_build_object(
       'requires_current_activation_timestamp',position('current_policy.activated_at' in p.prosrc)>0,
       'legacy_status_approved_check_absent',position('v.status=' in p.prosrc)=0,
       'preserves_workspace_scope',position('current_policy.workspace_id = p_workspace_id' in p.prosrc)>0,
-      'retains_draft_status_explanation',position('policy versions remain immutable in DRAFT' in p.prosrc)>0
+      'retains_draft_status_explanation',position('immutable DRAFT records' in p.prosrc)>0
     )
     FROM pg_proc p
     WHERE p.oid='public.ttl_wlc_collect_disposition_evidence_v2(integer)'::regprocedure
