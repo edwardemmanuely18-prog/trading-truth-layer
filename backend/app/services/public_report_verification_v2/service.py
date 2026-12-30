@@ -228,7 +228,6 @@ def resolve_public_report_verification(
                 "content_sha256": verified.get("content_sha256"),
                 "byte_length": verified.get("byte_length"),
                 "media_type": verified.get("media_type"),
-                "artifact_role": verified.get("artifact_role"),
                 "artifact_status": "NOT_REVOKED",
             }
         except ArtifactIntegrityVerificationError:
@@ -241,7 +240,6 @@ def resolve_public_report_verification(
                 "content_sha256": None,
                 "byte_length": None,
                 "media_type": None,
-                "artifact_role": None,
                 "artifact_status": "UNRESOLVED",
             }
 
