@@ -992,3 +992,58 @@ def test_render_uses_native_pdf_renderer_for_every_ptl_pdf_type_on_render(monkey
     monkeypatch.setenv("RENDER", "false")
     assert _use_native_ptl_pdf_renderer("VERIFICATION_CERTIFICATE") is False
 
+def test_claim_report_observed_evidence_period_serializes_as_scalar_table_value() -> None:
+    from app.services.public_trust_layer_v2.services.artifact_service import _claim_sections
+    from app.services.reporting_v2.contracts import TableBlock
+
+    period = {
+        "period_start": "2026-10-21T04:28:00Z",
+        "period_end": "2026-10-21T11:28:00Z",
+        "basis": "CANONICAL_UCS_OBSERVED_EVIDENCE_SCOPE",
+        "not_claim_declared_scope": True,
+        "timezone_state": "EXPLICIT_TIMEZONE_NORMALIZED_TO_UTC",
+    }
+    context = {
+        "public_claim": {
+            "claim": {
+                "name": "Institutional Risk Discipline",
+                "claim_number": "CLM-054",
+                "claim_type": "RISK",
+                "version": 1,
+            },
+            "claim_lifecycle": {"status": "LOCKED", "visibility": "PUBLIC"},
+            "verification": {},
+            "evidence_basis": {},
+        },
+        "scope": {},
+        "evidence_transparency": {
+            "source_context": {},
+            "coverage": {},
+            "observed_evidence_scope": {"period": period},
+            "freshness": {},
+            "disclosure": {},
+            "limitations": [],
+        },
+    }
+
+    sections = _claim_sections(context, include_evidence=True)
+    section = next(item for item in sections if item.section_id == "evidence_transparency")
+    table = next(block for block in section.blocks if isinstance(block, TableBlock))
+    observed_period = next(row[1] for row in table.rows if row[0] == "Observed evidence period")
+
+    assert isinstance(observed_period, str)
+    assert '"period_start":"2026-10-21T04:28:00Z"' in observed_period
+    assert '"period_end":"2026-10-21T11:28:00Z"' in observed_period
+    assert '"basis":"CANONICAL_UCS_OBSERVED_EVIDENCE_SCOPE"' in observed_period
+    assert '"not_claim_declared_scope":true' in observed_period
+    assert '"timezone_state":"EXPLICIT_TIMEZONE_NORMALIZED_TO_UTC"' in observed_period
+
+
+def test_table_display_value_preserves_scalars_and_serializes_structured_values() -> None:
+    from app.services.public_trust_layer_v2.services.artifact_service import _table_display_value
+
+    assert _table_display_value("CANONICAL_STATUS") == "CANONICAL_STATUS"
+    assert _table_display_value(7) == 7
+    assert _table_display_value({"b": 2, "a": 1}) == '{"a":1,"b":2}'
+    assert _table_display_value([]) is None
+
