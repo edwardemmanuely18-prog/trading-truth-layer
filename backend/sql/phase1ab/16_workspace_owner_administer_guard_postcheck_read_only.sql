@@ -31,6 +31,7 @@ BEGIN
   END IF;
   IF position('workspace_owner_v1' IN v_function_definition) = 0
      OR position('workspace_owner_v2' IN v_function_definition) = 0
+     OR position('customer_pre_subscription_v2' IN v_function_definition) = 0
      OR position('owner_membership.role=''owner''' IN v_function_definition) = 0
      OR position('resource_admin_scope.scope_kind <> ''workspace''' IN v_function_definition) = 0 THEN
     RAISE EXCEPTION 'OWNER_ADMINISTER_POSTCHECK_CANONICAL_OWNER_GUARD_MISSING';
@@ -54,6 +55,7 @@ SELECT
   ) AS runtime_can_call_trigger_function_directly,
   position('workspace_owner_v1' IN pg_get_functiondef(t.tgfoid)) > 0
     AND position('workspace_owner_v2' IN pg_get_functiondef(t.tgfoid)) > 0
+    AND position('customer_pre_subscription_v2' IN pg_get_functiondef(t.tgfoid)) > 0
     AS canonical_owner_baselines_supported
 FROM pg_trigger t
 JOIN pg_proc p ON p.oid=t.tgfoid
