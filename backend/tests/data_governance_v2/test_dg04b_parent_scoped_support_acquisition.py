@@ -132,7 +132,7 @@ def test_dg04b_sensitive_payload_secret_and_free_text_fields_are_never_projected
     for key, reader in dg_support._SOURCE_SUPPORT_READERS.items():
         sql = str(reader.statement)
         for field in forbidden:
-            assert not re.search(rf"\b{re.escape(field)}\b", sql, flags=re.IGNORECASE), (key, field)
+            assert not re.search(r"(?<![A-Za-z0-9_])" + re.escape(forbidden) + r"(?![A-Za-z0-9_])", sql, flags=re.IGNORECASE)
 
 
 def test_dg04b_administration_profile_reads_exclude_global_profiles_and_follow_custom_profile_lineage():
@@ -281,7 +281,7 @@ def test_dg04b_provider_report_components_and_events_use_exact_aiv2_parent_scope
         for forbidden in ("storage_key", "manifest_json", "producer_metadata_json",
                           "source_lineage_json", "component_path", "metadata_json",
                           "event_payload_json"):
-            assert not re.search(rf"\\b{forbidden}\\b", sql, flags=re.IGNORECASE)
+            assert not re.search(r"(?<![A-Za-z0-9_])" + re.escape(forbidden) + r"(?![A-Za-z0-9_])", sql, flags=re.IGNORECASE)
 
 
 def test_dg04b_provider_report_component_and_event_pages_are_workspace_scoped(monkeypatch):
