@@ -315,6 +315,514 @@ def test_claim_artifact_fails_closed_when_exact_public_projection_is_missing(mon
 
 
 
+
+def test_allocator_profile_crosswalk_requires_exact_claim_version() -> None:
+    from app.services.public_trust_layer_v2.services.artifact_service import (
+        _profile_mapping_crosswalk,
+    )
+
+    selected = [
+        {"claim_id": 61, "claim_number": "CLM-061", "claim_type": "IDENTITY", "version_number": 2},
+        {"claim_id": 61, "claim_number": "CLM-061", "claim_type": "IDENTITY", "version_number": 1},
+        {"claim_id": 62, "claim_number": "CLM-062", "claim_type": "RISK", "version_number": 1},
+    ]
+    mapping = {
+        "availability": "AVAILABLE",
+        "mapped_claims": [{
+            "claim_id": 61,
+            "version_number": 2,
+            "pillar_number": 1,
+            "attribution": "DIRECT_PROFILE_MAPPING",
+        }],
+    }
+
+    result = _profile_mapping_crosswalk(selected, mapping)
+
+    assert [item["mapping_status"] for item in result] == [
+        "EXACT_VERSION_MAPPED",
+        "CLAIM_MAPPED_AT_DIFFERENT_VERSION",
+        "NOT_MAPPED_TO_THIS_PROFILE",
+    ]
+    assert result[0]["mapped_pillars"] == [1]
+    assert result[1]["mapped_pillars"] == []
+    assert result[2]["mapped_pillars"] == []
+
+
+def test_allocator_profile_publication_rejects_expired_validity_window() -> None:
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+    from app.services.public_trust_layer_v2.services.artifact_service import (
+        _profile_publication_context,
+    )
+
+    now = datetime.now(timezone.utc)
+    publication = SimpleNamespace(
+        publication_id=uuid4(),
+        publication_version=4,
+        source_profile_version=3,
+        valid_from=now - timedelta(days=3),
+        valid_to=now - timedelta(seconds=1),
+        published_at=now - timedelta(days=3),
+    )
+
+    class Query:
+        def filter(self, *_args, **_kwargs):
+            return self
+
+        def order_by(self, *_args, **_kwargs):
+            return self
+
+        def limit(self, *_args, **_kwargs):
+            return self
+
+        def all(self):
+            return [publication]
+
+    class FakeDB:
+        def query(self, *_args, **_kwargs):
+            return Query()
+
+    subject = SimpleNamespace(
+        version=3,
+        profile_status="ACTIVE",
+        subject_type="INSTITUTION",
+        subject_id=uuid4(),
+    )
+    result = _profile_publication_context(
+        FakeDB(), workspace_id=1, subject=subject,
+    )
+
+    assert result["availability"] == "PUBLICATION_NOT_CURRENT"
+    assert result["publication_status"] == "PUBLISHED_PROFILE_VALIDITY_EXPIRED"
+    assert "disclosure is not reused" in result["notice"]
+    assert "disclosure_snapshot_id" not in result
+
+
+def test_allocator_report_integrates_profile_context_and_all_claim_modules(monkeypatch) -> None:
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from app.services.public_trust_layer_v2.services import artifact_service
+
+    subject_id = uuid4()
+    subject = SimpleNamespace(
+        subject_id=subject_id,
+        subject_type="INSTITUTION",
+        subject_code="INST-001",
+        display_name="Example Institution",
+        legal_name="Example Institution Ltd",
+        jurisdiction="GB",
+        version=7,
+        profile_status="ACTIVE",
+        description="Internal test subject",
+    )
+    claim_context = {
+        "claim_id": 61,
+        "claim_number": "CLM-061",
+        "claim_type": "IDENTITY",
+        "claim_name": "Institution identity",
+        "version_number": 2,
+        "claim_hash": "a" * 64,
+        "canonical_snapshot_ref": "ucs-v2:61:2:registry",
+        "scope": {"period_start": "2026-01-01", "period_end": "2026-12-01"},
+        "method": {"engine": "TVS", "version": "2.0"},
+        "public_claim": {
+            "claim": {
+                "claim_number": "CLM-061",
+                "name": "Institution identity",
+                "claim_type": "IDENTITY",
+            },
+            "claim_lifecycle": {"status": "LOCKED"},
+            "verification": {"state": "VERIFIED", "certificate_id": "TVS-61-v2"},
+        },
+    }
+    mapping_context = {
+        "availability": "AVAILABLE",
+        "source": "INSTITUTION_PROFILE_CANONICAL_SOURCE_CONNECTION_CLAIM_MAPPING",
+        "pillars": [{
+            "pillar_number": 1,
+            "pillar_key": "identity",
+            "claim_type": "IDENTITY",
+            "title": "Identity",
+            "role": "DIRECT",
+            "assessment_status": "REPRESENTED",
+        }],
+        "mapped_claims": [{
+            "claim_id": 61,
+            "version_number": 2,
+            "pillar_number": 1,
+            "attribution": "DIRECT_PROFILE_MAPPING",
+        }],
+        "total_mapped_claim_versions": 1,
+    }
+    publication_context = {
+        "availability": "AVAILABLE",
+        "publication_status": "PUBLISHED_APPROVED_CURRENT",
+        "subject_version": 7,
+        "publication_id": str(uuid4()),
+        "publication_version": 5,
+        "source_profile_version": 7,
+        "disclosure_snapshot_id": str(uuid4()),
+        "disclosure_sha256": "b" * 64,
+        "source_snapshot_id": str(uuid4()),
+        "source_snapshot_sha256": "c" * 64,
+        "audience_class": "ALLOCATOR",
+        "purpose_code": "ALLOCATOR_DUE_DILIGENCE",
+        "disclosed_identity": {"display_name": "Example Institution"},
+        "permitted_fields": ["display_name"],
+        "redacted_fields": ["legal_name"],
+        "approval_stage_status": {
+            "INSTITUTIONAL_ATTESTATION": "APPROVED",
+            "TTL_PUBLICATION_APPROVAL": "APPROVED",
+        },
+        "independent_approvers": True,
+        "governance_event_chain_valid": True,
+        "notice": "Exact current approved allocator disclosure.",
+    }
+    analytics_result = {
+        "availability": "AVAILABLE",
+        "claim": {
+            "claim_id": 61,
+            "claim_number": "CLM-061",
+            "claim_type": "IDENTITY",
+            "version_number": 2,
+        },
+        "analytics": {
+            "analytics_version": "3.1",
+            "das": {
+                "availability": "AVAILABLE",
+                "output_count": 1,
+                "outputs": {"identity_control_coverage": 0.9},
+                "output_states": {"identity_control_coverage": "COMPUTED"},
+            },
+            "tps": {"availability": "NOT_APPLICABLE", "metrics": []},
+        },
+        "provenance": {
+            "provenance_status": "CURRENT_HASH_MATCH",
+            "composite_snapshot_id": "cei-composite-61-v2",
+            "source_claim_hash": "a" * 64,
+        },
+        "notice": "Exact-version profile analytics.",
+    }
+    calls = {}
+    class Query:
+        def filter(self, *_args, **_kwargs):
+            return self
+
+        def first(self):
+            return subject
+
+    class FakeDB:
+        def query(self, *_args, **_kwargs):
+            return Query()
+
+    monkeypatch.setattr(artifact_service, "_clean_source_claim", lambda **_kwargs: dict(claim_context))
+    monkeypatch.setattr(artifact_service, "_load_enrichment", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(artifact_service, "_profile_claim_mapping_context", lambda *_args, **_kwargs: mapping_context)
+    monkeypatch.setattr(artifact_service, "_profile_publication_context", lambda *_args, **_kwargs: publication_context)
+    monkeypatch.setattr(artifact_service, "_explicit_subject_relationships", lambda *_args, **_kwargs: [{
+        "relationship_id": str(uuid4()),
+        "relationship_type": "INSTITUTION_HAS_FUND",
+        "direction": "OUTGOING",
+        "related_subject_type": "FUND",
+        "related_subject_name": "Example Fund",
+        "related_subject_version": 2,
+        "related_subject_status": "ACTIVE",
+        "effective_from": "2026-01-01",
+        "effective_to": None,
+        "authority": "PTL_SUBJECT_RELATIONSHIP_V2",
+    }])
+    monkeypatch.setattr(artifact_service, "_load_subject_claim_analytics", lambda *_args, **_kwargs: analytics_result)
+    def fake_claim_sections(_context, **kwargs):
+        calls["include_analytics"] = kwargs.get("include_analytics")
+        return []
+    monkeypatch.setattr(artifact_service, "_claim_sections", fake_claim_sections)
+    monkeypatch.setattr(artifact_service, "_log_ptl_performance", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(
+        artifact_service,
+        "_report_document",
+        lambda **kwargs: SimpleNamespace(sections=kwargs["sections"]),
+    )
+
+    payload = SimpleNamespace(
+        subject_id=subject_id,
+        title=None,
+        claims=[SimpleNamespace(claim_id=61, version_number=2)],
+    )
+    document, lineage, scope, title = artifact_service._build_allocator_report(
+        db=FakeDB(),
+        ucs=SimpleNamespace(),
+        workspace_id=1,
+        payload=payload,
+        artifact_id=uuid4(),
+        artifact_version=1,
+    )
+
+    section_ids = {section.section_id for section in document.sections}
+    source_domains = {item["source_domain"] for item in lineage["sources"]}
+    assert calls["include_analytics"] is True
+    assert {
+        "profile_publication_context",
+        "subject_relationship_matrix",
+        "profile_pillar_mapping",
+        "profile_linked_claim_analytics",
+    }.issubset(section_ids)
+    assert {
+        "PTL_PROFILE_CLAIM_MAPPING",
+        "PTL_PROFILE_PUBLICATION",
+        "PTL_SUBJECT_RELATIONSHIP_V2",
+        "PROFILE_LINKED_DAS_TPS",
+    }.issubset(source_domains)
+    assert scope["profile_publication_status"] == "PUBLISHED_APPROVED_CURRENT"
+    assert scope["explicit_subject_relationship_count"] == 1
+    assert "Allocator Due-Diligence Report" in title
+    assert lineage["internal_source_refs"]["profile_publication_id"] == publication_context["publication_id"]
+
+
+
+def test_claim_analytical_module_withholds_mismatched_canonical_claim_hash() -> None:
+    from app.services.public_trust_layer_v2.services.claim_analytical_report_modules import (
+        build_claim_analytical_sections,
+    )
+
+    context = {
+        "claim_id": 61,
+        "version_number": 2,
+        "claim_hash": "a" * 64,
+        "public_claim": {
+            "claim": {"claim_id": 61, "claim_number": "CLM-061", "claim_type": "IDENTITY"},
+        },
+        "claim_evidence_intelligence_detail": {
+            "availability": "AVAILABLE",
+            "snapshot": {
+                "provenance_status": "CURRENT_HASH_MATCH",
+                "source_claim_hash": "b" * 64,
+            },
+            "groups": {
+                "assessment": {
+                    "decision_summary": {
+                        "state": "ESTABLISHED",
+                        "summary": "Should not be rendered.",
+                    }
+                }
+            },
+        },
+    }
+
+    sections = build_claim_analytical_sections(context)
+
+    assert any(section.section_id == "analytical_identity_withheld" for section in sections)
+    overview = next(section for section in sections if section.section_id == "analytical_identity_overview")
+    availability = overview.blocks[1]
+    assert availability.title == "CEI source availability: NO_CURRENT_HASH_MATCH"
+    assert "reconcile to the selected canonical claim SHA-256" in availability.text
+
+
+
+def test_allocator_relationship_matrix_includes_only_current_active_subject_links() -> None:
+    from datetime import date, datetime, timedelta, timezone
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from app.models.public_trust_layer_v2 import PTLSubjectRelationshipV2, PTLSubjectV2
+    from app.services.public_trust_layer_v2.services.artifact_service import (
+        _explicit_subject_relationships,
+    )
+
+    subject_id = uuid4()
+    active_id = uuid4()
+    future_id = uuid4()
+    ended_id = uuid4()
+    today = datetime.now(timezone.utc).date()
+    active = SimpleNamespace(
+        relationship_id=uuid4(), source_subject_id=subject_id, target_subject_id=active_id,
+        relationship_type="INSTITUTION_MANAGES_FUND", effective_from=today - timedelta(days=2),
+        effective_to=None, ended_at=None,
+    )
+    future = SimpleNamespace(
+        relationship_id=uuid4(), source_subject_id=subject_id, target_subject_id=future_id,
+        relationship_type="INSTITUTION_MANAGES_FUND", effective_from=today + timedelta(days=2),
+        effective_to=None, ended_at=None,
+    )
+    ended = SimpleNamespace(
+        relationship_id=uuid4(), source_subject_id=subject_id, target_subject_id=ended_id,
+        relationship_type="INSTITUTION_MANAGES_FUND", effective_from=today - timedelta(days=20),
+        effective_to=today - timedelta(days=1),
+        ended_at=datetime.now(timezone.utc) - timedelta(days=1),
+    )
+    related = [
+        SimpleNamespace(
+            subject_id=item,
+            subject_type="FUND",
+            display_name=f"Fund {index}",
+            version=2,
+            profile_status="ACTIVE",
+        )
+        for index, item in enumerate((active_id, future_id, ended_id), start=1)
+    ]
+
+    class Query:
+        def __init__(self, rows):
+            self.rows = rows
+        def filter(self, *_args, **_kwargs):
+            return self
+        def order_by(self, *_args, **_kwargs):
+            return self
+        def limit(self, *_args, **_kwargs):
+            return self
+        def all(self):
+            return self.rows
+
+    class FakeDB:
+        def query(self, model):
+            if model is PTLSubjectRelationshipV2:
+                return Query([active, future, ended])
+            if model is PTLSubjectV2:
+                return Query(related)
+            raise AssertionError(f"Unexpected model query: {model}")
+
+    subject = SimpleNamespace(subject_id=subject_id)
+    result = _explicit_subject_relationships(
+        FakeDB(), workspace_id=1, subject=subject,
+    )
+
+    assert len(result) == 1
+    assert result[0]["related_subject_id"] == str(active_id)
+    assert result[0]["relationship_type"] == "INSTITUTION_MANAGES_FUND"
+    assert result[0]["related_subject_name"] == "Fund 1"
+
+
+def _run_bundle_builder_for_test(monkeypatch, *, recipient_access_ready: bool = False):
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    import hashlib
+    import io
+    import json
+    import zipfile
+    from app.services.public_trust_layer_v2.services import artifact_service
+
+    content = b"%PDF-1.7\nPTL test artifact"
+    created_at = datetime(2026, 12, 1, 10, 30, tzinfo=timezone.utc)
+    row = SimpleNamespace(
+        workspace_id=1,
+        artifact_id=uuid4(),
+        artifact_version=3,
+        artifact_type="ALLOCATOR_DUE_DILIGENCE_REPORT",
+        artifact_status="GENERATED_INTERNAL_PREVIEW",
+        external_access_enabled=False,
+        publication_authorized=False,
+        intended_audience="ALLOCATOR",
+        purpose_code="ALLOCATOR_DUE_DILIGENCE",
+        classification="CONFIDENTIAL",
+        integrity_artifact_id=uuid4() if recipient_access_ready else None,
+        integrity_manifest_sha256="b" * 64 if recipient_access_ready else None,
+        media_type="application/pdf",
+        file_name="allocator-report-v3.pdf",
+        storage_key="ptl/test/allocator-report-v3.pdf",
+        content_sha256=hashlib.sha256(content).hexdigest(),
+        byte_length=len(content),
+        created_at=created_at,
+        title="Allocator report",
+        source_lineage_json={
+            "sources": [{
+                "source_ref": "Canonical claim CLM-061 v2",
+                "source_domain": "CLAIM_OPERATIONS_UCS",
+                "object_type": "LOCKED_PUBLIC_CLAIM_VERSION",
+                "source_version": "2",
+                "source_snapshot_ref": "ucs-v2:61:2",
+                "content_sha256": "a" * 64,
+                "scope": "2026",
+                "relationship": "SELECTED_REPORT_INPUT",
+                "captured_at": created_at,
+            }]
+        },
+        scope_json={"claim_count": 1},
+    )
+
+    class Query:
+        def filter(self, *_args, **_kwargs):
+            return self
+        def first(self):
+            return row
+
+    class FakeDB:
+        def query(self, *_args, **_kwargs):
+            return Query()
+
+    monkeypatch.setattr(artifact_service, "_revalidate_restricted_sources", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(artifact_service, "read_ptl_artifact_bytes", lambda *_args, **_kwargs: content)
+    monkeypatch.setattr(artifact_service, "_storage", lambda: object())
+
+    result = artifact_service._build_bundle(
+        db=FakeDB(),
+        workspace_id=1,
+        included=[SimpleNamespace(artifact_id=row.artifact_id, artifact_version=row.artifact_version)],
+        artifact_id=uuid4(),
+        artifact_version=1,
+        recipient_access_ready=recipient_access_ready,
+    )
+    bundle_bytes, storage_key, lineage, scope, title = result
+    with zipfile.ZipFile(io.BytesIO(bundle_bytes), "r") as archive:
+        manifest_bytes = archive.read("MANIFEST.json")
+        checksum_bytes = archive.read("MANIFEST.sha256")
+        manifest = json.loads(manifest_bytes)
+        artifact_file = next(name for name in archive.namelist() if name.startswith("artifacts/"))
+        assert hashlib.sha256(archive.read(artifact_file)).hexdigest() == row.content_sha256
+    assert checksum_bytes.decode("ascii") == f"{hashlib.sha256(manifest_bytes).hexdigest()}  MANIFEST.json\n"
+    assert lineage["snapshot_sha256"] == hashlib.sha256(manifest_bytes).hexdigest()
+    assert scope["artifact_count"] == 1
+    assert title == "PTL Evidence Bundle — 1 artifacts"
+    return manifest, archive.namelist(), lineage, scope
+
+
+def test_evidence_bundle_contains_structured_provenance_capture_and_integrity_indexes(monkeypatch) -> None:
+    manifest, names, lineage, scope = _run_bundle_builder_for_test(monkeypatch)
+
+    assert manifest["manifest_schema"] == "PTL_EVIDENCE_DOSSIER_1.1"
+    assert manifest["publication_authorized"] is False
+    assert manifest["external_access_enabled"] is False
+    assert manifest["dossier"]["artifact_count"] == 1
+    assert len(manifest["provenance_index"]) == 1
+    assert manifest["provenance_index"][0]["source_domain"] == "CLAIM_OPERATIONS_UCS"
+    assert any(item["event"] == "ARTIFACT_INCLUDED" for item in manifest["capture_chronology"])
+    assert any(item["event"] == "SOURCE_CAPTURE_RECORDED" for item in manifest["capture_chronology"])
+    integrity = manifest["integrity_manifest"]
+    assert integrity["algorithm"] == "SHA-256"
+    assert integrity["entries"][0]["sha256"]
+    assert integrity["entries"][0]["byte_length"] > 0
+    assert "MANIFEST.json" in names
+    assert "MANIFEST.sha256" in names
+    assert manifest["provenance_index"][0]["source_domain"] == "CLAIM_OPERATIONS_UCS"
+    assert lineage["sources"][0]["source_domain"] == "PUBLIC_TRUST_LAYER"
+    assert scope["recipient_access_ready"] is False
+
+
+def test_recipient_ready_evidence_bundle_excludes_source_level_internal_lineage(monkeypatch) -> None:
+    manifest, names, lineage, scope = _run_bundle_builder_for_test(
+        monkeypatch, recipient_access_ready=True,
+    )
+
+    assert manifest["recipient_access_ready"] is True
+    assert manifest["provenance_index"] == [{
+        "artifact_file": manifest["contents"][0]["file"],
+        "artifact_type": "ALLOCATOR_DUE_DILIGENCE_REPORT",
+        "artifact_version": 3,
+        "provenance_authority": "PTL_ARTIFACT_INDEX_AND_AIV2",
+        "content_sha256": manifest["contents"][0]["content_sha256"],
+        "aiv2_manifest_sha256": "b" * 64,
+        "source_level_internal_lineage_included": False,
+    }]
+    assert "source_lineage" not in manifest["contents"][0]
+    assert "source_ref" not in str(manifest["provenance_index"])
+    assert "source_snapshot_ref" not in str(manifest)
+    assert "CLAIM_OPERATIONS_UCS" not in str(manifest)
+    assert manifest["integrity_manifest"]["entries"][0]["integrity_authority"] == "AIV2"
+    assert "MANIFEST.sha256" in names
+    assert scope["recipient_access_ready"] is True
+    assert lineage["limitations"]
+    assert "source-level internal lineage remains protected" in " ".join(lineage["limitations"])
+
+
 def test_pdf_source_read_state_release_expunge_and_collect(monkeypatch):
     from app.services.public_trust_layer_v2.services import artifact_service
 
