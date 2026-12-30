@@ -148,7 +148,8 @@ def test_elevated_grant_update_state_machine_guard_is_least_privilege_and_preser
     assert "runtime_can_call_trigger_function_directly" in postcheck
     assert "bootstrap_history_rows" in postcheck
     assert "historical_claim_approve_rows" in postcheck
-    assert "UPDATE " not in postcheck and "DELETE " not in postcheck
+    postcheck_sql = "\\n".join(line.split("--", 1)[0] for line in postcheck.splitlines())
+    assert "UPDATE " not in postcheck_sql and "DELETE " not in postcheck_sql
 
 
 def test_retirement_postcheck_is_read_only_and_preserves_history_visibility():
