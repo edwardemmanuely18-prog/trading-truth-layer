@@ -54,7 +54,9 @@ def test_migration_uses_guarded_workspace_scoped_security_definer_aggregate():
     assert "membership_status = 'active'" in apply
     assert "REVOKE ALL ON FUNCTION" in apply
     assert "GRANT EXECUTE ON FUNCTION" in apply
-    assert "FORCE RLS" not in apply.upper()  # no table policy is weakened or replaced
+    assert "ALTER TABLE PUBLIC.TTL_FEEDBACK_ATTACHMENTS_V1" not in apply.upper()
+    assert "DROP POLICY" not in apply.upper()
+    assert "CREATE POLICY" not in apply.upper()  # no table policy is weakened or replaced
 
 
 def test_migration_preflight_and_postcheck_are_read_only_and_cover_scope():
