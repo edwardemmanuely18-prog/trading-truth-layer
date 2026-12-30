@@ -89,7 +89,7 @@ def _validated_release_asset(
             api_url,
             headers={
                 "Accept": "application/vnd.github+json",
-                "X-GitHub-Api-Version": "2026-03-10",
+                "X-GitHub-Api-Version": "2022-11-28",
                 "User-Agent": "Trading-Truth-Layer-IBKR-Bridge",
             },
         )
