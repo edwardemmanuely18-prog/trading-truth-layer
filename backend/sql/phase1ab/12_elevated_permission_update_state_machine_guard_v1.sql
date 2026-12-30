@@ -278,8 +278,6 @@ BEGIN
        OR NEW.revoked_at IS NOT NULL
        OR NEW.revocation_reason IS NOT NULL
        OR NEW.expires_at IS NOT NULL AND NEW.expires_at <= now()
-       OR v_assignment_status <> 'active'
-       OR v_membership_status <> 'active'
        OR NOT EXISTS (
          SELECT 1
          FROM public.workspace_domain_access_grants bg
@@ -317,8 +315,9 @@ BEGIN
        OR NEW.decided_by_user_id IS DISTINCT FROM v_actor_id
        OR NEW.decided_at IS NULL OR NEW.decided_at > now()
        OR length(btrim(COALESCE(NEW.decision_reason,''))) < 10
-       OR NEW.revoked_at IS NOT NULL
-       OR NEW.revocation_reason IS NOT NULL THEN
+       OR NEW.revoked_at IS NOT DISTINCT FROM OLD.revoked_at AND NEW.revoked_at IS NOT NULL
+       OR NEW.revocation_reason IS DISTINCT FROM OLD.revocation_reason
+       OR NEW.effective_at IS DISTINCT FROM OLD.effective_at THEN
       RAISE EXCEPTION 'ELEVATED_PERMISSION_REJECTION_NOT_AUTHORIZED_OR_NOT_INDEPENDENT'
         USING ERRCODE='42501';
     END IF;
@@ -367,7 +366,8 @@ BEGIN
     IF v_assignment_status='revoked' OR v_membership_status='revoked' THEN
       -- Assignment/member retirement revokes all child grants in the same
       -- Membership V2 transaction. It does not overwrite the original decision.
-      IF NEW.revoked_at IS NULL
+      IF NOT v_administer_authorized
+         OR NEW.revoked_at IS NULL OR NEW.revoked_at > now()
          OR length(btrim(COALESCE(NEW.revocation_reason,''))) < 10
          OR NEW.approved_by_user_id IS DISTINCT FROM OLD.approved_by_user_id
          OR NEW.granted_by_user_id IS DISTINCT FROM OLD.granted_by_user_id
