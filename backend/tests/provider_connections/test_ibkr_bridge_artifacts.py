@@ -7,6 +7,9 @@ import json
 from pathlib import Path
 from zipfile import ZipFile
 
+import httpx
+from pydantic import SecretStr
+
 import pytest
 
 from app.services.provider_connections import ibkr_bridge_artifacts as artifacts
@@ -43,6 +46,7 @@ class _Client:
             "https://release-assets.githubusercontent.com/asset"
         )
         self.stream_url = None
+        self.metadata_headers = None
 
     def __enter__(self):
         return self
@@ -53,6 +57,7 @@ class _Client:
     def get(self, url, headers=None):
         assert url.endswith("/" + RELEASE_TAG)
         assert headers["Accept"] == "application/vnd.github+json"
+        self.metadata_headers = dict(headers or {})
         return _Response(payload=self.release)
 
     @contextmanager
@@ -207,3 +212,63 @@ def test_release_manifest_rejects_unpinned_asset_or_tag(tmp_path):
     )
     with pytest.raises(artifacts.IBKRBridgeArtifactError, match="invalid artifact metadata"):
         artifacts._load_manifest(repository_root)
+
+
+
+def test_release_metadata_uses_existing_github_read_token(tmp_path, monkeypatch):
+    repository_root = _repository(tmp_path)
+    client = _Client(_release())
+    monkeypatch.setattr(
+        artifacts.settings,
+        "TTL_GITHUB_ACTIONS_READ_TOKEN",
+        SecretStr("test-read-only-github-token"),
+    )
+    monkeypatch.setattr(artifacts.httpx, "Client", lambda **_kwargs: client)
+    artifacts._download_release_asset_cached.cache_clear()
+
+    assert artifacts.load_ibkr_bridge_executable(repository_root=repository_root) == EXECUTABLE
+    assert client.metadata_headers["Authorization"] == "Bearer test-read-only-github-token"
+    assert "test-read-only-github-token" not in repr(artifacts.settings)
+
+    artifacts._download_release_asset_cached.cache_clear()
+
+
+def test_release_metadata_rate_limit_becomes_actionable_artifact_error(tmp_path, monkeypatch):
+    repository_root = _repository(tmp_path)
+    request = httpx.Request(
+        "GET",
+        f"{artifacts.RELEASE_API_BASE}/{RELEASE_TAG}",
+    )
+    response = httpx.Response(
+        403,
+        headers={"X-RateLimit-Remaining": "0"},
+        request=request,
+    )
+
+    class _RateLimitedClient(_Client):
+        def get(self, url, headers=None):
+            raise httpx.HTTPStatusError(
+                "403 rate limit exceeded",
+                request=request,
+                response=response,
+            )
+
+    monkeypatch.setattr(
+        artifacts.settings,
+        "TTL_GITHUB_ACTIONS_READ_TOKEN",
+        SecretStr("test-read-only-github-token"),
+    )
+    monkeypatch.setattr(
+        artifacts.httpx,
+        "Client",
+        lambda **_kwargs: _RateLimitedClient(_release()),
+    )
+    artifacts._download_release_asset_cached.cache_clear()
+
+    with pytest.raises(
+        artifacts.IBKRBridgeArtifactError,
+        match="rate-limited or forbidden",
+    ):
+        artifacts.load_ibkr_bridge_executable(repository_root=repository_root)
+
+    artifacts._download_release_asset_cached.cache_clear()

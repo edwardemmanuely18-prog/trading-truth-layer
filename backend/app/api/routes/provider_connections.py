@@ -1278,6 +1278,11 @@ def download_desktop_bridge(
             },
         )
 
+    except ProviderDependencyUnavailable as exc:
+        raise HTTPException(
+            status_code=int(exc.status_code),
+            detail=exc.as_detail(),
+        ) from exc
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except NotImplementedError as exc:

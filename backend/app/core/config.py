@@ -39,6 +39,10 @@ class Settings(BaseSettings):
     # Set per process: api, market_environment_worker, iec_dispatcher, billing_processor, notifications_dispatcher, notifications_source_projector, or trust_intelligence_projection_worker.
     TTL_DATABASE_SERVICE: str = "api"
 
+    # Read-only GitHub token used to inspect the pinned IBKR bridge release metadata.
+    # Keep this secret out of logs, response payloads, and cache keys.
+    TTL_GITHUB_ACTIONS_READ_TOKEN: SecretStr | None = None
+
     # Feedback Centre V1 routes remain closed until the acceptance database,
     # RLS contracts and FC-P02 release gate have been verified.
     TTL_FEEDBACK_CENTRE_V1_ENABLED: bool = False
