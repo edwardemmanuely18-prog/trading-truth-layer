@@ -23412,7 +23412,7 @@
     {
       "date": "2026-12-30",
       "change": "ibkr_paired_gateway_bridge_route_reconciliation_after_founder_retirement",
-      "source_artifact": "IBKR paired Gateway HTTPS bridge transport with connection-scoped bearer authentication before workspace RLS, reconciled after the current-main founder-bootstrap route retirement",
+      "source_artifact": "IBKR paired Gateway HTTPS bridge transport with connection-scoped bearer authentication before workspace RLS, reconciled after current-main founder-bootstrap retirement",
       "prior_router_registration_count": 66,
       "router_registration_count": 66,
       "prior_route_registration_count": 787,
@@ -23426,10 +23426,10 @@
       "retired_active_routes": [],
       "notes": [
         "One connection-scoped IBKR bearer transport route is added to the current-main route graph after the two Members V2 founder-bootstrap endpoints were retired.",
-        "The two retired founder-bootstrap routes remain retired and their historical provenance is preserved. This reconciliation does not reintroduce either endpoint.",
-        "The IBKR bearer credential is checked against the exact workspace and Provider Connection, IBKR provider identity, Gateway engine, paired HTTPS mode and pending/paired state before workspace RLS context is set.",
-        "The transport reuses the canonical IBKR Gateway adapter, synchronizer, normalizers/translators and evidence acquisition pipeline.",
-        "The four existing duplicate method/path groups are unchanged. The IBKR route remains external contract review debt for replay resistance, credential rotation, pairing revocation and transport acceptance."
+        "The two retired founder-bootstrap routes remain retired and historical provenance is retained. This reconciliation does not reintroduce either endpoint.",
+        "The bearer credential is checked against the exact workspace and Provider Connection, IBKR provider identity, Gateway engine, paired HTTPS mode and pending/paired state before workspace RLS context is set.",
+        "The transport reuses the canonical IBKR Gateway adapter and existing evidence acquisition pipeline.",
+        "The four established duplicate method/path groups remain unchanged. The IBKR route remains external contract review debt for replay resistance, credential rotation, pairing revocation and transport acceptance."
       ]
     }
   ]

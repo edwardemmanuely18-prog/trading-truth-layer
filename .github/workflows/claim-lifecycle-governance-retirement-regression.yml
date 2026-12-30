@@ -1,0 +1,114 @@
+name: Claim lifecycle governance and bootstrap retirement regression
+
+on:
+  push:
+    branches:
+      - fix/remove-founder-bootstrap-preserve-claim-governance-20261229
+    paths:
+      - "backend/app/api/routes/members_v2.py"
+      - "backend/app/api/routes/claim_operations_v2.py"
+      - "backend/app/api/authorization_v2_deps.py"
+      - "backend/app/services/administration_v2/access_catalog.py"
+      - "backend/app/services/authorization_v2/**"
+      - "backend/sql/phase1ab/**"
+      - "backend/tests/test_phase1_founder_authority_v2.py"
+      - "backend/tests/test_founder_bootstrap_catalog_v3.py"
+      - "frontend/src/components/ClaimLifecycleActions.tsx"
+      - "frontend/src/hooks/useWorkspaceGate.ts"
+      - "frontend/src/lib/claimLifecycleAuthorization.ts"
+      - "frontend/tests/claimLifecycleAuthorization.regression.ts"
+      - "frontend/tests/claimLifecycleAuthorizationSource.regression.mjs"
+      - "frontend/package.json"
+      - "frontend/package-lock.json"
+      - ".github/workflows/claim-lifecycle-founder-bootstrap-regression.yml"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "backend/app/api/routes/members_v2.py"
+      - "backend/app/api/routes/claim_operations_v2.py"
+      - "backend/app/api/authorization_v2_deps.py"
+      - "backend/app/services/administration_v2/access_catalog.py"
+      - "backend/app/services/authorization_v2/**"
+      - "backend/sql/phase1ab/**"
+      - "backend/tests/test_phase1_founder_authority_v2.py"
+      - "backend/tests/test_founder_bootstrap_catalog_v3.py"
+      - "frontend/src/components/ClaimLifecycleActions.tsx"
+      - "frontend/src/hooks/useWorkspaceGate.ts"
+      - "frontend/src/lib/claimLifecycleAuthorization.ts"
+      - "frontend/tests/claimLifecycleAuthorization.regression.ts"
+      - "frontend/tests/claimLifecycleAuthorizationSource.regression.mjs"
+      - "frontend/package.json"
+      - "frontend/package-lock.json"
+      - ".github/workflows/claim-lifecycle-founder-bootstrap-regression.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: claim-lifecycle-governance-retirement-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  backend-authorization-regressions:
+    name: Backend bootstrap retirement and claim lifecycle authorization
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      DATABASE_URL: sqlite:///./claim-lifecycle-authz-ci.db
+      TTL_DATABASE_SERVICE: api
+      APP_ENV: test
+      SECRET_KEY: claim-lifecycle-authz-ci-only
+      TTL_ENTITLEMENTS_V2_ENABLED: "true"
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Install backend requirements
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m pip install pytest
+      - name: Run focused backend security regressions
+        run: |
+          python -m pytest -q \
+            tests/test_founder_bootstrap_catalog_v3.py \
+            tests/test_phase1_founder_authority_v2.py \
+            tests/test_claim_operations_v2_route.py \
+            tests/test_claim_operations_v2_legacy_authority_status.py \
+            tests/test_authorization_v2_member_assignment_enforcement.py
+
+  frontend-authorization-regressions:
+    name: Frontend effective lifecycle authorization
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install frontend dependencies
+        run: npm ci
+      - name: Run effective claim lifecycle authorization tests
+        run: npm run test:claim-lifecycle-authorization
+      - name: Type-check frontend
+        run: npx tsc --noEmit --pretty false
+      - name: Lint lifecycle authorization components
+        run: |
+          npx eslint \
+            src/components/ClaimLifecycleActions.tsx \
+            src/hooks/useWorkspaceGate.ts \
+            src/lib/claimLifecycleAuthorization.ts

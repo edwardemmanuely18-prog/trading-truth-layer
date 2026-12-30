@@ -77,7 +77,7 @@ def test_domain_access_levels_default_vocabulary_is_exact():
 
 def test_elevated_privileges_are_separate_and_allowlisted():
     assert ELEVATED_PERMISSION_ACTIONS == (
-        "approve", "publish", "lock", "export", "administer"
+        "approve", "verify", "publish", "lock", "export", "administer"
     )
     assert require_elevated_action("approve") is ElevatedPermissionAction.APPROVE
     with pytest.raises(ValueError):

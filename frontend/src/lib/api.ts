@@ -1116,7 +1116,7 @@ export type AdministrationV2MembershipStatus = "active" | "suspended" | "revoked
 export type AdministrationV2ScopeKind =
   | "workspace" | "institution" | "fund" | "strategy" | "account"
   | "claim" | "investigation" | "record";
-export type AdministrationV2ElevatedAction = "approve" | "publish" | "lock" | "export" | "administer";
+export type AdministrationV2ElevatedAction = "approve" | "verify" | "publish" | "lock" | "export" | "administer";
 
 export type AdministrationV2EffectiveAuthorization = {
   workspace_id: number;
@@ -1129,11 +1129,6 @@ export type AdministrationV2EffectiveAuthorization = {
   resource_domain_access: Array<{ domain: AdministrationV2DomainKey; scope_kind: string; resource_kind: string; resource_id: string; access_level: AdministrationV2AccessLevel }>;
   resource_scoped_actions: Array<[AdministrationV2DomainKey, AdministrationV2ElevatedAction, string, string, string]>;
   capabilities: string[];
-};
-
-export type AdministrationV2FounderBootstrapStatus = {
-  workspace_id: number; eligible: boolean; completed: boolean; bootstrap_id: number | null;
-  bootstrap_created_at: string | null; assignment_id: number | null; assignment_version: number | null; baseline_code: string | null;
 };
 
 export type AdministrationV2ScopeInput = {
@@ -7347,6 +7342,8 @@ export interface DesktopConnectionCreateResponse {
     /** Public HTTPS endpoint embedded in the personalized MT4 EA; never a pairing secret. */
     bridge_endpoint?: string | null;
     bridge_pairing_token?: string | null;
+    local_port?: number | null;
+    client_id?: number | null;
 }
 
 export interface TestPairedDesktopConnectionResponse {
@@ -11922,20 +11919,6 @@ export const api = {
     return apiFetch<AdministrationV2EffectiveAuthorization>(
       withDevUser(`/workspaces/${workspaceId}/authorization/me`),
       { cache: "no-store" }
-    );
-  },
-
-  getFounderBootstrapStatusV2: async (workspaceId: number): Promise<AdministrationV2FounderBootstrapStatus> => {
-    return apiFetch<AdministrationV2FounderBootstrapStatus>(
-      withDevUser(`/workspaces/${workspaceId}/members/founder-bootstrap/status`),
-      { cache: "no-store" }
-    );
-  },
-
-  bootstrapFounderAuthorityV2: async (workspaceId: number, reason: string) => {
-    return apiFetch<{ workspace_id: number; bootstrap_id: number; assignment_id: number; assignment_version: number; permission_count: number; permission_manifest_sha256: string; assignment_preserved: boolean; independent_approval_policy_unchanged: boolean }>(
-      withDevUser(`/workspaces/${workspaceId}/members/founder-bootstrap`),
-      { method: "POST", body: JSON.stringify({ reason }) }
     );
   },
 

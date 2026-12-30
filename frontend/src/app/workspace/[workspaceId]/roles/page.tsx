@@ -11,6 +11,7 @@ import EntitlementPageGate from "../../../../components/entitlement/EntitlementP
 import {
   api,
   type AdministrationV2AccessLevel,
+  type AdministrationV2ElevatedAction,
   type AdministrationV2EffectiveAuthorization,
   type AdministrationV2AccessProfile,
   type AdministrationV2DomainKey,
@@ -19,6 +20,7 @@ import {
   type AdministrationV2ProfileVersion,
   type WorkspaceMemberV2,
 } from "../../../../lib/api";
+import { getElevatedPermissionLabel } from "../../../../components/administration-access-v2/shared/elevatedPermissions";
 import WorkspaceAccessNotice from "../../../../components/WorkspaceAccessNotice";
 import { getUserFacingWorkspaceError, resolveWorkspaceAccessError, type WorkspaceAccessError } from "../../../../lib/workspace-access-messaging";
 
@@ -307,7 +309,7 @@ function WorkspaceRolesV2PageContent() {
     decision: "approve" | "reject" | "revoke",
   ) => {
     const decisionLabel = decision === "approve" ? "approve" : decision === "reject" ? "reject" : "revoke";
-    const reason = window.prompt(`Enter the reason to ${decisionLabel} ${formatDomain(grant.domain)} · ${formatDomain(grant.action)} (at least 10 characters):`);
+    const reason = window.prompt(`Enter the reason to ${decisionLabel} ${formatDomain(grant.domain)} · ${getElevatedPermissionLabel(grant.domain, grant.action as AdministrationV2ElevatedAction)} (at least 10 characters):`);
     if (!reason || reason.trim().length < 10) return;
     const operation = decision === "approve"
       ? () => api.approveWorkspaceElevatedPermissionV2(workspaceId, grant.id, reason.trim())
@@ -811,7 +813,7 @@ function WorkspaceRolesV2PageContent() {
                                       return (
                                         <details key={grant.id} className="group rounded-lg bg-slate-50 px-3 py-2">
                                           <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2 text-xs">
-                                            <span className="font-semibold text-slate-800">{humanizeToken(grant.action)}</span>
+                                            <span className="font-semibold text-slate-800">{getElevatedPermissionLabel(grant.domain, grant.action as AdministrationV2ElevatedAction)}</span>
                                             <span className="flex items-center gap-2">
                                               <StatusPill value={grant.status} />
                                               <span className="text-slate-400 transition group-open:rotate-180">⌄</span>

@@ -215,7 +215,7 @@ def test_registry_inventory_covers_every_registered_endpoint_and_records_securit
             and str(row.get("path", "")).startswith("/api/platform/owner/v1/")
         )
         for row in ROUTE_INVENTORY
-    ) == 436  # Includes the remaining FC-P06 routes, connection-scoped MT5 and IBKR bridge review, and staff-access route contracts; excludes separately validated owner-console APIs.
+    ) == 434  # Includes the remaining FC-P06 routes, connection-scoped MT4/MT5/IBKR bridge review, and staff-access route contracts; excludes separately validated owner-console APIs.
 
 
 def test_workspace_settings_routes_are_accounted_for_without_rewriting_their_current_rollout_status():
@@ -460,7 +460,7 @@ def test_live_fastapi_route_graph_matches_the_source_controlled_inventory():
     assert report.resource_scope_review_required_count == 0
     assert report.policy_bindings_missing == ()
     assert report.legacy_compatibility_route_count == 7
-    assert report.security_review_required_count == 432
+    assert report.security_review_required_count == 430
     assert report.platform_owner_guard_route_count == 8
     assert report.platform_owner_guard_bindings_missing == ()
     assert report.public_verification_access_gate_route_count == 2
@@ -477,12 +477,12 @@ def test_reconciled_inventory_preserves_retired_v1_routes_and_adds_live_routes()
     assert payload["schema_version"] == 2
     assert payload["route_registration_count"] == len(payload["routes"])
     assert payload["unique_method_path_count"] == len({(row["method"], row["path"]) for row in payload["routes"]})
-    assert payload["retired_route_count"] == 39
-    assert len(payload["retired_routes"]) == 39
+    assert payload["retired_route_count"] == 41
+    assert len(payload["retired_routes"]) == 41
     active_ids = {row["route_id"] for row in payload["routes"]}
     retired_ids = {row["route_id"] for row in payload["retired_routes"]}
     assert len(active_ids) == len(payload["routes"])
-    assert len(retired_ids) == 39
+    assert len(retired_ids) == 41
     assert not (active_ids & retired_ids)
     assert sum(row["module"] == "app.api.routes.billing" for row in payload["retired_routes"]) == 15
     import_center_v1_ids = {
@@ -714,7 +714,7 @@ def test_reconciled_route_registry_remains_covered_but_not_authorization_ready()
     assert report.stale_inventory_entries == ()
     assert report.dependency_alias_bindings_missing == ()
     assert report.policy_bindings_missing == ()
-    assert report.security_review_required_count == 432
+    assert report.security_review_required_count == 430
     assert report.authorization_ready is False
 
 
@@ -964,8 +964,8 @@ def test_feedback_centre_routes_are_feature_gated_and_inventoried():
     assert len(notification_routes) == 2
     assert {row["method"] for row in notification_routes} == {"GET", "PATCH"}
     assert {row["authorization_scope"] for row in notification_routes} == {"platform_feedback_triage_grant"}
-    assert inventory["route_registration_count"] == 790
-    assert inventory["unique_method_path_count"] == 786
+    assert inventory["route_registration_count"] == 788
+    assert inventory["unique_method_path_count"] == 784
 
 
 def test_fc_p06_product_improvement_routes_are_submitter_or_grant_scoped():
@@ -984,8 +984,8 @@ def test_fc_p06_product_improvement_routes_are_submitter_or_grant_scoped():
     assert next(row for row in staff if row["method"] == "GET")["authorization_scope"] == "platform_feedback_investigate_grant"
     assert all(row["authorization_scope"] == "platform_feedback_investigate_grant+platform_feedback_manage_grant"
                for row in staff if row["method"] == "POST")
-    assert inventory["route_registration_count"] == 790
-    assert inventory["unique_method_path_count"] == 786
+    assert inventory["route_registration_count"] == 788
+    assert inventory["unique_method_path_count"] == 784
 
 
 def test_ptl_private_report_distribution_routes_keep_workspace_and_bearer_boundaries():
@@ -1109,9 +1109,9 @@ def test_mt5_bridge_inventory_tracks_the_live_connection_scoped_authentication_b
     )
     assert history["added_active_routes"] == [route_id]
     assert len(history["retired_active_routes"]) == 14
-    assert payload["route_registration_count"] == 790
-    assert payload["unique_method_path_count"] == 786
-    assert payload["retired_route_count"] == 39
+    assert payload["route_registration_count"] == 788
+    assert payload["unique_method_path_count"] == 784
+    assert payload["retired_route_count"] == 41
 
 
 def test_ptl_recipient_documentary_evidence_routes_reuse_existing_policies():
@@ -1155,5 +1155,45 @@ def test_ptl_recipient_documentary_evidence_routes_reuse_existing_policies():
     assert "get_ptl_artifact_integrity_runtime" in by_endpoint["download_ptl_recipient_identity_document"]["dependencies"]
     assert "get_ptl_artifact_integrity_runtime" in by_endpoint["post_ptl_recipient_registration_verify_documentary"]["dependencies"]
     assert inventory["router_registration_count"] == 66
-    assert inventory["route_registration_count"] == 790
-    assert inventory["unique_method_path_count"] == 786
+    assert inventory["route_registration_count"] == 788
+    assert inventory["unique_method_path_count"] == 784
+
+
+def test_ibkr_bridge_inventory_tracks_the_live_connection_scoped_authentication_boundary():
+    import json
+
+    inventory_path = BACKEND_ROOT / "app/services/authorization_v2/route_policy_inventory.json"
+    payload = json.loads(inventory_path.read_text(encoding="utf-8"))
+    route_id = "POST|/api/evidence-acquisition/ibkr-bridge|app.api.routes.evidence_acquisition.ibkr_bridge_transport"
+    matches = [row for row in payload["routes"] if row.get("route_id") == route_id]
+    assert len(matches) == 1
+    row = matches[0]
+    assert row["method"] == "POST"
+    assert row["path"] == "/api/evidence-acquisition/ibkr-bridge"
+    assert row["dependencies"] == ["get_db"]
+    assert row["security_class"] == "connection_scoped_bearer"
+    assert row["coverage_status"] == "external_contract_review_required"
+    assert row["authorization_scope"] == "connection_scoped_bearer"
+    assert row["dependency_scope"] == "workspace_provider_connection"
+    assert row["source_guards"] == ["ttl_ibkr_connection_bridge_authenticate_v1"]
+    assert row["header_aliases"] == ["Authorization"]
+
+    history = next(
+        item for item in reversed(payload["reconciliation_history"])
+        if item.get("change") == "ibkr_paired_gateway_bridge_route_reconciliation_after_founder_retirement"
+    )
+    assert history["added_active_routes"] == [route_id]
+    assert history["retired_active_routes"] == []
+    assert payload["router_registration_count"] == 66
+    assert payload["route_registration_count"] == 788
+    assert payload["unique_method_path_count"] == 784
+    assert payload["retired_route_count"] == 41
+
+    assert not [
+        item for item in payload["routes"]
+        if "/members/founder-bootstrap" in item["path"]
+    ]
+    assert len([
+        item for item in payload["retired_routes"]
+        if "/members/founder-bootstrap" in item["path"]
+    ]) == 2
