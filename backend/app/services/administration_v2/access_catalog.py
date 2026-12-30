@@ -96,6 +96,16 @@ WORKSPACE_OWNER_DOMAIN_ACCESS_BY_BASELINE: dict[str, dict[str, str]] = {
 # Workspace Owner V1/V2 profile and must never acquire owner-only markers or
 # capabilities by code reuse.
 CUSTOMER_PRE_SUBSCRIPTION_BASELINE_CODE = "customer_pre_subscription_v2"
+
+# These are the canonical, system-issued assignment baselines for active
+# workspace owners. The pre-subscription baseline remains narrower in its
+# domain matrix, but its designated owner still needs Administration governance
+# authority to manage membership and submit independently approved requests.
+WORKSPACE_OWNER_GOVERNANCE_BASELINE_CODES = frozenset({
+    *WORKSPACE_OWNER_BASELINE_CODES,
+    CUSTOMER_PRE_SUBSCRIPTION_BASELINE_CODE,
+})
+
 CUSTOMER_PRE_SUBSCRIPTION_BASELINE_DOMAIN_ACCESS: dict[str, str] = {
     definition.key.value: (
         "operating" if definition.key == TTLDomain.ADMINISTRATION else "read_only"
