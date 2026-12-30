@@ -11,7 +11,6 @@ import { isPageAccessGranted } from "../../../../lib/billing-v2-contracts";
 import { useAuth } from "../../../../components/AuthProvider";
 import { useWorkspaceTime } from "../../../../components/WorkspaceTimeProvider";
 import { formatWorkspaceDateTime } from "../../../../lib/workspace-time";
-import { getMemberGovernanceFallback } from "../../../../lib/member-governance-presentation";
 import {
   api,
   type AdministrationV2AccessLevel,
@@ -125,6 +124,14 @@ function WorkspaceMembersPageContent() {
   const [memberHistory, setMemberHistory] = useState<any | null>(null);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState<unknown>(null);
+
+  const governanceActionDisabledReason = workspaceAuthorizationError
+    ? "Authorization could not be confirmed. Refresh the page to retry."
+    : loading
+      ? "Checking governance authority…"
+      : !workspaceAuthorization?.capabilities?.includes("membership.manage")
+        ? "Membership Manage is required."
+        : "Administration: Administer is required.";
 
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
@@ -560,7 +567,7 @@ function WorkspaceMembersPageContent() {
         </header>
 
         {error ? <WorkspaceRequestFailureNotice error={error} areaLabel="Members" fallbackMessage="TTL could not complete the workspace member request. Refresh this page or contact your workspace administrator." /> : null}
-        {workspaceAuthorizationError ? <WorkspaceRequestFailureNotice error={workspaceAuthorizationError} areaLabel="workspace member authorization" fallbackMessage="TTL could not verify your effective workspace permissions. Administrative controls remain hidden until this authorization check succeeds; refresh the page to retry." /> : null}
+        {workspaceAuthorizationError ? <WorkspaceRequestFailureNotice error={workspaceAuthorizationError} areaLabel="workspace member authorization" fallbackMessage="TTL could not verify your effective workspace permissions. Governance actions remain visible but disabled until this authorization check succeeds; refresh the page to retry." /> : null}
         {notice ? <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{notice}</div> : null}
         {canProposeInvitations && !canManage ? (
           <section className="rounded-2xl border border-slate-200 bg-white px-5 py-4 text-sm leading-6 text-slate-600">
@@ -700,37 +707,57 @@ function WorkspaceMembersPageContent() {
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3"><div><div className="text-xs font-semibold uppercase tracking-wider text-slate-500">Workspace identity registry</div><h2 className="mt-1 text-xl font-semibold">Members</h2><p className="mt-1 text-sm text-slate-600">Membership status is enforced by the shared workspace authorization boundary.</p></div><span className="text-xs text-slate-500">{members.length} records</span></div>
           {loading ? <div className="py-8 text-center text-sm text-slate-500">Loading membership registry…</div> : members.length === 0 ? <div className="rounded-xl bg-slate-50 p-6 text-sm text-slate-500">No workspace members found.</div> : (
             <div className="overflow-x-auto"><table className="min-w-full text-sm"><thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500"><tr><th className="px-3 py-3">Member</th><th className="px-3 py-3">Designation / Department</th><th className="px-3 py-3">Membership</th><th className="px-3 py-3">Access profile</th><th className="px-3 py-3">Activated</th><th className="px-3 py-3">Governance</th></tr></thead><tbody>{members.map((member) => <tr key={member.membership_id} className="border-t border-slate-100 align-top"><td className="px-3 py-4"><div className="font-semibold">{member.name || "Unnamed user"}</div><div className="mt-1 text-xs text-slate-500">{member.email}</div><div className="mt-1 text-[11px] text-slate-400">User #{member.user_id} · Membership #{member.membership_id}</div></td><td className="px-3 py-4"><div>{member.organizational_designation || "—"}</div><div className="mt-1 text-xs text-slate-500">{member.department || "—"}</div></td><td className="px-3 py-4"><StatusPill value={member.membership_status} />{member.status_reason ? <div className="mt-2 max-w-[220px] text-xs text-slate-500">{member.status_reason}</div> : null}</td><td className="px-3 py-4"><div className="space-y-1">{TTL_DOMAINS.map((domain) => <div key={domain.key} className="flex min-w-[180px] items-center justify-between gap-3 text-xs"><span className="text-slate-600">{domain.label}</span><span className="font-medium">{DOMAIN_ACCESS_LEVEL_LABELS[member.access?.domain_access?.[domain.key] || "no_access"]}</span></div>)}</div></td><td className="px-3 py-4 text-xs text-slate-600">{formatDate(member.activated_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)}</td><td className="px-3 py-4">
-                  {canManage ? (
-                    <div className="flex min-w-[180px] flex-col items-start gap-2">
-                      {member.membership_status !== "revoked" ? <button type="button" disabled={saving} onClick={() => setSelectedUserId(member.user_id)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium hover:bg-slate-50">Edit identity / access</button> : null}
-                      {member.membership_status === "active" ? <button type="button" disabled={saving} onClick={() => void handleLifecycle(member, "suspended")} className="rounded-lg border border-amber-300 px-3 py-1.5 text-xs font-medium text-amber-800 hover:bg-amber-50">Suspend</button> : null}
-                      {member.membership_status === "suspended" ? <button type="button" disabled={saving} onClick={() => void handleLifecycle(member, "active")} className="rounded-lg border border-emerald-300 px-3 py-1.5 text-xs font-medium text-emerald-800 hover:bg-emerald-50">Reactivate</button> : null}
-                      {member.membership_status !== "revoked" && member.user_id !== user.id ? <button type="button" disabled={saving} onClick={() => void handleRevokeMember(member)} className="rounded-lg border border-rose-200 px-3 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-50">Revoke membership</button> : null}
-                    </div>
+                  {member.membership_status === "revoked" ? (
+                    <span className="text-xs text-slate-400">—</span>
                   ) : (
-                    <div className="min-w-[220px] max-w-[300px] space-y-2">
-                      {(() => {
-                        const state = getMemberGovernanceFallback({
-                          isLoading: loading,
-                          authorizationUnavailable: Boolean(workspaceAuthorizationError),
-                          canProposeInvitations,
-                        });
-                        const tone = state.kind === "unavailable"
-                          ? "border-amber-200 bg-amber-50 text-amber-900"
-                          : state.kind === "checking"
-                            ? "border-slate-200 bg-slate-50 text-slate-700"
-                            : "border-slate-200 bg-white text-slate-700";
-                        return (
-                          <div className={`rounded-lg border px-3 py-2 ${tone}`}>
-                            <div className="text-xs font-semibold">{state.label}</div>
-                            <p className="mt-1 text-xs leading-5">{state.description}</p>
-                            {state.kind === "unavailable" ? (
-                              <button type="button" onClick={() => void loadPage()} disabled={loading || saving} className="mt-2 text-xs font-semibold underline disabled:opacity-50">Retry authorization check</button>
-                            ) : null}
-                          </div>
-                        );
-                      })()}
-                      <div className="text-[11px] text-slate-500">Membership status: {member.membership_status.replace(/_/g, " ")}</div>
+                    <div className="flex min-w-[180px] flex-col items-start gap-2">
+                      <button
+                        type="button"
+                        disabled={saving || !canManage}
+                        title={!canManage ? governanceActionDisabledReason : undefined}
+                        onClick={() => setSelectedUserId(member.user_id)}
+                        className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        Edit identity / access
+                      </button>
+                      {member.membership_status === "active" ? (
+                        <button
+                          type="button"
+                          disabled={saving || !canManage}
+                          title={!canManage ? governanceActionDisabledReason : undefined}
+                          onClick={() => void handleLifecycle(member, "suspended")}
+                          className="rounded-lg border border-amber-300 px-3 py-1.5 text-xs font-medium text-amber-800 hover:bg-amber-50 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          Suspend
+                        </button>
+                      ) : null}
+                      {member.membership_status === "suspended" ? (
+                        <button
+                          type="button"
+                          disabled={saving || !canManage}
+                          title={!canManage ? governanceActionDisabledReason : undefined}
+                          onClick={() => void handleLifecycle(member, "active")}
+                          className="rounded-lg border border-emerald-300 px-3 py-1.5 text-xs font-medium text-emerald-800 hover:bg-emerald-50 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          Reactivate
+                        </button>
+                      ) : null}
+                      {member.user_id !== user.id ? (
+                        <button
+                          type="button"
+                          disabled={saving || !canManage}
+                          title={!canManage ? governanceActionDisabledReason : undefined}
+                          onClick={() => void handleRevokeMember(member)}
+                          className="rounded-lg border border-rose-200 px-3 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          Revoke membership
+                        </button>
+                      ) : null}
+                      {!canManage ? (
+                        <p className="max-w-[190px] text-[11px] leading-4 text-slate-500">
+                          {governanceActionDisabledReason}
+                        </p>
+                      ) : null}
                     </div>
                   )}
                 </td></tr>)}</tbody></table></div>
