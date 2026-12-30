@@ -322,6 +322,36 @@ export default function GatewayProviderConnectionNewPage() {
     ].includes(normalizedProvider);
     const isPairedIbkr = isIbkrProvider && !String(credentials.host ?? "").trim();
 
+    function updateProviderEnvironment(nextEnvironment: Environment) {
+        const previousEnvironment = configuration.environment;
+        if (nextEnvironment === previousEnvironment) return;
+
+        setConfiguration((previous) => ({
+            ...previous,
+            environment: nextEnvironment,
+        }));
+
+        if (isIbkrProvider) {
+            const previousDefaultPort = previousEnvironment === "live" ? "4001" : "4002";
+            const nextDefaultPort = nextEnvironment === "live" ? "4001" : "4002";
+            setCredentials((previous) => {
+                const currentPort = String(previous.port ?? "").trim();
+                // Switch only an empty or untouched environment default. An
+                // institution's explicitly configured non-default API port is
+                // retained when the environment selector changes.
+                if (currentPort && currentPort !== previousDefaultPort) {
+                    return previous;
+                }
+                return { ...previous, port: nextDefaultPort };
+            });
+        }
+
+        // A Gateway test is environment-specific. Never carry a Paper test
+        // result forward after the customer selects Live, or vice versa.
+        setWorkflowState("idle");
+        setTestResponse(null);
+    }
+
     function showFeedback(
         state: "idle" | "working" | "success" | "error",
         message: string,
@@ -943,13 +973,13 @@ export default function GatewayProviderConnectionNewPage() {
                             <div className="grid grid-cols-2 gap-2">
                                 <label className={"cursor-pointer rounded-lg border p-3 text-xs transition " + (configuration.environment === "demo" ? "border-blue-300 bg-blue-50" : "border-slate-200 bg-white hover:border-slate-300")}>
                                     <input type="radio" name="environment" value="demo" checked={configuration.environment === "demo"}
-                                        onChange={() => updateConfiguration({ environment: "demo" })} className="mr-2" />
+                                        onChange={() => updateProviderEnvironment("demo")} className="mr-2" />
                                     <span className="font-semibold text-slate-900">Development / demo</span>
                                     <span className="mt-1 block pl-5 text-[10px] leading-4 text-slate-500">Provider test, sandbox or paper endpoint.</span>
                                 </label>
                                 <label className={"cursor-pointer rounded-lg border p-3 text-xs transition " + (configuration.environment === "live" ? "border-blue-300 bg-blue-50" : "border-slate-200 bg-white hover:border-slate-300")}>
                                     <input type="radio" name="environment" value="live" checked={configuration.environment === "live"}
-                                        onChange={() => updateConfiguration({ environment: "live" })} className="mr-2" />
+                                        onChange={() => updateProviderEnvironment("live")} className="mr-2" />
                                     <span className="font-semibold text-slate-900">Live</span>
                                     <span className="mt-1 block pl-5 text-[10px] leading-4 text-slate-500">Production provider endpoint.</span>
                                 </label>
