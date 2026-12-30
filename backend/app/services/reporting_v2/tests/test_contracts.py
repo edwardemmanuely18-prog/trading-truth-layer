@@ -109,3 +109,51 @@ def test_report_document_rejects_sections_above_allocator_capacity(sample_docume
     with pytest.raises(ValidationError, match="at most 320 items"):
         ReportDocument.model_validate(payload)
 
+def test_allocator_source_lineage_disambiguates_same_source_id_by_exact_claim_version(sample_document):
+    from app.services.public_trust_layer_v2.services.artifact_service import _claim_scoped_source_ref
+    from app.services.reporting_v2.validation import validate_document
+
+    source_id = "TVS certificate TVS-SHARED-REFERENCE"
+    first_ref = _claim_scoped_source_ref(
+        source_id,
+        {"claim_id": 41, "claim_number": "CLM-041", "version_number": 3},
+    )
+    second_ref = _claim_scoped_source_ref(
+        source_id,
+        {"claim_id": 42, "claim_number": "CLM-042", "version_number": 1},
+    )
+
+    assert first_ref != second_ref
+    assert source_id in first_ref and source_id in second_ref
+    assert "claim CLM-041 (ID 41) version 3" in first_ref
+    assert "claim CLM-042 (ID 42) version 1" in second_ref
+
+    sources = (
+        SourceReference(
+            source_ref=first_ref,
+            source_domain="TVS",
+            object_type="CANONICAL_VERIFICATION_RESULT",
+            source_version="1",
+            source_snapshot_ref="snapshot:claim-41:v3",
+            content_sha256="a" * 64,
+            scope="Exact selected claim version",
+            relationship="VERIFICATION_REFERENCE",
+        ),
+        SourceReference(
+            source_ref=second_ref,
+            source_domain="TVS",
+            object_type="CANONICAL_VERIFICATION_RESULT",
+            source_version="1",
+            source_snapshot_ref="snapshot:claim-42:v1",
+            content_sha256="b" * 64,
+            scope="Exact selected claim version",
+            relationship="VERIFICATION_REFERENCE",
+        ),
+    )
+    lineage = sample_document.source_lineage.model_copy(update={"sources": sources})
+    document = sample_document.model_copy(update={"source_lineage": lineage})
+
+    result = validate_document(document)
+    assert result.is_valid
+    assert "DUPLICATE_SOURCE_REF" not in {issue.code for issue in result.errors}
+
