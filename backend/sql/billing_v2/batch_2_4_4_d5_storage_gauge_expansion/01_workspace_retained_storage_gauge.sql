@@ -103,7 +103,18 @@ BEGIN
   FROM public.ttl_feedback_attachments_v1 a
   WHERE a.workspace_id = p_workspace_id
     AND (
-      a.scan_status = 'QUARANTINED'
+      (
+        a.scan_status = 'QUARANTINED'
+        AND NOT EXISTS (
+          SELECT 1
+          FROM public.ttl_usage_reservations_v2 r
+          WHERE r.workspace_id = a.workspace_id
+            AND r.quota_key = 'quota.storage.bytes'
+            AND r.idempotency_key = 'feedback-attachment:' || a.attachment_id::text
+            AND r.reservation_status = 'reserved'
+            AND r.expires_at > clock_timestamp()
+        )
+      )
       -- A process may stop after the private object write but before the
       -- QUARANTINED state flush. Expired PENDING intents remain charged until
       -- the governed cleanup worker confirms deletion and marks them EXPIRED.
