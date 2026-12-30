@@ -4,7 +4,8 @@
 SELECT
   c.relrowsecurity AS rls_enabled,
   c.relforcerowsecurity AS rls_forced,
-  pg_get_constraintdef(pc.oid) AS elevated_action_constraint
+  pg_get_constraintdef(pc.oid) AS elevated_action_constraint,
+  position('verify' IN lower(pg_get_constraintdef(pc.oid))) > 0 AS verify_action_supported
 FROM pg_class c
 JOIN pg_constraint pc
   ON pc.conrelid = c.oid
@@ -22,6 +23,7 @@ FROM public.workspace_elevated_permission_grants
 WHERE action_key NOT IN ('approve','verify','publish','lock','export','administer');
 
 -- Expected:
+-- * verify_action_supported = true.
 -- * The named action constraint includes verify and all five pre-existing keys.
 -- * RLS remains enabled; its FORCE state is the pre-migration state.
 -- * invalid_elevated_action_rows = 0.
