@@ -1,4 +1,3 @@
-import Image from "next/image";
 import { notFound } from "next/navigation";
 
 interface PageProps {
@@ -191,13 +190,13 @@ export default async function PublicReportVerificationPage({ params }: PageProps
                 Public report verification QR
               </div>
               <div className="mt-3 flex flex-col items-center rounded-xl border border-slate-200 bg-white p-4">
-                <Image
+                <img
                   src={`/api/public/verify/report/${encodeURIComponent(report.report_id)}/qr`}
                   alt={`QR code linking to TTL Public Report Verification for report ${report.report_id}`}
                   width={224}
                   height={224}
-                  priority
-                  unoptimized
+                  loading="eager"
+                  decoding="async"
                   className="h-56 w-56 max-w-full object-contain"
                 />
                 <p className="mt-3 max-w-xs text-center text-xs leading-5 text-slate-600">
