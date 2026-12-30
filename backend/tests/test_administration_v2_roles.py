@@ -96,7 +96,7 @@ def test_profile_content_hash_is_stable_and_domain_order_independent():
 def test_profiles_never_embed_elevated_permission_grants():
     for profile in SYSTEM_ACCESS_PROFILE_TEMPLATES:
         assert "elevated_permissions" not in profile
-    assert set(ELEVATED_PERMISSION_RULES) == {"approve", "publish", "lock", "export", "administer"}
+    assert set(ELEVATED_PERMISSION_RULES) == {"approve", "verify", "publish", "lock", "export", "administer"}
 
 
 def test_reviewer_and_approver_profiles_are_separate_and_do_not_embed_approval_authority():
