@@ -19,6 +19,7 @@ on:
       - "backend/app/services/reports/*_report_service.py"
       - "backend/app/services/reporting_v2/renderers/**"
       - "backend/tests/test_institutional_report_framework_batch.py"
+      - "backend/tests/test_report_registry_storage_quota.py"
       - ".github/workflows/backend-institutional-reports.yml"
 
 permissions:
@@ -79,6 +80,7 @@ jobs:
         run: |
           python -m pytest -q \
             tests/test_institutional_report_framework_batch.py \
+            tests/test_report_registry_storage_quota.py \
             app/services/reporting_v2/tests/test_reportlab_allocator_renderer.py \
             app/services/reporting_v2/tests/test_pdf_renderer.py
 
