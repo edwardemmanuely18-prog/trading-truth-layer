@@ -1116,7 +1116,7 @@ export type AdministrationV2MembershipStatus = "active" | "suspended" | "revoked
 export type AdministrationV2ScopeKind =
   | "workspace" | "institution" | "fund" | "strategy" | "account"
   | "claim" | "investigation" | "record";
-export type AdministrationV2ElevatedAction = "approve" | "publish" | "lock" | "export" | "administer";
+export type AdministrationV2ElevatedAction = "approve" | "verify" | "publish" | "lock" | "export" | "administer";
 
 export type AdministrationV2EffectiveAuthorization = {
   workspace_id: number;
