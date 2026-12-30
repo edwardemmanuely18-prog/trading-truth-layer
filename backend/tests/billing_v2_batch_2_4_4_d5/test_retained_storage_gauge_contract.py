@@ -93,7 +93,9 @@ def test_migration_preserves_existing_workspace_scoped_security_definer_aggregat
     assert "CREATE OR REPLACE FUNCTION" not in apply
     assert "REVOKE ALL" not in apply
     assert "GRANT EXECUTE" not in apply
-    assert "ttl_entitlements_v22_feedback_retained_storage_bytes(integer)" in apply
+    assert "ttl_entitlements_v22_feedback_retained_storage_bytes" in apply
+    assert "p.pronargs=1" in apply
+    assert "p.proargtypes[0]='integer'::regtype" in apply
     assert "has_function_privilege('ttl_app_runtime'" in apply
     assert "p.prosecdef" in apply
     assert "DROP POLICY" not in apply.upper()
