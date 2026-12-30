@@ -134,6 +134,15 @@ BEGIN
       OR (
         a.scan_status = 'CLEAN'
         AND a.retention_state IN ('ACTIVE','LEGAL_HOLD','PURGE_PENDING')
+        AND NOT EXISTS (
+          SELECT 1
+          FROM public.ttl_usage_reservations_v2 r
+          WHERE r.workspace_id = a.workspace_id
+            AND r.quota_key = 'quota.storage.bytes'
+            AND r.idempotency_key = 'feedback-attachment:' || a.attachment_id::text
+            AND r.reservation_status = 'reserved'
+            AND r.expires_at > clock_timestamp()
+        )
       )
     );
 
