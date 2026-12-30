@@ -4,11 +4,11 @@ from app.core.db import Base
 
 
 class WorkspaceElevatedPermissionGrant(Base):
-    """Separately governed approval/publication/lock/export/administer grant."""
+    """Separately governed verification/approval/publication/lock/export/administer grant."""
     __tablename__ = "workspace_elevated_permission_grants"
     __table_args__ = (
         CheckConstraint("domain_key IN ('dashboard','evidence_acquisition','evidence_registry','claim_operations','market_environment','trust_intelligence','iis','public_trust_layer','administration')", name="ck_elevated_permission_domain"),
-        CheckConstraint("action_key IN ('approve','publish','lock','export','administer')", name="ck_elevated_permission_action"),
+        CheckConstraint("action_key IN ('approve','verify','publish','lock','export','administer')", name="ck_elevated_permission_action"),
         CheckConstraint("status IN ('pending_approval','active','rejected','revoked','expired','suspended')", name="ck_elevated_permission_status"),
         Index("ix_elevated_grants_effective", "workspace_id", "assignment_id", "domain_key", "action_key", "status"),
     )

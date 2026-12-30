@@ -11,6 +11,7 @@ function authorization(
     membership_status: "active",
     domain_access: { claim_operations: "operating" },
     elevated_actions: [
+      ["claim_operations", "verify"],
       ["claim_operations", "approve"],
       ["claim_operations", "publish"],
       ["claim_operations", "lock"],
@@ -99,7 +100,7 @@ const resourceGrant = authorization({
     access_level: "operating",
   }],
   resource_scoped_actions: [
-    ["claim_operations", "approve", "claim", "claim", "62"],
+    ["claim_operations", "verify", "claim", "claim", "62"],
   ],
 });
 assert.equal(hasClaimLifecycleAuthorization(resourceGrant, "verify", 62), true);

@@ -29,7 +29,7 @@ ScopeKind = Literal[
     "investigation",
     "record",
 ]
-ElevatedAction = Literal["approve", "publish", "lock", "export", "administer"]
+ElevatedAction = Literal["approve", "verify", "publish", "lock", "export", "administer"]
 
 
 class DomainAccessInput(BaseModel):
@@ -92,10 +92,6 @@ class WorkspaceMemberIdentityUpdate(BaseModel):
 class WorkspaceMemberLifecycleUpdate(BaseModel):
     membership_status: Literal["active", "suspended", "revoked"]
     reason: str | None = Field(default=None, max_length=2000)
-
-
-class FounderAuthorityBootstrapInput(BaseModel):
-    reason: str = Field(min_length=10, max_length=2000)
 
 
 class WorkspaceMemberAccessReplace(BaseModel):

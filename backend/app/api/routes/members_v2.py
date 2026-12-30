@@ -7,8 +7,6 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
 from datetime import datetime, timezone
-from hashlib import sha256
-import json
 from secrets import token_hex
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
@@ -32,12 +30,10 @@ from app.models.workspace_member_access_assignment import WorkspaceMemberAccessA
 from app.models.workspace_domain_access_grant import WorkspaceDomainAccessGrant
 from app.models.workspace_elevated_permission_grant import WorkspaceElevatedPermissionGrant
 from app.models.workspace_access_scope_assignment import WorkspaceAccessScopeAssignment
-from app.models.workspace_founder_bootstrap import WorkspaceFounderBootstrap
 from app.schemas.administration_v2_members import (
     WorkspaceMemberAccessReplace,
     WorkspaceMemberIdentityUpdate,
     WorkspaceMemberLifecycleUpdate,
-    FounderAuthorityBootstrapInput,
     WorkspaceMemberElevatedPermissionRequest,
 )
 from app.services.administration_v2.membership_lifecycle import (
@@ -52,7 +48,6 @@ from app.services.administration_v2.membership_lifecycle import (
     normalize_domain_access,
 )
 from app.services.authorization_v2.capabilities import MEMBERSHIP_MANAGE, MEMBERSHIP_READ
-from app.services.authorization_v2.member_access_resolver import founder_bootstrap_schema_ready
 from app.services.administration_v2.access_catalog import (
     CUSTOMER_PRE_SUBSCRIPTION_BASELINE_CODE,
     DOMAIN_KEYS,
@@ -112,47 +107,6 @@ def _protect_owner_baseline(db: Session, membership: WorkspaceMembership, *, ope
     """
     assignment = get_active_assignment(db, membership.id)
     _reject_system_access_baseline_replacement(assignment, operation=operation)
-
-
-def _founder_bootstrap_status(db: Session, access: V2WorkspaceAuthorization) -> dict:
-    assignment = get_active_assignment(db, access.membership.id)
-    eligible = bool(
-        str(access.membership.membership_status or "").lower() == "active"
-        and str(access.membership.role or "").strip().lower() == "owner"
-        and assignment is not None
-        and str(getattr(assignment, "baseline_code", "") or "").lower() == WORKSPACE_OWNER_BASELINE_CODE
-        and int(assignment.id) == int(access.effective_access.assignment_id)
-    )
-    if not founder_bootstrap_schema_ready(db):
-        return {
-            "workspace_id": int(access.workspace_id),
-            "eligible": False,
-            "completed": False,
-            "bootstrap_id": None,
-            "bootstrap_created_at": None,
-            "assignment_id": int(assignment.id) if assignment is not None else None,
-            "assignment_version": int(assignment.assignment_version) if assignment is not None else None,
-            "baseline_code": getattr(assignment, "baseline_code", None) if assignment is not None else None,
-            "schema_ready": False,
-            "status": "PENDING_DATABASE_INTEGRATION",
-        }
-    completed = db.query(WorkspaceFounderBootstrap).filter(
-        WorkspaceFounderBootstrap.workspace_id == access.workspace_id
-    ).first()
-    if completed is not None and int(completed.founder_user_id) != int(access.user_id):
-        eligible = False
-    return {
-        "workspace_id": int(access.workspace_id),
-        "eligible": bool(eligible and completed is None),
-        "completed": completed is not None,
-        "bootstrap_id": int(completed.id) if completed is not None else None,
-        "bootstrap_created_at": completed.created_at.isoformat() if completed and completed.created_at else None,
-        "assignment_id": int(assignment.id) if assignment is not None else None,
-        "assignment_version": int(assignment.assignment_version) if assignment is not None else None,
-        "baseline_code": getattr(assignment, "baseline_code", None) if assignment is not None else None,
-        "schema_ready": True,
-        "status": "READY",
-    }
 
 
 def _match_workspace(workspace_id: int, access: V2WorkspaceAuthorization) -> None:
@@ -277,244 +231,6 @@ def get_my_workspace_authorization_v2(
         ],
         "resource_scoped_actions": [list(item) for item in sorted(effective.resource_scoped_actions)],
         "capabilities": sorted(effective.capabilities),
-    }
-
-
-@router.get("/workspaces/{workspace_id}/members/founder-bootstrap/status")
-def get_founder_bootstrap_status_v2(
-    workspace_id: int,
-    db: Session = Depends(get_db),
-    access: V2WorkspaceAuthorization = Depends(
-        require_v2_capability_and_optional_mapped_entitlement(
-            MEMBERSHIP_MANAGE,
-            "feature.administration.page.members.access",
-            "subdomain",
-            "administration:members",
-        )
-    ),
-):
-    _match_workspace(workspace_id, access)
-    return _founder_bootstrap_status(db, access)
-
-
-@router.post("/workspaces/{workspace_id}/members/founder-bootstrap", status_code=201)
-def bootstrap_workspace_founder_authority_v2(
-    workspace_id: int,
-    payload: FounderAuthorityBootstrapInput,
-    db: Session = Depends(get_db),
-    access: V2WorkspaceAuthorization = Depends(
-        require_v2_capability_and_optional_mapped_entitlement(
-            MEMBERSHIP_MANAGE,
-            "feature.administration.page.members.access",
-            "subdomain",
-            "administration:members",
-        )
-    ),
-):
-    """One-time, workspace-local provisioning for the designated V2 owner.
-
-    This is the only self-provisioning exception. It requires the canonical
-    active owner baseline and never retires or rewrites that base assignment.
-    Ordinary member elevated requests remain independently approved.
-    """
-    _match_workspace(workspace_id, access)
-    if not founder_bootstrap_schema_ready(db):
-        raise HTTPException(
-            status_code=503,
-            detail={
-                "code": "founder_bootstrap_schema_not_ready",
-                "message": "Founder authority bootstrap is unavailable until the approved Phase 1A database integration is completed.",
-            },
-        )
-    reason = str(payload.reason or "").strip()
-    if len(reason) < 10:
-        raise HTTPException(status_code=422, detail="Founder bootstrap requires an auditable reason of at least 10 characters.")
-
-    workspace = db.query(Workspace).filter(Workspace.id == workspace_id).with_for_update().first()
-    if workspace is None:
-        raise HTTPException(status_code=404, detail="Workspace not found.")
-    membership = (
-        db.query(WorkspaceMembership)
-        .filter(
-            WorkspaceMembership.id == access.membership.id,
-            WorkspaceMembership.workspace_id == workspace_id,
-            WorkspaceMembership.user_id == access.user_id,
-        )
-        .with_for_update()
-        .first()
-    )
-    if (
-        membership is None
-        or str(membership.membership_status or "").lower() != "active"
-        or str(membership.role or "").strip().lower() != "owner"
-    ):
-        raise HTTPException(status_code=403, detail="Founder bootstrap is restricted to the active designated owner of this workspace.")
-
-    assignment = (
-        db.query(WorkspaceMemberAccessAssignment)
-        .filter(
-            WorkspaceMemberAccessAssignment.id == access.effective_access.assignment_id,
-            WorkspaceMemberAccessAssignment.workspace_id == workspace_id,
-            WorkspaceMemberAccessAssignment.membership_id == membership.id,
-            WorkspaceMemberAccessAssignment.status == "active",
-        )
-        .with_for_update()
-        .first()
-    )
-    if (
-        assignment is None
-        or str(assignment.baseline_code or "").strip().lower() != WORKSPACE_OWNER_BASELINE_CODE
-        or int(assignment.assignment_version) != int(access.effective_access.assignment_version)
-    ):
-        raise HTTPException(status_code=409, detail="The canonical Workspace Owner V2 assignment could not be verified; no bootstrap was performed.")
-
-    existing = db.query(WorkspaceFounderBootstrap).filter(
-        WorkspaceFounderBootstrap.workspace_id == workspace_id
-    ).first()
-    if existing is not None:
-        raise HTTPException(status_code=409, detail="Founder authority has already been bootstrapped for this workspace.")
-
-    # Keep application timestamps aligned with PostgreSQL RLS predicates.
-    # PostgreSQL now() is transaction_timestamp(), fixed when this request's
-    # transaction began in the V2 authorization dependency. A later Python
-    # wall-clock timestamp can compare greater than that value and fail the
-    # founder-grant INSERT WITH CHECK.
-    now = db.execute(text("SELECT transaction_timestamp()")).scalar_one()
-    if assignment.starts_at and (assignment.starts_at.replace(tzinfo=assignment.starts_at.tzinfo or timezone.utc) > now):
-        raise HTTPException(status_code=409, detail="The owner baseline assignment is not yet effective.")
-    if assignment.expires_at and (assignment.expires_at.replace(tzinfo=assignment.expires_at.tzinfo or timezone.utc) <= now):
-        raise HTTPException(status_code=409, detail="The owner baseline assignment has expired.")
-
-    # Require an intact full 9-domain Operating owner matrix with domain-bound workspace scopes.
-    scopes = (
-        db.query(WorkspaceAccessScopeAssignment)
-        .filter(
-            WorkspaceAccessScopeAssignment.assignment_id == assignment.id,
-            WorkspaceAccessScopeAssignment.workspace_id == workspace_id,
-            WorkspaceAccessScopeAssignment.scope_kind == "workspace",
-        )
-        .all()
-    )
-    scope_by_domain = {str(row.domain_key): row for row in scopes if row.domain_key}
-    base_grants = (
-        db.query(WorkspaceDomainAccessGrant)
-        .filter(
-            WorkspaceDomainAccessGrant.assignment_id == assignment.id,
-            WorkspaceDomainAccessGrant.workspace_id == workspace_id,
-            WorkspaceDomainAccessGrant.status == "active",
-        )
-        .all()
-    )
-    by_domain = {str(row.domain_key): row for row in base_grants}
-    domains = set(ELEVATED_PERMISSION_DOMAIN_ACTIONS.keys())
-    if (
-        len(scopes) != 9 or len(base_grants) != 9
-        or len(scope_by_domain) != 9 or len(by_domain) != 9
-        or set(scope_by_domain) != domains or set(by_domain) != domains
-    ):
-        raise HTTPException(status_code=409, detail="The owner baseline must contain exactly one workspace scope and one active base grant for each of the nine domains, with no duplicate or resource-only rows.")
-    for domain in sorted(domains):
-        scope = scope_by_domain[domain]
-        grant = by_domain[domain]
-        if (
-            int(grant.scope_assignment_id) != int(scope.id)
-            or str(grant.access_level).lower() != "operating"
-            or not (grant.expires_at is None or grant.expires_at.replace(tzinfo=grant.expires_at.tzinfo or timezone.utc) > now)
-            or not (scope.effective_at is None or scope.effective_at.replace(tzinfo=scope.effective_at.tzinfo or timezone.utc) <= now)
-            or not (scope.expires_at is None or scope.expires_at.replace(tzinfo=scope.expires_at.tzinfo or timezone.utc) > now)
-        ):
-            raise HTTPException(status_code=409, detail=f"Owner baseline invariant failed for domain '{domain}'.")
-
-    manifest = [
-        {"domain": domain, "action": action}
-        for domain in sorted(ELEVATED_PERMISSION_DOMAIN_ACTIONS)
-        for action in sorted(ELEVATED_PERMISSION_DOMAIN_ACTIONS[domain])
-    ]
-    manifest_json = json.dumps(manifest, sort_keys=True, separators=(",", ":"))
-    manifest_digest = sha256(manifest_json.encode("utf-8")).hexdigest()
-    bootstrap_key = token_hex(32)
-    row = WorkspaceFounderBootstrap(
-        bootstrap_key=bootstrap_key,
-        workspace_id=workspace_id,
-        membership_id=membership.id,
-        founder_user_id=access.user_id,
-        assignment_id=assignment.id,
-        assignment_version=assignment.assignment_version,
-        permission_manifest_json=manifest_json,
-        permission_manifest_sha256=manifest_digest,
-        reason=reason,
-        created_by_user_id=access.user_id,
-    )
-    try:
-        db.add(row)
-        db.flush()
-        created_grants = []
-        for item in manifest:
-            domain, action = item["domain"], item["action"]
-            created = WorkspaceElevatedPermissionGrant(
-                grant_key=token_hex(24),
-                assignment_id=assignment.id,
-                workspace_id=workspace_id,
-                domain_key=domain,
-                action_key=action,
-                scope_assignment_id=scope_by_domain[domain].id,
-                founder_bootstrap_id=row.id,
-                status="active",
-                requested_by_user_id=access.user_id,
-                granted_by_user_id=access.user_id,
-                approved_by_user_id=None,
-                decided_by_user_id=access.user_id,
-                decided_at=now,
-                effective_at=now,
-                reason=reason,
-                decision_reason=f"founder_bootstrap_v1:{bootstrap_key}:one-time founder authority bootstrap",
-                expires_at=None,
-            )
-            db.add(created)
-            created_grants.append(created)
-        log_audit_event(
-            db,
-            event_type="workspace_founder_authority_bootstrapped",
-            entity_type="workspace_founder_bootstrap",
-            entity_id=str(row.id),
-            actor_id=str(access.user_id),
-            workspace_id=str(workspace_id),
-            new_state={
-                "bootstrap_id": int(row.id),
-                "bootstrap_key": bootstrap_key,
-                "membership_id": int(membership.id),
-                "founder_user_id": int(access.user_id),
-                "assignment_id": int(assignment.id),
-                "assignment_version": int(assignment.assignment_version),
-                "baseline_code": assignment.baseline_code,
-                "permission_manifest_sha256": manifest_digest,
-                "permission_count": len(manifest),
-            },
-            metadata={"source": "founder_bootstrap_v1", "reason": reason},
-            commit=False,
-        )
-        db.commit()
-    except IntegrityError as exc:
-        db.rollback()
-        raise HTTPException(status_code=409, detail="Founder bootstrap already exists or conflicts with the current workspace state.") from exc
-    except Exception:
-        db.rollback()
-        raise
-
-    return {
-        "workspace_id": workspace_id,
-        "bootstrap_id": int(row.id),
-        "founder_user_id": int(access.user_id),
-        "membership_id": int(membership.id),
-        "assignment_id": int(assignment.id),
-        "assignment_version": int(assignment.assignment_version),
-        "baseline_code": assignment.baseline_code,
-        "permissions_granted": manifest,
-        "permission_count": len(manifest),
-        "permission_manifest_sha256": manifest_digest,
-        "created_at": row.created_at.isoformat() if row.created_at else now.isoformat(),
-        "assignment_preserved": True,
-        "independent_approval_policy_unchanged": True,
     }
 
 

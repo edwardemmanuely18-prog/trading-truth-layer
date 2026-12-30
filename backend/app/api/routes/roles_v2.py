@@ -65,7 +65,7 @@ from app.models.workspace_member_access_assignment import WorkspaceMemberAccessA
 from app.models.workspace_membership import WorkspaceMembership
 from app.models.workspace_access_scope_assignment import WorkspaceAccessScopeAssignment
 from app.models.workspace_domain_access_grant import WorkspaceDomainAccessGrant
-from app.services.administration_v2.access_catalog import ELEVATED_PERMISSION_DOMAIN_ACTIONS, SYSTEM_ACCESS_BASELINE_CODES, require_valid_elevated_permission
+from app.services.administration_v2.access_catalog import ELEVATED_PERMISSION_DOMAIN_ACTIONS, SYSTEM_ACCESS_BASELINE_CODES, require_valid_elevated_permission, require_supported_stored_elevated_permission
 
 router = APIRouter(tags=["administration-v2-roles"])
 
@@ -324,7 +324,7 @@ def _elevated_grant_for_decision(db: Session, workspace_id: int, grant_id: int):
         raise HTTPException(status_code=404, detail="Elevated permission request not found for an active workspace member.")
     grant, assignment, membership = row
     try:
-        require_valid_elevated_permission(grant.domain_key, grant.action_key)
+        require_supported_stored_elevated_permission(grant.domain_key, grant.action_key)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail="The stored elevated permission domain/action pair is not supported by the current V2 catalogue.") from exc
     if membership.membership_status != "active" or assignment.status != "active":

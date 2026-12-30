@@ -1,15 +1,15 @@
-"""Product-wide regression contracts for founder bootstrap catalog reconciliation."""
+"""Regression contracts for the retired founder bootstrap and claim lifecycle governance."""
 from __future__ import annotations
 
 import ast
 import hashlib
 import json
-import re
 from pathlib import Path
 
 BACKEND = Path(__file__).resolve().parents[1]
 APP = BACKEND / "app"
 SQL = BACKEND / "sql" / "phase1ab"
+FRONTEND = BACKEND.parent / "frontend"
 
 
 def _tree(relative: str) -> ast.Module:
@@ -38,11 +38,10 @@ def _catalog() -> dict[str, set[str]]:
 
 
 def _canonical_manifest() -> tuple[str, str]:
-    matrix = _catalog()
     manifest = [
         {"domain": domain, "action": action}
-        for domain in sorted(matrix)
-        for action in sorted(matrix[domain])
+        for domain, actions in sorted(_catalog().items())
+        for action in sorted(actions)
     ]
     canonical = json.dumps(manifest, sort_keys=True, separators=(",", ":"))
     return canonical, hashlib.sha256(canonical.encode("utf-8")).hexdigest()
@@ -51,90 +50,158 @@ def _canonical_manifest() -> tuple[str, str]:
 def test_current_catalog_has_22_pairs_and_expected_digest():
     canonical, digest = _canonical_manifest()
     manifest = json.loads(canonical)
-
     assert len(manifest) == 22
-    assert digest == "088203f5b9941f6dfb8f424c5b0a75f9fb00b650d73b28edef1acf47b88c22ab"
-    assert {"domain": "public_trust_layer", "action": "administer"} in manifest
-    assert {"domain": "public_trust_layer", "action": "approve"} in manifest
+    assert digest == "9581e3e2965e7fd0d8cacd4cbd810ee9cdfba262ffd743a01c93fb2bf975ba42"
+    assert {"domain": "claim_operations", "action": "approve"} not in manifest
+    assert {"domain": "claim_operations", "action": "verify"} in manifest
+    assert {"domain": "claim_operations", "action": "publish"} in manifest
+    assert {"domain": "claim_operations", "action": "lock"} in manifest
 
 
-def test_seed_migration_pins_the_current_manifest_without_stale_digest():
-    canonical, digest = _canonical_manifest()
+def test_fresh_install_sql_does_not_enable_founder_bootstrap_creation():
     seed = (SQL / "01_apply_founder_bootstrap_v2.sql").read_text(encoding="utf-8")
-
-    assert canonical in seed
-    assert digest in seed
-    assert "177b7eceabb1202d4c04c345e78d4e348cec333f65a769c8dcb2bf17eb78f4c0" not in seed
-
-
-def test_forward_reconciliation_updates_both_runtime_insert_policies():
-    canonical, digest = _canonical_manifest()
-    apply = (SQL / "04_founder_bootstrap_catalog_v3_apply.sql").read_text(encoding="utf-8")
-
-    assert canonical in apply
-    assert digest in apply
-    assert "ttl_phase1ab_founder_bootstrap_insert_v2" in apply
-    assert "ttl_c28_workspace_elevated_permission_grants_i" in apply
-    assert "DROP POLICY IF EXISTS" in apply
-    assert "CREATE POLICY" in apply
-    assert "ENABLE ROW LEVEL SECURITY" not in apply
-    assert "DISABLE ROW LEVEL SECURITY" not in apply
-    assert "UPDATE public.workspace_founder_bootstraps_v2" not in apply
-    assert "DELETE FROM public.workspace_founder_bootstraps_v2" not in apply
-    assert "UPDATE public.workspace_elevated_permission_grants" not in apply
-    assert "DELETE FROM public.workspace_elevated_permission_grants" not in apply
+    assert "CREATE POLICY ttl_phase1ab_founder_bootstrap_insert_v2" not in seed
+    assert "GRANT SELECT, INSERT ON TABLE public.workspace_founder_bootstraps_v2 TO ttl_app_runtime" not in seed
+    assert "GRANT SELECT ON TABLE public.workspace_founder_bootstraps_v2 TO ttl_app_runtime" in seed
+    assert "REVOKE ALL PRIVILEGES ON SEQUENCE public.workspace_founder_bootstraps_v2_id_seq FROM ttl_app_runtime" in seed
+    assert "trg_ttl_phase1ab_founder_bootstrap_immutable_v2" in seed
 
 
-def test_forward_migration_is_guarded_and_has_read_only_preflight_postcheck():
+def test_preflight_distinguishes_the_verify_catalogue_from_historical_approve_manifest():
     preflight = (SQL / "03_founder_bootstrap_catalog_v3_preflight_read_only.sql").read_text(encoding="utf-8")
-    apply = (SQL / "04_founder_bootstrap_catalog_v3_apply.sql").read_text(encoding="utf-8")
-    postcheck = (SQL / "05_founder_bootstrap_catalog_v3_postcheck_read_only.sql").read_text(encoding="utf-8")
-
-    assert "SELECT" in preflight
-    preflight_sql = "\\n".join(line.split("--", 1)[0] for line in preflight.splitlines())
-    assert not re.search(r"\\b(CREATE|ALTER|DROP|INSERT|UPDATE|DELETE|GRANT|REVOKE)\\b", preflight_sql, re.I)
-    assert "FOUNDER_BOOTSTRAP_POLICY_HAS_UNRECOGNIZED_MANIFEST" in apply
-    assert "ELEVATED_GRANT_POLICY_HAS_UNRECOGNIZED_MANIFEST" in apply
-    assert "current_manifest_digest_present" in postcheck
-    assert "legacy_manifest_digest_present" in postcheck
-    assert not re.search(r"\b(workspace_id|membership_id|founder_user_id)\s*=\s*[0-9]+\b", apply)
+    assert "9581e3e2965e7fd0d8cacd4cbd810ee9cdfba262ffd743a01c93fb2bf975ba42" in preflight
+    assert "CURRENT_22_PAIR_POLICY_VERIFY" in preflight
+    assert "088203f5b9941f6dfb8f424c5b0a75f9fb00b650d73b28edef1acf47b88c22ab" in preflight
+    assert "HISTORICAL_22_PAIR_POLICY_LEGACY_APPROVE" in preflight
 
 
-def test_bootstrap_is_workspace_local_once_only_and_owner_v2_only():
-    tree = _tree("api/routes/members_v2.py")
-    status = ast.unparse(_function(tree, "_founder_bootstrap_status"))
-    bootstrap = ast.unparse(_function(tree, "bootstrap_workspace_founder_authority_v2"))
-    model = (APP / "models" / "workspace_founder_bootstrap.py").read_text(encoding="utf-8")
-
-    assert "WorkspaceFounderBootstrap.workspace_id == access.workspace_id" in status
-    assert "WorkspaceFounderBootstrap.workspace_id == workspace_id" in bootstrap
-    assert "WORKSPACE_OWNER_BASELINE_CODE" in bootstrap
-    assert "workspace_id" in bootstrap
-    assert "existing" in bootstrap and "already been bootstrapped" in bootstrap
-    assert "with_for_update" in bootstrap
-    assert "permission_manifest_sha256" in bootstrap
-    assert "founder_bootstrap_id" in bootstrap
-    assert "retire_assignment(" not in bootstrap
-    assert "independent_approval_policy_unchanged" in bootstrap
-    assert "UniqueConstraint" in model or "unique=True" in model
-
-
-def test_normal_approval_remains_independent_and_bootstrap_provenance_scoped():
-    resolver = ast.unparse(_tree("services/authorization_v2/member_access_resolver.py"))
-    assert "int(approved_by) != int(requested_by)" in resolver
-    assert "int(granted_by) == int(approved_by)" in resolver
-    assert "int(decided_by) == int(approved_by)" in resolver
-    assert "_bootstrap_manifest_contains" in resolver
-    assert "int(getattr(bootstrap, 'workspace_id', 0) or 0) == int(workspace_id)" in resolver
-    assert "int(getattr(bootstrap, 'membership_id', 0) or 0) == int(membership.id)" in resolver
-    assert "int(getattr(bootstrap, 'assignment_id', 0) or 0) == int(assignment.id)" in resolver
-    assert "int(getattr(bootstrap, 'assignment_version', 0) or 0) == int(getattr(assignment, 'assignment_version', 0) or 0)" in resolver
+def test_forward_retirement_is_non_destructive_and_closes_bootstrap_insert():
+    migration = (SQL / "06_retire_founder_bootstrap_preserve_history_v1.sql").read_text(encoding="utf-8")
+    assert "DROP POLICY IF EXISTS ttl_phase1ab_founder_bootstrap_insert_v2" in migration
+    assert "REVOKE INSERT, UPDATE, DELETE ON TABLE public.workspace_founder_bootstraps_v2 FROM ttl_app_runtime" in migration
+    assert "GRANT SELECT ON TABLE public.workspace_founder_bootstraps_v2 TO ttl_app_runtime" in migration
+    assert "DROP POLICY IF EXISTS ttl_c28_workspace_elevated_permission_grants_i" in migration
+    assert "status = 'pending_approval'" in migration
+    assert "founder_bootstrap_id IS NULL" in migration
+    assert "requested_by_user_id = NULLIF(current_setting('ttl.user_id', true), '')::integer" in migration
+    assert "approved_by_user_id IS NULL" in migration
+    assert "UPDATE public.workspace_founder_bootstraps_v2" not in migration
+    assert "DELETE FROM public.workspace_founder_bootstraps_v2" not in migration
+    assert "UPDATE public.workspace_elevated_permission_grants" not in migration
+    assert "DELETE FROM public.workspace_elevated_permission_grants" not in migration
+    assert "ENABLE ROW LEVEL SECURITY" not in migration
+    assert "DISABLE ROW LEVEL SECURITY" not in migration
 
 
-def test_claim_lifecycle_routes_still_require_base_resource_and_separate_action():
+def test_verify_elevated_action_migration_is_forward_only_and_preserves_existing_grants():
+    migration = (SQL / "08_claim_verify_elevated_action_v1.sql").read_text(encoding="utf-8")
+    postcheck = (SQL / "09_claim_verify_elevated_action_postcheck_read_only.sql").read_text(encoding="utf-8")
+    assert "CHECK (action_key IN ('approve','verify','publish','lock','export','administer'))" in migration
+    assert "LOCK TABLE public.workspace_elevated_permission_grants IN SHARE ROW EXCLUSIVE MODE" in migration
+    assert "NOT VALID" in migration and "VALIDATE CONSTRAINT ck_elevated_permission_action" in migration
+    assert "UPDATE public.workspace_elevated_permission_grants" not in migration
+    assert "DELETE FROM public.workspace_elevated_permission_grants" not in migration
+    assert "relrowsecurity" in migration and "relforcerowsecurity" in migration
+    assert "verify_action_supported" in postcheck
+    assert "invalid_elevated_action_rows" in postcheck
+    assert "UPDATE" not in postcheck and "DELETE" not in postcheck
+
+
+def test_legacy_claim_approve_insert_guard_is_restrictive_and_non_destructive():
+    migration = (SQL / "10_claim_verify_legacy_approve_insert_guard_v1.sql").read_text(encoding="utf-8")
+    postcheck = (SQL / "11_claim_verify_legacy_approve_insert_guard_postcheck_read_only.sql").read_text(encoding="utf-8")
+    assert "AS RESTRICTIVE" in migration
+    assert "FOR INSERT TO ttl_app_runtime" in migration
+    assert "domain_key = 'claim_operations'" in migration
+    assert "action_key = 'approve'" in migration
+    assert "NOT (" in migration
+    assert "CREATE POLICY ttl_claim_verify_legacy_approve_insert_guard_v1" in migration
+    assert "DROP POLICY" not in migration
+    assert "UPDATE public.workspace_elevated_permission_grants" not in migration
+    assert "DELETE FROM public.workspace_elevated_permission_grants" not in migration
+    assert "RLS remains enabled" in migration
+    assert "RESTRICTIVE" in postcheck
+    assert "historical_claim_approve_rows_preserved" in postcheck
+    assert "UPDATE" not in postcheck and "DELETE" not in postcheck
+
+
+def test_elevated_grant_update_state_machine_guard_is_least_privilege_and_preserves_history():
+    migration = (SQL / "12_elevated_permission_update_state_machine_guard_v1.sql").read_text(encoding="utf-8")
+    postcheck = (SQL / "13_elevated_permission_update_state_machine_guard_postcheck_read_only.sql").read_text(encoding="utf-8")
+    assert "SECURITY DEFINER" in migration
+    assert "SET search_path TO pg_catalog, public" in migration
+    assert "CREATE TRIGGER trg_ttl_elevated_permission_update_guard_v1" in migration
+    assert "ELEVATED_PERMISSION_APPROVAL_NOT_AUTHORIZED_OR_NOT_INDEPENDENT" in migration
+    assert "ELEVATED_PERMISSION_REJECTION_NOT_AUTHORIZED_OR_NOT_INDEPENDENT" in migration
+    assert "ELEVATED_PERMISSION_SUSPENSION_REQUIRES_GOVERNED_MEMBERSHIP_LIFECYCLE" in migration
+    assert "ELEVATED_PERMISSION_REACTIVATION_REQUIRES_GOVERNED_MEMBERSHIP_LIFECYCLE" in migration
+    assert "ELEVATED_PERMISSION_RETIREMENT_MUST_PRESERVE_DECISION_HISTORY" in migration
+    assert "ELEVATED_PERMISSION_REVOCATION_NOT_AUTHORIZED" in migration
+    assert "ELEVATED_PERMISSION_STATUS_TRANSITION_NOT_SUPPORTED" in migration
+    assert "NEW.founder_bootstrap_id IS DISTINCT FROM OLD.founder_bootstrap_id" in migration
+    assert "OLD.founder_bootstrap_id IS NOT NULL" in migration
+    assert "v_admin_profile_authorized" in migration
+    assert "v_administer_authorized" in migration
+    assert "REVOKE UPDATE ON TABLE public.workspace_elevated_permission_grants FROM ttl_app_runtime" in migration
+    assert "GRANT UPDATE (" in migration
+    assert "grant_key," not in migration.split("GRANT UPDATE (", 1)[1]
+    assert "runtime_can_call_trigger_function_directly" in postcheck
+    assert "bootstrap_history_rows" in postcheck
+    assert "historical_claim_approve_rows" in postcheck
+    postcheck_sql = "\\n".join(line.split("--", 1)[0] for line in postcheck.splitlines())
+    assert "UPDATE " not in postcheck_sql and "DELETE " not in postcheck_sql
+
+
+def test_retirement_postcheck_is_read_only_and_preserves_history_visibility():
+    postcheck = (SQL / "07_retire_founder_bootstrap_postcheck_read_only.sql").read_text(encoding="utf-8")
+    sql_only = "\n".join(line.split("--", 1)[0] for line in postcheck.splitlines())
+    assert "SELECT" in sql_only
+    assert "workspace_founder_bootstraps_v2" in sql_only
+    assert "permission_manifest_sha256" in sql_only
+    assert "information_schema.role_table_grants" in sql_only
+
+
+def test_bootstrap_member_api_schema_client_and_ui_are_removed():
+    routes = _tree("api/routes/members_v2.py")
+    route_names = {
+        node.name for node in ast.walk(routes)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
+    assert "_founder_bootstrap_status" not in route_names
+    assert "get_founder_bootstrap_status_v2" not in route_names
+    assert "bootstrap_workspace_founder_authority_v2" not in route_names
+
+    schema = (APP / "schemas" / "administration_v2_members.py").read_text(encoding="utf-8")
+    api = (FRONTEND / "src/lib/api.ts").read_text(encoding="utf-8")
+    members = (FRONTEND / "src/app/workspace/[workspaceId]/members/page.tsx").read_text(encoding="utf-8")
+    assert "FounderAuthorityBootstrapInput" not in schema
+    assert "getFounderBootstrapStatusV2" not in api
+    assert "bootstrapFounderAuthorityV2" not in api
+    assert "founderBootstrapStatus" not in members
+    assert "One-time founder authority bootstrap" not in members
+    assert "Bootstrap founder authority once" not in members
+
+
+def test_normal_elevated_request_and_independent_approval_remain_governed():
+    routes = _tree("api/routes/members_v2.py")
+    roles = _tree("api/routes/roles_v2.py")
+    request = ast.unparse(_function(routes, "request_workspace_member_elevated_permission_v2"))
+    approve = ast.unparse(_function(roles, "approve_workspace_elevated_permission"))
+    reject = ast.unparse(_function(roles, "reject_workspace_elevated_permission"))
+    assert "pending_approval" in request
+    assert "approved_by_user_id=None" in request
+    assert "workspace_elevated_permission_requested" in request
+    assert "_require_workspace_administrator_decision_authority" in approve
+    assert "_reject_self_or_beneficiary_decision" in approve
+    assert "_record_elevated_permission_decision_audit" in approve
+    assert "_require_workspace_administrator_decision_authority" in reject
+    assert "_reject_self_or_beneficiary_decision" in reject
+
+
+def test_claim_lifecycle_routes_require_base_resource_and_action_permissions():
     tree = _tree("api/routes/claim_operations_v2.py")
     for name, elevated in (
-        ("verify_ucs_claim", "_CLAIM_APPROVE_ACTION"),
+        ("verify_ucs_claim", "_CLAIM_VERIFY_ACTION"),
         ("publish_ucs_claim", "_CLAIM_PUBLISH_ACTION"),
         ("lock_ucs_claim", "_CLAIM_LOCK_ACTION"),
     ):
@@ -142,8 +209,3 @@ def test_claim_lifecycle_routes_still_require_base_resource_and_separate_action(
         assert "_MANAGE_CLAIM_OPERATIONS_ACCESS" in source
         assert "_CLAIM_RESOURCE_OPERATING_ACCESS" in source
         assert elevated in source
-
-
-# Product-wide acceptance regression suite is intentionally workspace-agnostic.
-# Live Neon acceptance validates RLS using ttl_app_runtime in a rollback-only
-# transaction; no user/workspace grant is persisted by that simulation.
