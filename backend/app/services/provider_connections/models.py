@@ -27,11 +27,49 @@ class RuntimeConnection:
     @property
     def id(self)->str:return self.connection.id
 class DesktopConnectionCreateResponse(BaseModel):
-    id:str; provider:str; connection_name:str; status:str; synchronization_profile:str; created_at:datetime; bridge_required:bool=False; bridge_pairing_state:str="not_applicable"; bridge_name:str|None=None; bridge_version:str|None=None; bridge_download_url:str|None=None; bridge_endpoint:str|None=None; bridge_pairing_token:str|None=None
+    id: str
+    provider: str
+    connection_name: str
+    status: str
+    synchronization_profile: str
+    created_at: datetime
+    bridge_required: bool = False
+    bridge_mode: str | None = None
+    bridge_pairing_state: str = "not_applicable"
+    bridge_name: str | None = None
+    bridge_version: str | None = None
+    bridge_download_url: str | None = None
+    bridge_endpoint: str | None = None
+    local_port: int | None = None
+    client_id: int | None = None
+    bridge_pairing_token: str | None = None
 class ProviderConnectionStatisticsResponse(BaseModel):
     synchronization_count:int; successful_synchronizations:int; failed_synchronizations:int; evidence_packages:int; last_synchronization:datetime|None
 class ProviderConnectionDetailResponse(BaseModel):
-    id:str; workspace_id:int; connection_name:str; provider:str; engine:str; environment:str; status:str; health:str; verified:bool; connected:bool; created_at:datetime; updated_at:datetime; statistics:ProviderConnectionStatisticsResponse; provider_source_context_id:str|None=None; bridge_required:bool=False; bridge_mode:str|None=None; bridge_name:str|None=None; bridge_version:str|None=None; bridge_pairing_state:str="not_applicable"; desktop_agent_binding:dict[str,Any]|None=None
+    id: str
+    workspace_id: int
+    connection_name: str
+    provider: str
+    engine: str
+    environment: str
+    status: str
+    health: str
+    verified: bool
+    connected: bool
+    created_at: datetime
+    updated_at: datetime
+    statistics: ProviderConnectionStatisticsResponse
+    provider_source_context_id: str | None = None
+    bridge_required: bool = False
+    bridge_mode: str | None = None
+    bridge_name: str | None = None
+    bridge_version: str | None = None
+    bridge_pairing_state: str = "not_applicable"
+    bridge_download_url: str | None = None
+    bridge_endpoint: str | None = None
+    bridge_local_port: int | None = None
+    bridge_client_id: int | None = None
+    desktop_agent_binding: dict[str, Any] | None = None
 class DesktopConnectionTestResponse(BaseModel):
     success:bool; message:str
 class DesktopConnectionVerificationResponse(BaseModel):

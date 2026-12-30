@@ -167,3 +167,17 @@ def test_persisted_ibkr_gateway_verify_marks_callback_timeout_unverified():
     assert connection.status == provider_service_module.ConnectionStatus.DISCONNECTED
     assert connection.health == provider_service_module.ConnectionHealth.ERROR
     assert connection.verified is False
+
+
+def test_ibkr_gateway_api_port_defaults_follow_environment(monkeypatch):
+    monkeypatch.delenv("IBKR_PORT", raising=False)
+    assert provider_service_module._default_ibkr_gateway_api_port("demo") == 4002
+    assert provider_service_module._default_ibkr_gateway_api_port("paper") == 4002
+    assert provider_service_module._default_ibkr_gateway_api_port("live") == 4001
+    assert provider_service_module._default_ibkr_gateway_api_port("production") == 4001
+
+
+def test_ibkr_gateway_api_port_environment_override_is_preserved(monkeypatch):
+    monkeypatch.setenv("IBKR_PORT", "4010")
+    assert provider_service_module._default_ibkr_gateway_api_port("demo") == 4010
+    assert provider_service_module._default_ibkr_gateway_api_port("live") == 4010

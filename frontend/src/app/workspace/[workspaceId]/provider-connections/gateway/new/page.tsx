@@ -309,7 +309,50 @@ export default function GatewayProviderConnectionNewPage() {
                 "gateway",
             ),
         [provider],
-    );function showFeedback(
+    );
+
+    const normalizedProvider = provider.trim().toLowerCase().replace(/[\s-]+/g, "_");
+    const isIbkrProvider = [
+        "interactive_brokers",
+        "interactive_brokers_gateway",
+        "ibkr",
+        "ibkr_gateway",
+        "tws",
+        "trader_workstation",
+    ].includes(normalizedProvider);
+    const isPairedIbkr = isIbkrProvider && !String(credentials.host ?? "").trim();
+
+    function updateProviderEnvironment(nextEnvironment: Environment) {
+        const previousEnvironment = configuration.environment;
+        if (nextEnvironment === previousEnvironment) return;
+
+        setConfiguration((previous) => ({
+            ...previous,
+            environment: nextEnvironment,
+        }));
+
+        if (isIbkrProvider) {
+            const previousDefaultPort = previousEnvironment === "live" ? "4001" : "4002";
+            const nextDefaultPort = nextEnvironment === "live" ? "4001" : "4002";
+            setCredentials((previous) => {
+                const currentPort = String(previous.port ?? "").trim();
+                // Switch only an empty or untouched environment default. An
+                // institution's explicitly configured non-default API port is
+                // retained when the environment selector changes.
+                if (currentPort && currentPort !== previousDefaultPort) {
+                    return previous;
+                }
+                return { ...previous, port: nextDefaultPort };
+            });
+        }
+
+        // A Gateway test is environment-specific. Never carry a Paper test
+        // result forward after the customer selects Live, or vice versa.
+        setWorkflowState("idle");
+        setTestResponse(null);
+    }
+
+    function showFeedback(
         state: "idle" | "working" | "success" | "error",
         message: string,
     ) {
@@ -723,12 +766,11 @@ export default function GatewayProviderConnectionNewPage() {
                 return;
             }
 
-            if (workflowState !== "test_success") {
+            if (!isPairedIbkr && workflowState !== "test_success") {
                 showFeedback(
                     "error",
-                    "Test the Gateway connection successfully before creating it.",
+                    "Test the Gateway connection successfully before creating a direct connection.",
                 );
-
                 return;
             }
 
@@ -777,14 +819,21 @@ export default function GatewayProviderConnectionNewPage() {
 
             setWorkflowState("created");
 
+            // The backend is authoritative: an environment-backed IBKR_HOST
+            // or credential reference may keep this connection on direct mode
+            // even when the browser host field is empty.
+            const responseIsPairedIbkr = response.bridge_mode === "paired_https";
             showFeedback(
                 "success",
-                `Gateway provider connection "${response.connection_name}" created successfully.`,
+                responseIsPairedIbkr
+                    ? `Gateway connection "${response.connection_name}" created. Download and run the TTL IBKR Bridge, then verify the saved connection.`
+                    : `Gateway provider connection "${response.connection_name}" created successfully.`,
             );
 
-
             router.push(
-                `/workspace/${workspaceId}/provider-connections`,
+                responseIsPairedIbkr
+                    ? `/workspace/${workspaceId}/provider-connections/${encodeURIComponent(response.id)}`
+                    : `/workspace/${workspaceId}/provider-connections`,
             );
         } catch (error) {
             console.error(
@@ -924,13 +973,13 @@ export default function GatewayProviderConnectionNewPage() {
                             <div className="grid grid-cols-2 gap-2">
                                 <label className={"cursor-pointer rounded-lg border p-3 text-xs transition " + (configuration.environment === "demo" ? "border-blue-300 bg-blue-50" : "border-slate-200 bg-white hover:border-slate-300")}>
                                     <input type="radio" name="environment" value="demo" checked={configuration.environment === "demo"}
-                                        onChange={() => updateConfiguration({ environment: "demo" })} className="mr-2" />
+                                        onChange={() => updateProviderEnvironment("demo")} className="mr-2" />
                                     <span className="font-semibold text-slate-900">Development / demo</span>
                                     <span className="mt-1 block pl-5 text-[10px] leading-4 text-slate-500">Provider test, sandbox or paper endpoint.</span>
                                 </label>
                                 <label className={"cursor-pointer rounded-lg border p-3 text-xs transition " + (configuration.environment === "live" ? "border-blue-300 bg-blue-50" : "border-slate-200 bg-white hover:border-slate-300")}>
                                     <input type="radio" name="environment" value="live" checked={configuration.environment === "live"}
-                                        onChange={() => updateConfiguration({ environment: "live" })} className="mr-2" />
+                                        onChange={() => updateProviderEnvironment("live")} className="mr-2" />
                                     <span className="font-semibold text-slate-900">Live</span>
                                     <span className="mt-1 block pl-5 text-[10px] leading-4 text-slate-500">Production provider endpoint.</span>
                                 </label>
@@ -1062,7 +1111,9 @@ export default function GatewayProviderConnectionNewPage() {
                             Connection actions
                         </h2>
                         <p className="mt-1 max-w-4xl text-xs leading-5 text-slate-500">
-                            Test the configured TWS or IB Gateway endpoint first. Creating the workspace connection is enabled only after the authenticated Gateway test succeeds.
+                            {isPairedIbkr
+                                ? "Create the connection first. Then download and run the TTL IBKR Bridge beside IB Gateway; verification will discover the authenticated IBKR managed accounts."
+                                : "Test the configured TWS or IB Gateway endpoint first. Creating a direct connection is enabled only after the authenticated Gateway test succeeds."}
                         </p>
                     </div>
 
@@ -1168,23 +1219,25 @@ export default function GatewayProviderConnectionNewPage() {
                     ) : null}
 
                     <div className="mt-5 flex flex-wrap items-center gap-2">
-                        <button
-                            type="button"
-                            onClick={handleTestConnection}
-                            disabled={submitting}
-                            className="inline-flex min-h-10 items-center justify-center rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
-                        >
-                            {workflowState === "testing"
-                                ? "Testing Connection…"
-                                : "Test Connection"}
-                        </button>
+                        {!isPairedIbkr ? (
+                            <button
+                                                        type="button"
+                                                        onClick={handleTestConnection}
+                                                        disabled={submitting}
+                                                        className="inline-flex min-h-10 items-center justify-center rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                                                    >
+                                                        {workflowState === "testing"
+                                                            ? "Testing Connection…"
+                                                            : "Test Connection"}
+                                                    </button>
+                        ) : null}
 
                         <button
                             type="button"
                             onClick={handleCreateConnection}
                             disabled={
                                 submitting ||
-                                workflowState !== "test_success"
+                                (!isPairedIbkr && workflowState !== "test_success")
                             }
                             aria-describedby="gateway-create-connection-help"
                             className="inline-flex min-h-10 items-center justify-center rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"
@@ -1217,7 +1270,9 @@ export default function GatewayProviderConnectionNewPage() {
                         </button>
                     </div>
                     <p id="gateway-create-connection-help" className="mt-2 text-[10px] leading-4 text-slate-500">
-                        Create Provider Connection becomes available after Test Connection succeeds.
+                        {isPairedIbkr
+                            ? "Paired IBKR: no pre-create socket test is attempted from the hosted TTL backend. Install the bridge and verify after creation."
+                            : "Direct Gateway connections can be created after Test Connection succeeds."}
                     </p>
 
 

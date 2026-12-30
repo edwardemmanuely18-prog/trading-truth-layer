@@ -5706,6 +5706,15 @@ export interface ProviderConnectionDetail {
     created_at: string;
     updated_at: string;
     statistics: ProviderConnectionStatistics;
+    bridge_required?: boolean;
+    bridge_mode?: string | null;
+    bridge_name?: string | null;
+    bridge_version?: string | null;
+    bridge_pairing_state?: string;
+    bridge_download_url?: string | null;
+    bridge_endpoint?: string | null;
+    bridge_local_port?: number | null;
+    bridge_client_id?: number | null;
     desktop_agent_binding?: DesktopAgentBindingInfo | null;
 }
 
@@ -7333,6 +7342,8 @@ export interface DesktopConnectionCreateResponse {
     /** Public HTTPS endpoint embedded in the personalized MT4 EA; never a pairing secret. */
     bridge_endpoint?: string | null;
     bridge_pairing_token?: string | null;
+    local_port?: number | null;
+    client_id?: number | null;
 }
 
 export interface TestPairedDesktopConnectionResponse {
@@ -7453,6 +7464,15 @@ export interface GatewayConnectionCreateResponse {
     status: string;
     synchronization_profile: string;
     created_at: string;
+    bridge_required?: boolean;
+    bridge_mode?: string | null;
+    bridge_pairing_state?: string;
+    bridge_name?: string | null;
+    bridge_version?: string | null;
+    bridge_download_url?: string | null;
+    bridge_endpoint?: string | null;
+    local_port?: number | null;
+    client_id?: number | null;
 }
 
 // ============================================================

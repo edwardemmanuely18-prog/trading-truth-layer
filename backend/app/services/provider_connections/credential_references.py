@@ -107,6 +107,34 @@ def open_mt5_bridge_pairing_token(envelope: Mapping[str, Any]) -> str:
     return token
 
 
+_IBKR_BRIDGE_PAIRING_ALGORITHM = "fernet-v1-ibkr"
+
+
+def seal_ibkr_bridge_pairing_token(token: str) -> dict[str, str]:
+    """Encrypt an IBKR connection-scoped bridge token for durable storage."""
+    normalized = str(token or "").strip()
+    if len(normalized) < 32:
+        raise CredentialReferenceError("The IBKR pairing token is invalid.")
+    ciphertext = _provider_credential_fernet().encrypt(normalized.encode("utf-8")).decode("ascii")
+    return {"algorithm": _IBKR_BRIDGE_PAIRING_ALGORITHM, "ciphertext": ciphertext}
+
+
+def open_ibkr_bridge_pairing_token(envelope: Mapping[str, Any]) -> str:
+    """Decrypt an IBKR pairing token only inside the backend process."""
+    if not isinstance(envelope, Mapping) or envelope.get("algorithm") != _IBKR_BRIDGE_PAIRING_ALGORITHM:
+        raise CredentialReferenceError("The encrypted IBKR pairing token envelope is invalid.")
+    ciphertext = envelope.get("ciphertext")
+    if not isinstance(ciphertext, str) or not ciphertext.strip():
+        raise CredentialReferenceError("The encrypted IBKR pairing token is missing.")
+    try:
+        token = _provider_credential_fernet().decrypt(ciphertext.encode("ascii")).decode("utf-8")
+    except (InvalidToken, ValueError, UnicodeDecodeError) as exc:
+        raise CredentialReferenceError("The encrypted IBKR pairing token could not be decrypted.") from exc
+    if len(token) < 32:
+        raise CredentialReferenceError("The decrypted IBKR pairing token is invalid.")
+    return token
+
+
 def ensure_provider_credential_override_encryption_ready() -> None:
     """Fail before OAuth/network activity when refresh-token persistence is unavailable."""
     _provider_credential_fernet()

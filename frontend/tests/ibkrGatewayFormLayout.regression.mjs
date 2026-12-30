@@ -54,13 +54,20 @@ check(!source.includes("Synchronization Profile</h2>"), "The separate legacy Syn
 check(source.includes("Connection actions"), "Connection actions use the updated compact section heading");
 check(source.includes("onClick={handleTestConnection}"), "Gateway Test Connection action remains available");
 check(source.includes("onClick={handleCreateConnection}"), "Gateway connection creation action remains available");
-check(source.includes('workflowState !== "test_success"'), "Connection creation remains gated by a successful test");
-check(source.includes("Create Provider Connection becomes available after Test Connection succeeds."), "The create gate is explained in the UI");
+check(source.includes('!isPairedIbkr && workflowState !== "test_success"'), "Only direct Gateway connection creation remains gated by a successful pre-create test");
+check(source.includes("Paired IBKR: no pre-create socket test is attempted from the hosted TTL backend."), "Paired IBKR explains why the local bridge is configured after creation");
+check(source.includes("Direct Gateway connections can be created after Test Connection succeeds."), "Direct-host Gateway test-first behavior remains explained");
+check(source.includes('response.bridge_mode === "paired_https"'), "Post-create navigation follows the backend-authoritative bridge mode");
 check(source.includes("testResponse.discovery?.provider"), "Gateway test discovery details remain visible");
 check(source.includes("testResponse.synchronization"), "Gateway synchronization test result remains visible");
 check(source.includes("onClick={handleReset}"), "Reset Form remains available");
 
 check(source.includes("testGatewayConnection"), "The authenticated Gateway test API remains wired");
 check(source.includes("createGatewayConnection"), "The Gateway connection creation API remains wired");
+check(source.includes('onChange={() => updateProviderEnvironment("demo")}'), "Switching to Demo uses the environment-aware IBKR port handler");
+check(source.includes('onChange={() => updateProviderEnvironment("live")}'), "Switching to Live uses the environment-aware IBKR port handler");
+check(source.includes('const nextDefaultPort = nextEnvironment === "live" ? "4001" : "4002";'), "IBKR untouched default port changes to 4001 for Live and 4002 for Demo");
+check(source.includes("currentPort !== previousDefaultPort"), "An explicitly configured non-default IBKR port is preserved");
+check(source.includes('setWorkflowState("idle");\n        setTestResponse(null);'), "Changing environment clears an environment-specific Gateway test result");
 
 console.log(`IBKR Gateway form layout regression: PASS (${assertions} assertions)`);
