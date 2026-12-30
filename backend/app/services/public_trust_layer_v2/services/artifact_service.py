@@ -382,6 +382,21 @@ def _canonical_json(value: Any) -> bytes:
     return json.dumps(_json_safe(value), sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
 
 
+def _table_display_value(value: Any) -> Any:
+    """Convert structured canonical projections to deterministic scalar table text."""
+    normalized = _json_safe(value)
+    if isinstance(normalized, (Mapping, list)):
+        if not normalized:
+            return None
+        return json.dumps(
+            normalized,
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+        )
+    return normalized
+
+
 def _sha256(value: bytes) -> str:
     return hashlib.sha256(value).hexdigest()
 
@@ -737,7 +752,7 @@ def _claim_sections(
                 ("Resolution state", _semantic_table_value(source_context.get("resolution_state") or "NOT_ESTABLISHED")),
                 ("Coverage state", _semantic_table_value(coverage.get("status") or coverage.get("availability") or "NOT_ASSESSED_BY_CANONICAL_UPSTREAM")),
                 ("Freshness state", _semantic_table_value(freshness.get("status") or "NOT_ASSESSED_BY_CANONICAL_UPSTREAM")),
-                ("Observed evidence period", _json_safe(observed_scope.get("period")) or "Not supplied"),
+                ("Observed evidence period", _table_display_value(observed_scope.get("period")) or "Not supplied"),
                 ("Disclosure level", _semantic_table_value(disclosure.get("level") or "NOT_ESTABLISHED")),
                 ("External disclosure approval", _semantic_table_value(disclosure.get("status") or "NOT_ESTABLISHED")),
             )
