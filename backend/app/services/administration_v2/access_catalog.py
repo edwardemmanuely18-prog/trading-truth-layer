@@ -124,7 +124,7 @@ ELEVATED_PERMISSION_DOMAIN_ACTIONS: dict[str, frozenset[str]] = {
     "dashboard": frozenset({"export"}),
     "evidence_acquisition": frozenset({"export", "administer"}),
     "evidence_registry": frozenset({"export", "administer"}),
-    "claim_operations": frozenset({"approve", "verify", "publish", "lock", "export"}),
+    "claim_operations": frozenset({"verify", "publish", "lock", "export"}),
     "market_environment": frozenset({"export", "administer"}),
     "trust_intelligence": frozenset({"export"}),
     "iis": frozenset({"approve", "export", "administer"}),
@@ -140,6 +140,43 @@ def is_valid_elevated_permission(domain: str, action: str) -> bool:
     return normalized_action in ELEVATED_PERMISSION_DOMAIN_ACTIONS.get(
         normalized_domain, frozenset()
     )
+
+
+def is_legacy_claim_verify_permission(domain: str, action: str) -> bool:
+    """Identify the historical Claim Operations Approve key used for Verify."""
+    return (
+        str(domain or "").strip().lower() == "claim_operations"
+        and str(action or "").strip().lower() == "approve"
+    )
+
+
+def is_supported_stored_elevated_permission(domain: str, action: str) -> bool:
+    """Accept current catalogue pairs plus the one retained historical alias."""
+    return is_valid_elevated_permission(domain, action) or is_legacy_claim_verify_permission(domain, action)
+
+
+def effective_elevated_action(domain: str, action: str) -> str:
+    """Project a historical action key onto its current lifecycle meaning."""
+    normalized_domain = str(domain or "").strip().lower()
+    normalized_action = str(action or "").strip().lower()
+    if is_legacy_claim_verify_permission(normalized_domain, normalized_action):
+        return "verify"
+    return normalized_action
+
+
+def require_supported_stored_elevated_permission(domain: str, action: str) -> tuple[str, str]:
+    """Validate a persisted request/grant, including supported historical aliases."""
+    normalized_domain = require_domain(domain).value
+    normalized_action = require_elevated_action(action).value
+    if not is_supported_stored_elevated_permission(normalized_domain, normalized_action):
+        allowed = sorted(ELEVATED_PERMISSION_DOMAIN_ACTIONS.get(normalized_domain, ()))
+        if is_legacy_claim_verify_permission(normalized_domain, normalized_action):
+            allowed.append("approve (legacy Verify alias)")
+        raise ValueError(
+            f"Stored elevated action '{normalized_action}' is not supported for domain "
+            f"'{normalized_domain}'. Allowed actions: {', '.join(allowed) or 'none'}."
+        )
+    return normalized_domain, normalized_action
 
 
 def require_valid_elevated_permission(domain: str, action: str) -> tuple[str, str]:
