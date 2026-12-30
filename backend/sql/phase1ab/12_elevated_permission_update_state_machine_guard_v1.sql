@@ -240,6 +240,7 @@ BEGIN
                   AND bm.role='owner'
                   AND ba.status='active'
                   AND ba.baseline_code='workspace_owner_v2'
+                  AND b.reason=eg.reason
                   AND eg.requested_by_user_id=v_actor_id
                   AND eg.granted_by_user_id=v_actor_id
                   AND eg.decided_by_user_id=v_actor_id
@@ -270,6 +271,8 @@ BEGIN
        OR NEW.revoked_at IS NOT NULL
        OR NEW.revocation_reason IS NOT NULL
        OR NEW.expires_at IS NOT NULL AND NEW.expires_at <= now()
+       OR v_assignment_status <> 'active'
+       OR v_membership_status <> 'active'
        OR NOT EXISTS (
          SELECT 1
          FROM public.workspace_domain_access_grants bg
@@ -373,6 +376,9 @@ BEGIN
        OR NOT v_administer_authorized
        OR NEW.revoked_at IS NULL OR NEW.revoked_at > now()
        OR length(btrim(COALESCE(NEW.revocation_reason,''))) < 10
+       OR NEW.approved_by_user_id IS DISTINCT FROM OLD.approved_by_user_id
+       OR NEW.granted_by_user_id IS DISTINCT FROM OLD.granted_by_user_id
+       OR NEW.effective_at IS DISTINCT FROM OLD.effective_at
        OR NEW.decided_by_user_id IS DISTINCT FROM v_actor_id
        OR NEW.decided_at IS NULL OR NEW.decided_at > now()
        OR length(btrim(COALESCE(NEW.decision_reason,''))) < 10 THEN
@@ -390,6 +396,22 @@ $elevated_update_guard$;
 
 REVOKE ALL ON FUNCTION public.ttl_guard_workspace_elevated_permission_update_v1() FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.ttl_guard_workspace_elevated_permission_update_v1() FROM ttl_app_runtime;
+
+-- Restrict the shared runtime role to decision/lifecycle columns only. Immutable
+-- request identity, assignment, scope and provenance are not directly writable.
+REVOKE UPDATE ON TABLE public.workspace_elevated_permission_grants FROM PUBLIC;
+REVOKE UPDATE ON TABLE public.workspace_elevated_permission_grants FROM ttl_app_runtime;
+GRANT UPDATE (
+  status,
+  approved_by_user_id,
+  granted_by_user_id,
+  decided_by_user_id,
+  decided_at,
+  decision_reason,
+  effective_at,
+  revoked_at,
+  revocation_reason
+) ON TABLE public.workspace_elevated_permission_grants TO ttl_app_runtime;
 
 DROP TRIGGER IF EXISTS trg_ttl_elevated_permission_update_guard_v1
   ON public.workspace_elevated_permission_grants;
