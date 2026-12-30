@@ -90,9 +90,9 @@ function WorkspaceMembersPageContent() {
     [workspaceId, workspaces],
   );
   const [workspaceAuthorization, setWorkspaceAuthorization] = useState<AdministrationV2EffectiveAuthorization | null>(null);
-  // Invitation proposals are deliberately a lower-risk Membership Manage operation.
-  // Owners with Administration Operating can invite a designated Workspace Administrator
-  // without receiving the separate Administration:Administer action or approval authority.
+  // Invitation proposals remain a separate Membership Manage operation.
+  // Canonical Workspace Owner assignments receive Administration:Administer from
+  // effective authorization; this does not confer Workspace Administrator approval authority.
   const canProposeInvitations = Boolean(
     workspaceAuthorization?.membership_status === "active" &&
     workspaceAuthorization?.capabilities?.includes("membership.manage")
