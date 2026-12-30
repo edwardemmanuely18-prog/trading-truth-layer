@@ -185,7 +185,8 @@ PERMISSION_ACTIONS: tuple[dict[str, str], ...] = (
     {"key": "edit", "label": "Edit", "class": "operating", "description": "Modify eligible, non-canonical or otherwise editable fields."},
     {"key": "submit", "label": "Submit", "class": "operating", "description": "Submit an item for processing or review."},
     {"key": "review", "label": "Review", "class": "operating", "description": "Perform an assigned review and record its result."},
-    {"key": "approve", "label": "Approve", "class": "elevated", "description": "Authorize a specified workflow transition; requires a separate grant and applicable independent review."},
+    {"key": "verify", "label": "Verify", "class": "elevated", "description": "Perform claim verification through the canonical Claim Operations workflow; requires its own separate Verify grant and applicable evidence review."},
+    {"key": "approve", "label": "Approve", "class": "elevated", "description": "Authorize a specified domain workflow transition where the domain catalogue permits Approve; requires a separate grant and applicable independent review."},
     {"key": "publish", "label": "Publish", "class": "elevated", "description": "Release an approved output; disclosure and recipient policy still apply."},
     {"key": "lock", "label": "Lock", "class": "elevated", "description": "Finalize a supported canonical record state."},
     {"key": "export", "label": "Export", "class": "elevated", "description": "Extract permitted information subject to classification and export controls."},
@@ -217,6 +218,7 @@ DOMAIN_BOUNDARIES: dict[str, str] = {
 }
 
 ELEVATED_PERMISSION_RULES: dict[str, str] = {
+    "verify": "Claim Operations verification requires a separately approved Verify grant plus claims.manage, active membership and applicable Claim Operations Operating access for the exact claim/workspace scope.",
     "approve": "Specific domain, action and scope; separation-of-duties and workflow policy apply.",
     "publish": "Public Trust Layer disclosure, approval, recipient and publication policy still apply.",
     "lock": "Only where the canonical domain supports the transition; canonical owners retain control.",
