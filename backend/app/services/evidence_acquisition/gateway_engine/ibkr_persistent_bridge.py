@@ -207,6 +207,21 @@ def _bridge_heartbeat(
             bridge["pairing_state"] = "paired"
             configuration["ibkr_bridge"] = bridge
 
+        pending = list(existing.get("pending") or [])
+        # Renew the lease for a command currently executing on this bridge.
+        # Without this heartbeat update, a long evidence snapshot could exceed
+        # COMMAND_LEASE_SECONDS and be dispatched to a second local process.
+        active_request_id = str(payload.get("active_request_id") or "").strip()
+        if active_request_id:
+            active_claim_time = time.time()
+            for pending_item in pending:
+                if (
+                    isinstance(pending_item, dict)
+                    and str((pending_item.get("request") or {}).get("request_id") or "") == active_request_id
+                ):
+                    pending_item["claimed_at"] = active_claim_time
+                    break
+
         state["session"] = {
             "session_id": session_id,
             "environment": expected_environment,
@@ -218,7 +233,7 @@ def _bridge_heartbeat(
             "connected": True,
             "gateway_connected": gateway_connected,
             "last_seen": time.time(),
-            "pending": list(existing.get("pending") or []),
+            "pending": pending,
             "responses": dict(existing.get("responses") or {}),
         }
         record.connected = gateway_connected
