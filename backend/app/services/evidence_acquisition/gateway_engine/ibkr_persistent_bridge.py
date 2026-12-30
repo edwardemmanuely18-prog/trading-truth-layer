@@ -133,8 +133,8 @@ class IBKRBridgeStateStore:
                 raise IBKRBridgeAuthorizationError("The IBKR bridge pairing has been revoked.")
 
             state = str(bridge.get("pairing_state") or "").strip().lower()
-            if state in {"expired", "revoked", "not_applicable"}:
-                raise IBKRBridgeAuthorizationError("The IBKR bridge pairing has been revoked.")
+            if state not in {"pending", "paired"}:
+                raise IBKRBridgeAuthorizationError("The IBKR bridge pairing is not active.")
 
             expected_hash = str(bridge.get("pairing_token_sha256") or "").strip().lower()
             if not expected_hash or not hmac.compare_digest(expected_hash, self.token_hash):
