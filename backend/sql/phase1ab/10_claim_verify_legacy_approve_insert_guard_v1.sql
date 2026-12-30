@@ -2,6 +2,7 @@
 -- Historical claim_operations/approve grant rows remain readable and effective
 -- as Verify aliases. New requests must use claim_operations/verify.
 -- Other domains retain their existing approve action semantics.
+-- RLS remains enabled; this policy adds a restrictive INSERT check only.
 -- This adds a restrictive RLS policy; it does not replace the existing
 -- permissive request policy, mutate rows, change grants, or toggle RLS.
 
