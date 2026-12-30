@@ -902,7 +902,7 @@ def transition_membership(
                 WorkspaceElevatedPermissionGrant.status == "suspended",
             ).all()
             for grant in elevated:
-                grant.status = "active" if grant.approved_by_user_id and grant.granted_by_user_id else "pending_approval"
+                grant.status = "active" if (grant.founder_bootstrap_id is not None or (grant.approved_by_user_id and grant.granted_by_user_id)) else "pending_approval"
         else:
             retire_assignment(db, assignment, reason=reason)
 
