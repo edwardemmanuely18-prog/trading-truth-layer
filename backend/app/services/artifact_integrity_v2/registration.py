@@ -406,6 +406,7 @@ class ArtifactIntegrityRegistrationService:
             "_integrity_preservation_level": receipt.preservation_level,
             "_integrity_original_storage_provider": receipt.original.storage_reference.provider,
             "_integrity_snapshot_storage_provider": receipt.canonical_snapshot.storage_reference.provider,
+            "_integrity_canonical_snapshot_byte_length": receipt.canonical_snapshot_byte_length,
         })
         manifest = ArtifactManifest(
             identity=identity,
