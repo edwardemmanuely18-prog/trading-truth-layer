@@ -645,3 +645,53 @@ def test_settings_overview_sidebar_has_operational_status():
     )
     source = page_path.read_text(encoding="utf-8")
     assert 'if (section.id === "overview") return "operational";' in source
+
+def test_settings_audit_filter_includes_only_workspace_settings_and_data_governance_events():
+    from app.services.workspace_settings_v2.service import (
+        _DATA_GOVERNANCE_AUDIT_ENTITY_TYPES,
+        _workspace_settings_audit_event_filter,
+    )
+
+    assert set(_DATA_GOVERNANCE_AUDIT_ENTITY_TYPES) == {
+        "data_governance_classification",
+        "data_governance_retention_policy",
+        "data_governance_retention_submission",
+        "data_governance_retention_decision",
+    }
+    compiled = str(
+        _workspace_settings_audit_event_filter().compile(
+            compile_kwargs={"literal_binds": True}
+        )
+    )
+    assert "entity_type" in compiled
+    assert "workspace.settings.%" in compiled
+    assert "workspace.settings.data_governance.%" in compiled
+    for entity_type in _DATA_GOVERNANCE_AUDIT_ENTITY_TYPES:
+        assert entity_type in compiled
+    assert "OR" in compiled
+
+
+def test_recent_and_paginated_settings_audit_share_the_same_workspace_scoped_event_filter():
+    from pathlib import Path
+    from app.services.workspace_settings_v2 import service
+
+    source = Path(service.__file__).read_text(encoding="utf-8")
+    assert source.count("_workspace_settings_audit_event_filter()") == 3  # definition plus both query paths
+    assert source.count('AuditEvent.workspace_id == str(workspace_id)') == 2
+    assert source.count('AuditEvent.provenance_scope == "WORKSPACE"') == 2
+
+    route_path = (
+        Path(__file__).resolve().parents[1]
+        / "app" / "api" / "routes" / "workspace_settings_v2.py"
+    )
+    route_source = route_path.read_text(encoding="utf-8")
+    route_start = route_source.index(
+        '@router.get("/workspaces/{workspace_id}/settings/v2/audit")'
+    )
+    route_end = route_source.index(
+        '@router.patch("/workspaces/{workspace_id}/settings/v2/identity")'
+    )
+    audit_route = route_source[route_start:route_end]
+    assert "ADMIN_AUDIT_READ" in audit_route
+    assert "get_workspace_settings_audit_page" in audit_route
+

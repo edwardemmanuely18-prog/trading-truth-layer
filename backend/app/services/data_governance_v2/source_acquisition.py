@@ -481,6 +481,34 @@ _SOURCE_ROOT_READERS: dict[str, SourceRootReader] = {
             LIMIT :fetch_limit OFFSET :offset
         """),
     ),
+    "PROVIDER_REPORT": SourceRootReader(
+        "PROVIDER_REPORT",
+        ("ttl_artifact_integrity_records_v2",),
+        text("""
+            SELECT 'PROVIDER_REPORT' AS record_type_code,
+                   'ttl_artifact_integrity_records_v2' AS source_relation,
+                   source_row.artifact_id::text || ':' || source_row.artifact_version::text AS source_record_key,
+                   to_jsonb(source_row) AS record_metadata
+            FROM (
+                SELECT r.workspace_id, r.artifact_id, r.artifact_version,
+                       r.registration_key, r.producer_domain, r.producer_kind,
+                       r.producer_artifact_ref, r.producer_version, r.artifact_role,
+                       r.classification, r.byte_length, r.content_sha256,
+                       r.canonical_content_sha256, r.manifest_schema_id,
+                       r.manifest_schema_version, r.manifest_sha256,
+                       r.storage_provider, r.storage_immutable, r.created_at,
+                       NULLIF(r.producer_metadata_json ->> 'provider_id', '') AS provider_id,
+                       NULLIF(r.producer_metadata_json ->> 'report_id', '') AS report_id
+                FROM public.ttl_artifact_integrity_records_v2 AS r
+                WHERE r.workspace_id = :workspace_id
+                  AND r.producer_domain = 'PROVIDER_REPORTING'
+                  AND r.producer_kind = 'RAW_PROVIDER_REPORT'
+                  AND r.artifact_role = 'SOURCE_REPORT'
+            ) AS source_row
+            ORDER BY source_row.created_at DESC, source_row.artifact_id, source_row.artifact_version
+            LIMIT :fetch_limit OFFSET :offset
+        """),
+    ),
 }
 
 

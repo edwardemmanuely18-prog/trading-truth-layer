@@ -22,6 +22,15 @@ on:
       - "backend/app/schemas/administration_v2_members.py"
       - "backend/app/services/administration_v2/**"
       - "backend/app/services/authorization_v2/member_access_resolver.py"
+      - "backend/app/services/data_governance_v2/**"
+      - "backend/app/services/workspace_settings_v2/service.py"
+      - "backend/app/services/provider_reporting_engine/artifact_integrity_bridge.py"
+      - "backend/sql/workspace_lifecycle_v2/batch_4/**"
+      - "backend/tests/data_governance_v2/**"
+      - "backend/tests/workspace_lifecycle_v2/test_dg06_retention_authority_integration.py"
+      - "backend/tests/test_workspace_settings_v2_contract.py"
+      - "backend/tests/test_route_inventory_reconciliation.py"
+      - "backend/app/services/authorization_v2/route_policy_inventory.json"
       - "backend/tests/test_administration_v2_*.py"
       - "frontend/src/app/workspace/[workspaceId]/members/page.tsx"
       - "frontend/tests/memberGovernanceColumnPresentation.regression.mjs"
@@ -75,6 +84,25 @@ jobs:
             tests/test_administration_v2_profile_orm_alignment.py \
             tests/test_administration_v2_foundation_contracts.py \
             tests/test_platform_owner_control_v1_contract.py
+
+      - name: Compile and run Data Governance DG-03 through DG-06 acceptance regressions
+        run: |
+          python -m compileall -q \
+            app/services/data_governance_v2 \
+            app/services/workspace_settings_v2 \
+            app/services/provider_reporting_engine/artifact_integrity_bridge.py
+          python -m pytest -q \
+            tests/data_governance_v2/test_dg01b_adapter_contract_registry.py \
+            tests/data_governance_v2/test_dg01d_authorization_route_acceptance.py \
+            tests/data_governance_v2/test_dg03_registry_retention_contract.py \
+            tests/data_governance_v2/test_dg04a_read_only_root_source_acquisition.py \
+            tests/data_governance_v2/test_dg04b_parent_scoped_support_acquisition.py \
+            tests/data_governance_v2/test_dg05_retention_policy_governance.py \
+            tests/data_governance_v2/test_dg05_retention_http_contract.py \
+            tests/data_governance_v2/test_dg05_runtime_mock_lifecycle.py \
+            tests/workspace_lifecycle_v2/test_dg06_retention_authority_integration.py \
+            tests/test_workspace_settings_v2_contract.py \
+            tests/test_route_inventory_reconciliation.py
 
   frontend-access-governance:
     name: Frontend type-check and access governance lint
