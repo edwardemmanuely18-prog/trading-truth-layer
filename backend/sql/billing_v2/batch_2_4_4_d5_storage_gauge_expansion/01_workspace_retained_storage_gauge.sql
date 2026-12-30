@@ -50,6 +50,13 @@ BEGIN
   WHERE a.workspace_id = p_workspace_id
     AND (
       a.scan_status = 'QUARANTINED'
+      -- A process may stop after the private object write but before the
+      -- QUARANTINED state flush. Expired PENDING intents remain charged until
+      -- the governed cleanup worker confirms deletion and marks them EXPIRED.
+      OR (
+        a.scan_status = 'PENDING'
+        AND a.upload_expires_at <= clock_timestamp()
+      )
       OR (
         a.scan_status = 'CLEAN'
         AND a.retention_state IN ('ACTIVE','LEGAL_HOLD','PURGE_PENDING')
