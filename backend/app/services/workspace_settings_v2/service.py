@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import desc
+from sqlalchemy import and_, desc, or_
 from sqlalchemy.orm import Session
 
 from app.models.audit_event import AuditEvent
@@ -47,6 +47,28 @@ def _parse_json_object(value: str | None) -> dict[str, Any]:
     return parsed if isinstance(parsed, dict) else {}
 
 
+_DATA_GOVERNANCE_AUDIT_ENTITY_TYPES = (
+    "data_governance_classification",
+    "data_governance_retention_policy",
+    "data_governance_retention_submission",
+    "data_governance_retention_decision",
+)
+
+
+def _workspace_settings_audit_event_filter():
+    """Restrict the Settings register to workspace Settings and explicit DG events."""
+    return or_(
+        and_(
+            AuditEvent.entity_type == "workspace",
+            AuditEvent.event_type.like("workspace.settings.%"),
+        ),
+        and_(
+            AuditEvent.entity_type.in_(_DATA_GOVERNANCE_AUDIT_ENTITY_TYPES),
+            AuditEvent.event_type.like("workspace.settings.data_governance.%"),
+        ),
+    )
+
+
 def _recent_settings_changes(
     db: Session,
     *,
@@ -58,8 +80,7 @@ def _recent_settings_changes(
         .filter(
             AuditEvent.workspace_id == str(workspace_id),
             AuditEvent.provenance_scope == "WORKSPACE",
-            AuditEvent.entity_type == "workspace",
-            AuditEvent.event_type.like("workspace.settings.%"),
+            _workspace_settings_audit_event_filter(),
         )
         .order_by(desc(AuditEvent.created_at))
         .limit(limit)
@@ -88,11 +109,12 @@ def get_workspace_settings_audit_page(
     page: int = 1,
     page_size: int = 20,
 ) -> dict[str, Any]:
-    """Return one bounded page of workspace Settings audit events.
+    """Return one bounded page of workspace Settings and Data Governance audit events.
 
-    The query is restricted to the exact workspace and Settings event family,
-    uses deterministic newest-first ordering, and returns pagination metadata.
-    Authorization and workspace RLS context must be established by the caller.
+    The query is restricted to the exact workspace and explicit Settings/Data
+    Governance event families, uses deterministic newest-first ordering, and
+    returns pagination metadata. Authorization and workspace RLS context must
+    be established by the caller.
     """
     page_number = int(page)
     size = int(page_size)
@@ -104,8 +126,7 @@ def get_workspace_settings_audit_page(
     query = db.query(AuditEvent).filter(
         AuditEvent.workspace_id == str(workspace_id),
         AuditEvent.provenance_scope == "WORKSPACE",
-        AuditEvent.entity_type == "workspace",
-        AuditEvent.event_type.like("workspace.settings.%"),
+        _workspace_settings_audit_event_filter(),
     )
     total_items = int(query.order_by(None).count())
     total_pages = (total_items + size - 1) // size
