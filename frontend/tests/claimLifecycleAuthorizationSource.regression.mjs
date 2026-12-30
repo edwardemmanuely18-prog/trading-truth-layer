@@ -10,6 +10,10 @@ assert.match(helper, /resource_domain_access/);
 assert.match(helper, /resource_scoped_actions/);
 assert.match(helper, /elevated_actions/);
 assert.match(helper, /verify: "verify"/);
+const elevated = readFileSync("src/components/administration-access-v2/shared/elevatedPermissions.ts", "utf8");
+assert.match(elevated, /claim_operations: \["verify", "publish", "lock", "export"\]/);
+assert.match(elevated, /Verify \(legacy grant\)/);
+assert.doesNotMatch(elevated.match(/claim_operations: \[([^\]]+)\]/)?.[1] || "", /approve/);
 assert.match(helper, /no_access/);
 
 assert.match(component, /getWorkspaceAuthorizationV2\(workspaceId\)/);
