@@ -17,6 +17,7 @@ from sqlalchemy.orm import Query, Session, sessionmaker
 
 from app.core.config import settings
 from app.core.db import Base
+from app.models.evidence_registry import EvidenceRegistryModel
 from app.models.provider_enrollment import (
     ProviderEnrollmentModel,
     ProviderAuthorizationModel,
@@ -55,6 +56,7 @@ ENROLLMENT_TABLES = [
     ProviderConnectionAccountBindingModel.__table__,
     ProviderConnectorCommandModel.__table__,
     ProviderSourceConnectionBindingModel.__table__,
+    EvidenceRegistryModel.__table__,
 ]
 
 
