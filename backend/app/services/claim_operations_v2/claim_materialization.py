@@ -2942,6 +2942,13 @@ class ClaimMaterializationService:
         tvs_registry_context = None
         canonical_evidence_context = None
         normalized_registry_context = None
+        # The CNS projection wrapper and pre-persistence calculation context
+        # each retain their own reference to projected Registry data. The
+        # persisted calculation context above intentionally has an empty
+        # projected_registry_context, so these pre-persistence wrappers are no
+        # longer required after TVS.
+        normalized_projection = None
+        normalized_calculation_context = None
 
         # Trust Intelligence's cross-pillar elite-analytics projection is the
         # only downstream CIL consumer that still reads the original Registry

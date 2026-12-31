@@ -88,6 +88,8 @@ class ClaimMaterializationMemoryReleaseTests(unittest.TestCase):
             "tvs_registry_context",
             "canonical_evidence_context",
             "normalized_registry_context",
+            "normalized_projection",
+            "normalized_calculation_context",
         }
         release_lines: dict[str, int] = {}
         for node in ast.walk(self.materialize):
