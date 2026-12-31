@@ -12,6 +12,7 @@ TPS, DAS, and TVS remain the computation authorities for their respective domain
 from dataclasses import asdict, dataclass, replace
 from uuid import uuid4
 from datetime import datetime, timezone
+import gc
 import inspect
 import re
 from time import perf_counter, sleep
@@ -2888,6 +2889,92 @@ class ClaimMaterializationService:
         verification_summary = self.claim_service._adapt_tvs_certificate(
             tvs_certificate
         )
+
+        # Capture the compact Integrity Monitor result before releasing the CNS
+        # Registry projection. It is the only non-TI downstream consumer of this
+        # normalized projection after TVS has completed.
+        integrity_scan_summary = None
+        if resolved_claim_type is ClaimType.INTEGRITY and isinstance(normalized_registry_context, Mapping):
+            integrity_evidence = normalized_registry_context.get("evidence") or {}
+            if isinstance(integrity_evidence, Mapping):
+                scan_values = tuple(integrity_evidence.get("integrity_scan") or ())
+                if scan_values and isinstance(scan_values[0], Mapping):
+                    scan = scan_values[0]
+                    integrity_scan_summary = {
+                        "scan_id": scan.get("scan_id"),
+                        "version": scan.get("version"),
+                        "status": scan.get("status"),
+                        "scanned_record_count": scan.get("scanned_record_count"),
+                        "checks": dict(scan.get("checks") or {}),
+                        "alert_counts": dict(scan.get("alert_counts") or {}),
+                        "source_engine": scan.get("source_engine"),
+                        "methodology_version": scan.get("methodology_version"),
+                        "investigation_boundary": dict(scan.get("investigation_boundary") or {}),
+                    }
+
+        # The raw Registry context and its CNS/engine projections are execution
+        # inputs, not downstream CIL or snapshot inputs. Keeping these parallel
+        # object graphs alive during Claim Intelligence caused the 512 MiB
+        # Render instance to exceed its memory ceiling on normal claims with a
+        # large workspace Registry. Preserve canonical outputs (eligibility,
+        # EvidenceStateSummary, observed scope, analytics, TVS, governance and
+        # calculation context); release only source projections whose consumers
+        # have completed.
+        memory_before_release = process_memory_snapshot()
+        # Release local aliases as well as their parent envelopes. These
+        # mappings were constructed earlier in this method and otherwise keep
+        # the same full Registry object population alive after the parent refs
+        # are cleared.
+        raw_evidence = None
+        evidence = None
+        raw_registry_evidence = None
+        source_evidence = None
+        integrity_evidence = None
+        integrity_scan_values = None
+        integrity_scan = None
+        account_values = None
+        das_evidence = None
+        filtered_semantic_records = None
+        account_records = None
+        registry_for_engines = None
+        registry_for_das = None
+        registry_for_verification = None
+        tvs_registry_context = None
+        canonical_evidence_context = None
+        normalized_registry_context = None
+        # The CNS projection wrapper and pre-persistence calculation context
+        # each retain their own reference to projected Registry data. The
+        # persisted calculation context above intentionally has an empty
+        # projected_registry_context, so these pre-persistence wrappers are no
+        # longer required after TVS.
+        normalized_projection = None
+        normalized_calculation_context = None
+
+        # Trust Intelligence's cross-pillar elite-analytics projection is the
+        # only downstream CIL consumer that still reads the original Registry
+        # envelope. All other claim types use their canonical summary objects.
+        if resolved_claim_type is not ClaimType.TRUST_INTELLIGENCE:
+            registry_context = None
+
+        collected_objects = gc.collect()
+        memory_after_release = process_memory_snapshot()
+        print(
+            "[UCS DEBUG][MATERIALIZE][PRE_DOWNSTREAM_MEMORY_RELEASE]",
+            {
+                "workspace_id": workspace_id,
+                "claim_id": claim_id,
+                "version_number": version_number,
+                "claim_type": resolved_claim_type.value,
+                "memory_before": memory_before_release,
+                "memory_after": memory_after_release,
+                "gc_collected_objects": collected_objects,
+                "released_registry_projections": True,
+                "preserved_claim_eligibility": True,
+                "preserved_canonical_evidence_summary": True,
+            },
+            flush=True,
+        )
+
         downstream_started = perf_counter()
         self._emit_progress(
             progress_callback,
@@ -3192,25 +3279,6 @@ class ClaimMaterializationService:
 
         # Preserve caller-supplied metadata while making the newly materialized
         # domain state addressable from the canonical snapshot metadata.
-        integrity_scan_summary = None
-        if resolved_claim_type is ClaimType.INTEGRITY and isinstance(normalized_registry_context, Mapping):
-            integrity_evidence = normalized_registry_context.get("evidence") or {}
-            if isinstance(integrity_evidence, Mapping):
-                scan_values = tuple(integrity_evidence.get("integrity_scan") or ())
-                if scan_values and isinstance(scan_values[0], Mapping):
-                    scan = scan_values[0]
-                    integrity_scan_summary = {
-                        "scan_id": scan.get("scan_id"),
-                        "version": scan.get("version"),
-                        "status": scan.get("status"),
-                        "scanned_record_count": scan.get("scanned_record_count"),
-                        "checks": dict(scan.get("checks") or {}),
-                        "alert_counts": dict(scan.get("alert_counts") or {}),
-                        "source_engine": scan.get("source_engine"),
-                        "methodology_version": scan.get("methodology_version"),
-                        "investigation_boundary": dict(scan.get("investigation_boundary") or {}),
-                    }
-
         # Persist the same versioned generic requirement evaluation consumed by
         # lifecycle authorization. Conditional applicability is driven only by an
         # explicit Registry requirement-status decision; record absence alone is
@@ -5232,7 +5300,6 @@ class ClaimMaterializationService:
             "registry_context": registry_context,
         }
 
-        requirement_profile = ClaimContextBuilder.from_existing_claim(claim).evidence_requirements
         try:
             parameters = inspect.signature(resolve_fn).parameters
             supports_kwargs = any(
@@ -5246,13 +5313,26 @@ class ClaimMaterializationService:
             supports_temporal_scope = False
 
         if supports_profile:
+            # Prefer the requirement profile persisted on the existing claim.
+            # Only build the canonical fallback when an adapter accepts the
+            # profile but the persisted specification does not contain one.
+            specification = getattr(claim, "specification", None)
+            requirement_profile = getattr(specification, "evidence_requirements", None)
+            if requirement_profile is None:
+                builder = globals().get("ClaimContextBuilder")
+                if builder is not None:
+                    requirement_profile = builder.from_existing_claim(claim).evidence_requirements
             kwargs["requirement_profile"] = requirement_profile
 
         temporal_scope: Mapping[str, Any] | None = None
         temporal_scope_source = "LEGACY_INTERVAL_FALLBACK"
         authoring_contract_status = "NOT_SUPPORTED"
         identity = getattr(getattr(claim, "specification", None), "identity", None)
-        authoring_loader = getattr(self.claim_service, "get_claim_authoring_contract", None)
+        authoring_loader = getattr(
+            getattr(self, "claim_service", None),
+            "get_claim_authoring_contract",
+            None,
+        )
         if callable(authoring_loader) and identity is not None:
             try:
                 contract = authoring_loader(

@@ -402,9 +402,12 @@ def test_claim_materialization_routes_eligible_evidence_through_tps_then_tvs():
         is tps_result
     )
 
+    tvs_trades = tvs_snapshot.registry_context["evidence"]["trades"]
+    assert len(tvs_trades) == 1
+    assert tvs_trades[0]["canonical_evidence_id"] == in_scope_trade["canonical_evidence_id"]
     assert (
-        tvs_snapshot.registry_context["evidence"]["trades"]
-        == (in_scope_trade,)
+        tvs_trades[0]["metadata"]["canonical_account_identity_resolution"]
+        == "TOPOLOGY_BINDING_LOOKUP_UNAVAILABLE"
     )
 
     assert len(
