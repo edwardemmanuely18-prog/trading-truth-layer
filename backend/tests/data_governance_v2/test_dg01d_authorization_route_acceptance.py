@@ -47,6 +47,24 @@ EXPECTED_DG_ROUTES = {
         ("read_workspace_data_governance_retention_evaluation_history", "DATA_GOVERNANCE_READ", "get_workspace_retention_evaluation_history_page"),
     ("POST", "/workspaces/{workspace_id}/settings/v2/data-governance/retention-evaluations/{record_type_code}/evaluate"):
         ("post_workspace_data_governance_retention_evaluation", "DATA_GOVERNANCE_RETENTION_MANAGE", "evaluate_workspace_retention_records"),
+    ("GET", "/workspaces/{workspace_id}/settings/v2/data-governance/legal-holds"):
+        ("read_workspace_legal_holds", "DATA_GOVERNANCE_READ", "list_legal_holds"),
+    ("POST", "/workspaces/{workspace_id}/settings/v2/data-governance/legal-holds"):
+        ("post_workspace_legal_hold", "DATA_GOVERNANCE_RETENTION_MANAGE", "create_legal_hold"),
+    ("GET", "/workspaces/{workspace_id}/settings/v2/data-governance/legal-holds/{hold_id}"):
+        ("read_workspace_legal_hold", "DATA_GOVERNANCE_READ", "get_legal_hold"),
+    ("POST", "/workspaces/{workspace_id}/settings/v2/data-governance/legal-holds/{hold_id}/submit"):
+        ("submit_workspace_legal_hold", "DATA_GOVERNANCE_RETENTION_MANAGE", "_legal_hold_transition"),
+    ("POST", "/workspaces/{workspace_id}/settings/v2/data-governance/legal-holds/{hold_id}/approve"):
+        ("approve_workspace_legal_hold", "DATA_GOVERNANCE_RETENTION_MANAGE", "_legal_hold_transition"),
+    ("POST", "/workspaces/{workspace_id}/settings/v2/data-governance/legal-holds/{hold_id}/activate"):
+        ("activate_workspace_legal_hold", "DATA_GOVERNANCE_RETENTION_MANAGE", "_legal_hold_transition"),
+    ("POST", "/workspaces/{workspace_id}/settings/v2/data-governance/legal-holds/{hold_id}/request-release"):
+        ("request_workspace_legal_hold_release", "DATA_GOVERNANCE_RETENTION_MANAGE", "_legal_hold_transition"),
+    ("POST", "/workspaces/{workspace_id}/settings/v2/data-governance/legal-holds/{hold_id}/release"):
+        ("release_workspace_legal_hold", "DATA_GOVERNANCE_RETENTION_MANAGE", "_legal_hold_transition"),
+    ("POST", "/workspaces/{workspace_id}/settings/v2/data-governance/legal-holds/{hold_id}/acknowledgements"):
+        ("acknowledge_workspace_legal_hold", "DATA_GOVERNANCE_RETENTION_MANAGE", "acknowledge_legal_hold"),
 }
 
 EXPECTED_RECORD_TYPES = {
@@ -155,7 +173,7 @@ def _source_segment(path: Path, node: ast.AST) -> str:
 def test_dg_routes_are_exactly_the_approved_workspace_settings_endpoints():
     inventory = _route_inventory(_parse(ROUTE_PATH))
     assert set(inventory) == set(EXPECTED_DG_ROUTES)
-    assert len(inventory) == 12
+    assert len(inventory) == 21
 
 
 def test_every_dg_route_uses_its_required_capability_and_optional_mapped_entitlement():
@@ -188,13 +206,31 @@ def test_dg_route_handlers_pass_path_workspace_and_authorized_actor_to_services(
         assert len(service_calls) == 1, function_name
         call = service_calls[0]
         workspace_kw = _keyword_value(call, "workspace_id")
-        assert isinstance(workspace_kw, ast.Name) and workspace_kw.id == "workspace_id"
-        if service_name not in {"get_data_governance_overview", "get_workspace_source_record_page", "get_workspace_source_support_record_page", "get_workspace_retention_evaluation_page", "get_workspace_retention_evaluation_history_page"}:
+        if service_name == "_legal_hold_transition":
+            assert call.args and isinstance(call.args[0], ast.Name) and call.args[0].id == "workspace_id"
+        else:
+            assert isinstance(workspace_kw, ast.Name) and workspace_kw.id == "workspace_id"
+        if service_name not in {"get_data_governance_overview", "get_workspace_source_record_page", "get_workspace_source_support_record_page", "get_workspace_retention_evaluation_page", "get_workspace_retention_evaluation_history_page", "list_legal_holds", "get_legal_hold", "_legal_hold_transition"}:
             actor_kw = _keyword_value(call, "actor_user_id")
             assert isinstance(actor_kw, ast.Attribute) and actor_kw.attr == "user_id"
             assert isinstance(actor_kw.value, ast.Name) and actor_kw.value.id == "access"
         assert "V2WorkspaceAuthorization" in ast.unparse(node.args)
 
+
+
+
+def test_dg08_transition_helper_binds_workspace_and_authorized_actor():
+    module = _parse(ROUTE_PATH)
+    helper = next(x for x in module.body if isinstance(x, ast.FunctionDef)
+                  and x.name == "_legal_hold_transition")
+    calls = _calls(helper, "transition_legal_hold")
+    assert len(calls) == 1
+    call = calls[0]
+    workspace_kw = _keyword_value(call, "workspace_id")
+    actor_kw = _keyword_value(call, "actor_user_id")
+    assert isinstance(workspace_kw, ast.Name) and workspace_kw.id == "workspace_id"
+    assert isinstance(actor_kw, ast.Attribute) and actor_kw.attr == "user_id"
+    assert isinstance(actor_kw.value, ast.Name) and actor_kw.value.id == "access"
 
 def test_canonical_v2_authorization_requires_verified_active_membership_before_rls_and_capabilities():
     module = _parse(AUTH_PATH)

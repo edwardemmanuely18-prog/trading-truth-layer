@@ -40,3 +40,12 @@ __all__ = [
     "get_workspace_retention_evaluation_page",
     "get_workspace_retention_evaluation_history_page",
 ]
+
+from .legal_holds import (
+    LegalHoldConflict, LegalHoldNotFound, create_legal_hold, list_legal_holds,
+    get_legal_hold, transition_legal_hold, acknowledge_legal_hold, active_hold_matches,
+)
+__all__ += [
+    "LegalHoldConflict", "LegalHoldNotFound", "create_legal_hold", "list_legal_holds",
+    "get_legal_hold", "transition_legal_hold", "acknowledge_legal_hold", "active_hold_matches",
+]

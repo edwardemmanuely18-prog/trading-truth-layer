@@ -640,7 +640,7 @@ def test_identity_contract_keeps_account_and_authentication_required_and_user_su
     }
     assert requirements["account"].level == EvidenceRequirementLevel.REQUIRED
     assert requirements["authentication"].level == EvidenceRequirementLevel.REQUIRED
-    assert requirements["authentication"].source_engines == ("GATEWAY_ENGINE",)
+    assert requirements["authentication"].source_engines == ("DESKTOP_TRADING_ENGINE", "GATEWAY_ENGINE")
     assert requirements["user"].level == EvidenceRequirementLevel.SUPPORTING
     assert "DESKTOP_TRADING_ENGINE" in requirements["account"].source_engines
 

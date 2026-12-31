@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Archive, Database, FileClock, LockKeyhole, RefreshCw, Save, ShieldCheck } from "lucide-react";
 import { useOptionalWorkspaceTime } from "../WorkspaceTimeProvider";
 import { formatWorkspaceDateTime } from "../../lib/workspace-time";
+import LegalHoldRegister from "./LegalHoldRegister";
 import {
   createDataGovernanceRetentionPolicy,
   createDataGovernanceRetentionPolicyVersion,
@@ -767,6 +768,7 @@ export default function DataGovernancePanel({ workspaceId }: { workspaceId: numb
           </form>
         ) : null}
       </section>
+      <LegalHoldRegister workspaceId={workspaceId} />
     </div>
   );
 }

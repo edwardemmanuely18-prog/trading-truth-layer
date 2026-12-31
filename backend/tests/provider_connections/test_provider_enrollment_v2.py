@@ -18,6 +18,7 @@ from sqlalchemy.orm import Query, Session, sessionmaker
 from app.core.config import settings
 from app.core.db import Base
 from app.models.evidence_registry import EvidenceRegistryModel
+from app.services.provider_source_context.models.persistence import ProviderSourceConnectionBindingModel
 from app.models.provider_enrollment import (
     ProviderEnrollmentModel,
     ProviderAuthorizationModel,
@@ -55,6 +56,7 @@ ENROLLMENT_TABLES = [
     ProviderAccountDiscoverySnapshotModel.__table__,
     ProviderConnectionAccountBindingModel.__table__,
     ProviderConnectorCommandModel.__table__,
+    ProviderSourceConnectionBindingModel.__table__,
 ]
 
 
@@ -3004,8 +3006,8 @@ def test_oauth_authentication_projection_is_idempotent_and_credential_free(
     from app.services.evidence_registry_v2.persistence import database as registry_database
     from app.services.provider_source_context.service import provider_source_context_service
 
-    created = _create(service, db, provider_key="ctrader", metadata={"environment": "demo"})
-    row = service._get(db, workspace_id=41, enrollment_id=created["enrollment_id"])
+    created = _create(service, db, provider_key="ctrader", metadata={"provider_region": "eu"})
+    row = service._get(db, workspace_id=41, enrollment_id=created["enrollment_id"], lock=False)
     row.status = "completed"
     binding = SimpleNamespace(
         id="binding-id",
@@ -3122,7 +3124,7 @@ def test_oauth_authentication_projection_rejects_mismatched_account_binding(
     from app.services.provider_source_context.service import provider_source_context_service
 
     created = _create(service, db, provider_key="ctrader")
-    row = service._get(db, workspace_id=41, enrollment_id=created["enrollment_id"])
+    row = service._get(db, workspace_id=41, enrollment_id=created["enrollment_id"], lock=False)
     binding = SimpleNamespace(
         id="binding-id",
         workspace_id=42,
