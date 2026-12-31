@@ -12002,11 +12002,12 @@ class InMemoryCanonicalAuthoringContractCache:
 
 
 class InMemoryCanonicalSnapshotCache:
-    """Small bounded LRU for full snapshot bundles.
+    """Bounded read-through LRU for full snapshot bundles.
 
-    Bundle entries can be large, so this cache intentionally retains at most
-    two exact workspace/claim/version bundles. Persistent snapshot storage
-    remains authoritative; eviction only causes a read-through reload.
+    In addition to an entry-count limit, large source-metric inventories are
+    deliberately not retained in process memory. The complete bundle is still
+    returned to the current reader; persistence remains authoritative, so a
+    later cache miss reloads the same immutable snapshot without data loss.
     """
 
     def __init__(
@@ -12027,7 +12028,6 @@ class InMemoryCanonicalSnapshotCache:
             CanonicalSnapshotBundle,
         ] = OrderedDict()
         self._evictions = 0
-        self.max_source_metric_inventory_items = int(max_source_metric_inventory_items)
         self._oversized_skips = 0
 
     @staticmethod
