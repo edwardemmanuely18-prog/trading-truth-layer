@@ -455,6 +455,21 @@ class ClaimEvidenceEligibilityResult:
     def mapped_count(self) -> int:
         return int(self.counts.get("mapped", sum(len(items) for items in self.claim_evidence.values())))
 
+    def without_detail_payloads(self) -> "ClaimEvidenceEligibilityResult":
+        """Drop transient Registry object references after eligibility is finalized.
+
+        Canonical decisions, evidence counts, requirements, matched keys,
+        missing requirements and resolver metadata remain unchanged. Only
+        per-record detail collections are omitted after their consumers finish.
+        """
+        return replace(
+            self,
+            records=(),
+            eligible_evidence={},
+            excluded_evidence={},
+            claim_evidence={},
+        )
+
 
 class ClaimEvidenceEligibilityResolver:
     """Resolve canonical claim-scoped evidence without silently broadening scope."""

@@ -7,7 +7,15 @@ on:
     paths:
       - "backend/app/services/claim_operations_v2/claim_materialization.py"
       - "backend/app/services/claim_operations_v2/evidence_eligibility.py"
+      - "backend/app/services/claim_operations_v2/materialization_worker.py"
+      - "backend/app/services/claim_operations_v2/snapshot_revision_repository.py"
+      - "backend/app/services/claim_operations_v2/claim_service.py"
+      - "backend/app/api/routes/claim_operations_v2.py"
+      - "backend/app/core/db.py"
+      - "backend/app/core/config.py"
+      - "backend/app/services/claim_operations_v2/sql/materialization_worker/**"
       - "backend/tests/test_claim_materialization_memory_release.py"
+      - "backend/tests/test_ucs_materialization_worker_contract.py"
       - "backend/tests/test_claim_materialization_pipeline.py"
       - "backend/tests/test_claim_materialization_reuse_phase_timing.py"
       - "backend/tests/test_claim_materialization_saved_profile_compatibility.py"
@@ -56,12 +64,20 @@ jobs:
             app/services/claim_operations_v2/claim_materialization.py \
             app/services/claim_operations_v2/downstream_materialization.py \
             app/services/claim_operations_v2/evidence_eligibility.py \
-            tests/test_claim_materialization_memory_release.py
+            app/services/claim_operations_v2/materialization_worker.py \
+            app/services/claim_operations_v2/snapshot_revision_repository.py \
+            app/services/claim_operations_v2/claim_service.py \
+            app/api/routes/claim_operations_v2.py \
+            app/core/db.py \
+            app/core/config.py \
+            tests/test_claim_materialization_memory_release.py \
+            tests/test_ucs_materialization_worker_contract.py
 
       - name: Run UCS materialization and memory regressions
         run: |
           python -m pytest -q \
             tests/test_claim_materialization_memory_release.py \
+            tests/test_ucs_materialization_worker_contract.py \
             tests/test_claim_materialization_pipeline.py \
             tests/test_claim_materialization_reuse_phase_timing.py \
             tests/test_claim_materialization_saved_profile_compatibility.py \

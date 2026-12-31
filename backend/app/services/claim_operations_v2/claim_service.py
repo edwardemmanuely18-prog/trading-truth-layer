@@ -6171,6 +6171,22 @@ class SQLAlchemyUCSApplicationPersistence:
 
         method_started = perf_counter()
         preparation_started = perf_counter()
+        from .memory_telemetry import process_memory_snapshot
+
+        def emit_memory_boundary(stage: str) -> None:
+            print(
+                "[UCS DEBUG][PERSISTENCE][MEMORY_BOUNDARY]",
+                {
+                    "stage": stage,
+                    "workspace_id": workspace_id,
+                    "claim_id": claim_id,
+                    "version_number": version_number,
+                    "memory": process_memory_snapshot(),
+                },
+                flush=True,
+            )
+
+        emit_memory_boundary("BEFORE_PERSISTENCE_BUNDLE_COMPACTION")
 
         # Compact the already-governed TI persistence projection before walking
         # the bundle. The prior order serialized the full workspace-expanded TI
@@ -6179,10 +6195,12 @@ class SQLAlchemyUCSApplicationPersistence:
         # peak at the exact memory-sensitive persistence boundary. This is
         # non-mutating: the live materialization bundle/result remains complete.
         serialization_bundle = _prepare_snapshot_bundle_for_persistence(bundle)
+        emit_memory_boundary("AFTER_PERSISTENCE_BUNDLE_COMPACTION")
 
         canonical_serialize_started = perf_counter()
         payload = _canonical_to_json(serialization_bundle)
         canonical_serialize_seconds = perf_counter() - canonical_serialize_started
+        emit_memory_boundary("AFTER_CANONICAL_JSON_SERIALIZATION")
         if not isinstance(payload, Mapping):
             raise ValueError(
                 "CanonicalSnapshotBundle serialization must produce a mapping."
@@ -6301,6 +6319,7 @@ class SQLAlchemyUCSApplicationPersistence:
             self.db,
             workspace_id=workspace_id,
         )
+        emit_memory_boundary("AFTER_PERSISTENCE_PROJECTION_ASSEMBLY")
 
         values_started = perf_counter()
         values = {
@@ -6344,6 +6363,7 @@ class SQLAlchemyUCSApplicationPersistence:
         if not re.fullmatch(r"[0-9a-fA-F]{64}", str(source_claim_hash or "").strip()):
             raise ValueError("Immutable snapshot persistence requires the captured 64-character source_claim_hash.")
 
+        emit_memory_boundary("BEFORE_IMMUTABLE_REVISION_APPEND")
         try:
             revision = append_snapshot_revision(
                 self.db,
@@ -6361,6 +6381,7 @@ class SQLAlchemyUCSApplicationPersistence:
                 actor_user_id=actor_user_id,
                 lease_owner=lease_owner,
             )
+            emit_memory_boundary("AFTER_IMMUTABLE_REVISION_APPEND")
             record_successful_claim_materialization(
                 self.db,
                 workspace_id=workspace_id,

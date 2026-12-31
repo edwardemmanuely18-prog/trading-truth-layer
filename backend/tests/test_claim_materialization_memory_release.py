@@ -136,6 +136,13 @@ class ClaimMaterializationMemoryReleaseTests(unittest.TestCase):
             "but retained for the Trust Intelligence cross-pillar projection.",
         )
 
+    def test_optional_evidence_detail_release_is_guarded_for_background_runs(self) -> None:
+        source = MATERIALIZER_PATH.read_text(encoding="utf-8")
+        self.assertIn("retain_evidence_details: bool = True", source)
+        self.assertIn("if not retain_evidence_details:", source)
+        self.assertIn("eligibility = eligibility.without_detail_payloads()", source)
+        self.assertIn("released_eligibility_detail_payloads", source)
+
     def test_integrity_monitor_summary_is_captured_before_cns_context_release(self) -> None:
         assignments = [
             node for node in ast.walk(self.materialize)

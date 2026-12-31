@@ -8,7 +8,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _BACKEND_ROOT = Path(__file__).resolve().parents[2]
 _PROCESS_DATABASE_SERVICE = str(os.environ.get("TTL_DATABASE_SERVICE", "api") or "api").strip().lower()
-_PROCESS_SECRET_SERVICES = {"notifications_dispatcher", "notifications_source_projector", "trust_intelligence_projection_worker"}
+_PROCESS_SECRET_SERVICES = {"notifications_dispatcher", "notifications_source_projector", "trust_intelligence_projection_worker", "ucs_materialization_worker"}
 _REPOSITORY_ENV_FILE = _BACKEND_ROOT.parent / ".env"
 _SETTINGS_ENV_OVERRIDE = str(os.environ.get("TTL_SETTINGS_ENV_FILE", "") or "").strip()
 
@@ -36,8 +36,13 @@ _SETTINGS_ENV_FILE = (
 class Settings(BaseSettings):
     DATABASE_URL: str
 
-    # Set per process: api, market_environment_worker, iec_dispatcher, billing_processor, notifications_dispatcher, notifications_source_projector, or trust_intelligence_projection_worker.
+    # Set per process: api, market_environment_worker, iec_dispatcher, billing_processor, notifications_dispatcher, notifications_source_projector, trust_intelligence_projection_worker, or ucs_materialization_worker.
     TTL_DATABASE_SERVICE: str = "api"
+
+    # Closed until additive SQL, worker runtime and acceptance gates are ready.
+    TTL_UCS_MATERIALIZATION_EXTERNAL_WORKER_ENABLED: bool = False
+    TTL_UCS_MATERIALIZATION_WORKER_ENABLED: bool = False
+    TTL_UCS_MATERIALIZATION_WORKER_POLL_SECONDS: float = 5.0
 
     # Read-only GitHub token used to inspect the pinned IBKR bridge release metadata.
     # Keep this secret out of logs, response payloads, and cache keys.
