@@ -1318,11 +1318,10 @@ def _project_claim_registry_records(
         if dedupe_key:
             seen_canonical_ids.add(dedupe_key)
 
-        # The flat compatibility list keeps its historical field surface.
-        # Only the grouped projection receives these two derived labels. This
-        # shallow copy duplicates the top-level index, never the nested
-        # canonical/provenance payloads that dominate the memory footprint.
-        projected_record = dict(serialized_record)
+        # Share one serialized row between the flat compatibility list and
+        # its canonical type bucket. A second top-level dictionary is
+        # unnecessary because these derived labels are additive on both views.
+        projected_record = serialized_record
         projected_record["registry_evidence_type"] = raw_evidence_type
         projected_record["semantic_evidence_type"] = semantic_evidence_type
         semantic_evidence_type_counts[semantic_evidence_type] = (
