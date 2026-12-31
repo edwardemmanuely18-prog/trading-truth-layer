@@ -160,6 +160,7 @@ export default function DataGovernancePanel({ workspaceId }: { workspaceId: numb
   const [evaluationItems, setEvaluationItems] = useState<DataGovernanceRetentionEvaluation[]>([]);
   const [evaluationPage, setEvaluationPage] = useState<DataGovernanceRetentionEvaluationPage["pagination"] | null>(null);
   const [evaluationOffset, setEvaluationOffset] = useState(0);
+  const [evaluationSourceOffset, setEvaluationSourceOffset] = useState(0);
   const [evaluationHistoryMode, setEvaluationHistoryMode] = useState(false);
   const [evaluationHistory, setEvaluationHistory] = useState<DataGovernanceRetentionEvaluationHistoryPage | null>(null);
   const loadRequestId = useRef(0);
@@ -236,6 +237,7 @@ export default function DataGovernancePanel({ workspaceId }: { workspaceId: numb
     setEvaluationItems([]);
     setEvaluationPage(null);
     setEvaluationOffset(0);
+    setEvaluationSourceOffset(0);
     setEvaluationHistoryMode(false);
     setEvaluationHistory(null);
   }, [workspaceId]);
@@ -414,11 +416,13 @@ export default function DataGovernancePanel({ workspaceId }: { workspaceId: numb
     setEvaluationError(null);
     setEvaluationNotice(null);
     try {
-      const result = await evaluateDataGovernanceRetentionRecords(workspaceId, evaluationRecordType, 50, 0);
+      const result = await evaluateDataGovernanceRetentionRecords(workspaceId, evaluationRecordType, 50, evaluationSourceOffset);
       if (activeWorkspaceId.current !== workspaceId || result.workspace_id !== workspaceId) return;
       const counts = Object.entries(result.status_counts).map(([status, count]) => `${label(status)}: ${count}`).join(" · ");
+      const nextOffset = result.page?.has_more && result.page.next_offset !== null ? result.page.next_offset : 0;
+      setEvaluationSourceOffset(nextOffset);
       setEvaluationNotice(result.source_acquisition_status === "ROOT_METADATA_ACQUIRED"
-        ? `Evaluated ${result.records_evaluated} source records. ${counts || "No records were returned for this page."}`
+        ? `Evaluated source page at offset ${evaluationSourceOffset}: ${result.records_evaluated} records. ${counts || "No records were returned."}${nextOffset === 0 ? " Source scan complete; another run will start from the first page." : ""}`
         : `No records were evaluated: ${label(result.source_acquisition_status)}.`);
       await loadRetentionEvaluationPage(0);
     } catch (err) {
@@ -649,7 +653,7 @@ export default function DataGovernancePanel({ workspaceId }: { workspaceId: numb
         <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
           <div>
             <h3 id="dg-retention-evaluation-heading" className="text-sm font-semibold text-slate-950">Record-level retention evaluation</h3>
-            <p className="mt-1 max-w-3xl text-xs leading-5 text-slate-500">Evaluate one bounded page from a record family against its currently active, independently approved policy. Re-running after source or policy changes appends a new evaluation when the canonical inputs differ.</p>
+            <p className="mt-1 max-w-3xl text-xs leading-5 text-slate-500">Evaluate one bounded page from a record family against its currently active, independently approved policy. Each explicit run appends an immutable audit evaluation and advances the source scan until all pages have been examined.</p>
           </div>
           <div className="flex flex-wrap gap-2">
             <button type="button" onClick={() => void loadRetentionEvaluationPage(0)} disabled={evaluationSaving || !evaluationRecordType} className="rounded-lg border border-slate-300 px-3 py-2 text-[10px] font-semibold text-slate-700 disabled:opacity-50">Load current register</button>
@@ -661,20 +665,21 @@ export default function DataGovernancePanel({ workspaceId }: { workspaceId: numb
         <div className="mt-4 grid gap-3 md:grid-cols-[minmax(0,1fr)_auto] md:items-end">
           <div>
             <label htmlFor="dg-evaluation-record-type" className="mb-1.5 block text-[11px] font-semibold text-slate-700">Active retention policy / record family</label>
-            <select id="dg-evaluation-record-type" value={evaluationRecordType} onChange={(event) => { setEvaluationRecordType(event.target.value); setEvaluationItems([]); setEvaluationPage(null); setEvaluationHistory(null); setEvaluationHistoryMode(false); setEvaluationOffset(0); setEvaluationError(null); setEvaluationNotice(null); }} disabled={evaluationSaving || !activeRetentionPolicies.length} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-xs">
+            <select id="dg-evaluation-record-type" value={evaluationRecordType} onChange={(event) => { setEvaluationRecordType(event.target.value); setEvaluationItems([]); setEvaluationPage(null); setEvaluationHistory(null); setEvaluationHistoryMode(false); setEvaluationOffset(0); setEvaluationSourceOffset(0); setEvaluationError(null); setEvaluationNotice(null); }} disabled={evaluationSaving || !activeRetentionPolicies.length} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-xs">
               <option value="">Select a family with an active policy</option>
               {activeRetentionPolicies.map((policy) => <option key={policy.policy_id} value={policy.record_type_code}>{data?.catalogue.find((record) => record.record_type_code === policy.record_type_code)?.record_type_label ?? policy.record_type_code} · Version {policy.active_version_number ?? "—"}</option>)}
             </select>
             {activeEvaluationPolicy ? <p className="mt-1 text-[10px] text-slate-500">{label(activeEvaluationPolicy.retention_mode ?? "not available")} · {activeEvaluationPolicy.retention_period_days === null ? "No fixed duration" : `${activeEvaluationPolicy.retention_period_days} days`} · Starts: {label(activeEvaluationPolicy.retention_start_event ?? "not available")}</p> : <p className="mt-1 text-[10px] text-slate-500">Only explicitly activated and effective policies can be evaluated.</p>}
           </div>
-          {data?.permissions.manage_retention ? <button type="button" onClick={() => void runRetentionEvaluation()} disabled={evaluationSaving || !activeEvaluationPolicy} className="rounded-lg bg-slate-950 px-4 py-2.5 text-xs font-semibold text-white disabled:bg-slate-300">{evaluationSaving ? "Evaluating…" : "Evaluate next page"}</button> : null}
+          {data?.permissions.manage_retention ? <button type="button" onClick={() => void runRetentionEvaluation()} disabled={evaluationSaving || !activeEvaluationPolicy} className="rounded-lg bg-slate-950 px-4 py-2.5 text-xs font-semibold text-white disabled:bg-slate-300">{evaluationSaving ? "Evaluating…" : "Evaluate next source page"}</button> : null}
         </div>
         <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-[10px] leading-5 text-amber-900">Evaluation calculates retention state only. An expired period is not a deletion instruction. Legal holds, preservation releases, archival and disposition remain separate governed controls and are not changed by this operation.</p>
+        <p className="mt-2 text-[10px] text-slate-500">Next source-page offset: {evaluationSourceOffset} · page size 50</p>
         {evaluationItems.length ? <>
           <div className="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
             {(["RETENTION_ACTIVE","EXPIRY_REACHED","RETAINED_INDEFINITE","REVIEW_REQUIRED","AWAITING_START_EVENT","INVALID_SOURCE_EVENT"] as const).map((status) => {
               const count = evaluationItems.filter((item) => item.record_status === status).length;
-              return <div key={status} className="rounded-lg border border-slate-200 bg-slate-50 p-3"><p className="text-[10px] font-medium text-slate-600">{label(status)}</p><p className="mt-1 text-lg font-semibold tabular-nums text-slate-950">{count}</p></div>;
+              return <div key={status} className="rounded-lg border border-slate-200 bg-slate-50 p-3"><p className="text-[10px] font-medium text-slate-600">{label(status)} · current page</p><p className="mt-1 text-lg font-semibold tabular-nums text-slate-950">{count}</p></div>;
             })}
           </div>
           <div className="mt-4 overflow-x-auto rounded-lg border border-slate-200">
@@ -686,7 +691,7 @@ export default function DataGovernancePanel({ workspaceId }: { workspaceId: numb
                   <td className="px-3 py-2"><span className="rounded-full border border-slate-200 px-2 py-1 font-semibold text-slate-700">{label(item.record_status)}</span></td>
                   <td className="px-3 py-2 text-slate-600">{displayInstant(item.retention_start_at)}</td>
                   <td className="px-3 py-2 text-slate-600">{displayInstant(item.expires_at)}</td>
-                  <td className="px-3 py-2 text-slate-600">{displayInstant(item.evaluated_at)}</td>
+                  <td className="px-3 py-2 text-slate-600">{displayInstant(item.evaluated_at)}{item.reason_detail ? <p className="mt-1 max-w-xs leading-4 text-slate-500">{item.reason_detail}</p> : null}{item.source_event_reference ? <p className="mt-1 font-mono text-slate-400">Event {item.source_event_reference}</p> : null}</td>
                 </tr>)}
               </tbody>
             </table>
@@ -703,7 +708,7 @@ export default function DataGovernancePanel({ workspaceId }: { workspaceId: numb
       </section>
 
       <section className="rounded-xl border border-slate-200 bg-white p-5">
-        <div className="mb-5"><h3 className="text-sm font-semibold text-slate-950">Retention policy governance</h3><p className="mt-1 text-xs leading-5 text-slate-500">Define immutable policy versions, submit them for independent review, record a decision and explicitly activate an approved version. Effective dates are entered in {workspaceTimeLabel} and stored as UTC instants.</p><p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-[10px] leading-5 text-amber-900">Activation establishes the governing policy version only. Record-level expiry evaluation, preservation-hold integration, archival execution and disposition remain disabled.</p></div>
+        <div className="mb-5"><h3 className="text-sm font-semibold text-slate-950">Retention policy governance</h3><p className="mt-1 text-xs leading-5 text-slate-500">Define immutable policy versions, submit them for independent review, record a decision and explicitly activate an approved version. Effective dates are entered in {workspaceTimeLabel} and stored as UTC instants.</p><p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-[10px] leading-5 text-amber-900">The governing policy is activated separately from record-level evaluation. Bounded retention evaluation is now available; preservation-hold integration, archival execution and disposition remain separate governed controls.</p></div>
         {data?.retention_policies.length ? <div className="mb-5 divide-y divide-slate-100 rounded-lg border border-slate-200">{data.retention_policies.map((policy) => <div key={policy.policy_id} className="p-3">
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <div><p className="text-xs font-semibold text-slate-900">{policy.policy_name ?? policy.policy_key}</p><p className="mt-1 text-[10px] text-slate-500">{policy.policy_key} · {policy.record_type_code} · Latest version {policy.version_number ?? "—"}</p><p className="mt-1 text-[10px] text-slate-500">{label(policy.retention_mode ?? "not available")} · {policy.retention_period_days === null ? "No fixed duration" : `${policy.retention_period_days} days`} · Start: {label(policy.retention_start_event ?? "not available")}</p></div>
