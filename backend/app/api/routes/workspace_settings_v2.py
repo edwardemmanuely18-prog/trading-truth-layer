@@ -57,6 +57,7 @@ from app.services.data_governance_v2 import (
     RetentionEvaluationNotFound,
     evaluate_workspace_retention_records,
     get_workspace_retention_evaluation_page,
+    get_workspace_retention_evaluation_history_page,
 )
 from app.services.data_governance_v2.support_acquisition import (
     get_workspace_source_support_record_page,
@@ -513,6 +514,35 @@ def read_workspace_data_governance_retention_evaluations(
             workspace_id=workspace_id,
             record_type_code=record_type_code,
             record_status=record_status,
+            page_size=page_size,
+            offset=offset,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+
+@router.get("/workspaces/{workspace_id}/settings/v2/data-governance/retention-evaluation-history")
+def read_workspace_data_governance_retention_evaluation_history(
+    workspace_id: int,
+    record_type_code: str | None = Query(default=None, min_length=3, max_length=64),
+    page_size: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0, le=100000),
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(
+        require_v2_capability_and_optional_mapped_entitlement(
+            DATA_GOVERNANCE_READ,
+            "feature.administration.page.settings.access",
+            "subdomain",
+            "administration:settings",
+        )
+    ),
+):
+    try:
+        return get_workspace_retention_evaluation_history_page(
+            db,
+            workspace_id=workspace_id,
+            record_type_code=record_type_code,
             page_size=page_size,
             offset=offset,
         )
