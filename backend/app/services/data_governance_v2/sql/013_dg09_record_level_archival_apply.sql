@@ -313,6 +313,43 @@ BEGIN
   ) THEN
     RAISE EXCEPTION 'DG-09 invalid archive state transition';
   END IF;
+  IF OLD.archive_status='PREPARING' AND NEW.archive_status<>'RECONCILIATION_REQUIRED' THEN
+    IF NOT EXISTS (
+      SELECT 1 FROM public.ttl_dg_retention_evaluations_v2 e
+      JOIN public.ttl_dg_retention_current_v2 c
+        ON c.workspace_id=e.workspace_id
+       AND c.record_type_code=e.record_type_code
+       AND c.source_relation=e.source_relation
+       AND c.source_record_key=e.source_record_key
+       AND c.evaluation_id=e.evaluation_id
+       AND c.evaluation_sha256=e.evaluation_sha256
+      WHERE e.workspace_id=NEW.workspace_id
+        AND e.record_type_code=NEW.record_type_code
+        AND e.source_relation=NEW.source_relation
+        AND e.source_record_key=NEW.source_record_key
+        AND e.evaluation_id=NEW.evaluation_id
+        AND e.evaluation_sha256=NEW.evaluation_sha256
+        AND e.retention_mode='FIXED_PERIOD'
+        AND e.record_status='EXPIRY_REACHED'
+        AND e.expires_at IS NOT NULL AND e.expires_at<=clock_timestamp()
+        AND c.record_status='EXPIRY_REACHED'
+    ) THEN
+      RAISE EXCEPTION 'DG-09 archive lost its current expired DG-07 evaluation before preservation';
+    END IF;
+    IF EXISTS (
+      SELECT 1 FROM public.ttl_dg_legal_holds_v2 h
+      WHERE h.workspace_id=NEW.workspace_id
+        AND h.status IN ('ACTIVE','RELEASE_PENDING')
+        AND (
+          h.scope_kind='WORKSPACE'
+          OR (h.scope_kind='RECORD_FAMILY' AND h.record_type_code=NEW.record_type_code)
+          OR (h.scope_kind='EXACT_RECORD' AND h.record_type_code=NEW.record_type_code
+              AND h.source_relation=NEW.source_relation AND h.source_record_key=NEW.source_record_key)
+        )
+    ) THEN
+      RAISE EXCEPTION 'DG-09 archive became subject to an active or release-pending legal hold before preservation';
+    END IF;
+  END IF;
   IF NEW.archive_status<>'PREPARING' AND NOT EXISTS (
     SELECT 1 FROM public.ttl_artifact_integrity_records_v2 a
     WHERE a.workspace_id=NEW.workspace_id
