@@ -34,7 +34,7 @@ assert.match(governanceCell, />\s*Revoke membership\s*</);
 // the Governance column is replaced by a different explanation card.
 assert.match(governanceCell, /disabled=\{saving \|\| !canManage\}/);
 assert.ok(
-  (governanceCell.match(/disabled=\{saving \|\| !canManage\}/g) ?? []).length >= 4,
+  (governanceCell.match(/disabled=\{saving \|\| !canManage\}/g) ?? []).length >= 3,
   "all member-management actions are disabled for unauthorized viewers",
 );
 assert.ok(
@@ -69,6 +69,11 @@ assert.match(
   "owners cannot suspend their own workspace membership",
 );
 assert.match(membersSource, /You cannot suspend your own workspace membership/);
+assert.match(
+  governanceCell,
+  /disabled=\{saving \|\| !canManage \|\| member\.user_id === user\.id\}/,
+  "self-suspension is disabled without disabling other member lifecycle actions",
+);
 
 // The effective owner authorization is supplied by canonical baseline resolution,
 // while the member's immutable owner base-access matrix remains protected.
