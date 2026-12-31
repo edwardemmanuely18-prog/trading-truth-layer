@@ -44,7 +44,8 @@ def test_unknown_engine_fails_closed():
         ("MetaTrader_5", "mt5", "desktop_trading"),
         ("c Trader", "ctrader", "desktop_trading"),
         ("Ninja Trader", "ninjatrader", "desktop_trading"),
-        ("Interactive Brokers Desktop", "ibkr", "gateway"),
+        ("Interactive Brokers Gateway", "ibkr", "gateway"),
+        ("IBKR", "ibkr", "gateway"),
         ("TWS", "ibkr", "gateway"),
         ("Match-Trader", "match_trader", "gateway"),
         ("DX trade", "dxtrade", "gateway"),
@@ -71,7 +72,7 @@ def test_ibkr_legacy_desktop_label_requires_persisted_engine_context():
         resolve_provider_identity("Interactive Brokers Desktop")
 
     desktop = resolve_provider_identity("Interactive Brokers Desktop", engine_hint="desktop_trading")
-    gateway = resolve_provider_identity("Interactive Brokers Desktop", engine_hint="gateway")
+    gateway = resolve_provider_identity("IBKR Gateway", engine_hint="gateway")
     assert desktop is not None and desktop.provider_id == "ibkr_desktop_legacy"
     assert desktop.target is False
     assert gateway is not None and gateway.provider_id == "ibkr"
