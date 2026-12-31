@@ -58,10 +58,10 @@ RETENTION_START_EVENT_CAPABILITIES: dict[str, dict[str, dict[str, Any]]] = {
         },
         "CASE_CLOSED": {
             "label": "Case closed",
-            "description": "A hash-chained INVESTIGATION_CASE_CLOSED event that remains the latest closure state; a later reopen cancels this trigger.",
-            "source_relation": "ttl_investigation_events_v2",
-            "event_type": "INVESTIGATION_CASE_CLOSED",
-            "reopen_event_type": "INVESTIGATION_CASE_REOPENED",
+            "description": "A verified, hash-chained IIS CASE_CLOSED lifecycle event that remains the latest closure state; a later CASE_REOPENED cancels this trigger.",
+            "source_relation": "ttl_iis_case_lifecycle_events_v2",
+            "event_type": "CASE_CLOSED",
+            "reopen_event_type": "CASE_REOPENED",
             "guard": "LATEST_CASE_CLOSURE_EVENT",
         },
     },
@@ -129,8 +129,8 @@ RETENTION_START_EVENT_CAPABILITIES: dict[str, dict[str, dict[str, Any]]] = {
     "TRADING_RECORD": {
         "RECORD_CREATED": {
             "label": "Record created",
-            "description": "The platform ingestion timestamp for the trading record.",
-            "timestamp_fields": {"trades": "ingestion_timestamp"},
+            "description": "The source trade-open instant. This is the business creation event, not a synchronization or registration timestamp.",
+            "timestamp_fields": {"trades": "opened_at"},
         },
         "RECORD_FINALIZED": {
             "label": "Record finalized",
