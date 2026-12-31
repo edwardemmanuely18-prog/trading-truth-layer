@@ -49,6 +49,12 @@ def _sdk_candidates(configured_path: str | Path | None = None) -> Iterable[Path]
         yield home / "Downloads" / "TWS API" / "source" / "pythonclient"
 
 
+def _is_ibkr_python_client(package_dir: Path) -> bool:
+    """Require the core official SDK modules before accepting a candidate."""
+    required_modules = ("client.py", "contract.py", "wrapper.py")
+    return package_dir.is_dir() and all((package_dir / name).is_file() for name in required_modules)
+
+
 def find_ibkr_python_client(configured_path: str | Path | None = None) -> Path | None:
     """Find the official IBKR Python client source folder, without downloading code."""
     for candidate in _sdk_candidates(configured_path):
@@ -56,8 +62,8 @@ def find_ibkr_python_client(configured_path: str | Path | None = None) -> Path |
             resolved = candidate.expanduser().resolve()
         except OSError:
             continue
-        if (resolved / "ibapi" / "client.py").is_file():
+        if _is_ibkr_python_client(resolved / "ibapi"):
             return resolved
-        if resolved.name.lower() == "ibapi" and (resolved / "client.py").is_file():
+        if resolved.name.lower() == "ibapi" and _is_ibkr_python_client(resolved):
             return resolved.parent
     return None
