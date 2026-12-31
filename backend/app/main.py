@@ -689,6 +689,26 @@ async def on_startup():
 # BEGIN TTL ARTIFACT INTEGRITY B2 CLOUDFLARE PROVIDER SHUTDOWN V1
 @app.on_event("shutdown")
 def shutdown_ttl_artifact_integrity_b2_cloudflare_provider():
+    # Drain already accepted UCS materializations before provider and DB pools
+    # are closed. The wait is bounded to fit inside the API server's shutdown
+    # window; any unfinished request remains durable and lease-fenced for retry.
+    try:
+        from app.api.routes.claim_operations_v2 import drain_materialization_executor
+
+        pending_materializations = drain_materialization_executor(timeout_seconds=20)
+        if pending_materializations:
+            print(
+                "[UCS DEBUG][SHUTDOWN] materializations still pending after bounded drain: "
+                f"{pending_materializations}",
+                flush=True,
+            )
+    except Exception as exc:
+        print(
+            "[UCS DEBUG][SHUTDOWN] materialization drain failed "
+            f"(error_type={type(exc).__name__})",
+            flush=True,
+        )
+
     from app.services.billing_v2.processor.embedded_runtime import (
         stop_embedded_billing_processor,
     )
