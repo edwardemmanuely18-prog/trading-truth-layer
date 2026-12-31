@@ -49,3 +49,13 @@ __all__ += [
     "LegalHoldConflict", "LegalHoldNotFound", "create_legal_hold", "list_legal_holds",
     "get_legal_hold", "transition_legal_hold", "acknowledge_legal_hold", "active_hold_matches",
 ]
+
+
+from .archival import (
+    ArchiveNotFound, ArchiveConflict, ArchiveNotReady,
+    create_record_archive, get_record_archive, list_record_archives,
+)
+__all__ += [
+    "ArchiveNotFound", "ArchiveConflict", "ArchiveNotReady",
+    "create_record_archive", "get_record_archive", "list_record_archives",
+]
