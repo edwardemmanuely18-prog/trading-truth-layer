@@ -136,7 +136,8 @@
         "tws",
         "trader workstation",
         "trader workstation tws"
-      ]
+      ],
+      "legacy_provider_code": "ibkr"
     },
     {
       "provider_id": "match_trader",
@@ -332,7 +333,8 @@
         "trade station",
         "tradestation desktop",
         "trade station desktop"
-      ]
+      ],
+      "legacy_provider_code": "tradestation"
     },
     {
       "provider_id": "trading_technologies_desktop_legacy",
@@ -346,7 +348,8 @@
         "tradingtechnologies",
         "trading_technologies",
         "tt"
-      ]
+      ],
+      "legacy_provider_code": "trading_technologies"
     },
     {
       "provider_id": "binance",
@@ -398,7 +401,8 @@
         "trade station gateway",
         "tradestation api",
         "trade station api"
-      ]
+      ],
+      "legacy_provider_code": "tradestation"
     },
     {
       "provider_id": "swift",
