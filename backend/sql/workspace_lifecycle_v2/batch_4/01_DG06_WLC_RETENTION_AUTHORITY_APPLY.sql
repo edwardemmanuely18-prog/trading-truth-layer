@@ -65,7 +65,7 @@ BEGIN
   ) THEN
     RAISE EXCEPTION 'DG-06 stopped: WLC collector has an unexpected PUBLIC execute grant';
   END IF;
-END
+END;
 $dg06_wlc_guard$;
 
 CREATE OR REPLACE FUNCTION public.ttl_wlc_collect_disposition_evidence_v2(p_workspace_id integer)
@@ -331,7 +331,7 @@ BEGIN
     'dependency_snapshot_sha256',v_hash,
     'snapshot',v_snapshot);
 END;
-$function$
+$function$;
 
 
 COMMENT ON FUNCTION public.ttl_wlc_collect_disposition_evidence_v2(integer) IS
