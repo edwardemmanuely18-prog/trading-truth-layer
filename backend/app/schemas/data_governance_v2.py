@@ -173,3 +173,55 @@ class RetentionEvaluationRequest(BaseModel):
     offset: int = Field(default=0, ge=0, le=100000)
 
 
+
+
+class LegalHoldCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    hold_reference: str = Field(min_length=3, max_length=100)
+    title: str = Field(min_length=3, max_length=200)
+    scope_kind: Literal["WORKSPACE", "RECORD_FAMILY", "EXACT_RECORD"]
+    record_type_code: str | None = Field(default=None, max_length=64)
+    source_relation: str | None = Field(default=None, max_length=128)
+    source_record_key: str | None = Field(default=None, max_length=512)
+    legal_basis_type: Literal["LAW", "REGULATION", "COURT_ORDER", "CONTRACT", "INSTITUTIONAL_POLICY", "OTHER"]
+    legal_basis_reference: str = Field(min_length=3, max_length=300)
+    legal_basis_description: str | None = Field(default=None, max_length=2000)
+    rationale: str = Field(min_length=10, max_length=2000)
+
+    @field_validator("hold_reference", "title", "legal_basis_reference", "rationale", mode="before")
+    @classmethod
+    def trim_required_hold_text(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+    @model_validator(mode="after")
+    def validate_scope(self):
+        if self.scope_kind == "WORKSPACE" and any((self.record_type_code, self.source_relation, self.source_record_key)):
+            raise ValueError("Workspace scope must not include record identifiers.")
+        if self.scope_kind == "RECORD_FAMILY" and (not self.record_type_code or self.source_relation or self.source_record_key):
+            raise ValueError("Record-family scope requires only record_type_code.")
+        if self.scope_kind == "EXACT_RECORD" and not all((self.record_type_code, self.source_relation, self.source_record_key)):
+            raise ValueError("Exact-record scope requires record_type_code, source_relation and source_record_key.")
+        if self.record_type_code:
+            self.record_type_code = self.record_type_code.strip().upper()
+        return self
+
+
+class LegalHoldTransitionCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason: str = Field(min_length=5, max_length=1000)
+
+    @field_validator("reason", mode="before")
+    @classmethod
+    def trim_hold_reason(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+
+class LegalHoldAcknowledgementCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    acknowledgement_role: Literal["CUSTODIAN", "RECORD_OWNER"]
+    acknowledgement_text: str = Field(min_length=5, max_length=1000)
+
+    @field_validator("acknowledgement_text", mode="before")
+    @classmethod
+    def trim_acknowledgement(cls, value):
+        return value.strip() if isinstance(value, str) else value
