@@ -202,6 +202,7 @@ AS $function$
 DECLARE
   v_actor integer;
 BEGIN
+  LOCK TABLE public.ttl_dg_legal_holds_v2 IN SHARE MODE;
   v_actor:=NULLIF(current_setting('ttl.user_id',true),'')::integer;
   IF NEW.workspace_id IS DISTINCT FROM NULLIF(current_setting('ttl.workspace_id',true),'')::integer
      OR NEW.requested_by_user_id IS DISTINCT FROM v_actor
@@ -220,6 +221,7 @@ BEGIN
      AND c.source_relation=e.source_relation
      AND c.source_record_key=e.source_record_key
      AND c.evaluation_id=e.evaluation_id
+      AND c.evaluation_sha256=e.evaluation_sha256
     WHERE e.workspace_id=NEW.workspace_id
       AND e.record_type_code=NEW.record_type_code
       AND e.source_relation=NEW.source_relation
@@ -231,6 +233,7 @@ BEGIN
       AND e.expires_at IS NOT NULL
       AND e.expires_at<=clock_timestamp()
       AND c.record_status='EXPIRY_REACHED'
+     FOR SHARE OF c
   ) THEN
     RAISE EXCEPTION 'DG-09 archive requires the current, exact, expired DG-07 evaluation';
   END IF;
@@ -283,6 +286,7 @@ AS $function$
 DECLARE
   v_actor integer;
 BEGIN
+  LOCK TABLE public.ttl_dg_legal_holds_v2 IN SHARE MODE;
   IF ROW(NEW.archive_id,NEW.workspace_id,NEW.record_type_code,NEW.source_relation,NEW.source_record_key,
          NEW.evaluation_id,NEW.evaluation_sha256,NEW.source_artifact_id,NEW.source_artifact_version,
          NEW.source_content_sha256,NEW.source_manifest_sha256,NEW.source_storage_provider,
@@ -313,7 +317,7 @@ BEGIN
   ) THEN
     RAISE EXCEPTION 'DG-09 invalid archive state transition';
   END IF;
-  IF OLD.archive_status='PREPARING' AND NEW.archive_status<>'RECONCILIATION_REQUIRED' THEN
+  IF OLD.archive_status='PREPARING' THEN
     IF NOT EXISTS (
       SELECT 1 FROM public.ttl_dg_retention_evaluations_v2 e
       JOIN public.ttl_dg_retention_current_v2 c
@@ -333,6 +337,7 @@ BEGIN
         AND e.record_status='EXPIRY_REACHED'
         AND e.expires_at IS NOT NULL AND e.expires_at<=clock_timestamp()
         AND c.record_status='EXPIRY_REACHED'
+      FOR SHARE OF c
     ) THEN
       RAISE EXCEPTION 'DG-09 archive lost its current expired DG-07 evaluation before preservation';
     END IF;
@@ -364,6 +369,75 @@ BEGIN
   ) THEN
     RAISE EXCEPTION 'DG-09 archive requires its registered, signed AIV2 manifest';
   END IF;
+  
+   IF NOT EXISTS (
+     SELECT 1 FROM public.ttl_artifact_integrity_inventory_runs_v2 ir
+     WHERE ir.workspace_id=NEW.workspace_id
+       AND ir.inventory_run_id=NEW.last_inventory_run_id
+       AND ir.provider_id=NEW.source_storage_provider
+       AND ir.scope_prefix=('workspaces/'||NEW.workspace_id||'/')
+       AND ir.inventory_status='COMPLETE'
+   ) THEN
+     RAISE EXCEPTION 'DG-09 inventory run must be complete and use the exact source provider/workspace scope';
+   END IF;
+   IF EXISTS (
+     SELECT 1 FROM (
+       SELECT a.manifest_json->'storage_reference'->>'key' AS object_key,
+              a.manifest_json->'storage_reference'->>'version_id' AS version_id,
+              a.byte_length AS byte_length
+       FROM public.ttl_artifact_integrity_records_v2 a
+       WHERE a.workspace_id=NEW.workspace_id
+         AND a.artifact_id=NEW.source_artifact_id
+         AND a.artifact_version=NEW.source_artifact_version
+       UNION ALL
+       SELECT a.manifest_json->'canonical_snapshot'->'storage_reference'->>'key',
+              a.manifest_json->'canonical_snapshot'->'storage_reference'->>'version_id',
+              NULLIF(a.manifest_json->'producer_metadata'->>'_integrity_canonical_snapshot_byte_length','')::bigint
+       FROM public.ttl_artifact_integrity_records_v2 a
+       WHERE a.workspace_id=NEW.workspace_id
+         AND a.artifact_id=NEW.source_artifact_id
+         AND a.artifact_version=NEW.source_artifact_version
+       UNION ALL
+       SELECT a.manifest_json->'storage_reference'->>'key',
+              a.manifest_json->'storage_reference'->>'version_id',
+              a.byte_length
+       FROM public.ttl_artifact_integrity_records_v2 a
+       WHERE a.workspace_id=NEW.workspace_id
+         AND a.artifact_id=NEW.archive_manifest_artifact_id
+         AND a.artifact_version=NEW.archive_manifest_artifact_version
+       UNION ALL
+       SELECT a.manifest_json->'canonical_snapshot'->'storage_reference'->>'key',
+              a.manifest_json->'canonical_snapshot'->'storage_reference'->>'version_id',
+              NULLIF(a.manifest_json->'producer_metadata'->>'_integrity_canonical_snapshot_byte_length','')::bigint
+       FROM public.ttl_artifact_integrity_records_v2 a
+       WHERE a.workspace_id=NEW.workspace_id
+         AND a.artifact_id=NEW.archive_manifest_artifact_id
+         AND a.artifact_version=NEW.archive_manifest_artifact_version
+     ) expected
+     LEFT JOIN public.ttl_artifact_integrity_inventory_objects_v2 observed
+       ON observed.workspace_id=NEW.workspace_id
+      AND observed.inventory_run_id=NEW.last_inventory_run_id
+      AND observed.object_key=expected.object_key
+      AND observed.version_id=expected.version_id
+     WHERE observed.object_key IS NULL
+        OR observed.is_delete_marker IS TRUE
+        OR observed.byte_length IS DISTINCT FROM expected.byte_length
+        OR observed.retention_mode<>'COMPLIANCE'
+        OR observed.legal_hold IS DISTINCT FROM FALSE
+   ) THEN
+     RAISE EXCEPTION 'DG-09 inventory does not contain every exact immutable original and canonical snapshot version';
+   END IF;
+   IF NEW.archive_status='VERIFIED' AND NOT EXISTS (
+     SELECT 1 FROM public.ttl_artifact_integrity_inventory_runs_v2 ir
+     WHERE ir.workspace_id=NEW.workspace_id
+       AND ir.inventory_run_id=NEW.last_inventory_run_id
+       AND ir.inventory_consistency='STABLE'
+       AND ir.provider_retention_locked IS TRUE
+       AND ir.provider_includes_all_versions IS TRUE
+       AND ir.provider_includes_delete_markers IS TRUE
+   ) THEN
+     RAISE EXCEPTION 'DG-09 VERIFIED requires stable complete provider inventory and retention lock';
+   END IF;
   RETURN NEW;
 END;
 $function$;
