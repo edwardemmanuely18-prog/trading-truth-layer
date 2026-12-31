@@ -148,7 +148,9 @@ def test_elevated_grant_update_state_machine_guard_is_least_privilege_and_preser
     assert "runtime_can_call_trigger_function_directly" in postcheck
     assert "bootstrap_history_rows" in postcheck
     assert "historical_claim_approve_rows" in postcheck
-    postcheck_sql = "\\n".join(line.split("--", 1)[0] for line in postcheck.splitlines())
+    assert "customer_pre_subscription_v2" not in postcheck
+    assert "owner_membership.role" not in postcheck
+    postcheck_sql = "\n".join(line.split("--", 1)[0] for line in postcheck.splitlines())
     assert "UPDATE " not in postcheck_sql and "DELETE " not in postcheck_sql
 
 
@@ -224,9 +226,9 @@ def test_workspace_owner_administer_database_guard_is_additive_and_preserves_rls
     assert "CREATE OR REPLACE FUNCTION public.ttl_guard_workspace_elevated_permission_update_v1()" in migration
     assert "workspace_owner_v1" in migration
     assert "workspace_owner_v2" in migration
-    assert "customer_pre_subscription_v2" in migration
-    assert "owner_membership.role='owner'" in migration
-    assert "owner_assignment.baseline_code IN ('workspace_owner_v1','workspace_owner_v2','customer_pre_subscription_v2')" in migration
+    assert "customer_pre_subscription_v2" not in migration
+    assert "owner_membership.role='owner'" not in migration
+    assert "owner_assignment.baseline_code IN ('workspace_owner_v1','workspace_owner_v2')" in migration
     assert "owner_assignment.assignment_source IN ('manual','profile')" in migration
     assert "resource_admin_scope.scope_kind <> 'workspace'" in migration
     assert "v_admin_profile_authorized" in migration
