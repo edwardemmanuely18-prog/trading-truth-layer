@@ -110,6 +110,44 @@ class UCSMaterializationWorkerContractTests(unittest.TestCase):
         self.assertIs(compact.counts, counts)
         self.assertIs(compact.metadata, metadata)
 
+    def test_precomputed_temporal_observations_bind_to_final_revision_identity(self) -> None:
+        from app.services.claim_operations_v2.claim_materialization import (
+            _bind_analytical_observations_to_snapshot,
+        )
+
+        observation = {
+            "observation_key": "stable-key",
+            "source_reference": "temporary-pre-save-id",
+            "metadata": {
+                "snapshot_id": "temporary-pre-save-id",
+                "current_snapshot_id": "temporary-pre-save-id",
+                "previous_snapshot_id": "previous-revision",
+                "metric_key": "net_profit",
+            },
+        }
+        bound = _bind_analytical_observations_to_snapshot(
+            (observation,),
+            "ucs-v2r:50:1:immutable-revision",
+        )
+
+        self.assertEqual(
+            bound[0]["source_reference"],
+            "ucs-v2r:50:1:immutable-revision",
+        )
+        self.assertEqual(
+            bound[0]["metadata"]["snapshot_id"],
+            "ucs-v2r:50:1:immutable-revision",
+        )
+        self.assertEqual(
+            bound[0]["metadata"]["current_snapshot_id"],
+            "ucs-v2r:50:1:immutable-revision",
+        )
+        self.assertEqual(
+            bound[0]["metadata"]["previous_snapshot_id"],
+            "previous-revision",
+        )
+        self.assertEqual(observation["source_reference"], "temporary-pre-save-id")
+
     def test_existing_local_executor_remains_default(self) -> None:
         api = read("backend/app/api/routes/claim_operations_v2.py")
         self.assertIn('getattr(settings, "TTL_UCS_MATERIALIZATION_EXTERNAL_WORKER_ENABLED", False)', api)

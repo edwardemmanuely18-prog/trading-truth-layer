@@ -17,7 +17,7 @@ import inspect
 import re
 from time import perf_counter, sleep
 from threading import Event, Thread
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Mapping, Sequence
 
 from sqlalchemy.exc import OperationalError
 
@@ -254,6 +254,31 @@ class ClaimMaterializationResult:
     @property
     def das_available(self) -> bool:
         return self.das_result is not None
+
+
+def _bind_analytical_observations_to_snapshot(
+    observations: Sequence[Mapping[str, Any]],
+    snapshot_id: str,
+) -> tuple[dict[str, Any], ...]:
+    """Bind precomputed observations to the exact immutable revision identity.
+
+    Observation values are computed before persistence to release the previous
+    snapshot bundle, but source references must use the revision ID returned by
+    the canonical persistence boundary.
+    """
+    token = str(snapshot_id or "").strip()
+    if not token:
+        raise ValueError("Analytical observations require the persisted snapshot ID.")
+    bound: list[dict[str, Any]] = []
+    for raw in observations or ():
+        item = dict(raw)
+        metadata = dict(item.get("metadata") or {})
+        metadata["snapshot_id"] = token
+        metadata["current_snapshot_id"] = token
+        item["metadata"] = metadata
+        item["source_reference"] = token
+        bound.append(item)
+    return tuple(bound)
 
 
 class ClaimMaterializationService:
@@ -3380,6 +3405,77 @@ class ClaimMaterializationService:
             version_number=version_number,
         )
 
+        runtime_result_metadata: dict[str, Any] = {}
+        if not retain_evidence_details:
+            runtime_result_metadata = {
+                "tps_available": tps_result is not None,
+                "das_available": das_result is not None,
+                "das_computed_output_count": (
+                    self._read_value(das_result, "computed_output_count", default=0)
+                    if das_result is not None else 0
+                ),
+                "das_unavailable_output_count": (
+                    len(self._read_value(das_result, "unavailable_outputs", default={}) or {})
+                    if das_result is not None else 0
+                ),
+                "das_domains_executed": tuple(
+                    self._read_value(
+                        self._read_value(das_result, "metadata", default=None),
+                        "domains_executed",
+                        default=(),
+                    ) or ()
+                ),
+                "das_analytics_version": (
+                    self._read_value(
+                        self._read_value(das_result, "metadata", default=None),
+                        "calculation_version",
+                        default=None,
+                    ) if das_result is not None else None
+                ),
+                "tvs_available": tvs_certificate is not None,
+                "governance_history_materialized": persisted_governance_history is not None,
+                "governance_history_record_count": (
+                    int(persisted_governance_history.get("record_count", 0))
+                    if isinstance(persisted_governance_history, Mapping) else 0
+                ),
+            }
+            canonical_ti_state_for_temporal = (
+                trust_intelligence.get("canonical_state")
+                if resolved_claim_type is ClaimType.TRUST_INTELLIGENCE
+                and isinstance(trust_intelligence, Mapping)
+                else None
+            )
+            # The bundle owns the canonical persisted values. Release duplicate
+            # runtime projections before recursive serialization and JSONB flush.
+            envelope = None
+            downstream = None
+            findings = None
+            claim_intelligence = None
+            governance = None
+            relationships = None
+            public_trust = None
+            governance_history = None
+            downstream_trust_intelligence = None
+            analytics = None
+            tps_result = None
+            tvs_certificate = None
+            das_result = None
+            evidence_reasoning_context = None
+            persisted_calculation_context = None
+            persisted_evidence_summary = None
+            evidence_summary = None
+            performance_summary = None
+            verification_summary = None
+            observed_scope = None
+            base_governance_metadata = None
+            authoring_contract = None
+            persisted_governance_history = None
+            trust_intelligence = (
+                {"canonical_state": canonical_ti_state_for_temporal}
+                if canonical_ti_state_for_temporal is not None else None
+            )
+            gc.collect()
+
         snapshot_elapsed = perf_counter() - snapshot_started
         print("[UCS DEBUG][MATERIALIZE][PHASE_DONE]", {"phase": "snapshot_build", "elapsed_seconds": round(snapshot_elapsed, 6)}, flush=True)
         self._emit_progress(
@@ -3428,6 +3524,27 @@ class ClaimMaterializationService:
                     flush=True,
                 )
 
+        change_observations: list[Mapping[str, Any]] | None = None
+        change_observation_build_error: str | None = None
+        change_observation_build_error_type: str | None = None
+        if self.temporal_trust_service is not None:
+            try:
+                change_observations = build_analytical_change_observations(
+                    workspace_id=workspace_id,
+                    claim_id=claim_id,
+                    version_number=version_number,
+                    claim_type=resolved_claim_type.value,
+                    bundle=bundle,
+                    prior_bundle=prior_bundle_for_change_observation,
+                )
+            except Exception as exc:
+                # Retain only bounded diagnostic text. Keeping the exception
+                # object also retains its traceback frames and may keep the
+                # large current/prior bundles alive across persistence.
+                change_observation_build_error = str(exc)[:300]
+                change_observation_build_error_type = type(exc).__name__
+            prior_bundle_for_change_observation = None
+
         bundle = self.claim_service.save_snapshot(
             workspace_id=workspace_id,
             claim_id=claim_id,
@@ -3441,23 +3558,26 @@ class ClaimMaterializationService:
         # The revision writer owns the final composite identity. Every later
         # Temporal Trust observation and returned result uses that exact ID.
         composite_id = bundle.composite_snapshot_id
+        if change_observations is not None:
+            change_observations = _bind_analytical_observations_to_snapshot(
+                change_observations,
+                composite_id,
+            )
 
         # Write idempotent, observation-only analytical changes into the
-        # Temporal Trust ledger. These records preserve actual source timestamps
-        # and values but do not classify materiality or create revalidation.
+        # Temporal Trust ledger. Candidate observations were calculated before
+        # snapshot persistence so the previous full bundle could be released
+        # before recursive serialization and the database JSONB flush.
         if self.temporal_trust_service is not None:
             try:
-                change_observations = build_analytical_change_observations(
-                    workspace_id=workspace_id,
-                    claim_id=claim_id,
-                    version_number=version_number,
-                    claim_type=resolved_claim_type.value,
-                    bundle=bundle,
-                    prior_bundle=prior_bundle_for_change_observation,
-                )
+                if change_observation_build_error is not None:
+                    raise RuntimeError(
+                        f"{change_observation_build_error_type or 'ANALYTICAL_CHANGE_OBSERVATION_FAILED'}:"
+                        f"{change_observation_build_error}"
+                    )
                 recorded_change_events = self.temporal_trust_service.record_observed_analytical_changes(
                     workspace_id=workspace_id,
-                    observations=change_observations,
+                    observations=change_observations or (),
                 )
                 print(
                     "[UCS DEBUG][MATERIALIZE][ANALYTICAL_CHANGE_OBSERVATIONS]",
@@ -3465,7 +3585,7 @@ class ClaimMaterializationService:
                         "workspace_id": workspace_id,
                         "claim_id": claim_id,
                         "version_number": version_number,
-                        "candidate_observations": len(change_observations),
+                        "candidate_observations": len(change_observations or ()),
                         "recorded_or_already_present": len(recorded_change_events),
                     },
                     flush=True,
@@ -3572,9 +3692,8 @@ class ClaimMaterializationService:
 
         if not retain_evidence_details:
             # Temporal Trust has finished consuming the canonical bundle. The
-            # background worker returns durable status/snapshot ID only, so
-            # release the in-memory bundle and observation projections before
-            # constructing the final result object.
+            # isolated worker returns only durable status and snapshot identity,
+            # so release the final full object graph before constructing result.
             bundle = None
             change_observations = None
             prior_bundle_for_change_observation = None
@@ -3643,46 +3762,48 @@ class ClaimMaterializationService:
             metadata={
                 "tps_required": resolved_claim_type
                 in self.TPS_REQUIRED_CLAIM_TYPES,
-                "tps_available": tps_result is not None,
-                "das_available": das_result is not None,
+                "tps_available": runtime_result_metadata.get("tps_available", tps_result is not None),
+                "das_available": runtime_result_metadata.get("das_available", das_result is not None),
                 "tps_reused_from_prior_calculation": tps_reused,
                 "das_reused_from_prior_calculation": das_reused,
                 "calculation_run_id": calculation_run_id,
-                "das_computed_output_count": (
+                "das_computed_output_count": runtime_result_metadata.get(
+                    "das_computed_output_count",
                     self._read_value(das_result, "computed_output_count", default=0)
-                    if das_result is not None
-                    else 0
+                    if das_result is not None else 0,
                 ),
-                "das_unavailable_output_count": (
+                "das_unavailable_output_count": runtime_result_metadata.get(
+                    "das_unavailable_output_count",
                     len(self._read_value(das_result, "unavailable_outputs", default={}) or {})
-                    if das_result is not None
-                    else 0
+                    if das_result is not None else 0,
                 ),
-                "das_domains_executed": tuple(
-                    self._read_value(
-                        self._read_value(das_result, "metadata", default=None),
-                        "domains_executed",
-                        default=(),
-                    )
-                    or ()
+                "das_domains_executed": runtime_result_metadata.get(
+                    "das_domains_executed",
+                    tuple(
+                        self._read_value(
+                            self._read_value(das_result, "metadata", default=None),
+                            "domains_executed",
+                            default=(),
+                        ) or ()
+                    ),
                 ),
-                "das_analytics_version": (
+                "das_analytics_version": runtime_result_metadata.get(
+                    "das_analytics_version",
                     self._read_value(
                         self._read_value(das_result, "metadata", default=None),
                         "calculation_version",
                         default=None,
-                    )
-                    if das_result is not None
-                    else None
+                    ) if das_result is not None else None,
                 ),
-                "tvs_available": tvs_certificate is not None,
-                "governance_history_materialized": (
-                    persisted_governance_history is not None
+                "tvs_available": runtime_result_metadata.get("tvs_available", tvs_certificate is not None),
+                "governance_history_materialized": runtime_result_metadata.get(
+                    "governance_history_materialized",
+                    persisted_governance_history is not None,
                 ),
-                "governance_history_record_count": (
+                "governance_history_record_count": runtime_result_metadata.get(
+                    "governance_history_record_count",
                     int(persisted_governance_history.get("record_count", 0))
-                    if isinstance(persisted_governance_history, Mapping)
-                    else 0
+                    if isinstance(persisted_governance_history, Mapping) else 0,
                 ),
                 "authority_materialization": authority_materialization,
                 "registered_evidence": eligibility.counts["registered"],

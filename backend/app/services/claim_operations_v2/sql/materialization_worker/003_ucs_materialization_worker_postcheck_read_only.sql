@@ -37,6 +37,8 @@ BEGIN
        )
        OR NOT pg_catalog.has_function_privilege('ttl_app_runtime','public.ttl_ucs_materialization_next_request_v1()','EXECUTE')
        OR position('session_user <> ''ttl_app_runtime''' in pg_catalog.pg_get_functiondef(v_function.oid)) = 0
+       OR position('u.email_verified IS TRUE' in pg_catalog.pg_get_functiondef(v_function.oid)) = 0
+       OR position('m.membership_status = ''active''' in pg_catalog.pg_get_functiondef(v_function.oid)) = 0
     THEN
         RAISE EXCEPTION 'UCS_MATERIALIZATION_WORKER_LOCATOR_CONTRACT_INVALID';
     END IF;

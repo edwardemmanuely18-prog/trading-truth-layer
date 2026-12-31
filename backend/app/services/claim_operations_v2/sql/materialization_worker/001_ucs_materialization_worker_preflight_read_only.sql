@@ -36,6 +36,21 @@ BEGIN
     ) THEN
         RAISE EXCEPTION 'UCS_MATERIALIZATION_REQUEST_TABLE_MISSING_OR_RLS_DISABLED';
     END IF;
+    IF NOT EXISTS (
+        SELECT 1
+          FROM information_schema.columns
+         WHERE table_schema='public'
+           AND table_name='users'
+           AND column_name='email_verified'
+    ) OR NOT EXISTS (
+        SELECT 1
+          FROM information_schema.columns
+         WHERE table_schema='public'
+           AND table_name='workspace_memberships'
+           AND column_name='membership_status'
+    ) THEN
+        RAISE EXCEPTION 'UCS_MATERIALIZATION_WORKER_AUTHORIZATION_COLUMNS_MISSING';
+    END IF;
 END;
 $preflight$;
 
