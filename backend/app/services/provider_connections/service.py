@@ -156,7 +156,7 @@ from .registry import (
     connection_registry,
 )
 from .provider_dependencies import ProviderRuntimeUnavailable, load_optional_provider_adapter
-from .ibkr_bridge_artifacts import IBKRBridgeArtifactError, build_ibkr_bridge_source_package
+from .ibkr_bridge_artifacts import IBKRBridgeArtifactError, build_ibkr_bridge_package
 
 from .workspace_isolation import connections_for_workspace
 from .credential_references import (
@@ -9037,25 +9037,65 @@ class ProviderConnectionsService:
                 "connection_name": str(connection.connection_name),
                 "pairing_token": token,
             }
-            readme = "TTL IBKR API Bridge — source pilot\n=================================\n\nPurpose\n-------\nThis is the existing TTL paired IBKR Gateway bridge delivered as readable\nPython source and launched by PowerShell. The bridge protocol, connection-\nscoped pairing credential, HTTPS rendezvous, heartbeat/session model,\ncommand correlation and canonical Gateway adapter are retained.\n\nRequired customer software\n--------------------------\n- IB Gateway or Trader Workstation (TWS), manually logged in.\n- 64-bit Python 3.12.\n- The official Windows 64-bit IBKR TWS API installation with its Python\n  source component. Download it only from:\n  https://download2.interactivebrokers.com/installers/tws-api/index.html\n- Internet access for first-time TTL bridge dependencies.\n\nIBKR API installation\n---------------------\n1. Download the Windows 64-bit Stable or Latest TWS API from IBKR.\n2. Run the official IBKR installer and select the Python API component.\n3. Note the version and installation directory. The Python source is normally\n   located at:\n   C:\\TWS API <version>\\source\\pythonclient\n4. Keep the TWS API version aligned with the installed IB Gateway/TWS version.\n   IBKR documents this as important for avoiding version conflicts.\n5. The TTL launcher installs that local official Python source into a private\n   virtual environment for this bridge. TTL does not download or bundle the\n   IBKR SDK from PyPI.\n\nPilot setup\n-----------\n1. Start IB Gateway or TWS and log in to the same Paper or Live environment\n   selected for this TTL Provider Connection.\n2. Enable the local socket API and confirm the API port. Keep it bound to\n   localhost/127.0.0.1, and configure the same port in the TTL connection.\n3. Extract this ZIP into a private folder on the same Windows computer.\n4. Review the included PowerShell launcher, Python bridge and bundled adapter\n   source. Run Start-TTL-IBKR-Bridge.ps1 from PowerShell in that folder.\n5. If the API source is in a custom directory, pass:\n   -IbkrPythonClientPath \"C:\\path\\to\\source\\pythonclient\"\n6. Keep the PowerShell window open, return to TTL and select Verify.\n   Verification requires successful IBKR managed-account discovery.\n   Evidence synchronization remains a separate action.\n\nWindows security and pilot limitation\n-------------------------------------\nThis source pilot does not contain or launch TTL_IBKR_Bridge.exe. It does not\nchange PowerShell execution policy, disable SmartScreen, unblock downloaded\nfiles, install a Windows service, or request administrator privileges.\n\nWindows may still restrict a downloaded PowerShell script because of Mark of\nthe Web or an organisation's execution policy. Do not weaken or bypass those\ncontrols. If the downloaded launcher is blocked, stop and use an approved\ntrusted-distribution path. This package is not production-ready until a\ntrusted-publisher or managed-distribution path is established.\n\nSecurity boundaries\n-------------------\n- The bridge connects to the configured IBKR API port on 127.0.0.1 only.\n- It makes outbound HTTPS requests to TTL; no inbound public socket is opened.\n- It never requests or stores the customer's IBKR username, password or MFA.\n- This ZIP contains a private connection-specific TTL pairing credential.\n  Never share the ZIP, config.json or extracted folder.\n- The SHA-256 source manifest detects file changes; it is not a digital\n  publisher signature.\n"
-            readme += (
-                chr(10) + chr(10)
-                + "Licensing gate before commercial release" + chr(10)
-                + "----------------------------------------" + chr(10)
-                + "IBKR's current API overview describes the latest TWS API source as GPL "
-                + "open source, while its TWS API FAQ says the download is under a "
-                + "non-commercial licence and that a commercial licence is available on "
-                + "request. These published descriptions are not sufficiently clear to "
-                + "assume that TTL's commercial use is covered. Before production "
-                + "distribution or commercial customer rollout, TTL must obtain written "
-                + "confirmation from IBKR of the governing licence and any commercial "
-                + "permissions required. This source package does not redistribute "
-                + "IBKR's TWS API SDK."
-                + chr(10)
-            )
+            readme = """TTL IBKR Bridge — Windows desktop companion
+============================================
+
+This ZIP contains the TTL IBKR Bridge application and the connection profile
+created for this TTL Provider Connection.
+
+CONTENTS
+--------
+- TTL_IBKR_Bridge.exe — the desktop application.
+- config.json — your private connection profile.
+- README.txt — these instructions.
+
+BEFORE YOU START
+----------------
+- Windows 10 or Windows 11, 64-bit.
+- IB Gateway or Trader Workstation (TWS), already installed and logged in.
+- The official IBKR TWS API with its Python API component installed locally.
+  TTL does not redistribute the IBKR SDK. The bridge can normally detect its
+  source/pythonclient folder, or you can select that folder in the app.
+- The IBKR socket API enabled and listening on localhost/127.0.0.1 on the
+  port configured for this connection (Paper commonly uses 4002; Live 4001).
+- Internet access for the secure TTL connection.
+
+START THE BRIDGE
+----------------
+1. Extract the complete ZIP into a private folder on this Windows computer.
+2. Open IB Gateway or TWS and log in to the same environment as this TTL
+   connection. Keep that application running.
+3. Double-click TTL_IBKR_Bridge.exe.
+4. In the TTL IBKR Bridge window, choose "Import TTL connection profile"
+   and select the config.json file from this extracted folder.
+5. If the IBKR API is not detected, use "Browse" to select the official
+   IBKR TWS API source/pythonclient folder.
+6. Choose "Start bridge" and keep the bridge window open.
+7. Return to Trading Truth Layer and choose "Verify". Evidence synchronization
+   remains a separate action.
+
+SECURITY
+--------
+- This is a local companion. It connects to the IBKR socket on 127.0.0.1 and
+  makes outbound HTTPS requests to Trading Truth Layer; it opens no public
+  inbound port.
+- The bridge is read-only. It does not place, modify or cancel orders.
+- It never asks for your IBKR username, password or MFA code.
+- The connection profile contains a private TTL pairing credential. Never
+  share this ZIP, config.json or extracted folder.
+- The app stores the pairing credential in Windows Credential Manager after
+  you import the profile. Keep the original ZIP private or securely delete it.
+- Do not weaken Windows SmartScreen or PowerShell security settings to run it.
+
+SUPPORT
+-------
+If Windows reports an unverified publisher, do not bypass the warning.
+Confirm the download came from the official Trading Truth Layer domain and
+contact support for the current trusted distribution status.
+"""
             repository_root = Path(__file__).resolve().parents[4]
             try:
-                package = build_ibkr_bridge_source_package(
+                package = build_ibkr_bridge_package(
                     repository_root=repository_root,
                     bridge_config=bridge_config,
                     readme=readme,
@@ -9063,7 +9103,7 @@ class ProviderConnectionsService:
             except IBKRBridgeArtifactError as exc:
                 raise ProviderRuntimeUnavailable(
                     provider="TTL IBKR Bridge",
-                    runtime="PowerShell-launched, source-based IBKR bridge pilot",
+                    runtime="signed Windows IBKR Bridge desktop executable",
                     reason=str(exc),
                 ) from exc
 
