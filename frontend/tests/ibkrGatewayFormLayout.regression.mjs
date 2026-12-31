@@ -71,3 +71,20 @@ check(source.includes("currentPort !== previousDefaultPort"), "An explicitly con
 check(source.includes('setWorkflowState("idle");\n        setTestResponse(null);'), "Changing environment clears an environment-specific Gateway test result");
 
 console.log(`IBKR Gateway form layout regression: PASS (${assertions} assertions)`);
+
+
+const connectionDetailPath = resolve(
+  "src/app/workspace/[workspaceId]/provider-connections/[connectionId]/page.tsx",
+);
+const connectionDetailSource = readFileSync(connectionDetailPath, "utf8");
+check(connectionDetailSource.includes("Connect IB Gateway or TWS on this computer"), "IBKR bridge instructions support both IB Gateway and TWS");
+check(connectionDetailSource.includes("Start-TTL-IBKR-Bridge.ps1"), "IBKR setup instructions launch the source-based PowerShell bridge");
+check(connectionDetailSource.includes(".\\Start-TTL-IBKR-Bridge.ps1"), "IBKR setup shows the exact PowerShell launch command");
+check(connectionDetailSource.includes("Python 3.12–3.14"), "IBKR setup documents the supported Python runtime");
+check(connectionDetailSource.includes("do not bypass SmartScreen or change execution policy"), "IBKR setup explicitly protects Windows security settings");
+check(!connectionDetailSource.includes("TTL_IBKR_Bridge.exe"), "IBKR setup no longer tells users to launch the unsigned executable");
+const ibkrFormSource = readFileSync(
+  resolve("src/components/provider-connections/forms/gateway/providers/InteractiveBrokersForm.tsx"),
+  "utf8",
+);
+check(ibkrFormSource.includes("TWS commonly uses 7497 for Paper and 7496 for Live"), "IBKR form documents TWS default API ports");

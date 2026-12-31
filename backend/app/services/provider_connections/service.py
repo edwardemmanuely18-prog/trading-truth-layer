@@ -1119,7 +1119,7 @@ class ProviderConnectionsService:
                     "bridge_mode": "paired_https",
                     "bridge_pairing_state": str((connection.configuration.get("ibkr_bridge") or {}).get("pairing_state") or "pending"),
                     "bridge_name": "TTL IBKR Local Bridge",
-                    "bridge_version": "1.0",
+                    "bridge_version": "1.1.0",
                     "bridge_download_url": (
                         f"/api/workspaces/{int(connection.workspace_id)}/provider-connections/"
                         f"{quote(str(connection.id), safe='')}/bridge/download"
@@ -7762,7 +7762,7 @@ class ProviderConnectionsService:
             pairing_configuration = {
                 "mode": "paired_https",
                 "name": "TTL IBKR Local Bridge",
-                "version": "1.0",
+                "version": "1.1.0",
                 "pairing_state": "pending",
                 "pairing_token_sha256": hashlib.sha256(pairing_token.encode("utf-8")).hexdigest(),
                 "pairing_token_envelope": seal_ibkr_bridge_pairing_token(pairing_token),
