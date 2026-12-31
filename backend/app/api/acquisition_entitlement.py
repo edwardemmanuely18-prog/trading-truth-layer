@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.services.evidence_acquisition.provider_identity import (
+    AmbiguousProviderIdentityError,
     normalize_engine_id,
     ProviderIdentityError,
     resolve_provider_identity,
@@ -140,6 +141,9 @@ def normalize_provider_code(value: Any, *, engine_key: Any = None) -> str:
     if engine_key is not None:
         try:
             identity = resolve_provider_identity(value, engine_hint=engine_key)
+        except AmbiguousProviderIdentityError:
+            # Ambiguity is a safety boundary, not a legacy-compatibility case.
+            raise
         except ProviderIdentityError:
             # Reporting and IEC are outside this three-engine identity
             # catalogue and retain their existing legacy provider aliases.
