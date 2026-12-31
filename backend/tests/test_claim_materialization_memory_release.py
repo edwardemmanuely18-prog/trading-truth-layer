@@ -377,5 +377,39 @@ class ClaimMaterializationMemoryReleaseTests(unittest.TestCase):
         self.assertEqual(result.records[0].metadata["detail_fields"], ())
 
 
+    def test_heap_trim_runs_after_registry_cleanup_and_records_memory_boundaries(self) -> None:
+        source = MATERIALIZER_PATH.read_text(encoding="utf-8")
+        self.assertIn("from .memory_telemetry import process_memory_snapshot, trim_process_heap", source)
+        self.assertIn("heap_trim_result = trim_process_heap()", source)
+        self.assertIn("memory_after_heap_trim = process_memory_snapshot()", source)
+        self.assertIn('"[UCS DEBUG][MATERIALIZE][SNAPSHOT_HEAP_RELEASE]"', source)
+        self.assertIn('"heap_trim_result": snapshot_heap_trim_result', source)
+        self.assertIn('"memory_after_heap_trim": memory_after_snapshot_heap_trim', source)
+
+        collected = source.index("collected_objects = gc.collect()")
+        trimmed = source.index("heap_trim_result = trim_process_heap()", collected)
+        downstream = source.index('print("[UCS DEBUG][MATERIALIZE][PHASE_START]", {"phase": "downstream"})', trimmed)
+        self.assertLess(collected, trimmed)
+        self.assertLess(trimmed, downstream)
+
+    def test_snapshot_identity_lookup_does_not_hydrate_previous_revision_payload(self) -> None:
+        repository = (
+            BACKEND_ROOT
+            / "app"
+            / "services"
+            / "claim_operations_v2"
+            / "snapshot_revision_repository.py"
+        ).read_text(encoding="utf-8")
+        self.assertIn("def _latest_snapshot_revision_identity(", repository)
+        self.assertIn("UCSClaimSnapshotRevision.revision_number,", repository)
+        self.assertIn("UCSClaimSnapshotRevision.snapshot_revision_id,", repository)
+        self.assertIn("UCSClaimSnapshotRevision.composite_snapshot_id,", repository)
+        self.assertIn("latest = _latest_snapshot_revision_identity(", repository)
+        allocation_start = repository.index("def _latest_snapshot_revision_identity(")
+        allocation_end = repository.index("def append_snapshot_revision(", allocation_start)
+        lookup = repository[allocation_start:allocation_end]
+        self.assertNotIn("UCSClaimSnapshotRevision.bundle_json", lookup)
+        self.assertNotIn("UCSClaimSnapshotRevision.trust_projection_json", lookup)
+
 if __name__ == "__main__":
     unittest.main()
