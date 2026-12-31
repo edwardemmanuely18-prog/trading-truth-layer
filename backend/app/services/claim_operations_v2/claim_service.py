@@ -7728,6 +7728,13 @@ class ClaimOperationsService:
             bundle=bundle,
         )
 
+        cache_admission = self.snapshot_cache.put(
+            workspace_id=workspace_id,
+            claim_id=claim_id,
+            version_number=resolved_version,
+            bundle=bundle,
+        )
+
         self._last_read_timing = {
             "claim_cache_seconds": after_claim_cache - started,
             "claim_db_seconds": after_claim_db - after_claim_cache,
@@ -7746,6 +7753,7 @@ class ClaimOperationsService:
                 "claim_db_seconds": round(after_claim_db - after_claim_cache, 6),
                 "snapshot_cache_seconds": round(after_snapshot_cache - after_claim_db, 6),
                 "snapshot_db_seconds": round(after_snapshot_db - after_snapshot_cache, 6),
+                "cache_admitted": cache_admission is SnapshotAvailability.HIT,
                 "total_seconds": round(perf_counter() - started, 6),
                 "path": "COLD_HYDRATION",
             },
@@ -7760,7 +7768,8 @@ class ClaimOperationsService:
             cache_status=SnapshotAvailability.MISS,
             metadata={
                 "path": "COLD_HYDRATION",
-                "cached": True,
+                "cached": cache_admission is SnapshotAvailability.HIT,
+                "cache_admission": cache_admission.value,
                 "canonical_claim_type_mismatch": requested_type_mismatch,
                 "timing": dict(self._last_read_timing),
             },
@@ -7998,7 +8007,7 @@ class ClaimOperationsService:
             current_claim_hash=str(source_claim_hash).casefold(),
         )
         cache_put_started = perf_counter()
-        self.snapshot_cache.put(
+        hot_cache_admission = self.snapshot_cache.put(
             workspace_id=workspace_id,
             claim_id=claim_id,
             version_number=version_number,
@@ -8014,6 +8023,7 @@ class ClaimOperationsService:
             persistence_call_seconds=round(persistence_call_seconds, 6),
             commit_seconds=round(commit_seconds, 6),
             hot_cache_put_seconds=round(hot_cache_put_seconds, 6),
+            hot_cache_admitted=hot_cache_admission is SnapshotAvailability.HIT,
             total_seconds=round(perf_counter() - save_started, 6),
             commit_boundary="immutable revision + request completion + quota commit before cache put",
         )
@@ -11999,16 +12009,26 @@ class InMemoryCanonicalSnapshotCache:
     remains authoritative; eviction only causes a read-through reload.
     """
 
-    def __init__(self, *, max_entries: int = 2) -> None:
+    def __init__(
+        self,
+        *,
+        max_entries: int = 2,
+        max_source_metric_inventory_items: int = 64,
+    ) -> None:
         if max_entries < 1:
             raise ValueError("max_entries must be positive.")
+        if max_source_metric_inventory_items < 0:
+            raise ValueError("max_source_metric_inventory_items must be non-negative.")
         self.max_entries = int(max_entries)
+        self.max_source_metric_inventory_items = int(max_source_metric_inventory_items)
         self._lock = RLock()
         self._items: OrderedDict[
             tuple[int, int | None, int | None],
             CanonicalSnapshotBundle,
         ] = OrderedDict()
         self._evictions = 0
+        self.max_source_metric_inventory_items = int(max_source_metric_inventory_items)
+        self._oversized_skips = 0
 
     @staticmethod
     def _key(
@@ -12018,6 +12038,33 @@ class InMemoryCanonicalSnapshotCache:
         version_number: int | None,
     ) -> tuple[int, int | None, int | None]:
         return (workspace_id, claim_id, version_number)
+
+    def _source_metric_inventory_item_count(self, bundle: Any) -> int | None:
+        """Return the source-metric inventory size when the bundle carries one."""
+        analytics = (
+            bundle.get("analytics")
+            if isinstance(bundle, Mapping)
+            else getattr(bundle, "analytics", None)
+        )
+        inventory = (
+            analytics.get("source_metric_inventory")
+            if isinstance(analytics, Mapping)
+            else getattr(analytics, "source_metric_inventory", None)
+        )
+        if inventory is None:
+            return None
+        items = (
+            inventory.get("items")
+            if isinstance(inventory, Mapping)
+            else getattr(inventory, "items", None)
+        )
+        if items is None:
+            return None
+        try:
+            return len(items)
+        except TypeError:
+            # Unknown-size iterables are not safe to retain as a bounded entry.
+            return self.max_source_metric_inventory_items + 1
 
     def put(
         self,
@@ -12032,6 +12079,18 @@ class InMemoryCanonicalSnapshotCache:
             claim_id=claim_id,
             version_number=version_number,
         )
+        inventory_item_count = self._source_metric_inventory_item_count(bundle)
+        if (
+            inventory_item_count is not None
+            and inventory_item_count > self.max_source_metric_inventory_items
+        ):
+            # Never pin a large source-metric graph in the process-wide LRU.
+            # Persistence remains authoritative and read-through reload is unchanged.
+            with self._lock:
+                self._items.pop(key, None)
+                self._oversized_skips += 1
+            return SnapshotAvailability.MISS
+
         with self._lock:
             self._items[key] = bundle
             self._items.move_to_end(key)
@@ -12093,7 +12152,11 @@ class InMemoryCanonicalSnapshotCache:
 
     def stats(self) -> dict[str, int]:
         with self._lock:
-            return {"entries": len(self._items), "evictions": self._evictions}
+            return {
+                "entries": len(self._items),
+                "evictions": self._evictions,
+                "oversized_skips": self._oversized_skips,
+            }
 
 
 __all__ = [
