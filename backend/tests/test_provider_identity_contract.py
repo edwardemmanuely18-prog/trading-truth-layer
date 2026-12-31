@@ -170,3 +170,9 @@ def test_context_free_legacy_provider_code_normalization_remains_compatible():
     assert normalize_provider_code("interactive_brokers") == "ibkr"
     assert normalize_provider_code("metatrader_5") == "mt5"
     assert normalize_provider_code("institutional_https_json_v1") == "institutional-https-json-v1"
+
+def test_non_catalogue_reporting_provider_alias_uses_legacy_fallback():
+    assert normalize_provider_code(
+        "institutional_https_json_v1",
+        engine_key="provider_reporting_engine",
+    ) == "institutional-https-json-v1"
