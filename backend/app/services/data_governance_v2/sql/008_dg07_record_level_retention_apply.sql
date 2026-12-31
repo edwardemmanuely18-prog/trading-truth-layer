@@ -103,7 +103,8 @@ CREATE TABLE public.ttl_dg_retention_evaluations_v2 (
       (retention_start_at IS NULL AND expires_at IS NULL)
       OR (retention_start_at IS NOT NULL AND
           ((retention_mode = 'FIXED_PERIOD' AND expires_at = retention_start_at + (retention_period_days * INTERVAL '1 day'))
-           OR (retention_mode IN ('INDEFINITE','REVIEW_REQUIRED') AND expires_at IS NULL)))
+           OR (retention_mode = 'FIXED_PERIOD' AND record_status = 'INVALID_SOURCE_EVENT' AND expires_at IS NULL)
+      OR (retention_mode IN ('INDEFINITE','REVIEW_REQUIRED') AND expires_at IS NULL)))
     ),
   CONSTRAINT ck_ttl_dg_retention_evaluation_hashes_v2
     CHECK (source_fingerprint ~ '^[0-9a-f]{64}$' AND evaluation_sha256 ~ '^[0-9a-f]{64}$'
@@ -216,6 +217,16 @@ BEGIN
       AND e.version_number=NEW.version_number
       AND e.activation_event_id=NEW.activation_event_id
       AND e.evaluation_sha256=NEW.evaluation_sha256
+      AND e.activated_by_user_id=NEW.activated_by_user_id
+      AND e.retention_mode=NEW.retention_mode
+      AND e.retention_period_days IS NOT DISTINCT FROM NEW.retention_period_days
+      AND e.retention_start_event=NEW.retention_start_event
+      AND e.record_status=NEW.record_status
+      AND e.retention_start_at IS NOT DISTINCT FROM NEW.retention_start_at
+      AND e.expires_at IS NOT DISTINCT FROM NEW.expires_at
+      AND e.source_fingerprint=NEW.source_fingerprint
+      AND e.evaluated_by_user_id=NEW.evaluated_by_user_id
+      AND e.evaluated_at=NEW.evaluated_at
   ) THEN
     RAISE EXCEPTION 'DG-07 current projection must reference its immutable evaluation row';
   END IF;
