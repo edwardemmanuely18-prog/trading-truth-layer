@@ -166,20 +166,25 @@ def _resolve_case_closed_start(
     from app.services.investigation_center_v2.domain.case_closure import CLOSED_CASE_STATUSES, verify_lifecycle_chain
 
     latest = db.execute(text("""
-        SELECT lifecycle_event.lifecycle_id, lifecycle_event.lifecycle_type,
+        SELECT case_event.event_sequence AS case_event_sequence,
+               case_event.event_id AS case_event_id,
+               case_event.event_type AS case_event_type,
+               case_event.event_hash AS case_event_hash,
+               lifecycle_event.lifecycle_id, lifecycle_event.lifecycle_type,
                lifecycle_event.event_type, lifecycle_event.lifecycle_event_id,
-               lifecycle_event.case_event_id, lifecycle_event.case_event_hash,
+               lifecycle_event.case_event_id AS lifecycle_case_event_id,
+               lifecycle_event.case_event_hash AS lifecycle_case_event_hash,
                lifecycle_event.event_sha256, lifecycle_event.created_at
-        FROM public.ttl_iis_case_lifecycle_events_v2 AS lifecycle_event
-        JOIN public.ttl_investigation_events_v2 AS case_event
-          ON case_event.workspace_id=lifecycle_event.workspace_id
-         AND case_event.investigation_id=lifecycle_event.investigation_id
-         AND case_event.aggregate_type='CASE'
-         AND case_event.aggregate_id=lifecycle_event.investigation_id
-         AND case_event.event_id=lifecycle_event.case_event_id
-        WHERE lifecycle_event.workspace_id=:workspace_id
-          AND lifecycle_event.investigation_id=:investigation_id
-          AND lifecycle_event.event_type IN ('CASE_CLOSED','CASE_REOPENED')
+        FROM public.ttl_investigation_events_v2 AS case_event
+        LEFT JOIN public.ttl_iis_case_lifecycle_events_v2 AS lifecycle_event
+          ON lifecycle_event.workspace_id=case_event.workspace_id
+         AND lifecycle_event.investigation_id=case_event.investigation_id
+         AND lifecycle_event.case_event_id=case_event.event_id
+        WHERE case_event.workspace_id=:workspace_id
+          AND case_event.investigation_id=:investigation_id
+          AND case_event.aggregate_type='CASE'
+          AND case_event.aggregate_id=:investigation_id
+          AND case_event.event_type IN ('INVESTIGATION_CASE_CLOSED','INVESTIGATION_CASE_REOPENED')
         ORDER BY case_event.event_sequence DESC
         LIMIT 1
     """), {"workspace_id": int(workspace_id), "investigation_id": investigation_id}).mappings().first()
@@ -190,6 +195,12 @@ def _resolve_case_closed_start(
         return None, "AWAITING_START_EVENT", "No approved CASE_CLOSED lifecycle event exists for this case.", None, None
 
     latest = dict(latest)
+    if (
+        latest.get("lifecycle_event_id") is None
+        or latest.get("lifecycle_id") is None
+        or str(latest.get("lifecycle_case_event_id") or "") != str(latest.get("case_event_id") or "")
+    ):
+        return None, "INVALID_SOURCE_EVENT", "The latest case closure/reopening event has no matching IIS lifecycle ledger record.", str(latest.get("case_event_id") or ""), str(latest.get("case_event_hash") or "")
     # Every latest closure or reopening transition is checked against its own
     # append-only lifecycle hash chain before it is allowed to start or cancel
     # retention.
