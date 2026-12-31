@@ -1,8 +1,14 @@
 from __future__ import annotations
 
 import ctypes
+import gc
+import re
 import sys
 from typing import Any
+
+
+_UCS_READ_PATH = re.compile(r"^/api/workspaces/\d+/claims/\d+/ucs$")
+UCS_READ_MEMORY_RECLAIM_THRESHOLD_MIB = 460.0
 
 
 def trim_process_heap() -> int | None:
@@ -63,3 +69,95 @@ def process_memory_snapshot() -> dict[str, float] | None:
     if not values:
         return None
     return values
+
+
+def reclaim_process_heap_if_needed(
+    *,
+    threshold_mib: float = UCS_READ_MEMORY_RECLAIM_THRESHOLD_MIB,
+) -> dict[str, Any] | None:
+    """Collect and trim only after RSS reaches the configured memory-pressure threshold.
+
+    The caller must invoke this after the full HTTP response body has been sent,
+    so route-local snapshot and JSON serialization references have been released.
+    This function only reclaims unreachable Python objects and allocator pages;
+    it never mutates canonical claim, evidence, revision, or certificate data.
+    """
+    threshold = float(threshold_mib)
+    if threshold <= 0:
+        raise ValueError("threshold_mib must be positive.")
+
+    memory_before = process_memory_snapshot()
+    if memory_before is None:
+        return None
+    rss_before = memory_before.get("rss_mib")
+    if rss_before is None or rss_before < threshold:
+        return None
+
+    collected = gc.collect()
+    memory_before_trim = process_memory_snapshot()
+    trim_result = trim_process_heap()
+    memory_after = process_memory_snapshot()
+    return {
+        "threshold_mib": threshold,
+        "memory_before": memory_before,
+        "memory_before_heap_trim": memory_before_trim,
+        "memory_after": memory_after,
+        "gc_collected_objects": int(collected),
+        "heap_trim_result": trim_result,
+    }
+
+
+class UcsReadMemoryReclamationMiddleware:
+    """Trim unreachable UCS read-response allocations after the final body chunk.
+
+    The middleware is deliberately limited to the exact authenticated UCS
+    claim-read route. It does not alter response bytes, headers, status codes,
+    database state, or unrelated requests.
+    """
+
+    def __init__(
+        self,
+        app: Any,
+        *,
+        threshold_mib: float = UCS_READ_MEMORY_RECLAIM_THRESHOLD_MIB,
+    ) -> None:
+        self.app = app
+        self.threshold_mib = float(threshold_mib)
+        if self.threshold_mib <= 0:
+            raise ValueError("threshold_mib must be positive.")
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if (
+            scope.get("type") != "http"
+            or str(scope.get("method") or "").upper() != "GET"
+            or not _UCS_READ_PATH.fullmatch(str(scope.get("path") or ""))
+        ):
+            await self.app(scope, receive, send)
+            return
+
+        async def send_and_reclaim(message: dict[str, Any]) -> None:
+            await send(message)
+            if (
+                message.get("type") != "http.response.body"
+                or bool(message.get("more_body", False))
+            ):
+                return
+            try:
+                report = reclaim_process_heap_if_needed(
+                    threshold_mib=self.threshold_mib,
+                )
+                if report is not None:
+                    print(
+                        "[UCS DEBUG][READ][POST_RESPONSE_MEMORY_RECLAIM]",
+                        report,
+                        flush=True,
+                    )
+            except Exception as exc:
+                # Best-effort memory management must never fail a completed read.
+                print(
+                    "[UCS DEBUG][READ][POST_RESPONSE_MEMORY_RECLAIM_WARNING]",
+                    {"error_type": type(exc).__name__},
+                    flush=True,
+                )
+
+        await self.app(scope, receive, send_and_reclaim)
