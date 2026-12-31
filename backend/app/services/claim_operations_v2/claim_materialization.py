@@ -5293,7 +5293,6 @@ class ClaimMaterializationService:
             "registry_context": registry_context,
         }
 
-        requirement_profile = ClaimContextBuilder.from_existing_claim(claim).evidence_requirements
         try:
             parameters = inspect.signature(resolve_fn).parameters
             supports_kwargs = any(
@@ -5307,6 +5306,15 @@ class ClaimMaterializationService:
             supports_temporal_scope = False
 
         if supports_profile:
+            # Prefer the requirement profile persisted on the existing claim.
+            # Only build the canonical fallback when an adapter accepts the
+            # profile but the persisted specification does not contain one.
+            specification = getattr(claim, "specification", None)
+            requirement_profile = getattr(specification, "evidence_requirements", None)
+            if requirement_profile is None:
+                builder = globals().get("ClaimContextBuilder")
+                if builder is not None:
+                    requirement_profile = builder.from_existing_claim(claim).evidence_requirements
             kwargs["requirement_profile"] = requirement_profile
 
         temporal_scope: Mapping[str, Any] | None = None
