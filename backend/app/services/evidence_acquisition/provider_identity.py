@@ -31,6 +31,7 @@ class ProviderIdentity:
     maturity: str
     pack: str
     kind: str = "provider"
+    legacy_provider_code: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -193,6 +194,7 @@ def resolve_provider_identity(
             target=bool(item.get("target", False)),
             maturity=str(item.get("maturity", "planned")),
             pack=str(item.get("pack", "unspecified")),
+            legacy_provider_code=(str(item["legacy_provider_code"]) if item.get("legacy_provider_code") else None),
         )
 
     if include_transports:
