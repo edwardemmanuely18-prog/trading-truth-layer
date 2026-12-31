@@ -36,7 +36,7 @@ RETENTION_START_EVENT_CAPABILITIES: dict[str, dict[str, dict[str, Any]]] = {
     "CLAIM_SNAPSHOT": {
         "RECORD_CREATED": {
             "label": "Record created",
-            "description": "Revision snapshots use their recorded timestamp; legacy snapshots use their generated timestamp.",
+            "description": "Revision snapshots use recorded_at; legacy snapshot rows use generated_at because that relation has no recorded_at field.",
             "timestamp_fields": {
                 "ucs_claim_snapshot_revisions": "recorded_at",
                 "ucs_claim_snapshots": "generated_at",
@@ -161,7 +161,7 @@ RETENTION_START_EVENT_CAPABILITIES: dict[str, dict[str, dict[str, Any]]] = {
         },
         "RELATIONSHIP_CLOSED": {
             "label": "Relationship closed",
-            "description": "The membership revocation timestamp; suspension is reversible and is not treated as closure.",
+            "description": "The membership revocation timestamp, used only while current status is REVOKED; restored active memberships do not restart from historical revoked_at.",
             "timestamp_fields": {"workspace_memberships": "revoked_at"},
             "guard": "MEMBERSHIP_REVOKED",
         },
