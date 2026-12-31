@@ -53,7 +53,7 @@ BEGIN
   IF pg_has_role('ttl_app_runtime','neondb_owner','MEMBER') THEN
     RAISE EXCEPTION 'DG-07 stopped: runtime role unexpectedly inherits database-owner privileges';
   END IF;
-END
+END;
 $dg07_guard$;
 
 CREATE TABLE public.ttl_dg_retention_evaluations_v2 (
