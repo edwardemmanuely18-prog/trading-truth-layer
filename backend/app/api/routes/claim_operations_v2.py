@@ -294,8 +294,8 @@ def _find_latest_reusable_materialization_request(
     return reservation
 
 
-SNAPSHOT_REQUEST_LEASE_DURATION = timedelta(minutes=15)
-SNAPSHOT_REQUEST_HEARTBEAT_SECONDS = 300
+SNAPSHOT_REQUEST_LEASE_DURATION = timedelta(minutes=3)
+SNAPSHOT_REQUEST_HEARTBEAT_SECONDS = 30
 
 
 def _start_durable_snapshot_request(
@@ -525,6 +525,11 @@ def _durable_request_response_fields(db: Session, request: Any) -> dict[str, Any
         "snapshot_revision_id": str(request.snapshot_revision_id) if request.snapshot_revision_id else None,
         "snapshot_id": str(revision.composite_snapshot_id) if revision is not None else None,
         "durable_status": str(request.status),
+        "lease_expires_at": (
+            request.lease_expires_at.isoformat()
+            if request.lease_expires_at is not None
+            else None
+        ),
     }
 
 
@@ -3699,6 +3704,28 @@ def get_ucs_claim_materialization_status(
         and int(progress.get("version_number", -1)) != version_number
     ):
         raise HTTPException(status_code=404, detail="Materialization operation not found.")
+
+    # The in-memory progress map is lost on process restart. Always attach the
+    # durable lease expiry so the client can safely resubmit the same semantic
+    # request after an interrupted worker's lease expires.
+    durable_for_lease = db.query(UCSClaimSnapshotRequest).filter(
+        UCSClaimSnapshotRequest.operation_id == operation_id,
+        UCSClaimSnapshotRequest.workspace_id == workspace_id,
+        UCSClaimSnapshotRequest.claim_id == claim_id,
+        UCSClaimSnapshotRequest.operation_code == "MATERIALIZE",
+    ).one_or_none()
+    if durable_for_lease is not None:
+        existing_metadata = progress.get("metadata")
+        if not isinstance(existing_metadata, Mapping):
+            existing_metadata = {}
+        progress = {
+            **progress,
+            "metadata": {
+                **dict(existing_metadata),
+                **_durable_request_response_fields(db, durable_for_lease),
+            },
+        }
+
     return _materialization_progress_response(progress)
 
 
