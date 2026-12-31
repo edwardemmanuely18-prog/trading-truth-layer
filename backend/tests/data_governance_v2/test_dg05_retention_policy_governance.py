@@ -153,7 +153,9 @@ def test_frontend_exposes_explicit_review_and_activation_actions():
     assert "Approve" in panel and "Reject" in panel and "Request changes" in panel
     assert "Activate approved version" in panel
     assert "A submitted version must receive an independent decision first." in panel
-    assert "does not trigger record-level retention evaluation" in panel
+    assert "Evaluate next source page" in panel
+    assert "Record-level retention evaluation" in panel
+    assert "does not authorize archival or disposition" in panel
 
 
 def test_route_policy_inventory_reconciles_all_three_dg05_lifecycle_routes():
@@ -203,5 +205,5 @@ def test_dg05_actor_separation_preflight_and_postcheck_are_read_only_and_complet
 def test_frontend_governance_banner_does_not_describe_all_policies_as_draft_only():
     panel = FRONTEND_PANEL.read_text(encoding="utf-8")
     assert "controlled approval and manual activation" in panel
-    assert "Activation establishes the current policy version only" in panel
-    assert "does not calculate record expiry" in panel
+    assert "Record-level expiry evaluation is available as an explicit, bounded operation" in panel
+    assert "remain separate governed controls" in panel
