@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from io import StringIO
 from types import SimpleNamespace
 
@@ -95,3 +96,163 @@ def test_trim_process_heap_degrades_gracefully_when_libc_cannot_be_loaded(monkey
     monkeypatch.setattr(memory_telemetry.ctypes, "CDLL", unavailable)
 
     assert memory_telemetry.trim_process_heap() is None
+
+
+def test_reclaim_process_heap_skips_below_memory_threshold(monkeypatch):
+    monkeypatch.setattr(
+        memory_telemetry,
+        "process_memory_snapshot",
+        lambda: {"rss_mib": 459.9, "peak_rss_mib": 500.0},
+    )
+
+    def unexpected(*args, **kwargs):
+        raise AssertionError("GC must not run below the memory threshold")
+
+    monkeypatch.setattr(memory_telemetry.gc, "collect", unexpected)
+    monkeypatch.setattr(memory_telemetry, "trim_process_heap", unexpected)
+
+    assert memory_telemetry.reclaim_process_heap_if_needed(threshold_mib=460.0) is None
+
+
+def test_reclaim_process_heap_collects_and_trims_above_memory_threshold(monkeypatch):
+    samples = iter([
+        {"rss_mib": 480.0, "peak_rss_mib": 500.0},
+        {"rss_mib": 470.0, "peak_rss_mib": 500.0},
+        {"rss_mib": 430.0, "peak_rss_mib": 500.0},
+    ])
+    monkeypatch.setattr(
+        memory_telemetry,
+        "process_memory_snapshot",
+        lambda: next(samples),
+    )
+    monkeypatch.setattr(memory_telemetry.gc, "collect", lambda: 23)
+    monkeypatch.setattr(memory_telemetry, "trim_process_heap", lambda: 1)
+
+    report = memory_telemetry.reclaim_process_heap_if_needed(threshold_mib=460.0)
+
+    assert report == {
+        "threshold_mib": 460.0,
+        "memory_before": {"rss_mib": 480.0, "peak_rss_mib": 500.0},
+        "memory_before_heap_trim": {"rss_mib": 470.0, "peak_rss_mib": 500.0},
+        "memory_after": {"rss_mib": 430.0, "peak_rss_mib": 500.0},
+        "gc_collected_objects": 23,
+        "heap_trim_result": 1,
+    }
+
+
+def test_ucs_read_middleware_reclaims_only_after_final_response_and_app_return(monkeypatch):
+    order = []
+    sent = []
+
+    async def app(scope, receive, send):
+        order.append("app-start")
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"part-1", "more_body": True})
+        await send({"type": "http.response.body", "body": b"part-2", "more_body": False})
+        order.append("app-return")
+
+    def reclaim(*, threshold_mib):
+        order.append(("reclaim", threshold_mib))
+        return {"memory_after": {"rss_mib": 430.0}}
+
+    monkeypatch.setattr(memory_telemetry, "reclaim_process_heap_if_needed", reclaim)
+
+    async def send(message):
+        sent.append(message)
+
+    middleware = memory_telemetry.UcsReadMemoryReclamationMiddleware(
+        app,
+        threshold_mib=460.0,
+    )
+    asyncio.run(
+        middleware(
+            {
+                "type": "http",
+                "method": "GET",
+                "path": "/api/workspaces/1/claims/50/ucs",
+            },
+            None,
+            send,
+        )
+    )
+
+    assert order == [
+        "app-start",
+        "app-return",
+        ("reclaim", 460.0),
+    ]
+    assert sent == [
+        {"type": "http.response.start", "status": 200, "headers": []},
+        {"type": "http.response.body", "body": b"part-1", "more_body": True},
+        {"type": "http.response.body", "body": b"part-2", "more_body": False},
+    ]
+
+
+def test_ucs_read_middleware_does_not_run_on_other_routes_or_methods(monkeypatch):
+    calls = []
+
+    async def app(scope, receive, send):
+        calls.append((scope["method"], scope["path"]))
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"ok", "more_body": False})
+
+    def unexpected(*args, **kwargs):
+        raise AssertionError("non-UCS read requests must not reclaim the heap")
+
+    monkeypatch.setattr(memory_telemetry, "reclaim_process_heap_if_needed", unexpected)
+    middleware = memory_telemetry.UcsReadMemoryReclamationMiddleware(app)
+
+    async def send(message):
+        return None
+
+    async def run():
+        await middleware(
+            {"type": "http", "method": "GET", "path": "/api/workspaces/1/notifications/v2/inbox"},
+            None,
+            send,
+        )
+        await middleware(
+            {"type": "http", "method": "POST", "path": "/api/workspaces/1/claims/50/ucs"},
+            None,
+            send,
+        )
+
+    asyncio.run(run())
+    assert calls == [
+        ("GET", "/api/workspaces/1/notifications/v2/inbox"),
+        ("POST", "/api/workspaces/1/claims/50/ucs"),
+    ]
+
+
+def test_ucs_read_middleware_does_not_fail_completed_response_when_reclaim_errors(monkeypatch, capsys):
+    async def app(scope, receive, send):
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"ok", "more_body": False})
+
+    def fail_reclamation(*args, **kwargs):
+        raise RuntimeError("test-only allocator failure")
+
+    monkeypatch.setattr(
+        memory_telemetry,
+        "reclaim_process_heap_if_needed",
+        fail_reclamation,
+    )
+    sent = []
+
+    async def send(message):
+        sent.append(message)
+
+    middleware = memory_telemetry.UcsReadMemoryReclamationMiddleware(app)
+    asyncio.run(
+        middleware(
+            {"type": "http", "method": "GET", "path": "/api/workspaces/1/claims/50/ucs"},
+            None,
+            send,
+        )
+    )
+
+    assert [message["type"] for message in sent] == [
+        "http.response.start",
+        "http.response.body",
+    ]
+    assert "POST_RESPONSE_MEMORY_RECLAIM_WARNING" in capsys.readouterr().out

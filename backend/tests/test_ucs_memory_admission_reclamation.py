@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 from app.services.claim_operations_v2.claim_service import (
     InMemoryCanonicalAuthoringContractCache,
     InMemoryCanonicalClaimCache,
@@ -63,6 +65,65 @@ def test_snapshot_cache_is_bounded_lru_and_clear_does_not_change_bundle_objects(
     assert cache.clear() == 1
     # Cache eviction never mutates the canonical object supplied by persistence.
     assert first is not None and second is not None
+
+
+def test_snapshot_cache_skips_oversized_source_metric_inventory_without_mutating_bundle():
+    cache = InMemoryCanonicalSnapshotCache(
+        max_entries=2,
+        max_source_metric_inventory_items=64,
+    )
+    bundle = SimpleNamespace(
+        analytics=SimpleNamespace(
+            source_metric_inventory=SimpleNamespace(
+                items=[{"evidence_id": f"evidence-{index}"} for index in range(527)]
+            )
+        )
+    )
+
+    admission = cache.put(
+        workspace_id=1,
+        claim_id=50,
+        version_number=1,
+        bundle=bundle,
+    )
+
+    assert admission is SnapshotAvailability.MISS
+    assert cache.get(workspace_id=1, claim_id=50, version_number=1) == (
+        SnapshotAvailability.MISS,
+        None,
+    )
+    assert cache.size() == 0
+    assert cache.stats()["oversized_skips"] == 1
+    # The complete inventory remains attached to the request-owned bundle.
+    assert len(bundle.analytics.source_metric_inventory.items) == 527
+
+
+def test_snapshot_cache_retains_inventory_at_or_below_the_admission_limit():
+    cache = InMemoryCanonicalSnapshotCache(
+        max_entries=2,
+        max_source_metric_inventory_items=64,
+    )
+    bundle = SimpleNamespace(
+        analytics=SimpleNamespace(
+            source_metric_inventory=SimpleNamespace(
+                items=[{"evidence_id": f"evidence-{index}"} for index in range(64)]
+            )
+        )
+    )
+
+    admission = cache.put(
+        workspace_id=1,
+        claim_id=50,
+        version_number=1,
+        bundle=bundle,
+    )
+
+    assert admission is SnapshotAvailability.HIT
+    assert cache.get(workspace_id=1, claim_id=50, version_number=1) == (
+        SnapshotAvailability.HIT,
+        bundle,
+    )
+    assert cache.stats()["oversized_skips"] == 0
 
 
 def test_pressure_reclamation_clears_only_read_caches_and_reports_rss(monkeypatch):

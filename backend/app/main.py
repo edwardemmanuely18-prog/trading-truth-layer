@@ -268,6 +268,14 @@ app = FastAPI(title="Trading Truth Layer API")
 from app.services.dashboard_v2.diagnostics import DashboardDiagnosticsMiddleware
 app.add_middleware(DashboardDiagnosticsMiddleware)
 
+# Reclaim unreachable allocations after full UCS claim-read responses only.
+# This is threshold-gated and does not run on materialization or other routes.
+from app.services.claim_operations_v2.memory_telemetry import UcsReadMemoryReclamationMiddleware
+app.add_middleware(
+    UcsReadMemoryReclamationMiddleware,
+    threshold_mib=460.0,
+)
+
 
 def _normalize_origin(value: str | None) -> str | None:
     if not value:
