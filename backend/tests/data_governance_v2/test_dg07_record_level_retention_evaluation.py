@@ -106,7 +106,11 @@ class CaseLifecycleDb:
             "event_id": case_event_id,
             "event_type": f"INVESTIGATION_{event_type}",
             "event_hash": case_event_hash,
+            "event_sequence": 17,
             "payload_json": {
+                "lifecycle_id": lifecycle_id,
+                "lifecycle_type": "CLOSURE" if event_type == "CASE_CLOSED" else "REOPENING",
+                "event_sequence": 17,
                 "lifecycle_event_id": lifecycle_event_id,
                 "lifecycle_event_sha256": calculated_lifecycle_hash,
                 "event_type": event_type,
