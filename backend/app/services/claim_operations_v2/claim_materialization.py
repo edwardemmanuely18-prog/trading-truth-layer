@@ -2930,6 +2930,9 @@ class ClaimMaterializationService:
         raw_registry_evidence = None
         source_evidence = None
         integrity_evidence = None
+        integrity_scan_values = None
+        integrity_scan = None
+        account_values = None
         das_evidence = None
         filtered_semantic_records = None
         account_records = None
