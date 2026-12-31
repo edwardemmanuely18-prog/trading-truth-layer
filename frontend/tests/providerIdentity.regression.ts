@@ -13,6 +13,10 @@ function assertEqual(actual: unknown, expected: unknown, message: string): void 
   }
 }
 
+function providerId(value: ReturnType<typeof resolveProviderIdentity>): string | null {
+  return value?.kind === "provider" ? value.provider_id : null;
+}
+
 function assertThrows(
   run: () => unknown,
   expectedName: string,
@@ -61,8 +65,8 @@ assertThrows(
 assertEqual(getProviderEngineFromIdentity("Trading Technologies", "gateway"), "gateway", "TT canonical owner is Gateway");
 assertEqual(getProviderEngineFromIdentity("Trading Technologies", "desktop_engine"), "desktop_engine", "legacy TT desktop records remain resolvable with engine context");
 assertEqual(resolveProviderIdentity("FIX")?.kind, "transport", "FIX is a transport, not a provider");
-assertEqual(resolveProviderIdentity("Trading Technologies", "gateway")?.provider_id, "trading_technologies", "canonical TT identity belongs to Gateway");
-assertEqual(resolveProviderIdentity("Trading Technologies", "desktop_engine")?.provider_id, "trading_technologies_desktop_legacy", "legacy TT Desktop identity is retained");
+assertEqual(providerId(resolveProviderIdentity("Trading Technologies", "gateway")), "trading_technologies", "canonical TT identity belongs to Gateway");
+assertEqual(providerId(resolveProviderIdentity("Trading Technologies", "desktop_engine")), "trading_technologies_desktop_legacy", "legacy TT Desktop identity is retained");
 assertThrows(
   () => getProviderEngineFromIdentity("Trading Technologies"),
   "AmbiguousProviderIdentityError",
