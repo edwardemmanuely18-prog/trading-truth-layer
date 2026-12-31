@@ -17,13 +17,13 @@ const definition: ProviderFormDefinition = {
         },
         {
             name: "port",
-            label: "Local IB Gateway API Port",
+            label: "Local IB Gateway / TWS API Port",
             type: "number",
             defaultValue: "4002",
             placeholder: "4002",
             required: true,
             description:
-                "Use the port configured in IB Gateway API settings. The common defaults are 4002 for Paper and 4001 for Live; confirm your own setting.",
+                "Use the exact local port configured in your chosen application. IB Gateway commonly uses 4002 for Paper and 4001 for Live; TWS commonly uses 7497 for Paper and 7496 for Live. Confirm the actual setting in IBKR.",
         },
         {
             name: "client_id",

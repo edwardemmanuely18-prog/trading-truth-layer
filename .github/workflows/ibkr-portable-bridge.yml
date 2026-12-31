@@ -1,4 +1,4 @@
-name: IBKR portable bridge package
+name: IBKR source bridge pilot validation
 
 on:
   pull_request:
@@ -6,12 +6,16 @@ on:
     paths:
       - "desktop/ibkr-bridge/**"
       - "backend/app/services/provider_connections/ibkr_bridge_artifacts.py"
+      - "backend/app/services/provider_connections/service.py"
       - "backend/tests/provider_connections/test_ibkr_bridge_artifacts.py"
       - ".github/workflows/ibkr-portable-bridge.yml"
   push:
     branches: [main]
     paths:
       - "desktop/ibkr-bridge/**"
+      - "backend/app/services/provider_connections/ibkr_bridge_artifacts.py"
+      - "backend/app/services/provider_connections/service.py"
+      - "backend/tests/provider_connections/test_ibkr_bridge_artifacts.py"
       - ".github/workflows/ibkr-portable-bridge.yml"
   workflow_dispatch:
 
@@ -19,160 +23,57 @@ permissions:
   contents: read
 
 jobs:
-  build-windows:
-    name: Build and smoke-test portable Windows executable
+  windows-source-pilot:
+    name: PowerShell source-pilot smoke test
     runs-on: windows-latest
     steps:
       - name: Check out source
         uses: actions/checkout@v4
-
       - name: Set up Python 3.12
         uses: actions/setup-python@v6
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: |
-            desktop/ibkr-bridge/requirements.txt
-            desktop/ibkr-bridge/build-requirements.txt
-
-      - name: Install pinned bridge and packaging dependencies
+          cache-dependency-path: desktop/ibkr-bridge/requirements.txt
+      - name: Compile bridge and bundled canonical adapter
         shell: pwsh
-        run: |
-          python -m pip install --disable-pip-version-check --upgrade pip
-          python -m pip install --disable-pip-version-check -r desktop/ibkr-bridge/requirements.txt
-          python -m pip install --disable-pip-version-check -r desktop/ibkr-bridge/build-requirements.txt
-
-      - name: Build one-file console executable
+        run: python -m compileall -q desktop/ibkr-bridge
+      - name: Install packaging build prerequisite
         shell: pwsh
-        run: |
-          $arguments = @(
-            "-m", "PyInstaller",
-            "--noconfirm",
-            "--clean",
-            "--onefile",
-            "--console",
-            "--name", "TTL_IBKR_Bridge",
-            "--collect-all", "ibapi",
-            "desktop/ibkr-bridge/ttl_ibkr_bridge.py"
-          )
-          & python @arguments
-          if ($LASTEXITCODE -ne 0) {
-            throw "PyInstaller failed with exit code $LASTEXITCODE"
-          }
-          if (-not (Test-Path "dist/TTL_IBKR_Bridge.exe")) {
-            throw "PyInstaller did not produce dist/TTL_IBKR_Bridge.exe"
-          }
-
-      - name: Optional Authenticode signing
+        run: python -m pip install --disable-pip-version-check setuptools
+      - name: Create local IBKR SDK fixture for launcher validation
         shell: pwsh
-        env:
-          IBKR_BRIDGE_CERT_PFX_BASE64: ${{ secrets.IBKR_BRIDGE_CERT_PFX_BASE64 }}
-          IBKR_BRIDGE_CERT_PASSWORD: ${{ secrets.IBKR_BRIDGE_CERT_PASSWORD }}
+        working-directory: desktop/ibkr-bridge
         run: |
-          $hasCertificate = -not [string]::IsNullOrWhiteSpace($env:IBKR_BRIDGE_CERT_PFX_BASE64)
-          $hasPassword = -not [string]::IsNullOrWhiteSpace($env:IBKR_BRIDGE_CERT_PASSWORD)
-          if ($hasCertificate -xor $hasPassword) {
-            throw "Both IBKR_BRIDGE_CERT_PFX_BASE64 and IBKR_BRIDGE_CERT_PASSWORD must be configured together."
-          }
-          if (-not $hasCertificate) {
-            Write-Output "Authenticode signing skipped. The executable will be unsigned and may trigger Windows SmartScreen."
-            "unsigned" | Out-File -FilePath dist/signing-status.txt -Encoding ascii
-            exit 0
-          }
-
-          $certificatePath = Join-Path $env:RUNNER_TEMP "ttl-ibkr-bridge-signing.pfx"
-          [IO.File]::WriteAllBytes(
-            $certificatePath,
-            [Convert]::FromBase64String($env:IBKR_BRIDGE_CERT_PFX_BASE64)
-          )
-          $kitRoot = Join-Path ${env:ProgramFiles(x86)} "Windows Kits\10\bin"
-          $signtool = Get-ChildItem $kitRoot -Filter signtool.exe -Recurse |
-            Where-Object { $_.FullName -match "\\x64\\signtool.exe$" } |
-            Sort-Object FullName -Descending |
-            Select-Object -First 1
-          if (-not $signtool) {
-            throw "Windows SDK signtool.exe was not found on the runner."
-          }
-          & $signtool.FullName sign /fd SHA256 /td SHA256 /tr "http://timestamp.digicert.com" /f $certificatePath /p $env:IBKR_BRIDGE_CERT_PASSWORD "dist/TTL_IBKR_Bridge.exe"
-          if ($LASTEXITCODE -ne 0) {
-            throw "Authenticode signing failed."
-          }
-          & $signtool.FullName verify /pa /all "dist/TTL_IBKR_Bridge.exe"
-          if ($LASTEXITCODE -ne 0) {
-            throw "Authenticode signature verification failed."
-          }
-          "signed" | Out-File -FilePath dist/signing-status.txt -Encoding ascii
-          Remove-Item -LiteralPath $certificatePath -Force
-
-      - name: Verify executable startup contract and calculate digest
+          New-Item -ItemType Directory -Force -Path "ibkr-pythonclient-test\ibapi" | Out-Null
+          @'
+          from setuptools import setup
+          setup(name="ibapi", version="1051.1", packages=["ibapi"])
+          '@ | Set-Content -LiteralPath "ibkr-pythonclient-test\setup.py" -Encoding UTF8
+          "class EClient: pass" | Set-Content -LiteralPath "ibkr-pythonclient-test\ibapi\client.py" -Encoding UTF8
+          "class Contract: pass" | Set-Content -LiteralPath "ibkr-pythonclient-test\ibapi\contract.py" -Encoding UTF8
+          "class EWrapper: pass" | Set-Content -LiteralPath "ibkr-pythonclient-test\ibapi\wrapper.py" -Encoding UTF8
+          "" | Set-Content -LiteralPath "ibkr-pythonclient-test\ibapi\__init__.py" -Encoding UTF8
+      - name: Validate PowerShell-launched source runtime
         shell: pwsh
+        working-directory: desktop/ibkr-bridge
         run: |
-          $versionOutput = & "dist/TTL_IBKR_Bridge.exe" --version 2>&1
-          if ($LASTEXITCODE -ne 0 -or ($versionOutput -join " ") -notmatch "TTL IBKR Bridge 1.0.0") {
-            throw "Portable executable version smoke test failed: $versionOutput"
+          $fixture = [ordered]@{
+            bridge_endpoint = "https://example.invalid/api/evidence-acquisition/ibkr-bridge"
+            pairing_token = "pilot-only-dummy-token-that-is-longer-than-thirty-two-characters"
+            workspace_id = 42
+            connection_id = "42:interactive_brokers:IBKR_Pilot"
+            environment = "demo"
+            local_port = 4002
+            client_id = 1
+            connection_name = "IBKR Pilot"
           }
-          $helpOutput = & "dist/TTL_IBKR_Bridge.exe" --help 2>&1
-          if ($LASTEXITCODE -ne 0 -or ($helpOutput -join " ") -notmatch "--config") {
-            throw "Portable executable help smoke test failed."
-          }
-          $digest = (Get-FileHash "dist/TTL_IBKR_Bridge.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
-          "sha256:$digest" | Out-File -FilePath dist/TTL_IBKR_Bridge.exe.sha256 -Encoding ascii
-          Write-Output "Executable size: $((Get-Item 'dist/TTL_IBKR_Bridge.exe').Length) bytes"
-          Write-Output "SHA-256: $digest"
-          Write-Output "Signing status: $((Get-Content 'dist/signing-status.txt' -Raw).Trim())"
-
-      - name: Upload tested Windows executable artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: ttl-ibkr-bridge-windows-x64
-          path: |
-            dist/TTL_IBKR_Bridge.exe
-            dist/TTL_IBKR_Bridge.exe.sha256
-            dist/signing-status.txt
-          if-no-files-found: error
-          retention-days: 30
-
-  publish-release:
-    name: Publish versioned Windows executable release
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: build-windows
-    runs-on: windows-latest
-    permissions:
-      contents: write
-    steps:
-      - name: Check out source
-        uses: actions/checkout@v4
-
-      - name: Download tested executable artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: ttl-ibkr-bridge-windows-x64
-          path: dist
-
-      - name: Publish immutable versioned GitHub Release
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $manifest = Get-Content "desktop/ibkr-bridge/release.json" -Raw | ConvertFrom-Json
-          $tag = [string]$manifest.release_tag
-          gh release view $tag *> $null
-          if ($LASTEXITCODE -eq 0) {
-            throw "Release $tag already exists. Bump desktop/ibkr-bridge/release.json before publishing changed executable code."
-          }
-          $assets = @(
-            "dist/TTL_IBKR_Bridge.exe#TTL_IBKR_Bridge.exe",
-            "dist/TTL_IBKR_Bridge.exe.sha256#TTL_IBKR_Bridge.exe.sha256",
-            "dist/signing-status.txt#signing-status.txt"
-          )
-          $releaseArguments = @(
-            "release", "create", $tag
-          ) + $assets + @(
-            "--target", $env:GITHUB_SHA,
-            "--title", "TTL IBKR Bridge $tag",
-            "--notes", "Versioned self-contained Windows x64 IBKR Gateway bridge. TTL adds connection-specific config when issuing the authenticated customer download. The hosted download builder verifies the GitHub Release SHA-256 digest before packaging."
-          )
-          & gh @releaseArguments
-          if ($LASTEXITCODE -ne 0) {
-            throw "Publishing the TTL IBKR Bridge release failed."
+          $fixtureJson = $fixture | ConvertTo-Json -Depth 5
+          [IO.File]::WriteAllText((Join-Path (Get-Location) "config.json"), $fixtureJson, [Text.UTF8Encoding]::new($false))
+          try {
+            & .\Start-TTL-IBKR-Bridge.ps1 -IbkrPythonClientPath ".\ibkr-pythonclient-test" -CheckOnly
+            if ($LASTEXITCODE -ne 0) { throw "Source-pilot check returned exit code $LASTEXITCODE." }
+          } finally {
+            Remove-Item -LiteralPath "config.json" -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath "ibkr-pythonclient-test" -Recurse -Force -ErrorAction SilentlyContinue
           }

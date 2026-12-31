@@ -1,8 +1,8 @@
-"""TTL IBKR Gateway Bridge — dedicated local companion for IB Gateway.
+"""TTL IBKR API Bridge — dedicated local companion for IB Gateway or TWS.
 
 This is NOT TTL Windows Agent. It runs beside the customer's authenticated
-IB Gateway, uses only the loopback TWS API socket, and makes outbound HTTPS
-requests to the connection-scoped TTL bridge endpoint.
+IB Gateway or Trader Workstation, uses only the loopback TWS API socket, and
+makes outbound HTTPS requests to the connection-scoped TTL bridge endpoint.
 
 The local IBKR API adapter is the same Gateway Engine adapter used by TTL.
 No IBKR username, password, or MFA code is collected by this program.
@@ -34,7 +34,7 @@ from app.services.evidence_acquisition.gateway_engine.adapters.ibkr_gateway_adap
 
 LOG = logging.getLogger("ttl_ibkr_bridge")
 PROTOCOL_VERSION = "1.0"
-BRIDGE_VERSION = "1.0.0"
+BRIDGE_VERSION = "1.1.0"
 HEARTBEAT_SECONDS = 15
 POLL_RETRY_SECONDS = 2
 
@@ -237,7 +237,7 @@ class TTLIBKRBridge:
 
         if operation == "discover_accounts":
             if not self._gateway_connected() or self.adapter is None:
-                raise RuntimeError("IB Gateway is not connected. Keep the authenticated IB Gateway window open.")
+                raise RuntimeError("IB Gateway or TWS is not connected. Keep the authenticated IBKR application window open.")
             accounts = self.adapter.discover_accounts()
             with self.accounts_lock:
                 self.account_ids = list(accounts)
@@ -245,7 +245,7 @@ class TTLIBKRBridge:
 
         if operation == "acquire":
             if not self._gateway_connected() or self.adapter is None:
-                raise RuntimeError("IB Gateway is not connected.")
+                raise RuntimeError("IB Gateway or TWS is not connected.")
             snapshot = self.adapter.acquire()
             if is_dataclass(snapshot):
                 snapshot = asdict(snapshot)
@@ -295,7 +295,7 @@ class TTLIBKRBridge:
 
     def run(self) -> None:
         print("")
-        print("TTL IBKR Gateway Bridge")
+        print("TTL IBKR API Bridge")
         print("-----------------------")
         print(f"Connection: {self.config['connection_name']}")
         print(f"Environment: {self.config['environment'].upper()}")

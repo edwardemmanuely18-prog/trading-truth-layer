@@ -1,8 +1,9 @@
-"""Build connection-specific IBKR bridge ZIPs around a verified Windows binary.
+"""Build connection-specific IBKR bridge ZIPs.
 
-The executable is built on Windows in GitHub Actions and published as a
-versioned GitHub Release asset. The hosted API verifies GitHub's SHA-256 asset
-digest before including the executable in a customer-specific ZIP.
+The module retains the verified executable packaging helpers for compatibility
+and provides a source-based PowerShell/Python pilot package for the paired
+Gateway bridge. Source packages include a connection-scoped configuration and
+a SHA-256 integrity manifest; that manifest is not a publisher signature.
 """
 from __future__ import annotations
 
@@ -309,4 +310,99 @@ __all__ = [
     "IBKRBridgeArtifactError",
     "build_ibkr_bridge_package",
     "load_ibkr_bridge_executable",
+    "build_ibkr_bridge_source_package",
 ]
+
+
+_SOURCE_PACKAGE_ENTRYPOINTS = (
+    "Start-TTL-IBKR-Bridge.ps1", "ttl_ibkr_bridge.py", "requirements.txt",
+)
+_SOURCE_PACKAGE_MAX_TOTAL_BYTES = 15_000_000
+_SOURCE_PACKAGE_MAX_FILE_BYTES = 2_000_000
+
+
+def _load_source_package_files(repository_root: Path) -> dict[str, bytes]:
+    """Load the reviewed launcher, bridge runtime and bundled canonical adapter source."""
+    bridge_root = Path(repository_root) / "desktop" / "ibkr-bridge"
+    if bridge_root.is_symlink() or not bridge_root.is_dir():
+        raise IBKRBridgeArtifactError("The TTL IBKR Bridge source directory is missing or invalid.")
+    source_files: dict[str, bytes] = {}
+    for relative in _SOURCE_PACKAGE_ENTRYPOINTS:
+        path = bridge_root / relative
+        if path.is_symlink() or not path.is_file():
+            raise IBKRBridgeArtifactError(f"The source package is missing required file: {relative}")
+        content = path.read_bytes()
+        if not content or len(content) > _SOURCE_PACKAGE_MAX_FILE_BYTES:
+            raise IBKRBridgeArtifactError(f"The source package entrypoint is empty or too large: {relative}")
+        source_files[relative] = content
+
+    app_root = bridge_root / "app"
+    if app_root.is_symlink() or not app_root.is_dir():
+        raise IBKRBridgeArtifactError("The bundled canonical IBKR Gateway adapter source is missing.")
+    canonical_adapter = app_root / "services" / "evidence_acquisition" / "gateway_engine" / "adapters" / "ibkr_gateway_adapter.py"
+    if canonical_adapter.is_symlink() or not canonical_adapter.is_file():
+        raise IBKRBridgeArtifactError("The bundled canonical IBKR Gateway adapter source is missing.")
+    app_files = sorted(path for path in app_root.rglob("*.py") if "__pycache__" not in path.parts)
+    if not app_files:
+        raise IBKRBridgeArtifactError("The bundled canonical IBKR Gateway adapter source is empty.")
+    for path in app_files:
+        if path.is_symlink() or not path.is_file():
+            raise IBKRBridgeArtifactError("The source package contains an unsupported file entry.")
+        try:
+            relative = path.relative_to(bridge_root).as_posix()
+        except ValueError as exc:
+            raise IBKRBridgeArtifactError("The source package contains a path outside its root.") from exc
+        if relative.startswith("/") or ".." in Path(relative).parts:
+            raise IBKRBridgeArtifactError("The source package contains an unsafe source path.")
+        content = path.read_bytes()
+        if len(content) > _SOURCE_PACKAGE_MAX_FILE_BYTES:
+            raise IBKRBridgeArtifactError(f"The source package source file exceeds the permitted size: {relative}")
+        source_files[relative] = content
+    if sum(len(content) for content in source_files.values()) > _SOURCE_PACKAGE_MAX_TOTAL_BYTES:
+        raise IBKRBridgeArtifactError("The source package exceeds its permitted total size.")
+    return source_files
+
+
+def build_ibkr_bridge_source_package(
+    *, repository_root: Path, bridge_config: Mapping[str, Any], readme: str,
+) -> bytes:
+    """Build a connection-scoped PowerShell/Python source package without an executable."""
+    config = dict(bridge_config)
+    token = str(config.get("pairing_token") or "").strip()
+    endpoint = str(config.get("bridge_endpoint") or "").strip()
+    connection_id = str(config.get("connection_id") or "").strip()
+    try:
+        workspace_id = int(config.get("workspace_id"))
+        local_port = int(config.get("local_port"))
+        client_id = int(config.get("client_id"))
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise IBKRBridgeArtifactError("The connection-specific IBKR bridge configuration is invalid.") from exc
+    environment = str(config.get("environment") or "").strip().lower()
+    if (
+        len(token) < 32 or not endpoint.startswith("https://") or not connection_id
+        or workspace_id <= 0 or not 1 <= local_port <= 65535 or client_id < 0
+        or environment not in {"demo", "paper", "live"}
+    ):
+        raise IBKRBridgeArtifactError("The connection-specific IBKR bridge configuration failed validation.")
+
+    source_files = _load_source_package_files(Path(repository_root))
+    readme_bytes = str(readme).encode("utf-8")
+    if not readme_bytes or len(readme_bytes) > 30_000:
+        raise IBKRBridgeArtifactError("The IBKR source package instructions are missing or too large.")
+    payload_files = {
+        **source_files,
+        "config.json": json.dumps(config, ensure_ascii=False, indent=2).encode("utf-8"),
+        "README.txt": readme_bytes,
+    }
+    manifest = ("\n".join(
+        f"{sha256(content).hexdigest()}  {name}" for name, content in sorted(payload_files.items())
+    ) + "\n").encode("utf-8")
+    archive_buffer = BytesIO()
+    try:
+        with ZipFile(archive_buffer, mode="w", compression=ZIP_DEFLATED, compresslevel=6) as archive:
+            for name, content in sorted(payload_files.items()):
+                archive.writestr(f"TTL IBKR Bridge/{name}", content)
+            archive.writestr("TTL IBKR Bridge/SOURCE-MANIFEST.sha256", manifest)
+    except (OSError, ValueError, TypeError) as exc:
+        raise IBKRBridgeArtifactError("The connection-specific IBKR source package could not be assembled.") from exc
+    return archive_buffer.getvalue()
