@@ -2422,7 +2422,12 @@ def test_ctrader_enrollment_adapter_completes_oauth_discovery_selection_and_fina
     assert authentication.metadata_payload["provider_source_context_id"] == "psc:test-ctrader-source-context"
     assert authentication.metadata_payload["authentication_state"] == "AUTHORIZED"
     assert authentication.metadata_payload["permissions"] == ["accounts"]
-    assert authentication.metadata_payload["observed_at"] == authorization.authorized_at.isoformat()
+    expected_authorized_at = authorization.authorized_at
+    if expected_authorized_at.tzinfo is None or expected_authorized_at.utcoffset() is None:
+        expected_authorized_at = expected_authorized_at.replace(tzinfo=timezone.utc)
+    else:
+        expected_authorized_at = expected_authorized_at.astimezone(timezone.utc)
+    assert authentication.metadata_payload["observed_at"] == expected_authorized_at.isoformat()
     assert authentication.metadata_payload["token_expiration"]
     assert authentication.metadata_payload["credential_material_exposed"] is False
     assert "synthetic-ctrader-access-token" not in str(authentication.metadata_payload)
@@ -3077,8 +3082,18 @@ def test_oauth_authentication_projection_is_idempotent_and_credential_free(
     assert evidence_id.startswith("CE-")
     evidence = db.query(EvidenceRegistryModel).filter_by(canonical_evidence_id=evidence_id).one()
     assert evidence.evidence_type == "AUTHENTICATION"
-    assert evidence.registered_at > authorized_at
-    assert evidence.canonical_payload["timing"]["observed_at"] == authorized_at.isoformat()
+    normalized_authorized_at = authorized_at
+    if normalized_authorized_at.tzinfo is None or normalized_authorized_at.utcoffset() is None:
+        normalized_authorized_at = normalized_authorized_at.replace(tzinfo=timezone.utc)
+    else:
+        normalized_authorized_at = normalized_authorized_at.astimezone(timezone.utc)
+    normalized_registered_at = evidence.registered_at
+    if normalized_registered_at.tzinfo is None or normalized_registered_at.utcoffset() is None:
+        normalized_registered_at = normalized_registered_at.replace(tzinfo=timezone.utc)
+    else:
+        normalized_registered_at = normalized_registered_at.astimezone(timezone.utc)
+    assert normalized_registered_at > normalized_authorized_at
+    assert evidence.canonical_payload["timing"]["observed_at"] == normalized_authorized_at.isoformat()
     assert evidence.metadata_payload["provider_source_context_id"] == "psc:unit-test"
     assert evidence.metadata_payload["token_expiration"] == "2027-01-27T17:53:44.424382+00:00"
     assert evidence.metadata_payload["permissions"] == ["accounts"]
