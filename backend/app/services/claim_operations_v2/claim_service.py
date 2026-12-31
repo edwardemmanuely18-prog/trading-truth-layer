@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import OrderedDict
 from dataclasses import dataclass, field, fields, is_dataclass, replace
 from datetime import datetime, timezone
 from enum import Enum
@@ -10,6 +11,7 @@ import zlib
 import math
 import inspect
 import re
+from threading import RLock
 from time import perf_counter, thread_time
 from typing import Any, Mapping, Protocol, Union, get_args, get_origin, get_type_hints
 
@@ -11838,10 +11840,19 @@ class ClaimOperationsService:
 
 
 class InMemoryCanonicalClaimCache:
-    """Shared in-process cache for canonical Plane A claim definitions."""
+    """Bounded process-local LRU for canonical Plane A claim definitions.
 
-    def __init__(self) -> None:
-        self._items: dict[tuple[int, int, int], CanonicalClaim] = {}
+    The database remains authoritative. Eviction only removes a disposable
+    read-through cache entry; callers transparently reload the canonical row.
+    """
+
+    def __init__(self, *, max_entries: int = 64) -> None:
+        if max_entries < 1:
+            raise ValueError("max_entries must be positive.")
+        self.max_entries = int(max_entries)
+        self._lock = RLock()
+        self._items: OrderedDict[tuple[int, int, int], CanonicalClaim] = OrderedDict()
+        self._evictions = 0
 
     @staticmethod
     def _key(*, workspace_id: int, claim_id: int, version_number: int | None) -> tuple[int, int, int] | None:
@@ -11851,40 +11862,71 @@ class InMemoryCanonicalClaimCache:
 
     def put(self, *, workspace_id: int, claim_id: int, version_number: int | None, claim: CanonicalClaim | None) -> None:
         key = self._key(workspace_id=workspace_id, claim_id=claim_id, version_number=version_number)
-        if key is not None and claim is not None:
+        if key is None or claim is None:
+            return
+        with self._lock:
             self._items[key] = claim
+            self._items.move_to_end(key)
+            while len(self._items) > self.max_entries:
+                self._items.popitem(last=False)
+                self._evictions += 1
 
     def get(self, *, workspace_id: int, claim_id: int, version_number: int | None) -> tuple[SnapshotAvailability, CanonicalClaim | None]:
-        if version_number is None:
-            candidates = [
-                (key, value)
-                for key, value in self._items.items()
-                if key[0] == workspace_id and key[1] == claim_id
-            ]
-            if candidates:
-                _, value = max(candidates, key=lambda item: item[0][2])
-                return SnapshotAvailability.HIT, value
-            return SnapshotAvailability.MISS, None
-        key = self._key(workspace_id=workspace_id, claim_id=claim_id, version_number=version_number)
-        value = self._items.get(key) if key is not None else None
-        return (SnapshotAvailability.HIT, value) if value is not None else (SnapshotAvailability.MISS, None)
+        with self._lock:
+            if version_number is None:
+                candidates = [
+                    key for key in self._items
+                    if key[0] == workspace_id and key[1] == claim_id
+                ]
+                if not candidates:
+                    return SnapshotAvailability.MISS, None
+                key = max(candidates, key=lambda item: item[2])
+                self._items.move_to_end(key)
+                return SnapshotAvailability.HIT, self._items[key]
+
+            key = self._key(workspace_id=workspace_id, claim_id=claim_id, version_number=version_number)
+            value = self._items.get(key) if key is not None else None
+            if value is None:
+                return SnapshotAvailability.MISS, None
+            self._items.move_to_end(key)
+            return SnapshotAvailability.HIT, value
 
     def invalidate(self, *, workspace_id: int, claim_id: int, version_number: int | None = None) -> None:
-        if version_number is None:
-            for key in list(self._items):
-                if key[0] == workspace_id and key[1] == claim_id:
-                    self._items.pop(key, None)
-            return
-        key = self._key(workspace_id=workspace_id, claim_id=claim_id, version_number=version_number)
-        if key is not None:
-            self._items.pop(key, None)
+        with self._lock:
+            if version_number is None:
+                for key in list(self._items):
+                    if key[0] == workspace_id and key[1] == claim_id:
+                        self._items.pop(key, None)
+                return
+            key = self._key(workspace_id=workspace_id, claim_id=claim_id, version_number=version_number)
+            if key is not None:
+                self._items.pop(key, None)
+
+    def clear(self) -> int:
+        with self._lock:
+            removed = len(self._items)
+            self._items.clear()
+            return removed
+
+    def size(self) -> int:
+        with self._lock:
+            return len(self._items)
+
+    def stats(self) -> dict[str, int]:
+        with self._lock:
+            return {"entries": len(self._items), "evictions": self._evictions}
 
 
 class InMemoryCanonicalAuthoringContractCache:
-    """Shared in-process cache for Builder-owned authoring data."""
+    """Bounded process-local LRU for Builder-owned authoring contracts."""
 
-    def __init__(self) -> None:
-        self._items: dict[tuple[int, int, int], Mapping[str, Any]] = {}
+    def __init__(self, *, max_entries: int = 16) -> None:
+        if max_entries < 1:
+            raise ValueError("max_entries must be positive.")
+        self.max_entries = int(max_entries)
+        self._lock = RLock()
+        self._items: OrderedDict[tuple[int, int, int], Mapping[str, Any]] = OrderedDict()
+        self._evictions = 0
 
     @staticmethod
     def _key(*, workspace_id: int, claim_id: int, version_number: int | None):
@@ -11894,45 +11936,79 @@ class InMemoryCanonicalAuthoringContractCache:
 
     def put(self, *, workspace_id: int, claim_id: int, version_number: int | None, contract: Mapping[str, Any] | None) -> None:
         key = self._key(workspace_id=workspace_id, claim_id=claim_id, version_number=version_number)
-        if key is not None and contract is not None:
+        if key is None or contract is None:
+            return
+        with self._lock:
             self._items[key] = dict(contract)
+            self._items.move_to_end(key)
+            while len(self._items) > self.max_entries:
+                self._items.popitem(last=False)
+                self._evictions += 1
 
     def get(self, *, workspace_id: int, claim_id: int, version_number: int | None) -> Mapping[str, Any] | None:
-        if version_number is None:
-            candidates = [(key, value) for key, value in self._items.items() if key[0] == workspace_id and key[1] == claim_id]
-            if candidates:
-                _, value = max(candidates, key=lambda item: item[0][2])
-                return dict(value)
-            return None
-        key = self._key(workspace_id=workspace_id, claim_id=claim_id, version_number=version_number)
-        value = self._items.get(key) if key is not None else None
-        return dict(value) if value is not None else None
+        with self._lock:
+            if version_number is None:
+                candidates = [
+                    key for key in self._items
+                    if key[0] == workspace_id and key[1] == claim_id
+                ]
+                if not candidates:
+                    return None
+                key = max(candidates, key=lambda item: item[2])
+            else:
+                key = self._key(workspace_id=workspace_id, claim_id=claim_id, version_number=version_number)
+                if key is None or key not in self._items:
+                    return None
+            value = self._items.get(key)
+            if value is None:
+                return None
+            self._items.move_to_end(key)
+            return dict(value)
 
     def invalidate(self, *, workspace_id: int, claim_id: int, version_number: int | None = None) -> None:
-        if version_number is None:
-            for key in list(self._items):
-                if key[0] == workspace_id and key[1] == claim_id:
-                    self._items.pop(key, None)
-            return
-        key = self._key(workspace_id=workspace_id, claim_id=claim_id, version_number=version_number)
-        if key is not None:
-            self._items.pop(key, None)
+        with self._lock:
+            if version_number is None:
+                for key in list(self._items):
+                    if key[0] == workspace_id and key[1] == claim_id:
+                        self._items.pop(key, None)
+                return
+            key = self._key(workspace_id=workspace_id, claim_id=claim_id, version_number=version_number)
+            if key is not None:
+                self._items.pop(key, None)
+
+    def clear(self) -> int:
+        with self._lock:
+            removed = len(self._items)
+            self._items.clear()
+            return removed
+
+    def size(self) -> int:
+        with self._lock:
+            return len(self._items)
+
+    def stats(self) -> dict[str, int]:
+        with self._lock:
+            return {"entries": len(self._items), "evictions": self._evictions}
 
 
 class InMemoryCanonicalSnapshotCache:
-    """
-    Minimal deterministic cache contract for the UCS hot path.
+    """Small bounded LRU for full snapshot bundles.
 
-    This is intentionally in-memory and dependency-free for Batch 9.
-    Production Redis/database/cache infrastructure can implement the same
-    interface later without modifying ClaimOperationsService.
+    Bundle entries can be large, so this cache intentionally retains at most
+    two exact workspace/claim/version bundles. Persistent snapshot storage
+    remains authoritative; eviction only causes a read-through reload.
     """
 
-    def __init__(self) -> None:
-        self._items: dict[
+    def __init__(self, *, max_entries: int = 2) -> None:
+        if max_entries < 1:
+            raise ValueError("max_entries must be positive.")
+        self.max_entries = int(max_entries)
+        self._lock = RLock()
+        self._items: OrderedDict[
             tuple[int, int | None, int | None],
             CanonicalSnapshotBundle,
-        ] = {}
+        ] = OrderedDict()
+        self._evictions = 0
 
     @staticmethod
     def _key(
@@ -11941,11 +12017,7 @@ class InMemoryCanonicalSnapshotCache:
         claim_id: int | None,
         version_number: int | None,
     ) -> tuple[int, int | None, int | None]:
-        return (
-            workspace_id,
-            claim_id,
-            version_number,
-        )
+        return (workspace_id, claim_id, version_number)
 
     def put(
         self,
@@ -11955,13 +12027,17 @@ class InMemoryCanonicalSnapshotCache:
         version_number: int | None,
         bundle: CanonicalSnapshotBundle,
     ) -> SnapshotAvailability:
-        self._items[
-            self._key(
-                workspace_id=workspace_id,
-                claim_id=claim_id,
-                version_number=version_number,
-            )
-        ] = bundle
+        key = self._key(
+            workspace_id=workspace_id,
+            claim_id=claim_id,
+            version_number=version_number,
+        )
+        with self._lock:
+            self._items[key] = bundle
+            self._items.move_to_end(key)
+            while len(self._items) > self.max_entries:
+                self._items.popitem(last=False)
+                self._evictions += 1
         return SnapshotAvailability.HIT
 
     def get(
@@ -11970,28 +12046,18 @@ class InMemoryCanonicalSnapshotCache:
         workspace_id: int,
         claim_id: int | None,
         version_number: int | None,
-    ) -> tuple[
-        SnapshotAvailability,
-        CanonicalSnapshotBundle | None,
-    ]:
-        bundle = self._items.get(
-            self._key(
-                workspace_id=workspace_id,
-                claim_id=claim_id,
-                version_number=version_number,
-            )
+    ) -> tuple[SnapshotAvailability, CanonicalSnapshotBundle | None]:
+        key = self._key(
+            workspace_id=workspace_id,
+            claim_id=claim_id,
+            version_number=version_number,
         )
-
-        if bundle is None:
-            return (
-                SnapshotAvailability.MISS,
-                None,
-            )
-
-        return (
-            SnapshotAvailability.HIT,
-            bundle,
-        )
+        with self._lock:
+            bundle = self._items.get(key)
+            if bundle is None:
+                return SnapshotAvailability.MISS, None
+            self._items.move_to_end(key)
+            return SnapshotAvailability.HIT, bundle
 
     def invalidate(
         self,
@@ -12000,32 +12066,34 @@ class InMemoryCanonicalSnapshotCache:
         claim_id: int | None,
         version_number: int | None,
     ) -> bool:
-        return self._items.pop(
-            self._key(
-                workspace_id=workspace_id,
-                claim_id=claim_id,
-                version_number=version_number,
-            ),
-            None,
-        ) is not None
+        key = self._key(
+            workspace_id=workspace_id,
+            claim_id=claim_id,
+            version_number=version_number,
+        )
+        with self._lock:
+            return self._items.pop(key, None) is not None
 
-    def clear_workspace(
-        self,
-        workspace_id: int,
-    ) -> int:
-        keys = [
-            key
-            for key in self._items
-            if key[0] == workspace_id
-        ]
+    def clear_workspace(self, workspace_id: int) -> int:
+        with self._lock:
+            keys = [key for key in self._items if key[0] == workspace_id]
+            for key in keys:
+                del self._items[key]
+            return len(keys)
 
-        for key in keys:
-            del self._items[key]
-
-        return len(keys)
+    def clear(self) -> int:
+        with self._lock:
+            removed = len(self._items)
+            self._items.clear()
+            return removed
 
     def size(self) -> int:
-        return len(self._items)
+        with self._lock:
+            return len(self._items)
+
+    def stats(self) -> dict[str, int]:
+        with self._lock:
+            return {"entries": len(self._items), "evictions": self._evictions}
 
 
 __all__ = [

@@ -29,6 +29,7 @@ from app.services.entitlements_v2.evaluator import evaluate_feature_entitlement,
 from app.api.deps import (
     get_current_user,
     get_ucs_service,
+    reclaim_ucs_read_caches_for_memory_pressure,
     require_workspace_operator_or_owner,
 )
 
@@ -658,13 +659,39 @@ class _UCSHeavyOperationLease:
         memory = process_memory_snapshot()
         raw_limit = os.getenv("TTL_UCS_MEMORY_ADMISSION_LIMIT_MIB", "480")
         try:
+            # Preserve the existing fail-safe admission envelope. Cache
+            # reclamation is attempted before rejecting, never by raising it.
             memory_limit = min(500.0, max(128.0, float(raw_limit)))
         except (TypeError, ValueError):
             memory_limit = 480.0
 
         current_rss = memory.get("rss_mib") if memory else None
         if current_rss is not None and current_rss >= memory_limit:
-            return False, "ucs_memory_admission_threshold_reached", memory
+            reclamation: dict[str, Any] | None = None
+            try:
+                reclamation = reclaim_ucs_read_caches_for_memory_pressure()
+            except Exception:
+                _LOGGER.exception("UCS read-cache reclamation failed during memory admission")
+            memory_after_reclamation = process_memory_snapshot()
+            print(
+                "[UCS DEBUG][MEMORY_ADMISSION][CACHE_RECLAMATION]",
+                {
+                    "memory_limit_mib": memory_limit,
+                    "memory_before": memory,
+                    "memory_after": memory_after_reclamation,
+                    "reclamation": reclamation,
+                },
+                flush=True,
+            )
+            if memory_after_reclamation is not None:
+                memory = memory_after_reclamation
+                current_rss = memory.get("rss_mib")
+            # Fail closed if memory telemetry is unavailable after a pressure
+            # cleanup attempt; do not convert an uncertain read into admission.
+            if memory_after_reclamation is None or (
+                current_rss is not None and current_rss >= memory_limit
+            ):
+                return False, "ucs_memory_admission_threshold_reached", memory
 
         if not _UCS_HEAVY_OPERATION_SLOT.acquire(blocking=False):
             return False, "ucs_heavy_operation_capacity_busy", memory

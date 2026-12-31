@@ -1,4 +1,5 @@
-from typing import Optional
+import gc
+from typing import Any, Optional
 
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -188,6 +189,59 @@ def require_platform_owner(
 _ucs_claim_cache = InMemoryCanonicalClaimCache()
 _ucs_snapshot_cache = InMemoryCanonicalSnapshotCache()
 _ucs_authoring_contract_cache = InMemoryCanonicalAuthoringContractCache()
+
+
+def reclaim_ucs_read_caches_for_memory_pressure() -> dict[str, Any]:
+    """Evict disposable process-local read caches, then reclaim free heap pages.
+
+    Canonical claims, immutable revisions, certificates, evidence, and durable
+    request rows remain in the database and are never changed here. A cache miss
+    after this operation transparently reloads the same canonical data.
+    """
+    from app.services.claim_operations_v2.memory_telemetry import (
+        process_memory_snapshot,
+        trim_process_heap,
+    )
+    from app.services.trust_intelligence_v2.materialized_state_projection import (
+        TI_MATERIALIZED_STATE_PAYLOAD_CACHE,
+    )
+    from app.services.trust_intelligence_v2.workspace_inventory_cache import (
+        WORKSPACE_CLAIM_DIRECTORY_CACHE,
+        WORKSPACE_CLAIM_INVENTORY_CACHE,
+    )
+
+    memory_before = process_memory_snapshot()
+    removed = {
+        "canonical_claim_entries": _ucs_claim_cache.clear(),
+        "canonical_snapshot_entries": _ucs_snapshot_cache.clear(),
+        "authoring_contract_entries": _ucs_authoring_contract_cache.clear(),
+    }
+    ti_before = TI_MATERIALIZED_STATE_PAYLOAD_CACHE.stats()
+    TI_MATERIALIZED_STATE_PAYLOAD_CACHE.clear(reset_stats=False)
+    removed["ti_payload_cache_entries"] = int(ti_before.get("entries", 0))
+    removed["ti_payload_cache_bytes"] = int(ti_before.get("bytes", 0))
+    inventory_before = WORKSPACE_CLAIM_INVENTORY_CACHE.stats()
+    directory_before = WORKSPACE_CLAIM_DIRECTORY_CACHE.stats()
+    WORKSPACE_CLAIM_INVENTORY_CACHE.clear()
+    WORKSPACE_CLAIM_DIRECTORY_CACHE.clear()
+    removed["workspace_inventory_cache_entries"] = int(inventory_before.get("entries", 0))
+    removed["workspace_directory_cache_entries"] = int(directory_before.get("entries", 0))
+
+    collected_objects = gc.collect()
+    heap_trim_result = trim_process_heap()
+    memory_after = process_memory_snapshot()
+    return {
+        "memory_before": memory_before,
+        "memory_after": memory_after,
+        "removed_cache_entries": removed,
+        "gc_collected_objects": int(collected_objects),
+        "heap_trim_result": heap_trim_result,
+        "cache_policy": {
+            "claim_max_entries": _ucs_claim_cache.max_entries,
+            "snapshot_max_entries": _ucs_snapshot_cache.max_entries,
+            "authoring_contract_max_entries": _ucs_authoring_contract_cache.max_entries,
+        },
+    }
 
 
 def get_ucs_service(db: Session = Depends(get_db)) -> ClaimOperationsService:
