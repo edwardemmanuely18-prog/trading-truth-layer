@@ -7721,13 +7721,6 @@ class ClaimOperationsService:
                 },
             )
 
-        self.snapshot_cache.put(
-            workspace_id=workspace_id,
-            claim_id=claim_id,
-            version_number=resolved_version,
-            bundle=bundle,
-        )
-
         cache_admission = self.snapshot_cache.put(
             workspace_id=workspace_id,
             claim_id=claim_id,
