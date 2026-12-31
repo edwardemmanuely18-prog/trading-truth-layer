@@ -7,7 +7,7 @@ from decimal import Decimal
 from datetime import datetime, timezone
 from pathlib import Path
 
-from ttl_ibkr_bridge import BridgeConfigurationError, BridgeTransportError, TTLIBKRBridge, load_config
+from ttl_ibkr_bridge import BridgeAuthorizationError, BridgeConfigurationError, BridgeTransportError, TTLIBKRBridge, load_config
 from ttl_ibkr_bridge_paths import _sdk_candidates, find_ibkr_python_client, get_user_data_dir
 from ttl_ibkr_bridge_security import get_secure_keyring
 
@@ -283,7 +283,7 @@ class BridgePathTests(unittest.TestCase):
         bridge = TTLIBKRBridge(self._bridge_config())
         bridge.http.close()
         bridge.http = FakeHTTP()
-        with self.assertRaisesRegex(BridgeTransportError, "credential or connection identity is invalid"):
+        with self.assertRaisesRegex(BridgeAuthorizationError, "invalid or revoked"):
             bridge._post("heartbeat", {"environment": "demo"})
         bridge.http.close()
 
