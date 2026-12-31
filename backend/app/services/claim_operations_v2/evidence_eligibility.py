@@ -498,6 +498,7 @@ class ClaimEvidenceEligibilityResolver:
         temporal_scope: Mapping[str, Any] | None = None,
         progress_callback: Callable[[Mapping[str, Any]], None] | None = None,
         release_unmapped_evidence: bool = False,
+        retain_detail_payloads: bool = True,
     ) -> ClaimEvidenceEligibilityResult:
         """Resolve already-registered evidence to a claim and its detail contract.
 
@@ -802,6 +803,7 @@ class ClaimEvidenceEligibilityResolver:
                         claim_type=claim_type,
                         source_native_mapping_rules=active_source_native_rules,
                         temporal_scope=normalized_temporal_scope,
+                        retain_detail_payloads=retain_detail_payloads,
                     )
                     alias_metadata = dict(base_record.metadata)
                     alias_metadata.update({
@@ -837,6 +839,7 @@ class ClaimEvidenceEligibilityResolver:
                         claim_scope=scope,
                         source_native_mapping_rules=active_source_native_rules,
                         temporal_scope=normalized_temporal_scope,
+                        retain_detail_payloads=retain_detail_payloads,
                     )
                     record = self._evaluate_object(
                         obj=obj,
@@ -846,6 +849,7 @@ class ClaimEvidenceEligibilityResolver:
                         claim_type=claim_type,
                         source_native_mapping_rules=active_source_native_rules,
                         temporal_scope=normalized_temporal_scope,
+                        retain_detail_payloads=retain_detail_payloads,
                     )
                     if is_projection_wrapper:
                         wrapper_metadata = dict(record.metadata)
@@ -2199,6 +2203,7 @@ class ClaimEvidenceEligibilityResolver:
         claim_type: ClaimType,
         source_native_mapping_rules: Sequence[MappingRule] | None = None,
         temporal_scope: Mapping[str, Any] | None = None,
+        retain_detail_payloads: bool = True,
     ) -> EvidenceEligibilityRecord:
         evidence_id = self._evidence_id(obj, collection_key)
         evidence_type = self._evidence_type(obj)
@@ -2349,6 +2354,7 @@ class ClaimEvidenceEligibilityResolver:
             custom_surface=custom_surface,
             source_native_descriptor=source_native_descriptor,
             source_attributes_disclosable=scope_reason is None,
+            retain_detail_payloads=retain_detail_payloads,
         )
         if detail_summary.get("declared_missing_required_field_count", 0):
             reasons.append("DETAIL_FIELDS_MISSING")
@@ -2507,6 +2513,7 @@ class ClaimEvidenceEligibilityResolver:
         custom_surface: str | None,
         source_native_descriptor: Mapping[str, Any] | None = None,
         source_attributes_disclosable: bool = False,
+        retain_detail_payloads: bool = True,
     ) -> tuple[tuple[Mapping[str, Any], ...], dict[str, Any]]:
         contracts = cls._detail_contracts_for(
             evidence_type=evidence_type,
@@ -2589,19 +2596,21 @@ class ClaimEvidenceEligibilityResolver:
                 if detail_class in {"PROVENANCE_CONTEXT", "SCOPE_CONTEXT", "COVERAGE_CONTEXT"}:
                     requirement_keys = ()
 
-                detail_rows.append(
-                    {
-                        "section": section,
-                        "field": field_name,
-                        "detail_class": detail_class,
-                        "scope_dimension": scope_dimension,
-                        "state": state,
-                        "observed": present,
-                        "satisfies_requirement": bool(requirement_keys),
-                        "matched_requirement_keys": requirement_keys,
-                        "claim_type": claim_type.value,
-                    }
-                )
+                if retain_detail_payloads:
+                    if retain_detail_payloads:
+                        detail_rows.append(
+                            {
+                                "section": section,
+                                "field": field_name,
+                                "detail_class": detail_class,
+                                "scope_dimension": scope_dimension,
+                                "state": state,
+                                "observed": present,
+                                "satisfies_requirement": bool(requirement_keys),
+                                "matched_requirement_keys": requirement_keys,
+                                "claim_type": claim_type.value,
+                            }
+                        )
 
         # Source-adaptive attributes are presentation-only observations from
         # named structured Registry projections. They do not add requirements,
