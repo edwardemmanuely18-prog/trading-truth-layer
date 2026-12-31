@@ -1197,3 +1197,53 @@ def test_ibkr_bridge_inventory_tracks_the_live_connection_scoped_authentication_
         item for item in payload["retired_routes"]
         if "/members/founder-bootstrap" in item["path"]
     ]) == 2
+
+
+def test_provider_connections_authentication_evidence_reconciliation_routes_reuse_verify_policy():
+    expected = {
+        "POST|/api/workspaces/{workspace_id}/provider-connections/enrollments/{enrollment_id}/reconcile-authentication-evidence|app.api.routes.provider_connections.reconcile_provider_enrollment_authentication_evidence",
+        "POST|/api/workspaces/{workspace_id}/provider-connections/connections/{connection_id}/reconcile-authentication-evidence|app.api.routes.provider_connections.reconcile_connection_authentication_evidence",
+    }
+    rows = {
+        row["route_id"]: row
+        for row in ROUTE_INVENTORY
+        if row.get("route_id") in expected
+    }
+    assert set(rows) == expected
+
+    policy_id = "workspace.provider_connections.verify.manage"
+    policy = get_route_policy(policy_id)
+    assert set(expected).issubset(set(policy.route_ids))
+    assert len(policy.route_ids) == 18
+
+    for route_id, row in rows.items():
+        assert row["method"] == "POST"
+        assert row["module"] == "app.api.routes.provider_connections"
+        assert row["policy_id"] == policy_id
+        assert row["required_domain"] == "evidence_acquisition"
+        assert row["minimum_level"] == "operating"
+        assert row["security_class"] == "workspace_user"
+        assert row["authorization_scope"] == "workspace"
+        assert row["coverage_status"] == "v2_route_policy_registry"
+        assert {
+            "_require_workspace_operator",
+            "_DESKTOP_ENGINE_MANAGE",
+            f"require_route_policy({policy_id})",
+        }.issubset(set(row["dependencies"]))
+        assert "no new permission grant" in row["review_note"].lower()
+
+    payload_path = BACKEND_ROOT / "app/services/authorization_v2/route_policy_inventory.json"
+    payload = json.loads(payload_path.read_text(encoding="utf-8"))
+    assert payload["router_registration_count"] == 66
+    assert payload["route_registration_count"] == 802
+    assert payload["unique_method_path_count"] == 798
+    reconciliation = next(
+        item for item in reversed(payload["reconciliation_history"])
+        if item.get("change") == "dg08_route_inventory_and_provider_authentication_reconciliation"
+    )
+    assert set(expected).issubset(set(reconciliation["added_active_routes"]))
+    assert reconciliation["router_registration_count"] == 66
+    assert reconciliation["route_registration_count"] == 802
+    assert reconciliation["unique_method_path_count"] == 798
+    assert reconciliation["policy_bindings"]["reconcile_connection_authentication_evidence"]["policy_id"] == policy_id
+    assert reconciliation["policy_bindings"]["reconcile_provider_enrollment_authentication_evidence"]["policy_id"] == policy_id

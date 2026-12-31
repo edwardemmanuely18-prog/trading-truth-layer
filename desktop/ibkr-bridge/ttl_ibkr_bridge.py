@@ -10,6 +10,7 @@ No IBKR username, password, or MFA code is collected by this program.
 from __future__ import annotations
 
 import argparse
+import importlib
 import json
 import logging
 import os
@@ -24,17 +25,19 @@ from decimal import Decimal
 from enum import Enum
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 
-from app.services.evidence_acquisition.gateway_engine.adapters.ibkr_gateway_adapter import (
-    IBKRGatewayAdapter,
-)
+from ttl_ibkr_bridge_paths import find_ibkr_python_client, get_profile_path
+from ttl_ibkr_bridge_security import get_secure_keyring
 
 
 LOG = logging.getLogger("ttl_ibkr_bridge")
 PROTOCOL_VERSION = "1.0"
-BRIDGE_VERSION = "1.1.0"
+BRIDGE_VERSION = "1.2.0"
+BRIDGE_ENDPOINT_HOST = "www.tradingtruthlayer.com"
+BRIDGE_ENDPOINT_PATH = "/api/evidence-acquisition/ibkr-bridge"
 HEARTBEAT_SECONDS = 15
 POLL_RETRY_SECONDS = 2
 
@@ -45,6 +48,10 @@ class BridgeConfigurationError(RuntimeError):
 
 class BridgeTransportError(RuntimeError):
     pass
+
+
+class BridgeAuthorizationError(BridgeTransportError):
+    """The paired TTL credential is invalid, revoked, or no longer accepted."""
 
 
 def _json_default(value: Any) -> Any:
@@ -59,11 +66,47 @@ def _json_default(value: Any) -> Any:
 
 
 def _config_path() -> Path:
+    """Resolve the installed profile first, then the source-pilot adjacent config."""
+    installed_profile = get_profile_path()
+    if installed_profile.is_file():
+        return installed_profile
     executable = Path(sys.argv[0]).resolve()
     candidate = executable.parent / "config.json"
     if candidate.exists():
         return candidate
     return Path(__file__).resolve().with_name("config.json")
+
+
+def _stored_pairing_token(connection_id: str) -> str:
+    """Read a connection credential from the operating-system credential store."""
+    try:
+        keyring = get_secure_keyring()
+        return str(keyring.get_password("com.tradingtruthlayer.ibkrbridge", connection_id) or "").strip()
+    except Exception as exc:
+        raise BridgeConfigurationError(
+            "The saved TTL connection credential could not be read from the operating-system credential store."
+        ) from exc
+
+
+def _load_ibkr_gateway_adapter(config: dict[str, Any]):
+    """Load the canonical adapter only after locating the official IBKR Python API SDK."""
+    sdk_path = find_ibkr_python_client(config.get("ibkr_python_client_path"))
+    if sdk_path is not None and str(sdk_path) not in sys.path:
+        sys.path.insert(0, str(sdk_path))
+    try:
+        module = importlib.import_module(
+            "app.services.evidence_acquisition.gateway_engine.adapters.ibkr_gateway_adapter"
+        )
+        return module.IBKRGatewayAdapter
+    except ModuleNotFoundError as exc:
+        if exc.name and exc.name.startswith("ibapi"):
+            raise BridgeConfigurationError(
+                "The official IBKR TWS API Python SDK was not found. Install the official IBKR API Python client, "
+                "or select its source/pythonclient folder in TTL IBKR Bridge settings."
+            ) from exc
+        raise BridgeConfigurationError(
+            "The bundled canonical IBKR Gateway adapter could not be loaded."
+        ) from exc
 
 
 def load_config(path: Path | None = None) -> dict[str, Any]:
@@ -78,17 +121,40 @@ def load_config(path: Path | None = None) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise BridgeConfigurationError("The TTL IBKR Bridge configuration is invalid.")
 
-    required_strings = ("bridge_endpoint", "pairing_token", "connection_id")
+    required_strings = ("bridge_endpoint", "connection_id")
     for field in required_strings:
         if not isinstance(data.get(field), str) or not data[field].strip():
             raise BridgeConfigurationError(f"The bridge configuration is missing {field}.")
 
-    token = data["pairing_token"].strip()
+    connection_id = str(data["connection_id"]).strip()
+    token = str(data.get("pairing_token") or "").strip()
+    if not token:
+        token = _stored_pairing_token(connection_id)
+    if not token:
+        raise BridgeConfigurationError(
+            "The connection profile has no saved TTL credential. Import the connection profile again."
+        )
     endpoint = data["bridge_endpoint"].strip()
     if len(token) < 32:
         raise BridgeConfigurationError("The bridge pairing credential is invalid.")
-    if not endpoint.startswith("https://"):
-        raise BridgeConfigurationError("The TTL bridge endpoint must use HTTPS.")
+    try:
+        endpoint_parts = urlsplit(endpoint)
+        endpoint_port = endpoint_parts.port
+    except ValueError as exc:
+        raise BridgeConfigurationError("The TTL bridge endpoint is invalid.") from exc
+    if (
+        endpoint_parts.scheme != "https"
+        or endpoint_parts.hostname != BRIDGE_ENDPOINT_HOST
+        or endpoint_parts.path != BRIDGE_ENDPOINT_PATH
+        or endpoint_parts.username is not None
+        or endpoint_parts.password is not None
+        or endpoint_port not in (None, 443)
+        or endpoint_parts.query
+        or endpoint_parts.fragment
+    ):
+        raise BridgeConfigurationError(
+            "The TTL bridge endpoint must be the official Trading Truth Layer HTTPS bridge URL."
+        )
 
     try:
         workspace_id = int(data["workspace_id"])
@@ -108,7 +174,8 @@ def load_config(path: Path | None = None) -> dict[str, Any]:
         "bridge_endpoint": endpoint,
         "pairing_token": token,
         "workspace_id": workspace_id,
-        "connection_id": data["connection_id"].strip(),
+        "connection_id": connection_id,
+        "ibkr_python_client_path": str(data.get("ibkr_python_client_path") or "").strip() or None,
         "environment": "live" if environment == "live" else "demo",
         "local_port": port,
         "client_id": client_id,
@@ -126,7 +193,7 @@ class TTLIBKRBridge:
         self.accounts_lock = threading.Lock()
         self.account_ids: list[str] = []
         self.active_request_id: str | None = None
-        self.adapter: IBKRGatewayAdapter | None = None
+        self.adapter: Any | None = None
         self.http = httpx.Client(
             verify=True,
             timeout=httpx.Timeout(20.0, connect=10.0),
@@ -168,9 +235,21 @@ class TTLIBKRBridge:
 
         if not isinstance(result, dict):
             raise BridgeTransportError("TTL returned an invalid bridge response.")
+        if str(result.get("protocol_version") or "") != PROTOCOL_VERSION:
+            raise BridgeTransportError("TTL returned an unsupported bridge protocol version.")
+        if str(result.get("request_id") or "") != body["request_id"]:
+            raise BridgeTransportError("TTL returned a response for a different bridge request.")
+        if str(result.get("operation") or "").strip().lower() != operation:
+            raise BridgeTransportError("TTL returned a response for a different bridge operation.")
         if not result.get("ok"):
             error = result.get("error") or {}
-            raise BridgeTransportError(str(error.get("message") or "TTL rejected the bridge request."))
+            code = str(error.get("code") or "").strip().upper()
+            message = str(error.get("message") or "TTL rejected the bridge request.")
+            if code == "IBKR_BRIDGE_UNAUTHORIZED":
+                raise BridgeAuthorizationError(
+                    "The TTL pairing credential is invalid or revoked. Import a fresh connection profile."
+                )
+            raise BridgeTransportError(message)
         data = result.get("data")
         if not isinstance(data, dict) and operation not in {"poll"}:
             raise BridgeTransportError("TTL returned an invalid bridge response payload.")
@@ -213,6 +292,10 @@ class TTLIBKRBridge:
         while not self.stop_event.is_set():
             try:
                 self._heartbeat_once()
+            except BridgeAuthorizationError as exc:
+                LOG.error("TTL bridge pairing was rejected: %s", exc)
+                self.stop_event.set()
+                return
             except Exception as exc:
                 LOG.warning("TTL heartbeat unavailable: %s", exc)
             self.stop_event.wait(HEARTBEAT_SECONDS)
@@ -224,7 +307,8 @@ class TTLIBKRBridge:
 
         if operation == "connect":
             if self.adapter is None:
-                self.adapter = IBKRGatewayAdapter(
+                adapter_type = _load_ibkr_gateway_adapter(self.config)
+                self.adapter = adapter_type(
                     host="127.0.0.1",
                     port=self.config["local_port"],
                     client_id=self.config["client_id"],
@@ -294,14 +378,9 @@ class TTLIBKRBridge:
         self._post("response", payload)
 
     def run(self) -> None:
-        print("")
-        print("TTL IBKR API Bridge")
-        print("-----------------------")
-        print(f"Connection: {self.config['connection_name']}")
-        print(f"Environment: {self.config['environment'].upper()}")
-        print(f"Local API endpoint: 127.0.0.1:{self.config['local_port']}")
-        print("Waiting for TTL pairing and commands. Keep this window open.")
-        print("")
+        LOG.info("TTL IBKR Bridge starting for %s (%s)", self.config["connection_name"], self.config["environment"].upper())
+        LOG.info("Local IBKR socket endpoint: 127.0.0.1:%s", self.config["local_port"])
+        LOG.info("Waiting for TTL pairing and commands.")
 
         # Establish the durable server-side bridge session before polling.
         # Starting the poll loop first can produce an initial 404-like session
@@ -310,6 +389,10 @@ class TTLIBKRBridge:
         while not self.stop_event.is_set():
             try:
                 self._heartbeat_once()
+                break
+            except BridgeAuthorizationError as exc:
+                LOG.error("TTL bridge pairing was rejected: %s", exc)
+                self.stop_event.set()
                 break
             except Exception as exc:
                 LOG.warning("Waiting for TTL bridge pairing: %s", exc)
@@ -349,6 +432,9 @@ class TTLIBKRBridge:
                         with self.session_lock:
                             if self.active_request_id == command_id:
                                 self.active_request_id = None
+                except BridgeAuthorizationError as exc:
+                    LOG.error("TTL bridge pairing was rejected: %s", exc)
+                    self.stop_event.set()
                 except BridgeTransportError as exc:
                     LOG.warning("TTL bridge connection unavailable: %s", exc)
                     self.stop_event.wait(POLL_RETRY_SECONDS)
@@ -381,7 +467,7 @@ def main() -> int:
         config = load_config(args.config)
         bridge = TTLIBKRBridge(config)
     except BridgeConfigurationError as exc:
-        print(f"Configuration error: {exc}", file=sys.stderr)
+        LOG.error("Configuration error: %s", exc)
         return 2
 
     def request_stop(_signum: int, _frame: Any) -> None:

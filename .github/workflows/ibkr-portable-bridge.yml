@@ -59,7 +59,7 @@ jobs:
         working-directory: desktop/ibkr-bridge
         run: |
           $fixture = [ordered]@{
-            bridge_endpoint = "https://example.invalid/api/evidence-acquisition/ibkr-bridge"
+            bridge_endpoint = "https://www.tradingtruthlayer.com/api/evidence-acquisition/ibkr-bridge"
             pairing_token = "pilot-only-dummy-token-that-is-longer-than-thirty-two-characters"
             workspace_id = 42
             connection_id = "42:interactive_brokers:IBKR_Pilot"
