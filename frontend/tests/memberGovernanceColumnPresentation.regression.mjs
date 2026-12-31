@@ -44,14 +44,14 @@ assert.ok(
 );
 assert.match(governanceCell, /!canManage \?[\s\S]*?governanceActionDisabledReason/);
 assert.match(membersSource, /Membership Manage is required\./);
-assert.match(membersSource, /Administration: Administer is required\./);
+assert.match(membersSource, /Membership administration authority is required\./);
 assert.doesNotMatch(membersSource, /getMemberGovernanceFallback/);
 assert.doesNotMatch(governanceCell, /Invitation proposal authority|Read-only governance view|Governance authority unavailable/);
 
 // Existing authority remains the sole gate for edit and lifecycle interactions.
 assert.match(
   membersSource,
-  /const canManage = Boolean\([\s\S]*?capabilities\?\.includes\("membership\.manage"\)[\s\S]*?elevated_actions\?\.some\(\(\[domain, action\]\) => domain === "administration" && action === "administer"\)/,
+  /const canManage = Boolean\([\s\S]*?capabilities\?\.includes\("membership\\.manage"\)[\s\S]*?capabilities\?\.includes\("membership\\.administer"\)[\s\S]*?elevated_actions\?\.some\(\(\[domain, action\]\) => domain === "administration" && action === "administer"\)/,
 );
 assert.match(membersSource, /{selectedMember && canManage \?/);
 
@@ -68,9 +68,10 @@ assert.match(membersSource, /member\.user_id === user\.id/);
 assert.match(membersSource, /You cannot suspend your own workspace membership/);
 assert.match(
   memberAccessResolverSource,
-  /getattr\(assignment, "baseline_code", None\) in WORKSPACE_OWNER_BASELINE_CODES[\s\S]*?elevated_actions\.add\(\("administration", "administer"\)\)/,
+  /getattr\(assignment, "baseline_code", None\) in WORKSPACE_OWNER_BASELINE_CODES[\s\S]*?capabilities\.add\(MEMBERSHIP_ADMINISTER\)/,
 );
 assert.doesNotMatch(memberAccessResolverSource, /getattr\(membership, "role"/);
+assert.doesNotMatch(memberAccessResolverSource, /elevated_actions\.add\(\("administration", "administer"\)\)/);
 
 // Invitation proposals remain a separate, lower-risk workflow.
 assert.match(membersSource, /const canProposeInvitations = Boolean\([\s\S]*?capabilities\?\.includes\("membership\.manage"\)/);
@@ -79,7 +80,8 @@ assert.match(membersSource, /Create invitation proposal/);
 assert.match(membersSource, /handleRevokeInvite\(invite\)/);
 
 // Backend remains authoritative, even if a frontend regression occurs.
-assert.match(backendMembersSource, /_ADMINISTER_MEMBERS = require_v2_elevated_permission\("administration", "administer"\)/);
+assert.match(backendMembersSource, /def _require_member_governance_authority\([\s\S]*?MEMBERSHIP_ADMINISTER not in access\.effective_access\.capabilities[\s\S]*?\("administration", "administer"\) not in access\.effective_access\.elevated_actions/);
+assert.match(backendMembersSource, /_ADMINISTER_MEMBERS = _require_member_governance_authority/);
 assert.match(backendMembersSource, /def update_workspace_member_identity_v2\([\s\S]*?_administer: V2WorkspaceAuthorization = Depends\(_ADMINISTER_MEMBERS\)/);
 assert.match(backendMembersSource, /def update_workspace_member_lifecycle_v2\([\s\S]*?_administer: V2WorkspaceAuthorization = Depends\(_ADMINISTER_MEMBERS\)/);
 assert.match(backendMembersSource, /def revoke_workspace_member_v2\([\s\S]*?_administer: V2WorkspaceAuthorization = Depends\(_ADMINISTER_MEMBERS\)/);
