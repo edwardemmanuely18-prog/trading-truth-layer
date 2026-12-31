@@ -87,6 +87,11 @@ def _event(
 
 def _serialize(row: dict[str, Any]) -> dict[str, Any]:
     result = dict(row)
+    source_key = result.pop("source_record_key", None)
+    if source_key is not None:
+        result["source_record_key_sha256"] = hashlib.sha256(
+            str(source_key).encode("utf-8")
+        ).hexdigest()
     for key, value in list(result.items()):
         if isinstance(value, UUID):
             result[key] = str(value)
@@ -367,7 +372,7 @@ def create_record_archive(
         ):
             raise ArchiveConflict("The existing archive identity is bound to different immutable source material or rationale.")
 
-    if archive["archive_status"] == "PREPARING":
+    if archive["archive_status"] in {"PREPARING", "ARCHIVED_UNVERIFIED", "RECONCILIATION_REQUIRED"}:
         # Re-evaluate the authoritative hold register on every retry, immediately
         # before immutable manifest creation; DB update trigger repeats this guard.
         _assert_no_hold(
