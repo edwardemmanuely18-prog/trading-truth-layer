@@ -167,7 +167,7 @@ def test_route_policy_inventory_reconciles_all_three_dg05_lifecycle_routes():
     rows = {(row["method"], row["path"]): row for row in inventory["routes"]}
     assert expected.issubset(rows)
     assert inventory["route_registration_count"] == len(inventory["routes"])
-    assert inventory["router_registration_count"] == 65
+    assert inventory["router_registration_count"] == 66
     for key in expected:
         row = rows[key]
         assert row["policy_id"] is None
