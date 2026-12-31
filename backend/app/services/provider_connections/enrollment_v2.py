@@ -1223,6 +1223,7 @@ class ProviderEnrollmentService:
         ).strip() or None
         if access_token_expiry:
             auth_metadata["access_token_expiry"] = access_token_expiry
+            auth_metadata["token_expiration"] = access_token_expiry
         grant_expiry = getattr(authorization, "expires_at", None)
         if grant_expiry is not None:
             if grant_expiry.tzinfo is None or grant_expiry.utcoffset() is None:
