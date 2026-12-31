@@ -15,7 +15,7 @@ from uuid import uuid4
 
 import traceback
 import threading
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait as wait_for_futures
 from datetime import datetime, timezone, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Header
@@ -562,10 +562,69 @@ _UCS_HEAVY_OPERATION_EXECUTOR = ThreadPoolExecutor(
 )
 _MATERIALIZATION_EXECUTOR = _UCS_HEAVY_OPERATION_EXECUTOR
 _LIFECYCLE_EXECUTOR = _UCS_HEAVY_OPERATION_EXECUTOR
+_MATERIALIZATION_FUTURES: set[Any] = set()
+_MATERIALIZATION_FUTURES_LOCK = threading.Lock()
+_MATERIALIZATION_EXECUTOR_DRAINING = False
 _MATERIALIZATION_PROGRESS: dict[str, dict[str, Any]] = {}
 _MATERIALIZATION_PROGRESS_LOCK = threading.Lock()
 _LIFECYCLE_PROGRESS: dict[str, dict[str, Any]] = {}
 _LIFECYCLE_PROGRESS_LOCK = threading.Lock()
+
+
+def submit_materialization_operation(**kwargs: Any):
+    """Submit one materialization unless the API process is draining for shutdown."""
+    global _MATERIALIZATION_EXECUTOR_DRAINING
+    with _MATERIALIZATION_FUTURES_LOCK:
+        if _MATERIALIZATION_EXECUTOR_DRAINING:
+            raise RuntimeError("MATERIALIZATION_EXECUTOR_DRAINING")
+        future = _MATERIALIZATION_EXECUTOR.submit(_run_materialization_operation, **kwargs)
+        _MATERIALIZATION_FUTURES.add(future)
+
+    def discard_completed(done_future) -> None:
+        with _MATERIALIZATION_FUTURES_LOCK:
+            _MATERIALIZATION_FUTURES.discard(done_future)
+
+    future.add_done_callback(discard_completed)
+    return future
+
+
+def drain_materialization_executor(timeout_seconds: int = 25) -> int:
+    """Stop admitting new in-process jobs and give durable work a bounded shutdown window.
+
+    Requests that do not finish in the window are deliberately left in the durable
+    request ledger with their existing lease. A later authorized retry can reclaim
+    the exact same request after lease expiry; this function never mutates request,
+    snapshot, certificate, or evidence rows.
+    """
+    global _MATERIALIZATION_EXECUTOR_DRAINING
+    with _MATERIALIZATION_FUTURES_LOCK:
+        _MATERIALIZATION_EXECUTOR_DRAINING = True
+        pending_futures = tuple(_MATERIALIZATION_FUTURES)
+
+    if not pending_futures:
+        print("[UCS DEBUG][SHUTDOWN][MATERIALIZATION_DRAINED] {'pending': 0}", flush=True)
+        return 0
+
+    timeout = max(0.0, min(float(timeout_seconds), 300.0))
+    _done, pending = wait_for_futures(pending_futures, timeout=timeout)
+    pending_count = len(pending)
+    if pending_count:
+        print(
+            "[UCS DEBUG][SHUTDOWN][MATERIALIZATION_DRAIN_TIMEOUT]",
+            {
+                "pending": pending_count,
+                "timeout_seconds": timeout,
+                "recovery": "durable request retained; retry after lease expiry",
+            },
+            flush=True,
+        )
+    else:
+        print(
+            "[UCS DEBUG][SHUTDOWN][MATERIALIZATION_DRAINED]",
+            {"pending": 0, "waited_seconds": timeout},
+            flush=True,
+        )
+    return pending_count
 
 
 @dataclass
@@ -3267,8 +3326,7 @@ def materialize_ucs_claim(
             _set_materialization_progress(operation_id, queued)
 
             try:
-                _MATERIALIZATION_EXECUTOR.submit(
-                    _run_materialization_operation,
+                submit_materialization_operation(
                 operation_id=operation_id,
                 revision_request_id=reservation.request_id,
                 source_claim_hash=source_hash,
