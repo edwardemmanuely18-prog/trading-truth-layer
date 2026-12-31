@@ -29,6 +29,7 @@ from app.models.workspace_founder_bootstrap import WorkspaceFounderBootstrap
 from app.services.administration_v2.access_catalog import (
     DOMAIN_KEYS,
     ELEVATED_PERMISSION_ACTIONS,
+    WORKSPACE_OWNER_BASELINE_CODES,
     WORKSPACE_OWNER_GOVERNANCE_BASELINE_CODES,
     is_valid_elevated_permission,
     is_supported_stored_elevated_permission,
@@ -646,15 +647,19 @@ def build_effective_member_access(
         and str(getattr(membership, "role", "") or "").strip().lower() == "owner"
     )
     if owner_baseline_has_workspace_admin:
-        capabilities.add(WORKSPACE_SETTINGS_MANAGE)
+        # Preserve the pre-existing workspace-settings capability only for the
+        # canonical Workspace Owner V1/V2 baselines. The narrower customer
+        # pre-subscription baseline receives governance authority, not settings
+        # administration before subscription activation.
+        if getattr(assignment, "baseline_code", None) in WORKSPACE_OWNER_BASELINE_CODES:
+            capabilities.add(WORKSPACE_SETTINGS_MANAGE)
 
         # Workspace Owners need membership-governance authority to maintain
         # their own workspace and submit pending elevated-permission requests.
         # This does NOT confer delegated Workspace Administrator decision
         # authority: Roles V2 independently validates that canonical profile
         # and enforces requester/beneficiary separation of duties.
-        if str(getattr(membership, "role", "") or "").strip().lower() == "owner":
-            elevated_actions.add(("administration", "administer"))
+        elevated_actions.add(("administration", "administer"))
     capabilities = frozenset(capabilities)
     return EffectiveMemberAccess(
         assignment_id=int(assignment.id),
