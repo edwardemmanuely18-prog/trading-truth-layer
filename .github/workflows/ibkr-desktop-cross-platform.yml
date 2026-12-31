@@ -43,13 +43,19 @@ jobs:
           python -m unittest discover -s tests -v
       - name: Build standalone Windows executable
         run: |
-          python -m PyInstaller --noconfirm --clean --onefile --windowed --name TTLIBKRBridge --paths desktop/ibkr-bridge --collect-all keyring --hidden-import keyring.backends.Windows --hidden-import win32timezone --hidden-import app.services.evidence_acquisition.gateway_engine.adapters.ibkr_gateway_adapter --exclude-module ibapi desktop/ibkr-bridge/ttl_ibkr_bridge_desktop.py
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --name TTLIBKRBridge --paths desktop/ibkr-bridge --collect-all keyring --collect-all win32ctypes --hidden-import keyring.backends.Windows --hidden-import app.services.evidence_acquisition.gateway_engine.adapters.ibkr_gateway_adapter --exclude-module ibapi desktop/ibkr-bridge/ttl_ibkr_bridge_desktop.py
       - name: Verify packaged Windows application
         shell: pwsh
         run: |
           if (-not (Test-Path "dist/TTLIBKRBridge.exe")) { throw "Windows executable was not built." }
+          $env:TTL_IBKR_BRIDGE_SELF_TEST_REPORT = Join-Path $env:RUNNER_TEMP "ttl-ibkr-bridge-self-test.txt"
           & "dist/TTLIBKRBridge.exe" --self-test
-          if ($LASTEXITCODE -ne 0) { throw "Packaged Windows self-test failed." }
+          if ($LASTEXITCODE -ne 0) {
+            if (Test-Path $env:TTL_IBKR_BRIDGE_SELF_TEST_REPORT) {
+              Get-Content $env:TTL_IBKR_BRIDGE_SELF_TEST_REPORT
+            }
+            throw "Packaged Windows self-test failed."
+          }
       - name: Upload unsigned Windows CI artifact
         uses: actions/upload-artifact@v4
         with:
