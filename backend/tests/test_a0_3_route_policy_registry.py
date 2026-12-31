@@ -244,7 +244,7 @@ def test_workspace_settings_routes_are_accounted_for_without_rewriting_their_cur
     assert context["commercial_gate_status"] == "not_applicable_active_member_time_context"
     assert all(row["policy_id"] is None for row in settings)
     dg_routes = [row for row in settings if "/data-governance" in row["path"]]
-    assert len(dg_routes) == 12
+    assert len(dg_routes) == 21
     assert all(row["coverage_status"] == "administration_settings_data_governance_acceptance_pending" for row in dg_routes)
     assert all(row["required_domain"] == "administration" for row in dg_routes)
     assert all(row["commercial_entitlement_key"] == "feature.administration.page.settings.access" for row in dg_routes)
@@ -723,7 +723,7 @@ def test_provider_connections_operations_are_policy_bound_and_deletion_is_govern
         row for row in ROUTE_INVENTORY
         if row.get("module") == "app.api.routes.provider_connections"
     ]
-    assert len(provider_rows) == 31
+    assert len(provider_rows) == 33
     assert all(row["policy_id"] for row in provider_rows)
     assert all(row["coverage_status"] == "v2_route_policy_registry" for row in provider_rows)
     assert len({row["policy_id"] for row in provider_rows}) == 15
