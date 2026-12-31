@@ -199,6 +199,8 @@ def _resolve_case_closed_start(
         latest.get("lifecycle_event_id") is None
         or latest.get("lifecycle_id") is None
         or str(latest.get("lifecycle_case_event_id") or "") != str(latest.get("case_event_id") or "")
+        or str(latest.get("lifecycle_case_event_hash") or "").strip().lower()
+           != str(latest.get("case_event_hash") or "").strip().lower()
     ):
         return None, "INVALID_SOURCE_EVENT", "The latest case closure/reopening event has no matching IIS lifecycle ledger record.", str(latest.get("case_event_id") or ""), str(latest.get("case_event_hash") or "")
     # Every latest closure or reopening transition is checked against its own
