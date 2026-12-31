@@ -1,0 +1,87 @@
+-- UCS Materialization Worker v1 — ADDITIVE QUEUE LOCATOR
+-- Execute as neondb_owner only after 001 preflight passes.
+-- Adds one bounded function; no claim/snapshot rows or existing schemas are changed.
+
+BEGIN;
+SET LOCAL search_path = pg_catalog, public;
+SET LOCAL statement_timeout = '30s';
+SET LOCAL lock_timeout = '5s';
+
+DO $apply_guard$
+BEGIN
+    IF current_database() <> 'neondb'
+       OR current_user <> 'neondb_owner'
+       OR session_user <> 'neondb_owner'
+       OR current_setting('transaction_read_only') <> 'off' THEN
+        RAISE EXCEPTION 'UCS_MATERIALIZATION_WORKER_APPLY_CONTEXT_INVALID';
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_catalog.pg_roles
+         WHERE rolname='ttl_app_runtime'
+           AND rolcanlogin AND NOT rolsuper AND NOT rolbypassrls
+    ) THEN
+        RAISE EXCEPTION 'UCS_MATERIALIZATION_WORKER_RUNTIME_ROLE_INVALID';
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1
+          FROM pg_catalog.pg_class c
+          JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+         WHERE n.nspname='public'
+           AND c.relname='ucs_claim_snapshot_requests'
+           AND c.relkind IN ('r','p')
+           AND c.relrowsecurity
+    ) THEN
+        RAISE EXCEPTION 'UCS_MATERIALIZATION_REQUEST_TABLE_MISSING_OR_RLS_DISABLED';
+    END IF;
+END;
+$apply_guard$;
+
+CREATE OR REPLACE FUNCTION public.ttl_ucs_materialization_next_request_v1()
+RETURNS TABLE (
+    request_id uuid,
+    workspace_id integer,
+    claim_id bigint,
+    version_number integer,
+    requested_by_user_id bigint
+)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public
+SET statement_timeout = '5s'
+AS $function$
+BEGIN
+    -- SECURITY DEFINER is limited to queue discovery. No canonical claim,
+    -- evidence or snapshot payload is returned to the worker locator.
+    IF session_user <> 'ttl_app_runtime' THEN
+        RAISE EXCEPTION 'UCS_MATERIALIZATION_WORKER_CALLER_NOT_AUTHORIZED';
+    END IF;
+
+    RETURN QUERY
+    SELECT r.id::uuid,
+           r.workspace_id,
+           r.claim_id,
+           r.version_number,
+           r.requested_by_user_id
+      FROM public.ucs_claim_snapshot_requests AS r
+     WHERE r.operation_code = 'MATERIALIZE'
+       AND r.requested_by_user_id IS NOT NULL
+       AND (
+           r.status = 'QUEUED'
+           OR (
+               r.status = 'RUNNING'
+               AND (r.lease_expires_at IS NULL OR r.lease_expires_at <= pg_catalog.clock_timestamp())
+           )
+       )
+     ORDER BY r.requested_at ASC, r.id ASC
+     LIMIT 1
+     FOR UPDATE OF r SKIP LOCKED;
+END;
+$function$;
+
+ALTER FUNCTION public.ttl_ucs_materialization_next_request_v1() OWNER TO neondb_owner;
+REVOKE ALL ON FUNCTION public.ttl_ucs_materialization_next_request_v1() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.ttl_ucs_materialization_next_request_v1() TO ttl_app_runtime;
+COMMENT ON FUNCTION public.ttl_ucs_materialization_next_request_v1()
+IS 'Minimal locator for queued or expired UCS MATERIALIZE requests; workspace RLS and durable lease acquisition are required before processing.';
+
+COMMIT;

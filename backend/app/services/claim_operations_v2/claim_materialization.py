@@ -1122,6 +1122,7 @@ class ClaimMaterializationService:
         existing_tps_result: Any | None = None,
         existing_das_result: Any | None = None,
         existing_calculation_run_id: str | None = None,
+        retain_evidence_details: bool = True,
     ) -> ClaimMaterializationResult:
         """Materialize the claim's canonical Plane-B state.
 
@@ -2912,19 +2913,28 @@ class ClaimMaterializationService:
                         "investigation_boundary": dict(scan.get("investigation_boundary") or {}),
                     }
 
-        # The raw Registry context and its CNS/engine projections are execution
-        # inputs, not downstream CIL or snapshot inputs. Keeping these parallel
-        # object graphs alive during Claim Intelligence caused the 512 MiB
-        # Render instance to exceed its memory ceiling on normal claims with a
-        # large workspace Registry. Preserve canonical outputs (eligibility,
-        # EvidenceStateSummary, observed scope, analytics, TVS, governance and
-        # calculation context); release only source projections whose consumers
-        # have completed.
+        # Eligibility has its own Registry-backed record/object graph in
+        # addition to the raw Registry projections. The background path may
+        # release only those details after all eligibility consumers finish;
+        # canonical decisions, counts, requirements and summary objects remain.
+        eligibility_detail_record_count = len(eligibility.records or ())
+        eligibility_detail_view_count = sum(
+            len(values or ())
+            for collection in (
+                eligibility.eligible_evidence,
+                eligibility.excluded_evidence,
+                eligibility.claim_evidence,
+            )
+            for values in collection.values()
+        )
         memory_before_release = process_memory_snapshot()
-        # Release local aliases as well as their parent envelopes. These
-        # mappings were constructed earlier in this method and otherwise keep
-        # the same full Registry object population alive after the parent refs
-        # are cleared.
+        if not retain_evidence_details:
+            eligibility = eligibility.without_detail_payloads()
+
+        # The raw Registry context and CNS/engine projections are execution
+        # inputs, not downstream CIL or snapshot inputs. Release only projections
+        # whose consumers have completed; preserve canonical summaries,
+        # analytics, TVS, governance and calculation context.
         raw_evidence = None
         evidence = None
         raw_registry_evidence = None
@@ -2969,6 +2979,9 @@ class ClaimMaterializationService:
                 "memory_after": memory_after_release,
                 "gc_collected_objects": collected_objects,
                 "released_registry_projections": True,
+                "released_eligibility_detail_payloads": not retain_evidence_details,
+                "eligibility_detail_record_count_before_release": eligibility_detail_record_count,
+                "eligibility_detail_view_count_before_release": eligibility_detail_view_count,
                 "preserved_claim_eligibility": True,
                 "preserved_canonical_evidence_summary": True,
             },
@@ -3600,15 +3613,22 @@ class ClaimMaterializationService:
             version_number=version_number,
             claim_type=resolved_claim_type,
             eligibility=eligibility,
-            tps_result=tps_result,
-            tvs_certificate=tvs_certificate,
-            snapshot_bundle=bundle,
+            # The isolated worker returns durable progress and snapshot identity,
+            # not another live object graph of calculations and source evidence.
+            # Canonical values remain in the immutable persisted snapshot.
+            tps_result=tps_result if retain_evidence_details else None,
+            tvs_certificate=tvs_certificate if retain_evidence_details else None,
+            snapshot_bundle=bundle if retain_evidence_details else None,
             composite_snapshot_id=composite_id,
             generated_at=generated,
             elapsed_seconds=elapsed,
-            das_result=das_result,
-            normalized_calculation_context=persisted_calculation_context,
-            evidence_reasoning_context=evidence_reasoning_context,
+            das_result=das_result if retain_evidence_details else None,
+            normalized_calculation_context=(
+                persisted_calculation_context if retain_evidence_details else None
+            ),
+            evidence_reasoning_context=(
+                evidence_reasoning_context if retain_evidence_details else None
+            ),
             calculation_run_id=calculation_run_id,
             metadata={
                 "tps_required": resolved_claim_type

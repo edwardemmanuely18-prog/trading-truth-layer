@@ -73,6 +73,7 @@ from app.services.claim_operations_v2.snapshot_revision_repository import (
     lock_and_assert_claim_source_hash,
     assert_snapshot_request_lease,
     renew_snapshot_request_lease,
+    record_snapshot_request_progress,
 )
 from app.services.claim_operations_v2.models import AuthorityApplicability, PILLAR_DEFINITIONS
 from app.services.claim_operations_v2.requirement_policy import (
@@ -318,14 +319,16 @@ def _start_snapshot_request_lease_heartbeat(
     actor_user_id: int,
     lease_owner: str,
     interval_seconds: int = SNAPSHOT_REQUEST_HEARTBEAT_SECONDS,
+    db_factory: Any | None = None,
 ):
     """Renew a lease on a separate RLS-scoped Session while a worker runs."""
+    open_db = db_factory or get_db
     stop_event = threading.Event()
     lease_lost_event = threading.Event()
 
     def _heartbeat_loop() -> None:
         while not stop_event.wait(max(1, int(interval_seconds))):
-            generator = get_db()
+            generator = open_db()
             heartbeat_db: Session | None = None
             scope = None
             renewed = False
@@ -977,6 +980,62 @@ def _materialization_progress_response(
     )
 
 
+def _persist_materialization_progress_event(
+    *,
+    workspace_id: int,
+    request_id: str,
+    actor_user_id: int,
+    lease_owner: str,
+    progress: Mapping[str, Any],
+    db_factory: Any,
+) -> None:
+    """Persist one bounded progress observation in its own RLS transaction."""
+    generator = db_factory()
+    progress_db: Session | None = None
+    scope = None
+    try:
+        progress_db = next(generator)
+        set_rls_workspace_context(progress_db, actor_user_id, workspace_id)
+        scope = ExitStack()
+        scope.enter_context(
+            verified_workspace_rls_scope(progress_db, workspace_id=workspace_id)
+        )
+        record_snapshot_request_progress(
+            progress_db,
+            workspace_id=workspace_id,
+            request_id=request_id,
+            lease_owner=lease_owner,
+            actor_user_id=actor_user_id,
+            progress=progress,
+        )
+        progress_db.commit()
+    except Exception as exc:
+        if progress_db is not None:
+            progress_db.rollback()
+        _LOGGER.warning(
+            "Materialization progress event could not be persisted: request_id=%s error_type=%s",
+            request_id,
+            type(exc).__name__,
+        )
+    finally:
+        if scope is not None:
+            try:
+                scope.close()
+            except Exception:
+                _LOGGER.debug("Materialization progress RLS scope close failed", exc_info=True)
+        if progress_db is not None:
+            try:
+                progress_db.close()
+            except Exception:
+                _LOGGER.debug("Materialization progress Session close failed", exc_info=True)
+        try:
+            next(generator)
+        except StopIteration:
+            pass
+        except Exception:
+            pass
+
+
 def _run_materialization_operation(
     *,
     operation_id: str,
@@ -991,8 +1050,10 @@ def _run_materialization_operation(
     claim_type: ClaimType,
     scope: Any,
     slot_lease: _UCSHeavyOperationLease | None = None,
+    db_factory: Any | None = None,
 ) -> None:
-    db_generator = get_db()
+    open_db = db_factory or get_db
+    db_generator = open_db()
     db: Session | None = None
     workspace_scope = None
     lease_heartbeat = None
@@ -1024,6 +1085,7 @@ def _run_materialization_operation(
             request_id=revision_request_id,
             actor_user_id=authorized_user_id,
             lease_owner=lease_owner,
+            db_factory=db_factory,
         )
         lease_lost_event = lease_heartbeat[1]
         claim_service = get_ucs_service(db=db)
@@ -1031,15 +1093,24 @@ def _run_materialization_operation(
         def on_progress(event: Mapping[str, Any]) -> None:
             if lease_lost_event.is_set():
                 raise SnapshotRevisionResolutionError("Snapshot materialization worker lost its durable lease.")
-            _set_materialization_progress(
-                operation_id,
-                {
-                    **dict(event),
-                    "workspace_id": workspace_id,
-                    "claim_id": claim_id,
-                    "version_number": version_number,
-                    "claim_type": claim_type.value,
-                },
+            from app.services.claim_operations_v2.memory_telemetry import process_memory_snapshot
+
+            progress_payload = {
+                **dict(event),
+                "workspace_id": workspace_id,
+                "claim_id": claim_id,
+                "version_number": version_number,
+                "claim_type": claim_type.value,
+                "memory": process_memory_snapshot(),
+            }
+            _set_materialization_progress(operation_id, progress_payload)
+            _persist_materialization_progress_event(
+                workspace_id=workspace_id,
+                request_id=revision_request_id,
+                actor_user_id=authorized_user_id,
+                lease_owner=lease_owner,
+                progress=progress_payload,
+                db_factory=open_db,
             )
 
         materializer = ClaimMaterializationService(
@@ -1060,6 +1131,7 @@ def _run_materialization_operation(
             lease_owner=lease_owner,
             progress_callback=on_progress,
             require_temporal_trust=False,
+            retain_evidence_details=False,
         )
 
         completion_status = str(
@@ -2942,6 +3014,45 @@ def materialize_ucs_claim(
             "message": "The durable materialization request is already owned by an active worker lease.",
             "metadata": {"request_id": reservation.request_id},
         })
+    if async_materialization and bool(
+        getattr(settings, "TTL_UCS_MATERIALIZATION_EXTERNAL_WORKER_ENABLED", False)
+    ):
+        if str(reservation.status).upper() == "FAILED":
+            transition_snapshot_request(
+                db,
+                workspace_id=workspace_id,
+                request_id=reservation.request_id,
+                target_status="QUEUED",
+                actor_user_id=access.user_id,
+                event_payload={
+                    "worker_kind": "UCS_MATERIALIZATION_WORKER",
+                    "requeued_by": "AUTHORIZED_API_RETRY",
+                },
+            )
+            db.commit()
+        queued = {
+            "workspace_id": workspace_id,
+            "claim_id": claim_id,
+            "version_number": canonical_version,
+            "claim_type": claim.specification.claim_type.value,
+            "status": "QUEUED",
+            "progress_percent": 0,
+            "phase": "queued",
+            "stage": "Awaiting dedicated materialization worker",
+            "stage_index": 0,
+            "stage_count": 13,
+            "message": "The durable request is queued for isolated materialization.",
+            "started_at": _now_iso(),
+            "metadata": {
+                "request_id": reservation.request_id,
+                "execution_mode": "DEDICATED_WORKER",
+            },
+        }
+        _set_materialization_progress(reservation.operation_id, queued)
+        return _materialization_progress_response(
+            {**queued, "operation_id": reservation.operation_id}
+        )
+
     _require_ucs_heavy_operation_capacity()
     lease_owner = _try_claim_durable_snapshot_request(
         db,
@@ -3318,19 +3429,48 @@ def get_ucs_claim_materialization_status(
         if durable is None:
             raise HTTPException(status_code=404, detail="Materialization operation not found.")
         request_fields = _durable_request_response_fields(db, durable)
+        latest_progress_event = (
+            db.query(UCSClaimSnapshotRequestEvent)
+            .filter(
+                UCSClaimSnapshotRequestEvent.request_id == str(durable.id),
+                UCSClaimSnapshotRequestEvent.event_type == "REQUEST_PROGRESS",
+            )
+            .order_by(UCSClaimSnapshotRequestEvent.sequence_number.desc())
+            .limit(1)
+            .one_or_none()
+        )
+        latest_progress = (
+            latest_progress_event.event_payload_json
+            if latest_progress_event is not None
+            and isinstance(latest_progress_event.event_payload_json, Mapping)
+            else {}
+        )
+        durable_status = str(durable.status or "").upper()
         progress = {
             "workspace_id": workspace_id, "claim_id": claim_id,
             "version_number": durable.version_number, "claim_type": "UNKNOWN",
-            "status": durable.status, "operation_id": durable.operation_id,
-            "progress_percent": 100 if durable.status == "COMPLETED" else 1,
-            "phase": "completed" if durable.status == "COMPLETED" else "durable_request",
-            "stage": "Materialization complete" if durable.status == "COMPLETED" else "Durable materialization request",
-            "stage_index": 13 if durable.status == "COMPLETED" else 1,
+            "status": durable_status,
+            "operation_id": durable.operation_id,
+            "progress_percent": 100 if durable_status == "COMPLETED" else 1,
+            "phase": "completed" if durable_status == "COMPLETED" else "durable_request",
+            "stage": "Materialization complete" if durable_status == "COMPLETED" else "Durable materialization request",
+            "stage_index": 13 if durable_status == "COMPLETED" else 1,
             "stage_count": 13,
-            "message": durable.failure_code or "Durable materialization status recovered from the request ledger.",
+            "message": durable.failure_code or "Materialization status recovered from the request ledger.",
             "snapshot_id": request_fields.get("snapshot_id"),
             "metadata": request_fields,
+            **dict(latest_progress),
         }
+        if durable_status == "COMPLETED":
+            progress.update({
+                "status": "COMPLETED", "progress_percent": 100,
+                "phase": "completed", "stage": "Materialization complete",
+                "stage_index": 13, "stage_count": 13,
+            })
+        elif durable_status == "FAILED":
+            progress.update({"status": "FAILED", "message": durable.failure_code or "Materialization failed."})
+        elif durable_status == "QUEUED":
+            progress.update({"status": "QUEUED", "progress_percent": 0, "phase": "queued", "stage": "Queued", "stage_index": 0})
     if (
         int(progress.get("workspace_id", -1)) != workspace_id
         or int(progress.get("claim_id", -1)) != claim_id

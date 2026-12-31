@@ -636,6 +636,60 @@ def assert_snapshot_request_lease(
     return _request_reservation(db, request, created=False)
 
 
+def record_snapshot_request_progress(
+    db: Session,
+    *,
+    workspace_id: int,
+    request_id: str,
+    lease_owner: str,
+    progress: Mapping[str, Any],
+    actor_user_id: int | None = None,
+) -> Mapping[str, Any]:
+    """Append bounded, lease-fenced progress without changing canonical truth."""
+    request_token = str(UUID(str(request_id)))
+    query = db.query(UCSClaimSnapshotRequest).filter(
+        UCSClaimSnapshotRequest.id == request_token,
+        UCSClaimSnapshotRequest.workspace_id == int(workspace_id),
+        UCSClaimSnapshotRequest.operation_code == "MATERIALIZE",
+    )
+    lock = getattr(query, "with_for_update", None)
+    request = (lock() if callable(lock) else query).one_or_none()
+    if request is None:
+        raise SnapshotRevisionResolutionError(
+            "Materialization request was not found in the authorized workspace."
+        )
+    _assert_snapshot_request_lease_owner(request, lease_owner=lease_owner)
+
+    allowed_fields = (
+        "status", "phase", "progress_percent", "stage", "stage_index",
+        "stage_count", "message", "snapshot_id", "elapsed_seconds",
+    )
+    payload = {
+        key: progress[key]
+        for key in allowed_fields
+        if key in progress and progress[key] is not None
+    }
+    memory = progress.get("memory")
+    if isinstance(memory, Mapping):
+        payload["memory"] = {
+            key: float(memory[key])
+            for key in ("rss_mib", "peak_rss_mib")
+            if isinstance(memory.get(key), (int, float))
+        }
+    now = datetime.now(timezone.utc)
+    payload["updated_at"] = now.isoformat()
+    request.updated_at = now
+    _append_request_event(
+        db,
+        request=request,
+        event_type="REQUEST_PROGRESS",
+        actor_user_id=actor_user_id,
+        event_payload=payload,
+    )
+    db.flush()
+    return payload
+
+
 def renew_snapshot_request_lease(
     db: Session,
     *,
@@ -1021,8 +1075,24 @@ def append_snapshot_revision(
         public_claim_directory_projection_json=(dict(public_claim_directory_projection_json) if public_claim_directory_projection_json is not None else None),
         data_governance_context_json=(dict(data_governance_context_json) if data_governance_context_json is not None else None),
     )
+    from app.services.claim_operations_v2.memory_telemetry import process_memory_snapshot
+
+    print(
+        "[UCS DEBUG][PERSISTENCE][MEMORY_BOUNDARY]",
+        {"stage": "BEFORE_IMMUTABLE_REVISION_FLUSH", "workspace_id": workspace_id,
+         "claim_id": request.claim_id, "version_number": request.version_number,
+         "memory": process_memory_snapshot()},
+        flush=True,
+    )
     db.add(revision)
     db.flush()
+    print(
+        "[UCS DEBUG][PERSISTENCE][MEMORY_BOUNDARY]",
+        {"stage": "AFTER_IMMUTABLE_REVISION_FLUSH", "workspace_id": workspace_id,
+         "claim_id": request.claim_id, "version_number": request.version_number,
+         "memory": process_memory_snapshot()},
+        flush=True,
+    )
 
     # Every ordinary claim revision receives its v2 TI history sidecar in this
     # same transaction. This is a write-model invariant, not an operator flag.
@@ -1068,8 +1138,22 @@ def append_snapshot_revision(
             trust_projection_json=trust_projection_json, generated_at=_coerce_datetime(generated_at),
         )
         db.add(UCSClaimTIHistoryProjection(**ti_values))
+        print(
+            "[UCS DEBUG][PERSISTENCE][MEMORY_BOUNDARY]",
+            {"stage": "BEFORE_TI_HISTORY_PROJECTION_FLUSH", "workspace_id": workspace_id,
+             "claim_id": request.claim_id, "version_number": request.version_number,
+             "memory": process_memory_snapshot()},
+            flush=True,
+        )
         db.flush()
 
+    print(
+        "[UCS DEBUG][PERSISTENCE][MEMORY_BOUNDARY]",
+        {"stage": "AFTER_TI_HISTORY_PROJECTION_FLUSH", "workspace_id": workspace_id,
+         "claim_id": request.claim_id, "version_number": request.version_number,
+         "memory": process_memory_snapshot()},
+        flush=True,
+    )
     now = datetime.now(timezone.utc)
     request.status = "COMPLETED"
     request.snapshot_revision_id = revision_id

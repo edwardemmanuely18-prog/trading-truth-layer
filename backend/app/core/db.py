@@ -23,6 +23,8 @@ _SERVICE_ROLES = {
     "notifications_source_projector": ("ttl_notifications_source_projector_worker", 1, 0),
     "billing_processor": ("ttl_billing_processor_worker", 1, 2),
     "trust_intelligence_projection_worker": ("ttl_ti_workspace_projection_worker_login", 2, 0),
+    # Isolated process; reuse the existing RLS-enforced runtime role.
+    "ucs_materialization_worker": ("ttl_app_runtime", 3, 0),
 }
 
 
@@ -55,7 +57,7 @@ def _configured_service() -> tuple[str, str, int, int]:
     service = str(getattr(settings, "TTL_DATABASE_SERVICE", "api") or "api").strip().lower()
     if service not in _SERVICE_ROLES:
         raise RuntimeError(
-            "TTL_DATABASE_SERVICE_INVALID: expected api, market_environment_worker, iec_dispatcher, billing_processor, notifications_dispatcher, notifications_source_projector, or trust_intelligence_projection_worker"
+            "TTL_DATABASE_SERVICE_INVALID: expected api, market_environment_worker, iec_dispatcher, billing_processor, notifications_dispatcher, notifications_source_projector, trust_intelligence_projection_worker, or ucs_materialization_worker"
         )
     role, pool_size, max_overflow = _SERVICE_ROLES[service]
     return service, role, pool_size, max_overflow
@@ -124,6 +126,21 @@ def get_db():
     """FastAPI dependency. Only the API deployment may use this process identity."""
     if service_name != "api":
         raise RuntimeError(f"API_DATABASE_DEPENDENCY_USED_BY_NON_API_PROCESS:{service_name}")
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        try:
+            db.close()
+        finally:
+            clear_rls_context(db)
+
+def get_worker_db():
+    """Session generator reserved for the isolated UCS materialization process."""
+    if service_name != "ucs_materialization_worker":
+        raise RuntimeError(
+            f"UCS_WORKER_DATABASE_DEPENDENCY_USED_BY_WRONG_PROCESS:{service_name}"
+        )
     db = SessionLocal()
     try:
         yield db
