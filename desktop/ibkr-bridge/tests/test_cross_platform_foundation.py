@@ -3,9 +3,11 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
+from decimal import Decimal
+from datetime import datetime, timezone
 from pathlib import Path
 
-from ttl_ibkr_bridge import BridgeConfigurationError, TTLIBKRBridge, load_config
+from ttl_ibkr_bridge import BridgeConfigurationError, BridgeTransportError, TTLIBKRBridge, load_config
 from ttl_ibkr_bridge_paths import find_ibkr_python_client, get_user_data_dir
 from ttl_ibkr_bridge_security import get_secure_keyring
 
@@ -131,6 +133,160 @@ class BridgePathTests(unittest.TestCase):
             with self.subTest(operation=operation):
                 with self.assertRaisesRegex(RuntimeError, "unsupported IBKR bridge command"):
                     bridge._execute({"operation": operation, "payload": {}})
+
+
+    def _bridge_config(self):
+        return {
+            "bridge_endpoint": "https://ttl.example/api/evidence-acquisition/ibkr-bridge",
+            "pairing_token": "test-pairing-credential-that-is-long-enough",
+            "workspace_id": 42,
+            "connection_id": "workspace-42:ibkr-paper",
+            "environment": "demo",
+            "local_port": 4002,
+            "client_id": 1,
+            "connection_name": "IBKR Paper",
+        }
+
+    def test_local_transport_uses_server_session_id_and_preserves_decimal_precision(self):
+        class FakeResponse:
+            def __init__(self, payload):
+                self.payload = payload
+            def raise_for_status(self):
+                return None
+            def json(self):
+                return self.payload
+
+        class FakeHTTP:
+            def __init__(self):
+                self.requests = []
+            def post(self, url, content):
+                self.requests.append((url, json.loads(content.decode("utf-8"))))
+                operation = self.requests[-1][1]["operation"]
+                if operation == "heartbeat":
+                    return FakeResponse({
+                        "ok": True,
+                        "data": {
+                            "session_id": "server-issued-session",
+                            "gateway_connected": False,
+                        },
+                    })
+                if operation == "poll":
+                    return FakeResponse({
+                        "ok": True,
+                        "data": None,
+                    })
+                raise AssertionError(f"Unexpected operation: {operation}")
+            def close(self):
+                return None
+
+        bridge = TTLIBKRBridge(self._bridge_config())
+        fake_http = FakeHTTP()
+        bridge.http.close()
+        bridge.http = fake_http
+
+        heartbeat = bridge._post("heartbeat", {
+            "environment": "demo",
+            "decimal_value": Decimal("123.4500"),
+            "observed_at": datetime(2026, 12, 31, 10, 0, tzinfo=timezone.utc),
+        })
+        poll = bridge._post("poll")
+
+        self.assertEqual(heartbeat["session_id"], "server-issued-session")
+        self.assertEqual(poll, {})
+        self.assertEqual(fake_http.requests[0][0], self._bridge_config()["bridge_endpoint"])
+        first = fake_http.requests[0][1]
+        second = fake_http.requests[1][1]
+        self.assertEqual(first["workspace_id"], 42)
+        self.assertEqual(first["connection_id"], "workspace-42:ibkr-paper")
+        self.assertEqual(first["payload"]["decimal_value"], "123.4500")
+        self.assertEqual(first["payload"]["observed_at"], "2026-12-31T10:00:00+00:00")
+        self.assertEqual(second["session_id"], "server-issued-session")
+        self.assertTrue(first["request_id"])
+        self.assertTrue(second["request_id"])
+        self.assertNotEqual(first["request_id"], second["request_id"])
+        fake_http.close()
+
+    def test_local_transport_rejects_server_authentication_errors(self):
+        class FakeResponse:
+            def raise_for_status(self):
+                return None
+            def json(self):
+                return {
+                    "ok": False,
+                    "error": {
+                        "code": "IBKR_BRIDGE_UNAUTHORIZED",
+                        "message": "The IBKR bridge credential or connection identity is invalid.",
+                    },
+                    "data": None,
+                }
+
+        class FakeHTTP:
+            def post(self, _url, content):
+                self.body = json.loads(content.decode("utf-8"))
+                return FakeResponse()
+            def close(self):
+                return None
+
+        bridge = TTLIBKRBridge(self._bridge_config())
+        bridge.http.close()
+        bridge.http = FakeHTTP()
+        with self.assertRaisesRegex(BridgeTransportError, "credential or connection identity is invalid"):
+            bridge._post("heartbeat", {"environment": "demo"})
+        bridge.http.close()
+
+    def test_local_collector_dispatches_only_read_only_gateway_operations(self):
+        class FakeSession:
+            def isConnected(self):
+                return True
+
+        class FakeAdapter:
+            def __init__(self):
+                self.is_connected = False
+                self.session = FakeSession()
+                self.calls = []
+            def connect(self):
+                self.calls.append("connect")
+                self.is_connected = True
+            def discover_accounts(self):
+                self.calls.append("discover_accounts")
+                return ["DU123456"]
+            def acquire(self):
+                self.calls.append("acquire")
+                return {"accounts": [{"account_id": "DU123456"}], "positions": []}
+            def disconnect(self):
+                self.calls.append("disconnect")
+                self.is_connected = False
+            def close(self):
+                self.calls.append("close")
+
+        bridge = TTLIBKRBridge(self._bridge_config())
+        adapter = FakeAdapter()
+        bridge.adapter = adapter
+        self.addCleanup(bridge.http.close)
+
+        self.assertEqual(bridge._execute({"operation": "connect"}), {"connected": True})
+        self.assertEqual(bridge._execute({"operation": "discover_accounts"}), {
+            "account_ids": ["DU123456"],
+        })
+        self.assertEqual(bridge._execute({"operation": "acquire"}), {
+            "snapshot": {
+                "accounts": [{"account_id": "DU123456"}],
+                "positions": [],
+            },
+        })
+        self.assertEqual(bridge._execute({"operation": "health"}), {
+            "connected": True,
+            "account_count": 1,
+            "local_api_port": 4002,
+        })
+        self.assertEqual(bridge._execute({"operation": "disconnect"}), {"connected": False})
+        self.assertEqual(adapter.calls, ["connect", "discover_accounts", "acquire", "disconnect"])
+        self.assertEqual(bridge.account_ids, [])
+        for operation in ("place_order", "modify_order", "cancel_order"):
+            with self.subTest(operation=operation):
+                with self.assertRaisesRegex(RuntimeError, "unsupported IBKR bridge command"):
+                    bridge._execute({"operation": operation})
+
 
     def test_secure_keyring_accepts_windows_credential_manager_backend(self):
         class WinVaultKeyring:
