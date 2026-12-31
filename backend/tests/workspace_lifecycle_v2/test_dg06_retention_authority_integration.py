@@ -20,6 +20,8 @@ def test_dg06_migration_is_one_additive_read_only_collector_replacement():
     sql = _read(APPLY)
     upper = sql.upper()
     assert upper.count("CREATE OR REPLACE FUNCTION PUBLIC.TTL_WLC_COLLECT_DISPOSITION_EVIDENCE_V2") == 1
+    assert re.search(r"(?s)END;\s*\$dg06_wlc_guard\$;", sql)
+    assert "$function$;" in sql
     for forbidden in (
         "CREATE TABLE", "ALTER TABLE", "DROP TABLE", "DROP CONSTRAINT",
         "CREATE POLICY", "DROP POLICY", "DELETE FROM", "TRUNCATE TABLE",
