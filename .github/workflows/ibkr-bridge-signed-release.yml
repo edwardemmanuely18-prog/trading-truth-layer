@@ -1,6 +1,14 @@
 name: IBKR Bridge signed Windows customer release
 
 on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "desktop/ibkr-bridge/**"
+      - "backend/app/services/provider_connections/ibkr_bridge_artifacts.py"
+      - "backend/app/services/provider_connections/service.py"
+      - "backend/tests/provider_connections/test_ibkr_*.py"
+      - ".github/workflows/ibkr-bridge-signed-release.yml"
   push:
     branches:
       - "release/ttl-ibkr-bridge-*"
@@ -26,7 +34,62 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  validate-pr:
+    if: github.event_name == 'pull_request'
+    name: Validate Windows customer package without signing secrets
+    runs-on: windows-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            desktop/ibkr-bridge/requirements.txt
+            desktop/ibkr-bridge/build-requirements.txt
+
+      - name: Install runtime and packaging dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          if ($LASTEXITCODE -ne 0) { throw "pip upgrade failed." }
+          python -m pip install -r desktop/ibkr-bridge/requirements.txt
+          if ($LASTEXITCODE -ne 0) { throw "IBKR bridge runtime dependency installation failed." }
+          python -m pip install -r desktop/ibkr-bridge/build-requirements.txt
+          if ($LASTEXITCODE -ne 0) { throw "IBKR bridge packaging dependency installation failed." }
+
+      - name: Compile and run bridge regression tests
+        shell: pwsh
+        working-directory: desktop/ibkr-bridge
+        run: |
+          python -m compileall -q .
+          if ($LASTEXITCODE -ne 0) { throw "IBKR bridge source compilation failed." }
+          python -m unittest discover -s tests -v
+          if ($LASTEXITCODE -ne 0) { throw "IBKR bridge cross-platform tests failed." }
+
+      - name: Build and smoke-test customer executable
+        shell: pwsh
+        run: |
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --name TTL_IBKR_Bridge --paths desktop/ibkr-bridge --collect-all keyring --collect-all win32ctypes --hidden-import keyring.backends.Windows --hidden-import app.services.evidence_acquisition.gateway_engine.adapters.ibkr_gateway_adapter --exclude-module ibapi desktop/ibkr-bridge/ttl_ibkr_bridge_desktop.py
+          if ($LASTEXITCODE -ne 0) { throw "Customer-facing TTL_IBKR_Bridge.exe build failed." }
+          if (-not (Test-Path "dist/TTL_IBKR_Bridge.exe")) { throw "Customer-facing TTL_IBKR_Bridge.exe is missing." }
+          $report = Join-Path $env:RUNNER_TEMP "ttl-ibkr-bridge-pr-self-test.txt"
+          $env:TTL_IBKR_BRIDGE_SELF_TEST_REPORT = $report
+          $process = Start-Process -FilePath "dist/TTL_IBKR_Bridge.exe" -ArgumentList "--self-test" -Wait -PassThru
+          Remove-Item Env:TTL_IBKR_BRIDGE_SELF_TEST_REPORT -ErrorAction SilentlyContinue
+          if ($process.ExitCode -ne 0) {
+            if (Test-Path $report) { Get-Content $report }
+            throw "Customer-facing packaged executable self-test failed."
+          }
+          Remove-Item $report -Force -ErrorAction SilentlyContinue
+
   build-sign-publish:
+    if: github.event_name != 'pull_request'
     name: Build, sign, verify and publish Windows x64 bridge
     runs-on: windows-latest
     permissions:
