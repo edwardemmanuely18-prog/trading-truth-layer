@@ -24,7 +24,6 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.services.evidence_acquisition.provider_identity import (
     normalize_engine_id,
-    normalize_provider_id,
     resolve_provider_identity,
     TransportIdentity,
 )
@@ -313,7 +312,7 @@ def ensure_acquisition_adapter_access(
         _deny("acquisition_engine_unknown", "The requested acquisition engine is not recognized.", 400)
     if int(workspace_id) < 1:
         _deny("workspace_scope_invalid", "A valid workspace scope is required.", 400)
-    normalized_provider = normalize_provider_code(provider_code) if provider_code else None
+    normalized_provider = normalize_provider_code(provider_code, engine_key=normalized_engine) if provider_code else None
     exact_mt5_adapter = (
         normalized_engine == "desktop_trading"
         and normalized_provider == "mt5"
@@ -430,7 +429,7 @@ def ensure_acquisition_adapter_access(
     if normalized_provider:
         rows = [
             row for row in rows
-            if normalize_provider_code(row.get("provider_code")) == normalized_provider
+            if normalize_provider_code(row.get("provider_code"), engine_key=normalized_engine) == normalized_provider
         ]
     if not rows:
         _deny(
