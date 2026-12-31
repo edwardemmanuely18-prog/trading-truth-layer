@@ -2,6 +2,8 @@ name: IBKR Bridge signed Windows customer release
 
 on:
   push:
+    branches:
+      - "release/ttl-ibkr-bridge-*"
     tags:
       - "ttl-ibkr-bridge-v*"
   workflow_dispatch:
@@ -50,6 +52,9 @@ jobs:
           if (-not (Test-Path $manifestPath)) { throw "IBKR Bridge release manifest is missing." }
           $manifest = Get-Content $manifestPath -Raw | ConvertFrom-Json
           $releaseTag = $env:RELEASE_TAG_INPUT
+          if (-not $releaseTag -and $env:GITHUB_REF_TYPE -eq "branch") {
+            $releaseTag = [string]$manifest.release_tag
+          }
           if (-not $releaseTag) { $releaseTag = $env:GITHUB_REF_NAME }
           if ($releaseTag -notmatch '^ttl-ibkr-bridge-v[0-9]+\.[0-9]+\.[0-9]+$') {
             throw "Release tag must use ttl-ibkr-bridge-vMAJOR.MINOR.PATCH."
