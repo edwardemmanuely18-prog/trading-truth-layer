@@ -393,7 +393,7 @@ BEGIN
    ) THEN
      RAISE EXCEPTION 'DG-09 inventory run must be complete and use the exact source provider/workspace scope';
    END IF;
-   IF EXISTS (
+   IF NEW.archive_status<>'RECONCILIATION_REQUIRED' AND EXISTS (
      SELECT 1 FROM (
        SELECT a.manifest_json->'storage_reference'->>'key' AS object_key,
               a.manifest_json->'storage_reference'->>'version_id' AS version_id,
