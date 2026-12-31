@@ -195,9 +195,11 @@ def _resolve_case_closed_start(
         return None, "AWAITING_START_EVENT", "No approved CASE_CLOSED lifecycle event exists for this case.", None, None
 
     latest = dict(latest)
+    expected_lifecycle_type = "CLOSURE" if latest.get("case_event_type") == "INVESTIGATION_CASE_CLOSED" else "REOPENING"
     if (
         latest.get("lifecycle_event_id") is None
         or latest.get("lifecycle_id") is None
+        or latest.get("lifecycle_type") != expected_lifecycle_type
         or str(latest.get("lifecycle_case_event_id") or "") != str(latest.get("case_event_id") or "")
         or str(latest.get("lifecycle_case_event_hash") or "").strip().lower()
            != str(latest.get("case_event_hash") or "").strip().lower()
@@ -230,7 +232,7 @@ def _resolve_case_closed_start(
     # Verify the exact event ID/hash cross-reference and payload before trusting
     # a close or reopen event as retention authority.
     case_event = db.execute(text("""
-        SELECT event_id, event_type, event_hash, payload_json
+        SELECT event_id, event_type, event_hash, payload_json, event_sequence
         FROM public.ttl_investigation_events_v2
         WHERE workspace_id=:workspace_id
           AND aggregate_type='CASE'
@@ -250,10 +252,16 @@ def _resolve_case_closed_start(
         try:
             payload = json.loads(payload)
         except (TypeError, ValueError):
-            payload = {}
+            payload = None
+    if not isinstance(payload, dict):
+        return None, "INVALID_SOURCE_EVENT", "The linked case-event payload is not a JSON object.", str(latest["case_event_id"]), str(latest["case_event_hash"])
     if (
         str(case_event.get("event_type") or "") != f"INVESTIGATION_{latest['event_type']}"
         or str(case_event.get("event_hash") or "").strip().lower() != str(latest.get("case_event_hash") or "").strip().lower()
+        or int(case_event.get("event_sequence") or 0) != int(latest.get("case_event_sequence") or 0)
+        or str(payload.get("lifecycle_id") or "") != str(latest["lifecycle_id"])
+        or str(payload.get("lifecycle_type") or "") != str(latest["lifecycle_type"])
+        or int(payload.get("event_sequence") or 0) != int(latest.get("case_event_sequence") or 0)
         or str(payload.get("lifecycle_event_id") or "") != str(latest["lifecycle_event_id"])
         or str(payload.get("lifecycle_event_sha256") or "").strip().lower() != str(latest.get("event_sha256") or "").strip().lower()
         or str(payload.get("event_type") or "") != str(latest["event_type"])
