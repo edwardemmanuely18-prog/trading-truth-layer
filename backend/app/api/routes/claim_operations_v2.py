@@ -187,6 +187,7 @@ def _find_latest_reusable_materialization_request(
     version_number: int,
     claim_type: ClaimType,
     source_claim_hash: str,
+    requested_by_user_id: int,
     idempotency_key: str | None,
 ):
     """Reuse the latest incomplete request after a browser reload or process restart.
@@ -219,6 +220,7 @@ def _find_latest_reusable_materialization_request(
             UCSClaimSnapshotRequest.claim_id == int(claim_id),
             UCSClaimSnapshotRequest.version_number == int(version_number),
             UCSClaimSnapshotRequest.operation_code == "MATERIALIZE",
+            UCSClaimSnapshotRequest.requested_by_user_id == int(requested_by_user_id),
         )
         .order_by(
             UCSClaimSnapshotRequest.requested_at.desc(),
@@ -3101,6 +3103,7 @@ def materialize_ucs_claim(
         version_number=canonical_version,
         claim_type=claim.specification.claim_type,
         source_claim_hash=source_hash,
+        requested_by_user_id=access.user_id,
         idempotency_key=idempotency_key,
     )
     if reservation is not None:
