@@ -72,7 +72,7 @@ class BridgePathTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "connection.json"
             path.write_text(json.dumps({
-                "bridge_endpoint": "https://ttl.example/api/evidence-acquisition/ibkr-bridge",
+                "bridge_endpoint": "https://www.tradingtruthlayer.com/api/evidence-acquisition/ibkr-bridge",
                 "pairing_token": "test-pairing-credential-that-is-long-enough",
                 "workspace_id": 42,
                 "connection_id": "workspace-42:ibkr-paper",
@@ -90,18 +90,40 @@ class BridgePathTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "connection.json"
             path.write_text(json.dumps({
-                "bridge_endpoint": "http://ttl.example/ibkr-bridge",
+                "bridge_endpoint": "http://www.tradingtruthlayer.com/api/evidence-acquisition/ibkr-bridge",
                 "pairing_token": "test-pairing-credential-that-is-long-enough",
                 "workspace_id": 42,
                 "connection_id": "workspace-42:ibkr-paper",
                 "environment": "paper",
             }), encoding="utf-8")
-            with self.assertRaisesRegex(BridgeConfigurationError, "must use HTTPS"):
+            with self.assertRaisesRegex(BridgeConfigurationError, "official Trading Truth Layer HTTPS bridge URL"):
                 load_config(path)
+
+    def test_bridge_config_rejects_noncanonical_https_endpoints(self):
+        invalid_endpoints = (
+            "https://tradingtruthlayer.com/api/evidence-acquisition/ibkr-bridge",
+            "https://evil.example/api/evidence-acquisition/ibkr-bridge",
+            "https://www.tradingtruthlayer.com/other/path",
+            "https://www.tradingtruthlayer.com/api/evidence-acquisition/ibkr-bridge?target=evil",
+            "https://user@www.tradingtruthlayer.com/api/evidence-acquisition/ibkr-bridge",
+            "https://www.tradingtruthlayer.com:8443/api/evidence-acquisition/ibkr-bridge",
+        )
+        for endpoint in invalid_endpoints:
+            with self.subTest(endpoint=endpoint), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "connection.json"
+                path.write_text(json.dumps({
+                    "bridge_endpoint": endpoint,
+                    "pairing_token": "test-pairing-credential-that-is-long-enough",
+                    "workspace_id": 42,
+                    "connection_id": "workspace-42:ibkr-paper",
+                    "environment": "paper",
+                }), encoding="utf-8")
+                with self.assertRaisesRegex(BridgeConfigurationError, "official Trading Truth Layer HTTPS bridge URL"):
+                    load_config(path)
 
     def test_bridge_health_is_read_only_without_connecting(self):
         bridge = TTLIBKRBridge({
-            "bridge_endpoint": "https://ttl.example/api/evidence-acquisition/ibkr-bridge",
+            "bridge_endpoint": "https://www.tradingtruthlayer.com/api/evidence-acquisition/ibkr-bridge",
             "pairing_token": "test-pairing-credential-that-is-long-enough",
             "workspace_id": 42,
             "connection_id": "workspace-42:ibkr-paper",
@@ -119,7 +141,7 @@ class BridgePathTests(unittest.TestCase):
 
     def test_bridge_rejects_order_modification_commands(self):
         bridge = TTLIBKRBridge({
-            "bridge_endpoint": "https://ttl.example/api/evidence-acquisition/ibkr-bridge",
+            "bridge_endpoint": "https://www.tradingtruthlayer.com/api/evidence-acquisition/ibkr-bridge",
             "pairing_token": "test-pairing-credential-that-is-long-enough",
             "workspace_id": 42,
             "connection_id": "workspace-42:ibkr-paper",
@@ -137,7 +159,7 @@ class BridgePathTests(unittest.TestCase):
 
     def _bridge_config(self):
         return {
-            "bridge_endpoint": "https://ttl.example/api/evidence-acquisition/ibkr-bridge",
+            "bridge_endpoint": "https://www.tradingtruthlayer.com/api/evidence-acquisition/ibkr-bridge",
             "pairing_token": "test-pairing-credential-that-is-long-enough",
             "workspace_id": 42,
             "connection_id": "workspace-42:ibkr-paper",
@@ -162,9 +184,17 @@ class BridgePathTests(unittest.TestCase):
             def post(self, url, content):
                 self.requests.append((url, json.loads(content.decode("utf-8"))))
                 operation = self.requests[-1][1]["operation"]
+                request = self.requests[-1][1]
+                envelope = {
+                    "protocol_version": "1.0",
+                    "request_id": request["request_id"],
+                    "operation": operation,
+                    "ok": True,
+                    "error": None,
+                }
                 if operation == "heartbeat":
                     return FakeResponse({
-                        "ok": True,
+                        **envelope,
                         "data": {
                             "session_id": "server-issued-session",
                             "gateway_connected": False,
@@ -172,7 +202,7 @@ class BridgePathTests(unittest.TestCase):
                     })
                 if operation == "poll":
                     return FakeResponse({
-                        "ok": True,
+                        **envelope,
                         "data": None,
                     })
                 raise AssertionError(f"Unexpected operation: {operation}")
@@ -223,7 +253,17 @@ class BridgePathTests(unittest.TestCase):
         class FakeHTTP:
             def post(self, _url, content):
                 self.body = json.loads(content.decode("utf-8"))
-                return FakeResponse()
+                return FakeResponse({
+                    "protocol_version": "1.0",
+                    "request_id": self.body["request_id"],
+                    "operation": self.body["operation"],
+                    "ok": False,
+                    "error": {
+                        "code": "IBKR_BRIDGE_UNAUTHORIZED",
+                        "message": "The IBKR bridge credential or connection identity is invalid.",
+                    },
+                    "data": None,
+                })
             def close(self):
                 return None
 
@@ -233,6 +273,97 @@ class BridgePathTests(unittest.TestCase):
         with self.assertRaisesRegex(BridgeTransportError, "credential or connection identity is invalid"):
             bridge._post("heartbeat", {"environment": "demo"})
         bridge.http.close()
+
+    def test_local_transport_rejects_mismatched_response_request_id(self):
+        class FakeResponse:
+            def raise_for_status(self):
+                return None
+            def json(self):
+                return {
+                    "protocol_version": "1.0",
+                    "request_id": "a-different-request",
+                    "operation": "heartbeat",
+                    "ok": True,
+                    "data": {"session_id": "untrusted-session"},
+                    "error": None,
+                }
+
+        class FakeHTTP:
+            def post(self, _url, _content):
+                return FakeResponse()
+            def close(self):
+                return None
+
+        bridge = TTLIBKRBridge(self._bridge_config())
+        bridge.http.close()
+        bridge.http = FakeHTTP()
+        try:
+            with self.assertRaisesRegex(BridgeTransportError, "different bridge request"):
+                bridge._post("heartbeat", {"environment": "demo"})
+        finally:
+            bridge.http.close()
+
+    def test_local_transport_rejects_mismatched_response_operation(self):
+        class FakeResponse:
+            def __init__(self, request):
+                self.request = request
+            def raise_for_status(self):
+                return None
+            def json(self):
+                return {
+                    "protocol_version": "1.0",
+                    "request_id": self.request["request_id"],
+                    "operation": "poll",
+                    "ok": True,
+                    "data": {},
+                    "error": None,
+                }
+
+        class FakeHTTP:
+            def post(self, _url, content):
+                return FakeResponse(json.loads(content.decode("utf-8")))
+            def close(self):
+                return None
+
+        bridge = TTLIBKRBridge(self._bridge_config())
+        bridge.http.close()
+        bridge.http = FakeHTTP()
+        try:
+            with self.assertRaisesRegex(BridgeTransportError, "different bridge operation"):
+                bridge._post("heartbeat", {"environment": "demo"})
+        finally:
+            bridge.http.close()
+
+    def test_local_transport_rejects_unsupported_response_protocol(self):
+        class FakeResponse:
+            def __init__(self, request):
+                self.request = request
+            def raise_for_status(self):
+                return None
+            def json(self):
+                return {
+                    "protocol_version": "99.0",
+                    "request_id": self.request["request_id"],
+                    "operation": self.request["operation"],
+                    "ok": True,
+                    "data": {},
+                    "error": None,
+                }
+
+        class FakeHTTP:
+            def post(self, _url, content):
+                return FakeResponse(json.loads(content.decode("utf-8")))
+            def close(self):
+                return None
+
+        bridge = TTLIBKRBridge(self._bridge_config())
+        bridge.http.close()
+        bridge.http = FakeHTTP()
+        try:
+            with self.assertRaisesRegex(BridgeTransportError, "unsupported bridge protocol version"):
+                bridge._post("heartbeat", {"environment": "demo"})
+        finally:
+            bridge.http.close()
 
     def test_local_collector_dispatches_only_read_only_gateway_operations(self):
         class FakeSession:
