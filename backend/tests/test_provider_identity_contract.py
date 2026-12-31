@@ -67,9 +67,12 @@ def test_target_provider_aliases_resolve_to_canonical_identity(raw, expected, en
     assert identity.target is True
 
 
-def test_ibkr_legacy_desktop_label_and_canonical_gateway_are_distinct():
-    desktop = resolve_provider_identity("Interactive Brokers Desktop")
-    gateway = resolve_provider_identity("IBKR Gateway", engine_hint="gateway")
+def test_ibkr_legacy_desktop_label_requires_engine_context_and_maps_to_gateway_canonically():
+    with pytest.raises(AmbiguousProviderIdentityError):
+        resolve_provider_identity("Interactive Brokers Desktop")
+
+    desktop = resolve_provider_identity("Interactive Brokers Desktop", engine_hint="desktop_trading")
+    gateway = resolve_provider_identity("Interactive Brokers Desktop", engine_hint="gateway")
     assert desktop is not None and desktop.provider_id == "ibkr_desktop_legacy"
     assert desktop.engine_id == "desktop_trading"
     assert desktop.target is False
