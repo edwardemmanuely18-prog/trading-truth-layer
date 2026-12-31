@@ -43,7 +43,7 @@ jobs:
           python -m unittest discover -s tests -v
       - name: Build standalone Windows executable
         run: |
-          python -m PyInstaller --noconfirm --clean --onefile --windowed --name TTLIBKRBridge --paths desktop/ibkr-bridge --hidden-import keyring.backends.Windows --hidden-import app.services.evidence_acquisition.gateway_engine.adapters.ibkr_gateway_adapter --exclude-module ibapi desktop/ibkr-bridge/ttl_ibkr_bridge_desktop.py
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --name TTLIBKRBridge --paths desktop/ibkr-bridge --collect-all keyring --hidden-import keyring.backends.Windows --hidden-import win32timezone --hidden-import app.services.evidence_acquisition.gateway_engine.adapters.ibkr_gateway_adapter --exclude-module ibapi desktop/ibkr-bridge/ttl_ibkr_bridge_desktop.py
       - name: Verify packaged Windows application
         shell: pwsh
         run: |
@@ -92,7 +92,7 @@ jobs:
           python -m unittest discover -s tests -v
       - name: Build macOS app bundle
         run: |
-          python -m PyInstaller --noconfirm --clean --onedir --windowed --name TTLIBKRBridge --paths desktop/ibkr-bridge --hidden-import keyring.backends.macOS --hidden-import app.services.evidence_acquisition.gateway_engine.adapters.ibkr_gateway_adapter --exclude-module ibapi desktop/ibkr-bridge/ttl_ibkr_bridge_desktop.py
+          python -m PyInstaller --noconfirm --clean --onedir --windowed --name TTLIBKRBridge --paths desktop/ibkr-bridge --collect-all keyring --hidden-import keyring.backends.macOS --hidden-import app.services.evidence_acquisition.gateway_engine.adapters.ibkr_gateway_adapter --exclude-module ibapi desktop/ibkr-bridge/ttl_ibkr_bridge_desktop.py
       - name: Verify packaged macOS application
         run: |
           test -d "dist/TTLIBKRBridge.app"

@@ -339,14 +339,9 @@ class TTLIBKRBridge:
         self._post("response", payload)
 
     def run(self) -> None:
-        print("")
-        print("TTL IBKR API Bridge")
-        print("-----------------------")
-        print(f"Connection: {self.config['connection_name']}")
-        print(f"Environment: {self.config['environment'].upper()}")
-        print(f"Local API endpoint: 127.0.0.1:{self.config['local_port']}")
-        print("Waiting for TTL pairing and commands. Keep this window open.")
-        print("")
+        LOG.info("TTL IBKR Bridge starting for %s (%s)", self.config["connection_name"], self.config["environment"].upper())
+        LOG.info("Local IBKR socket endpoint: 127.0.0.1:%s", self.config["local_port"])
+        LOG.info("Waiting for TTL pairing and commands.")
 
         # Establish the durable server-side bridge session before polling.
         # Starting the poll loop first can produce an initial 404-like session
@@ -426,7 +421,7 @@ def main() -> int:
         config = load_config(args.config)
         bridge = TTLIBKRBridge(config)
     except BridgeConfigurationError as exc:
-        print(f"Configuration error: {exc}", file=sys.stderr)
+        LOG.error("Configuration error: %s", exc)
         return 2
 
     def request_stop(_signum: int, _frame: Any) -> None:
