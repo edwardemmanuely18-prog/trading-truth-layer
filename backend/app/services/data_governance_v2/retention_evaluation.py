@@ -172,6 +172,7 @@ def _resolve_case_closed_start(
                case_event.event_hash AS case_event_hash,
                lifecycle_event.lifecycle_id, lifecycle_event.lifecycle_type,
                lifecycle_event.event_type, lifecycle_event.lifecycle_event_id,
+               lifecycle_event.event_sequence AS lifecycle_event_sequence,
                lifecycle_event.case_event_id AS lifecycle_case_event_id,
                lifecycle_event.case_event_hash AS lifecycle_case_event_hash,
                lifecycle_event.event_sha256, lifecycle_event.created_at
@@ -261,7 +262,7 @@ def _resolve_case_closed_start(
         or int(case_event.get("event_sequence") or 0) != int(latest.get("case_event_sequence") or 0)
         or str(payload.get("lifecycle_id") or "") != str(latest["lifecycle_id"])
         or str(payload.get("lifecycle_type") or "") != str(latest["lifecycle_type"])
-        or int(payload.get("event_sequence") or 0) != int(latest.get("case_event_sequence") or 0)
+        or int(payload.get("event_sequence") or 0) != int(latest.get("lifecycle_event_sequence") or 0)
         or str(payload.get("lifecycle_event_id") or "") != str(latest["lifecycle_event_id"])
         or str(payload.get("lifecycle_event_sha256") or "").strip().lower() != str(latest.get("event_sha256") or "").strip().lower()
         or str(payload.get("event_type") or "") != str(latest["event_type"])
