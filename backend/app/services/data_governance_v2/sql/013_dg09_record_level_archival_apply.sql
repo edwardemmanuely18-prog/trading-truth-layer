@@ -39,9 +39,20 @@ BEGIN
       'public.ttl_artifact_integrity_records_v2'::regclass,
       'public.ttl_artifact_integrity_inventory_runs_v2'::regclass,
       'public.ttl_artifact_integrity_inventory_objects_v2'::regclass
-    ) AND (NOT c.relrowsecurity OR NOT c.relforcerowsecurity)
+    ) AND NOT c.relrowsecurity
   ) THEN
-    RAISE EXCEPTION 'DG-09 stopped: an authority relation lacks enabled and forced RLS';
+    RAISE EXCEPTION 'DG-09 stopped: an authority relation lacks enabled RLS';
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM pg_class c
+    WHERE c.oid IN (
+      'public.ttl_dg_legal_holds_v2'::regclass,
+      'public.ttl_artifact_integrity_records_v2'::regclass,
+      'public.ttl_artifact_integrity_inventory_runs_v2'::regclass,
+      'public.ttl_artifact_integrity_inventory_objects_v2'::regclass
+    ) AND NOT c.relforcerowsecurity
+  ) THEN
+    RAISE EXCEPTION 'DG-09 stopped: DG-08/AIV2 authority relations must retain forced RLS';
   END IF;
   IF has_schema_privilege('ttl_app_runtime','public','CREATE')
      OR pg_has_role('ttl_app_runtime','neondb_owner','MEMBER') THEN
