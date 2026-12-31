@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from ttl_ibkr_bridge import BridgeConfigurationError, BridgeTransportError, TTLIBKRBridge, load_config
-from ttl_ibkr_bridge_paths import find_ibkr_python_client, get_user_data_dir
+from ttl_ibkr_bridge_paths import _sdk_candidates, find_ibkr_python_client, get_user_data_dir
 from ttl_ibkr_bridge_security import get_secure_keyring
 
 
@@ -59,6 +59,24 @@ class BridgePathTests(unittest.TestCase):
                     if name != missing:
                         (package / name).write_text("# SDK fixture", encoding="utf-8")
                 self.assertIsNone(find_ibkr_python_client(root))
+
+    def test_windows_sdk_discovery_includes_versioned_installer_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home = root / "home"
+            install_root = root / "C"
+            versioned = install_root / "TWS API 10.37" / "source" / "pythonclient"
+            package = versioned / "ibapi"
+            package.mkdir(parents=True)
+            for name in ("client.py", "contract.py", "wrapper.py"):
+                (package / name).write_text("# official SDK fixture", encoding="utf-8")
+            candidates = list(_sdk_candidates(
+                system="Windows",
+                home=home,
+                windows_install_root=install_root,
+            ))
+            self.assertIn(versioned / "ibapi", [candidate / "ibapi" for candidate in candidates if candidate.name == "pythonclient"])
+            self.assertEqual(find_ibkr_python_client(candidates[1]), versioned.resolve())
 
     def test_ibkr_sdk_accepts_direct_ibapi_package_path(self):
         with tempfile.TemporaryDirectory() as tmp:
