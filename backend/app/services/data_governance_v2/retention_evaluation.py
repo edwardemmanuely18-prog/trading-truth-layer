@@ -226,8 +226,12 @@ def _resolve_case_closed_start(
         verification = verify_lifecycle_chain([dict(item) for item in events])
     except Exception as exc:
         return None, "INVALID_SOURCE_EVENT", f"The IIS closure/reopening lifecycle hash chain failed verification: {exc}", str(latest["lifecycle_event_id"]), str(latest["event_sha256"])
-    if not verification.get("verified"):
-        return None, "INVALID_SOURCE_EVENT", "The IIS closure/reopening lifecycle hash chain was not verified.", str(latest["lifecycle_event_id"]), str(latest["event_sha256"])
+    if (
+        not verification.get("verified")
+        or str(verification.get("head_sha256") or "").lower() != str(latest.get("event_sha256") or "").lower()
+        or int(verification.get("event_count") or 0) != int(latest.get("lifecycle_event_sequence") or 0)
+    ):
+        return None, "INVALID_SOURCE_EVENT", "The IIS closure/reopening lifecycle hash chain head or sequence does not match the latest event.", str(latest["lifecycle_event_id"]), str(latest["event_sha256"])
 
     # IIS writes every lifecycle transition to the general case event ledger too.
     # Verify the exact event ID/hash cross-reference and payload before trusting
@@ -256,13 +260,20 @@ def _resolve_case_closed_start(
             payload = None
     if not isinstance(payload, dict):
         return None, "INVALID_SOURCE_EVENT", "The linked case-event payload is not a JSON object.", str(latest["case_event_id"]), str(latest["case_event_hash"])
+    try:
+        case_event_sequence = int(case_event.get("event_sequence") or 0)
+        lifecycle_payload_sequence = int(payload.get("event_sequence") or 0)
+        expected_case_sequence = int(latest.get("case_event_sequence") or 0)
+        expected_lifecycle_sequence = int(latest.get("lifecycle_event_sequence") or 0)
+    except (TypeError, ValueError):
+        return None, "INVALID_SOURCE_EVENT", "The IIS lifecycle sequence metadata is invalid.", str(latest["case_event_id"]), str(latest["case_event_hash"])
     if (
         str(case_event.get("event_type") or "") != f"INVESTIGATION_{latest['event_type']}"
         or str(case_event.get("event_hash") or "").strip().lower() != str(latest.get("case_event_hash") or "").strip().lower()
-        or int(case_event.get("event_sequence") or 0) != int(latest.get("case_event_sequence") or 0)
+        or case_event_sequence != expected_case_sequence
         or str(payload.get("lifecycle_id") or "") != str(latest["lifecycle_id"])
         or str(payload.get("lifecycle_type") or "") != str(latest["lifecycle_type"])
-        or int(payload.get("event_sequence") or 0) != int(latest.get("lifecycle_event_sequence") or 0)
+        or lifecycle_payload_sequence != expected_lifecycle_sequence
         or str(payload.get("lifecycle_event_id") or "") != str(latest["lifecycle_event_id"])
         or str(payload.get("lifecycle_event_sha256") or "").strip().lower() != str(latest.get("event_sha256") or "").strip().lower()
         or str(payload.get("event_type") or "") != str(latest["event_type"])
@@ -404,6 +415,7 @@ def evaluate_workspace_retention_records(
             "policy_version_id": str(policy["policy_version_id"]),
             "source_acquisition_status": source.get("source_acquisition_status"),
             "records_evaluated": 0,
+            "status_counts": {},
             "records": [],
             "page": source.get("page"),
             "deferred_reason": source.get("deferred_reason"),
