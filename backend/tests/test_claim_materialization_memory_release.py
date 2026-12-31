@@ -388,7 +388,7 @@ class ClaimMaterializationMemoryReleaseTests(unittest.TestCase):
 
         collected = source.index("collected_objects = gc.collect()")
         trimmed = source.index("heap_trim_result = trim_process_heap()", collected)
-        downstream = source.index('print("[UCS DEBUG][MATERIALIZE][PHASE_START]", {"phase": "downstream"})', trimmed)
+        downstream = source.index('"phase": "downstream"', trimmed)
         self.assertLess(collected, trimmed)
         self.assertLess(trimmed, downstream)
 
