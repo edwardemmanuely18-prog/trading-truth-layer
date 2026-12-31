@@ -1190,6 +1190,8 @@ class ProviderEnrollmentService:
             "environment": environment,
             "account_environment": environment,
             "account_currency": account_currency,
+            "currency": account_currency,
+            "account_state": environment,
             "source": provider_name,
             "provenance_level": "PROVIDER_AUTHORIZATION",
             "native_identifiers": {"provider_account_id": str(provider_account_id)},
