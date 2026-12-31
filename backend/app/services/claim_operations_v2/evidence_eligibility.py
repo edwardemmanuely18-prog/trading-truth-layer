@@ -35,6 +35,7 @@ from .evidence_taxonomy import (
 
 from .models import (
     CLAIM_EVIDENCE_MATRIX,
+    CANONICAL_EVIDENCE_CONTRACT_VERSION,
     AuthorityRequirement,
     ClaimScope,
     ClaimType,
@@ -55,7 +56,6 @@ from .source_metric_intelligence import (
     source_metric_keys_for_claim,
 )
 
-CANONICAL_EVIDENCE_CONTRACT_VERSION = "UCS-V2-EVIDENCE-7"
 TEMPORAL_SCOPE_SEMANTICS_VERSION = "TTL-TEMPORAL-SCOPE-SEMANTICS-V1"
 
 
