@@ -51,7 +51,7 @@ assert.doesNotMatch(governanceCell, /Invitation proposal authority|Read-only gov
 // Existing authority remains the sole gate for edit and lifecycle interactions.
 assert.match(
   membersSource,
-  /const canManage = Boolean\([\s\S]*?capabilities\?\.includes\("membership\\.manage"\)[\s\S]*?capabilities\?\.includes\("membership\\.administer"\)[\s\S]*?elevated_actions\?\.some\(\(\[domain, action\]\) => domain === "administration" && action === "administer"\)/,
+  /const canManage = Boolean\([\s\S]*?capabilities\?\.includes\("membership\.manage"\)[\s\S]*?capabilities\?\.includes\("membership\.administer"\)[\s\S]*?elevated_actions\?\.some\(\(\[domain, action\]\) => domain === "administration" && action === "administer"\)/,
 );
 assert.match(membersSource, /{selectedMember && canManage \?/);
 
