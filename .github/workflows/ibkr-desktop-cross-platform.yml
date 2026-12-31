@@ -1,0 +1,73 @@
+name: IBKR desktop cross-platform build validation
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "desktop/ibkr-bridge/**"
+      - ".github/workflows/ibkr-desktop-cross-platform.yml"
+  push:
+    branches: [main]
+    paths:
+      - "desktop/ibkr-bridge/**"
+      - ".github/workflows/ibkr-desktop-cross-platform.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build matrix target
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: windows-x64
+            os: windows-latest
+          - target: macos-intel
+            os: macos-15-intel
+          - target: macos-apple-silicon
+            os: macos-15
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            desktop/ibkr-bridge/requirements.txt
+            desktop/ibkr-bridge/build-requirements.txt
+      - name: Install desktop runtime and packaging dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r desktop/ibkr-bridge/requirements.txt
+          python -m pip install -r desktop/ibkr-bridge/build-requirements.txt
+      - name: Compile desktop collector and canonical adapter
+        run: python -m compileall -q desktop/ibkr-bridge
+      - name: Run cross-platform foundation tests
+        working-directory: desktop/ibkr-bridge
+        run: python -m unittest discover -s tests -v
+      - name: Build standalone desktop application
+        run: |
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --name TTLIBKRBridge --paths desktop/ibkr-bridge --hidden-import app.services.evidence_acquisition.gateway_engine.adapters.ibkr_gateway_adapter --collect-all keyring --exclude-module ibapi desktop/ibkr-bridge/ttl_ibkr_bridge_desktop.py
+      - name: Verify packaged application exists
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            test -f "dist/TTLIBKRBridge.exe"
+            "dist/TTLIBKRBridge.exe" --self-test
+          elif [[ "$RUNNER_OS" == "macOS" ]]; then
+            test -d "dist/TTLIBKRBridge.app"
+            "dist/TTLIBKRBridge.app/Contents/MacOS/TTLIBKRBridge" --self-test
+          fi
+      - name: Upload unsigned CI build for internal validation only
+        uses: actions/upload-artifact@v4
+        with:
+          name: ttl-ibkr-bridge-unsigned-ci
+          path: dist/**
+          if-no-files-found: error
+          retention-days: 7

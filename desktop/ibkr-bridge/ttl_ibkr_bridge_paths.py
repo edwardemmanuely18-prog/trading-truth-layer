@@ -1,0 +1,63 @@
+"""Cross-platform paths and discovery helpers for TTL IBKR Bridge."""
+from __future__ import annotations
+
+import os
+import platform
+from pathlib import Path
+from typing import Iterable
+
+APP_VENDOR = "Trading Truth Layer"
+APP_NAME = "IBKR Bridge"
+
+
+def get_user_data_dir(*, system: str | None = None, home: Path | None = None,
+                      environ: dict[str, str] | None = None) -> Path:
+    """Return the per-user application data directory without requiring admin access."""
+    system_name = (system or platform.system()).lower()
+    user_home = Path(home or Path.home())
+    env = os.environ if environ is None else environ
+    if system_name.startswith("win"):
+        root = Path(env.get("LOCALAPPDATA") or (user_home / "AppData" / "Local"))
+    elif system_name in {"darwin", "mac", "macos"}:
+        root = user_home / "Library" / "Application Support"
+    else:
+        root = Path(env.get("XDG_CONFIG_HOME") or (user_home / ".config"))
+    return root / APP_VENDOR / APP_NAME
+
+
+def get_profile_path() -> Path:
+    """Path of the installed, non-secret connection profile."""
+    return get_user_data_dir() / "connection-profile.json"
+
+
+def _sdk_candidates(configured_path: str | Path | None = None) -> Iterable[Path]:
+    if configured_path:
+        yield Path(configured_path).expanduser()
+    env_path = os.environ.get("TTL_IBKR_TWS_API_PATH")
+    if env_path:
+        yield Path(env_path).expanduser()
+    home = Path.home()
+    if platform.system().lower() == "windows":
+        yield Path("C:/TWS API/source/pythonclient")
+        yield home / "TWS API" / "source" / "pythonclient"
+        yield home / "Documents" / "TWS API" / "source" / "pythonclient"
+        yield home / "Downloads" / "TWS API" / "source" / "pythonclient"
+    elif platform.system().lower() == "darwin":
+        yield home / "IBJts" / "source" / "pythonclient"
+        yield home / "TWS API" / "source" / "pythonclient"
+        yield home / "Downloads" / "IBJts" / "source" / "pythonclient"
+        yield home / "Downloads" / "TWS API" / "source" / "pythonclient"
+
+
+def find_ibkr_python_client(configured_path: str | Path | None = None) -> Path | None:
+    """Find the official IBKR Python client source folder, without downloading code."""
+    for candidate in _sdk_candidates(configured_path):
+        try:
+            resolved = candidate.expanduser().resolve()
+        except OSError:
+            continue
+        if (resolved / "ibapi" / "client.py").is_file():
+            return resolved
+        if resolved.name.lower() == "ibapi" and (resolved / "client.py").is_file():
+            return resolved.parent
+    return None

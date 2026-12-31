@@ -10,6 +10,7 @@ No IBKR username, password, or MFA code is collected by this program.
 from __future__ import annotations
 
 import argparse
+import importlib
 import json
 import logging
 import os
@@ -27,14 +28,12 @@ from typing import Any
 
 import httpx
 
-from app.services.evidence_acquisition.gateway_engine.adapters.ibkr_gateway_adapter import (
-    IBKRGatewayAdapter,
-)
+from ttl_ibkr_bridge_paths import find_ibkr_python_client, get_profile_path
 
 
 LOG = logging.getLogger("ttl_ibkr_bridge")
 PROTOCOL_VERSION = "1.0"
-BRIDGE_VERSION = "1.1.0"
+BRIDGE_VERSION = "1.2.0"
 HEARTBEAT_SECONDS = 15
 POLL_RETRY_SECONDS = 2
 
@@ -59,11 +58,47 @@ def _json_default(value: Any) -> Any:
 
 
 def _config_path() -> Path:
+    """Resolve the installed profile first, then the source-pilot adjacent config."""
+    installed_profile = get_profile_path()
+    if installed_profile.is_file():
+        return installed_profile
     executable = Path(sys.argv[0]).resolve()
     candidate = executable.parent / "config.json"
     if candidate.exists():
         return candidate
     return Path(__file__).resolve().with_name("config.json")
+
+
+def _stored_pairing_token(connection_id: str) -> str:
+    """Read a connection credential from the operating-system credential store."""
+    try:
+        import keyring
+        return str(keyring.get_password("com.tradingtruthlayer.ibkrbridge", connection_id) or "").strip()
+    except Exception as exc:
+        raise BridgeConfigurationError(
+            "The saved TTL connection credential could not be read from the operating-system credential store."
+        ) from exc
+
+
+def _load_ibkr_gateway_adapter(config: dict[str, Any]):
+    """Load the canonical adapter only after locating the official IBKR Python API SDK."""
+    sdk_path = find_ibkr_python_client(config.get("ibkr_python_client_path"))
+    if sdk_path is not None and str(sdk_path) not in sys.path:
+        sys.path.insert(0, str(sdk_path))
+    try:
+        module = importlib.import_module(
+            "app.services.evidence_acquisition.gateway_engine.adapters.ibkr_gateway_adapter"
+        )
+        return module.IBKRGatewayAdapter
+    except ModuleNotFoundError as exc:
+        if exc.name and exc.name.startswith("ibapi"):
+            raise BridgeConfigurationError(
+                "The official IBKR TWS API Python SDK was not found. Install the official IBKR API Python client, "
+                "or select its source/pythonclient folder in TTL IBKR Bridge settings."
+            ) from exc
+        raise BridgeConfigurationError(
+            "The bundled canonical IBKR Gateway adapter could not be loaded."
+        ) from exc
 
 
 def load_config(path: Path | None = None) -> dict[str, Any]:
@@ -83,7 +118,14 @@ def load_config(path: Path | None = None) -> dict[str, Any]:
         if not isinstance(data.get(field), str) or not data[field].strip():
             raise BridgeConfigurationError(f"The bridge configuration is missing {field}.")
 
-    token = data["pairing_token"].strip()
+    connection_id = str(data["connection_id"]).strip()
+    token = str(data.get("pairing_token") or "").strip()
+    if not token:
+        token = _stored_pairing_token(connection_id)
+    if not token:
+        raise BridgeConfigurationError(
+            "The connection profile has no saved TTL credential. Import the connection profile again."
+        )
     endpoint = data["bridge_endpoint"].strip()
     if len(token) < 32:
         raise BridgeConfigurationError("The bridge pairing credential is invalid.")
@@ -108,7 +150,8 @@ def load_config(path: Path | None = None) -> dict[str, Any]:
         "bridge_endpoint": endpoint,
         "pairing_token": token,
         "workspace_id": workspace_id,
-        "connection_id": data["connection_id"].strip(),
+        "connection_id": connection_id,
+        "ibkr_python_client_path": str(data.get("ibkr_python_client_path") or "").strip() or None,
         "environment": "live" if environment == "live" else "demo",
         "local_port": port,
         "client_id": client_id,
@@ -126,7 +169,7 @@ class TTLIBKRBridge:
         self.accounts_lock = threading.Lock()
         self.account_ids: list[str] = []
         self.active_request_id: str | None = None
-        self.adapter: IBKRGatewayAdapter | None = None
+        self.adapter: Any | None = None
         self.http = httpx.Client(
             verify=True,
             timeout=httpx.Timeout(20.0, connect=10.0),
@@ -224,7 +267,8 @@ class TTLIBKRBridge:
 
         if operation == "connect":
             if self.adapter is None:
-                self.adapter = IBKRGatewayAdapter(
+                adapter_type = _load_ibkr_gateway_adapter(self.config)
+                self.adapter = adapter_type(
                     host="127.0.0.1",
                     port=self.config["local_port"],
                     client_id=self.config["client_id"],
