@@ -41,6 +41,7 @@ from app.services.provider_connections.service import ProviderConnectionsService
 from app.services.provider_connections.registry import ConnectionRegistry
 from app.services.provider_connections.persistence.memory import MemoryConnectionPersistence
 from app.services.provider_connections.ctrader_token_lifecycle import open_token_bundle
+from app.services.provider_source_context.models.persistence import ProviderSourceConnectionBindingModel
 import app.services.provider_connections.ctrader_enrollment as ctrader_enrollment_module
 import app.services.provider_connections.native_connector_enrollment as native_connector_enrollment_module
 from app.services.provider_connections.native_connector_enrollment import _native_raw_evidence
@@ -53,6 +54,7 @@ ENROLLMENT_TABLES = [
     ProviderAccountDiscoverySnapshotModel.__table__,
     ProviderConnectionAccountBindingModel.__table__,
     ProviderConnectorCommandModel.__table__,
+    ProviderSourceConnectionBindingModel.__table__,
 ]
 
 
