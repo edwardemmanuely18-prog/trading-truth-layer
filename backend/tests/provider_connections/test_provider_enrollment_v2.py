@@ -17,6 +17,7 @@ from sqlalchemy.orm import Query, Session, sessionmaker
 
 from app.core.config import settings
 from app.core.db import Base
+from app.models.evidence_registry import EvidenceRegistryModel
 from app.models.provider_enrollment import (
     ProviderEnrollmentModel,
     ProviderAuthorizationModel,
@@ -47,6 +48,7 @@ from app.services.provider_connections.native_connector_enrollment import _nativ
 
 
 ENROLLMENT_TABLES = [
+    EvidenceRegistryModel.__table__,
     ProviderEnrollmentModel.__table__,
     ProviderAuthorizationModel.__table__,
     ProviderConnectorModel.__table__,
@@ -2308,6 +2310,59 @@ def test_ctrader_enrollment_adapter_completes_oauth_discovery_selection_and_fina
     assert selected["status"] == "account_selected"
 
     connection_id = "41:cTrader:cTrader primary demo"
+    from app.services.evidence_registry_v2.persistence import database as registry_database
+    from app.services.provider_source_context.service import provider_source_context_service
+
+    def persist_test_authentication_evidence(
+        record,
+        *,
+        canonical_payload=None,
+        provenance_payload=None,
+        payload_hash=None,
+        evidence_payload_size=None,
+        db_session=None,
+    ):
+        db_session.add(
+            EvidenceRegistryModel(
+                canonical_evidence_id=record.canonical_evidence_id,
+                workspace_id=record.workspace_id,
+                provider_id=record.provider_id,
+                evidence_type=record.evidence_type,
+                evidence_hash=record.evidence_hash,
+                evidence_version=record.evidence_version,
+                lifecycle=record.lifecycle.value if hasattr(record.lifecycle, "value") else record.lifecycle,
+                synchronization_batch=record.synchronization_batch,
+                synchronization_session=record.synchronization_session,
+                registered_at=record.registered_at,
+                provider_name=record.provider.provider_name,
+                provider_platform=record.provider.provider_platform,
+                broker_server=record.provider.broker_server,
+                broker_account_id=record.provider.broker_account_id,
+                broker_account_name=record.provider.broker_account_name,
+                account_state=record.provider.account_state,
+                account_currency=record.provider.account_currency,
+                metadata_payload=record.metadata,
+                canonical_payload=canonical_payload,
+                provenance_payload=provenance_payload,
+                payload_hash=payload_hash,
+                evidence_payload_size=evidence_payload_size,
+            )
+        )
+        db_session.flush()
+
+    monkeypatch.setattr(
+        registry_database.database_evidence_registry_persistence,
+        "save",
+        persist_test_authentication_evidence,
+    )
+    monkeypatch.setattr(
+        provider_source_context_service,
+        "get_connection_binding",
+        lambda **_kwargs: {
+            "psc_id": "psc:test-ctrader-source-context",
+            "state": "ACTIVE",
+        },
+    )
     monkeypatch.setattr(
         ctrader_enrollment_module.provider_connections_service.persistence,
         "workspace_connections",
@@ -2356,6 +2411,41 @@ def test_ctrader_enrollment_adapter_completes_oauth_discovery_selection_and_fina
     db.refresh(authorization)
     assert authorization.credential_ciphertext is None
     assert authorization.credential_vault_ref == f"provider_connection:{connection_id}"
+
+    authentication = (
+        db.query(EvidenceRegistryModel)
+        .filter_by(workspace_id=41, evidence_type="AUTHENTICATION")
+        .one()
+    )
+    assert authentication.broker_account_id == "987654321"
+    assert authentication.metadata_payload["source_engine"] == "DESKTOP_TRADING_ENGINE"
+    assert authentication.metadata_payload["provider_source_context_id"] == "psc:test-ctrader-source-context"
+    assert authentication.metadata_payload["authentication_state"] == "AUTHORIZED"
+    assert authentication.metadata_payload["permissions"] == ["accounts"]
+    assert authentication.metadata_payload["observed_at"] == authorization.authorized_at.isoformat()
+    assert authentication.metadata_payload["token_expiration"]
+    assert authentication.metadata_payload["credential_material_exposed"] is False
+    assert "synthetic-ctrader-access-token" not in str(authentication.metadata_payload)
+    assert "synthetic-ctrader-refresh-token" not in str(authentication.metadata_payload)
+    assert "ciphertext" not in str(authentication.canonical_payload).lower()
+    assert authentication.canonical_payload["provenance"]["provider_enrollment_id"] == enrollment_id
+
+    # Finalizing an already-completed enrollment is the reconciliation path for
+    # legacy records created before canonical OAuth evidence projection existed.
+    repeated = ctrader_enrollment_module.ctrader_enrollment_adapter.finalize(
+        db,
+        workspace_id=41,
+        enrollment_id=enrollment_id,
+        user_id=72,
+    )
+    assert repeated["status"] == "completed"
+    assert repeated["authentication_evidence"]["status"] == "already_registered"
+    assert (
+        db.query(EvidenceRegistryModel)
+        .filter_by(workspace_id=41, evidence_type="AUTHENTICATION")
+        .count()
+        == 1
+    )
 
     with pytest.raises(ctrader_enrollment_module.CTraderOAuthAuthorizationError):
         ctrader_enrollment_module.ctrader_enrollment_adapter.complete_authorization(
@@ -2863,3 +2953,184 @@ def test_native_connector_command_summary_exposes_ingestion_receipt_only():
     assert "records" not in summary["response_summary"]
     assert "access_token" not in str(summary)
     assert "987654321" not in str(summary)
+
+
+def test_identity_authentication_requirement_accepts_desktop_oauth_and_gateway_handshake():
+    from app.services.claim_operations_v2.models import (
+        CLAIM_EVIDENCE_MATRIX,
+        ClaimType,
+        normalize_lifecycle_requirement_profile,
+    )
+
+    requirement = next(
+        item for item in CLAIM_EVIDENCE_MATRIX[ClaimType.IDENTITY]
+        if str(item.evidence_type).strip().lower() == "authentication"
+    )
+    assert requirement.is_lifecycle_required is True
+    assert set(requirement.source_engines) == {
+        "DESKTOP_TRADING_ENGINE",
+        "GATEWAY_ENGINE",
+    }
+
+    # Saved claims carrying the previous Gateway-only profile are normalized
+    # without changing the REQUIRED lifecycle obligation.
+    from dataclasses import replace
+    from app.services.claim_operations_v2.models import EvidenceRequirementProfile
+
+    legacy_profile = EvidenceRequirementProfile(
+        claim_type=ClaimType.IDENTITY,
+        requirements=(replace(requirement, source_engines=("GATEWAY_ENGINE",)),),
+    )
+    normalized = normalize_lifecycle_requirement_profile(legacy_profile)
+    normalized_authentication = normalized.requirements[0]
+    assert set(normalized_authentication.source_engines) == {
+        "DESKTOP_TRADING_ENGINE",
+        "GATEWAY_ENGINE",
+    }
+    assert normalized_authentication.is_lifecycle_required is True
+
+
+def test_oauth_authentication_projection_is_idempotent_and_credential_free(
+    enrollment_context,
+    monkeypatch,
+):
+    service, db = enrollment_context
+    from app.models.evidence_registry import EvidenceRegistryModel
+    from app.services.evidence_registry_v2.persistence import database as registry_database
+    from app.services.provider_source_context.service import provider_source_context_service
+
+    created = _create(service, db, provider_key="ctrader", metadata={"environment": "demo"})
+    row = service._get(db, workspace_id=41, enrollment_id=created["enrollment_id"])
+    row.status = "completed"
+    binding = SimpleNamespace(
+        id="binding-id",
+        workspace_id=41,
+        enrollment_id=row.id,
+        provider_connection_id="41:cTrader:Demo",
+        authorization_id="authorization-id",
+        account_identity_ciphertext=seal_provider_account_identity("123456789"),
+        account_projection_json={
+            "account_name": "Test Demo Account",
+            "account_type": "HEDGED",
+            "currency": "USD",
+            "environment": "demo",
+        },
+    )
+    authorized_at = datetime(2026, 12, 28, 7, 53, 44, tzinfo=timezone.utc)
+    authorization = SimpleNamespace(
+        id="authorization-id",
+        status="authorized",
+        authorized_at=authorized_at,
+        scopes=["accounts"],
+        authorization_context_json={
+            "environment": "demo",
+            "access_token_expires_at": "2027-01-27T17:53:44.424382+00:00",
+        },
+        provider_subject_ref_hash=None,
+        expires_at=None,
+    )
+    captured = []
+    monkeypatch.setattr(
+        provider_source_context_service,
+        "get_connection_binding",
+        lambda **_kwargs: {"psc_id": "psc:unit-test"},
+    )
+
+    def save(record, **kwargs):
+        captured.append((record, kwargs))
+        kwargs["db_session"].add(
+            EvidenceRegistryModel(
+                canonical_evidence_id=record.canonical_evidence_id,
+                workspace_id=record.workspace_id,
+                provider_id=record.provider_id,
+                evidence_type=record.evidence_type,
+                evidence_hash=record.evidence_hash,
+                evidence_version=record.evidence_version,
+                lifecycle=record.lifecycle.value,
+                synchronization_batch=record.synchronization_batch,
+                synchronization_session=record.synchronization_session,
+                registered_at=record.registered_at,
+                provider_name=record.provider.provider_name,
+                provider_platform=record.provider.provider_platform,
+                broker_account_id=record.provider.broker_account_id,
+                broker_account_name=record.provider.broker_account_name,
+                account_state=record.provider.account_state,
+                account_currency=record.provider.account_currency,
+                metadata_payload=record.metadata,
+                canonical_payload=kwargs["canonical_payload"],
+                provenance_payload=kwargs["provenance_payload"],
+                payload_hash=kwargs["payload_hash"],
+                evidence_payload_size=kwargs["evidence_payload_size"],
+            )
+        )
+        kwargs["db_session"].flush()
+
+    monkeypatch.setattr(registry_database.database_evidence_registry_persistence, "save", save)
+
+    evidence_id, created_first = service._ensure_oauth_authentication_evidence(
+        db,
+        row=row,
+        binding=binding,
+        authorization=authorization,
+    )
+    assert created_first is True
+    assert evidence_id.startswith("CE-")
+    evidence = db.query(EvidenceRegistryModel).filter_by(canonical_evidence_id=evidence_id).one()
+    assert evidence.evidence_type == "AUTHENTICATION"
+    assert evidence.registered_at > authorized_at
+    assert evidence.canonical_payload["timing"]["observed_at"] == authorized_at.isoformat()
+    assert evidence.metadata_payload["provider_source_context_id"] == "psc:unit-test"
+    assert evidence.metadata_payload["token_expiration"] == "2027-01-27T17:53:44.424382+00:00"
+    assert evidence.metadata_payload["permissions"] == ["accounts"]
+    assert evidence.metadata_payload["credential_material_exposed"] is False
+    serialized = str(evidence.canonical_payload) + str(evidence.metadata_payload) + str(evidence.provenance_payload)
+    assert "synthetic-access-token-do-not-log" not in serialized
+    assert "synthetic-refresh-token-do-not-log" not in serialized
+    assert "ciphertext" not in serialized.lower()
+
+    evidence_id_again, created_again = service._ensure_oauth_authentication_evidence(
+        db,
+        row=row,
+        binding=binding,
+        authorization=authorization,
+    )
+    assert evidence_id_again == evidence_id
+    assert created_again is False
+    assert len(captured) == 1
+
+
+def test_oauth_authentication_projection_rejects_mismatched_account_binding(
+    enrollment_context,
+    monkeypatch,
+):
+    service, db = enrollment_context
+    from app.services.provider_source_context.service import provider_source_context_service
+
+    created = _create(service, db, provider_key="ctrader")
+    row = service._get(db, workspace_id=41, enrollment_id=created["enrollment_id"])
+    binding = SimpleNamespace(
+        id="binding-id",
+        workspace_id=42,
+        enrollment_id=row.id,
+        provider_connection_id="42:cTrader:Demo",
+        authorization_id="authorization-id",
+        account_identity_ciphertext=seal_provider_account_identity("123456789"),
+        account_projection_json={"environment": "demo"},
+    )
+    authorization = SimpleNamespace(
+        id="authorization-id",
+        status="authorized",
+        authorized_at=datetime(2026, 12, 28, tzinfo=timezone.utc),
+        scopes=["accounts"],
+        authorization_context_json={"environment": "demo"},
+        provider_subject_ref_hash=None,
+        expires_at=None,
+    )
+    with pytest.raises(ProviderEnrollmentError) as error:
+        service._ensure_oauth_authentication_evidence(
+            db,
+            row=row,
+            binding=binding,
+            authorization=authorization,
+        )
+    assert error.value.code == "authentication_evidence_binding_mismatch"
