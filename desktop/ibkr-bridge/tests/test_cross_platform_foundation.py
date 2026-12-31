@@ -37,7 +37,7 @@ class BridgePathTests(unittest.TestCase):
             profile.write_text("{}", encoding="utf-8")
             self.assertEqual(
                 resolve_launch_config(None, frozen=False, source_file=source),
-                profile,
+                profile.resolve(),
             )
 
     def test_explicit_desktop_profile_takes_precedence(self):
