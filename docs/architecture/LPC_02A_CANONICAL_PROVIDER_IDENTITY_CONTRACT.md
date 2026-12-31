@@ -206,6 +206,17 @@ The shared JSON catalogue is outside the `backend` and `frontend` application su
 
 Before using a backend-only deployment artifact or a separately packaged frontend, verify that the same contract file is included. A missing or unreadable contract is a startup/build failure; do not silently fall back to a second independent copy.
 
+### 11.1 Frontend build boundary
+
+Next.js/Turbopack is configured with `frontend/` as its application root and does not resolve repository-root imports outside that boundary. The canonical JSON therefore remains at `shared/contracts/provider_identity_catalogue.json`, while a generated mirror is maintained at `frontend/src/generated/provider_identity_catalogue.json`.
+
+The mirror is never edited manually:
+- `npm run sync:provider-identity-contract` generates it from the canonical shared JSON.
+- `npm run verify:provider-identity-contract` verifies byte-for-byte parity.
+- Frontend dev/build lifecycle and the focused regression command verify the mirror before bundling or testing.
+
+This is a generated build input, not a second source of truth. A stale or missing mirror fails the verification gate.
+
 ## 12. Explicit non-goals
 
 This PR does not:
