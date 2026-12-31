@@ -7,6 +7,7 @@ import { isLiveDesktopProviderName } from "@/lib/providerConnectionCatalogue";
 
 import Navbar from "@/components/Navbar";
 import {
+    apiFetch,
     deleteProviderConnection,
     downloadDesktopBridge,
     getEvidenceAcquisitionOverview,
@@ -25,7 +26,7 @@ import {
 export type ProviderEngineKey = "desktop" | "gateway" | "financial";
 
 type Tone = "success" | "warning" | "danger" | "neutral" | "info";
-type Action = "verify" | "synchronize" | "bridge" | "delete";
+type Action = "verify" | "synchronize" | "bridge" | "reconcile-authentication" | "delete";
 
 const ENGINE_META: Record<ProviderEngineKey, {
     label: string;
@@ -347,7 +348,29 @@ export default function ProviderConnectionsEngineClient({ engine }: { engine: Pr
             if (action !== "delete" && !canManageEngine) {
                 throw new Error("Operational actions are unavailable under the current subscription.");
             }
-            if (action === "verify") {
+            if (action === "reconcile-authentication") {
+                if (engine !== "desktop" || !["ctrader", "c trader"].includes(connection.provider.trim().toLowerCase())) {
+                    throw new Error("Authentication reconciliation is available only for completed cTrader OAuth connections.");
+                }
+                const result = await apiFetch<{
+                    evidence_type: string;
+                    canonical_evidence_id?: string | null;
+                    status: string;
+                    provider_source_context_linked?: boolean;
+                }>(
+                    `/workspaces/${encodeURIComponent(String(workspaceId))}/provider-connections/connections/${encodeURIComponent(connection.id)}/reconcile-authentication-evidence`,
+                    { method: "POST" },
+                );
+                const alreadyRegistered = result.status === "already_registered";
+                setFeedback({
+                    tone: result.status === "registered" || alreadyRegistered ? "success" : "error",
+                    message: alreadyRegistered
+                        ? "Canonical AUTHENTICATION evidence is already registered for " + connection.connection_name + ". Refresh the claim snapshot before retrying Verify."
+                        : result.status === "registered"
+                            ? "Canonical AUTHENTICATION evidence was registered for " + connection.connection_name + ". Refresh the claim snapshot before retrying Verify."
+                            : "Authentication evidence reconciliation returned status: " + humanize(result.status) + ".",
+                });
+            } else if (action === "verify") {
                 const result = await verifyProviderConnection(workspaceId, connection.id);
                 setFeedback({
                     tone: result?.verified ? "success" : "error",
@@ -522,6 +545,17 @@ export default function ProviderConnectionsEngineClient({ engine }: { engine: Pr
                                             <td className="px-3 py-3">
                                                 <div className="flex flex-wrap gap-1.5">
                                                     <Link href={"/workspace/" + workspaceId + "/provider-connections/" + encodeURIComponent(connection.id)} className="rounded-md border border-slate-200 px-2.5 py-1.5 text-[9px] font-semibold text-slate-700 hover:bg-slate-50">Open</Link>
+                                                    {canManageEngine && engine === "desktop" && ["ctrader", "c trader"].includes(connection.provider.trim().toLowerCase()) ? (
+                                                        <button
+                                                            type="button"
+                                                            disabled={pendingAction !== null}
+                                                            title="Reconcile the existing OAuth authorization as canonical AUTHENTICATION evidence. Does not reauthorize or change provider credentials."
+                                                            onClick={() => void handleAction(connection, "reconcile-authentication")}
+                                                            className="rounded-md border border-violet-200 bg-violet-50 px-2.5 py-1.5 text-[9px] font-semibold text-violet-800 disabled:cursor-not-allowed disabled:opacity-50"
+                                                        >
+                                                            {pendingAction === connection.id + ":reconcile-authentication" ? "Reconciling…" : "Reconcile authentication"}
+                                                        </button>
+                                                    ) : null}
                                                     {canManageEngine && engine === "desktop" && isMt4(connection.provider) ? (
                                                         <button type="button" disabled={pendingAction !== null} onClick={() => void handleAction(connection, "bridge")} className="rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-[9px] font-semibold text-emerald-800 disabled:opacity-50">
                                                             {pendingAction === connection.id + ":bridge" ? "Preparing…" : "Bridge"}

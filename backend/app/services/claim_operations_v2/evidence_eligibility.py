@@ -14,7 +14,7 @@ from datetime import date, datetime, timedelta
 import calendar
 import hashlib
 import math
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 from app.services.source_native_contract_v2 import (
     CONTRACT_VERSION,
@@ -35,6 +35,7 @@ from .evidence_taxonomy import (
 
 from .models import (
     CLAIM_EVIDENCE_MATRIX,
+    CANONICAL_EVIDENCE_CONTRACT_VERSION,
     AuthorityRequirement,
     ClaimScope,
     ClaimType,
@@ -55,7 +56,6 @@ from .source_metric_intelligence import (
     source_metric_keys_for_claim,
 )
 
-CANONICAL_EVIDENCE_CONTRACT_VERSION = "UCS-V2-EVIDENCE-7"
 TEMPORAL_SCOPE_SEMANTICS_VERSION = "TTL-TEMPORAL-SCOPE-SEMANTICS-V1"
 
 
@@ -496,6 +496,9 @@ class ClaimEvidenceEligibilityResolver:
         registry_context: Any,
         requirement_profile: Any | None = None,
         temporal_scope: Mapping[str, Any] | None = None,
+        progress_callback: Callable[[Mapping[str, Any]], None] | None = None,
+        release_unmapped_evidence: bool = False,
+        retain_detail_payloads: bool = True,
     ) -> ClaimEvidenceEligibilityResult:
         """Resolve already-registered evidence to a claim and its detail contract.
 
@@ -518,6 +521,11 @@ class ClaimEvidenceEligibilityResolver:
 
         envelope = self._normalize_registry_context(registry_context)
         evidence_map = envelope["evidence"]
+        if release_unmapped_evidence and isinstance(registry_context, dict):
+            # The background executor owns this request-scoped envelope. Point
+            # the original context at the normalized collections so drained
+            # references are actually released even when aliases were merged.
+            registry_context["evidence"] = evidence_map
         normalized_temporal_scope = (
             dict(temporal_scope) if isinstance(temporal_scope, Mapping) else None
         )
@@ -603,33 +611,101 @@ class ClaimEvidenceEligibilityResolver:
         # when neither canonical Registry field is available.
         projection_wrapper_ids: set[str] = set()
         projection_identity_field_counts = projection_alias_diagnostics["projection_identity_field_counts"]
-        evidence_items: list[tuple[str, Any, bool]] = []
-        for collection_key, objects in evidence_map.items():
-            for obj in objects:
-                is_projection_wrapper = self._is_due_diligence_registry_projection(
-                    obj, claim_type=claim_type
-                )
-                if is_projection_wrapper:
-                    projection_alias_diagnostics["projection_wrappers_seen"] += 1
-                    for identity_field, projection_identity in self._registry_identity_candidates_for_alias(obj):
-                        projection_wrapper_ids.add(projection_identity)
-                        projection_identity_field_counts[identity_field] = (
-                            projection_identity_field_counts.get(identity_field, 0) + 1
-                        )
-                        if len(projection_alias_diagnostics["projection_identity_fingerprint_samples"]) < 5:
-                            projection_alias_diagnostics["projection_identity_fingerprint_samples"].append({
-                                "field": identity_field,
-                                "fingerprint": hashlib.sha256(projection_identity.encode("utf-8")).hexdigest()[:12],
-                                "length": len(projection_identity),
-                            })
-                evidence_items.append((collection_key, obj, is_projection_wrapper))
-        # Stable sort ensures native Registry objects are assessed before their
-        # generic EVIDENCE_RECORD aliases, regardless of input mapping order.
-        evidence_items.sort(key=lambda item: item[2])
+        total_evidence_items = sum(len(objects or ()) for objects in evidence_map.values())
+        if claim_type is ClaimType.DUE_DILIGENCE:
+            # Due Diligence requires a two-pass identity join so native objects
+            # are assessed before EVIDENCE_RECORD wrappers. Preserve that path.
+            evidence_items: Sequence[tuple[str, Any, bool]] = []
+            evidence_items = []
+            for collection_key, objects in evidence_map.items():
+                for obj in objects:
+                    is_projection_wrapper = self._is_due_diligence_registry_projection(
+                        obj, claim_type=claim_type
+                    )
+                    if is_projection_wrapper:
+                        projection_alias_diagnostics["projection_wrappers_seen"] += 1
+                        for identity_field, projection_identity in self._registry_identity_candidates_for_alias(obj):
+                            projection_wrapper_ids.add(projection_identity)
+                            projection_identity_field_counts[identity_field] = (
+                                projection_identity_field_counts.get(identity_field, 0) + 1
+                            )
+                            if len(projection_alias_diagnostics["projection_identity_fingerprint_samples"]) < 5:
+                                projection_alias_diagnostics["projection_identity_fingerprint_samples"].append({
+                                    "field": identity_field,
+                                    "fingerprint": hashlib.sha256(projection_identity.encode("utf-8")).hexdigest()[:12],
+                                    "length": len(projection_identity),
+                                })
+                    evidence_items.append((collection_key, obj, is_projection_wrapper))
+            evidence_items.sort(key=lambda item: item[2])
+        else:
+            release_current_object = [False]
+
+            def iter_registry_evidence_items():
+                for collection_key, objects in evidence_map.items():
+                    if release_unmapped_evidence and isinstance(objects, list):
+                        # Eligibility determines whether the raw Registry object
+                        # remains needed by later claim-specific projections. The
+                        # loop sets release_current_object after matching; mapped
+                        # and mapped-but-excluded objects remain in this context.
+                        for index in range(len(objects)):
+                            obj = objects[index]
+                            if obj is None:
+                                continue
+                            release_current_object[0] = False
+                            try:
+                                yield collection_key, obj, False
+                            finally:
+                                if not release_current_object[0]:
+                                    objects[index] = None
+                                release_current_object[0] = False
+                    else:
+                        for obj in objects:
+                            yield collection_key, obj, False
+            evidence_items = iter_registry_evidence_items()
 
         indexed_native_registry_object_ids: set[str] = set()
+        processed_evidence_items = 0
 
         for collection_key, obj, is_projection_wrapper in evidence_items:
+                processed_evidence_items += 1
+                if progress_callback is not None and processed_evidence_items % 128 == 0:
+                    memory = None
+                    try:
+                        from .memory_telemetry import process_memory_snapshot
+                        memory = process_memory_snapshot()
+                    except Exception:
+                        memory = None
+                    message = (
+                        f"Evidence Eligibility evaluating {processed_evidence_items} "
+                        f"of {total_evidence_items} Registry records"
+                    )
+                    progress_percent = min(
+                        24,
+                        17 + int(7 * processed_evidence_items / max(total_evidence_items, 1)),
+                    )
+                    event = {
+                        "status": "RUNNING",
+                        "phase": "eligibility",
+                        "progress_percent": progress_percent,
+                        "stage_index": 4,
+                        "stage_count": 13,
+                        "stage": message,
+                    }
+                    if memory is not None:
+                        event["memory"] = memory
+                    try:
+                        progress_callback(event)
+                    except Exception:
+                        pass
+                    print(
+                        "[UCS DEBUG][ELIGIBILITY][MEMORY_CHECKPOINT]",
+                        {
+                            "processed": processed_evidence_items,
+                            "total": total_evidence_items,
+                            "memory": memory,
+                        },
+                        flush=True,
+                    )
                 raw_type = self._evidence_type(obj)
                 raw_type_key = self._normalize_token(raw_type)
                 if raw_type_key:
@@ -644,6 +720,12 @@ class ClaimEvidenceEligibilityResolver:
                 evidence_id = self._evidence_id(obj, collection_key)
                 dedupe_key = (canonical_type, evidence_id)
                 if evidence_id and dedupe_key in seen_registry_objects:
+                    # Preserve duplicate raw aliases in the request-scoped
+                    # Registry context. Existing Financial/Transparency
+                    # projections may still inspect those original collections;
+                    # eligibility itself continues to count/evaluate one object.
+                    if release_unmapped_evidence:
+                        release_current_object[0] = True
                     continue
                 seen_registry_objects.add(dedupe_key)
 
@@ -720,6 +802,7 @@ class ClaimEvidenceEligibilityResolver:
                         claim_type=claim_type,
                         source_native_mapping_rules=active_source_native_rules,
                         temporal_scope=normalized_temporal_scope,
+                        retain_detail_payloads=retain_detail_payloads,
                     )
                     alias_metadata = dict(base_record.metadata)
                     alias_metadata.update({
@@ -764,6 +847,7 @@ class ClaimEvidenceEligibilityResolver:
                         claim_type=claim_type,
                         source_native_mapping_rules=active_source_native_rules,
                         temporal_scope=normalized_temporal_scope,
+                        retain_detail_payloads=retain_detail_payloads,
                     )
                     if is_projection_wrapper:
                         wrapper_metadata = dict(record.metadata)
@@ -933,6 +1017,13 @@ class ClaimEvidenceEligibilityResolver:
                         obj=obj,
                     )
                     excluded.setdefault(semantic_key, []).append(obj)
+
+                # The source generator resumes only after this loop body exits.
+                # Retain every object that matched a canonical requirement,
+                # including mapped-but-excluded observations: later claim-specific
+                # projections can still need their raw Registry fields.
+                if release_unmapped_evidence and claim_type is not ClaimType.DUE_DILIGENCE:
+                    release_current_object[0] = bool(matches)
 
         conditional_active_keys: set[str] = set()
         for requirement in requirements:
@@ -2117,6 +2208,7 @@ class ClaimEvidenceEligibilityResolver:
         claim_type: ClaimType,
         source_native_mapping_rules: Sequence[MappingRule] | None = None,
         temporal_scope: Mapping[str, Any] | None = None,
+        retain_detail_payloads: bool = True,
     ) -> EvidenceEligibilityRecord:
         evidence_id = self._evidence_id(obj, collection_key)
         evidence_type = self._evidence_type(obj)
@@ -2267,6 +2359,7 @@ class ClaimEvidenceEligibilityResolver:
             custom_surface=custom_surface,
             source_native_descriptor=source_native_descriptor,
             source_attributes_disclosable=scope_reason is None,
+            retain_detail_payloads=retain_detail_payloads,
         )
         if detail_summary.get("declared_missing_required_field_count", 0):
             reasons.append("DETAIL_FIELDS_MISSING")
@@ -2321,7 +2414,10 @@ class ClaimEvidenceEligibilityResolver:
                     if is_cross_pillar_claim_projection
                     else "STANDARD_CLAIM_EVIDENCE_SCOPE"
                 ),
-                "detail_contract_present": bool(detail_mapping),
+                "detail_contract_present": bool(
+                    detail_summary.get("contract_field_count", 0)
+                    or detail_summary.get("source_adaptive_attributes_available", 0)
+                ),
                 "detail_fields": tuple(detail_mapping),
                 "detail_summary": detail_summary,
                 "limitations": tuple(dict.fromkeys(limitations)),
@@ -2425,6 +2521,7 @@ class ClaimEvidenceEligibilityResolver:
         custom_surface: str | None,
         source_native_descriptor: Mapping[str, Any] | None = None,
         source_attributes_disclosable: bool = False,
+        retain_detail_payloads: bool = True,
     ) -> tuple[tuple[Mapping[str, Any], ...], dict[str, Any]]:
         contracts = cls._detail_contracts_for(
             evidence_type=evidence_type,
@@ -2507,19 +2604,20 @@ class ClaimEvidenceEligibilityResolver:
                 if detail_class in {"PROVENANCE_CONTEXT", "SCOPE_CONTEXT", "COVERAGE_CONTEXT"}:
                     requirement_keys = ()
 
-                detail_rows.append(
-                    {
-                        "section": section,
-                        "field": field_name,
-                        "detail_class": detail_class,
-                        "scope_dimension": scope_dimension,
-                        "state": state,
-                        "observed": present,
-                        "satisfies_requirement": bool(requirement_keys),
-                        "matched_requirement_keys": requirement_keys,
-                        "claim_type": claim_type.value,
-                    }
-                )
+                if retain_detail_payloads:
+                    detail_rows.append(
+                        {
+                            "section": section,
+                            "field": field_name,
+                            "detail_class": detail_class,
+                            "scope_dimension": scope_dimension,
+                            "state": state,
+                            "observed": present,
+                            "satisfies_requirement": bool(requirement_keys),
+                            "matched_requirement_keys": requirement_keys,
+                            "claim_type": claim_type.value,
+                        }
+                    )
 
         # Source-adaptive attributes are presentation-only observations from
         # named structured Registry projections. They do not add requirements,
@@ -2543,27 +2641,28 @@ class ClaimEvidenceEligibilityResolver:
                     counts["source_adaptive_attribute_count"] += 1
                     counts["source_adaptive_attribute_present_count"] += 1
                     counts["display_only_source_attribute_count"] += 1
-                    detail_rows.append(
-                        {
-                            "section": "Additional source-reported details",
-                            "field": field_name,
-                            "display_label": attribute.get("display_label"),
-                            "detail_class": "SOURCE_NATIVE_ATTRIBUTE",
-                            "scope_dimension": None,
-                            "state": "PRESENT",
-                            "observed": True,
-                            "source_reported_value": attribute.get("source_reported_value"),
-                            "value_type": attribute.get("value_type"),
-                            "source_container": attribute.get("source_container"),
-                            "presentation_role": "SOURCE_REPORTED_DETAIL",
-                            "semantic_status": "NOT_INFERRED_FROM_FIELD_NAME",
-                            "display_only": True,
-                            "satisfies_requirement": False,
-                            "requirement_eligible": False,
-                            "matched_requirement_keys": (),
-                            "claim_type": claim_type.value,
-                        }
-                    )
+                    if retain_detail_payloads:
+                        detail_rows.append(
+                            {
+                                "section": "Additional source-reported details",
+                                "field": field_name,
+                                "display_label": attribute.get("display_label"),
+                                "detail_class": "SOURCE_NATIVE_ATTRIBUTE",
+                                "scope_dimension": None,
+                                "state": "PRESENT",
+                                "observed": True,
+                                "source_reported_value": attribute.get("source_reported_value"),
+                                "value_type": attribute.get("value_type"),
+                                "source_container": attribute.get("source_container"),
+                                "presentation_role": "SOURCE_REPORTED_DETAIL",
+                                "semantic_status": "NOT_INFERRED_FROM_FIELD_NAME",
+                                "display_only": True,
+                                "satisfies_requirement": False,
+                                "requirement_eligible": False,
+                                "matched_requirement_keys": (),
+                                "claim_type": claim_type.value,
+                            }
+                        )
 
         # Keep the evidence record lightweight: retain the full field contract
         # only on the in-memory eligibility record, while this summary is what
@@ -3254,12 +3353,28 @@ class ClaimEvidenceEligibilityResolver:
         for key, values in evidence.items():
             raw_key = cls._normalize_token(key).lower()
             collection_key = SEMANTIC_COLLECTION_ALIASES.get(raw_key, raw_key)
-            bucket = normalized_evidence.setdefault(collection_key, [])
-            bucket.extend(tuple(values or ()))
+            if values is None:
+                continue
+            if isinstance(values, (list, tuple)):
+                sequence = values
+            elif isinstance(values, (set, frozenset)):
+                sequence = tuple(values)
+            else:
+                try:
+                    sequence = tuple(values)
+                except TypeError:
+                    sequence = (values,)
+            bucket = normalized_evidence.get(collection_key)
+            if bucket is None:
+                bucket = values if isinstance(values, list) else list(sequence)
+                normalized_evidence[collection_key] = bucket
+            elif bucket is not sequence:
+                bucket.extend(sequence)
 
-        envelope["evidence"] = {
-            key: tuple(values) for key, values in normalized_evidence.items()
-        }
+        # This is an internal read-only working view. Retain a single list
+        # container per normalized class instead of copying every collection
+        # into an additional tuple-of-references.
+        envelope["evidence"] = normalized_evidence
         envelope["metadata"] = dict(envelope.get("metadata") or {})
         return envelope
 

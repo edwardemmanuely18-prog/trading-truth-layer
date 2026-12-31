@@ -985,6 +985,447 @@ class ProviderEnrollmentService:
         except (KeyError, CredentialReferenceError):
             raise ProviderEnrollmentError("account_identity_unavailable", "The selected provider account identity is unavailable.", http_status=503) from None
 
+    @staticmethod
+    def _provider_display_name(provider_key: str) -> str:
+        labels = {
+            "ctrader": "cTrader",
+            "tradestation": "TradeStation",
+            "metatrader_4": "MetaTrader 4",
+            "metatrader_5": "MetaTrader 5",
+            "interactive_brokers": "Interactive Brokers",
+            "binance": "Binance",
+        }
+        normalized = str(provider_key or "").strip().lower()
+        return labels.get(normalized, normalized.replace("_", " ").title())
+
+    def _ensure_oauth_authentication_evidence(
+        self,
+        db: Session,
+        *,
+        row: ProviderEnrollmentModel,
+        binding: ProviderConnectionAccountBindingModel,
+        authorization: ProviderAuthorizationModel,
+    ) -> tuple[str | None, bool]:
+        """Project the finalized, provider-authorized account into the canonical V2 Registry.
+
+        OAuth authorization and account selection are durable source facts, not
+        merely connection metadata. The projection deliberately contains no
+        authorization code, access/refresh token, ciphertext or vault reference.
+        """
+        authorization_method = str(getattr(row, "authorization_method", "") or "").strip().lower()
+        if authorization_method != "oauth":
+            # Native connectors must supply their own authenticated-handshake
+            # evidence; an OAuth record must never be invented for them.
+            return None, False
+        if authorization is None or str(authorization.status or "").lower() != "authorized":
+            return None, False
+        if (
+            int(binding.workspace_id) != int(row.workspace_id)
+            or str(binding.enrollment_id) != str(row.id)
+            or str(binding.provider_connection_id) == ""
+            or str(binding.authorization_id or "") != str(authorization.id)
+        ):
+            raise ProviderEnrollmentError(
+                "authentication_evidence_binding_mismatch",
+                "The provider authorization is not bound to the finalized enrollment and selected account.",
+                http_status=409,
+            )
+        if authorization.authorized_at is None:
+            raise ProviderEnrollmentError(
+                "authentication_observation_missing",
+                "The provider did not persist an authorization timestamp. Reauthorize before using this account for claim verification.",
+                http_status=409,
+            )
+
+        from app.models.evidence_registry import EvidenceRegistryModel
+        from app.services.evidence_registry_v2.persistence.database import (
+            database_evidence_registry_persistence,
+        )
+        from app.services.provider_source_context.service import provider_source_context_service
+        from app.services.universal_evidence_adapter.synchronization.evidence_registry import (
+            EvidenceLifecycle,
+            EvidenceRegistryRecord,
+            ProviderIdentity,
+        )
+
+        authorized_at = authorization.authorized_at
+        if authorized_at.tzinfo is None or authorized_at.utcoffset() is None:
+            authorized_at = authorized_at.replace(tzinfo=timezone.utc)
+        else:
+            authorized_at = authorized_at.astimezone(timezone.utc)
+        now = _utcnow()
+        # The source event time is preserved in observed_at; registered_at is
+        # the actual time this canonical projection is written to the Registry.
+        registered_at = now
+
+        projection = dict(binding.account_projection_json or {})
+        try:
+            provider_account_id = open_provider_account_identity(
+                str(binding.account_identity_ciphertext or "")
+            )
+        except (CredentialReferenceError, ValueError, TypeError):
+            raise ProviderEnrollmentError(
+                "authentication_account_identity_unavailable",
+                "The selected provider account identity could not be opened from its protected binding. Refresh account discovery and select the account again.",
+                http_status=503,
+            ) from None
+        if not provider_account_id:
+            raise ProviderEnrollmentError(
+                "authentication_account_identity_unavailable",
+                "The selected provider account identity is missing from its protected binding.",
+                http_status=503,
+            )
+
+        authorization_context = dict(authorization.authorization_context_json or {})
+        scopes = sorted({
+            str(value).strip()
+            for value in (authorization.scopes or [])
+            if str(value).strip()
+        })
+        if not scopes:
+            raise ProviderEnrollmentError(
+                "authentication_permissions_unavailable",
+                "The provider authorization has no persisted permission scopes. Reauthorize before using this account for claim verification.",
+                http_status=409,
+            )
+
+        source_binding = provider_source_context_service.get_connection_binding(
+            workspace_id=int(row.workspace_id),
+            provider_connection_id=str(binding.provider_connection_id),
+            db_session=db,
+        )
+        psc_id = str(source_binding.get("psc_id") or "").strip() if source_binding else None
+        provider_name = self._provider_display_name(str(row.provider_key))
+        provider_platform = str(row.provider_key).strip().lower()
+        environment = str(
+            projection.get("environment")
+            or dict(row.metadata_json or {}).get("environment")
+            or authorization_context.get("environment")
+            or ""
+        ).strip().lower() or None
+        account_name = str(projection.get("account_name") or "").strip() or None
+        account_currency = str(projection.get("currency") or "").strip().upper() or None
+        account_type = str(projection.get("account_type") or "").strip() or None
+        subject_ref_hash = str(authorization.provider_subject_ref_hash or "").strip() or None
+        authorization_id = str(authorization.id)
+        enrollment_id_value = str(row.id)
+        connection_id = str(binding.provider_connection_id)
+        binding_id = str(binding.id)
+
+        identity_material = {
+            "evidence_type": "AUTHENTICATION",
+            "workspace_id": int(row.workspace_id),
+            "provider_key": provider_platform,
+            "provider_authorization_id": authorization_id,
+            "provider_enrollment_id": enrollment_id_value,
+            "provider_connection_id": connection_id,
+            "provider_account_id": str(provider_account_id),
+            "binding_id": binding_id,
+            "authorized_at": authorized_at.isoformat(),
+            "scopes": scopes,
+            "provider_subject_ref_hash": subject_ref_hash,
+        }
+        identity_json = json.dumps(
+            identity_material,
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=True,
+        )
+        evidence_hash = hashlib.sha256(identity_json.encode("utf-8")).hexdigest()
+        canonical_key = (
+            f"provider-authentication:{int(row.workspace_id)}:"
+            f"{authorization_id}:{binding_id}:{authorized_at.isoformat()}"
+        )
+        canonical_evidence_id = "CE-" + hashlib.sha256(
+            canonical_key.encode("utf-8")
+        ).hexdigest()[:32].upper()
+
+        existing = (
+            db.query(EvidenceRegistryModel)
+            .filter(
+                EvidenceRegistryModel.workspace_id == int(row.workspace_id),
+                EvidenceRegistryModel.canonical_evidence_id == canonical_evidence_id,
+            )
+            .first()
+        )
+        if existing is not None:
+            if (
+                str(existing.evidence_hash) != evidence_hash
+                or str(existing.evidence_type).strip().upper() != "AUTHENTICATION"
+            ):
+                raise ProviderEnrollmentError(
+                    "authentication_evidence_identity_conflict",
+                    "An existing canonical authentication record conflicts with the finalized provider authorization.",
+                    http_status=409,
+                )
+            return canonical_evidence_id, False
+
+        observed_at = authorized_at.isoformat()
+        synchronized_at = now.isoformat()
+        auth_metadata = {
+            "active": True,
+            "authenticated": True,
+            "authentication_id": authorization_id,
+            "token_present": True,
+            "api_key_present": False,
+            "certificate_present": False,
+            "authentication_method": authorization_method,
+            "authentication_state": "AUTHORIZED",
+            "authorization_status_at_observation": "AUTHORIZED",
+            "authorization_record_id": authorization_id,
+            "authorization_permissions": scopes,
+            "authentication_permissions": scopes,
+            "permissions": scopes,
+            "provider_reference": authorization_id,
+            "provider_reference_type": "ttl_authorization_record_id",
+            "provider_authorization_id": authorization_id,
+            "provider_enrollment_id": enrollment_id_value,
+            "provider_connection_id": connection_id,
+            "provider_account_binding_id": binding_id,
+            "provider_subject_ref_hash": subject_ref_hash,
+            "account_id": str(provider_account_id),
+            "provider_account_id": str(provider_account_id),
+            "account_name": account_name,
+            "account_type": account_type,
+            "environment": environment,
+            "account_environment": environment,
+            "account_currency": account_currency,
+            "currency": account_currency,
+            "account_state": environment,
+            "source": provider_name,
+            "provenance_level": "PROVIDER_AUTHORIZATION",
+            "native_identifiers": {"provider_account_id": str(provider_account_id)},
+            "synchronization": {
+                "source_engine": "DESKTOP_TRADING_ENGINE",
+                "method": "provider_enrollment_oauth",
+                "batch": enrollment_id_value,
+                "session": f"{provider_platform}:{provider_account_id}:authorization",
+                "observed_at": observed_at,
+                "registered_at": synchronized_at,
+            },
+            "timestamp": observed_at,
+            "observed_at": observed_at,
+            "authorized_at": observed_at,
+            "registered_at": synchronized_at,
+            "synchronized_at": synchronized_at,
+            "source_engine": "DESKTOP_TRADING_ENGINE",
+            "acquisition_engine": "DESKTOP_TRADING_ENGINE",
+            "evidence_origin": "PROVIDER_ENROLLMENT",
+            "origin": "ACQUISITION",
+            "synchronization_method": "provider_enrollment_oauth",
+            "synchronization_id": authorization_id,
+            "synchronization_batch": enrollment_id_value,
+            "synchronization_session": f"{provider_platform}:{provider_account_id}:authorization",
+            "credential_material_exposed": False,
+            "provider_source_context_id": psc_id,
+        }
+        access_token_expiry = str(
+            authorization_context.get("access_token_expires_at") or ""
+        ).strip() or None
+        if access_token_expiry:
+            auth_metadata["access_token_expiry"] = access_token_expiry
+            auth_metadata["token_expiration"] = access_token_expiry
+        grant_expiry = getattr(authorization, "expires_at", None)
+        if grant_expiry is not None:
+            if grant_expiry.tzinfo is None or grant_expiry.utcoffset() is None:
+                grant_expiry = grant_expiry.replace(tzinfo=timezone.utc)
+            else:
+                grant_expiry = grant_expiry.astimezone(timezone.utc)
+            auth_metadata["authorization_expires_at"] = grant_expiry.isoformat()
+
+        provider_identity = ProviderIdentity(
+            provider_name=provider_name,
+            provider_platform=provider_platform,
+            broker_server=None,
+            broker_account_id=str(provider_account_id),
+            broker_account_name=account_name,
+            account_state=environment,
+            account_currency=account_currency,
+        )
+        record = EvidenceRegistryRecord(
+            canonical_evidence_id=canonical_evidence_id,
+            provider=provider_identity,
+            workspace_id=int(row.workspace_id),
+            provider_id=f"{provider_platform}:{provider_account_id}:authorization",
+            evidence_hash=evidence_hash,
+            evidence_type="AUTHENTICATION",
+            evidence_version=1,
+            lifecycle=EvidenceLifecycle.REGISTERED,
+            synchronization_batch=enrollment_id_value,
+            synchronization_session=f"{provider_platform}:{provider_account_id}:authorization",
+            registered_at=registered_at,
+            metadata=dict(auth_metadata),
+        )
+        canonical_payload = {
+            "timing": {"observed_at": observed_at},
+            "identity": {
+                "evidence_hash": evidence_hash,
+                "evidence_version": 1,
+                "canonical_evidence_id": canonical_evidence_id,
+            },
+            "metadata": {
+                **auth_metadata,
+                "authenticated_principal_ref_hash": subject_ref_hash,
+                "account_context": {
+                    "provider_connection_id": connection_id,
+                    "provider_account_id": str(provider_account_id),
+                    "account_name": account_name,
+                    "account_type": account_type,
+                    "environment": environment,
+                    "currency": account_currency,
+                },
+                "authorization_context": {
+                    "authorization_id": authorization_id,
+                    "method": authorization_method,
+                    "status": "AUTHORIZED",
+                    "permissions": scopes,
+                    "authorized_at": observed_at,
+                    "provider_subject_ref_hash": subject_ref_hash,
+                },
+            },
+            "provider": {
+                "provider_name": provider_name,
+                "provider_platform": provider_platform,
+                "broker_account_id": str(provider_account_id),
+                "broker_account_name": account_name,
+                "account_state": environment,
+                "account_currency": account_currency,
+            },
+            "provenance": {
+                "workspace_id": int(row.workspace_id),
+                "provider_enrollment_id": enrollment_id_value,
+                "provider_authorization_id": authorization_id,
+                "provider_connection_id": connection_id,
+                "provider_account_binding_id": binding_id,
+                "provider_source_context_id": psc_id,
+                "source_engine": "DESKTOP_TRADING_ENGINE",
+                "evidence_origin": "PROVIDER_ENROLLMENT",
+                "observed_at": observed_at,
+                "received_at": synchronized_at,
+            },
+        }
+        provenance_payload = {
+            "workspace_id": int(row.workspace_id),
+            "canonical_evidence_id": canonical_evidence_id,
+            "evidence_hash": evidence_hash,
+            "provider_name": provider_name,
+            "provider_platform": provider_platform,
+            "broker_account_id": str(provider_account_id),
+            "source_engine": "DESKTOP_TRADING_ENGINE",
+            "evidence_origin": "PROVIDER_ENROLLMENT",
+            "provider_enrollment_id": enrollment_id_value,
+            "provider_authorization_id": authorization_id,
+            "provider_connection_id": connection_id,
+            "provider_account_binding_id": binding_id,
+            "provider_source_context_id": psc_id,
+            "observed_at": observed_at,
+            "received_at": synchronized_at,
+        }
+        payload_json = json.dumps(
+            {"canonical": canonical_payload, "provenance": provenance_payload},
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=True,
+        )
+        database_evidence_registry_persistence.save(
+            record,
+            canonical_payload=canonical_payload,
+            provenance_payload=provenance_payload,
+            payload_hash=hashlib.sha256(payload_json.encode("utf-8")).hexdigest(),
+            evidence_payload_size=len(payload_json.encode("utf-8")),
+            db_session=db,
+        )
+        return canonical_evidence_id, True
+
+    def reconcile_completed_enrollment_authentication_evidence(
+        self,
+        db: Session,
+        *,
+        workspace_id: int,
+        enrollment_id: str,
+        user_id: int,
+    ) -> dict[str, Any]:
+        """Idempotently backfill a verified OAuth event for completed enrollments."""
+        row = self._get(
+            db,
+            workspace_id=workspace_id,
+            enrollment_id=enrollment_id,
+            lock=True,
+        )
+        self._require_owner(row, user_id=user_id)
+        if str(row.status).lower() != "completed":
+            raise ProviderEnrollmentError(
+                "enrollment_not_completed",
+                "Only a completed provider enrollment can reconcile its authentication evidence.",
+            )
+        binding = (
+            db.query(ProviderConnectionAccountBindingModel)
+            .filter(
+                ProviderConnectionAccountBindingModel.workspace_id == int(workspace_id),
+                ProviderConnectionAccountBindingModel.enrollment_id == row.id,
+            )
+            .first()
+        )
+        if binding is None:
+            raise ProviderEnrollmentError(
+                "provider_account_binding_missing",
+                "The completed enrollment has no canonical provider-account binding.",
+                http_status=409,
+            )
+        if not binding.authorization_id:
+            return {
+                "enrollment_id": row.id,
+                "status": "not_applicable",
+                "reason": "The binding is not backed by OAuth authorization.",
+            }
+        authorization = (
+            db.query(ProviderAuthorizationModel)
+            .filter(
+                ProviderAuthorizationModel.workspace_id == int(workspace_id),
+                ProviderAuthorizationModel.enrollment_id == row.id,
+                ProviderAuthorizationModel.id == binding.authorization_id,
+            )
+            .first()
+        )
+        if authorization is None:
+            raise ProviderEnrollmentError(
+                "provider_authorization_missing",
+                "The account binding references a provider authorization record that is unavailable.",
+                http_status=409,
+            )
+        evidence_id, created = self._ensure_oauth_authentication_evidence(
+            db,
+            row=row,
+            binding=binding,
+            authorization=authorization,
+        )
+        db.flush()
+        return {
+            "enrollment_id": row.id,
+            "provider_connection_id": str(binding.provider_connection_id),
+            "evidence_type": "AUTHENTICATION",
+            "canonical_evidence_id": evidence_id,
+            "status": "registered" if created else "already_registered",
+            "provider_source_context_linked": bool(
+                evidence_id and self._authentication_evidence_has_source_context(db, evidence_id)
+            ),
+        }
+
+    @staticmethod
+    def _authentication_evidence_has_source_context(db: Session, evidence_id: str) -> bool:
+        from app.models.evidence_registry import EvidenceRegistryModel
+
+        record = (
+            db.query(EvidenceRegistryModel)
+            .filter(EvidenceRegistryModel.canonical_evidence_id == str(evidence_id))
+            .first()
+        )
+        return bool(
+            record
+            and isinstance(record.metadata_payload, dict)
+            and record.metadata_payload.get("provider_source_context_id")
+        )
+
     def finalize_enrollment(
         self,
         db: Session,
@@ -1009,6 +1450,25 @@ class ProviderEnrollmentService:
         if row.status == "completed" and existing is not None:
             if str(existing.provider_connection_id) != str(provider_connection_id):
                 raise ProviderEnrollmentError("finalization_conflict", "This enrollment was already finalized to a different Provider Connection.")
+            authorization = (
+                db.query(ProviderAuthorizationModel)
+                .filter(
+                    ProviderAuthorizationModel.workspace_id == int(workspace_id),
+                    ProviderAuthorizationModel.enrollment_id == row.id,
+                    ProviderAuthorizationModel.id == existing.authorization_id,
+                )
+                .first()
+                if existing.authorization_id
+                else None
+            )
+            if authorization is not None:
+                self._ensure_oauth_authentication_evidence(
+                    db,
+                    row=row,
+                    binding=existing,
+                    authorization=authorization,
+                )
+                db.flush()
             return {
                 "enrollment_id": row.id,
                 "provider_connection_id": existing.provider_connection_id,
@@ -1023,6 +1483,25 @@ class ProviderEnrollmentService:
             row.status = "completed"
             row.updated_at = _utcnow()
             db.flush()
+            authorization = (
+                db.query(ProviderAuthorizationModel)
+                .filter(
+                    ProviderAuthorizationModel.workspace_id == int(workspace_id),
+                    ProviderAuthorizationModel.enrollment_id == row.id,
+                    ProviderAuthorizationModel.id == existing.authorization_id,
+                )
+                .first()
+                if existing.authorization_id
+                else None
+            )
+            if authorization is not None:
+                self._ensure_oauth_authentication_evidence(
+                    db,
+                    row=row,
+                    binding=existing,
+                    authorization=authorization,
+                )
+                db.flush()
             return {
                 "enrollment_id": row.id,
                 "provider_connection_id": existing.provider_connection_id,
@@ -1128,6 +1607,14 @@ class ProviderEnrollmentService:
         }
         row.updated_at = _utcnow()
         db.flush()
+        if authorization is not None:
+            self._ensure_oauth_authentication_evidence(
+                db,
+                row=row,
+                binding=binding,
+                authorization=authorization,
+            )
+            db.flush()
         return {
             "enrollment_id": row.id,
             "provider_connection_id": str(provider_connection_id),

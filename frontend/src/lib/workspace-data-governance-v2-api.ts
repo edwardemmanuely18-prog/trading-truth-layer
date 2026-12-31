@@ -29,6 +29,8 @@ export type DataGovernanceAdapterMapping = {
   safety_notes: string[];
 };
 
+export type DataGovernanceRetentionStartEvent = "RECORD_CREATED" | "RECORD_FINALIZED" | "RELATIONSHIP_CLOSED" | "CASE_CLOSED" | "RECEIVED";
+
 export type DataGovernanceRecordType = {
   record_type_code: string;
   record_type_label: string;
@@ -54,6 +56,11 @@ export type DataGovernanceRecordType = {
     | "ASSIGNED_OUTSIDE_EFFECTIVE_WINDOW"
     | "CLASSIFIED"
     | "UNCLASSIFIED";
+  retention_start_event_options: Array<{
+    value: DataGovernanceRetentionStartEvent;
+    label: string;
+    description: string;
+  }>;
   adapter_mapping: DataGovernanceAdapterMapping;
 };
 
@@ -258,7 +265,7 @@ export type DataGovernanceOverview = {
     manage_retention: boolean;
   };
   controls: {
-    record_level_retention_evaluation: "NOT_YET_IMPLEMENTED";
+    record_level_retention_evaluation: "NOT_YET_IMPLEMENTED" | "MANUAL_BOUNDED_EVALUATION_AVAILABLE";
     automatic_disposition: false;
     archival_execution: "NOT_AVAILABLE";
     preservation_hold_management: "NOT_YET_IMPLEMENTED";
@@ -281,7 +288,7 @@ export type RetentionPolicyDefinition = {
   policy_description?: string | null;
   retention_mode: "FIXED_PERIOD" | "INDEFINITE" | "REVIEW_REQUIRED";
   retention_period_days?: number | null;
-  retention_start_event: "RECORD_CREATED" | "RECORD_FINALIZED" | "RELATIONSHIP_CLOSED" | "CASE_CLOSED" | "RECEIVED";
+  retention_start_event: DataGovernanceRetentionStartEvent;
   basis_type: "LAW" | "REGULATION" | "CONTRACT" | "INSTITUTIONAL_POLICY" | "OPERATIONAL";
   basis_reference: string;
   basis_description?: string | null;
@@ -412,5 +419,143 @@ export function activateDataGovernanceRetentionPolicyVersion(
   return apiFetch<Record<string, unknown>>(
     `/workspaces/${workspaceId}/settings/v2/data-governance/retention-policies/${encodeURIComponent(policyId)}/activate`,
     { method: "POST", body: JSON.stringify(payload) },
+  );
+}
+
+
+export type DataGovernanceRetentionEvaluation = {
+  record_type_code: string;
+  source_relation: string;
+  source_record_key: string;
+  evaluation_id: string;
+  policy_id?: string;
+  policy_version_id?: string;
+  version_number?: number;
+  retention_mode: "FIXED_PERIOD" | "INDEFINITE" | "REVIEW_REQUIRED";
+  retention_period_days: number | null;
+  retention_start_event: DataGovernanceRetentionStartEvent;
+  record_status:
+    | "RETENTION_ACTIVE"
+    | "EXPIRY_REACHED"
+    | "RETAINED_INDEFINITE"
+    | "REVIEW_REQUIRED"
+    | "AWAITING_START_EVENT"
+    | "INVALID_SOURCE_EVENT";
+  retention_start_at: string | null;
+  expires_at: string | null;
+  evaluated_at: string | null;
+  source_event_reference?: string | null;
+  source_event_hash?: string | null;
+  reason_code?: string;
+  reason_detail?: string;
+  evaluation_sha256?: string;
+};
+
+export type DataGovernanceRetentionEvaluationPage = {
+  schema_version: "1.0";
+  workspace_id: number;
+  items: DataGovernanceRetentionEvaluation[];
+  pagination: {
+    offset: number;
+    page_size: number;
+    total_items: number;
+    has_more: boolean;
+    next_offset: number | null;
+  };
+  automatic_disposition_enabled: false;
+  archival_execution_enabled: false;
+  preservation_hold_management_enabled: false;
+};
+
+export type DataGovernanceRetentionEvaluationRun = {
+  schema_version: "1.0";
+  workspace_id: number;
+  record_type_code: string;
+  policy_id: string;
+  policy_version_id: string;
+  policy_version_number: number;
+  retention_mode: "FIXED_PERIOD" | "INDEFINITE" | "REVIEW_REQUIRED";
+  retention_start_event: DataGovernanceRetentionStartEvent;
+  source_acquisition_status: string;
+  records_evaluated: number;
+  status_counts: Record<string, number>;
+  records: DataGovernanceRetentionEvaluation[];
+  page: {
+    offset: number;
+    page_size: number;
+    has_more: boolean;
+    next_offset: number | null;
+  };
+  automatic_disposition_enabled: false;
+  archival_execution_enabled: false;
+  preservation_hold_management_enabled: false;
+};
+
+export function getDataGovernanceRetentionEvaluations(
+  workspaceId: number,
+  recordTypeCode: string,
+  pageSize = 50,
+  offset = 0,
+): Promise<DataGovernanceRetentionEvaluationPage> {
+  const params = new URLSearchParams({
+    record_type_code: recordTypeCode,
+    page_size: String(pageSize),
+    offset: String(offset),
+  });
+  return apiFetch<DataGovernanceRetentionEvaluationPage>(
+    `/workspaces/${workspaceId}/settings/v2/data-governance/retention-evaluations?${params.toString()}`,
+    { cache: "no-store" },
+  );
+}
+
+export function evaluateDataGovernanceRetentionRecords(
+  workspaceId: number,
+  recordTypeCode: string,
+  pageSize = 50,
+  offset = 0,
+): Promise<DataGovernanceRetentionEvaluationRun> {
+  return apiFetch<DataGovernanceRetentionEvaluationRun>(
+    `/workspaces/${workspaceId}/settings/v2/data-governance/retention-evaluations/${encodeURIComponent(recordTypeCode)}/evaluate`,
+    {
+      method: "POST",
+      body: JSON.stringify({ page_size: pageSize, offset }),
+    },
+  );
+}
+
+
+export type DataGovernanceRetentionEvaluationHistoryPage = {
+  schema_version: "1.0";
+  workspace_id: number;
+  items: Array<DataGovernanceRetentionEvaluation & {
+    activation_event_id: string;
+    source_event_reference: string | null;
+    source_event_hash: string | null;
+    source_fingerprint: string;
+    evaluation_sha256: string;
+    reason_code: string;
+    engine_version: string;
+    evaluated_by_user_id: number;
+  }>;
+  pagination: DataGovernanceRetentionEvaluationPage["pagination"];
+  history_mode: "IMMUTABLE_APPEND_ONLY";
+  automatic_disposition_enabled: false;
+  archival_execution_enabled: false;
+};
+
+export function getDataGovernanceRetentionEvaluationHistory(
+  workspaceId: number,
+  recordTypeCode: string,
+  pageSize = 50,
+  offset = 0,
+): Promise<DataGovernanceRetentionEvaluationHistoryPage> {
+  const params = new URLSearchParams({
+    record_type_code: recordTypeCode,
+    page_size: String(pageSize),
+    offset: String(offset),
+  });
+  return apiFetch<DataGovernanceRetentionEvaluationHistoryPage>(
+    `/workspaces/${workspaceId}/settings/v2/data-governance/retention-evaluation-history?${params.toString()}`,
+    { cache: "no-store" },
   );
 }
