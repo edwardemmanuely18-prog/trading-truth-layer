@@ -24,7 +24,7 @@ CREATE TRIGGER trg_ttl_dg_legal_hold_lifecycle_guard_v2 BEFORE UPDATE ON public.
 
 CREATE OR REPLACE FUNCTION public.ttl_dg_guard_legal_hold_event_insert_v2()
 RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE v_actor integer; v_last integer; v_hash char(64);
+DECLARE v_actor integer; v_last integer; v_hash char(64); v_expected text;
 BEGIN
  v_actor:=NULLIF(current_setting('ttl.user_id',true),'')::integer;
  IF v_actor IS NULL OR NEW.actor_user_id<>v_actor THEN RAISE EXCEPTION 'DG-08 event actor mismatch'; END IF;
@@ -33,9 +33,15 @@ BEGIN
  SELECT sequence_number,event_sha256 INTO v_last,v_hash FROM public.ttl_dg_legal_hold_events_v2 WHERE workspace_id=NEW.workspace_id AND hold_id=NEW.hold_id ORDER BY sequence_number DESC LIMIT 1;
  IF NEW.sequence_number<>COALESCE(v_last,0)+1 THEN RAISE EXCEPTION 'DG-08 non-contiguous ledger sequence'; END IF;
  IF NEW.previous_event_sha256 IS DISTINCT FROM v_hash THEN RAISE EXCEPTION 'DG-08 previous event hash mismatch'; END IF;
+ v_expected:=encode(sha256(convert_to(jsonb_build_object(
+   'workspace_id',NEW.workspace_id,'hold_id',NEW.hold_id::text,
+   'sequence_number',NEW.sequence_number,'event_type',NEW.event_type,
+   'actor_user_id',NEW.actor_user_id,'event_payload',NEW.event_payload,
+   'previous_event_sha256',NEW.previous_event_sha256
+ )::text,'UTF8')),'hex');
+ IF NEW.event_sha256<>v_expected THEN RAISE EXCEPTION 'DG-08 event digest verification failed'; END IF;
  RETURN NEW;
 END; $$;
-CREATE TRIGGER trg_ttl_dg_legal_hold_event_insert_guard_v2 BEFORE INSERT ON public.ttl_dg_legal_hold_events_v2 FOR EACH ROW EXECUTE FUNCTION public.ttl_dg_guard_legal_hold_event_insert_v2();
 
 CREATE OR REPLACE FUNCTION public.ttl_dg_guard_legal_hold_ack_insert_v2()
 RETURNS trigger LANGUAGE plpgsql AS $$

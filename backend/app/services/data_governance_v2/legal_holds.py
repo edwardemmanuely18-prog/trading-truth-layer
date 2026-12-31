@@ -23,9 +23,13 @@ def _event(db: Session, *, workspace_id: int, hold_id: str, actor_user_id: int, 
       {"w":workspace_id,"h":UUID(hold_id)}).mappings().first()
     seq = int(last["sequence_number"])+1 if last else 1
     previous = str(last["event_sha256"]) if last else None
-    body={"workspace_id":workspace_id,"hold_id":hold_id,"sequence_number":seq,"event_type":event_type,
-          "actor_user_id":actor_user_id,"event_payload":payload,"previous_event_sha256":previous}
-    digest=_digest(body)
+    digest = db.execute(text("""SELECT encode(sha256(convert_to(jsonb_build_object(
+      'workspace_id',:w,'hold_id',:h::text,'sequence_number',:s,'event_type',:t,
+      'actor_user_id',:a,'event_payload',CAST(:p AS jsonb),'previous_event_sha256',:prev
+    )::text,'UTF8')),'hex')"""), {
+      "w":workspace_id,"h":hold_id,"s":seq,"t":event_type,"a":actor_user_id,
+      "p":json.dumps(payload),"prev":previous
+    }).scalar()
     row=db.execute(text("""INSERT INTO public.ttl_dg_legal_hold_events_v2
       (workspace_id,hold_id,sequence_number,event_type,actor_user_id,event_payload,previous_event_sha256,event_sha256)
       VALUES (:w,:h,:s,:t,:a,CAST(:p AS jsonb),:prev,:hash) RETURNING event_id::text,event_type,sequence_number,event_sha256,created_at"""),
