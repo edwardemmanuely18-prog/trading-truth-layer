@@ -29,6 +29,7 @@ from typing import Any
 import httpx
 
 from ttl_ibkr_bridge_paths import find_ibkr_python_client, get_profile_path
+from ttl_ibkr_bridge_security import get_secure_keyring
 
 
 LOG = logging.getLogger("ttl_ibkr_bridge")
@@ -72,7 +73,7 @@ def _config_path() -> Path:
 def _stored_pairing_token(connection_id: str) -> str:
     """Read a connection credential from the operating-system credential store."""
     try:
-        import keyring
+        keyring = get_secure_keyring()
         return str(keyring.get_password("com.tradingtruthlayer.ibkrbridge", connection_id) or "").strip()
     except Exception as exc:
         raise BridgeConfigurationError(
@@ -113,7 +114,7 @@ def load_config(path: Path | None = None) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise BridgeConfigurationError("The TTL IBKR Bridge configuration is invalid.")
 
-    required_strings = ("bridge_endpoint", "pairing_token", "connection_id")
+    required_strings = ("bridge_endpoint", "connection_id")
     for field in required_strings:
         if not isinstance(data.get(field), str) or not data[field].strip():
             raise BridgeConfigurationError(f"The bridge configuration is missing {field}.")

@@ -13,6 +13,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from ttl_ibkr_bridge import BridgeConfigurationError, TTLIBKRBridge, load_config
 from ttl_ibkr_bridge_paths import find_ibkr_python_client, get_profile_path
+from ttl_ibkr_bridge_security import get_secure_keyring
 
 LOG = logging.getLogger("ttl_ibkr_bridge")
 KEYRING_SERVICE = "com.tradingtruthlayer.ibkrbridge"
@@ -139,8 +140,10 @@ class TTLIBKRDesktopApp:
             token = str(parsed["pairing_token"])
             connection_id = str(parsed["connection_id"])
             try:
-                import keyring
+                keyring = get_secure_keyring()
                 keyring.set_password(KEYRING_SERVICE, connection_id, token)
+                if keyring.get_password(KEYRING_SERVICE, connection_id) != token:
+                    raise RuntimeError("The operating-system credential store did not confirm the saved credential.")
             except Exception as exc:
                 raise BridgeConfigurationError(
                     "Windows Credential Manager or macOS Keychain is unavailable. The connection credential was not saved."

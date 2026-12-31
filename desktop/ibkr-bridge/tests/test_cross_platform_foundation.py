@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 
 from ttl_ibkr_bridge_paths import find_ibkr_python_client, get_user_data_dir
+from ttl_ibkr_bridge_security import get_secure_keyring
 
 
 class BridgePathTests(unittest.TestCase):
@@ -42,6 +43,37 @@ class BridgePathTests(unittest.TestCase):
             (root / "ibapi" / "client.py").write_text("# partial", encoding="utf-8")
             self.assertIsNone(find_ibkr_python_client(root))
 
+
+    def test_secure_keyring_accepts_windows_credential_manager_backend(self):
+        class WinVaultKeyring:
+            __module__ = "keyring.backends.Windows"
+            priority = 1
+        class FakeKeyring:
+            @staticmethod
+            def get_keyring():
+                return WinVaultKeyring()
+        self.assertIs(get_secure_keyring(system="Windows", keyring_module=FakeKeyring), FakeKeyring)
+
+    def test_secure_keyring_accepts_macos_keychain_backend(self):
+        class Keyring:
+            __module__ = "keyring.backends.macOS"
+            priority = 1
+        class FakeKeyring:
+            @staticmethod
+            def get_keyring():
+                return Keyring()
+        self.assertIs(get_secure_keyring(system="Darwin", keyring_module=FakeKeyring), FakeKeyring)
+
+    def test_secure_keyring_rejects_plaintext_fallback(self):
+        class PlaintextKeyring:
+            __module__ = "keyring.backends.fail"
+            priority = 1
+        class FakeKeyring:
+            @staticmethod
+            def get_keyring():
+                return PlaintextKeyring()
+        with self.assertRaises(RuntimeError):
+            get_secure_keyring(system="Windows", keyring_module=FakeKeyring)
 
 if __name__ == "__main__":
     unittest.main()
