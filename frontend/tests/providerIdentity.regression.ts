@@ -1,6 +1,4 @@
 import {
-  AmbiguousProviderIdentityError,
-  UnknownProviderIdentityError,
   getCanonicalTargetProviders,
   getProviderEngineFromIdentity,
   getLegacyCompatibilityProviders,
