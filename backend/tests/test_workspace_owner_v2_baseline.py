@@ -113,6 +113,7 @@ def test_pre_subscription_owner_baseline_receives_governance_administer_without_
     assert ("claim_operations", "verify") not in access.elevated_actions
     assert ("claim_operations", "publish") not in access.elevated_actions
     assert ("claim_operations", "lock") not in access.elevated_actions
+    assert WORKSPACE_SETTINGS_MANAGE not in access.capabilities
 
 
 def test_owner_v2_governance_administer_is_limited_to_active_designated_owner():
