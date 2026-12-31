@@ -56,6 +56,9 @@ from app.services.provider_connections.service import (
     ProviderConnectionsService,
     provider_connections_service,
 )
+from app.services.provider_connections.validation_evidence import (
+    register_successful_provider_connection_validation,
+)
 from app.services.provider_connections.notifications import (
     publish_provider_connection_sync_notification,
 )
@@ -741,138 +744,6 @@ def get_provider_enrollment(
         )
     except ProviderEnrollmentError as exc:
         raise _provider_enrollment_error(exc) from None
-
-
-@router.post(
-    "/enrollments/{enrollment_id}/reconcile-authentication-evidence",
-    dependencies=[
-        Depends(_require_workspace_operator),
-        Depends(_DESKTOP_ENGINE_MANAGE),
-    ],
-    summary="Reconcile canonical authentication evidence for a completed OAuth enrollment",
-)
-@with_workspace_rls_context
-def reconcile_provider_enrollment_authentication_evidence(
-    workspace_id: int,
-    enrollment_id: str,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-    _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.verify.manage")),
-):
-    """Materialize the recorded OAuth authorization as canonical evidence.
-
-    This action is idempotent and does not issue new provider credentials,
-    change authorization state, create a second Provider Connection, or
-    bypass the Evidence Registry's governance and capacity checks.
-    """
-    _require_provider_enrollment_enabled()
-    try:
-        enrollment = provider_enrollment_service.get_enrollment(
-            db,
-            workspace_id=int(workspace_id),
-            enrollment_id=str(enrollment_id),
-        )
-        ensure_acquisition_engine_entitlement(
-            db,
-            workspace_id=int(workspace_id),
-            engine_key="desktop_trading",
-            provider_code=str(enrollment.get("provider_key") or ""),
-        )
-        result = provider_enrollment_service.reconcile_completed_enrollment_authentication_evidence(
-            db,
-            workspace_id=int(workspace_id),
-            enrollment_id=str(enrollment_id),
-            user_id=int(current_user.id),
-        )
-        db.commit()
-        return result
-    except ProviderEnrollmentError as exc:
-        db.rollback()
-        raise _provider_enrollment_error(exc) from None
-    except EntitlementError as exc:
-        db.rollback()
-        raise HTTPException(status_code=403, detail=str(exc)) from None
-    except Exception:
-        db.rollback()
-        raise
-
-
-@router.post(
-    "/connections/{connection_id}/reconcile-authentication-evidence",
-    dependencies=[
-        Depends(_require_workspace_operator),
-        Depends(_DESKTOP_ENGINE_MANAGE),
-    ],
-    summary="Reconcile canonical authentication evidence for a Provider Connection",
-)
-@with_workspace_rls_context
-def reconcile_connection_authentication_evidence(
-    workspace_id: int,
-    connection_id: str,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-    _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.verify.manage")),
-):
-    """Repair a missing OAuth evidence projection from its persisted binding."""
-    _require_provider_enrollment_enabled()
-    try:
-        from app.models.provider_enrollment import ProviderConnectionAccountBindingModel
-
-        binding = (
-            db.query(ProviderConnectionAccountBindingModel)
-            .filter(
-                ProviderConnectionAccountBindingModel.workspace_id == int(workspace_id),
-                ProviderConnectionAccountBindingModel.provider_connection_id == str(connection_id),
-            )
-            .first()
-        )
-        if binding is None:
-            raise HTTPException(
-                status_code=404,
-                detail={
-                    "code": "provider_connection_enrollment_binding_not_found",
-                    "message": "No provider-enrollment account binding exists for this connection.",
-                },
-            )
-        enrollment = provider_enrollment_service.get_enrollment(
-            db,
-            workspace_id=int(workspace_id),
-            enrollment_id=str(binding.enrollment_id),
-        )
-        if str(enrollment.get("provider_key") or "").lower() != "ctrader":
-            raise HTTPException(
-                status_code=409,
-                detail={
-                    "code": "provider_connection_reconciliation_not_supported",
-                    "message": "This reconciliation action is currently available for completed cTrader OAuth connections.",
-                },
-            )
-        ensure_acquisition_engine_entitlement(
-            db,
-            workspace_id=int(workspace_id),
-            engine_key="desktop_trading",
-            provider_code="ctrader",
-        )
-        result = provider_enrollment_service.reconcile_completed_enrollment_authentication_evidence(
-            db,
-            workspace_id=int(workspace_id),
-            enrollment_id=str(binding.enrollment_id),
-            user_id=int(current_user.id),
-        )
-        db.commit()
-        return result
-    except ProviderEnrollmentError as exc:
-        db.rollback()
-        raise _provider_enrollment_error(exc) from None
-    except EntitlementError as exc:
-        db.rollback()
-        raise HTTPException(status_code=403, detail=str(exc)) from None
-    except HTTPException:
-        db.rollback()
-        raise
-    except Exception:
-        db.rollback()
-        raise
 
 
 @router.post(
@@ -2401,39 +2272,66 @@ def verify_provider_connection(
             "gateway",
             "gateway_trading_engine",
         }:
-
-            return service.verify_gateway_connection(
+            verification_result = service.verify_gateway_connection(
                 workspace_id=workspace_id,
                 connection_id=connection_id,
             )
-
-        if engine in {
+        elif engine in {
             "desktop",
             "desktop_trading_engine",
         }:
-
-            return service.verify_desktop_connection(
+            verification_result = service.verify_desktop_connection(
                 workspace_id=workspace_id,
                 connection_id=connection_id,
             )
-
-        if engine in {
+        elif engine in {
             "financial",
             "financial_engine",
         }:
-
-            return service.verify_financial_connection(
+            verification_result = service.verify_financial_connection(
                 workspace_id=workspace_id,
                 connection_id=connection_id,
             )
+        else:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "Unsupported provider connection engine: "
+                    f"{engine or 'unknown'}"
+                ),
+            )
 
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                "Unsupported provider connection engine: "
-                f"{engine or 'unknown'}"
-            ),
-        )
+        # A successful provider-native validation must immediately project its
+        # credential-free authentication proof into the canonical Evidence
+        # Registry. Claim verification must not depend on a manual reconciliation
+        # action or on a later synchronization run.
+        try:
+            evidence_projection = register_successful_provider_connection_validation(
+                db,
+                workspace_id=int(workspace_id),
+                connection_id=str(connection_id),
+                validation_result=verification_result,
+            )
+            if evidence_projection.get("status") == "registered":
+                db.commit()
+        except Exception as exc:
+            db.rollback()
+            _LOGGER.exception(
+                "Provider validation succeeded but canonical authentication evidence projection failed: workspace_id=%s connection_id=%s",
+                int(workspace_id),
+                str(connection_id),
+            )
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "code": "provider_validation_evidence_projection_failed",
+                    "message": "Provider validation completed, but its canonical authentication evidence could not be persisted. Claim verification remains blocked until the evidence projection succeeds.",
+                },
+            ) from exc
+
+        if isinstance(verification_result, dict):
+            verification_result["validation_evidence"] = evidence_projection
+        return verification_result
 
     except CTraderReauthorizationRequired as exc:
         raise HTTPException(
