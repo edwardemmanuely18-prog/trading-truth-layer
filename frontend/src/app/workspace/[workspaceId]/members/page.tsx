@@ -70,10 +70,55 @@ function formatDate(value: string | null | undefined, timezone: string, locale: 
   return Number.isNaN(date.getTime()) ? "—" : formatWorkspaceDateTime(date, timezone, { dateStyle: "medium", timeStyle: "short" }, locale, dateFormat);
 }
 
+function humanizeGovernanceValue(value: unknown) {
+  return String(value ?? "")
+    .replace(/[_-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
+function governanceDomainLabel(domain: unknown) {
+  const match = TTL_DOMAINS.find((item) => item.key === String(domain ?? ""));
+  return match?.label || humanizeGovernanceValue(domain) || "Workspace";
+}
+
+function assignmentTitle(assignment: any) {
+  const baseline = String(assignment?.baseline_code || "").toLowerCase();
+  if (baseline === "workspace_owner_v1" || baseline === "workspace_owner_v2") return "Workspace Owner access";
+  if (baseline === "customer_pre_subscription_v2") return "Customer access baseline";
+  const profileName = String(assignment?.profile?.profile_name || "").trim();
+  if (profileName) return profileName.replace(/\s+V\d+$/i, "");
+  if (assignment?.assignment_source === "profile") return "Access profile assignment";
+  if (assignment?.assignment_source === "manual") return "Manual access assignment";
+  return "Access assignment";
+}
+
+function assignmentDescription(assignment: any) {
+  const baseline = String(assignment?.baseline_code || "").toLowerCase();
+  if (baseline === "workspace_owner_v1" || baseline === "workspace_owner_v2") {
+    return "Canonical workspace owner access with workspace-wide operational permissions. Elevated actions remain separately governed.";
+  }
+  if (baseline === "customer_pre_subscription_v2") {
+    return "Customer access baseline. Subscription entitlements and workflow permissions remain independently enforced.";
+  }
+  if (assignment?.profile?.profile_name) {
+    const version = assignment.profile.version_number;
+    return version ? `Access is based on the published ${assignment.profile.profile_name} profile, version ${version}.` : `Access is based on the published ${assignment.profile.profile_name} profile.`;
+  }
+  return String(assignment?.reason || "").trim();
+}
+
 function scopeDescription(scope: any) {
-  if (!scope) return "Workspace";
-  if (scope.scope_kind === "workspace") return scope.domain ? `Workspace · ${scope.domain.replace(/_/g, " ")}` : "Workspace";
-  return `${scope.scope_kind} · ${scope.resource_kind || "resource"} ${scope.resource_id || ""}`.trim();
+  if (!scope) return "Workspace-wide scope";
+  if (scope.scope_kind === "workspace") {
+    return scope.domain ? `Workspace · ${governanceDomainLabel(scope.domain)}` : "Workspace-wide scope";
+  }
+  const kind = humanizeGovernanceValue(scope.scope_kind);
+  const resourceKind = humanizeGovernanceValue(scope.resource_kind || "resource");
+  return scope.resource_id
+    ? `${kind} · ${resourceKind} ${scope.resource_id}`
+    : `${kind} · ${resourceKind}`;
 }
 
 function WorkspaceMembersPageContent() {
@@ -996,18 +1041,99 @@ function WorkspaceMembersPageContent() {
                   ))}
                 </div>
                 {memberHistory.lifecycle_markers?.latest_reason ? <p className="mt-3 text-sm text-slate-600"><span className="font-medium">Latest lifecycle reason:</span> {memberHistory.lifecycle_markers.latest_reason}</p> : null}
-                <div className="mt-4 space-y-3">
-                  {(memberHistory.access_assignment_versions || []).length === 0 ? <div className="rounded-xl bg-slate-50 p-4 text-sm text-slate-500">No access assignment history is recorded for this membership.</div> : memberHistory.access_assignment_versions.map((assignment: any) => (
-                    <article key={assignment.assignment_id} className="rounded-xl border border-slate-200 p-4">
-                      <div className="flex flex-wrap items-center justify-between gap-2"><div className="font-semibold">Access assignment</div><StatusPill value={assignment.assignment_status || "unknown"} /></div>
-                      <div className="mt-1 text-xs text-slate-500">Created {formatDate(assignment.created_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)} · Actor #{assignment.created_by_user_id ?? "—"} · {assignment.assignment_source || "manual"}</div>
-                      {assignment.reason ? <p className="mt-2 text-sm text-slate-600">{assignment.reason}</p> : null}
-                      <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{Object.entries(assignment.configured_domain_access || assignment.domain_access || {}).map(([domain, level]) => (
-                        <div key={domain} className="flex items-center justify-between rounded-lg bg-slate-50 px-3 py-2 text-xs"><span className="text-slate-600">{String(domain).replace(/_/g, " ")}</span><span className="font-medium">{DOMAIN_ACCESS_LEVEL_LABELS[level as AdministrationV2AccessLevel] || String(level)}</span></div>
-                      ))}</div>
-                      {(assignment.elevated_permissions || []).length ? <div className="mt-3 space-y-1 text-xs">{assignment.elevated_permissions.map((item: any) => <div key={item.id} className="flex flex-wrap items-center gap-2"><span className="font-medium">{item.domain} · {item.action}</span><StatusPill value={item.status} /><span className="text-slate-500">{item.reason}</span></div>)}</div> : null}
-                    </article>
-                  ))}
+                <div className="mt-5 space-y-4">
+                  {(memberHistory.access_assignment_versions || []).length === 0 ? (
+                    <div className="rounded-xl bg-slate-50 p-4 text-sm text-slate-500">No access assignment history is recorded for this membership.</div>
+                  ) : memberHistory.access_assignment_versions.map((assignment: any) => {
+                    const elevatedRequests = assignment.elevated_permissions || [];
+                    const pendingRequests = elevatedRequests.filter((item: any) => item.status === "pending_approval");
+                    const description = assignmentDescription(assignment);
+                    return (
+                      <article key={assignment.assignment_id} className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
+                        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 bg-slate-50/70 px-4 py-4">
+                          <div className="min-w-0">
+                            <h3 className="font-semibold text-slate-900">{assignmentTitle(assignment)}</h3>
+                            <p className="mt-1 text-xs text-slate-500">
+                              {assignment.profile?.profile_name ? "Published access profile" : assignment.baseline_code ? "Canonical access baseline" : humanizeGovernanceValue(assignment.assignment_source || "Manual assignment")}
+                              {assignment.profile?.version_number ? ` · Version ${assignment.profile.version_number}` : ""}
+                            </p>
+                          </div>
+                          <StatusPill value={assignment.assignment_status || "unknown"} />
+                        </div>
+                        <div className="space-y-4 p-4">
+                          <div className="grid gap-3 sm:grid-cols-2">
+                            <div className="rounded-xl border border-slate-100 px-3 py-2.5">
+                              <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Created</div>
+                              <div className="mt-1 text-sm font-medium text-slate-800">{formatDate(assignment.created_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)}</div>
+                            </div>
+                            <div className="rounded-xl border border-slate-100 px-3 py-2.5">
+                              <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Access source</div>
+                              <div className="mt-1 text-sm font-medium text-slate-800">{assignment.profile?.profile_name || (assignment.baseline_code ? "TTL-managed baseline" : humanizeGovernanceValue(assignment.assignment_source || "Manual"))}</div>
+                            </div>
+                          </div>
+                          {description ? <p className="text-sm leading-6 text-slate-600">{description}</p> : null}
+                          <div>
+                            <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Workspace domain access</div>
+                            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                              {Object.entries(assignment.configured_domain_access || assignment.domain_access || {}).map(([domain, level]) => (
+                                <div key={domain} className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2.5 text-xs">
+                                  <span className="text-slate-600">{governanceDomainLabel(domain)}</span>
+                                  <span className="font-semibold text-slate-800">{DOMAIN_ACCESS_LEVEL_LABELS[level as AdministrationV2AccessLevel] || humanizeGovernanceValue(level)}</span>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                          {elevatedRequests.length ? (
+                            <section className="space-y-3 border-t border-slate-100 pt-4">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div>
+                                  <h4 className="font-semibold text-slate-900">Elevated permission requests</h4>
+                                  <p className="mt-0.5 text-xs text-slate-500">These permissions are separate from base domain access.</p>
+                                </div>
+                                {pendingRequests.length ? (
+                                  <span className="inline-flex rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-800">
+                                    {pendingRequests.length} awaiting approval
+                                  </span>
+                                ) : null}
+                              </div>
+                              <div className="grid gap-3 lg:grid-cols-2">
+                                {elevatedRequests.map((item: any) => {
+                                  const actionLabel = getElevatedPermissionLabel(item.domain, item.action);
+                                  const domainLabel = governanceDomainLabel(item.domain);
+                                  return (
+                                    <article key={item.id} className="rounded-xl border border-slate-200 bg-white p-3.5">
+                                      <div className="flex flex-wrap items-start justify-between gap-2">
+                                        <div>
+                                          <div className="font-semibold text-slate-900">{domainLabel} · {actionLabel}</div>
+                                          <div className="mt-1 text-xs text-slate-500">{scopeDescription(item.scope)}</div>
+                                        </div>
+                                        <StatusPill value={item.status || "unknown"} />
+                                      </div>
+                                      <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                                        <div className="rounded-lg bg-slate-50 px-3 py-2">
+                                          <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Requested</div>
+                                          <div className="mt-1 text-xs font-medium text-slate-800">{formatDate(item.requested_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)}</div>
+                                        </div>
+                                        {item.effective_at ? (
+                                          <div className="rounded-lg bg-slate-50 px-3 py-2">
+                                            <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Effective</div>
+                                            <div className="mt-1 text-xs font-medium text-slate-800">{formatDate(item.effective_at, workspaceTimezone, workspaceLocale, workspaceDateFormat)}</div>
+                                          </div>
+                                        ) : null}
+                                      </div>
+                                      {item.reason ? <div className="mt-3"><div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Justification</div><p className="mt-1 text-sm leading-5 text-slate-600">{item.reason}</p></div> : null}
+                                      {item.decision_reason ? <div className="mt-3 rounded-lg border border-emerald-100 bg-emerald-50/50 p-3"><div className="text-[10px] font-semibold uppercase tracking-wide text-slate-600">Decision notes</div><p className="mt-1 text-sm leading-5 text-slate-700">{item.decision_reason}</p></div> : null}
+                                      {item.revocation_reason ? <div className="mt-3 rounded-lg border border-rose-100 bg-rose-50/50 p-3"><div className="text-[10px] font-semibold uppercase tracking-wide text-rose-700">Revocation notes</div><p className="mt-1 text-sm leading-5 text-rose-800">{item.revocation_reason}</p></div> : null}
+                                    </article>
+                                  );
+                                })}
+                              </div>
+                            </section>
+                          ) : null}
+                        </div>
+                      </article>
+                    );
+                  })}
                 </div>
                 {memberHistory.event_log_available === false ? <p className="mt-4 rounded-lg bg-amber-50 p-3 text-xs text-amber-800">{memberHistory.event_log_note || "Detailed audit-event browsing is not available in this batch. The assignment versions and lifecycle markers shown above are retained."}</p> : null}
               </>
