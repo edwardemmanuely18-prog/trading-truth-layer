@@ -133,7 +133,7 @@ def test_exact_version_read_rejects_digest_and_byte_length_mismatch():
         _verify_exact_object(store, corrupt)
 
     overlong = dict(ref, length=len(original) - 1)
-    with pytest.raises(Exception, match="byte-length"):
+    with pytest.raises(ValueError, match="read budget exceeded"):
         _verify_exact_object(store, overlong)
 
 
