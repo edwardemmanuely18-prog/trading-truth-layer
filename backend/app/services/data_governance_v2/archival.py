@@ -14,7 +14,7 @@ from typing import Any
 from uuid import UUID, uuid5, NAMESPACE_URL
 
 from sqlalchemy import text
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.services.artifact_integrity_v2.canonical import canonical_json_bytes
@@ -359,9 +359,9 @@ def create_record_archive(
                    })
             db.commit()
             archive = dict(inserted)
-        except IntegrityError as exc:
+        except SQLAlchemyError as exc:
             db.rollback()
-            raise ArchiveConflict("An archive with this record/evaluation identity already exists or a database guard rejected it.") from exc
+            raise ArchiveConflict("An archive with this record/evaluation identity already exists or a database authority guard rejected it.") from exc
     else:
         archive = dict(existing)
         if (
@@ -531,50 +531,56 @@ def create_record_archive(
             status = "ARCHIVED_UNVERIFIED"
             event_type = "INVENTORY_RECONCILED"
         verified_at = datetime.now(timezone.utc) if status == "VERIFIED" else None
-        db.execute(text("""
-            UPDATE public.ttl_dg_archives_v2
-            SET archive_status=:status,
-                archive_manifest_artifact_id=:manifest_id,
-                archive_manifest_artifact_version=:manifest_version,
-                archive_manifest_sha256=:manifest_sha,
-                archive_manifest_registered_at=clock_timestamp(),
-                last_inventory_run_id=:inventory_id,
-                inventory_consistency=:consistency,
-                verified_at=:verified_at,
-                updated_by_user_id=:actor,
-                updated_at=clock_timestamp(),
-                version=version+1
-            WHERE workspace_id=:w AND archive_id=:archive_id
-        """), {
-            "status": status, "manifest_id": result.artifact_id,
-            "manifest_version": result.artifact_version, "manifest_sha": result.manifest_sha256,
-            "inventory_id": inventory.inventory_run_id, "consistency": inventory.inventory_consistency,
-            "verified_at": verified_at, "actor": actor_user_id,
-            "w": workspace_id, "archive_id": archive_id,
-        })
-        _event(
-            db, workspace_id=workspace_id, archive_id=archive_id, actor_user_id=actor_user_id,
-            event_type=event_type,
-            payload={
-                "archive_manifest_artifact_id": str(result.artifact_id),
-                "archive_manifest_artifact_version": int(result.artifact_version),
-                "archive_manifest_sha256": result.manifest_sha256,
-                "inventory_run_id": str(inventory.inventory_run_id),
-                "inventory_consistency": inventory.inventory_consistency,
-                "inventory_object_count": int(inventory.object_count),
-                "inventory_consistency_guarantees": {
-                    "stable_snapshot": inventory.inventory_consistency == "STABLE",
-                    "provider_retention_locked": inventory.provider_retention_locked,
-                    "all_versions": inventory.provider_includes_all_versions,
-                    "delete_markers": inventory.provider_includes_delete_markers,
+        try:
+            db.execute(text("""
+                UPDATE public.ttl_dg_archives_v2
+                SET archive_status=:status,
+                    archive_manifest_artifact_id=:manifest_id,
+                    archive_manifest_artifact_version=:manifest_version,
+                    archive_manifest_sha256=:manifest_sha,
+                    archive_manifest_registered_at=clock_timestamp(),
+                    last_inventory_run_id=:inventory_id,
+                    inventory_consistency=:consistency,
+                    verified_at=:verified_at,
+                    updated_by_user_id=:actor,
+                    updated_at=clock_timestamp(),
+                    version=version+1
+                WHERE workspace_id=:w AND archive_id=:archive_id
+            """), {
+                "status": status, "manifest_id": result.artifact_id,
+                "manifest_version": result.artifact_version, "manifest_sha": result.manifest_sha256,
+                "inventory_id": inventory.inventory_run_id, "consistency": inventory.inventory_consistency,
+                "verified_at": verified_at, "actor": actor_user_id,
+                "w": workspace_id, "archive_id": archive_id,
+            })
+            _event(
+                db, workspace_id=workspace_id, archive_id=archive_id, actor_user_id=actor_user_id,
+                event_type=event_type,
+                payload={
+                    "archive_manifest_artifact_id": str(result.artifact_id),
+                    "archive_manifest_artifact_version": int(result.artifact_version),
+                    "archive_manifest_sha256": result.manifest_sha256,
+                    "inventory_run_id": str(inventory.inventory_run_id),
+                    "inventory_consistency": inventory.inventory_consistency,
+                    "inventory_object_count": int(inventory.object_count),
+                    "inventory_consistency_guarantees": {
+                        "stable_snapshot": inventory.inventory_consistency == "STABLE",
+                        "provider_retention_locked": inventory.provider_retention_locked,
+                        "all_versions": inventory.provider_includes_all_versions,
+                        "delete_markers": inventory.provider_includes_delete_markers,
+                    },
+                    "expected_object_versions": len(required),
+                    "exact_object_versions_found": exact_versions_found,
+                    "exact_object_metadata_verified": exact_metadata_verified,
+                    "archive_status": status,
                 },
-                "expected_object_versions": len(required),
-                "exact_object_versions_found": exact_versions_found,
-                "exact_object_metadata_verified": exact_metadata_verified,
-                "archive_status": status,
-            },
-        )
-        db.commit()
+            )
+            db.commit()
+        except SQLAlchemyError as exc:
+            db.rollback()
+            raise ArchiveConflict(
+                "The archive state transition was rejected by the current retention, legal-hold, or inventory authority."
+            ) from exc
         archive = db.execute(text("""
             SELECT * FROM public.ttl_dg_archives_v2
             WHERE workspace_id=:w AND archive_id=:a
@@ -622,7 +628,7 @@ def list_record_archives(
     total = db.execute(text(f"SELECT count(*) FROM public.ttl_dg_archives_v2 WHERE {clause}"), params).scalar()
     rows = db.execute(text(f"""
         SELECT archive_id::text,record_type_code,source_relation,
-               encode(digest(convert_to(source_record_key,'UTF8'),'sha256'),'hex') AS source_record_key_sha256,
+               encode(sha256(convert_to(source_record_key,'UTF8')),'hex') AS source_record_key_sha256,
                evaluation_id::text,evaluation_sha256,source_artifact_id::text,source_artifact_version,
                source_content_sha256,archive_status,archive_manifest_artifact_id::text,
                archive_manifest_artifact_version,archive_manifest_sha256,inventory_consistency,
