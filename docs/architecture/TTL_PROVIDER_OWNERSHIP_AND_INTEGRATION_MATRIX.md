@@ -2,7 +2,7 @@
 ## LPC-01 supporting decision record
 
 - Status: Proposed target ownership
-- Date: 2027-01-01
+- Date: 2026-12-31
 - Scope: The 15 planned providers across TTL's three evidence acquisition engines
 
 This matrix is the target architecture. An integration mode marked "candidate" must be confirmed against the customer's product edition, vendor agreement, deployed version, API entitlement, regional availability and network topology. A generic transport adapter or an application-discovery plugin does not establish a completed provider integration.
