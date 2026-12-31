@@ -24,7 +24,7 @@ class BridgePathTests(unittest.TestCase):
             profile.write_text("{}", encoding="utf-8")
             self.assertEqual(
                 resolve_launch_config(None, frozen=True, executable=executable),
-                profile,
+                profile.resolve(),
             )
 
     def test_source_desktop_auto_imports_adjacent_connection_profile(self):
