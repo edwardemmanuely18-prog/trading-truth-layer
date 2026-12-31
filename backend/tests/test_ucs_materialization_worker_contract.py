@@ -265,9 +265,10 @@ class UCSMaterializationWorkerContractTests(unittest.TestCase):
         for forbidden in ("db.delete(", "db.add(", "transition_snapshot_request(", "append_snapshot_revision("):
             self.assertNotIn(forbidden, drain)
         self.assertIn("drain_materialization_executor(timeout_seconds=20)", main)
+        shutdown_start = main.index('@app.on_event("shutdown")')
         self.assertLess(
             main.index("drain_materialization_executor(timeout_seconds=20)"),
-            main.index("stop_embedded_billing_processor(app)", main.index("@app.on_event(\"shutdown\")"),
+            main.index("stop_embedded_billing_processor(app)", shutdown_start),
         )
 
     def test_local_executor_submission_is_tracked_and_rejected_during_shutdown(self) -> None:
