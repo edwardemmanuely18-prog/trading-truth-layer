@@ -207,11 +207,45 @@ def test_market_environment_mapping_excludes_shared_open_policy_relations():
     }
 
 
-def test_provider_reporting_is_deferred_until_durable_artifact_handoff_is_proven():
+def test_provider_reporting_maps_only_request_bound_aiv2_artifacts():
     mapping = _resolve("PROVIDER_REPORT")
-    assert mapping["mapping_status"] == "DEFERRED"
-    assert mapping["source_relations"] == []
-    assert "report_registry" in {x["relation_name"] for x in mapping["excluded_relations"]}
+    assert mapping["mapping_status"] == "PARTIAL_METADATA_ONLY"
+    assert mapping["binding_status"] == "MATCH"
+    assert mapping["activation_enabled"] is False
+
+    relations = _mapping_relations(mapping)
+    assert set(relations) == {
+        "ttl_artifact_integrity_records_v2",
+        "ttl_artifact_integrity_components_v2",
+        "ttl_artifact_integrity_events_v2",
+    }
+    root = relations["ttl_artifact_integrity_records_v2"]
+    assert root["role"] == "ROOT"
+    assert root["record_key"] == ["workspace_id", "artifact_id", "artifact_version"]
+    assert "producer_domain = PROVIDER_REPORTING" in root["scope_rule"]
+    assert "producer_kind = RAW_PROVIDER_REPORT" in root["scope_rule"]
+    assert "artifact_role = SOURCE_REPORT" in root["scope_rule"]
+    assert {"provider_id", "report_id", "manifest_sha256", "content_sha256"} <= set(root["projection_fields"])
+
+    components = relations["ttl_artifact_integrity_components_v2"]
+    events = relations["ttl_artifact_integrity_events_v2"]
+    assert components["role"] == "SUPPORT" and "workspace_id" in components["scope_rule"]
+    assert events["role"] == "SUPPORT" and "workspace_id" in events["scope_rule"]
+
+    excluded = {item["relation_name"] for item in mapping["excluded_relations"]}
+    assert "report_registry" in excluded
+    assert "ttl_artifact_integrity_records_v2.storage_key" in excluded
+    assert "ttl_artifact_integrity_records_v2.manifest_json" in excluded
+    assert "ttl_artifact_integrity_records_v2.producer_metadata_json" in excluded
+    assert "ttl_artifact_integrity_events_v2.event_payload_json" in excluded
+
+    projected = {field for item in relations.values() for field in item["projection_fields"]}
+    assert projected.isdisjoint({
+        "storage_key", "storage_version_id", "manifest_json",
+        "manifest_signature_base64", "signing_key_id",
+        "producer_metadata_json", "source_lineage_json",
+        "component_path", "metadata_json", "event_payload_json",
+    })
 
 
 def test_composite_relations_have_explicit_parent_or_composite_scope_rules():

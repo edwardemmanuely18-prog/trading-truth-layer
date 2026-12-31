@@ -580,21 +580,88 @@ _ADAPTER_CONTRACTS: dict[str, AdapterContract] = {
             "WORKSPACE provenance; PLATFORM and LEGACY_UNCLASSIFIED records are excluded.",
             "No shared/global Market Environment catalogue or observation relation is represented as tenant-owned.",
         ),
-    ),    "PROVIDER_REPORT": AdapterContract(
+    ),
+    "PROVIDER_REPORT": AdapterContract(
         "PROVIDER_REPORT", "provider_reporting_engine", "provider_report",
-        CONTRACT_VERSION, "DEFERRED", "UNRESOLVED",
-        "No durable Provider Reporting artifact relation is proven by the captured source. "
-        "The Provider Reporting raw-evidence adapter documents no Registry persistence at that boundary. "
-        "The generic report_registry relation is workspace-scoped but is not proven to be the Provider Reporting Engine artifact store.",
-        (),
+        CONTRACT_VERSION, "PARTIAL_METADATA_ONLY", "COMPOSITE_WORKSPACE_ARTIFACT_VERSION",
+        "The enforced Provider Reporting path registers immutable provider-report bytes through the "
+        "request-bound Artifact Integrity V2 bridge. This adapter inventories only those AIV2-backed "
+        "SOURCE_REPORT records. Legacy/disabled InMemoryArtifactStore requests are not represented, and "
+        "the generic Report Registry is not treated as Provider Reporting persistence.",
+        (
+            RelationContract(
+                "ttl_artifact_integrity_records_v2", "ROOT",
+                ("workspace_id", "artifact_id", "artifact_version"),
+                "workspace_id = authorized_workspace_id; producer_domain = PROVIDER_REPORTING, "
+                "producer_kind = RAW_PROVIDER_REPORT and artifact_role = SOURCE_REPORT. Only "
+                "request-bound AIV2 registrations in this workspace are included; legacy/disabled "
+                "in-memory report artifacts are outside this inventory.",
+                (
+                    "workspace_id", "artifact_id", "artifact_version", "registration_key",
+                    "producer_domain", "producer_kind", "producer_artifact_ref", "producer_version",
+                    "artifact_role", "classification", "byte_length", "content_sha256",
+                    "canonical_content_sha256", "manifest_schema_id", "manifest_schema_version",
+                    "manifest_sha256", "storage_provider", "storage_immutable", "created_at",
+                    "provider_id", "report_id",
+                ),
+                (
+                    "RLS enabled and forced",
+                    "Composite primary key: workspace_id + artifact_id + artifact_version",
+                    "Unique: workspace_id + registration_key",
+                    "AIV2 registration bridge: register_provider_report_artifact",
+                ),
+            ),
+            RelationContract(
+                "ttl_artifact_integrity_components_v2", "SUPPORT",
+                ("workspace_id", "artifact_id", "artifact_version", "component_id"),
+                "workspace_id = authorized_workspace_id; preserve the composite parent key "
+                "workspace_id + artifact_id + artifact_version and include only components whose "
+                "parent AIV2 record is a PROVIDER_REPORTING / RAW_PROVIDER_REPORT / SOURCE_REPORT.",
+                (
+                    "workspace_id", "artifact_id", "artifact_version", "component_id",
+                    "component_type", "ordinal", "byte_length", "media_type",
+                    "content_sha256", "canonical_sha256", "created_at",
+                ),
+                (
+                    "RLS enabled and forced",
+                    "Composite foreign key to ttl_artifact_integrity_records_v2",
+                ),
+            ),
+            RelationContract(
+                "ttl_artifact_integrity_events_v2", "SUPPORT",
+                ("event_id",),
+                "workspace_id = authorized_workspace_id; preserve the composite parent key "
+                "workspace_id + artifact_id + artifact_version and include only events whose "
+                "parent AIV2 record is a PROVIDER_REPORTING / RAW_PROVIDER_REPORT / SOURCE_REPORT.",
+                (
+                    "event_id", "workspace_id", "artifact_id", "artifact_version",
+                    "event_type", "event_sha256", "actor_user_id", "created_at",
+                ),
+                (
+                    "RLS enabled and forced",
+                    "Composite foreign key to ttl_artifact_integrity_records_v2",
+                    "Event payload JSON is excluded",
+                ),
+            ),
+        ),
         excluded_relations=(
-            ExcludedRelation("report_registry", "Workspace RLS exists, but the Provider Reporting Engine handoff to this generic registry is not established."),
-            ExcludedRelation("report_records", "Relation is absent in the inspected database inventory."),
-            ExcludedRelation("report_generations", "Relation is absent in the inspected database inventory."),
+            ExcludedRelation("report_registry", "Generic Report Registry is not the Provider Reporting Engine source-artifact persistence boundary."),
+            ExcludedRelation("ttl_artifact_integrity_records_v2.storage_key", "Provider object keys are not exposed through Data Governance source inventory."),
+            ExcludedRelation("ttl_artifact_integrity_records_v2.manifest_json", "Signed manifest payload is excluded; only schema identity and digest are projected."),
+            ExcludedRelation("ttl_artifact_integrity_records_v2.source_lineage_json", "Raw source lineage JSON is excluded from metadata-only acquisition."),
+            ExcludedRelation("ttl_artifact_integrity_records_v2.producer_metadata_json", "Only allowlisted provider_id and report_id values are extracted."),
+            ExcludedRelation("ttl_artifact_integrity_components_v2.component_path", "Storage/component paths are excluded."),
+            ExcludedRelation("ttl_artifact_integrity_components_v2.metadata_json", "Component metadata JSON is excluded."),
+            ExcludedRelation("ttl_artifact_integrity_events_v2.event_payload_json", "Event payload JSON is excluded."),
         ),
         safety_notes=(
-            "Do not enable an adapter until the durable artifact identity, storage pointer, report lineage, "
-            "Registry handoff and workspace ownership are traced end-to-end.",
+            "Only enforced requests carrying a request-bound Artifact Integrity V2 runtime produce inventory rows. "
+            "Legacy/disabled InMemoryArtifactStore artifacts are not claimed as durably retained.",
+            "Never expose storage_key, storage_version_id, manifest_json, manifest_signature_base64, "
+            "signing_key_id, producer_metadata_json, source_lineage_json, component_path, component metadata "
+            "or event payloads through this adapter.",
+            "This adapter is read-only metadata inventory. It does not download artifacts, mutate provider "
+            "Object Lock, change retention, execute archival, or perform disposition.",
         ),
     ),
     "PUBLIC_TRUST_RECORD": AdapterContract(
