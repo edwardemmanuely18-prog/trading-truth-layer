@@ -19,7 +19,7 @@ def _event(db: Session, *, workspace_id: int, hold_id: str, actor_user_id: int, 
     if parent is None:
         raise LegalHoldNotFound("Legal hold was not found in this workspace.")
     last = db.execute(text("""SELECT sequence_number,event_sha256 FROM public.ttl_dg_legal_hold_events_v2
-      WHERE workspace_id=:w AND hold_id=:h ORDER BY sequence_number DESC LIMIT 1 FOR UPDATE"""),
+      WHERE workspace_id=:w AND hold_id=:h ORDER BY sequence_number DESC LIMIT 1"""),
       {"w":workspace_id,"h":UUID(hold_id)}).mappings().first()
     seq = int(last["sequence_number"])+1 if last else 1
     previous = str(last["event_sha256"]) if last else None
