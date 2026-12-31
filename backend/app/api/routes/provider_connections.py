@@ -56,6 +56,9 @@ from app.services.provider_connections.service import (
     ProviderConnectionsService,
     provider_connections_service,
 )
+from app.services.provider_connections.validation_evidence import (
+    register_successful_provider_connection_validation,
+)
 from app.services.provider_connections.notifications import (
     publish_provider_connection_sync_notification,
 )
@@ -2401,39 +2404,66 @@ def verify_provider_connection(
             "gateway",
             "gateway_trading_engine",
         }:
-
-            return service.verify_gateway_connection(
+            verification_result = service.verify_gateway_connection(
                 workspace_id=workspace_id,
                 connection_id=connection_id,
             )
-
-        if engine in {
+        elif engine in {
             "desktop",
             "desktop_trading_engine",
         }:
-
-            return service.verify_desktop_connection(
+            verification_result = service.verify_desktop_connection(
                 workspace_id=workspace_id,
                 connection_id=connection_id,
             )
-
-        if engine in {
+        elif engine in {
             "financial",
             "financial_engine",
         }:
-
-            return service.verify_financial_connection(
+            verification_result = service.verify_financial_connection(
                 workspace_id=workspace_id,
                 connection_id=connection_id,
             )
+        else:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "Unsupported provider connection engine: "
+                    f"{engine or 'unknown'}"
+                ),
+            )
 
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                "Unsupported provider connection engine: "
-                f"{engine or 'unknown'}"
-            ),
-        )
+        # A successful provider-native validation must immediately project its
+        # credential-free authentication proof into the canonical Evidence
+        # Registry. Claim verification must not depend on a manual reconciliation
+        # action or on a later synchronization run.
+        try:
+            evidence_projection = register_successful_provider_connection_validation(
+                db,
+                workspace_id=int(workspace_id),
+                connection_id=str(connection_id),
+                validation_result=verification_result,
+            )
+            if evidence_projection.get("status") == "registered":
+                db.commit()
+        except Exception as exc:
+            db.rollback()
+            _LOGGER.exception(
+                "Provider validation succeeded but canonical authentication evidence projection failed: workspace_id=%s connection_id=%s",
+                int(workspace_id),
+                str(connection_id),
+            )
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "code": "provider_validation_evidence_projection_failed",
+                    "message": "Provider validation completed, but its canonical authentication evidence could not be persisted. Claim verification remains blocked until the evidence projection succeeds.",
+                },
+            ) from exc
+
+        if isinstance(verification_result, dict):
+            verification_result["validation_evidence"] = evidence_projection
+        return verification_result
 
     except CTraderReauthorizationRequired as exc:
         raise HTTPException(
