@@ -447,13 +447,13 @@ CREATE POLICY ttl_dg_archives_workspace_select_v2
 CREATE POLICY ttl_dg_archives_workspace_insert_v2
   ON public.ttl_dg_archives_v2 FOR INSERT TO ttl_app_runtime
   WITH CHECK(workspace_id=NULLIF(current_setting('ttl.workspace_id',true),'')::integer
-    AND requested_by_user_id=NULLIF(current_setting('ttl.user_id',true),'')
+    AND requested_by_user_id=NULLIF(current_setting('ttl.user_id',true),'')::integer
   );
 CREATE POLICY ttl_dg_archives_workspace_update_v2
   ON public.ttl_dg_archives_v2 FOR UPDATE TO ttl_app_runtime
   USING(workspace_id=NULLIF(current_setting('ttl.workspace_id',true),'')::integer)
   WITH CHECK(workspace_id=NULLIF(current_setting('ttl.workspace_id',true),'')::integer
-    AND updated_by_user_id=NULLIF(current_setting('ttl.user_id',true),'')
+    AND updated_by_user_id=NULLIF(current_setting('ttl.user_id',true),'')::integer
   );
 CREATE POLICY ttl_dg_archive_events_workspace_select_v2
   ON public.ttl_dg_archive_events_v2 FOR SELECT TO ttl_app_runtime
@@ -461,7 +461,7 @@ CREATE POLICY ttl_dg_archive_events_workspace_select_v2
 CREATE POLICY ttl_dg_archive_events_workspace_insert_v2
   ON public.ttl_dg_archive_events_v2 FOR INSERT TO ttl_app_runtime
   WITH CHECK(workspace_id=NULLIF(current_setting('ttl.workspace_id',true),'')::integer
-    AND actor_user_id=NULLIF(current_setting('ttl.user_id',true),'')
+    AND actor_user_id=NULLIF(current_setting('ttl.user_id',true),'')::integer
   );
 
 REVOKE ALL ON TABLE public.ttl_dg_archives_v2,public.ttl_dg_archive_events_v2 FROM PUBLIC,ttl_app_runtime;
