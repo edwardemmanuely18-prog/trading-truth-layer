@@ -173,6 +173,10 @@ function WorkspaceMembersPageContent() {
     [members, selectedUserId],
   );
 
+  const selectedMemberHasCanonicalOwnerBaseline = Boolean(
+    selectedMember?.access?.baseline_code &&
+    ["workspace_owner_v1", "workspace_owner_v2"].includes(selectedMember.access.baseline_code)
+  );
   const selectedMemberHasImmutableOwnerBaseline = Boolean(
     selectedMember?.access?.baseline_code &&
     ["workspace_owner_v1", "workspace_owner_v2", "customer_pre_subscription_v2"].includes(
@@ -195,11 +199,11 @@ function WorkspaceMembersPageContent() {
   const editElevatedActions = useMemo(
     () => (ELEVATED_PERMISSION_DOMAIN_ACTIONS[editElevatedDomain] as readonly AdministrationV2ElevatedAction[])
       .filter((action) => !(
-        selectedMemberHasImmutableOwnerBaseline &&
+        selectedMemberHasCanonicalOwnerBaseline &&
         editElevatedDomain === "administration" &&
         action === "administer"
       )),
-    [editElevatedDomain, selectedMemberHasImmutableOwnerBaseline],
+    [editElevatedDomain, selectedMemberHasCanonicalOwnerBaseline],
   );
   const editElevatedScopes = useMemo(() => {
     const byId = new Map<number, any>();
@@ -339,7 +343,7 @@ function WorkspaceMembersPageContent() {
   async function handleSaveMemberDomainAccess() {
     if (!workspaceId || !selectedMember || !canManage) return;
     if (selectedMemberHasImmutableOwnerBaseline) {
-      setEditAccessError(new Error("The canonical Workspace Owner access baseline is immutable. Request separate elevated permissions instead; the existing base-access assignment remains unchanged."));
+      setEditAccessError(new Error("The current system access baseline is immutable. Request eligible elevated permissions separately; the existing base-access assignment remains unchanged."));
       return;
     }
     const reason = editAccessReason.trim();
@@ -800,7 +804,7 @@ function WorkspaceMembersPageContent() {
                     <div className="font-semibold">Domain access configuration</div>
                     {selectedMemberHasImmutableOwnerBaseline ? (
                       <p className="mt-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs leading-5 text-slate-600">
-                        This canonical Workspace Owner baseline is immutable and cannot be replaced through ordinary member editing. Separate eligible elevated-permission requests remain available below and require an independent Workspace Administrator decision.
+                        This canonical system access baseline is immutable and cannot be replaced through ordinary member editing. Eligible elevated-permission requests remain available below and require an independent Workspace Administrator decision.
                       </p>
                     ) : null}
                     <p className="mt-1 text-xs text-slate-600">
