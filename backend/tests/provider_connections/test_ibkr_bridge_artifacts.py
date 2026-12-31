@@ -88,7 +88,8 @@ def _signing_report_bytes(*, digest=EXECUTABLE_DIGEST, release_tag=RELEASE_TAG):
     return json.dumps(report, separators=(",", ":")).encode("utf-8")
 
 
-def _release(*, digest=f"sha256:{EXECUTABLE_DIGEST}", size=len(EXECUTABLE), state="uploaded"):
+def _release(*, digest=f"sha256:{EXECUTABLE_DIGEST}", size=len(EXECUTABLE), state="uploaded", signing_report=None):
+    report_bytes = signing_report if signing_report is not None else _signing_report_bytes()
     return {
         "tag_name": RELEASE_TAG,
         "draft": False,
@@ -107,8 +108,8 @@ def _release(*, digest=f"sha256:{EXECUTABLE_DIGEST}", size=len(EXECUTABLE), stat
             {
                 "name": "signing-status.json",
                 "state": "uploaded",
-                "size": len(_signing_report_bytes()),
-                "digest": "sha256:" + sha256(_signing_report_bytes()).hexdigest(),
+                "size": len(report_bytes),
+                "digest": "sha256:" + sha256(report_bytes).hexdigest(),
                 "browser_download_url": (
                     "https://github.com/edwardemmanuely18-prog/trading-truth-layer/"
                     f"releases/download/{RELEASE_TAG}/signing-status.json"
@@ -178,7 +179,7 @@ def test_package_contains_only_portable_executable_and_connection_config(tmp_pat
 def test_release_download_rejects_signed_report_for_different_binary(tmp_path, monkeypatch):
     repository_root = _repository(tmp_path)
     bad_report = _signing_report_bytes(digest="0" * 64)
-    client = _Client(_release(), signing_report=bad_report)
+    client = _Client(_release(signing_report=bad_report), signing_report=bad_report)
     monkeypatch.setattr(artifacts.httpx, "Client", lambda **_kwargs: client)
     artifacts._download_release_asset_cached.cache_clear()
 
@@ -192,7 +193,8 @@ def test_release_download_rejects_unsigned_status_report(tmp_path, monkeypatch):
     repository_root = _repository(tmp_path)
     report = json.loads(_signing_report_bytes())
     report["status"] = "unsigned"
-    client = _Client(_release(), signing_report=json.dumps(report).encode("utf-8"))
+    bad_report = json.dumps(report).encode("utf-8")
+    client = _Client(_release(signing_report=bad_report), signing_report=bad_report)
     monkeypatch.setattr(artifacts.httpx, "Client", lambda **_kwargs: client)
     artifacts._download_release_asset_cached.cache_clear()
 
@@ -227,7 +229,7 @@ def test_release_download_is_cached_for_repeated_connection_packages(tmp_path, m
     ("release", "final_url", "expected_message"),
     [
         (_release(digest="sha256:invalid"), None, "SHA-256 release digest"),
-        (_release(digest=f"sha256:{'0' * 64}"), None, "SHA-256 integrity check"),
+        (_release(digest=f"sha256:{'0' * 64}"), None, "signed-build report does not verify"),
         (_release(state="starter"), None, "incomplete"),
         (_release(), "http://release-assets.githubusercontent.com/asset", "untrusted host"),
         (_release(size=100_000_001), None, "incomplete"),
