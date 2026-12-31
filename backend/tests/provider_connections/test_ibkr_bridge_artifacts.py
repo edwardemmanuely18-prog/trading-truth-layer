@@ -354,3 +354,22 @@ def test_powershell_launcher_does_not_change_or_bypass_windows_security_policy()
     assert "UNBLOCK-FILE" not in upper
     assert "EXECUTIONPOLICY BYPASS" not in upper
     assert "$CHECKONLY" in upper
+
+
+def test_source_package_readme_requires_official_ibkr_api_source(tmp_path):
+    package = artifacts.build_ibkr_bridge_source_package(
+        repository_root=_source_repository(tmp_path),
+        bridge_config=_config(),
+        readme="Install the official IBKR TWS API Python source before launching.",
+    )
+    with ZipFile(BytesIO(package)) as archive:
+        readme = archive.read("TTL IBKR Bridge/README.txt").decode("utf-8")
+    assert "official IBKR" in readme
+    assert "TWS API" in readme
+
+
+def test_source_package_does_not_pin_unofficial_pypi_ibapi(tmp_path):
+    requirements = (
+        _source_repository(tmp_path) / "desktop" / "ibkr-bridge" / "requirements.txt"
+    ).read_text(encoding="utf-8")
+    assert "ibapi==" not in requirements.lower()

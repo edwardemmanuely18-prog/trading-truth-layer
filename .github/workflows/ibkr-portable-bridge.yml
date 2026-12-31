@@ -26,22 +26,31 @@ jobs:
   windows-source-pilot:
     name: PowerShell source-pilot smoke test
     runs-on: windows-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        python-version: ["3.12"]
     steps:
       - name: Check out source
         uses: actions/checkout@v4
-      - name: Set up Python
+      - name: Set up Python 3.12
         uses: actions/setup-python@v6
         with:
-          python-version: ${{ matrix.python-version }}
+          python-version: "3.12"
           cache: pip
           cache-dependency-path: desktop/ibkr-bridge/requirements.txt
       - name: Compile bridge and bundled canonical adapter
         shell: pwsh
         run: python -m compileall -q desktop/ibkr-bridge
+      - name: Create local IBKR SDK fixture for launcher validation
+        shell: pwsh
+        working-directory: desktop/ibkr-bridge
+        run: |
+          New-Item -ItemType Directory -Force -Path "ibkr-pythonclient-test\ibapi" | Out-Null
+          @'
+          from setuptools import setup
+          setup(name="ibapi", version="1051.1", packages=["ibapi"])
+          '@ | Set-Content -LiteralPath "ibkr-pythonclient-test\setup.py" -Encoding UTF8
+          "class EClient: pass" | Set-Content -LiteralPath "ibkr-pythonclient-test\ibapi\client.py" -Encoding UTF8
+          "class Contract: pass" | Set-Content -LiteralPath "ibkr-pythonclient-test\ibapi\contract.py" -Encoding UTF8
+          "class EWrapper: pass" | Set-Content -LiteralPath "ibkr-pythonclient-test\ibapi\wrapper.py" -Encoding UTF8
+          "" | Set-Content -LiteralPath "ibkr-pythonclient-test\ibapi\__init__.py" -Encoding UTF8
       - name: Validate PowerShell-launched source runtime
         shell: pwsh
         working-directory: desktop/ibkr-bridge
@@ -59,6 +68,9 @@ jobs:
           $fixtureJson = $fixture | ConvertTo-Json -Depth 5
           [IO.File]::WriteAllText((Join-Path (Get-Location) "config.json"), $fixtureJson, [Text.UTF8Encoding]::new($false))
           try {
-            & .\Start-TTL-IBKR-Bridge.ps1 -CheckOnly
+            & .\Start-TTL-IBKR-Bridge.ps1 -IbkrPythonClientPath ".\ibkr-pythonclient-test" -CheckOnly
             if ($LASTEXITCODE -ne 0) { throw "Source-pilot check returned exit code $LASTEXITCODE." }
-          } finally { Remove-Item -LiteralPath "config.json" -Force -ErrorAction SilentlyContinue }
+          } finally {
+            Remove-Item -LiteralPath "config.json" -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath "ibkr-pythonclient-test" -Recurse -Force -ErrorAction SilentlyContinue
+          }
