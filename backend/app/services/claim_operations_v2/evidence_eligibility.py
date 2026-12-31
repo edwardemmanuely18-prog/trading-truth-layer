@@ -497,6 +497,7 @@ class ClaimEvidenceEligibilityResolver:
         requirement_profile: Any | None = None,
         temporal_scope: Mapping[str, Any] | None = None,
         progress_callback: Callable[[Mapping[str, Any]], None] | None = None,
+        release_unmapped_evidence: bool = False,
     ) -> ClaimEvidenceEligibilityResult:
         """Resolve already-registered evidence to a claim and its detail contract.
 
@@ -519,6 +520,11 @@ class ClaimEvidenceEligibilityResolver:
 
         envelope = self._normalize_registry_context(registry_context)
         evidence_map = envelope["evidence"]
+        if release_unmapped_evidence and isinstance(registry_context, dict):
+            # The background executor owns this request-scoped envelope. Point
+            # the original context at the normalized collections so drained
+            # references are actually released even when aliases were merged.
+            registry_context["evidence"] = evidence_map
         normalized_temporal_scope = (
             dict(temporal_scope) if isinstance(temporal_scope, Mapping) else None
         )
@@ -631,11 +637,37 @@ class ClaimEvidenceEligibilityResolver:
                     evidence_items.append((collection_key, obj, is_projection_wrapper))
             evidence_items.sort(key=lambda item: item[2])
         else:
-            evidence_items = (
-                (collection_key, obj, False)
-                for collection_key, objects in evidence_map.items()
-                for obj in objects
-            )
+            def iter_registry_evidence_items():
+                for collection_key, objects in evidence_map.items():
+                    if release_unmapped_evidence and isinstance(objects, list):
+                        # The eligibility result retains every mapped object in
+                        # claim_evidence / eligible_evidence / excluded_evidence.
+                        # Unmapped objects have no downstream engine consumer, so
+                        # release their raw canonical/provenance payloads now.
+                        for index in range(len(objects)):
+                            obj = objects[index]
+                            if obj is None:
+                                continue
+                            try:
+                                yield collection_key, obj, False
+                            finally:
+                                objects[index] = None
+                    else:
+                        for obj in objects:
+                            yield collection_key, obj, False
+            evidence_items = iter_registry_evidence_items()
+
+        if claim_type is ClaimType.DUE_DILIGENCE and release_unmapped_evidence:
+            def drain_due_diligence_items():
+                for index in range(len(evidence_items)):
+                    item = evidence_items[index]
+                    if item is None:
+                        continue
+                    try:
+                        yield item
+                    finally:
+                        evidence_items[index] = None
+            evidence_items = drain_due_diligence_items()
 
         indexed_native_registry_object_ids: set[str] = set()
         processed_evidence_items = 0
