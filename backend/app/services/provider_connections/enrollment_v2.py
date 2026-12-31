@@ -1178,7 +1178,6 @@ class ProviderEnrollmentService:
             "permissions": scopes,
             "provider_reference": authorization_id,
             "provider_reference_type": "ttl_authorization_record_id",
-            "native_identifier": authorization_id,
             "provider_authorization_id": authorization_id,
             "provider_enrollment_id": enrollment_id_value,
             "provider_connection_id": connection_id,
