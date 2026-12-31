@@ -14,7 +14,7 @@ from datetime import date, datetime, timedelta
 import calendar
 import hashlib
 import math
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 from app.services.source_native_contract_v2 import (
     CONTRACT_VERSION,
@@ -496,6 +496,7 @@ class ClaimEvidenceEligibilityResolver:
         registry_context: Any,
         requirement_profile: Any | None = None,
         temporal_scope: Mapping[str, Any] | None = None,
+        progress_callback: Callable[[Mapping[str, Any]], None] | None = None,
     ) -> ClaimEvidenceEligibilityResult:
         """Resolve already-registered evidence to a claim and its detail contract.
 
@@ -603,33 +604,82 @@ class ClaimEvidenceEligibilityResolver:
         # when neither canonical Registry field is available.
         projection_wrapper_ids: set[str] = set()
         projection_identity_field_counts = projection_alias_diagnostics["projection_identity_field_counts"]
-        evidence_items: list[tuple[str, Any, bool]] = []
-        for collection_key, objects in evidence_map.items():
-            for obj in objects:
-                is_projection_wrapper = self._is_due_diligence_registry_projection(
-                    obj, claim_type=claim_type
-                )
-                if is_projection_wrapper:
-                    projection_alias_diagnostics["projection_wrappers_seen"] += 1
-                    for identity_field, projection_identity in self._registry_identity_candidates_for_alias(obj):
-                        projection_wrapper_ids.add(projection_identity)
-                        projection_identity_field_counts[identity_field] = (
-                            projection_identity_field_counts.get(identity_field, 0) + 1
-                        )
-                        if len(projection_alias_diagnostics["projection_identity_fingerprint_samples"]) < 5:
-                            projection_alias_diagnostics["projection_identity_fingerprint_samples"].append({
-                                "field": identity_field,
-                                "fingerprint": hashlib.sha256(projection_identity.encode("utf-8")).hexdigest()[:12],
-                                "length": len(projection_identity),
-                            })
-                evidence_items.append((collection_key, obj, is_projection_wrapper))
-        # Stable sort ensures native Registry objects are assessed before their
-        # generic EVIDENCE_RECORD aliases, regardless of input mapping order.
-        evidence_items.sort(key=lambda item: item[2])
+        total_evidence_items = sum(len(objects or ()) for objects in evidence_map.values())
+        if claim_type is ClaimType.DUE_DILIGENCE:
+            # Due Diligence requires a two-pass identity join so native objects
+            # are assessed before EVIDENCE_RECORD wrappers. Preserve that path.
+            evidence_items: Sequence[tuple[str, Any, bool]] = []
+            evidence_items = []
+            for collection_key, objects in evidence_map.items():
+                for obj in objects:
+                    is_projection_wrapper = self._is_due_diligence_registry_projection(
+                        obj, claim_type=claim_type
+                    )
+                    if is_projection_wrapper:
+                        projection_alias_diagnostics["projection_wrappers_seen"] += 1
+                        for identity_field, projection_identity in self._registry_identity_candidates_for_alias(obj):
+                            projection_wrapper_ids.add(projection_identity)
+                            projection_identity_field_counts[identity_field] = (
+                                projection_identity_field_counts.get(identity_field, 0) + 1
+                            )
+                            if len(projection_alias_diagnostics["projection_identity_fingerprint_samples"]) < 5:
+                                projection_alias_diagnostics["projection_identity_fingerprint_samples"].append({
+                                    "field": identity_field,
+                                    "fingerprint": hashlib.sha256(projection_identity.encode("utf-8")).hexdigest()[:12],
+                                    "length": len(projection_identity),
+                                })
+                    evidence_items.append((collection_key, obj, is_projection_wrapper))
+            evidence_items.sort(key=lambda item: item[2])
+        else:
+            evidence_items = (
+                (collection_key, obj, False)
+                for collection_key, objects in evidence_map.items()
+                for obj in objects
+            )
 
         indexed_native_registry_object_ids: set[str] = set()
+        processed_evidence_items = 0
 
         for collection_key, obj, is_projection_wrapper in evidence_items:
+                processed_evidence_items += 1
+                if progress_callback is not None and processed_evidence_items % 128 == 0:
+                    memory = None
+                    try:
+                        from .memory_telemetry import process_memory_snapshot
+                        memory = process_memory_snapshot()
+                    except Exception:
+                        memory = None
+                    message = (
+                        f"Evidence Eligibility evaluating {processed_evidence_items} "
+                        f"of {total_evidence_items} Registry records"
+                    )
+                    progress_percent = min(
+                        24,
+                        17 + int(7 * processed_evidence_items / max(total_evidence_items, 1)),
+                    )
+                    event = {
+                        "status": "RUNNING",
+                        "phase": "eligibility",
+                        "progress_percent": progress_percent,
+                        "stage_index": 4,
+                        "stage_count": 13,
+                        "stage": message,
+                    }
+                    if memory is not None:
+                        event["memory"] = memory
+                    try:
+                        progress_callback(event)
+                    except Exception:
+                        pass
+                    print(
+                        "[UCS DEBUG][ELIGIBILITY][MEMORY_CHECKPOINT]",
+                        {
+                            "processed": processed_evidence_items,
+                            "total": total_evidence_items,
+                            "memory": memory,
+                        },
+                        flush=True,
+                    )
                 raw_type = self._evidence_type(obj)
                 raw_type_key = self._normalize_token(raw_type)
                 if raw_type_key:
@@ -3254,12 +3304,20 @@ class ClaimEvidenceEligibilityResolver:
         for key, values in evidence.items():
             raw_key = cls._normalize_token(key).lower()
             collection_key = SEMANTIC_COLLECTION_ALIASES.get(raw_key, raw_key)
-            bucket = normalized_evidence.setdefault(collection_key, [])
-            bucket.extend(tuple(values or ()))
+            if values is None:
+                continue
+            sequence = values if isinstance(values, (list, tuple)) else (values,)
+            bucket = normalized_evidence.get(collection_key)
+            if bucket is None:
+                bucket = values if isinstance(values, list) else list(sequence)
+                normalized_evidence[collection_key] = bucket
+            elif bucket is not sequence:
+                bucket.extend(sequence)
 
-        envelope["evidence"] = {
-            key: tuple(values) for key, values in normalized_evidence.items()
-        }
+        # This is an internal read-only working view. Retain a single list
+        # container per normalized class instead of copying every collection
+        # into an additional tuple-of-references.
+        envelope["evidence"] = normalized_evidence
         envelope["metadata"] = dict(envelope.get("metadata") or {})
         return envelope
 
