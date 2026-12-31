@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
 
+from ttl_ibkr_bridge import BridgeConfigurationError, TTLIBKRBridge, load_config
 from ttl_ibkr_bridge_paths import find_ibkr_python_client, get_user_data_dir
 from ttl_ibkr_bridge_security import get_secure_keyring
 
@@ -43,6 +45,92 @@ class BridgePathTests(unittest.TestCase):
             (root / "ibapi" / "client.py").write_text("# partial", encoding="utf-8")
             self.assertIsNone(find_ibkr_python_client(root))
 
+
+
+    def test_ibkr_sdk_rejects_each_missing_core_module(self):
+        for missing in ("client.py", "contract.py", "wrapper.py"):
+            with self.subTest(missing=missing), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp) / "pythonclient"
+                package = root / "ibapi"
+                package.mkdir(parents=True)
+                for name in ("client.py", "contract.py", "wrapper.py"):
+                    if name != missing:
+                        (package / name).write_text("# SDK fixture", encoding="utf-8")
+                self.assertIsNone(find_ibkr_python_client(root))
+
+    def test_ibkr_sdk_accepts_direct_ibapi_package_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            package = Path(tmp) / "ibapi"
+            package.mkdir()
+            for name in ("client.py", "contract.py", "wrapper.py"):
+                (package / name).write_text("# SDK fixture", encoding="utf-8")
+            self.assertEqual(find_ibkr_python_client(package), package.parent.resolve())
+
+    def test_bridge_config_accepts_paper_as_demo_environment(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "connection.json"
+            path.write_text(json.dumps({
+                "bridge_endpoint": "https://ttl.example/api/evidence-acquisition/ibkr-bridge",
+                "pairing_token": "test-pairing-credential-that-is-long-enough",
+                "workspace_id": 42,
+                "connection_id": "workspace-42:ibkr-paper",
+                "environment": "paper",
+                "local_port": 4002,
+                "client_id": 1,
+                "connection_name": "IBKR Paper",
+            }), encoding="utf-8")
+            config = load_config(path)
+            self.assertEqual(config["environment"], "demo")
+            self.assertEqual(config["workspace_id"], 42)
+            self.assertEqual(config["local_port"], 4002)
+
+    def test_bridge_config_rejects_non_https_endpoint(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "connection.json"
+            path.write_text(json.dumps({
+                "bridge_endpoint": "http://ttl.example/ibkr-bridge",
+                "pairing_token": "test-pairing-credential-that-is-long-enough",
+                "workspace_id": 42,
+                "connection_id": "workspace-42:ibkr-paper",
+                "environment": "paper",
+            }), encoding="utf-8")
+            with self.assertRaisesRegex(BridgeConfigurationError, "must use HTTPS"):
+                load_config(path)
+
+    def test_bridge_health_is_read_only_without_connecting(self):
+        bridge = TTLIBKRBridge({
+            "bridge_endpoint": "https://ttl.example/api/evidence-acquisition/ibkr-bridge",
+            "pairing_token": "test-pairing-credential-that-is-long-enough",
+            "workspace_id": 42,
+            "connection_id": "workspace-42:ibkr-paper",
+            "environment": "demo",
+            "local_port": 4002,
+            "client_id": 1,
+            "connection_name": "IBKR Paper",
+        })
+        self.addCleanup(bridge.http.close)
+        self.assertEqual(bridge._execute({"operation": "health"}), {
+            "connected": False,
+            "account_count": 0,
+            "local_api_port": 4002,
+        })
+
+    def test_bridge_rejects_order_modification_commands(self):
+        bridge = TTLIBKRBridge({
+            "bridge_endpoint": "https://ttl.example/api/evidence-acquisition/ibkr-bridge",
+            "pairing_token": "test-pairing-credential-that-is-long-enough",
+            "workspace_id": 42,
+            "connection_id": "workspace-42:ibkr-paper",
+            "environment": "demo",
+            "local_port": 4002,
+            "client_id": 1,
+            "connection_name": "IBKR Paper",
+        })
+        self.addCleanup(bridge.http.close)
+        for operation in ("place_order", "modify_order", "cancel_order"):
+            with self.subTest(operation=operation):
+                with self.assertRaisesRegex(RuntimeError, "unsupported IBKR bridge command"):
+                    bridge._execute({"operation": operation, "payload": {}})
 
     def test_secure_keyring_accepts_windows_credential_manager_backend(self):
         class WinVaultKeyring:
