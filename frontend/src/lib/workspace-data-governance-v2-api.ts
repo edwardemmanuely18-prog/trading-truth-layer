@@ -559,3 +559,51 @@ export function getDataGovernanceRetentionEvaluationHistory(
     { cache: "no-store" },
   );
 }
+
+
+export type DataGovernanceLegalHold = {
+  hold_id: string; workspace_id: number; hold_reference: string; title: string;
+  scope_kind: "WORKSPACE" | "RECORD_FAMILY" | "EXACT_RECORD";
+  record_type_code: string | null; source_relation: string | null; source_record_key: string | null;
+  legal_basis_type: "LAW" | "REGULATION" | "COURT_ORDER" | "CONTRACT" | "INSTITUTIONAL_POLICY" | "OTHER";
+  legal_basis_reference: string; legal_basis_description: string | null; rationale: string;
+  status: "DRAFT" | "PENDING_APPROVAL" | "APPROVED" | "ACTIVE" | "RELEASE_PENDING" | "RELEASED" | "REJECTED";
+  created_by_user_id: number; submitted_by_user_id: number | null; approved_by_user_id: number | null;
+  activated_by_user_id: number | null; release_requested_by_user_id: number | null; released_by_user_id: number | null;
+  version: number; created_at: string; events?: Array<Record<string, unknown>>; acknowledgements?: Array<Record<string, unknown>>;
+};
+export type DataGovernanceLegalHoldCreate = {
+  hold_reference: string; title: string; scope_kind: DataGovernanceLegalHold["scope_kind"];
+  record_type_code?: string | null; source_relation?: string | null; source_record_key?: string | null;
+  legal_basis_type: DataGovernanceLegalHold["legal_basis_type"]; legal_basis_reference: string;
+  legal_basis_description?: string | null; rationale: string;
+};
+export function getDataGovernanceLegalHolds(workspaceId: number, status?: string): Promise<{
+  workspace_id: number; items: DataGovernanceLegalHold[];
+  pagination: DataGovernanceRetentionEvaluationPage["pagination"];
+}> {
+  const params = new URLSearchParams({ page_size: "50", offset: "0" });
+  if (status) params.set("status", status);
+  return apiFetch("/workspaces/" + workspaceId + "/settings/v2/data-governance/legal-holds?" + params.toString(), { cache: "no-store" });
+}
+export function createDataGovernanceLegalHold(workspaceId: number, payload: DataGovernanceLegalHoldCreate): Promise<DataGovernanceLegalHold> {
+  return apiFetch("/workspaces/" + workspaceId + "/settings/v2/data-governance/legal-holds", { method: "POST", body: JSON.stringify(payload) });
+}
+export function getDataGovernanceLegalHold(workspaceId: number, holdId: string): Promise<DataGovernanceLegalHold> {
+  return apiFetch("/workspaces/" + workspaceId + "/settings/v2/data-governance/legal-holds/" + encodeURIComponent(holdId), { cache: "no-store" });
+}
+export function transitionDataGovernanceLegalHold(
+  workspaceId: number, holdId: string,
+  action: "submit" | "approve" | "activate" | "request-release" | "release", reason: string,
+): Promise<DataGovernanceLegalHold> {
+  return apiFetch("/workspaces/" + workspaceId + "/settings/v2/data-governance/legal-holds/" + encodeURIComponent(holdId) + "/" + action, {
+    method: "POST", body: JSON.stringify({ reason }),
+  });
+}
+export function acknowledgeDataGovernanceLegalHold(
+  workspaceId: number, holdId: string, acknowledgementRole: "CUSTODIAN" | "RECORD_OWNER", acknowledgementText: string,
+): Promise<Record<string, unknown>> {
+  return apiFetch("/workspaces/" + workspaceId + "/settings/v2/data-governance/legal-holds/" + encodeURIComponent(holdId) + "/acknowledgements", {
+    method: "POST", body: JSON.stringify({ acknowledgement_role: acknowledgementRole, acknowledgement_text: acknowledgementText }),
+  });
+}
