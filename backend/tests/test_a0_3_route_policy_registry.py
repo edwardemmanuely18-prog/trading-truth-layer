@@ -55,7 +55,7 @@ def test_route_policy_registry_is_unique_and_bound_to_inventory():
     assert inventory_policy_ids == set(ROUTE_POLICY_REGISTRY)
     assert all_bound == inventory_policy_route_ids
     shared_provider_policy = get_route_policy("workspace.provider_connections.verify.manage")
-    assert len(shared_provider_policy.route_ids) == 18
+    assert len(shared_provider_policy.route_ids) == 16
     assert set(shared_provider_policy.route_ids) == {
         row["route_id"] for row in ROUTE_INVENTORY
         if row.get("policy_id") == "workspace.provider_connections.verify.manage"
@@ -141,7 +141,7 @@ def test_registry_inventory_covers_every_registered_endpoint_and_records_securit
     assert any(row.get("endpoint") == "reconcile_authority_approver_authorization" for row in iis_rows)
     route_ids = [row["route_id"] for row in ROUTE_INVENTORY]
     assert len(route_ids) == len(set(route_ids))
-    assert sum(row["coverage_status"] == "v2_route_policy_registry" for row in ROUTE_INVENTORY) == 200
+    assert sum(row["coverage_status"] == "v2_route_policy_registry" for row in ROUTE_INVENTORY) == 198
     dashboard_v2_rows = [row for row in ROUTE_INVENTORY if row.get("route_id") == "GET|/api/workspaces/{workspace_id}/dashboard/v2/overview|app.api.routes.dashboard_v2.get_institutional_overview_v2"]
     assert len(dashboard_v2_rows) == 1
     assert dashboard_v2_rows[0]["policy_id"] == "workspace.dashboard.read"
@@ -441,7 +441,7 @@ def test_live_fastapi_route_graph_matches_the_source_controlled_inventory():
     assert len(report.duplicate_method_paths) == 4  # physical legacy collisions remain visible
     assert len(report.legacy_duplicate_exemptions) == 4
     assert report.unresolved_duplicate_method_paths == ()
-    assert report.policy_enforced_route_count == 200
+    assert report.policy_enforced_route_count == 198
     # Four cTrader OAuth operations share their existing policy; the two IIS
     # report operations remain independently measured as capability-alias routes.
     # These coverage counters do not imply authorization readiness.
@@ -477,12 +477,12 @@ def test_reconciled_inventory_preserves_retired_v1_routes_and_adds_live_routes()
     assert payload["schema_version"] == 2
     assert payload["route_registration_count"] == len(payload["routes"])
     assert payload["unique_method_path_count"] == len({(row["method"], row["path"]) for row in payload["routes"]})
-    assert payload["retired_route_count"] == 41
-    assert len(payload["retired_routes"]) == 41
+    assert payload["retired_route_count"] == 43
+    assert len(payload["retired_routes"]) == 43
     active_ids = {row["route_id"] for row in payload["routes"]}
     retired_ids = {row["route_id"] for row in payload["retired_routes"]}
     assert len(active_ids) == len(payload["routes"])
-    assert len(retired_ids) == 41
+    assert len(retired_ids) == 43
     assert not (active_ids & retired_ids)
     assert sum(row["module"] == "app.api.routes.billing" for row in payload["retired_routes"]) == 15
     import_center_v1_ids = {
@@ -705,9 +705,17 @@ def test_iis_handlers_attach_the_predeclared_operation_capability_aliases():
             assert "Depends(_IIS_BASE_ACCESS)" in rendered, (row["endpoint"], rendered)
 
 
-def test_reconciled_route_registry_remains_covered_but_not_authorization_ready():
+def test_manual_provider_authentication_reconciliation_routes_are_removed():
     from app.main import app
-    from app.services.authorization_v2.route_coverage_validator import validate_route_coverage
+    from app.services.authorization_v2.route_coverage_validator import (
+        collect_fastapi_route_records,
+        validate_route_coverage,
+    )
+    live_routes = collect_fastapi_route_records(app)
+    assert not any(
+        "reconcile-authentication-evidence" in str(route.get("path") or "")
+        for route in live_routes
+    )
     report = validate_route_coverage(app)
     assert report.coverage_complete
     assert report.missing_from_inventory == ()
@@ -723,7 +731,7 @@ def test_provider_connections_operations_are_policy_bound_and_deletion_is_govern
         row for row in ROUTE_INVENTORY
         if row.get("module") == "app.api.routes.provider_connections"
     ]
-    assert len(provider_rows) == 33
+    assert len(provider_rows) == 31
     assert all(row["policy_id"] for row in provider_rows)
     assert all(row["coverage_status"] == "v2_route_policy_registry" for row in provider_rows)
     assert len({row["policy_id"] for row in provider_rows}) == 15
@@ -964,8 +972,8 @@ def test_feedback_centre_routes_are_feature_gated_and_inventoried():
     assert len(notification_routes) == 2
     assert {row["method"] for row in notification_routes} == {"GET", "PATCH"}
     assert {row["authorization_scope"] for row in notification_routes} == {"platform_feedback_triage_grant"}
-    assert inventory["route_registration_count"] == 802
-    assert inventory["unique_method_path_count"] == 798
+    assert inventory["route_registration_count"] == 800
+    assert inventory["unique_method_path_count"] == 796
 
 
 def test_fc_p06_product_improvement_routes_are_submitter_or_grant_scoped():
@@ -984,8 +992,8 @@ def test_fc_p06_product_improvement_routes_are_submitter_or_grant_scoped():
     assert next(row for row in staff if row["method"] == "GET")["authorization_scope"] == "platform_feedback_investigate_grant"
     assert all(row["authorization_scope"] == "platform_feedback_investigate_grant+platform_feedback_manage_grant"
                for row in staff if row["method"] == "POST")
-    assert inventory["route_registration_count"] == 802
-    assert inventory["unique_method_path_count"] == 798
+    assert inventory["route_registration_count"] == 800
+    assert inventory["unique_method_path_count"] == 796
 
 
 def test_ptl_private_report_distribution_routes_keep_workspace_and_bearer_boundaries():
@@ -1109,9 +1117,9 @@ def test_mt5_bridge_inventory_tracks_the_live_connection_scoped_authentication_b
     )
     assert history["added_active_routes"] == [route_id]
     assert len(history["retired_active_routes"]) == 14
-    assert payload["route_registration_count"] == 802
-    assert payload["unique_method_path_count"] == 798
-    assert payload["retired_route_count"] == 41
+    assert payload["route_registration_count"] == 800
+    assert payload["unique_method_path_count"] == 796
+    assert payload["retired_route_count"] == 43
 
 
 def test_ptl_recipient_documentary_evidence_routes_reuse_existing_policies():
@@ -1155,8 +1163,8 @@ def test_ptl_recipient_documentary_evidence_routes_reuse_existing_policies():
     assert "get_ptl_artifact_integrity_runtime" in by_endpoint["download_ptl_recipient_identity_document"]["dependencies"]
     assert "get_ptl_artifact_integrity_runtime" in by_endpoint["post_ptl_recipient_registration_verify_documentary"]["dependencies"]
     assert inventory["router_registration_count"] == 66
-    assert inventory["route_registration_count"] == 802
-    assert inventory["unique_method_path_count"] == 798
+    assert inventory["route_registration_count"] == 800
+    assert inventory["unique_method_path_count"] == 796
 
 
 def test_ibkr_bridge_inventory_tracks_the_live_connection_scoped_authentication_boundary():
@@ -1185,9 +1193,9 @@ def test_ibkr_bridge_inventory_tracks_the_live_connection_scoped_authentication_
     assert history["added_active_routes"] == [route_id]
     assert history["retired_active_routes"] == []
     assert payload["router_registration_count"] == 66
-    assert payload["route_registration_count"] == 802
-    assert payload["unique_method_path_count"] == 798
-    assert payload["retired_route_count"] == 41
+    assert payload["route_registration_count"] == 800
+    assert payload["unique_method_path_count"] == 796
+    assert payload["retired_route_count"] == 43
 
     assert not [
         item for item in payload["routes"]
@@ -1199,51 +1207,16 @@ def test_ibkr_bridge_inventory_tracks_the_live_connection_scoped_authentication_
     ]) == 2
 
 
-def test_provider_connections_authentication_evidence_reconciliation_routes_reuse_verify_policy():
+def test_provider_connections_authentication_evidence_reconciliation_routes_are_retired():
+    import json
+    payload_path = BACKEND_ROOT / "app/services/authorization_v2/route_policy_inventory.json"
+    payload = json.loads(payload_path.read_text(encoding="utf-8"))
     expected = {
         "POST|/api/workspaces/{workspace_id}/provider-connections/enrollments/{enrollment_id}/reconcile-authentication-evidence|app.api.routes.provider_connections.reconcile_provider_enrollment_authentication_evidence",
         "POST|/api/workspaces/{workspace_id}/provider-connections/connections/{connection_id}/reconcile-authentication-evidence|app.api.routes.provider_connections.reconcile_connection_authentication_evidence",
     }
-    rows = {
-        row["route_id"]: row
-        for row in ROUTE_INVENTORY
-        if row.get("route_id") in expected
-    }
-    assert set(rows) == expected
-
-    policy_id = "workspace.provider_connections.verify.manage"
-    policy = get_route_policy(policy_id)
-    assert set(expected).issubset(set(policy.route_ids))
-    assert len(policy.route_ids) == 18
-
-    for route_id, row in rows.items():
-        assert row["method"] == "POST"
-        assert row["module"] == "app.api.routes.provider_connections"
-        assert row["policy_id"] == policy_id
-        assert row["required_domain"] == "evidence_acquisition"
-        assert row["minimum_level"] == "operating"
-        assert row["security_class"] == "workspace_user"
-        assert row["authorization_scope"] == "workspace"
-        assert row["coverage_status"] == "v2_route_policy_registry"
-        assert {
-            "_require_workspace_operator",
-            "_DESKTOP_ENGINE_MANAGE",
-            f"require_route_policy({policy_id})",
-        }.issubset(set(row["dependencies"]))
-        assert "no new permission grant" in row["review_note"].lower()
-
-    payload_path = BACKEND_ROOT / "app/services/authorization_v2/route_policy_inventory.json"
-    payload = json.loads(payload_path.read_text(encoding="utf-8"))
-    assert payload["router_registration_count"] == 66
-    assert payload["route_registration_count"] == 802
-    assert payload["unique_method_path_count"] == 798
-    reconciliation = next(
-        item for item in reversed(payload["reconciliation_history"])
-        if item.get("change") == "dg08_route_inventory_and_provider_authentication_reconciliation"
-    )
-    assert set(expected).issubset(set(reconciliation["added_active_routes"]))
-    assert reconciliation["router_registration_count"] == 66
-    assert reconciliation["route_registration_count"] == 802
-    assert reconciliation["unique_method_path_count"] == 798
-    assert reconciliation["policy_bindings"]["reconcile_connection_authentication_evidence"]["policy_id"] == policy_id
-    assert reconciliation["policy_bindings"]["reconcile_provider_enrollment_authentication_evidence"]["policy_id"] == policy_id
+    assert not any("reconcile-authentication-evidence" in str(row.get("path") or "") for row in ROUTE_INVENTORY)
+    retired_ids = {row["route_id"] for row in payload["retired_routes"]}
+    assert expected.issubset(retired_ids)
+    assert payload["route_registration_count"] == 800
+    assert payload["unique_method_path_count"] == 796
