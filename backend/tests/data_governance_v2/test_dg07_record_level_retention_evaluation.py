@@ -86,6 +86,7 @@ class CaseLifecycleDb:
             "lifecycle_id": lifecycle_id,
             "lifecycle_type": "CLOSURE" if event_type == "CASE_CLOSED" else "REOPENING",
             "event_type": event_type,
+            "lifecycle_event_sequence": 1,
             "lifecycle_event_id": lifecycle_event_id,
             "lifecycle_case_event_id": case_event_id,
             "lifecycle_case_event_hash": case_event_hash,
@@ -110,7 +111,7 @@ class CaseLifecycleDb:
             "payload_json": {
                 "lifecycle_id": lifecycle_id,
                 "lifecycle_type": "CLOSURE" if event_type == "CASE_CLOSED" else "REOPENING",
-                "event_sequence": 17,
+                "event_sequence": 1,
                 "lifecycle_event_id": lifecycle_event_id,
                 "lifecycle_event_sha256": calculated_lifecycle_hash,
                 "event_type": event_type,
