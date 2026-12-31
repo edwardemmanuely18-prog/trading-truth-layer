@@ -164,6 +164,66 @@ class ClaimMaterializationMemoryReleaseTests(unittest.TestCase):
             "Integrity scan data must be summarized before the normalized Registry projection is released.",
         )
 
+    def test_background_enrichment_is_in_place_and_caches_shared_registry_rows(self) -> None:
+        source = MATERIALIZER_PATH.read_text(encoding="utf-8")
+        self.assertIn("in_place: bool = False", source)
+        self.assertIn("in_place=not retain_evidence_details", source)
+        self.assertIn("enriched_items: dict[int, Any] = {}", source)
+        self.assertIn("item_identity in enriched_items", source)
+
+    def test_non_due_diligence_eligibility_uses_lazy_record_iteration(self) -> None:
+        path = (
+            BACKEND_ROOT
+            / "app"
+            / "services"
+            / "claim_operations_v2"
+            / "evidence_eligibility.py"
+        )
+        source = path.read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        resolver = next(
+            node for node in tree.body
+            if isinstance(node, ast.ClassDef) and node.name == "ClaimEvidenceEligibilityResolver"
+        )
+        resolve_method = next(
+            node for node in resolver.body
+            if isinstance(node, ast.FunctionDef) and node.name == "resolve"
+        )
+        method_source = ast.get_source_segment(source, resolve_method) or ""
+        self.assertIn("if claim_type is ClaimType.DUE_DILIGENCE:", method_source)
+        self.assertIn("for obj in objects", method_source)
+        self.assertIn("evidence_items.sort(key=lambda item: item[2])", method_source)
+        self.assertIn("[UCS DEBUG][ELIGIBILITY][MEMORY_CHECKPOINT]", method_source)
+
+    def test_registry_flat_and_grouped_views_share_serialized_rows(self) -> None:
+        path = (
+            BACKEND_ROOT
+            / "app"
+            / "services"
+            / "evidence_registry_v2_service.py"
+        )
+        source = path.read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        projection = next(
+            node for node in tree.body
+            if isinstance(node, ast.FunctionDef) and node.name == "_project_claim_registry_records"
+        )
+        projection_source = ast.get_source_segment(source, projection) or ""
+        self.assertIn("projected_record = serialized_record", projection_source)
+        self.assertNotIn("projected_record = dict(serialized_record)", projection_source)
+
+    def test_normalized_registry_does_not_create_collection_tuple_copies(self) -> None:
+        path = (
+            BACKEND_ROOT
+            / "app"
+            / "services"
+            / "claim_operations_v2"
+            / "evidence_eligibility.py"
+        )
+        source = path.read_text(encoding="utf-8")
+        self.assertNotIn("bucket.extend(tuple(values or ()))", source)
+        self.assertNotIn("key: tuple(values) for key, values in normalized_evidence.items()", source)
+
 
 if __name__ == "__main__":
     unittest.main()
