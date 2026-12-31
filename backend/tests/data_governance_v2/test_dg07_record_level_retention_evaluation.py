@@ -76,8 +76,7 @@ class CaseLifecycleDb:
             actor_assignment_id=actor_assignment_id,
         )
         case_event_hash = "b" * 64
-        if tamper_case_hash:
-            case_event_hash = "c" * 64
+        lifecycle_case_event_hash = "c" * 64 if tamper_case_hash else case_event_hash
         self.latest = {
             "case_event_sequence": 17,
             "case_event_id": case_event_id,
@@ -89,7 +88,7 @@ class CaseLifecycleDb:
             "lifecycle_event_sequence": 1,
             "lifecycle_event_id": lifecycle_event_id,
             "lifecycle_case_event_id": case_event_id,
-            "lifecycle_case_event_hash": case_event_hash,
+            "lifecycle_case_event_hash": lifecycle_case_event_hash,
             "event_sha256": calculated_lifecycle_hash,
             "created_at": datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc),
         }
@@ -361,7 +360,7 @@ def test_case_lifecycle_cross_ledger_hash_mismatch_is_not_accepted():
     )
     assert start is None
     assert status == "INVALID_SOURCE_EVENT"
-    assert "cross-ledger" in detail.lower() or "hash" in detail.lower()
+    assert "ledger" in detail.lower()
 
 
 def test_dg07_schema_is_workspace_scoped_append_only_and_has_no_disposition_privileges():
