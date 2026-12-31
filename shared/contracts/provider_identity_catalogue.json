@@ -118,6 +118,27 @@
       ]
     },
     {
+      "provider_id": "ibkr_desktop_legacy",
+      "display_name": "Interactive Brokers (legacy Desktop registration)",
+      "engine_id": "desktop_trading",
+      "target": false,
+      "maturity": "legacy_compatibility",
+      "pack": "desktop",
+      "aliases": [
+        "interactive brokers",
+        "interactive brokers desktop",
+        "interactive_brokers",
+        "interactive_brokers_gateway",
+        "ibkr",
+        "ibkr desktop",
+        "ibkr gateway",
+        "ibkr_gateway",
+        "tws",
+        "trader workstation",
+        "trader workstation tws"
+      ]
+    },
+    {
       "provider_id": "match_trader",
       "display_name": "Match-Trader",
       "engine_id": "gateway",
