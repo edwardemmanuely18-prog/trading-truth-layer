@@ -171,7 +171,7 @@ def test_dg09_migration_enforces_workspace_rls_immutable_events_and_inventory():
     assert "LOCK TABLE public.ttl_dg_legal_holds_v2 IN SHARE MODE" in sql
     assert "FOR SHARE OF c" in sql
     assert "inventory_status='COMPLETE'" in sql
-    assert "expected immutable original and canonical snapshot version" in sql
+    assert "inventory does not contain every exact immutable original and canonical snapshot version" in sql
     assert "inventory_consistency='STABLE'" in sql
     assert "GRANT SELECT,INSERT ON TABLE public.ttl_dg_archive_events_v2 TO ttl_app_runtime" in sql
     assert "GRANT DELETE ON TABLE public.ttl_dg_archives_v2" not in sql
