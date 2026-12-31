@@ -1053,8 +1053,10 @@ class ProviderEnrollmentService:
             authorized_at = authorized_at.replace(tzinfo=timezone.utc)
         else:
             authorized_at = authorized_at.astimezone(timezone.utc)
-        registered_at = authorized_at
         now = _utcnow()
+        # The source event time is preserved in observed_at; registered_at is
+        # the actual time this canonical projection is written to the Registry.
+        registered_at = now
 
         projection = dict(binding.account_projection_json or {})
         try:
@@ -1164,6 +1166,9 @@ class ProviderEnrollmentService:
             "active": True,
             "authenticated": True,
             "authentication_id": authorization_id,
+            "token_present": True,
+            "api_key_present": False,
+            "certificate_present": False,
             "authentication_method": authorization_method,
             "authentication_state": "AUTHORIZED",
             "authorization_status_at_observation": "AUTHORIZED",
@@ -1186,6 +1191,17 @@ class ProviderEnrollmentService:
             "environment": environment,
             "account_environment": environment,
             "account_currency": account_currency,
+            "source": provider_name,
+            "provenance_level": "PROVIDER_AUTHORIZATION",
+            "native_identifiers": {"provider_account_id": str(provider_account_id)},
+            "synchronization": {
+                "source_engine": "DESKTOP_TRADING_ENGINE",
+                "method": "provider_enrollment_oauth",
+                "batch": enrollment_id_value,
+                "session": f"{provider_platform}:{provider_account_id}:authorization",
+                "observed_at": observed_at,
+                "registered_at": synchronized_at,
+            },
             "timestamp": observed_at,
             "observed_at": observed_at,
             "authorized_at": observed_at,
