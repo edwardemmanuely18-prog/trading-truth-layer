@@ -130,6 +130,27 @@ class ClaimMaterializationMemoryReleaseTests(unittest.TestCase):
             "Run garbage collection after releasing the Registry projections and before CIL.",
         )
 
+    def test_background_flat_registry_view_is_released_immediately_after_enrichment(self) -> None:
+        source = MATERIALIZER_PATH.read_text(encoding="utf-8")
+        enrichment_line = source.index(
+            "registry_context = self._enrich_registry_context_with_canonical_account_identity("
+        )
+        release_line = source.index('registry_context["records"] = ()', enrichment_line)
+        cross_pillar_line = source.index(
+            "if resolved_claim_type is ClaimType.DUE_DILIGENCE:",
+            enrichment_line,
+        )
+        eligibility_line = source.index(
+            "self._resolve_evidence_eligibility_for_claim(",
+            cross_pillar_line,
+        )
+
+        self.assertLess(enrichment_line, release_line)
+        self.assertLess(release_line, cross_pillar_line)
+        self.assertLess(release_line, eligibility_line)
+        self.assertIn("release_unmapped_evidence = (", source)
+        self.assertIn("not retain_evidence_details", source)
+
     def test_original_registry_context_is_retained_only_for_trust_intelligence(self) -> None:
         downstream_line = self._downstream_line()
         guarded_release = False
