@@ -272,6 +272,29 @@ def _snapshot_revision_test_session():
             UNIQUE(request_id), UNIQUE(workspace_id, claim_id, version_number, revision_number),
             UNIQUE(workspace_id, composite_snapshot_id)
         )""",
+        """CREATE TABLE ucs_ti_history_projections (
+            workspace_id INTEGER NOT NULL, claim_id BIGINT NOT NULL,
+            version_number INTEGER NOT NULL, composite_snapshot_id VARCHAR(255) NOT NULL,
+            projection_schema_version SMALLINT NOT NULL DEFAULT 2,
+            snapshot_revision_id VARCHAR(36) NULL, source_kind VARCHAR(24) NOT NULL,
+            source_claim_hash VARCHAR(128) NULL, source_hash_verified BOOLEAN NOT NULL DEFAULT 0,
+            source_projection_version SMALLINT NULL,
+            analytics_available BOOLEAN NOT NULL DEFAULT 0,
+            analytics_json JSON NOT NULL DEFAULT '{}',
+            performance_json JSON NOT NULL DEFAULT '{}',
+            verification_json JSON NOT NULL DEFAULT '{}',
+            claim_intelligence_json JSON NOT NULL DEFAULT '{}',
+            coverage_json JSON NOT NULL DEFAULT '{}',
+            projection_status VARCHAR(16) NOT NULL DEFAULT 'PARTIAL',
+            missing_fields JSON NOT NULL DEFAULT '[]', payload_zlib BLOB NULL,
+            source_generated_at DATETIME NULL,
+            projected_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (
+                workspace_id, claim_id, version_number,
+                composite_snapshot_id, projection_schema_version
+            )
+        )""",
         """CREATE TABLE ucs_claim_snapshot_request_events (
             event_id VARCHAR(36) PRIMARY KEY, request_id VARCHAR(36) NOT NULL,
             workspace_id INTEGER NOT NULL, claim_id INTEGER NOT NULL,
