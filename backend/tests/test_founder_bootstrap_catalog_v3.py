@@ -224,6 +224,7 @@ def test_workspace_owner_administer_database_guard_is_additive_and_preserves_rls
     assert "CREATE OR REPLACE FUNCTION public.ttl_guard_workspace_elevated_permission_update_v1()" in migration
     assert "workspace_owner_v1" in migration
     assert "workspace_owner_v2" in migration
+    assert "customer_pre_subscription_v2" in migration
     assert "owner_membership.role='owner'" in migration
     assert "owner_assignment.baseline_code IN ('workspace_owner_v1','workspace_owner_v2')" in migration
     assert "owner_assignment.assignment_source IN ('manual','profile')" in migration
