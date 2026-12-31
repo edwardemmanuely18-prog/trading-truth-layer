@@ -285,6 +285,10 @@ def test_dg04_provider_report_reads_only_bound_aiv2_source_report_metadata(monke
     assert not re.search(r"\\bsource_row\\.producer_metadata_json\\b", sql, flags=re.IGNORECASE)
     assert "workspace_id = :workspace_id" in sql
     assert params == {"workspace_id": 12, "fetch_limit": 11, "offset": 0}
+    # Producer metadata is read only through two explicitly allowlisted scalar
+    # extractions. The raw JSON object must never be projected or returned.
+    assert sql.count("r.producer_metadata_json ->>") == 2
+    assert "AS producer_metadata_json" not in sql
     for forbidden in ("storage_key", "manifest_json", "manifest_signature_base64",
                       "source_lineage_json"):
         assert not re.search(r"(?<![A-Za-z0-9_])" + re.escape(forbidden) + r"(?![A-Za-z0-9_])", sql, flags=re.IGNORECASE)
