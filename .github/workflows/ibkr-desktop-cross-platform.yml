@@ -11,6 +11,7 @@ on:
       - "backend/tests/provider_connections/test_ibkr_*.py"
       - "backend/tests/gateway_engine/test_ibkr_*.py"
       - ".github/workflows/ibkr-desktop-cross-platform.yml"
+      - ".github/workflows/ibkr-bridge-signed-release.yml"
   push:
     branches: [main]
     paths:
