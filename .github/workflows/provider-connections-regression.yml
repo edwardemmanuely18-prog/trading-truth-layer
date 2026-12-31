@@ -22,6 +22,9 @@ on:
 
       - "backend/app/services/provider_connections/**"
       - "backend/app/services/provider_source_context/**"
+      - "desktop/ibkr-bridge/**"
+      - ".github/workflows/ibkr-desktop-cross-platform.yml"
+      - ".github/workflows/ibkr-portable-bridge.yml"
       - "backend/tests/provider_connections/test_ctrader_token_lifecycle.py"
       - "backend/tests/provider_connections/test_ctrader_desktop_pipeline.py"
       - "backend/tests/provider_connections/test_mt4_persistent_bridge.py"
@@ -55,6 +58,9 @@ on:
       - main
     paths:
       - "backend/app/services/provider_connections/**"
+      - "desktop/ibkr-bridge/**"
+      - ".github/workflows/ibkr-desktop-cross-platform.yml"
+      - ".github/workflows/ibkr-portable-bridge.yml"
       - "backend/app/api/acquisition_entitlement.py"
       - "backend/app/core/config.py"
       - "backend/app/api/routes/provider_connections.py"
