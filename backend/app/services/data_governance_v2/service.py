@@ -21,6 +21,10 @@ from app.services.data_governance_v2.adapter_registry import (
     REGISTRY_VERSION as ADAPTER_REGISTRY_VERSION,
     get_adapter_contract_metadata,
 )
+from app.services.data_governance_v2.retention_events import (
+    get_retention_start_event_options,
+    validate_retention_start_event,
+)
 
 
 class DataGovernanceNotFound(LookupError):
@@ -42,6 +46,13 @@ def _as_json_value(value):
         except (TypeError, ValueError):
             return value
     return value
+
+
+def _validate_retention_start_event(record_type_code: str, event_code: str) -> None:
+    try:
+        validate_retention_start_event(record_type_code, event_code)
+    except ValueError as exc:
+        raise DataGovernanceConflict(str(exc)) from exc
 
 
 def _audit(
@@ -235,6 +246,7 @@ def get_data_governance_overview(
             adapter_contract_version=str(item.get("adapter_contract_version") or ""),
         )
         code = str(item.get("record_type_code") or "")
+        item["retention_start_event_options"] = get_retention_start_event_options(code)
         assignment = assignments_by_code.get(code)
         if not bool(item.get("workspace_assignable")):
             item["classification_status"] = "NOT_WORKSPACE_SCOPED"
@@ -307,7 +319,7 @@ def get_data_governance_overview(
             "manage_retention": bool(can_manage_retention),
         },
         "controls": {
-            "record_level_retention_evaluation": "NOT_YET_IMPLEMENTED",
+            "record_level_retention_evaluation": "MANUAL_BOUNDED_EVALUATION_AVAILABLE",
             "automatic_disposition": False,
             "archival_execution": "NOT_AVAILABLE",
             "preservation_hold_management": "NOT_YET_IMPLEMENTED",
@@ -499,6 +511,7 @@ def create_retention_policy(
     payload: dict[str, Any],
 ) -> dict[str, Any]:
     code = str(payload["record_type_code"]).strip().upper()
+    _validate_retention_start_event(code, str(payload["retention_start_event"]))
     exists = db.execute(text("""
         SELECT record_type_code, scope_kind,
                (effective_from <= STATEMENT_TIMESTAMP()
@@ -588,6 +601,7 @@ def create_retention_policy_version(
         if header is None:
             raise DataGovernanceNotFound("Retention policy was not found in this workspace.")
         header_data = _mapping(header) or {}
+        _validate_retention_start_event(str(header_data["record_type_code"]), str(payload["retention_start_event"]))
         _lock_retention_record_family(
             db, workspace_id=workspace_id, record_type_code=str(header_data["record_type_code"])
         )

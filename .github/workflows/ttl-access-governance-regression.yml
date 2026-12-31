@@ -41,6 +41,8 @@ on:
       - "frontend/tests/memberGovernanceColumnPresentation.regression.mjs"
       - "frontend/src/app/workspace/[workspaceId]/roles/page.tsx"
       - "frontend/src/lib/workspace-access-messaging.ts"
+      - "frontend/src/components/settings-v2/DataGovernancePanel.tsx"
+      - "frontend/src/lib/workspace-data-governance-v2-api.ts"
       - "frontend/tests/membersInvitationPrerequisite.regression.mjs"
       - "frontend/src/lib/api.ts"
       - "frontend/package.json"
@@ -92,7 +94,7 @@ jobs:
             tests/test_founder_bootstrap_catalog_v3.py \
             tests/test_platform_owner_control_v1_contract.py
 
-      - name: Compile and run Data Governance DG-03 through DG-06 acceptance regressions
+      - name: Compile and run Data Governance DG-03 through DG-07 acceptance regressions
         run: |
           python -m compileall -q \
             app/services/data_governance_v2 \
@@ -108,6 +110,7 @@ jobs:
             tests/data_governance_v2/test_dg05_retention_http_contract.py \
             tests/data_governance_v2/test_dg05_runtime_mock_lifecycle.py \
             tests/workspace_lifecycle_v2/test_dg06_retention_authority_integration.py \
+            tests/data_governance_v2/test_dg07_record_level_retention_evaluation.py \
             tests/test_workspace_settings_v2_contract.py
 
   frontend-access-governance:

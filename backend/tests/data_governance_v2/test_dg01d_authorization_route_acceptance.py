@@ -41,6 +41,12 @@ EXPECTED_DG_ROUTES = {
         ("read_workspace_data_governance_source_records", "DATA_GOVERNANCE_READ", "get_workspace_source_record_page"),
     ("GET", "/workspaces/{workspace_id}/settings/v2/data-governance/source-acquisition/{record_type_code}/relations/{source_relation}"):
         ("read_workspace_data_governance_support_records", "DATA_GOVERNANCE_READ", "get_workspace_source_support_record_page"),
+    ("GET", "/workspaces/{workspace_id}/settings/v2/data-governance/retention-evaluations"):
+        ("read_workspace_data_governance_retention_evaluations", "DATA_GOVERNANCE_READ", "get_workspace_retention_evaluation_page"),
+    ("GET", "/workspaces/{workspace_id}/settings/v2/data-governance/retention-evaluation-history"):
+        ("read_workspace_data_governance_retention_evaluation_history", "DATA_GOVERNANCE_READ", "get_workspace_retention_evaluation_history_page"),
+    ("POST", "/workspaces/{workspace_id}/settings/v2/data-governance/retention-evaluations/{record_type_code}/evaluate"):
+        ("post_workspace_data_governance_retention_evaluation", "DATA_GOVERNANCE_RETENTION_MANAGE", "evaluate_workspace_retention_records"),
 }
 
 EXPECTED_RECORD_TYPES = {
@@ -149,7 +155,7 @@ def _source_segment(path: Path, node: ast.AST) -> str:
 def test_dg_routes_are_exactly_the_approved_workspace_settings_endpoints():
     inventory = _route_inventory(_parse(ROUTE_PATH))
     assert set(inventory) == set(EXPECTED_DG_ROUTES)
-    assert len(inventory) == 9
+    assert len(inventory) == 12
 
 
 def test_every_dg_route_uses_its_required_capability_and_optional_mapped_entitlement():
@@ -183,7 +189,7 @@ def test_dg_route_handlers_pass_path_workspace_and_authorized_actor_to_services(
         call = service_calls[0]
         workspace_kw = _keyword_value(call, "workspace_id")
         assert isinstance(workspace_kw, ast.Name) and workspace_kw.id == "workspace_id"
-        if service_name not in {"get_data_governance_overview", "get_workspace_source_record_page", "get_workspace_source_support_record_page"}:
+        if service_name not in {"get_data_governance_overview", "get_workspace_source_record_page", "get_workspace_source_support_record_page", "get_workspace_retention_evaluation_page", "get_workspace_retention_evaluation_history_page"}:
             actor_kw = _keyword_value(call, "actor_user_id")
             assert isinstance(actor_kw, ast.Attribute) and actor_kw.attr == "user_id"
             assert isinstance(actor_kw.value, ast.Name) and actor_kw.value.id == "access"

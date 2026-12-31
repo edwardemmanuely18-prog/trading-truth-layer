@@ -215,7 +215,7 @@ def test_registry_inventory_covers_every_registered_endpoint_and_records_securit
             and str(row.get("path", "")).startswith("/api/platform/owner/v1/")
         )
         for row in ROUTE_INVENTORY
-    ) == 434  # Includes the remaining FC-P06 routes, connection-scoped MT4/MT5/IBKR bridge review, and staff-access route contracts; excludes separately validated owner-console APIs.
+    ) == 437  # Includes the remaining FC-P06 routes, connection-scoped MT4/MT5/IBKR bridge review, and staff-access route contracts; excludes separately validated owner-console APIs.
 
 
 def test_workspace_settings_routes_are_accounted_for_without_rewriting_their_current_rollout_status():
@@ -223,7 +223,7 @@ def test_workspace_settings_routes_are_accounted_for_without_rewriting_their_cur
         row for row in ROUTE_INVENTORY
         if row.get("module") == "app.api.routes.workspace_settings_v2"
     ]
-    assert len(settings) == 16
+    assert len(settings) == 19
     by_method_path = {(row["method"], row["path"]): row for row in settings}
     overview = by_method_path[("GET", "/api/workspaces/{workspace_id}/settings/v2/overview")]
     identity = by_method_path[("PATCH", "/api/workspaces/{workspace_id}/settings/v2/identity")]
@@ -244,7 +244,7 @@ def test_workspace_settings_routes_are_accounted_for_without_rewriting_their_cur
     assert context["commercial_gate_status"] == "not_applicable_active_member_time_context"
     assert all(row["policy_id"] is None for row in settings)
     dg_routes = [row for row in settings if "/data-governance" in row["path"]]
-    assert len(dg_routes) == 9
+    assert len(dg_routes) == 12
     assert all(row["coverage_status"] == "administration_settings_data_governance_acceptance_pending" for row in dg_routes)
     assert all(row["required_domain"] == "administration" for row in dg_routes)
     assert all(row["commercial_entitlement_key"] == "feature.administration.page.settings.access" for row in dg_routes)
@@ -460,7 +460,7 @@ def test_live_fastapi_route_graph_matches_the_source_controlled_inventory():
     assert report.resource_scope_review_required_count == 0
     assert report.policy_bindings_missing == ()
     assert report.legacy_compatibility_route_count == 7
-    assert report.security_review_required_count == 430
+    assert report.security_review_required_count == 433
     assert report.platform_owner_guard_route_count == 8
     assert report.platform_owner_guard_bindings_missing == ()
     assert report.public_verification_access_gate_route_count == 2
@@ -714,7 +714,7 @@ def test_reconciled_route_registry_remains_covered_but_not_authorization_ready()
     assert report.stale_inventory_entries == ()
     assert report.dependency_alias_bindings_missing == ()
     assert report.policy_bindings_missing == ()
-    assert report.security_review_required_count == 430
+    assert report.security_review_required_count == 433
     assert report.authorization_ready is False
 
 
@@ -964,8 +964,8 @@ def test_feedback_centre_routes_are_feature_gated_and_inventoried():
     assert len(notification_routes) == 2
     assert {row["method"] for row in notification_routes} == {"GET", "PATCH"}
     assert {row["authorization_scope"] for row in notification_routes} == {"platform_feedback_triage_grant"}
-    assert inventory["route_registration_count"] == 788
-    assert inventory["unique_method_path_count"] == 784
+    assert inventory["route_registration_count"] == 791
+    assert inventory["unique_method_path_count"] == 787
 
 
 def test_fc_p06_product_improvement_routes_are_submitter_or_grant_scoped():
@@ -984,8 +984,8 @@ def test_fc_p06_product_improvement_routes_are_submitter_or_grant_scoped():
     assert next(row for row in staff if row["method"] == "GET")["authorization_scope"] == "platform_feedback_investigate_grant"
     assert all(row["authorization_scope"] == "platform_feedback_investigate_grant+platform_feedback_manage_grant"
                for row in staff if row["method"] == "POST")
-    assert inventory["route_registration_count"] == 788
-    assert inventory["unique_method_path_count"] == 784
+    assert inventory["route_registration_count"] == 791
+    assert inventory["unique_method_path_count"] == 787
 
 
 def test_ptl_private_report_distribution_routes_keep_workspace_and_bearer_boundaries():
@@ -1109,8 +1109,8 @@ def test_mt5_bridge_inventory_tracks_the_live_connection_scoped_authentication_b
     )
     assert history["added_active_routes"] == [route_id]
     assert len(history["retired_active_routes"]) == 14
-    assert payload["route_registration_count"] == 788
-    assert payload["unique_method_path_count"] == 784
+    assert payload["route_registration_count"] == 791
+    assert payload["unique_method_path_count"] == 787
     assert payload["retired_route_count"] == 41
 
 
@@ -1155,8 +1155,8 @@ def test_ptl_recipient_documentary_evidence_routes_reuse_existing_policies():
     assert "get_ptl_artifact_integrity_runtime" in by_endpoint["download_ptl_recipient_identity_document"]["dependencies"]
     assert "get_ptl_artifact_integrity_runtime" in by_endpoint["post_ptl_recipient_registration_verify_documentary"]["dependencies"]
     assert inventory["router_registration_count"] == 66
-    assert inventory["route_registration_count"] == 788
-    assert inventory["unique_method_path_count"] == 784
+    assert inventory["route_registration_count"] == 791
+    assert inventory["unique_method_path_count"] == 787
 
 
 def test_ibkr_bridge_inventory_tracks_the_live_connection_scoped_authentication_boundary():
@@ -1185,8 +1185,8 @@ def test_ibkr_bridge_inventory_tracks_the_live_connection_scoped_authentication_
     assert history["added_active_routes"] == [route_id]
     assert history["retired_active_routes"] == []
     assert payload["router_registration_count"] == 66
-    assert payload["route_registration_count"] == 788
-    assert payload["unique_method_path_count"] == 784
+    assert payload["route_registration_count"] == 791
+    assert payload["unique_method_path_count"] == 787
     assert payload["retired_route_count"] == 41
 
     assert not [
