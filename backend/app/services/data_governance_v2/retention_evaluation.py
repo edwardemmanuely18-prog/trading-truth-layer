@@ -119,12 +119,14 @@ def _resolve_direct_start(
             return None, "AWAITING_START_EVENT", "The trading record remains open; no source close timestamp is present."
     elif guard == "MEMBERSHIP_REVOKED":
         status = str(metadata.get("membership_status") or "").strip().upper()
-        if status == "REVOKED" and raw is None:
-            return None, "INVALID_SOURCE_EVENT", "Membership is marked revoked but the authoritative revocation timestamp is missing."
-        if status != "REVOKED" and raw is not None:
-            return None, "INVALID_SOURCE_EVENT", "A revocation timestamp conflicts with the current membership status."
+        if status in {"ACTIVE", "SUSPENDED"}:
+            # An active membership may retain a historical revoked_at after an
+            # invitation restore. Reactivation supersedes that prior closure.
+            return None, "AWAITING_START_EVENT", "The membership is currently active or suspended; historical revocation does not start retention for the present relationship."
         if status != "REVOKED":
-            return None, "AWAITING_START_EVENT", "The membership relationship has not been authoritatively revoked."
+            return None, "INVALID_SOURCE_EVENT", "The membership status is not a recognized active, suspended or revoked lifecycle state."
+        if raw is None:
+            return None, "INVALID_SOURCE_EVENT", "Membership is marked revoked but the authoritative revocation timestamp is missing."
     elif guard == "PRESERVATION_RELEASED":
         status = str(metadata.get("record_status") or "").strip().upper()
         if status == "RELEASED" and raw is None:
@@ -655,8 +657,10 @@ def get_workspace_retention_evaluation_page(
                evaluation_id::text AS evaluation_id, policy_id::text AS policy_id,
                policy_version_id::text AS policy_version_id, version_number,
                retention_mode, retention_period_days, retention_start_event,
-               record_status, retention_start_at, expires_at, source_fingerprint,
-               evaluation_sha256, evaluated_by_user_id, evaluated_at, updated_at
+               record_status, retention_start_at, expires_at,
+               source_event_reference, source_event_hash, source_fingerprint,
+               evaluation_sha256, reason_code, reason_detail, engine_version,
+               evaluated_by_user_id, evaluated_at, updated_at
         FROM public.ttl_dg_retention_current_v2
         WHERE {clause}
         ORDER BY evaluated_at DESC, record_type_code, source_relation, source_record_key
