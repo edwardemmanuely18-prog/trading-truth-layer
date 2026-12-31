@@ -14,6 +14,12 @@ from .source_acquisition import (
     DataGovernanceSourceContextError,
     get_workspace_source_record_page,
 )
+from .retention_evaluation import (
+    RetentionEvaluationConflict,
+    RetentionEvaluationNotFound,
+    evaluate_workspace_retention_records,
+    get_workspace_retention_evaluation_page,
+)
 
 __all__ = [
     "DataGovernanceConflict",
@@ -27,4 +33,8 @@ __all__ = [
     "activate_retention_policy_version",
     "DataGovernanceSourceContextError",
     "get_workspace_source_record_page",
+    "RetentionEvaluationConflict",
+    "RetentionEvaluationNotFound",
+    "evaluate_workspace_retention_records",
+    "get_workspace_retention_evaluation_page",
 ]
