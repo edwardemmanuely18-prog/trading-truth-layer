@@ -143,8 +143,14 @@ def test_dg04_sensitive_columns_are_not_projected_from_workspace_or_provider_sou
     }
     for code, reader in dg_source._SOURCE_ROOT_READERS.items():
         sql = str(reader.statement).lower()
-        for field in forbidden:
+        forbidden_for_reader = set(forbidden)
+        if code != "PROVIDER_REPORT":
+            forbidden_for_reader.add("metadata_json")
+        for field in forbidden_for_reader:
             assert not re.search(r"(?<![A-Za-z0-9_])" + re.escape(field) + r"(?![A-Za-z0-9_])", sql, flags=re.IGNORECASE)
+        if code == "PROVIDER_REPORT":
+            assert sql.count("r.producer_metadata_json ->>") == 2
+            assert "as producer_metadata_json" not in sql
 
 
 def test_dg04_special_root_scopes_preserve_identity_and_workspace_boundaries():
@@ -282,7 +288,6 @@ def test_dg04_provider_report_reads_only_bound_aiv2_source_report_metadata(monke
     assert "artifact_role = 'SOURCE_REPORT'" in sql
     assert "r.producer_metadata_json ->> 'provider_id'" in sql
     assert "r.producer_metadata_json ->> 'report_id'" in sql
-    assert not re.search(r"\\bsource_row\\.producer_metadata_json\\b", sql, flags=re.IGNORECASE)
     assert "workspace_id = :workspace_id" in sql
     assert params == {"workspace_id": 12, "fetch_limit": 11, "offset": 0}
     # Producer metadata is read only through two explicitly allowlisted scalar
