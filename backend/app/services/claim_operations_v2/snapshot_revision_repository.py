@@ -902,6 +902,37 @@ def _latest_snapshot_request_lease_owner(db: Session, request_id: str) -> str | 
     return owner or None
 
 
+def _latest_snapshot_revision_identity(
+    db: Session,
+    *,
+    workspace_id: int,
+    claim_id: int,
+    version_number: int,
+):
+    """Read only the fields needed to allocate/supersede a revision.
+
+    Avoid hydrating the previous revision ORM entity here: it includes the full
+    JSONB bundle and consumer projections. A materialization already holds the
+    new bundle in memory, so loading the previous snapshot just to read its
+    identity needlessly raises the peak at the immutable append boundary.
+    """
+    return (
+        db.query(
+            UCSClaimSnapshotRevision.revision_number,
+            UCSClaimSnapshotRevision.snapshot_revision_id,
+            UCSClaimSnapshotRevision.composite_snapshot_id,
+        )
+        .filter(
+            UCSClaimSnapshotRevision.workspace_id == int(workspace_id),
+            UCSClaimSnapshotRevision.claim_id == int(claim_id),
+            UCSClaimSnapshotRevision.version_number == int(version_number),
+        )
+        .order_by(UCSClaimSnapshotRevision.revision_number.desc())
+        .limit(1)
+        .first()
+    )
+
+
 def append_snapshot_revision(
     db: Session,
     *,
@@ -1023,16 +1054,11 @@ def append_snapshot_revision(
             "Canonical claim hash changed before revision allocation; no revision was appended."
         )
 
-    latest = (
-        db.query(UCSClaimSnapshotRevision)
-        .filter(
-            UCSClaimSnapshotRevision.workspace_id == int(request.workspace_id),
-            UCSClaimSnapshotRevision.claim_id == int(request.claim_id),
-            UCSClaimSnapshotRevision.version_number == int(request.version_number),
-        )
-        .order_by(UCSClaimSnapshotRevision.revision_number.desc())
-        .limit(1)
-        .first()
+    latest = _latest_snapshot_revision_identity(
+        db,
+        workspace_id=int(request.workspace_id),
+        claim_id=int(request.claim_id),
+        version_number=int(request.version_number),
     )
     revision_number = int(latest.revision_number) + 1 if latest is not None else 1
     revision_id = derive_snapshot_revision_id(request_token)
