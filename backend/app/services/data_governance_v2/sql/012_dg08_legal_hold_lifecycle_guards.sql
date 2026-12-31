@@ -50,7 +50,7 @@ BEGIN
  v_actor:=NULLIF(current_setting('ttl.user_id',true),'')::integer;
  IF v_actor IS NULL OR NEW.acknowledged_by_user_id<>v_actor THEN RAISE EXCEPTION 'DG-08 acknowledgement actor mismatch'; END IF;
  SELECT status INTO v_status FROM public.ttl_dg_legal_holds_v2 WHERE workspace_id=NEW.workspace_id AND hold_id=NEW.hold_id FOR UPDATE;
- IF v_status NOT IN('ACTIVE','RELEASE_PENDING') THEN RAISE EXCEPTION 'DG-08 acknowledgement requires active hold'; END IF;
+ IF v_status IS NULL OR v_status NOT IN('ACTIVE','RELEASE_PENDING') THEN RAISE EXCEPTION 'DG-08 acknowledgement requires an active hold in the same workspace'; END IF;
  RETURN NEW;
 END; $$;
 CREATE TRIGGER trg_ttl_dg_legal_hold_ack_insert_guard_v2 BEFORE INSERT ON public.ttl_dg_legal_hold_acknowledgements_v2 FOR EACH ROW EXECUTE FUNCTION public.ttl_dg_guard_legal_hold_ack_insert_v2();

@@ -12,12 +12,16 @@ FRONTEND = ROOT.parent / "frontend/src/components/settings-v2/LegalHoldRegister.
 
 def test_dg08_migration_is_workspace_scoped_and_immutable():
     sql = MIGRATION.read_text()
+    lifecycle = (ROOT / "app/services/data_governance_v2/sql/012_dg08_legal_hold_lifecycle_guards.sql").read_text()
     assert "FORCE ROW LEVEL SECURITY" in sql
     assert "ttl_dg_legal_hold_events_v2" in sql
     assert "BEFORE UPDATE OR DELETE" in sql
     assert "BEFORE TRUNCATE" in sql
     assert "ON DELETE RESTRICT" in sql
     assert "GRANT SELECT,INSERT ON TABLE public.ttl_dg_legal_hold_events_v2" in sql
+    assert "non-contiguous ledger sequence" in lifecycle
+    assert "event digest verification failed" in lifecycle
+    assert "invalid transition or actor separation" in lifecycle
 
 
 def test_hold_lifecycle_requires_independent_actors_and_separate_release():
