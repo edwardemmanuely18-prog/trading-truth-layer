@@ -218,6 +218,7 @@ def test_workspace_owner_administration_baseline_satisfies_elevated_request_guar
     assert "_commercial_operation" in signature.parameters
     # The canonical owner-baseline resolver now provides this action to active
     # owners; the route retains its elevated guard and all request validation.
-    assert "_ADMINISTER_MEMBERS = require_v2_elevated_permission(\"administration\", \"administer\")" in inspect.getsource(
-        __import__("app.api.routes.members_v2", fromlist=["x"])
-    )
+    source = inspect.getsource(__import__("app.api.routes.members_v2", fromlist=["x"]))
+    assert "def _require_member_governance_authority" in source
+    assert "MEMBERSHIP_ADMINISTER not in access.effective_access.capabilities" in source
+    assert '("administration", "administer") not in access.effective_access.elevated_actions' in source
