@@ -116,8 +116,29 @@ if (-not $resolvedSdkPath) {
     throw "The official IBKR TWS API Python source was not found. Install the Windows 64-bit TWS API from https://download2.interactivebrokers.com/installers/tws-api/index.html, then pass -IbkrPythonClientPath with its source\pythonclient folder when it is outside C:\TWS API <version>\source\pythonclient."
 }
 
-$sdkSetupHash = (Get-FileHash -LiteralPath (Join-Path $resolvedSdkPath "setup.py") -Algorithm SHA256).Hash.ToLowerInvariant()
-$sdkIdentity = $resolvedSdkPath + "|" + $sdkSetupHash
+$sdkFiles = @(
+    Get-ChildItem -LiteralPath $resolvedSdkPath -File -Recurse |
+        Sort-Object FullName
+)
+if ($sdkFiles.Count -eq 0) {
+    throw "The official IBKR Python API source folder contains no files."
+}
+$sdkFileHashes = @(
+    foreach ($sdkFile in $sdkFiles) {
+        $relativeSdkPath = $sdkFile.FullName.Substring($resolvedSdkPath.TrimEnd([IO.Path]::DirectorySeparatorChar).Length).TrimStart([IO.Path]::DirectorySeparatorChar)
+        $fileDigest = (Get-FileHash -LiteralPath $sdkFile.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+        "$relativeSdkPath|$fileDigest"
+    }
+)
+$sdkHasher = [Security.Cryptography.SHA256]::Create()
+try {
+    $sdkDigestBytes = $sdkHasher.ComputeHash([Text.Encoding]::UTF8.GetBytes(($sdkFileHashes -join [Environment]::NewLine)))
+    $sdkDigest = ([BitConverter]::ToString($sdkDigestBytes)).Replace("-", "").ToLowerInvariant()
+}
+finally {
+    $sdkHasher.Dispose()
+}
+$sdkIdentity = $resolvedSdkPath + "|" + $sdkDigest
 $installedSdkIdentity = ""
 if (Test-Path -LiteralPath $sdkMarker -PathType Leaf) {
     $installedSdkIdentity = (Get-Content -LiteralPath $sdkMarker -Raw).Trim()
@@ -126,9 +147,19 @@ $versionProbe = "from importlib.metadata import version; v=version('ibapi'); pri
 $installedApiVersion = & $venvPython -c $versionProbe 2>$null
 $apiPackageInstalled = $LASTEXITCODE -eq 0
 if ($installedSdkIdentity -ne $sdkIdentity -or -not $apiPackageInstalled) {
+    Write-Host "Preparing the official IBKR Python API build tools in the private environment..."
+    & $venvPython -m pip install --disable-pip-version-check setuptools
+    if ($LASTEXITCODE -ne 0) { throw "Could not prepare the official IBKR Python API installation tools." }
+
     Write-Host "Installing the official IBKR Python API source into the private environment..."
-    & $venvPython -m pip install --disable-pip-version-check --force-reinstall $resolvedSdkPath
-    if ($LASTEXITCODE -ne 0) { throw "The official IBKR Python API package could not be installed from the supplied local source directory." }
+    Push-Location -LiteralPath $resolvedSdkPath
+    try {
+        & $venvPython -m pip install --disable-pip-version-check --no-build-isolation --force-reinstall .
+        if ($LASTEXITCODE -ne 0) { throw "The official IBKR Python API package could not be installed from the supplied local source directory." }
+    }
+    finally {
+        Pop-Location
+    }
     Set-Content -LiteralPath $sdkMarker -Value $sdkIdentity -Encoding ASCII
 }
 
