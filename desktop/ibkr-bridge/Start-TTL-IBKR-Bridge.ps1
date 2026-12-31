@@ -122,10 +122,10 @@ $installedSdkIdentity = ""
 if (Test-Path -LiteralPath $sdkMarker -PathType Leaf) {
     $installedSdkIdentity = (Get-Content -LiteralPath $sdkMarker -Raw).Trim()
 }
-$versionProbe = "from importlib.metadata import version; v=version('ibapi'); print(v); raise SystemExit(0 if int(v.split('.')[0]) -ge 1051 else 2)"
+$versionProbe = "from importlib.metadata import version; v=version('ibapi'); print(v); raise SystemExit(0 if v.strip() else 2)"
 $installedApiVersion = & $venvPython -c $versionProbe 2>$null
-$apiVersionIsCurrent = $LASTEXITCODE -eq 0
-if ($installedSdkIdentity -ne $sdkIdentity -or -not $apiVersionIsCurrent) {
+$apiPackageInstalled = $LASTEXITCODE -eq 0
+if ($installedSdkIdentity -ne $sdkIdentity -or -not $apiPackageInstalled) {
     Write-Host "Installing the official IBKR Python API source into the private environment..."
     & $venvPython -m pip install --disable-pip-version-check --force-reinstall $resolvedSdkPath
     if ($LASTEXITCODE -ne 0) { throw "The official IBKR Python API package could not be installed from the supplied local source directory." }
@@ -144,7 +144,7 @@ if ($installedHash -ne $requirementsHash) {
     Set-Content -LiteralPath $dependencyMarker -Value $requirementsHash -Encoding ASCII
 }
 
-$importProbe = "import httpx; import ibapi.client; from importlib.metadata import version; from app.services.evidence_acquisition.gateway_engine.adapters.ibkr_gateway_adapter import IBKRGatewayAdapter; print('Official IBKR Python API version: '+version('ibapi'))"
+$importProbe = "import httpx; import ibapi.client; from importlib.metadata import version; from app.services.evidence_acquisition.gateway_engine.adapters.ibkr_gateway_adapter import IBKRGatewayAdapter; print('IBKR Python API package version: '+version('ibapi'))"
 & $venvPython -c $importProbe
 if ($LASTEXITCODE -ne 0) { throw "The official IBKR API dependency or canonical Gateway adapter import check failed." }
 & $venvPython $bridgeScript --version
