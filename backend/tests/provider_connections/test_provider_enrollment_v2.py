@@ -3125,7 +3125,7 @@ def test_oauth_authentication_projection_rejects_mismatched_account_binding(
     from app.services.provider_source_context.service import provider_source_context_service
 
     created = _create(service, db, provider_key="ctrader")
-    row = service._get(db, workspace_id=41, enrollment_id=created["enrollment_id"])
+    row = service._get(db, workspace_id=41, enrollment_id=created["enrollment_id"], lock=False)
     binding = SimpleNamespace(
         id="binding-id",
         workspace_id=42,
