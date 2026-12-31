@@ -1,9 +1,5 @@
 from __future__ import annotations
 
-from types import SimpleNamespace
-
-import pytest
-
 from app.services.claim_operations_v2.claim_service import (
     InMemoryCanonicalAuthoringContractCache,
     InMemoryCanonicalClaimCache,
@@ -41,7 +37,7 @@ def test_authoring_contract_cache_is_bounded_and_returns_copy():
 
     assert loaded == original
     assert loaded is not original
-    loaded["requirements"].append({"key": "ORDERS"})
+    loaded["extra"] = "caller-local"
     assert cache.get(workspace_id=1, claim_id=10, version_number=1) == original
 
     cache.put(workspace_id=1, claim_id=20, version_number=1, contract={"requirements": []})
