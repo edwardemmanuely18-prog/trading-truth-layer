@@ -19,6 +19,7 @@ from app.services.claim_operations_v2.snapshot_revision_repository import (
     resolve_current_snapshot,
     record_lifecycle_transition,
     load_snapshot_request,
+    _latest_snapshot_revision_identity,
 )
 
 
@@ -234,7 +235,8 @@ def _snapshot_revision_test_session():
     ddl = (
         """CREATE TABLE ucs_claims (
             id INTEGER PRIMARY KEY, workspace_id INTEGER NOT NULL,
-            version_number INTEGER NOT NULL, claim_hash VARCHAR(64) NOT NULL
+            version_number INTEGER NOT NULL, claim_hash VARCHAR(64) NOT NULL,
+            claim_type VARCHAR(64) NOT NULL DEFAULT 'IDENTITY'
         )""",
         """CREATE TABLE ucs_claim_snapshots (
             workspace_id INTEGER NOT NULL, claim_id INTEGER NOT NULL,
@@ -269,6 +271,29 @@ def _snapshot_revision_test_session():
             data_governance_context_json JSON NULL,
             UNIQUE(request_id), UNIQUE(workspace_id, claim_id, version_number, revision_number),
             UNIQUE(workspace_id, composite_snapshot_id)
+        )""",
+        """CREATE TABLE ucs_ti_history_projections (
+            workspace_id INTEGER NOT NULL, claim_id BIGINT NOT NULL,
+            version_number INTEGER NOT NULL, composite_snapshot_id VARCHAR(255) NOT NULL,
+            projection_schema_version SMALLINT NOT NULL DEFAULT 2,
+            snapshot_revision_id VARCHAR(36) NULL, source_kind VARCHAR(24) NOT NULL,
+            source_claim_hash VARCHAR(128) NULL, source_hash_verified BOOLEAN NOT NULL DEFAULT 0,
+            source_projection_version SMALLINT NULL,
+            analytics_available BOOLEAN NOT NULL DEFAULT 0,
+            analytics_json JSON NOT NULL DEFAULT '{}',
+            performance_json JSON NOT NULL DEFAULT '{}',
+            verification_json JSON NOT NULL DEFAULT '{}',
+            claim_intelligence_json JSON NOT NULL DEFAULT '{}',
+            coverage_json JSON NOT NULL DEFAULT '{}',
+            projection_status VARCHAR(16) NOT NULL DEFAULT 'PARTIAL',
+            missing_fields JSON NOT NULL DEFAULT '[]', payload_zlib BLOB NULL,
+            source_generated_at DATETIME NULL,
+            projected_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (
+                workspace_id, claim_id, version_number,
+                composite_snapshot_id, projection_schema_version
+            )
         )""",
         """CREATE TABLE ucs_claim_snapshot_request_events (
             event_id VARCHAR(36) PRIMARY KEY, request_id VARCHAR(36) NOT NULL,
@@ -741,3 +766,50 @@ def test_stale_worker_cannot_append_revision_after_lease_recovery():
     finally:
         db.close()
         engine.dispose()
+
+def test_latest_snapshot_revision_identity_does_not_select_jsonb_payloads():
+    class FakeQuery:
+        def __init__(self, selected):
+            self.selected = selected
+            self.limit_value = None
+            self.result = (4, "revision-previous", "ucs-v2r:101:3:revision-previous")
+
+        def filter(self, *criteria):
+            return self
+
+        def order_by(self, *ordering):
+            return self
+
+        def limit(self, value):
+            self.limit_value = value
+            return self
+
+        def first(self):
+            return self.result
+
+    class FakeDB:
+        def query(self, *selected):
+            self.selected = selected
+            self.query_object = FakeQuery(selected)
+            return self.query_object
+
+    db = FakeDB()
+    result = _latest_snapshot_revision_identity(
+        db,
+        workspace_id=7,
+        claim_id=101,
+        version_number=3,
+    )
+
+    assert result == (4, "revision-previous", "ucs-v2r:101:3:revision-previous")
+    assert db.query_object.limit_value == 1
+    selected_keys = {getattr(column, "key", None) for column in db.selected}
+    assert selected_keys == {
+        "revision_number",
+        "snapshot_revision_id",
+        "composite_snapshot_id",
+    }
+    assert "bundle_json" not in selected_keys
+    assert "trust_projection_json" not in selected_keys
+    assert "public_claim_directory_projection_json" not in selected_keys
+
