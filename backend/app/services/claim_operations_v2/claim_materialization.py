@@ -93,7 +93,7 @@ from app.services.temporal_trust_v2 import TemporalTrustService
 from app.services.trust_intelligence_v2 import TrustIntelligenceService
 from app.services.trust_intelligence_v2.pillar_intelligence import build_workspace_pillar_claim_history
 from .claim_integrity_monitor import ClaimIntegrityMonitorV2
-from .memory_telemetry import process_memory_snapshot
+from .memory_telemetry import process_memory_snapshot, trim_process_heap
 
 from .source_metric_intelligence import (
     build_requirement_metric_alternatives,
@@ -3015,6 +3015,8 @@ class ClaimMaterializationService:
 
         collected_objects = gc.collect()
         memory_after_release = process_memory_snapshot()
+        heap_trim_result = trim_process_heap()
+        memory_after_heap_trim = process_memory_snapshot()
         print(
             "[UCS DEBUG][MATERIALIZE][PRE_DOWNSTREAM_MEMORY_RELEASE]",
             {
@@ -3024,6 +3026,8 @@ class ClaimMaterializationService:
                 "claim_type": resolved_claim_type.value,
                 "memory_before": memory_before_release,
                 "memory_after": memory_after_release,
+                "memory_after_heap_trim": memory_after_heap_trim,
+                "heap_trim_result": heap_trim_result,
                 "gc_collected_objects": collected_objects,
                 "released_registry_projections": True,
                 "released_eligibility_detail_payloads": not retain_evidence_details,
@@ -3496,7 +3500,23 @@ class ClaimMaterializationService:
                 {"canonical_state": canonical_ti_state_for_temporal}
                 if canonical_ti_state_for_temporal is not None else None
             )
-            gc.collect()
+            collected_snapshot_objects = gc.collect()
+            memory_before_snapshot_heap_trim = process_memory_snapshot()
+            snapshot_heap_trim_result = trim_process_heap()
+            memory_after_snapshot_heap_trim = process_memory_snapshot()
+            print(
+                "[UCS DEBUG][MATERIALIZE][SNAPSHOT_HEAP_RELEASE]",
+                {
+                    "workspace_id": workspace_id,
+                    "claim_id": claim_id,
+                    "version_number": version_number,
+                    "gc_collected_objects": collected_snapshot_objects,
+                    "memory_before_heap_trim": memory_before_snapshot_heap_trim,
+                    "memory_after_heap_trim": memory_after_snapshot_heap_trim,
+                    "heap_trim_result": snapshot_heap_trim_result,
+                },
+                flush=True,
+            )
 
         snapshot_elapsed = perf_counter() - snapshot_started
         print("[UCS DEBUG][MATERIALIZE][PHASE_DONE]", {"phase": "snapshot_build", "elapsed_seconds": round(snapshot_elapsed, 6)}, flush=True)
