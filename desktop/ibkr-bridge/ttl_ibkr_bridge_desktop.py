@@ -44,6 +44,7 @@ class TTLIBKRDesktopApp:
         self.events: queue.Queue[str] = queue.Queue()
         self.bridge: TTLIBKRBridge | None = None
         self.worker: threading.Thread | None = None
+        self._closing = False
         self.log_handler = QueueLogHandler(self.events)
         LOG.addHandler(self.log_handler)
         self.status = tk.StringVar(value="No connection profile imported")
@@ -240,8 +241,26 @@ class TTLIBKRDesktopApp:
         self.root.after(150, self._drain_events)
 
     def close(self) -> None:
+        """Stop the collector cleanly before destroying the native window."""
+        if self._closing:
+            return
+        self._closing = True
         self.stop_bridge()
-        self.root.after(250, self.root.destroy)
+        self.start_button.configure(state="disabled")
+        self.stop_button.configure(state="disabled")
+        self.status.set("Stopping bridge before exit…")
+        self._finish_close_when_stopped()
+
+    def _finish_close_when_stopped(self) -> None:
+        # The server uses a bounded long-poll, and the HTTP client has a
+        # bounded request timeout. Keep Tk responsive while the worker exits;
+        # destroying the root immediately would terminate the daemon thread
+        # before it can close its IBKR adapter and HTTPS client.
+        if self.worker is not None and self.worker.is_alive():
+            self.root.after(200, self._finish_close_when_stopped)
+            return
+        LOG.removeHandler(self.log_handler)
+        self.root.destroy()
 
 
 def main() -> int:
