@@ -50,6 +50,10 @@ class BridgeTransportError(RuntimeError):
     pass
 
 
+class BridgeAuthorizationError(BridgeTransportError):
+    """The paired TTL credential is invalid, revoked, or no longer accepted."""
+
+
 def _json_default(value: Any) -> Any:
     """Serialize provider-native IBKR values without losing decimal precision."""
     if isinstance(value, (datetime, date)):
@@ -239,7 +243,13 @@ class TTLIBKRBridge:
             raise BridgeTransportError("TTL returned a response for a different bridge operation.")
         if not result.get("ok"):
             error = result.get("error") or {}
-            raise BridgeTransportError(str(error.get("message") or "TTL rejected the bridge request."))
+            code = str(error.get("code") or "").strip().upper()
+            message = str(error.get("message") or "TTL rejected the bridge request.")
+            if code == "IBKR_BRIDGE_UNAUTHORIZED":
+                raise BridgeAuthorizationError(
+                    "The TTL pairing credential is invalid or revoked. Import a fresh connection profile."
+                )
+            raise BridgeTransportError(message)
         data = result.get("data")
         if not isinstance(data, dict) and operation not in {"poll"}:
             raise BridgeTransportError("TTL returned an invalid bridge response payload.")
@@ -282,6 +292,10 @@ class TTLIBKRBridge:
         while not self.stop_event.is_set():
             try:
                 self._heartbeat_once()
+            except BridgeAuthorizationError as exc:
+                LOG.error("TTL bridge pairing was rejected: %s", exc)
+                self.stop_event.set()
+                return
             except Exception as exc:
                 LOG.warning("TTL heartbeat unavailable: %s", exc)
             self.stop_event.wait(HEARTBEAT_SECONDS)
@@ -376,6 +390,10 @@ class TTLIBKRBridge:
             try:
                 self._heartbeat_once()
                 break
+            except BridgeAuthorizationError as exc:
+                LOG.error("TTL bridge pairing was rejected: %s", exc)
+                self.stop_event.set()
+                break
             except Exception as exc:
                 LOG.warning("Waiting for TTL bridge pairing: %s", exc)
                 self.stop_event.wait(POLL_RETRY_SECONDS)
@@ -414,6 +432,9 @@ class TTLIBKRBridge:
                         with self.session_lock:
                             if self.active_request_id == command_id:
                                 self.active_request_id = None
+                except BridgeAuthorizationError as exc:
+                    LOG.error("TTL bridge pairing was rejected: %s", exc)
+                    self.stop_event.set()
                 except BridgeTransportError as exc:
                     LOG.warning("TTL bridge connection unavailable: %s", exc)
                     self.stop_event.wait(POLL_RETRY_SECONDS)
