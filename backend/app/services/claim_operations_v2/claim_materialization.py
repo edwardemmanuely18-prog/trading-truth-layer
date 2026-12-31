@@ -1788,6 +1788,7 @@ class ClaimMaterializationService:
             and resolved_claim_type not in {
                 ClaimType.COMPLIANCE,
                 ClaimType.INTEGRITY,
+                ClaimType.DUE_DILIGENCE,
             }
         )
         if (
@@ -1806,6 +1807,7 @@ class ClaimMaterializationService:
             registry_context=registry_context,
             progress_callback=progress_callback,
             release_unmapped_evidence=release_unmapped_evidence,
+            retain_detail_payloads=retain_evidence_details,
         )
 
         if resolved_claim_type is ClaimType.DUE_DILIGENCE:
@@ -5456,6 +5458,7 @@ class ClaimMaterializationService:
         registry_context: Any,
         progress_callback: Callable[[Mapping[str, Any]], None] | None = None,
         release_unmapped_evidence: bool = False,
+        retain_detail_payloads: bool = True,
     ) -> Any:
         """Resolve evidence eligibility using the saved, canonical temporal contract.
 
@@ -5482,11 +5485,13 @@ class ClaimMaterializationService:
             supports_temporal_scope = "temporal_scope" in parameters or supports_kwargs
             supports_progress_callback = "progress_callback" in parameters or supports_kwargs
             supports_release_unmapped = "release_unmapped_evidence" in parameters or supports_kwargs
+            supports_retain_details = "retain_detail_payloads" in parameters or supports_kwargs
         except (TypeError, ValueError):
             supports_profile = False
             supports_temporal_scope = False
             supports_progress_callback = False
             supports_release_unmapped = False
+            supports_retain_details = False
 
         if supports_profile:
             # Prefer the requirement profile persisted on the existing claim.
@@ -5547,6 +5552,8 @@ class ClaimMaterializationService:
             kwargs["progress_callback"] = progress_callback
         if supports_release_unmapped and release_unmapped_evidence:
             kwargs["release_unmapped_evidence"] = True
+        if supports_retain_details and not retain_detail_payloads:
+            kwargs["retain_detail_payloads"] = False
 
         print(
             "[UCS DEBUG][MATERIALIZE][TEMPORAL_SCOPE]",
