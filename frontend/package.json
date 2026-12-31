@@ -34,7 +34,11 @@
     "test:evidence-acquisition-events": "tsc --target ES2020 --lib ES2020,DOM --module commonjs --strict --skipLibCheck --outDir node_modules/.cache/ttl-evidence-acquisition-events-tests src/lib/evidence-acquisition-events.ts tests/evidenceAcquisitionEvents.regression.ts && node node_modules/.cache/ttl-evidence-acquisition-events-tests/tests/evidenceAcquisitionEvents.regression.js",
     "test:ibkr-gateway-form-layout": "node tests/ibkrGatewayFormLayout.regression.mjs",
     "test:claim-lifecycle-authorization": "tsc --target ES2020 --module commonjs --strict --skipLibCheck --outDir node_modules/.cache/ttl-claim-lifecycle-auth-tests src/lib/claimLifecycleAuthorization.ts tests/claimLifecycleAuthorization.regression.ts && node node_modules/.cache/ttl-claim-lifecycle-auth-tests/tests/claimLifecycleAuthorization.regression.js && node tests/claimLifecycleAuthorizationSource.regression.mjs",
-    "test:provider-identity": "mkdir -p node_modules/.cache/ttl-provider-identity-tests/shared/contracts && tsc --target ES2020 --module commonjs --strict --skipLibCheck --resolveJsonModule --esModuleInterop --outDir node_modules/.cache/ttl-provider-identity-tests src/lib/providerIdentity.ts tests/providerIdentity.regression.ts && cp ../shared/contracts/provider_identity_catalogue.json node_modules/.cache/ttl-provider-identity-tests/shared/contracts/provider_identity_catalogue.json && TEST_FILE=$(find node_modules/.cache/ttl-provider-identity-tests -path '*/tests/providerIdentity.regression.js' -print -quit) && test -n \"$TEST_FILE\" && node \"$TEST_FILE\""
+    "test:provider-identity": "npm run verify:provider-identity-contract && tsc --target ES2020 --module commonjs --strict --skipLibCheck --resolveJsonModule --esModuleInterop --outDir node_modules/.cache/ttl-provider-identity-tests src/lib/providerIdentity.ts tests/providerIdentity.regression.ts && node node_modules/.cache/ttl-provider-identity-tests/tests/providerIdentity.regression.js",
+    "sync:provider-identity-contract": "node scripts/sync-provider-identity-contract.mjs",
+    "verify:provider-identity-contract": "node scripts/sync-provider-identity-contract.mjs --check",
+    "predev": "npm run verify:provider-identity-contract",
+    "prebuild": "npm run verify:provider-identity-contract"
   },
   "dependencies": {
     "@sentry/nextjs": "^10.53.1",
