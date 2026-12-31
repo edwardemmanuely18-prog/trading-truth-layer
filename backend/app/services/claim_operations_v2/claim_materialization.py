@@ -5321,7 +5321,11 @@ class ClaimMaterializationService:
         temporal_scope_source = "LEGACY_INTERVAL_FALLBACK"
         authoring_contract_status = "NOT_SUPPORTED"
         identity = getattr(getattr(claim, "specification", None), "identity", None)
-        authoring_loader = getattr(self.claim_service, "get_claim_authoring_contract", None)
+        authoring_loader = getattr(
+            getattr(self, "claim_service", None),
+            "get_claim_authoring_contract",
+            None,
+        )
         if callable(authoring_loader) and identity is not None:
             try:
                 contract = authoring_loader(
