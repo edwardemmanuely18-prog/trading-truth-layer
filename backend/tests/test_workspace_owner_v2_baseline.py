@@ -10,8 +10,10 @@ from app.services.administration_v2.access_catalog import (
     WORKSPACE_OWNER_BASELINE_CODE_V1,
     WORKSPACE_OWNER_BASELINE_DOMAIN_ACCESS,
     WORKSPACE_OWNER_BASELINE_CODES,
-    WORKSPACE_OWNER_V1_DOMAIN_ACCESS,
     WORKSPACE_OWNER_DOMAIN_ACCESS_BY_BASELINE,
+    WORKSPACE_OWNER_V1_DOMAIN_ACCESS,
+    CUSTOMER_PRE_SUBSCRIPTION_BASELINE_CODE,
+    CUSTOMER_PRE_SUBSCRIPTION_BASELINE_DOMAIN_ACCESS,
 )
 from app.services.administration_v2.access_profiles import _owner_profile_baseline_code
 from app.services.authorization_v2.capabilities import (
@@ -28,11 +30,12 @@ MEMBERSHIP_ID = 510
 ASSIGNMENT_ID = 810
 
 
-def _effective_owner_access(baseline_code=WORKSPACE_OWNER_BASELINE_CODE):
+def _effective_owner_access(baseline_code=WORKSPACE_OWNER_BASELINE_CODE, *, role="owner"):
     membership = SimpleNamespace(
         id=MEMBERSHIP_ID,
         workspace_id=WORKSPACE_ID,
         membership_status="active",
+        role=role,
     )
     assignment = SimpleNamespace(
         id=ASSIGNMENT_ID,
@@ -61,7 +64,13 @@ def _effective_owner_access(baseline_code=WORKSPACE_OWNER_BASELINE_CODE):
             assignment_id=ASSIGNMENT_ID,
             workspace_id=WORKSPACE_ID,
             domain_key=domain,
-            access_level=WORKSPACE_OWNER_BASELINE_DOMAIN_ACCESS[domain],
+            access_level=(
+                CUSTOMER_PRE_SUBSCRIPTION_BASELINE_DOMAIN_ACCESS
+                if baseline_code == CUSTOMER_PRE_SUBSCRIPTION_BASELINE_CODE
+                else WORKSPACE_OWNER_DOMAIN_ACCESS_BY_BASELINE.get(
+                    baseline_code, WORKSPACE_OWNER_BASELINE_DOMAIN_ACCESS
+                )
+            )[domain],
             status="active",
             expires_at=None,
             scope_assignment_id=9000 + index,
@@ -84,15 +93,58 @@ def test_owner_v2_matrix_is_operating_across_all_nine_domains():
     assert WORKSPACE_OWNER_BASELINE_CODE_V1 in WORKSPACE_OWNER_BASELINE_CODES
 
 
-def test_owner_v2_resolves_to_operating_access_without_implicitly_granting_elevated_actions():
+def test_owner_v2_resolves_to_governance_administer_without_claim_lifecycle_grants():
     access = _effective_owner_access()
     assert access.domain_access == WORKSPACE_OWNER_BASELINE_DOMAIN_ACCESS
-    assert access.elevated_actions == frozenset()
+    assert access.elevated_actions == frozenset({("administration", "administer")})
     assert CLAIMS_MANAGE in access.capabilities
     assert WORKSPACE_SETTINGS_MANAGE in access.capabilities
     assert not any(action in access.capabilities for action in {
         "claim_operations.approve", "claim_operations.publish", "claim_operations.lock"
     })
+
+
+def test_customer_pre_subscription_baseline_does_not_receive_owner_administer():
+    access = _effective_owner_access(CUSTOMER_PRE_SUBSCRIPTION_BASELINE_CODE, role="owner")
+
+    assert access.domain_access["administration"] == "operating"
+    assert access.domain_access["claim_operations"] == "read_only"
+    assert ("administration", "administer") not in access.elevated_actions
+    assert ("claim_operations", "verify") not in access.elevated_actions
+    assert ("claim_operations", "publish") not in access.elevated_actions
+    assert ("claim_operations", "lock") not in access.elevated_actions
+    assert WORKSPACE_SETTINGS_MANAGE not in access.capabilities
+
+
+def test_owner_v2_governance_administer_comes_from_canonical_baseline_not_legacy_role():
+    owner_access = _effective_owner_access(role="owner")
+    changed_legacy_role_access = _effective_owner_access(role="member")
+    owner_role_without_owner_baseline = _effective_owner_access(
+        baseline_code=None,
+        role="owner",
+    )
+
+    assert ("administration", "administer") in owner_access.elevated_actions
+    assert ("administration", "administer") in changed_legacy_role_access.elevated_actions
+    assert ("administration", "administer") not in owner_role_without_owner_baseline.elevated_actions
+    assert WORKSPACE_SETTINGS_MANAGE in changed_legacy_role_access.capabilities
+
+
+def test_delegated_workspace_administrator_operating_profile_does_not_receive_owner_administer():
+    delegated_access = _effective_owner_access(baseline_code=None, role="member")
+    role_label_without_owner_baseline = _effective_owner_access(baseline_code=None, role="owner")
+
+    assert delegated_access.domain_access["administration"] == "operating"
+    assert ("administration", "administer") not in delegated_access.elevated_actions
+    assert ("administration", "administer") not in role_label_without_owner_baseline.elevated_actions
+
+
+def test_owner_v1_historical_baseline_keeps_administer_regardless_of_legacy_role():
+    access = _effective_owner_access(WORKSPACE_OWNER_BASELINE_CODE_V1, role="member")
+
+    assert access.domain_access["administration"] == "operating"
+    assert ("administration", "administer") in access.elevated_actions
+    assert access.domain_access["claim_operations"] == "read_only"
 
 
 def test_historical_owner_v1_matrix_is_retained_for_existing_assignments():
@@ -187,10 +239,14 @@ def test_canonical_owner_profile_cannot_be_assigned_to_regular_member():
     assert error.value.status_code == 409
 
 
-def test_owner_v2_does_not_grant_any_elevated_permission_by_default():
+def test_owner_v2_grants_only_administration_administer_and_not_claim_or_admin_approval():
     access = _effective_owner_access()
-    assert access.elevated_actions == frozenset()
-    assert not {"claim_operations.approve", "claim_operations.publish", "claim_operations.lock"} & set(access.capabilities)
+
+    assert access.elevated_actions == frozenset({("administration", "administer")})
+    assert ("administration", "approve") not in access.elevated_actions
+    assert ("claim_operations", "verify") not in access.elevated_actions
+    assert ("claim_operations", "publish") not in access.elevated_actions
+    assert ("claim_operations", "lock") not in access.elevated_actions
 
 
 def test_v1_owner_baseline_keeps_its_historical_matrix():
