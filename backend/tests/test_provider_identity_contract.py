@@ -1,0 +1,124 @@
+from __future__ import annotations
+
+import pytest
+
+from app.services.evidence_acquisition.provider_identity import (
+    AmbiguousProviderIdentityError,
+    normalize_engine_id,
+    normalize_identity_key,
+    normalize_provider_id,
+    provider_identities_for_engine,
+    resolve_provider_identity,
+)
+
+
+TARGETS = {
+    "desktop_trading": {"mt4", "mt5", "ctrader", "ninjatrader"},
+    "gateway": {"ibkr", "match_trader", "dxtrade", "rithmic", "cqg", "trading_technologies"},
+    "financial": {"addepar", "fundcount", "simcorp_one", "ss_c_geneva", "bloomberg_aim"},
+}
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("Desktop Trading Engine", "desktop_trading"),
+        ("desktop_trading_engine", "desktop_trading"),
+        ("Gateway Engine", "gateway"),
+        ("gateway_trading_engine", "gateway"),
+        ("Financial Engine", "financial"),
+    ],
+)
+def test_engine_aliases_resolve_to_canonical_ids(raw, expected):
+    assert normalize_engine_id(raw) == expected
+
+
+def test_unknown_engine_fails_closed():
+    assert normalize_engine_id("some future engine") is None
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected", "engine"),
+    [
+        ("MT4", "mt4", "desktop_trading"),
+        ("MetaTrader_5", "mt5", "desktop_trading"),
+        ("c Trader", "ctrader", "desktop_trading"),
+        ("Ninja Trader", "ninjatrader", "desktop_trading"),
+        ("Interactive Brokers Desktop", "ibkr", "gateway"),
+        ("TWS", "ibkr", "gateway"),
+        ("Match-Trader", "match_trader", "gateway"),
+        ("DX trade", "dxtrade", "gateway"),
+        ("Rithmic", "rithmic", "gateway"),
+        ("CQG WebAPI", "cqg", "gateway"),
+        ("TT", "trading_technologies", "gateway"),
+        ("Addepar", "addepar", "financial"),
+        ("Fund Count", "fundcount", "financial"),
+        ("SimCorp", "simcorp_one", "financial"),
+        ("SS&C Geneva", "ss_c_geneva", "financial"),
+        ("Bloomberg AIM", "bloomberg_aim", "financial"),
+    ],
+)
+def test_target_provider_aliases_resolve_to_canonical_identity(raw, expected, engine):
+    identity = resolve_provider_identity(raw, engine_hint=engine)
+    assert identity is not None
+    assert identity.provider_id == expected
+    assert identity.engine_id == engine
+    assert identity.target is True
+
+
+def test_ibkr_desktop_legacy_label_resolves_to_gateway_owner():
+    identity = resolve_provider_identity("Interactive Brokers Desktop")
+    assert identity is not None
+    assert identity.provider_id == "ibkr"
+    assert identity.engine_id == "gateway"
+
+
+def test_trading_technologies_legacy_desktop_name_is_contextual_but_gateway_is_canonical():
+    gateway = resolve_provider_identity("Trading Technologies", engine_hint="gateway")
+    legacy_desktop = resolve_provider_identity("Trading Technologies", engine_hint="desktop_engine")
+    assert gateway is not None
+    assert legacy_desktop is not None
+    assert gateway.provider_id == "trading_technologies"
+    assert gateway.target is True
+    assert legacy_desktop.provider_id == "trading_technologies_desktop_legacy"
+    assert legacy_desktop.target is False
+    with pytest.raises(AmbiguousProviderIdentityError):
+        resolve_provider_identity("Trading Technologies")
+
+
+def test_tradestation_requires_engine_context_when_both_legacy_paths_are_possible():
+    with pytest.raises(AmbiguousProviderIdentityError):
+        resolve_provider_identity("TradeStation")
+    desktop = resolve_provider_identity("TradeStation", engine_hint="desktop_trading")
+    gateway = resolve_provider_identity("TradeStation", engine_hint="gateway")
+    assert desktop is not None and desktop.provider_id == "tradestation_desktop"
+    assert gateway is not None and gateway.provider_id == "tradestation_gateway"
+
+
+@pytest.mark.parametrize("transport", ["FIX", "REST API", "WebSocket", "gRPC", "OpenAPI"])
+def test_gateway_protocols_are_transport_identities_not_providers(transport):
+    identity = resolve_provider_identity(transport)
+    assert identity is not None
+    assert identity.kind == "transport"
+    assert identity.engine_id == "gateway"
+    assert not hasattr(identity, "provider_id")
+    assert normalize_provider_id(transport) is None
+
+
+def test_unknown_provider_is_not_defaulted_to_desktop():
+    assert resolve_provider_identity("unregistered broker") is None
+    assert normalize_provider_id("unregistered broker") is None
+
+
+@pytest.mark.parametrize("engine, expected", TARGETS.items())
+def test_target_provider_sets_are_exact(engine, expected):
+    actual = {
+        item.provider_id
+        for item in provider_identities_for_engine(engine, target_only=True)
+    }
+    assert actual == expected
+
+
+def test_identity_key_normalization_is_stable():
+    assert normalize_identity_key("SS&C Geneva") == "sscgeneva"
+    assert normalize_identity_key("MetaTrader_5") == "metatrader5"
