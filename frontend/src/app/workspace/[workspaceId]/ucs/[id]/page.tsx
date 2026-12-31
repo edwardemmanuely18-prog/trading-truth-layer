@@ -1009,7 +1009,7 @@ export default function InternalClaimViewPage() {
         status: String(queued.status ?? "QUEUED").toUpperCase(),
       });
 
-      const operationId = queued.operation_id;
+      let operationId = queued.operation_id;
       let snapshotRefreshed = false;
       let expiredLeaseRecoveries = 0;
       const maximumExpiredLeaseRecoveries = 2;
