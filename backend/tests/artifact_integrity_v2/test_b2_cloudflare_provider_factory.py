@@ -255,3 +255,16 @@ def test_preflight_reports_storage_probe_failure_stage_without_provider_payload(
     assert "stage=storage_write_read_probe" in message
     assert "error_type=RuntimeError" in message
     assert "sensitive-provider-response" not in message
+
+
+def test_factory_accepts_dg_archival_producer():
+    store = DummyStore()
+    factory = module.B2CloudflareArtifactIntegrityProviderFactory(
+        immutable_store=store, private_key_provider=DummySigner()
+    )
+    with temporary_request_bootstrap_contract():
+        bundle = factory(
+            session=DummySession(), workspace_id=9, actor_user_id=4, producer="DG_ARCHIVAL"
+        )
+    assert isinstance(bundle, ArtifactIntegrityProviderBundle)
+    assert bundle.immutable_store is store

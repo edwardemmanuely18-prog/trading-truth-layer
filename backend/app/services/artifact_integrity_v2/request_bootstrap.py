@@ -100,10 +100,10 @@ def _legacy_storage(producer: str, session: Session) -> Any:
         # repository/session. ReportAssemblyService stores the adapter on itself.
         from app.services.investigation_center_v2.services.report_assembly import ReportAssemblyService
         storage = ReportAssemblyService(session).storage
-    elif producer == "PROVIDER_REPORTING":
-        # Provider Reporting has no durable legacy blob pointer. New source bytes
-        # are preserved by AIV2 registration; the compatibility adapter fails
-        # closed for historical non-CAS keys.
+    elif producer in {"PROVIDER_REPORTING", "DG_ARCHIVAL"}:
+        # These producers do not own a historical local blob namespace. New
+        # archive evidence is addressed through the shared immutable store;
+        # the compatibility adapter fails closed for non-CAS legacy pointers.
         from app.services.provider_reporting_engine.artifact_integrity_bridge import (
             ProviderReportingLegacyArtifactStorage,
         )
@@ -223,8 +223,8 @@ def bootstrap_artifact_integrity_runtime(
     In ENFORCE mode, the factory and both production providers are mandatory.
     """
     normalized_producer = str(producer or "").strip().upper()
-    if normalized_producer not in {"PTL", "IIS", "PROVIDER_REPORTING"}:
-        raise ArtifactIntegrityBootstrapError("producer must be PTL, IIS or PROVIDER_REPORTING")
+    if normalized_producer not in {"PTL", "IIS", "PROVIDER_REPORTING", "DG_ARCHIVAL"}:
+        raise ArtifactIntegrityBootstrapError("producer must be PTL, IIS, PROVIDER_REPORTING or DG_ARCHIVAL")
     if not isinstance(authorization, V2WorkspaceAuthorization):
         raise ArtifactIntegrityBootstrapError("Canonical V2 workspace authorization is required")
     if (
@@ -385,6 +385,7 @@ def _runtime_dependency(producer: str):
 get_ptl_artifact_integrity_runtime = _runtime_dependency("PTL")
 get_iis_artifact_integrity_runtime = _runtime_dependency("IIS")
 get_provider_reporting_artifact_integrity_runtime = _runtime_dependency("PROVIDER_REPORTING")
+get_dg_archival_artifact_integrity_runtime = _runtime_dependency("DG_ARCHIVAL")
 
 
 __all__ = [
@@ -395,6 +396,7 @@ __all__ = [
     "PROVIDER_FACTORY_APP_STATE_ATTR",
     "bootstrap_artifact_integrity_runtime",
     "get_iis_artifact_integrity_runtime",
+    "get_dg_archival_artifact_integrity_runtime",
     "get_ptl_artifact_integrity_runtime",
     "get_provider_reporting_artifact_integrity_runtime",
 ]

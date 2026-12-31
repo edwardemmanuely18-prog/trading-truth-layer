@@ -382,3 +382,11 @@ def test_provider_reporting_producer_is_accepted_by_request_bootstrap(monkeypatc
         _request(), FakeSession(), _authorization(), producer="PROVIDER_REPORTING",
     )
     assert runtime is None
+
+
+def test_dg_archival_producer_is_accepted_by_request_bootstrap(monkeypatch):
+    monkeypatch.setenv("TTL_ARTIFACT_INTEGRITY_V2_MODE", "DISABLED")
+    runtime = bootstrap_artifact_integrity_runtime(
+        _request(), FakeSession(), _authorization(), producer="DG_ARCHIVAL",
+    )
+    assert runtime is None

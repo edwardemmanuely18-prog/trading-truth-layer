@@ -16,6 +16,7 @@ from app.api.authorization_v2_deps import (
     require_v2_workspace_access,
 )
 from app.core.db import get_db
+from app.services.artifact_integrity_v2.request_bootstrap import get_dg_archival_artifact_integrity_runtime
 from app.schemas.workspace_settings_v2 import (
     WorkspaceIdentityUpdate,
     WorkspaceRegionalSettingsUpdate,
@@ -40,6 +41,7 @@ from app.schemas.data_governance_v2 import (
     RetentionPolicyDecisionCreate,
     RetentionPolicyActivationCreate,
     RetentionEvaluationRequest,
+    RecordArchiveCreate,
 )
 from app.services.data_governance_v2 import (
     DataGovernanceConflict,
@@ -58,6 +60,8 @@ from app.services.data_governance_v2 import (
     evaluate_workspace_retention_records,
     get_workspace_retention_evaluation_page,
     get_workspace_retention_evaluation_history_page,
+    ArchiveNotFound, ArchiveConflict, ArchiveNotReady,
+    create_record_archive, get_record_archive, list_record_archives,
 )
 from app.services.data_governance_v2.support_acquisition import (
     get_workspace_source_support_record_page,
@@ -762,3 +766,72 @@ def acknowledge_workspace_legal_hold(workspace_id:int,hold_id:UUID,payload:Legal
     except LegalHoldNotFound as exc: raise HTTPException(status_code=404,detail=str(exc)) from exc
     except LegalHoldConflict as exc: raise HTTPException(status_code=409,detail={"code":"legal_hold_acknowledgement_conflict","message":str(exc)}) from exc
     except ValueError as exc: raise HTTPException(status_code=422,detail=str(exc)) from exc
+
+
+
+# DATA GOVERNANCE DG-09 — record-level archival and reconciliation.
+@router.get("/workspaces/{workspace_id}/settings/v2/data-governance/archives")
+def read_workspace_record_archives(
+    workspace_id: int,
+    archive_status: str | None = Query(default=None, min_length=3, max_length=32),
+    record_type_code: str | None = Query(default=None, min_length=3, max_length=64),
+    page_size: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0, le=100000),
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_v2_capability_and_optional_mapped_entitlement(
+        DATA_GOVERNANCE_READ, "feature.administration.page.settings.access", "subdomain", "administration:settings")),
+):
+    try:
+        return list_record_archives(
+            db, workspace_id=workspace_id, archive_status=archive_status,
+            record_type_code=record_type_code, page_size=page_size, offset=offset,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/workspaces/{workspace_id}/settings/v2/data-governance/archives/{archive_id}")
+def read_workspace_record_archive(
+    workspace_id: int,
+    archive_id: UUID,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_v2_capability_and_optional_mapped_entitlement(
+        DATA_GOVERNANCE_READ, "feature.administration.page.settings.access", "subdomain", "administration:settings")),
+):
+    try:
+        return get_record_archive(db, workspace_id=workspace_id, archive_id=archive_id)
+    except ArchiveNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/workspaces/{workspace_id}/settings/v2/data-governance/archives")
+def post_workspace_record_archive(
+    workspace_id: int,
+    payload: RecordArchiveCreate,
+    db: Session = Depends(get_db),
+    runtime=Depends(get_dg_archival_artifact_integrity_runtime),
+    access: V2WorkspaceAuthorization = Depends(require_v2_capability_and_optional_mapped_entitlement(
+        DATA_GOVERNANCE_RETENTION_MANAGE, "feature.administration.page.settings.access", "subdomain", "administration:settings")),
+):
+    try:
+        return create_record_archive(
+            db, runtime,
+            workspace_id=workspace_id,
+            actor_user_id=access.user_id,
+            record_type_code=payload.record_type_code,
+            source_relation=payload.source_relation,
+            source_record_key=payload.source_record_key,
+            evaluation_id=payload.evaluation_id,
+            source_artifact_id=payload.source_artifact_id,
+            source_artifact_version=payload.source_artifact_version,
+            binding_reason=payload.binding_reason,
+        )
+    except ArchiveNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except (ArchiveConflict, ArchiveNotReady) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
