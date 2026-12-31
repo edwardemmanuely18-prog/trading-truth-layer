@@ -135,29 +135,38 @@ class UcsReadMemoryReclamationMiddleware:
             await self.app(scope, receive, send)
             return
 
-        async def send_and_reclaim(message: dict[str, Any]) -> None:
+        response_body_completed = False
+
+        async def track_response_completion(message: dict[str, Any]) -> None:
+            nonlocal response_body_completed
             await send(message)
             if (
-                message.get("type") != "http.response.body"
-                or bool(message.get("more_body", False))
+                message.get("type") == "http.response.body"
+                and not bool(message.get("more_body", False))
             ):
-                return
-            try:
-                report = reclaim_process_heap_if_needed(
-                    threshold_mib=self.threshold_mib,
-                )
-                if report is not None:
-                    print(
-                        "[UCS DEBUG][READ][POST_RESPONSE_MEMORY_RECLAIM]",
-                        report,
-                        flush=True,
-                    )
-            except Exception as exc:
-                # Best-effort memory management must never fail a completed read.
+                response_body_completed = True
+
+        await self.app(scope, receive, track_response_completion)
+        if not response_body_completed:
+            return
+
+        # Run after the wrapped ASGI application returns, not while the response
+        # object is still executing its final send call. Route locals and response
+        # serialization buffers can then become unreachable before collection.
+        try:
+            report = reclaim_process_heap_if_needed(
+                threshold_mib=self.threshold_mib,
+            )
+            if report is not None:
                 print(
-                    "[UCS DEBUG][READ][POST_RESPONSE_MEMORY_RECLAIM_WARNING]",
-                    {"error_type": type(exc).__name__},
+                    "[UCS DEBUG][READ][POST_RESPONSE_MEMORY_RECLAIM]",
+                    report,
                     flush=True,
                 )
-
-        await self.app(scope, receive, send_and_reclaim)
+        except Exception as exc:
+            # Best-effort memory management must never fail a completed read.
+            print(
+                "[UCS DEBUG][READ][POST_RESPONSE_MEMORY_RECLAIM_WARNING]",
+                {"error_type": type(exc).__name__},
+                flush=True,
+            )
