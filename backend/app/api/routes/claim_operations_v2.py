@@ -3748,6 +3748,7 @@ def get_ucs_claim_materialization_status(
     existing_metadata = progress.get("metadata")
     if not isinstance(existing_metadata, Mapping):
         existing_metadata = {}
+    durable_status = str(durable_for_status.status or "").upper()
     progress = {
         **progress,
         "metadata": {
@@ -3755,6 +3756,35 @@ def get_ucs_claim_materialization_status(
             **_durable_request_response_fields(db, durable_for_status),
         },
     }
+    # The durable ledger is authoritative after an append/commit, including the
+    # narrow window where the process exits before its in-memory progress map
+    # can be marked terminal.
+    if durable_status == "COMPLETED":
+        progress.update({
+            "status": "COMPLETED",
+            "progress_percent": 100,
+            "phase": "completed",
+            "stage": "Materialization complete",
+            "stage_index": 13,
+            "stage_count": 13,
+            "message": "Materialization completed and the immutable snapshot revision is committed.",
+        })
+    elif durable_status == "FAILED":
+        progress.update({
+            "status": "FAILED",
+            "stage": "Materialization failed",
+            "message": durable_for_status.failure_code or progress.get("message") or "Materialization failed.",
+            "error": durable_for_status.failure_code or progress.get("error"),
+        })
+    elif durable_status == "QUEUED":
+        progress.update({
+            "status": "QUEUED",
+            "progress_percent": 0,
+            "phase": "queued",
+            "stage": "Queued",
+            "stage_index": 0,
+            "stage_count": 13,
+        })
 
     return _materialization_progress_response(progress)
 
