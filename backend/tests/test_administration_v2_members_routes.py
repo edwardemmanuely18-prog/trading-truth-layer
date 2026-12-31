@@ -209,3 +209,15 @@ def test_workspace_owner_can_propose_and_revoke_invitation_without_elevated_admi
     assert "Only an active Workspace Administrator with workspace-wide Administration Operating access may decide elevated permission requests." in roles_source
     assert "_reject_self_or_beneficiary_decision" in roles_source
 
+
+def test_workspace_owner_administration_baseline_satisfies_elevated_request_guard_without_removing_it():
+    from app.api.routes.members_v2 import request_workspace_member_elevated_permission_v2
+
+    signature = inspect.signature(request_workspace_member_elevated_permission_v2)
+    assert "_administer" in signature.parameters
+    assert "_commercial_operation" in signature.parameters
+    # The canonical owner-baseline resolver now provides this action to active
+    # owners; the route retains its elevated guard and all request validation.
+    assert "_ADMINISTER_MEMBERS = require_v2_elevated_permission(\"administration\", \"administer\")" in inspect.getsource(
+        __import__("app.api.routes.members_v2", fromlist=["x"])
+    )
