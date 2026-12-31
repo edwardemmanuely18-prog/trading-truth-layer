@@ -10,11 +10,17 @@ import {
   submitDataGovernanceRetentionPolicyVersion,
   decideDataGovernanceRetentionSubmission,
   activateDataGovernanceRetentionPolicyVersion,
+  evaluateDataGovernanceRetentionRecords,
+  getDataGovernanceRetentionEvaluations,
+  getDataGovernanceRetentionEvaluationHistory,
   getDataGovernanceOverview,
   updateDataGovernanceClassification,
   type DataGovernanceClassificationLevel,
   type DataGovernanceOverview,
   type DataGovernanceRecordType,
+  type DataGovernanceRetentionEvaluation,
+  type DataGovernanceRetentionEvaluationPage,
+  type DataGovernanceRetentionEvaluationHistoryPage,
   type DataGovernanceSensitivityLevel,
   type RetentionPolicyCreate,
   type RetentionPolicyVersionCreate,
@@ -147,6 +153,15 @@ export default function DataGovernancePanel({ workspaceId }: { workspaceId: numb
   const [policyDraft, setPolicyDraft] = useState<RetentionPolicyCreate>(EMPTY_POLICY);
   const [versionPolicyId, setVersionPolicyId] = useState("");
   const [versionDraft, setVersionDraft] = useState<RetentionPolicyVersionCreate>(EMPTY_VERSION);
+  const [evaluationRecordType, setEvaluationRecordType] = useState("");
+  const [evaluationSaving, setEvaluationSaving] = useState(false);
+  const [evaluationError, setEvaluationError] = useState<string | null>(null);
+  const [evaluationNotice, setEvaluationNotice] = useState<string | null>(null);
+  const [evaluationItems, setEvaluationItems] = useState<DataGovernanceRetentionEvaluation[]>([]);
+  const [evaluationPage, setEvaluationPage] = useState<DataGovernanceRetentionEvaluationPage["pagination"] | null>(null);
+  const [evaluationOffset, setEvaluationOffset] = useState(0);
+  const [evaluationHistoryMode, setEvaluationHistoryMode] = useState(false);
+  const [evaluationHistory, setEvaluationHistory] = useState<DataGovernanceRetentionEvaluationHistoryPage | null>(null);
   const loadRequestId = useRef(0);
   const activeWorkspaceId = useRef(workspaceId);
   activeWorkspaceId.current = workspaceId;
@@ -184,6 +199,11 @@ export default function DataGovernancePanel({ workspaceId }: { workspaceId: numb
       setVersionPolicyId((current) => result.retention_policies.some((item) => item.policy_id === current)
         ? current
         : result.retention_policies[0]?.policy_id || "");
+      const activePolicy = result.retention_policies.find((item) => item.active_policy_version_id);
+      setEvaluationRecordType((current) => result.catalogue.some((item) => item.record_type_code === current
+        && result.retention_policies.some((policy) => policy.record_type_code === current && policy.active_policy_version_id))
+        ? current
+        : activePolicy?.record_type_code || "");
     } catch (err) {
       if (requestId !== loadRequestId.current || activeWorkspaceId.current !== workspaceId) return;
       setError(err instanceof Error ? err.message : "Unable to load Data Governance registry.");
@@ -202,6 +222,15 @@ export default function DataGovernancePanel({ workspaceId }: { workspaceId: numb
     setVersionPolicyId("");
     setPolicyDraft(EMPTY_POLICY);
     setVersionDraft(EMPTY_VERSION);
+    setEvaluationRecordType("");
+    setEvaluationSaving(false);
+    setEvaluationError(null);
+    setEvaluationNotice(null);
+    setEvaluationItems([]);
+    setEvaluationPage(null);
+    setEvaluationOffset(0);
+    setEvaluationHistoryMode(false);
+    setEvaluationHistory(null);
   }, [workspaceId]);
 
   useEffect(() => {
@@ -221,6 +250,11 @@ export default function DataGovernancePanel({ workspaceId }: { workspaceId: numb
   const selectedVersionRecord = selectedVersionPolicy
     ? data?.catalogue.find((item) => item.record_type_code === selectedVersionPolicy.record_type_code) ?? null
     : null;
+  const policyDraftRecord = data?.catalogue.find((item) => item.record_type_code === policyDraft.record_type_code) ?? null;
+  const policyDraftEvents = policyDraftRecord?.retention_start_event_options ?? [];
+  const versionDraftEvents = selectedVersionRecord?.retention_start_event_options ?? [];
+  const activeRetentionPolicies = data?.retention_policies.filter((policy) => Boolean(policy.active_policy_version_id)) ?? [];
+  const activeEvaluationPolicy = activeRetentionPolicies.find((policy) => policy.record_type_code === evaluationRecordType) ?? null;
   const displayInstant = (value: string | null | undefined) =>
     formatWorkspaceInstant(value, workspaceTimezone, workspaceLocale, workspaceDateFormat);
 
@@ -344,6 +378,64 @@ export default function DataGovernancePanel({ workspaceId }: { workspaceId: numb
     } catch (err) {
       if (activeWorkspaceId.current === workspaceId) setError(err instanceof Error ? err.message : "Unable to record retention policy decision.");
     } finally { if (activeWorkspaceId.current === workspaceId) setSaving(false); }
+  }
+
+  async function loadRetentionEvaluationPage(nextOffset = 0) {
+    if (!evaluationRecordType) return;
+    setEvaluationSaving(true);
+    setEvaluationError(null);
+    try {
+      const result = await getDataGovernanceRetentionEvaluations(workspaceId, evaluationRecordType, 50, nextOffset);
+      if (activeWorkspaceId.current !== workspaceId || result.workspace_id !== workspaceId) return;
+      setEvaluationItems(result.items);
+      setEvaluationPage(result.pagination);
+      setEvaluationOffset(result.pagination.offset);
+      setEvaluationHistoryMode(false);
+      setEvaluationHistory(null);
+    } catch (err) {
+      if (activeWorkspaceId.current === workspaceId) setEvaluationError(err instanceof Error ? err.message : "Unable to load the current retention register.");
+    } finally {
+      if (activeWorkspaceId.current === workspaceId) setEvaluationSaving(false);
+    }
+  }
+
+  async function runRetentionEvaluation() {
+    if (!data?.permissions.manage_retention || !activeEvaluationPolicy) return;
+    setEvaluationSaving(true);
+    setEvaluationError(null);
+    setEvaluationNotice(null);
+    try {
+      const result = await evaluateDataGovernanceRetentionRecords(workspaceId, evaluationRecordType, 50, 0);
+      if (activeWorkspaceId.current !== workspaceId || result.workspace_id !== workspaceId) return;
+      const counts = Object.entries(result.status_counts).map(([status, count]) => `${label(status)}: ${count}`).join(" · ");
+      setEvaluationNotice(result.source_acquisition_status === "ROOT_METADATA_ACQUIRED"
+        ? `Evaluated ${result.records_evaluated} source records. ${counts || "No records were returned for this page."}`
+        : `No records were evaluated: ${label(result.source_acquisition_status)}.`);
+      await loadRetentionEvaluationPage(0);
+    } catch (err) {
+      if (activeWorkspaceId.current === workspaceId) setEvaluationError(err instanceof Error ? err.message : "Unable to evaluate retention for this source page.");
+    } finally {
+      if (activeWorkspaceId.current === workspaceId) setEvaluationSaving(false);
+    }
+  }
+
+  async function loadRetentionEvaluationHistory(nextOffset = 0) {
+    if (!evaluationRecordType) return;
+    setEvaluationSaving(true);
+    setEvaluationError(null);
+    try {
+      const result = await getDataGovernanceRetentionEvaluationHistory(workspaceId, evaluationRecordType, 50, nextOffset);
+      if (activeWorkspaceId.current !== workspaceId || result.workspace_id !== workspaceId) return;
+      setEvaluationHistory(result);
+      setEvaluationItems(result.items);
+      setEvaluationPage(result.pagination);
+      setEvaluationOffset(result.pagination.offset);
+      setEvaluationHistoryMode(true);
+    } catch (err) {
+      if (activeWorkspaceId.current === workspaceId) setEvaluationError(err instanceof Error ? err.message : "Unable to load immutable retention evaluation history.");
+    } finally {
+      if (activeWorkspaceId.current === workspaceId) setEvaluationSaving(false);
+    }
   }
 
   async function activateRetentionVersion(policyId: string, versionId: string) {
@@ -544,6 +636,63 @@ export default function DataGovernancePanel({ workspaceId }: { workspaceId: numb
         </div>
       </section>
 
+      <section aria-labelledby="dg-retention-evaluation-heading" className="rounded-xl border border-slate-200 bg-white p-5">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+          <div>
+            <h3 id="dg-retention-evaluation-heading" className="text-sm font-semibold text-slate-950">Record-level retention evaluation</h3>
+            <p className="mt-1 max-w-3xl text-xs leading-5 text-slate-500">Evaluate one bounded page from a record family against its currently active, independently approved policy. Re-running after source or policy changes appends a new evaluation when the canonical inputs differ.</p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" onClick={() => void loadRetentionEvaluationPage(0)} disabled={evaluationSaving || !evaluationRecordType} className="rounded-lg border border-slate-300 px-3 py-2 text-[10px] font-semibold text-slate-700 disabled:opacity-50">Load current register</button>
+            <button type="button" onClick={() => void loadRetentionEvaluationHistory(0)} disabled={evaluationSaving || !evaluationRecordType} className="rounded-lg border border-slate-300 px-3 py-2 text-[10px] font-semibold text-slate-700 disabled:opacity-50">Immutable history</button>
+          </div>
+        </div>
+        {evaluationError ? <p role="alert" className="mt-3 rounded-lg border border-rose-200 bg-rose-50 p-3 text-[11px] text-rose-800">{evaluationError}</p> : null}
+        {evaluationNotice ? <p role="status" className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-[11px] text-slate-700">{evaluationNotice}</p> : null}
+        <div className="mt-4 grid gap-3 md:grid-cols-[minmax(0,1fr)_auto] md:items-end">
+          <div>
+            <label htmlFor="dg-evaluation-record-type" className="mb-1.5 block text-[11px] font-semibold text-slate-700">Active retention policy / record family</label>
+            <select id="dg-evaluation-record-type" value={evaluationRecordType} onChange={(event) => { setEvaluationRecordType(event.target.value); setEvaluationItems([]); setEvaluationPage(null); setEvaluationHistory(null); setEvaluationHistoryMode(false); setEvaluationOffset(0); setEvaluationError(null); setEvaluationNotice(null); }} disabled={evaluationSaving || !activeRetentionPolicies.length} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-xs">
+              <option value="">Select a family with an active policy</option>
+              {activeRetentionPolicies.map((policy) => <option key={policy.policy_id} value={policy.record_type_code}>{data?.catalogue.find((record) => record.record_type_code === policy.record_type_code)?.record_type_label ?? policy.record_type_code} · Version {policy.active_version_number ?? "—"}</option>)}
+            </select>
+            {activeEvaluationPolicy ? <p className="mt-1 text-[10px] text-slate-500">{label(activeEvaluationPolicy.retention_mode ?? "not available")} · {activeEvaluationPolicy.retention_period_days === null ? "No fixed duration" : `${activeEvaluationPolicy.retention_period_days} days`} · Starts: {label(activeEvaluationPolicy.retention_start_event ?? "not available")}</p> : <p className="mt-1 text-[10px] text-slate-500">Only explicitly activated and effective policies can be evaluated.</p>}
+          </div>
+          {data?.permissions.manage_retention ? <button type="button" onClick={() => void runRetentionEvaluation()} disabled={evaluationSaving || !activeEvaluationPolicy} className="rounded-lg bg-slate-950 px-4 py-2.5 text-xs font-semibold text-white disabled:bg-slate-300">{evaluationSaving ? "Evaluating…" : "Evaluate next page"}</button> : null}
+        </div>
+        <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-[10px] leading-5 text-amber-900">Evaluation calculates retention state only. An expired period is not a deletion instruction. Legal holds, preservation releases, archival and disposition remain separate governed controls and are not changed by this operation.</p>
+        {evaluationItems.length ? <>
+          <div className="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+            {(["RETENTION_ACTIVE","EXPIRY_REACHED","RETAINED_INDEFINITE","REVIEW_REQUIRED","AWAITING_START_EVENT","INVALID_SOURCE_EVENT"] as const).map((status) => {
+              const count = evaluationItems.filter((item) => item.record_status === status).length;
+              return <div key={status} className="rounded-lg border border-slate-200 bg-slate-50 p-3"><p className="text-[10px] font-medium text-slate-600">{label(status)}</p><p className="mt-1 text-lg font-semibold tabular-nums text-slate-950">{count}</p></div>;
+            })}
+          </div>
+          <div className="mt-4 overflow-x-auto rounded-lg border border-slate-200">
+            <table className="min-w-full divide-y divide-slate-200 text-left text-[10px]">
+              <thead className="bg-slate-50 text-slate-600"><tr><th className="px-3 py-2 font-semibold">Record</th><th className="px-3 py-2 font-semibold">Status</th><th className="px-3 py-2 font-semibold">Retention start</th><th className="px-3 py-2 font-semibold">Expires</th><th className="px-3 py-2 font-semibold">Evaluation</th></tr></thead>
+              <tbody className="divide-y divide-slate-100">
+                {evaluationItems.map((item) => <tr key={item.evaluation_id}>
+                  <td className="px-3 py-2"><p className="font-semibold text-slate-800">{item.source_relation}</p><p className="mt-0.5 font-mono text-slate-500">{item.source_record_key}</p></td>
+                  <td className="px-3 py-2"><span className="rounded-full border border-slate-200 px-2 py-1 font-semibold text-slate-700">{label(item.record_status)}</span></td>
+                  <td className="px-3 py-2 text-slate-600">{displayInstant(item.retention_start_at)}</td>
+                  <td className="px-3 py-2 text-slate-600">{displayInstant(item.expires_at)}</td>
+                  <td className="px-3 py-2 text-slate-600">{displayInstant(item.evaluated_at)}</td>
+                </tr>)}
+              </tbody>
+            </table>
+          </div>
+          <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-[10px] text-slate-500">{evaluationHistoryMode ? "Immutable evaluation history" : "Current evaluation projection"} · {evaluationPage?.total_items ?? evaluationItems.length} total records · Page size 50</p>
+            <div className="flex gap-2">
+              <button type="button" onClick={() => evaluationHistoryMode ? void loadRetentionEvaluationHistory(Math.max(0, evaluationOffset - 50)) : void loadRetentionEvaluationPage(Math.max(0, evaluationOffset - 50))} disabled={evaluationSaving || evaluationOffset === 0} className="rounded-lg border border-slate-300 px-3 py-1.5 text-[10px] font-semibold text-slate-700 disabled:opacity-40">Previous</button>
+              <button type="button" onClick={() => evaluationHistoryMode ? void loadRetentionEvaluationHistory(evaluationPage?.next_offset ?? evaluationOffset + 50) : void loadRetentionEvaluationPage(evaluationPage?.next_offset ?? evaluationOffset + 50)} disabled={evaluationSaving || !evaluationPage?.has_more} className="rounded-lg border border-slate-300 px-3 py-1.5 text-[10px] font-semibold text-slate-700 disabled:opacity-40">Next</button>
+            </div>
+          </div>
+        </> : <p className="mt-4 rounded-lg border border-dashed border-slate-300 p-4 text-xs text-slate-500">No evaluation results are loaded. Choose an active policy, run a bounded evaluation, or load the current register/history.</p>}
+        {evaluationHistoryMode && evaluationHistory?.items.length ? <p className="mt-3 text-[10px] leading-5 text-slate-500">History is append-only. Evaluation IDs and SHA-256 fingerprints remain the authoritative audit references; the current register is only the latest projection.</p> : null}
+      </section>
+
       <section className="rounded-xl border border-slate-200 bg-white p-5">
         <div className="mb-5"><h3 className="text-sm font-semibold text-slate-950">Retention policy governance</h3><p className="mt-1 text-xs leading-5 text-slate-500">Define immutable policy versions, submit them for independent review, record a decision and explicitly activate an approved version. Effective dates are entered in {workspaceTimeLabel} and stored as UTC instants.</p><p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-[10px] leading-5 text-amber-900">Activation establishes the governing policy version only. Record-level expiry evaluation, preservation-hold integration, archival execution and disposition remain disabled.</p></div>
         {data?.retention_policies.length ? <div className="mb-5 divide-y divide-slate-100 rounded-lg border border-slate-200">{data.retention_policies.map((policy) => <div key={policy.policy_id} className="p-3">
@@ -575,11 +724,11 @@ export default function DataGovernancePanel({ workspaceId }: { workspaceId: numb
         </div>)}</div> : <p className="mb-5 rounded-lg border border-dashed border-slate-300 bg-slate-50 p-4 text-xs text-slate-500">No retention policy drafts have been created for this workspace.</p>}
         {data?.permissions.manage_retention ? <form onSubmit={saveRetentionPolicy} className="grid gap-4 md:grid-cols-2">
           <div><label htmlFor="dg-policy-key" className="mb-1.5 block text-[11px] font-semibold text-slate-700">Policy key</label><input id="dg-policy-key" required minLength={3} maxLength={64} pattern="[a-z0-9][a-z0-9._-]{2,63}" value={policyDraft.policy_key} onChange={(e) => setPolicyDraft((v) => ({ ...v, policy_key: e.target.value.toLowerCase() }))} disabled={saving} className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-xs" placeholder="e.g. trading-records-retention"/></div>
-          <div><label htmlFor="dg-policy-record-type" className="mb-1.5 block text-[11px] font-semibold text-slate-700">Record family</label><select id="dg-policy-record-type" required value={policyDraft.record_type_code} onChange={(e) => setPolicyDraft((v) => ({ ...v, record_type_code: e.target.value }))} disabled={saving || !(data?.catalogue ?? []).some((item) => item.workspace_governance_eligible_now)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-xs"><option value="" disabled>Select an eligible record family</option>{(data?.catalogue ?? []).filter((item) => item.workspace_governance_eligible_now).map((item) => <option key={item.record_type_code} value={item.record_type_code}>{item.record_type_label}</option>)}</select>{!(data?.catalogue ?? []).some((item) => item.workspace_governance_eligible_now) ? <p className="mt-1 text-[10px] text-amber-700">No currently effective workspace record family is eligible for a new retention draft.</p> : null}</div>
+          <div><label htmlFor="dg-policy-record-type" className="mb-1.5 block text-[11px] font-semibold text-slate-700">Record family</label><select id="dg-policy-record-type" required value={policyDraft.record_type_code} onChange={(e) => { const record = data?.catalogue.find((item) => item.record_type_code === e.target.value); const options = record?.retention_start_event_options ?? []; setPolicyDraft((v) => ({ ...v, record_type_code: e.target.value, retention_start_event: options.some((option) => option.value === v.retention_start_event) ? v.retention_start_event : options[0]?.value ?? "RECORD_CREATED" })); }} disabled={saving || !(data?.catalogue ?? []).some((item) => item.workspace_governance_eligible_now)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-xs"><option value="" disabled>Select an eligible record family</option>{(data?.catalogue ?? []).filter((item) => item.workspace_governance_eligible_now).map((item) => <option key={item.record_type_code} value={item.record_type_code}>{item.record_type_label}</option>)}</select>{!(data?.catalogue ?? []).some((item) => item.workspace_governance_eligible_now) ? <p className="mt-1 text-[10px] text-amber-700">No currently effective workspace record family is eligible for a new retention draft.</p> : null}</div>
           <div><label htmlFor="dg-policy-name" className="mb-1.5 block text-[11px] font-semibold text-slate-700">Policy name</label><input id="dg-policy-name" required minLength={2} maxLength={160} value={policyDraft.policy_name} onChange={(e) => setPolicyDraft((v) => ({ ...v, policy_name: e.target.value }))} disabled={saving} className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-xs"/></div>
           <div><label htmlFor="dg-retention-mode" className="mb-1.5 block text-[11px] font-semibold text-slate-700">Retention mode</label><select id="dg-retention-mode" value={policyDraft.retention_mode} onChange={(e) => setPolicyDraft((v) => ({ ...v, retention_mode: e.target.value as RetentionPolicyCreate["retention_mode"], retention_period_days: undefined }))} disabled={saving} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-xs"><option value="FIXED_PERIOD">Fixed period</option><option value="INDEFINITE">Indefinite</option><option value="REVIEW_REQUIRED">Review required</option></select></div>
           {policyDraft.retention_mode === "FIXED_PERIOD" ? <div><label htmlFor="dg-retention-days" className="mb-1.5 block text-[11px] font-semibold text-slate-700">Retention period (days)</label><input id="dg-retention-days" type="number" min={1} max={36500} required value={policyDraft.retention_period_days ?? ""} onChange={(e) => setPolicyDraft((v) => ({ ...v, retention_period_days: e.target.value ? Number(e.target.value) : undefined }))} disabled={saving} className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-xs"/></div> : <div className="rounded-lg bg-slate-50 p-3 text-[11px] leading-5 text-slate-600">No fixed duration is recorded for this policy mode.</div>}
-          <div><label htmlFor="dg-retention-trigger" className="mb-1.5 block text-[11px] font-semibold text-slate-700">Retention start event</label><select id="dg-retention-trigger" value={policyDraft.retention_start_event} onChange={(e) => setPolicyDraft((v) => ({ ...v, retention_start_event: e.target.value as RetentionPolicyCreate["retention_start_event"] }))} disabled={saving} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-xs"><option value="RECORD_CREATED">Record created</option><option value="RECORD_FINALIZED">Record finalized</option><option value="RELATIONSHIP_CLOSED">Relationship closed</option><option value="CASE_CLOSED">Case closed</option><option value="RECEIVED">Received</option></select></div>
+          <div><label htmlFor="dg-retention-trigger" className="mb-1.5 block text-[11px] font-semibold text-slate-700">Retention start event</label><select id="dg-retention-trigger" value={policyDraft.retention_start_event} onChange={(e) => setPolicyDraft((v) => ({ ...v, retention_start_event: e.target.value as RetentionPolicyCreate["retention_start_event"] }))} disabled={saving || !policyDraftEvents.length} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-xs">{policyDraftEvents.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select>{policyDraftEvents.find((option) => option.value === policyDraft.retention_start_event) ? <p className="mt-1 text-[10px] leading-4 text-slate-500">{policyDraftEvents.find((option) => option.value === policyDraft.retention_start_event)?.description}</p> : null}</div>
           <div><label htmlFor="dg-retention-basis-type" className="mb-1.5 block text-[11px] font-semibold text-slate-700">Basis type</label><select id="dg-retention-basis-type" value={policyDraft.basis_type} onChange={(e) => setPolicyDraft((v) => ({ ...v, basis_type: e.target.value as RetentionPolicyCreate["basis_type"] }))} disabled={saving} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-xs"><option value="LAW">Law</option><option value="REGULATION">Regulation</option><option value="CONTRACT">Contract</option><option value="INSTITUTIONAL_POLICY">Institutional policy</option><option value="OPERATIONAL">Operational</option></select></div>
           <div><label htmlFor="dg-retention-basis-reference" className="mb-1.5 block text-[11px] font-semibold text-slate-700">Basis reference</label><input id="dg-retention-basis-reference" required minLength={3} maxLength={500} value={policyDraft.basis_reference} onChange={(e) => setPolicyDraft((v) => ({ ...v, basis_reference: e.target.value }))} disabled={saving} className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-xs" placeholder="Specific legal, contractual or policy reference"/></div>
           <div><label htmlFor="dg-retention-effective-from" className="mb-1.5 block text-[11px] font-semibold text-slate-700">Effective from ({workspaceTimeLabel}) <span className="font-normal text-slate-400">(optional)</span></label><input id="dg-retention-effective-from" type="datetime-local" value={toWorkspaceDateTimeInput(policyDraft.effective_from, workspaceTimezone)} onChange={(e) => { try { setPolicyDraft((v) => ({ ...v, effective_from: fromWorkspaceDateTimeInput(e.target.value, workspaceTimezone) })); setError(null); } catch (err) { setError(err instanceof Error ? err.message : "Invalid workspace date/time."); } }} disabled={saving} className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-xs"/></div>
@@ -595,7 +744,7 @@ export default function DataGovernancePanel({ workspaceId }: { workspaceId: numb
             <div><label htmlFor="dg-version-name" className="mb-1.5 block text-[11px] font-semibold text-slate-700">Successor policy name</label><input id="dg-version-name" required minLength={2} maxLength={160} value={versionDraft.policy_name} onChange={(event) => setVersionDraft((current) => ({ ...current, policy_name: event.target.value }))} disabled={saving || !selectedVersionPolicy || selectedVersionPolicy.version_number === null || !selectedVersionRecord?.workspace_governance_eligible_now} className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-xs"/></div>
             <div><label htmlFor="dg-version-mode" className="mb-1.5 block text-[11px] font-semibold text-slate-700">Retention mode</label><select id="dg-version-mode" value={versionDraft.retention_mode} onChange={(event) => setVersionDraft((current) => ({ ...current, retention_mode: event.target.value as RetentionPolicyVersionCreate["retention_mode"], retention_period_days: undefined }))} disabled={saving || !selectedVersionPolicy || selectedVersionPolicy.version_number === null || !selectedVersionRecord?.workspace_governance_eligible_now} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-xs"><option value="FIXED_PERIOD">Fixed period</option><option value="INDEFINITE">Indefinite</option><option value="REVIEW_REQUIRED">Review required</option></select></div>
             {versionDraft.retention_mode === "FIXED_PERIOD" ? <div><label htmlFor="dg-version-days" className="mb-1.5 block text-[11px] font-semibold text-slate-700">Retention period (days)</label><input id="dg-version-days" required type="number" min={1} max={36500} value={versionDraft.retention_period_days ?? ""} onChange={(event) => setVersionDraft((current) => ({ ...current, retention_period_days: event.target.value ? Number(event.target.value) : undefined }))} disabled={saving || !selectedVersionPolicy || selectedVersionPolicy.version_number === null || !selectedVersionRecord?.workspace_governance_eligible_now} className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-xs"/></div> : <div className="rounded-lg bg-slate-50 p-3 text-[11px] text-slate-600">No fixed duration is specified for this policy mode.</div>}
-            <div><label htmlFor="dg-version-start-event" className="mb-1.5 block text-[11px] font-semibold text-slate-700">Retention start event</label><select id="dg-version-start-event" value={versionDraft.retention_start_event} onChange={(event) => setVersionDraft((current) => ({ ...current, retention_start_event: event.target.value as RetentionPolicyVersionCreate["retention_start_event"] }))} disabled={saving || !selectedVersionPolicy || selectedVersionPolicy.version_number === null || !selectedVersionRecord?.workspace_governance_eligible_now} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-xs"><option value="RECORD_CREATED">Record created</option><option value="RECORD_FINALIZED">Record finalized</option><option value="RELATIONSHIP_CLOSED">Relationship closed</option><option value="CASE_CLOSED">Case closed</option><option value="RECEIVED">Received</option></select></div>
+            <div><label htmlFor="dg-version-start-event" className="mb-1.5 block text-[11px] font-semibold text-slate-700">Retention start event</label><select id="dg-version-start-event" value={versionDraft.retention_start_event} onChange={(event) => setVersionDraft((current) => ({ ...current, retention_start_event: event.target.value as RetentionPolicyVersionCreate["retention_start_event"] }))} disabled={saving || !selectedVersionPolicy || selectedVersionPolicy.version_number === null || !selectedVersionRecord?.workspace_governance_eligible_now || !versionDraftEvents.length} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-xs">{versionDraftEvents.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select>{versionDraftEvents.find((option) => option.value === versionDraft.retention_start_event) ? <p className="mt-1 text-[10px] leading-4 text-slate-500">{versionDraftEvents.find((option) => option.value === versionDraft.retention_start_event)?.description}</p> : null}</div>
             <div><label htmlFor="dg-version-basis-type" className="mb-1.5 block text-[11px] font-semibold text-slate-700">Basis type</label><select id="dg-version-basis-type" value={versionDraft.basis_type} onChange={(event) => setVersionDraft((current) => ({ ...current, basis_type: event.target.value as RetentionPolicyVersionCreate["basis_type"] }))} disabled={saving || !selectedVersionPolicy || selectedVersionPolicy.version_number === null || !selectedVersionRecord?.workspace_governance_eligible_now} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-xs"><option value="LAW">Law</option><option value="REGULATION">Regulation</option><option value="CONTRACT">Contract</option><option value="INSTITUTIONAL_POLICY">Institutional policy</option><option value="OPERATIONAL">Operational</option></select></div>
             <div><label htmlFor="dg-version-basis-ref" className="mb-1.5 block text-[11px] font-semibold text-slate-700">Basis reference</label><input id="dg-version-basis-ref" required minLength={3} maxLength={500} value={versionDraft.basis_reference} onChange={(event) => setVersionDraft((current) => ({ ...current, basis_reference: event.target.value }))} disabled={saving || !selectedVersionPolicy || selectedVersionPolicy.version_number === null || !selectedVersionRecord?.workspace_governance_eligible_now} className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-xs"/></div>
             <div><label htmlFor="dg-version-effective-from" className="mb-1.5 block text-[11px] font-semibold text-slate-700">Effective from ({workspaceTimeLabel}) <span className="font-normal text-slate-400">(optional)</span></label><input id="dg-version-effective-from" type="datetime-local" value={toWorkspaceDateTimeInput(versionDraft.effective_from, workspaceTimezone)} onChange={(event) => { try { setVersionDraft((current) => ({ ...current, effective_from: fromWorkspaceDateTimeInput(event.target.value, workspaceTimezone) })); setError(null); } catch (err) { setError(err instanceof Error ? err.message : "Invalid workspace date/time."); } }} disabled={saving || !selectedVersionPolicy || selectedVersionPolicy.version_number === null || !selectedVersionRecord?.workspace_governance_eligible_now} className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-xs"/></div>
