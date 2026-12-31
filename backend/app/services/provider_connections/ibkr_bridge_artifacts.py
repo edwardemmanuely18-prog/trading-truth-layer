@@ -182,7 +182,99 @@ def _validated_release_asset(
             "The published TTL IBKR Bridge executable has an unexpected download location."
         )
 
-    return download_url, asset_size, digest_match.group(1).lower()
+    executable_digest = digest_match.group(1).lower()
+
+    # Customer downloads are permitted only when the release carries the
+    # machine-generated Authenticode verification report from the signed
+    # Windows release workflow. The report is separately hashed and checked.
+    signing_reports = [
+        item for item in assets
+        if isinstance(item, dict) and str(item.get("name") or "") == "signing-status.json"
+    ]
+    if len(signing_reports) != 1:
+        raise IBKRBridgeArtifactError(
+            "The published TTL IBKR Bridge release has no unique signed-build verification report."
+        )
+    signing_asset = signing_reports[0]
+    try:
+        signing_size = int(signing_asset.get("size") or 0)
+    except (TypeError, ValueError) as exc:
+        raise IBKRBridgeArtifactError(
+            "The IBKR Bridge signed-build report has invalid size metadata."
+        ) from exc
+    signing_digest_match = _SHA256_RE.fullmatch(
+        str(signing_asset.get("digest") or "").strip()
+    )
+    if (
+        str(signing_asset.get("state") or "").lower() != "uploaded"
+        or not 1 <= signing_size <= 16_384
+        or signing_digest_match is None
+    ):
+        raise IBKRBridgeArtifactError(
+            "The IBKR Bridge signed-build report is incomplete or has no valid SHA-256 digest."
+        )
+    signing_url = str(signing_asset.get("browser_download_url") or "").strip()
+    signing_parsed = urlsplit(signing_url)
+    expected_signing_path = (
+        f"/{REPOSITORY_OWNER}/{REPOSITORY_NAME}/releases/download/"
+        f"{quote(release_tag, safe='')}/signing-status.json"
+    )
+    if (
+        signing_parsed.scheme != "https"
+        or signing_parsed.hostname != "github.com"
+        or signing_parsed.path != expected_signing_path
+    ):
+        raise IBKRBridgeArtifactError(
+            "The IBKR Bridge signed-build report has an unexpected download location."
+        )
+    try:
+        signing_response = client.get(signing_url, headers=request_headers)
+        signing_response.raise_for_status()
+        signing_final_url = urlsplit(str(signing_response.url))
+        signing_binary = bytes(signing_response.content)
+    except httpx.HTTPStatusError as exc:
+        raise IBKRBridgeArtifactError(
+            "The IBKR Bridge signed-build report could not be retrieved."
+        ) from exc
+    except (httpx.HTTPError, AttributeError, TypeError) as exc:
+        raise IBKRBridgeArtifactError(
+            "The IBKR Bridge signed-build report could not be retrieved."
+        ) from exc
+    if (
+        signing_final_url.scheme != "https"
+        or signing_final_url.hostname not in _ALLOWED_DOWNLOAD_HOSTS
+        or len(signing_binary) != signing_size
+        or sha256(signing_binary).hexdigest() != signing_digest_match.group(1).lower()
+    ):
+        raise IBKRBridgeArtifactError(
+            "The IBKR Bridge signed-build report failed its trusted-host, size or SHA-256 check."
+        )
+    try:
+        signing_report = json.loads(signing_binary.decode("utf-8-sig"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise IBKRBridgeArtifactError(
+            "The IBKR Bridge signed-build report is not valid JSON."
+        ) from exc
+    thumbprint = str(signing_report.get("publisher_thumbprint") or "").replace(" ", "").upper() if isinstance(signing_report, dict) else ""
+    publisher_subject = str(signing_report.get("publisher_subject") or "").strip() if isinstance(signing_report, dict) else ""
+    if (
+        not isinstance(signing_report, dict)
+        or signing_report.get("schema_version") != 1
+        or signing_report.get("status") != "authenticode_verified"
+        or signing_report.get("executable") != asset_name
+        or signing_report.get("executable_sha256") != executable_digest
+        or signing_report.get("release_tag") != release_tag
+        or signing_report.get("timestamped") is not True
+        or not str(signing_report.get("timestamp_authority") or "").strip()
+        or not publisher_subject
+        or not re.fullmatch(r"[0-9A-F]{40}", thumbprint)
+        or not re.fullmatch(r"[0-9a-f]{40}", str(signing_report.get("source_commit") or ""))
+    ):
+        raise IBKRBridgeArtifactError(
+            "The IBKR Bridge signed-build report does not verify the executable, publisher, timestamp and release identity."
+        )
+
+    return download_url, asset_size, executable_digest
 
 
 @lru_cache(maxsize=2)
