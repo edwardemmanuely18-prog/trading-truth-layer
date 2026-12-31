@@ -163,3 +163,13 @@ class RetentionPolicyActivationCreate(BaseModel):
     @classmethod
     def normalize_activation_reason(cls, value):
         return value.strip() if isinstance(value, str) else value
+
+
+class RetentionEvaluationRequest(BaseModel):
+    """Bounded, explicitly invoked record-level retention evaluation."""
+    model_config = ConfigDict(extra="forbid")
+
+    page_size: int = Field(default=50, ge=1, le=100)
+    offset: int = Field(default=0, ge=0, le=100000)
+
+
