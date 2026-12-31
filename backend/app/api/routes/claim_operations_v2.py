@@ -220,7 +220,6 @@ def _find_latest_reusable_materialization_request(
             UCSClaimSnapshotRequest.claim_id == int(claim_id),
             UCSClaimSnapshotRequest.version_number == int(version_number),
             UCSClaimSnapshotRequest.operation_code == "MATERIALIZE",
-            UCSClaimSnapshotRequest.requested_by_user_id == int(requested_by_user_id),
             UCSClaimSnapshotRequest.status.in_(("QUEUED", "RUNNING")),
         )
         .order_by(
@@ -232,6 +231,14 @@ def _find_latest_reusable_materialization_request(
     latest = (lock() if callable(lock) else latest_query).first()
     if latest is None or str(latest.status or "").upper() not in {"QUEUED", "RUNNING"}:
         return None
+    if int(latest.requested_by_user_id or 0) != int(requested_by_user_id):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "materialization_request_already_owned",
+                "message": "An incomplete materialization was submitted by another workspace member. It was left untouched to prevent duplicate work.",
+            },
+        )
 
     reservation = load_snapshot_request(
         db,
@@ -3727,6 +3734,27 @@ def get_ucs_claim_materialization_status(
         and int(progress.get("version_number", -1)) != version_number
     ):
         raise HTTPException(status_code=404, detail="Materialization operation not found.")
+
+    # Read the durable row once per status request. This is the source of truth
+    # for the current lease expiry after heartbeat renewals and process restarts.
+    durable_for_status = db.query(UCSClaimSnapshotRequest).filter(
+        UCSClaimSnapshotRequest.operation_id == operation_id,
+        UCSClaimSnapshotRequest.workspace_id == workspace_id,
+        UCSClaimSnapshotRequest.claim_id == claim_id,
+        UCSClaimSnapshotRequest.operation_code == "MATERIALIZE",
+    ).one_or_none()
+    if durable_for_status is None:
+        raise HTTPException(status_code=404, detail="Materialization operation not found.")
+    existing_metadata = progress.get("metadata")
+    if not isinstance(existing_metadata, Mapping):
+        existing_metadata = {}
+    progress = {
+        **progress,
+        "metadata": {
+            **dict(existing_metadata),
+            **_durable_request_response_fields(db, durable_for_status),
+        },
+    }
 
     return _materialization_progress_response(progress)
 
