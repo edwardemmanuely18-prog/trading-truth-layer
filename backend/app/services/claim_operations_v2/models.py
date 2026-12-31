@@ -2822,7 +2822,7 @@ CLAIM_EVIDENCE_MATRIX = {
         ),
         _requirement(
             "authentication", level=_REQ, role=_PRIMARY, origin=_ACQ,
-            source_engines=("GATEWAY_ENGINE",),
+            source_engines=("DESKTOP_TRADING_ENGINE", "GATEWAY_ENGINE"),
             lifecycle_required=True,
         ),
         _requirement(

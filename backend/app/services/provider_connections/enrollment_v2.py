@@ -2152,7 +2152,7 @@ class ProviderEnrollmentService:
         }
 
 
-    def _get(self, db: Session, *, workspace_id: int, enrollment_id: str, lock: bool) -> ProviderEnrollmentModel:
+    def _get(self, db: Session, *, workspace_id: int, enrollment_id: str, lock: bool = False) -> ProviderEnrollmentModel:
         query = db.query(ProviderEnrollmentModel).filter(
             ProviderEnrollmentModel.id == str(enrollment_id),
             ProviderEnrollmentModel.workspace_id == int(workspace_id),
