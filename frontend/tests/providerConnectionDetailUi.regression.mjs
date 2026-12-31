@@ -23,17 +23,20 @@ if (remaining.length > 0) {
   );
 }
 
-const ibkrPortableBridgeContract = [
-  "TTL_IBKR_Bridge.exe",
-  "Double-click",
-  "same Windows computer as IB Gateway",
+const ibkrSourceBridgeContract = [
+  "Start-TTL-IBKR-Bridge.ps1",
+  "IB Gateway or TWS",
+  "same Windows computer as IB Gateway or TWS",
+  "Python 3.12",
+  "official Windows 64-bit IBKR TWS API",
+  "do not bypass SmartScreen or change execution policy",
 ];
-const missingPortableBridgeContent = ibkrPortableBridgeContract.filter(
+const missingSourceBridgeContent = ibkrSourceBridgeContract.filter(
   (token) => !source.includes(token),
 );
-if (missingPortableBridgeContent.length > 0) {
+if (missingSourceBridgeContent.length > 0) {
   throw new Error(
-    `IBKR detail setup must describe the portable executable workflow: ${missingPortableBridgeContent.join(", ")}`,
+    `IBKR detail setup must describe the source-based PowerShell bridge workflow: ${missingSourceBridgeContent.join(", ")}`,
   );
 }
 const retiredIbkrRuntimeSteps = ["Python 3.11 or newer", "run_bridge.bat"];
