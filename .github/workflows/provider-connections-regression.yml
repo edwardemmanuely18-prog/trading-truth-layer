@@ -15,6 +15,8 @@ on:
       - "frontend/src/lib/providerConnectionRoute.ts"
       - "frontend/src/lib/providerConnectionCatalogue.ts"
       - "frontend/src/lib/providerIdentity.ts"
+      - "frontend/src/generated/provider_identity_catalogue.json"
+      - "frontend/scripts/sync-provider-identity-contract.mjs"
       - "frontend/src/components/provider-connections/forms/registry.ts"
       - "frontend/tests/providerIdentity.regression.ts"
       - "shared/contracts/provider_identity_catalogue.json"
@@ -83,6 +85,8 @@ on:
       - "frontend/src/lib/api.ts"
       - "frontend/src/lib/providerConnectionCatalogue.ts"
       - "frontend/src/lib/providerIdentity.ts"
+      - "frontend/src/generated/provider_identity_catalogue.json"
+      - "frontend/scripts/sync-provider-identity-contract.mjs"
       - "frontend/src/components/provider-connections/forms/registry.ts"
       - "frontend/tests/providerIdentity.regression.ts"
       - "shared/contracts/provider_identity_catalogue.json"
@@ -216,6 +220,9 @@ jobs:
             src/components/provider-connections/MT4EnrollmentDesktopPanel.tsx \
             src/components/provider-connections/MT5EnrollmentDesktopPanel.tsx \
             src/components/provider-connections/forms/desktop_engine/providers/TradeStationForm.tsx
+
+      - name: Verify canonical provider identity mirror
+        run: npm run verify:provider-identity-contract
 
       - name: TypeScript validation
         run: npx tsc --noEmit
