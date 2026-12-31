@@ -34,11 +34,11 @@ assert.match(governanceCell, />\s*Revoke membership\s*</);
 // the Governance column is replaced by a different explanation card.
 assert.match(governanceCell, /disabled=\{saving \|\| !canManage\}/);
 assert.ok(
-  (governanceCell.match(/disabled=\{saving \|\| !canManage\}/g) ?? []).length >= 4,
+  (governanceCell.match(/disabled=\{saving \|\| !canManage\}/g) ?? []).length >= 3,
   "all member-management actions are disabled for unauthorized viewers",
 );
 assert.ok(
-  (governanceCell.match(/title=\{!canManage \? governanceActionDisabledReason : undefined\}/g) ?? []).length >= 4,
+  (governanceCell.match(/title=\{!canManage \? governanceActionDisabledReason : undefined\}/g) ?? []).length >= 3,
   "each disabled action explains its authority requirement",
 );
 assert.match(governanceCell, /!canManage \?[\s\S]*?governanceActionDisabledReason/);
@@ -53,6 +53,36 @@ assert.match(
   /const canManage = Boolean\([\s\S]*?capabilities\?\.includes\("membership\.manage"\)[\s\S]*?elevated_actions\?\.some\(\(\[domain, action\]\) => domain === "administration" && action === "administer"\)/,
 );
 assert.match(membersSource, /{selectedMember && canManage \?/);
+
+// Canonical owners receive effective Administration: Administer from their
+// validated baseline, but their immutable base assignment is never replaceable.
+assert.match(membersSource, /const selectedMemberHasImmutableOwnerBaseline = Boolean\(/);
+assert.match(membersSource, /workspace_owner_v1", "workspace_owner_v2", "customer_pre_subscription_v2/);
+assert.match(membersSource, /The canonical Workspace Owner access baseline is immutable/);
+assert.match(membersSource, /disabled=\{selectedMemberHasImmutableOwnerBaseline \|\| editAccessSubmitting/);
+assert.match(membersSource, /if \(selectedMemberHasImmutableOwnerBaseline\)/);
+assert.match(membersSource, /async function handleRequestMemberElevatedPermission\(\) \{\s*if \(!workspaceId \|\| !selectedMember \|\| !canManage\) return;/);
+assert.match(membersSource, /selectedMemberHasImmutableOwnerBaseline &&/);
+assert.match(
+  governanceCell,
+  /disabled=\{saving \|\| !canManage \|\| member\.user_id === user\.id\}/,
+  "owners cannot suspend their own workspace membership",
+);
+assert.match(membersSource, /You cannot suspend your own workspace membership/);
+assert.match(
+  governanceCell,
+  /disabled=\{saving \|\| !canManage \|\| member\.user_id === user\.id\}/,
+  "self-suspension is disabled without disabling other member lifecycle actions",
+);
+
+// The effective owner authorization is supplied by canonical baseline resolution,
+// while the member's immutable owner base-access matrix remains protected.
+assert.match(membersSource, /const selectedMemberHasImmutableOwnerBaseline = Boolean\(/);
+assert.match(membersSource, /\["workspace_owner_v1", "workspace_owner_v2", "customer_pre_subscription_v2"\]/);
+assert.match(membersSource, /The canonical Workspace Owner access baseline is immutable/);
+assert.match(membersSource, /disabled=\{selectedMemberHasImmutableOwnerBaseline \|\| editAccessSubmitting/);
+assert.match(membersSource, /!editElevatedActions\.includes\(editElevatedAction\)/);
+assert.match(membersSource, /selectedMemberHasImmutableOwnerBaseline &&/);
 
 // Invitation proposals remain a separate, lower-risk workflow.
 assert.match(membersSource, /const canProposeInvitations = Boolean\([\s\S]*?capabilities\?\.includes\("membership\.manage"\)/);
