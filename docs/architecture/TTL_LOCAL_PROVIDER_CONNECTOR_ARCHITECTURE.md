@@ -2,7 +2,7 @@
 ## Architecture Decision Record — LPC-ADR-001
 
 - Status: **Proposed; approved direction for implementation planning**
-- Date: 2027-01-01
+- Date: 2026-12-31
 - Scope: Shared local connectivity runtime for Desktop Trading, Gateway and Financial evidence acquisition
 - Change class: Documentation and architecture baseline only
 - Production impact: None
