@@ -332,6 +332,10 @@ def evaluate_workspace_retention_records(
          AND activation.policy_version_id=current_policy.policy_version_id
          AND activation.version_number=current_policy.version_number
          AND activation.activated_by_user_id=current_policy.activated_by_user_id
+        JOIN public.ttl_dg_record_catalogue_v2 AS catalogue
+          ON catalogue.record_type_code=current_policy.record_type_code
+         AND catalogue.scope_kind='WORKSPACE'
+         AND catalogue.is_active IS TRUE
         JOIN public.ttl_dg_retention_policy_versions_v2 AS version
           ON version.workspace_id=current_policy.workspace_id
          AND version.policy_id=current_policy.policy_id
@@ -347,6 +351,8 @@ def evaluate_workspace_retention_records(
           AND current_policy.record_type_code=:record_type_code
           AND decision.decision_code='APPROVED'
           AND activation.activated_at <= clock_timestamp()
+          AND (catalogue.effective_from IS NULL OR catalogue.effective_from <= clock_timestamp())
+          AND (catalogue.effective_until IS NULL OR clock_timestamp() < catalogue.effective_until)
           AND (version.effective_from IS NULL OR version.effective_from <= clock_timestamp())
         FOR SHARE OF current_policy, activation, version, decision
     """), {"workspace_id": int(workspace_id), "record_type_code": code}).mappings().first()
@@ -431,7 +437,7 @@ def evaluate_workspace_retention_records(
             source_status=source_status,
             evaluated_at=evaluated_at,
         )
-        full_reason = f"{start_detail} {reason_detail}".strip()
+        full_reason = f"{start_detail} {reason_detail}".strip()[:1000]
         source_fingerprint = _sha256({
             "record_type_code": code,
             "source_relation": source_relation,
@@ -460,6 +466,7 @@ def evaluate_workspace_retention_records(
             "reason_detail": full_reason,
             "engine_version": "DG07-1.0.0",
             "evaluated_by_user_id": int(actor_user_id),
+            "evaluated_at": evaluated_at,
         }
         evaluation_hash = _sha256(basis)
         inserted = db.execute(text("""
@@ -469,14 +476,14 @@ def evaluate_workspace_retention_records(
                 activated_by_user_id, retention_mode, retention_period_days,
                 retention_start_event, record_status, retention_start_at, expires_at,
                 source_event_reference, source_event_hash, source_fingerprint,
-                evaluation_sha256, reason_code, reason_detail, engine_version, evaluated_by_user_id
+                evaluation_sha256, reason_code, reason_detail, engine_version, evaluated_by_user_id, evaluated_at
             ) VALUES (
                 :workspace_id, :record_type_code, :source_relation, :source_record_key,
                 :policy_id, :policy_version_id, :version_number, :activation_event_id,
                 :activated_by_user_id, :retention_mode, :retention_period_days,
                 :retention_start_event, :record_status, :retention_start_at, :expires_at,
                 :source_event_reference, :source_event_hash, :source_fingerprint,
-                :evaluation_sha256, :reason_code, :reason_detail, :engine_version, :evaluated_by_user_id
+                :evaluation_sha256, :reason_code, :reason_detail, :engine_version, :evaluated_by_user_id, :evaluated_at
             )
             ON CONFLICT (workspace_id, record_type_code, source_relation, source_record_key, evaluation_sha256)
             DO NOTHING
@@ -514,14 +521,16 @@ def evaluate_workspace_retention_records(
                 evaluation_id, policy_id, policy_version_id, version_number,
                 activation_event_id, activated_by_user_id, retention_mode,
                 retention_period_days, retention_start_event, record_status,
-                retention_start_at, expires_at, source_fingerprint, evaluation_sha256,
+                retention_start_at, expires_at, source_event_reference, source_event_hash,
+                source_fingerprint, evaluation_sha256, reason_code, reason_detail, engine_version,
                 evaluated_by_user_id, evaluated_at
             ) VALUES (
                 :workspace_id, :record_type_code, :source_relation, :source_record_key,
                 :evaluation_id, :policy_id, :policy_version_id, :version_number,
                 :activation_event_id, :activated_by_user_id, :retention_mode,
                 :retention_period_days, :retention_start_event, :record_status,
-                :retention_start_at, :expires_at, :source_fingerprint, :evaluation_sha256,
+                :retention_start_at, :expires_at, :source_event_reference, :source_event_hash,
+                :source_fingerprint, :evaluation_sha256, :reason_code, :reason_detail, :engine_version,
                 :evaluated_by_user_id, :evaluated_at
             )
             ON CONFLICT (workspace_id, record_type_code, source_relation, source_record_key)
@@ -538,8 +547,13 @@ def evaluate_workspace_retention_records(
                 record_status=EXCLUDED.record_status,
                 retention_start_at=EXCLUDED.retention_start_at,
                 expires_at=EXCLUDED.expires_at,
+                source_event_reference=EXCLUDED.source_event_reference,
+                source_event_hash=EXCLUDED.source_event_hash,
                 source_fingerprint=EXCLUDED.source_fingerprint,
                 evaluation_sha256=EXCLUDED.evaluation_sha256,
+                reason_code=EXCLUDED.reason_code,
+                reason_detail=EXCLUDED.reason_detail,
+                engine_version=EXCLUDED.engine_version,
                 evaluated_by_user_id=EXCLUDED.evaluated_by_user_id,
                 evaluated_at=EXCLUDED.evaluated_at,
                 updated_at=clock_timestamp()
@@ -551,6 +565,11 @@ def evaluate_workspace_retention_records(
             "retention_start_at": start_at,
             "expires_at": expires_at,
             "evaluation_sha256": evaluation_hash,
+            "reason_code": reason_code,
+            "reason_detail": full_reason,
+            "engine_version": "DG07-1.0.0",
+            "source_event_reference": event_reference,
+            "source_event_hash": event_hash,
             "evaluated_at": inserted["evaluated_at"],
         })
         counts[status] = counts.get(status, 0) + 1
@@ -567,6 +586,9 @@ def evaluate_workspace_retention_records(
             "evaluated_at": inserted["evaluated_at"].isoformat() if inserted.get("evaluated_at") else None,
             "reason_code": reason_code,
             "reason_detail": full_reason,
+            "source_event_reference": event_reference,
+            "source_event_hash": event_hash,
+            "evaluation_sha256": evaluation_hash,
         })
 
     db.commit()
