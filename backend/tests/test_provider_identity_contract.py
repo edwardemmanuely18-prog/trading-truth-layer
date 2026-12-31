@@ -206,3 +206,14 @@ def test_backend_and_frontend_identity_mirrors_match_the_canonical_contract():
 
     assert backend_mirror == canonical
     assert frontend_mirror == canonical
+
+
+def test_entitlement_normalizer_propagates_ambiguous_provider_identity(monkeypatch):
+    from app.api import acquisition_entitlement
+
+    def ambiguous(*args, **kwargs):
+        raise AmbiguousProviderIdentityError("ambiguous provider alias")
+
+    monkeypatch.setattr(acquisition_entitlement, "resolve_provider_identity", ambiguous)
+    with pytest.raises(AmbiguousProviderIdentityError):
+        normalize_provider_code("legacy ambiguous alias", engine_key="gateway")
