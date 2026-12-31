@@ -507,6 +507,8 @@ def create_record_archive(
                 continue
             if (
                 found["retention_mode"] != "COMPLIANCE"
+                or found["retention_until"] is None
+                or found["retention_until"] <= datetime.now(timezone.utc)
                 or found["legal_hold"] is not False
                 or (
                     found["provider_checksum_sha256"] is not None
