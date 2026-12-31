@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import queue
+import traceback
 import threading
 import tkinter as tk
 from pathlib import Path
@@ -249,10 +250,21 @@ def main() -> int:
     if args.self_test:
         # Exercise the real platform backend in the packaged process. Import-only
         # checks can pass even when PyInstaller omitted a dynamically loaded
-        # Windows Credential Manager or macOS Keychain backend.
-        get_secure_keyring()
-        get_profile_path()
-        return 0
+        # Windows Credential Manager or macOS Keychain backend. A windowed
+        # executable has no console, so CI can request a non-secret traceback
+        # file when the native backend cannot be initialized.
+        try:
+            get_secure_keyring()
+            get_profile_path()
+            return 0
+        except Exception:
+            report_path = os.environ.get("TTL_IBKR_BRIDGE_SELF_TEST_REPORT")
+            if report_path:
+                try:
+                    Path(report_path).write_text(traceback.format_exc(), encoding="utf-8")
+                except OSError:
+                    pass
+            return 1
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     root = tk.Tk()
     TTLIBKRDesktopApp(root, initial_config=args.config)
