@@ -437,6 +437,8 @@ BEGIN
         OR observed.is_delete_marker IS TRUE
         OR observed.byte_length IS DISTINCT FROM expected.byte_length
         OR observed.retention_mode<>'COMPLIANCE'
+        OR observed.retention_until IS NULL
+        OR observed.retention_until<=clock_timestamp()
         OR observed.legal_hold IS DISTINCT FROM FALSE
    ) THEN
      RAISE EXCEPTION 'DG-09 inventory does not contain every exact immutable original and canonical snapshot version';
