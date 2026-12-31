@@ -597,8 +597,7 @@ def build_effective_member_access(
             and int(getattr(bootstrap, "membership_id", 0) or 0) == int(membership.id)
             and founder_id > 0
             and founder_id == int(getattr(membership, "user_id", 0) or 0)
-            and str(getattr(membership, "role", "") or "").strip().lower() == "owner"
-            and str(getattr(assignment, "baseline_code", "") or "").strip().lower() == "workspace_owner_v2"
+                and str(getattr(assignment, "baseline_code", "") or "").strip().lower() == "workspace_owner_v2"
             and int(getattr(bootstrap, "assignment_id", 0) or 0) == int(assignment.id)
             and int(getattr(bootstrap, "assignment_version", 0) or 0) == int(getattr(assignment, "assignment_version", 0) or 0)
             and int(getattr(grant, "requested_by_user_id", 0) or 0) == founder_id
@@ -632,18 +631,32 @@ def build_effective_member_access(
             resource_scoped_actions.add((domain, resolved_action, *resource_key[1:]))
 
     capabilities = set(capabilities_for_domain_access(domain_access, frozenset(elevated_actions)))
-    # Workspace display/configuration settings are an owner-baseline-only
-    # capability. Administration Operating alone is insufficient because
-    # delegated workspace-administrator profiles can also receive it.
-    # The marker is part of the canonical V2 assignment, not a legacy-role fallback.
-    if (
+    # The canonical Workspace Owner baseline carries owner-level workspace
+    # governance authority. Administration Operating alone is insufficient:
+    # delegated Workspace Administrator profiles also receive that base level.
+    # The immutable assignment marker is the authorization source of truth;
+    # WorkspaceMembership.role remains display/compatibility metadata only.
+    owner_baseline_has_workspace_admin = bool(
         getattr(assignment, "baseline_code", None) in WORKSPACE_OWNER_BASELINE_CODES
         and domain_access.get("administration") == "operating"
         and "administration" not in conflicting_domains
         and "administration" not in resource_scoped_domains
         and str(getattr(assignment, "assignment_source", "") or "").strip().lower() in {"manual", "profile"}
-    ):
-        capabilities.add(WORKSPACE_SETTINGS_MANAGE)
+    )
+    if owner_baseline_has_workspace_admin:
+        # Preserve the pre-existing workspace-settings capability only for the
+        # canonical Workspace Owner V1/V2 baselines. The narrower customer
+        # pre-subscription baseline receives governance authority, not settings
+        # administration before subscription activation.
+        if getattr(assignment, "baseline_code", None) in WORKSPACE_OWNER_BASELINE_CODES:
+            capabilities.add(WORKSPACE_SETTINGS_MANAGE)
+
+        # Canonical Workspace Owner assignments need membership-governance
+        # authority to maintain the workspace and submit pending elevated-permission requests.
+        # This does NOT confer delegated Workspace Administrator decision
+        # authority: Roles V2 independently validates that canonical profile
+        # and enforces requester/beneficiary separation of duties.
+        elevated_actions.add(("administration", "administer"))
     capabilities = frozenset(capabilities)
     return EffectiveMemberAccess(
         assignment_id=int(assignment.id),
