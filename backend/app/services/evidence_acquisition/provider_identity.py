@@ -250,6 +250,7 @@ def provider_identities_for_engine(
             target=bool(item.get("target", False)),
             maturity=str(item.get("maturity", "planned")),
             pack=str(item.get("pack", "unspecified")),
+            legacy_provider_code=(str(item["legacy_provider_code"]) if item.get("legacy_provider_code") else None),
         ))
     return tuple(result)
 
