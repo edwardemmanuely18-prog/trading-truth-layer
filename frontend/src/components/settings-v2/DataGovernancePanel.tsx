@@ -190,12 +190,19 @@ export default function DataGovernancePanel({ workspaceId }: { workspaceId: numb
       setSelectedCode((current) => result.catalogue.some((item) => item.record_type_code === current)
         ? current
         : firstWorkspaceRecord?.record_type_code || result.catalogue[0]?.record_type_code || "");
-      setPolicyDraft((current) => ({
-        ...current,
-        record_type_code: result.catalogue.some((item) => item.record_type_code === current.record_type_code && item.workspace_governance_eligible_now)
+      setPolicyDraft((current) => {
+        const recordType = result.catalogue.some((item) => item.record_type_code === current.record_type_code && item.workspace_governance_eligible_now)
           ? current.record_type_code
-          : firstWorkspaceRecord?.record_type_code || "",
-      }));
+          : firstWorkspaceRecord?.record_type_code || "";
+        const options = result.catalogue.find((item) => item.record_type_code === recordType)?.retention_start_event_options ?? [];
+        return {
+          ...current,
+          record_type_code: recordType,
+          retention_start_event: options.some((option) => option.value === current.retention_start_event)
+            ? current.retention_start_event
+            : options[0]?.value ?? "RECORD_CREATED",
+        };
+      });
       setVersionPolicyId((current) => result.retention_policies.some((item) => item.policy_id === current)
         ? current
         : result.retention_policies[0]?.policy_id || "");
@@ -275,14 +282,16 @@ export default function DataGovernancePanel({ workspaceId }: { workspaceId: numb
       policy_description: selectedVersionPolicy.policy_description ?? "",
       retention_mode: selectedVersionPolicy.retention_mode ?? "FIXED_PERIOD",
       retention_period_days: selectedVersionPolicy.retention_period_days ?? undefined,
-      retention_start_event: (selectedVersionPolicy.retention_start_event as RetentionPolicyVersionCreate["retention_start_event"]) ?? "RECORD_CREATED",
+      retention_start_event: versionDraftEvents.some((option) => option.value === selectedVersionPolicy.retention_start_event)
+        ? selectedVersionPolicy.retention_start_event as RetentionPolicyVersionCreate["retention_start_event"]
+        : versionDraftEvents[0]?.value ?? "RECORD_CREATED",
       basis_type: (selectedVersionPolicy.basis_type as RetentionPolicyVersionCreate["basis_type"]) ?? "INSTITUTIONAL_POLICY",
       basis_reference: selectedVersionPolicy.basis_reference ?? "",
       basis_description: selectedVersionPolicy.basis_description ?? "",
       effective_from: selectedVersionPolicy.effective_from,
       change_reason: "",
     });
-  }, [versionPolicyId, selectedVersionPolicy?.version_number]);
+  }, [versionPolicyId, selectedVersionPolicy?.version_number, selectedVersionRecord?.record_type_code]);
 
   async function saveClassification(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -470,7 +479,7 @@ export default function DataGovernancePanel({ workspaceId }: { workspaceId: numb
           <ShieldCheck size={18} className="mt-0.5 shrink-0 text-amber-800" />
           <div>
             <p className="text-xs font-semibold text-amber-950">Retention governance — controlled approval and manual activation</p>
-            <p className="mt-1 text-xs leading-5 text-amber-900">This release governs immutable retention-policy versions through submission, independent decision and explicit activation. Activation establishes the current policy version only; it does not calculate record expiry, place or release legal holds, archive content, authorize disposition or delete data.</p>
+            <p className="mt-1 text-xs leading-5 text-amber-900">This release governs immutable retention-policy versions through submission, independent decision and explicit activation. Record-level expiry evaluation is available as an explicit, bounded operation. Legal holds, preservation release, archival and disposition remain separate governed controls and are not performed by this operation.</p>
           </div>
         </div>
       </div>
