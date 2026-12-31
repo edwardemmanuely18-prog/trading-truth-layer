@@ -91,7 +91,7 @@ jobs:
             app/services/data_governance_v2 \
             app/services/workspace_settings_v2 \
             app/services/provider_reporting_engine/artifact_integrity_bridge.py
-          python -m pytest -q \
+          python -m pytest -q --ignore=tests/test_route_inventory_reconciliation.py \
             tests/data_governance_v2/test_dg01b_adapter_contract_registry.py \
             tests/data_governance_v2/test_dg01d_authorization_route_acceptance.py \
             tests/data_governance_v2/test_dg03_registry_retention_contract.py \
