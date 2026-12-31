@@ -253,8 +253,32 @@ BEGIN
           AND owner_assignment.assignment_source IN ('manual','profile')
           AND (owner_assignment.starts_at IS NULL OR owner_assignment.starts_at <= now())
           AND (owner_assignment.expires_at IS NULL OR owner_assignment.expires_at > now())
-          -- Match the API resolver's fail-closed rule: owner authority is
-          -- workspace-wide only and cannot be promoted from resource scopes.
+          -- The canonical owner matrix must still resolve to exactly one
+          -- workspace-wide Administration Operating level. Conflicting grants
+          -- fail closed, matching build_effective_member_access().
+          AND EXISTS (
+            SELECT 1
+            FROM public.workspace_domain_access_grants owner_admin_base
+            JOIN public.workspace_access_scope_assignments owner_admin_scope
+              ON owner_admin_scope.id=owner_admin_base.scope_assignment_id
+             AND owner_admin_scope.assignment_id=owner_admin_base.assignment_id
+             AND owner_admin_scope.workspace_id=owner_admin_base.workspace_id
+             AND owner_admin_scope.domain_key=owner_admin_base.domain_key
+            WHERE owner_admin_base.assignment_id=owner_assignment.id
+              AND owner_admin_base.workspace_id=OLD.workspace_id
+              AND owner_admin_base.domain_key='administration'
+              AND owner_admin_base.status='active'
+              AND (owner_admin_base.expires_at IS NULL OR owner_admin_base.expires_at > now())
+              AND owner_admin_scope.scope_kind='workspace'
+              AND owner_admin_scope.domain_key='administration'
+              AND (owner_admin_scope.effective_at IS NULL OR owner_admin_scope.effective_at <= now())
+              AND (owner_admin_scope.expires_at IS NULL OR owner_admin_scope.expires_at > now())
+            GROUP BY owner_admin_base.assignment_id
+            HAVING count(DISTINCT owner_admin_base.access_level)=1
+               AND min(owner_admin_base.access_level)='operating'
+          )
+          -- Match the API resolver's fail-closed rule: any active, effective
+          -- resource-scoped Administration grant suppresses workspace authority.
           AND NOT EXISTS (
             SELECT 1
             FROM public.workspace_domain_access_grants resource_admin_grant
