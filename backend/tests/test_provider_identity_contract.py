@@ -2,6 +2,10 @@ from __future__ import annotations
 
 import pytest
 
+from app.api.acquisition_entitlement import (
+    normalize_engine_key as normalize_entitlement_engine_key,
+    normalize_provider_code,
+)
 from app.services.evidence_acquisition.provider_identity import (
     AmbiguousProviderIdentityError,
     normalize_engine_id,
@@ -135,3 +139,34 @@ def test_target_provider_sets_are_exact(engine, expected):
 def test_identity_key_normalization_is_stable():
     assert normalize_identity_key("SS&C Geneva") == "sscgeneva"
     assert normalize_identity_key("MetaTrader_5") == "metatrader5"
+
+
+@pytest.mark.parametrize(
+    ("provider", "engine", "expected"),
+    [
+        ("Interactive Brokers Desktop", "desktop_trading_engine", "ibkr"),
+        ("IBKR Gateway", "gateway_engine", "ibkr"),
+        ("TT", "desktop_trading", "trading_technologies"),
+        ("Trading Technologies", "gateway", "trading_technologies"),
+        ("TradeStation", "desktop_engine", "tradestation"),
+        ("TradeStation", "gateway", "tradestation"),
+        ("FIX", "gateway", "fix"),
+        ("REST API", "gateway", "rest_api"),
+        ("WebSocket", "gateway", "websocket"),
+    ],
+)
+def test_entitlement_provider_codes_use_persisted_engine_context(provider, engine, expected):
+    assert normalize_provider_code(provider, engine_key=engine) == expected
+
+
+def test_entitlement_engine_normalization_uses_canonical_contract_and_preserves_reporting():
+    assert normalize_entitlement_engine_key("desktop_trading_engine") == "desktop_trading"
+    assert normalize_entitlement_engine_key("gateway_engine") == "gateway"
+    assert normalize_entitlement_engine_key("financial_engine") == "financial"
+    assert normalize_entitlement_engine_key("provider_reporting_engine") == "reporting"
+
+
+def test_context_free_legacy_provider_code_normalization_remains_compatible():
+    assert normalize_provider_code("interactive_brokers") == "ibkr"
+    assert normalize_provider_code("metatrader_5") == "mt5"
+    assert normalize_provider_code("institutional_https_json_v1") == "institutional-https-json-v1"
