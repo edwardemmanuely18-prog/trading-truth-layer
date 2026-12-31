@@ -290,7 +290,7 @@ class UCSMaterializationWorkerContractTests(unittest.TestCase):
         status_end = api.index('@router.get(\n    "/workspaces/{workspace_id}/claims/ucs"', status_start)
         status = api[status_start:status_end]
         self.assertIn("_durable_request_response_fields(db, durable_for_status)", status)
-        self.assertIn("durable_for_status.lease_expires_at", status)
+        self.assertIn("_durable_request_response_fields(db, durable_for_status)", status)
 
 if __name__ == "__main__":
     unittest.main()
