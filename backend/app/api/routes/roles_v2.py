@@ -308,6 +308,22 @@ def _normalize_datetime(value: datetime | None) -> datetime | None:
     return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
 
 
+def _database_transaction_timestamp(db: Session) -> datetime:
+    """Return PostgreSQL's transaction timestamp for trigger-consistent decisions.
+
+    PostgreSQL NOW()/transaction_timestamp() is fixed at transaction start.
+    Application wall-clock timestamps generated later in the request can be
+    slightly ahead of it and are rejected by the governed transition trigger.
+    Use the database's own transaction clock for every timestamp participating
+    in the same lifecycle update.
+    """
+    value = db.execute(text("SELECT transaction_timestamp()")).scalar_one()
+    normalized = _normalize_datetime(value)
+    if normalized is None:
+        raise RuntimeError("ELEVATED_PERMISSION_TRANSACTION_TIMESTAMP_UNAVAILABLE")
+    return normalized
+
+
 def _bind_verified_decision_actor_context(
     db: Session,
     *,
@@ -733,6 +749,7 @@ def approve_workspace_elevated_permission(
     _require_extra_capability(access, MEMBERSHIP_MANAGE)
     _require_workspace_administrator_decision_authority(db, workspace_id=workspace_id, user_id=access.user_id)
     _bind_verified_decision_actor_context(db, workspace_id=workspace_id, access=access)
+    decision_at = _database_transaction_timestamp(db)
     grant, assignment, membership, _scope = _elevated_grant_for_decision(db, workspace_id, grant_id)
     if grant.status != "pending_approval":
         raise HTTPException(status_code=409, detail="Only pending elevated permission requests can be approved.")
@@ -748,8 +765,7 @@ def approve_workspace_elevated_permission(
     if base_grant is None:
         raise HTTPException(status_code=409, detail="An elevated permission cannot be approved without a matching active Read-only or Operating base grant in the same domain and scope.")
     base_expiry = _normalize_datetime(base_grant.expires_at)
-    now = datetime.now(timezone.utc)
-    if base_expiry and base_expiry <= now:
+    if base_expiry and base_expiry <= decision_at:
         raise HTTPException(status_code=409, detail="The underlying base domain grant has expired.")
     _reject_self_or_beneficiary_decision(
         actor_user_id=access.user_id,
@@ -760,9 +776,9 @@ def approve_workspace_elevated_permission(
     grant.status = "active"
     grant.approved_by_user_id = access.user_id
     grant.granted_by_user_id = access.user_id
-    grant.effective_at = now
+    grant.effective_at = decision_at
     grant.decided_by_user_id = access.user_id
-    grant.decided_at = now
+    grant.decided_at = decision_at
     grant.decision_reason = _decision_reason(payload.reason)
     decision_audit = _record_elevated_permission_decision_audit(
         db,
@@ -796,6 +812,7 @@ def reject_workspace_elevated_permission(
     _require_extra_capability(access, MEMBERSHIP_MANAGE)
     _require_workspace_administrator_decision_authority(db, workspace_id=workspace_id, user_id=access.user_id)
     _bind_verified_decision_actor_context(db, workspace_id=workspace_id, access=access)
+    decision_at = _database_transaction_timestamp(db)
     grant, _assignment, membership, _scope = _elevated_grant_for_decision(db, workspace_id, grant_id)
     if grant.status != "pending_approval":
         raise HTTPException(status_code=409, detail="Only pending elevated permission requests can be rejected.")
@@ -806,10 +823,9 @@ def reject_workspace_elevated_permission(
         beneficiary_user_id=membership.user_id,
         decision="rejecting",
     )
-    now = datetime.now(timezone.utc)
     grant.status = "rejected"
     grant.decided_by_user_id = access.user_id
-    grant.decided_at = now
+    grant.decided_at = decision_at
     grant.decision_reason = _decision_reason(payload.reason)
     decision_audit = _record_elevated_permission_decision_audit(
         db,
@@ -844,16 +860,16 @@ def revoke_workspace_elevated_permission(
     _match_workspace(workspace_id, access)
     _require_extra_capability(access, MEMBERSHIP_MANAGE)
     _bind_verified_decision_actor_context(db, workspace_id=workspace_id, access=access)
+    decision_at = _database_transaction_timestamp(db)
     grant, _assignment, _membership, _scope = _elevated_grant_for_decision(db, workspace_id, grant_id)
     if grant.status != "active":
         raise HTTPException(status_code=409, detail="Only active elevated permission grants can be revoked.")
     previous_status = str(grant.status)
-    now = datetime.now(timezone.utc)
     grant.status = "revoked"
-    grant.revoked_at = now
+    grant.revoked_at = decision_at
     grant.revocation_reason = _decision_reason(payload.reason)
     grant.decided_by_user_id = access.user_id
-    grant.decided_at = now
+    grant.decided_at = decision_at
     grant.decision_reason = _decision_reason(payload.reason)
     decision_audit = _record_elevated_permission_decision_audit(
         db,
