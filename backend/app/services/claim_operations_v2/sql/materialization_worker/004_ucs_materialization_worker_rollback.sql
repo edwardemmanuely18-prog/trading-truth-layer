@@ -19,6 +19,25 @@ BEGIN
 END;
 $rollback_guard$;
 
-DROP FUNCTION IF EXISTS public.ttl_ucs_materialization_next_request_v1();
+DO $locator_revoke$
+BEGIN
+    IF pg_catalog.to_regprocedure('public.ttl_ucs_materialization_next_request_v1()') IS NOT NULL THEN
+        EXECUTE 'REVOKE ALL ON FUNCTION public.ttl_ucs_materialization_next_request_v1() FROM ttl_ucs_materialization_worker_login';
+        DROP FUNCTION public.ttl_ucs_materialization_next_request_v1();
+    END IF;
+END;
+$locator_revoke$;
+
+DO $role_revoke$
+BEGIN
+    IF pg_catalog.pg_has_role(
+        'ttl_ucs_materialization_worker_login',
+        'ttl_app_runtime',
+        'MEMBER'
+    ) THEN
+        EXECUTE 'REVOKE ttl_app_runtime FROM ttl_ucs_materialization_worker_login';
+    END IF;
+END;
+$role_revoke$;
 
 COMMIT;

@@ -24,6 +24,20 @@ BEGIN
     END IF;
     IF NOT EXISTS (
         SELECT 1
+          FROM pg_catalog.pg_roles r
+         WHERE r.rolname='ttl_ucs_materialization_worker_login'
+           AND r.rolcanlogin
+           AND NOT r.rolsuper
+           AND NOT r.rolcreatedb
+           AND NOT r.rolcreaterole
+           AND NOT r.rolreplication
+           AND NOT r.rolbypassrls
+           AND r.rolinherit
+    ) THEN
+        RAISE EXCEPTION 'UCS_MATERIALIZATION_WORKER_LOGIN_MISSING_OR_OVERPRIVILEGED';
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1
           FROM pg_catalog.pg_class c
           JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
          WHERE n.nspname='public'
@@ -62,7 +76,7 @@ AS $function$
 BEGIN
     -- SECURITY DEFINER is limited to queue discovery. No canonical claim,
     -- evidence or snapshot payload is returned to the worker locator.
-    IF session_user <> 'ttl_app_runtime' THEN
+    IF session_user <> 'ttl_ucs_materialization_worker_login' THEN
         RAISE EXCEPTION 'UCS_MATERIALIZATION_WORKER_CALLER_NOT_AUTHORIZED';
     END IF;
 
@@ -103,7 +117,13 @@ $function$;
 
 ALTER FUNCTION public.ttl_ucs_materialization_next_request_v1() OWNER TO neondb_owner;
 REVOKE ALL ON FUNCTION public.ttl_ucs_materialization_next_request_v1() FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.ttl_ucs_materialization_next_request_v1() TO ttl_app_runtime;
+REVOKE ALL ON FUNCTION public.ttl_ucs_materialization_next_request_v1() FROM ttl_app_runtime;
+
+-- Worker-specific LOGIN inherits the application's normal RLS-enforced
+-- privileges, while queue discovery remains exclusive to that LOGIN.
+GRANT ttl_app_runtime TO ttl_ucs_materialization_worker_login;
+GRANT EXECUTE ON FUNCTION public.ttl_ucs_materialization_next_request_v1()
+TO ttl_ucs_materialization_worker_login;
 COMMENT ON FUNCTION public.ttl_ucs_materialization_next_request_v1()
 IS 'Minimal locator for queued or expired UCS MATERIALIZE requests; workspace RLS and durable lease acquisition are required before processing.';
 

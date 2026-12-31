@@ -20,7 +20,7 @@ class UCSMaterializationWorkerContractTests(unittest.TestCase):
     def test_worker_is_separate_and_uses_rls_enforced_runtime_role(self) -> None:
         db = read("backend/app/core/db.py")
         worker = read("backend/app/services/claim_operations_v2/materialization_worker.py")
-        self.assertIn('"ucs_materialization_worker": ("ttl_app_runtime", 3, 0)', db)
+        self.assertIn('"ucs_materialization_worker": ("ttl_ucs_materialization_worker_login", 3, 0)', db)
         self.assertIn("def get_worker_db()", db)
         self.assertIn("verified_workspace_rls_scope", worker)
         self.assertIn("_resolve_v2_workspace_authorization", worker)
@@ -35,7 +35,10 @@ class UCSMaterializationWorkerContractTests(unittest.TestCase):
             "002_ucs_materialization_worker_apply.sql"
         )
         self.assertIn("SECURITY DEFINER", sql)
-        self.assertIn("session_user <> 'ttl_app_runtime'", sql)
+        self.assertIn("session_user <> 'ttl_ucs_materialization_worker_login'", sql)
+        self.assertIn("GRANT ttl_app_runtime TO ttl_ucs_materialization_worker_login", sql)
+        self.assertIn("TO ttl_ucs_materialization_worker_login", sql)
+        self.assertIn("REVOKE ALL ON FUNCTION", sql)
         self.assertIn("FOR UPDATE OF r SKIP LOCKED", sql)
         self.assertIn("r.operation_code = 'MATERIALIZE'", sql)
         self.assertIn("m.membership_status = 'active'", sql)
@@ -49,6 +52,8 @@ class UCSMaterializationWorkerContractTests(unittest.TestCase):
         )
         self.assertIn("pg_catalog.aclexplode", postcheck)
         self.assertIn("acl.grantee = 0", postcheck)
+        self.assertIn("ttl_app_runtime", postcheck)
+        self.assertIn("ttl_ucs_materialization_worker_login", postcheck)
 
     def test_compaction_drops_only_detail_graphs(self) -> None:
         eligibility = read("backend/app/services/claim_operations_v2/evidence_eligibility.py")

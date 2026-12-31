@@ -23,8 +23,9 @@ _SERVICE_ROLES = {
     "notifications_source_projector": ("ttl_notifications_source_projector_worker", 1, 0),
     "billing_processor": ("ttl_billing_processor_worker", 1, 2),
     "trust_intelligence_projection_worker": ("ttl_ti_workspace_projection_worker_login", 2, 0),
-    # Isolated process; reuse the existing RLS-enforced runtime role.
-    "ucs_materialization_worker": ("ttl_app_runtime", 3, 0),
+    # Separate LOGIN; the SQL package grants this login membership in the
+    # RLS-enforced application runtime role, but not the other way around.
+    "ucs_materialization_worker": ("ttl_ucs_materialization_worker_login", 3, 0),
 }
 
 

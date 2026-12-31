@@ -35,8 +35,10 @@ BEGIN
             WHERE acl.grantee = 0
               AND acl.privilege_type = 'EXECUTE'
        )
-       OR NOT pg_catalog.has_function_privilege('ttl_app_runtime','public.ttl_ucs_materialization_next_request_v1()','EXECUTE')
-       OR position('session_user <> ''ttl_app_runtime''' in pg_catalog.pg_get_functiondef(v_function.oid)) = 0
+       OR pg_catalog.has_function_privilege('ttl_app_runtime','public.ttl_ucs_materialization_next_request_v1()','EXECUTE')
+       OR NOT pg_catalog.has_function_privilege('ttl_ucs_materialization_worker_login','public.ttl_ucs_materialization_next_request_v1()','EXECUTE')
+       OR NOT pg_catalog.pg_has_role('ttl_ucs_materialization_worker_login','ttl_app_runtime','MEMBER')
+       OR position('session_user <> ''ttl_ucs_materialization_worker_login''' in pg_catalog.pg_get_functiondef(v_function.oid)) = 0
        OR position('u.email_verified IS TRUE' in pg_catalog.pg_get_functiondef(v_function.oid)) = 0
        OR position('m.membership_status = ''active''' in pg_catalog.pg_get_functiondef(v_function.oid)) = 0
     THEN
@@ -50,6 +52,8 @@ SELECT p.oid::regprocedure AS function_signature,
        p.prosecdef AS security_definer,
        p.proconfig AS function_configuration,
        pg_catalog.has_function_privilege('ttl_app_runtime',p.oid,'EXECUTE') AS app_runtime_execute,
+       pg_catalog.has_function_privilege('ttl_ucs_materialization_worker_login',p.oid,'EXECUTE') AS worker_login_execute,
+       pg_catalog.pg_has_role('ttl_ucs_materialization_worker_login','ttl_app_runtime','MEMBER') AS worker_inherits_app_runtime,
        EXISTS (
            SELECT 1
              FROM pg_catalog.aclexplode(

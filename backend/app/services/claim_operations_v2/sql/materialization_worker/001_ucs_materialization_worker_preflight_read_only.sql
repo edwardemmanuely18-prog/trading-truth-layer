@@ -36,6 +36,22 @@ BEGIN
     ) THEN
         RAISE EXCEPTION 'UCS_MATERIALIZATION_REQUEST_TABLE_MISSING_OR_RLS_DISABLED';
     END IF;
+    -- Provision this LOGIN separately in Neon. Its password is supplied only
+    -- through the dedicated worker service's secret environment.
+    IF NOT EXISTS (
+        SELECT 1
+          FROM pg_catalog.pg_roles r
+         WHERE r.rolname='ttl_ucs_materialization_worker_login'
+           AND r.rolcanlogin
+           AND NOT r.rolsuper
+           AND NOT r.rolcreatedb
+           AND NOT r.rolcreaterole
+           AND NOT r.rolreplication
+           AND NOT r.rolbypassrls
+           AND r.rolinherit
+    ) THEN
+        RAISE EXCEPTION 'UCS_MATERIALIZATION_WORKER_LOGIN_MISSING_OR_OVERPRIVILEGED';
+    END IF;
     IF NOT EXISTS (
         SELECT 1
           FROM information_schema.columns
@@ -53,6 +69,18 @@ BEGIN
     END IF;
 END;
 $preflight$;
+
+SELECT rolname,rolcanlogin,rolsuper,rolcreatedb,rolcreaterole,
+       rolreplication,rolbypassrls,rolinherit,rolconnlimit
+  FROM pg_catalog.pg_roles
+ WHERE rolname IN ('ttl_app_runtime','ttl_ucs_materialization_worker_login')
+ ORDER BY rolname;
+
+SELECT pg_catalog.pg_has_role(
+    'ttl_ucs_materialization_worker_login',
+    'ttl_app_runtime',
+    'MEMBER'
+) AS worker_inherits_app_runtime_before_apply;
 
 SELECT column_name, data_type, is_nullable
   FROM information_schema.columns
