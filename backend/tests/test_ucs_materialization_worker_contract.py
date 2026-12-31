@@ -232,7 +232,7 @@ class UCSMaterializationWorkerContractTests(unittest.TestCase):
             "version_number == int(version_number)",
             'operation_code == "MATERIALIZE"',
             'status.in_(("QUEUED", "RUNNING"))',
-            "requested_by_user_id == int(requested_by_user_id)",
+            "int(latest.requested_by_user_id or 0) != int(requested_by_user_id)",
             "reservation.source_claim_hash.casefold()",
             'semantic_request.get("claim_type")',
             "load_snapshot_request(",
