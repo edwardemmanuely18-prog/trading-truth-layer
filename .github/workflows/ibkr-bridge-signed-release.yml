@@ -12,8 +12,6 @@ on:
   push:
     branches:
       - "release/ttl-ibkr-bridge-*"
-    tags:
-      - "ttl-ibkr-bridge-v*"
   workflow_dispatch:
     inputs:
       release_tag:
