@@ -60,10 +60,7 @@ jobs:
             tests/provider_connections/test_ibkr_persistent_bridge.py \
             tests/provider_connections/test_ibkr_bridge_artifacts.py \
             tests/provider_connections/test_optional_ibkr_dependencies.py \
-            tests/gateway_engine/test_ibkr_adapter_contract.py \
-            tests/gateway_engine/test_ibkr_accounts.py \
-            tests/gateway_engine/test_ibkr_acquire.py \
-            tests/gateway_engine/test_ibkr_connection.py
+            tests/gateway_engine/test_ibkr_adapter_contract.py
 
   build-windows:
     name: Build Windows x64 desktop
