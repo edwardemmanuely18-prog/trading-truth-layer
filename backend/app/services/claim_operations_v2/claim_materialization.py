@@ -1262,6 +1262,24 @@ class ClaimMaterializationService:
             in_place=not retain_evidence_details,
         )
 
+        # The background materializer does not return the flat compatibility
+        # Registry view for claim types whose downstream stages consume the
+        # grouped evidence projection. Release it immediately after account
+        # enrichment, before cross-pillar augmentation and Eligibility.
+        release_unmapped_evidence = (
+            not retain_evidence_details
+            and resolved_claim_type not in {
+                ClaimType.COMPLIANCE,
+                ClaimType.INTEGRITY,
+                ClaimType.DUE_DILIGENCE,
+                # Trust Intelligence retains its source Registry envelope
+                # through cross-pillar synthesis and historical projection.
+                ClaimType.TRUST_INTELLIGENCE,
+            }
+        )
+        if release_unmapped_evidence and isinstance(registry_context, dict):
+            registry_context["records"] = ()
+
         # Due Diligence consumes canonical lower-pillar UCS claims as
         # CROSS_PILLAR inputs. They are not provider evidence and therefore
         # must not be fetched by the Evidence Registry evidence-type query.
@@ -1783,28 +1801,6 @@ class ClaimMaterializationService:
         )
 
         print("[UCS DEBUG][MATERIALIZE][PHASE_START]", {"phase": "eligibility"}, flush=True)
-        release_unmapped_evidence = (
-            not retain_evidence_details
-            and resolved_claim_type not in {
-                ClaimType.COMPLIANCE,
-                ClaimType.INTEGRITY,
-                ClaimType.DUE_DILIGENCE,
-                # Trust Intelligence retains its source Registry envelope
-                # through cross-pillar synthesis and historical projection.
-                ClaimType.TRUST_INTELLIGENCE,
-            }
-        )
-        if (
-            release_unmapped_evidence
-            and isinstance(registry_context, dict)
-        ):
-            # The background worker does not return the raw flat compatibility
-            # list for claim types whose later stages consume only eligibility
-            # projections. Compliance needs the raw list for its account-context
-            # overlay; Integrity needs raw semantic evidence; Due Diligence needs
-            # native/wrapper identity processing; Trust Intelligence retains its
-            # Registry envelope through cross-pillar synthesis and historical work.
-            registry_context["records"] = ()
         eligibility = self._resolve_evidence_eligibility_for_claim(
             claim=claim,
             claim_type=resolved_claim_type,
