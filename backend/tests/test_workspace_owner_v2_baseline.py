@@ -247,10 +247,14 @@ def test_canonical_owner_profile_cannot_be_assigned_to_regular_member():
     assert error.value.status_code == 409
 
 
-def test_owner_v2_grants_only_administration_administer_and_not_claim_or_admin_approval():
+def test_owner_v2_grants_membership_administer_without_general_administer_or_approval():
     access = _effective_owner_access()
 
-    assert access.elevated_actions == frozenset({("administration", "administer")})
+    # Workspace Owner governance is a dedicated membership capability, not a
+    # generic Administration: Administer elevated action. This keeps Roles V2
+    # decisions and elevated permission approval behind their independent guard.
+    assert MEMBERSHIP_ADMINISTER in access.capabilities
+    assert ("administration", "administer") not in access.elevated_actions
     assert ("administration", "approve") not in access.elevated_actions
     assert ("claim_operations", "verify") not in access.elevated_actions
     assert ("claim_operations", "publish") not in access.elevated_actions
