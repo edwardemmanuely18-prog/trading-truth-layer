@@ -682,3 +682,83 @@ def post_workspace_data_governance_retention_activation(
         raise HTTPException(status_code=409, detail={"code": "data_governance_retention_activation_conflict", "message": str(exc)}) from exc
 
 
+
+
+# DATA GOVERNANCE DG-08 — authoritative legal hold register and lifecycle.
+from app.schemas.data_governance_v2 import LegalHoldCreate, LegalHoldTransitionCreate, LegalHoldAcknowledgementCreate
+from app.services.data_governance_v2 import (
+    LegalHoldConflict, LegalHoldNotFound, create_legal_hold, list_legal_holds,
+    get_legal_hold, transition_legal_hold, acknowledge_legal_hold,
+)
+
+@router.get("/workspaces/{workspace_id}/settings/v2/data-governance/legal-holds")
+def read_workspace_legal_holds(
+    workspace_id: int,
+    status: str | None = Query(default=None, min_length=3, max_length=32),
+    page_size: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0, le=100000),
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_v2_capability_and_optional_mapped_entitlement(
+        DATA_GOVERNANCE_READ, "feature.administration.page.settings.access", "subdomain", "administration:settings")),
+):
+    try:
+        return list_legal_holds(db, workspace_id=workspace_id, status=status, page_size=page_size, offset=offset)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+@router.post("/workspaces/{workspace_id}/settings/v2/data-governance/legal-holds")
+def post_workspace_legal_hold(
+    workspace_id: int, payload: LegalHoldCreate, db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_v2_capability_and_optional_mapped_entitlement(
+        DATA_GOVERNANCE_RETENTION_MANAGE, "feature.administration.page.settings.access", "subdomain", "administration:settings")),
+):
+    try:
+        return create_legal_hold(db, workspace_id=workspace_id, actor_user_id=access.user_id, payload=payload.model_dump())
+    except LegalHoldConflict as exc:
+        raise HTTPException(status_code=409, detail={"code":"legal_hold_conflict","message":str(exc)}) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+@router.get("/workspaces/{workspace_id}/settings/v2/data-governance/legal-holds/{hold_id}")
+def read_workspace_legal_hold(
+    workspace_id: int, hold_id: UUID, db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(require_v2_capability_and_optional_mapped_entitlement(
+        DATA_GOVERNANCE_READ, "feature.administration.page.settings.access", "subdomain", "administration:settings")),
+):
+    try: return get_legal_hold(db, workspace_id=workspace_id, hold_id=str(hold_id))
+    except LegalHoldNotFound as exc: raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+def _legal_hold_transition(workspace_id: int, hold_id: UUID, action: str, payload: LegalHoldTransitionCreate, db: Session, access: V2WorkspaceAuthorization):
+    try:
+        return transition_legal_hold(db, workspace_id=workspace_id, hold_id=str(hold_id), actor_user_id=access.user_id, action=action, reason=payload.reason)
+    except LegalHoldNotFound as exc: raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except LegalHoldConflict as exc: raise HTTPException(status_code=409, detail={"code":"legal_hold_lifecycle_conflict","message":str(exc)}) from exc
+    except ValueError as exc: raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+@router.post("/workspaces/{workspace_id}/settings/v2/data-governance/legal-holds/{hold_id}/submit")
+def submit_workspace_legal_hold(workspace_id:int,hold_id:UUID,payload:LegalHoldTransitionCreate,db:Session=Depends(get_db),access:V2WorkspaceAuthorization=Depends(require_v2_capability_and_optional_mapped_entitlement(DATA_GOVERNANCE_RETENTION_MANAGE,"feature.administration.page.settings.access","subdomain","administration:settings"))):
+    return _legal_hold_transition(workspace_id,hold_id,"submit",payload,db,access)
+
+@router.post("/workspaces/{workspace_id}/settings/v2/data-governance/legal-holds/{hold_id}/approve")
+def approve_workspace_legal_hold(workspace_id:int,hold_id:UUID,payload:LegalHoldTransitionCreate,db:Session=Depends(get_db),access:V2WorkspaceAuthorization=Depends(require_v2_capability_and_optional_mapped_entitlement(DATA_GOVERNANCE_RETENTION_MANAGE,"feature.administration.page.settings.access","subdomain","administration:settings"))):
+    return _legal_hold_transition(workspace_id,hold_id,"approve",payload,db,access)
+
+@router.post("/workspaces/{workspace_id}/settings/v2/data-governance/legal-holds/{hold_id}/activate")
+def activate_workspace_legal_hold(workspace_id:int,hold_id:UUID,payload:LegalHoldTransitionCreate,db:Session=Depends(get_db),access:V2WorkspaceAuthorization=Depends(require_v2_capability_and_optional_mapped_entitlement(DATA_GOVERNANCE_RETENTION_MANAGE,"feature.administration.page.settings.access","subdomain","administration:settings"))):
+    return _legal_hold_transition(workspace_id,hold_id,"activate",payload,db,access)
+
+@router.post("/workspaces/{workspace_id}/settings/v2/data-governance/legal-holds/{hold_id}/request-release")
+def request_workspace_legal_hold_release(workspace_id:int,hold_id:UUID,payload:LegalHoldTransitionCreate,db:Session=Depends(get_db),access:V2WorkspaceAuthorization=Depends(require_v2_capability_and_optional_mapped_entitlement(DATA_GOVERNANCE_RETENTION_MANAGE,"feature.administration.page.settings.access","subdomain","administration:settings"))):
+    return _legal_hold_transition(workspace_id,hold_id,"request_release",payload,db,access)
+
+@router.post("/workspaces/{workspace_id}/settings/v2/data-governance/legal-holds/{hold_id}/release")
+def release_workspace_legal_hold(workspace_id:int,hold_id:UUID,payload:LegalHoldTransitionCreate,db:Session=Depends(get_db),access:V2WorkspaceAuthorization=Depends(require_v2_capability_and_optional_mapped_entitlement(DATA_GOVERNANCE_RETENTION_MANAGE,"feature.administration.page.settings.access","subdomain","administration:settings"))):
+    return _legal_hold_transition(workspace_id,hold_id,"release",payload,db,access)
+
+@router.post("/workspaces/{workspace_id}/settings/v2/data-governance/legal-holds/{hold_id}/acknowledgements")
+def acknowledge_workspace_legal_hold(workspace_id:int,hold_id:UUID,payload:LegalHoldAcknowledgementCreate,db:Session=Depends(get_db),access:V2WorkspaceAuthorization=Depends(require_v2_capability_and_optional_mapped_entitlement(DATA_GOVERNANCE_RETENTION_MANAGE,"feature.administration.page.settings.access","subdomain","administration:settings"))):
+    try:
+        return acknowledge_legal_hold(db,workspace_id=workspace_id,hold_id=str(hold_id),actor_user_id=access.user_id,role=payload.acknowledgement_role,acknowledgement_text=payload.acknowledgement_text)
+    except LegalHoldNotFound as exc: raise HTTPException(status_code=404,detail=str(exc)) from exc
+    except LegalHoldConflict as exc: raise HTTPException(status_code=409,detail={"code":"legal_hold_acknowledgement_conflict","message":str(exc)}) from exc
+    except ValueError as exc: raise HTTPException(status_code=422,detail=str(exc)) from exc
