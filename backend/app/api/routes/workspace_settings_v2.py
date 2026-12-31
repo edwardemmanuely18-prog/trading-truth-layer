@@ -39,6 +39,7 @@ from app.schemas.data_governance_v2 import (
     RetentionPolicySubmissionCreate,
     RetentionPolicyDecisionCreate,
     RetentionPolicyActivationCreate,
+    RetentionEvaluationRequest,
 )
 from app.services.data_governance_v2 import (
     DataGovernanceConflict,
@@ -52,6 +53,10 @@ from app.services.data_governance_v2 import (
     activate_retention_policy_version,
     DataGovernanceSourceContextError,
     get_workspace_source_record_page,
+    RetentionEvaluationConflict,
+    RetentionEvaluationNotFound,
+    evaluate_workspace_retention_records,
+    get_workspace_retention_evaluation_page,
 )
 from app.services.data_governance_v2.support_acquisition import (
     get_workspace_source_support_record_page,
@@ -481,6 +486,75 @@ def read_workspace_data_governance_support_records(
             status_code=422,
             detail={"code": "data_governance_source_request_invalid", "message": str(exc)},
         ) from exc
+
+
+
+# DATA GOVERNANCE DG-07 — bounded record-level evaluation and current results.
+@router.get("/workspaces/{workspace_id}/settings/v2/data-governance/retention-evaluations")
+def read_workspace_data_governance_retention_evaluations(
+    workspace_id: int,
+    record_type_code: str | None = Query(default=None, min_length=3, max_length=64),
+    record_status: str | None = Query(default=None, min_length=3, max_length=40),
+    page_size: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0, le=100000),
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(
+        require_v2_capability_and_optional_mapped_entitlement(
+            DATA_GOVERNANCE_READ,
+            "feature.administration.page.settings.access",
+            "subdomain",
+            "administration:settings",
+        )
+    ),
+):
+    try:
+        return get_workspace_retention_evaluation_page(
+            db,
+            workspace_id=workspace_id,
+            record_type_code=record_type_code,
+            record_status=record_status,
+            page_size=page_size,
+            offset=offset,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/workspaces/{workspace_id}/settings/v2/data-governance/retention-evaluations/{record_type_code}/evaluate")
+def post_workspace_data_governance_retention_evaluation(
+    workspace_id: int,
+    record_type_code: str,
+    payload: RetentionEvaluationRequest,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(
+        require_v2_capability_and_optional_mapped_entitlement(
+            DATA_GOVERNANCE_RETENTION_MANAGE,
+            "feature.administration.page.settings.access",
+            "subdomain",
+            "administration:settings",
+        )
+    ),
+):
+    try:
+        return evaluate_workspace_retention_records(
+            db,
+            workspace_id=workspace_id,
+            actor_user_id=access.user_id,
+            record_type_code=record_type_code,
+            page_size=payload.page_size,
+            offset=payload.offset,
+        )
+    except RetentionEvaluationNotFound as exc:
+        raise HTTPException(status_code=409, detail={"code": "retention_policy_not_active", "message": str(exc)}) from exc
+    except RetentionEvaluationConflict as exc:
+        raise HTTPException(status_code=409, detail={"code": "retention_evaluation_conflict", "message": str(exc)}) from exc
+    except DataGovernanceSourceContextError as exc:
+        raise HTTPException(status_code=403, detail={"code": "data_governance_source_context_invalid", "message": str(exc)}) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail={"code": "data_governance_source_not_registered", "message": str(exc)}) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
 
 
 __all__ = ["router"]
