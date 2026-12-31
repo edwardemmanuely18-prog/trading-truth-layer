@@ -70,9 +70,6 @@ check(source.includes('const nextDefaultPort = nextEnvironment === "live" ? "400
 check(source.includes("currentPort !== previousDefaultPort"), "An explicitly configured non-default IBKR port is preserved");
 check(source.includes('setWorkflowState("idle");\n        setTestResponse(null);'), "Changing environment clears an environment-specific Gateway test result");
 
-console.log(`IBKR Gateway form layout regression: PASS (${assertions} assertions)`);
-
-
 const connectionDetailPath = resolve(
   "src/app/workspace/[workspaceId]/provider-connections/[connectionId]/page.tsx",
 );
@@ -91,3 +88,5 @@ const ibkrFormSource = readFileSync(
   "utf8",
 );
 check(ibkrFormSource.includes("TWS commonly uses 7497 for Paper and 7496 for Live"), "IBKR form documents TWS default API ports");
+
+console.log(`IBKR Gateway form layout regression: PASS (${assertions} assertions)`);
