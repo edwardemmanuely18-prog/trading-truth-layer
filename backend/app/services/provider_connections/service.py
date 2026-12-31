@@ -156,7 +156,7 @@ from .registry import (
     connection_registry,
 )
 from .provider_dependencies import ProviderRuntimeUnavailable, load_optional_provider_adapter
-from .ibkr_bridge_artifacts import IBKRBridgeArtifactError, build_ibkr_bridge_package
+from .ibkr_bridge_artifacts import IBKRBridgeArtifactError, build_ibkr_bridge_source_package
 
 from .workspace_isolation import connections_for_workspace
 from .credential_references import (
@@ -9037,23 +9037,10 @@ class ProviderConnectionsService:
                 "connection_name": str(connection.connection_name),
                 "pairing_token": token,
             }
-            readme = (
-                "TTL IBKR Gateway Bridge\r\n"
-                "========================\r\n\r\n"
-                "1. Keep IB Gateway open and logged in to the matching Paper or Live environment.\r\n"
-                "2. Extract this ZIP into a private folder on the same Windows computer as IB Gateway.\r\n"
-                "3. Double-click TTL_IBKR_Bridge.exe. No Python installation, administrator installation, or batch script is required.\r\n"
-                "4. Keep the bridge window open, then return to TTL and select Verify.\r\n"
-                "5. Verification succeeds only after IBKR managed-account discovery succeeds; synchronization is a separate action.\r\n\r\n"
-                "The bridge connects only to 127.0.0.1 on the configured IBKR API port and makes outbound HTTPS requests to TTL.\r\n"
-                "No VPN, router port forwarding, public IBKR API socket, or TTL Windows Agent is used.\r\n"
-                "Never share this ZIP or config.json. The package contains a private connection-specific pairing credential.\r\n"
-                "The bridge never requests your IBKR username, password, or MFA code.\r\n"
-                "Windows may display a SmartScreen warning if the executable is not signed with a trusted Authenticode certificate.\r\n"
-            )
+            readme = "TTL IBKR API Bridge — source pilot\n=================================\n\nPurpose\n-------\nThis is the existing TTL paired IBKR Gateway bridge delivered as readable\nPython source and launched by PowerShell. The bridge protocol, connection-\nscoped pairing credential, HTTPS rendezvous, heartbeat/session model,\ncommand correlation and canonical Gateway adapter are retained.\n\nSupported API hosts\n-------------------\n- IB Gateway\n- Trader Workstation (TWS)\n\nBoth expose the TWS API socket used by this bridge. Keep the chosen\napplication open and manually authenticated. Enable its local API socket,\nkeep it bound to localhost/127.0.0.1, and ensure the port configured in the\nTTL Provider Connection exactly matches the application's API port.\nIB Gateway and TWS may use different default ports.\n\nPilot setup\n-----------\n1. Start IB Gateway or TWS and log in to the same Paper or Live environment\n   selected for this TTL Provider Connection.\n2. Enable the local socket API and confirm the API port. Configure the\n   matching port in the TTL IBKR Provider Connection.\n3. Extract this ZIP into a private folder on the same Windows computer.\n4. Review the included PowerShell launcher, Python bridge and bundled adapter\n   source. Run Start-TTL-IBKR-Bridge.ps1 from PowerShell in that folder.\n5. The launcher uses an existing 64-bit Python 3.12, 3.13 or 3.14 runtime,\n   creates a private virtual environment in this folder, and installs the\n   pinned bridge dependencies. Python itself is not installed by the launcher.\n   Initial dependency installation requires internet access.\n6. Keep the PowerShell window open, return to TTL and select Verify.\n   Verification requires successful IBKR managed-account discovery.\n   Evidence synchronization remains a separate action.\n\nWindows security and pilot limitation\n-------------------------------------\nThis source pilot does not contain or launch TTL_IBKR_Bridge.exe. It does not\nchange PowerShell execution policy, disable SmartScreen, unblock downloaded\nfiles, install a Windows service, or request administrator privileges.\n\nWindows may still restrict a downloaded PowerShell script because of Mark of\nthe Web or an organisation's execution policy. Do not weaken or bypass those\ncontrols. If the downloaded launcher is blocked, stop and use a reviewed\nlocal source checkout for a controlled pilot. This package is not considered\nproduction-ready until a trusted-publisher or managed-distribution path is\nestablished.\n\nSecurity boundaries\n-------------------\n- The bridge connects to the configured IBKR API port on 127.0.0.1 only.\n- It makes outbound HTTPS requests to TTL; no inbound public socket is opened.\n- It never requests or stores the customer's IBKR username, password or MFA.\n- This ZIP contains a private connection-specific TTL pairing credential.\n  Never share the ZIP, config.json or extracted folder.\n- The SHA-256 source manifest detects file changes; it is not a digital\n  publisher signature.\n"
             repository_root = Path(__file__).resolve().parents[4]
             try:
-                package = build_ibkr_bridge_package(
+                package = build_ibkr_bridge_source_package(
                     repository_root=repository_root,
                     bridge_config=bridge_config,
                     readme=readme,
@@ -9061,7 +9048,7 @@ class ProviderConnectionsService:
             except IBKRBridgeArtifactError as exc:
                 raise ProviderRuntimeUnavailable(
                     provider="TTL IBKR Bridge",
-                    runtime="verified, versioned portable Windows executable",
+                    runtime="PowerShell-launched, source-based IBKR bridge pilot",
                     reason=str(exc),
                 ) from exc
 

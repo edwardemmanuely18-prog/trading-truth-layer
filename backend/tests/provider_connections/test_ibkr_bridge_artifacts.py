@@ -272,3 +272,85 @@ def test_release_metadata_rate_limit_becomes_actionable_artifact_error(tmp_path,
         artifacts.load_ibkr_bridge_executable(repository_root=repository_root)
 
     artifacts._download_release_asset_cached.cache_clear()
+
+
+def _source_repository(tmp_path: Path) -> Path:
+    bridge_dir = tmp_path / "desktop" / "ibkr-bridge"
+    adapter_dir = bridge_dir / "app" / "services" / "evidence_acquisition" / "gateway_engine" / "adapters"
+    adapter_dir.mkdir(parents=True)
+    (bridge_dir / "Start-TTL-IBKR-Bridge.ps1").write_text("param([switch]$CheckOnly)\n", encoding="utf-8")
+    (bridge_dir / "ttl_ibkr_bridge.py").write_text("print('TTL IBKR Bridge 1.1.0')\n", encoding="utf-8")
+    (bridge_dir / "requirements.txt").write_text("httpx==0.28.1\nibapi==9.81.1.post1\n", encoding="utf-8")
+    for package in (
+        bridge_dir / "app" / "__init__.py",
+        bridge_dir / "app" / "services" / "__init__.py",
+        bridge_dir / "app" / "services" / "evidence_acquisition" / "__init__.py",
+        bridge_dir / "app" / "services" / "evidence_acquisition" / "gateway_engine" / "__init__.py",
+        adapter_dir / "__init__.py",
+    ):
+        package.parent.mkdir(parents=True, exist_ok=True)
+        package.write_text("", encoding="utf-8")
+    (adapter_dir / "ibkr_gateway_adapter.py").write_text("class IBKRGatewayAdapter:\n    pass\n", encoding="utf-8")
+    (bridge_dir / ".env").write_text("DO_NOT_PACKAGE=1\n", encoding="utf-8")
+    (bridge_dir / "unrelated.exe").write_bytes(b"MZ-not-for-source-package")
+    return tmp_path
+
+
+def test_source_package_contains_reviewable_runtime_and_no_executable(tmp_path):
+    repository_root = _source_repository(tmp_path)
+    package = artifacts.build_ibkr_bridge_source_package(
+        repository_root=repository_root, bridge_config=_config(),
+        readme="Run Start-TTL-IBKR-Bridge.ps1.",
+    )
+    with ZipFile(BytesIO(package)) as archive:
+        names = set(archive.namelist())
+        expected = {
+            "TTL IBKR Bridge/Start-TTL-IBKR-Bridge.ps1",
+            "TTL IBKR Bridge/ttl_ibkr_bridge.py",
+            "TTL IBKR Bridge/requirements.txt",
+            "TTL IBKR Bridge/app/__init__.py",
+            "TTL IBKR Bridge/app/services/evidence_acquisition/gateway_engine/adapters/ibkr_gateway_adapter.py",
+            "TTL IBKR Bridge/config.json",
+            "TTL IBKR Bridge/README.txt",
+            "TTL IBKR Bridge/SOURCE-MANIFEST.sha256",
+        }
+        assert expected.issubset(names)
+        assert not any(name.lower().endswith((".exe", ".msi", ".dll", ".pyd")) for name in names)
+        assert not any(".env" in name.lower() or ".venv" in name.lower() for name in names)
+        assert "TTL IBKR Bridge/unrelated.exe" not in names
+        config = json.loads(archive.read("TTL IBKR Bridge/config.json"))
+        assert config["connection_id"] == _config()["connection_id"]
+        assert config["pairing_token"] == _config()["pairing_token"]
+        manifest = archive.read("TTL IBKR Bridge/SOURCE-MANIFEST.sha256").decode("utf-8")
+        for line in manifest.splitlines():
+            digest, relative_path = line.split("  ", 1)
+            assert sha256(archive.read(f"TTL IBKR Bridge/{relative_path}")).hexdigest() == digest
+
+
+def test_source_package_rejects_invalid_connection_configuration(tmp_path):
+    with pytest.raises(artifacts.IBKRBridgeArtifactError, match="configuration failed validation"):
+        artifacts.build_ibkr_bridge_source_package(
+            repository_root=_source_repository(tmp_path),
+            bridge_config={**_config(), "bridge_endpoint": "http://localhost"},
+            readme="instructions",
+        )
+
+
+def test_source_package_fails_closed_when_bundled_adapter_is_missing(tmp_path):
+    root = _source_repository(tmp_path)
+    adapter_path = root / "desktop" / "ibkr-bridge" / "app" / "services" / "evidence_acquisition" / "gateway_engine" / "adapters" / "ibkr_gateway_adapter.py"
+    adapter_path.unlink()
+    with pytest.raises(artifacts.IBKRBridgeArtifactError, match="canonical IBKR Gateway adapter source is missing"):
+        artifacts.build_ibkr_bridge_source_package(repository_root=root, bridge_config=_config(), readme="instructions")
+
+
+def test_powershell_launcher_does_not_change_or_bypass_windows_security_policy():
+    from pathlib import Path
+    launcher = (
+        Path(__file__).resolve().parents[3] / "desktop" / "ibkr-bridge" / "Start-TTL-IBKR-Bridge.ps1"
+    ).read_text(encoding="utf-8")
+    upper = launcher.upper()
+    assert "SET-EXECUTIONPOLICY" not in upper
+    assert "UNBLOCK-FILE" not in upper
+    assert "EXECUTIONPOLICY BYPASS" not in upper
+    assert "$CHECKONLY" in upper
