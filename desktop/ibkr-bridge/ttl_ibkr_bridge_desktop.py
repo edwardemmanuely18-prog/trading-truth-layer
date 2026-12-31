@@ -6,7 +6,9 @@ import json
 import logging
 import os
 import queue
+import secrets
 import traceback
+import uuid
 import threading
 import tkinter as tk
 from pathlib import Path
@@ -275,8 +277,19 @@ def main() -> int:
         # executable has no console, so CI can request a non-secret traceback
         # file when the native backend cannot be initialized.
         try:
-            get_secure_keyring()
+            keyring = get_secure_keyring()
             get_profile_path()
+            # Prove the packaged process can actually use the native store.
+            # The credential is random, temporary, and removed immediately.
+            test_service = f"{KEYRING_SERVICE}.self-test"
+            test_user = f"self-test-{uuid.uuid4()}"
+            test_secret = secrets.token_urlsafe(32)
+            keyring.set_password(test_service, test_user, test_secret)
+            if keyring.get_password(test_service, test_user) != test_secret:
+                raise RuntimeError("The operating-system credential store did not return the saved self-test credential.")
+            keyring.delete_password(test_service, test_user)
+            if keyring.get_password(test_service, test_user) is not None:
+                raise RuntimeError("The operating-system credential store did not remove the temporary self-test credential.")
             return 0
         except Exception:
             report_path = os.environ.get("TTL_IBKR_BRIDGE_SELF_TEST_REPORT")
