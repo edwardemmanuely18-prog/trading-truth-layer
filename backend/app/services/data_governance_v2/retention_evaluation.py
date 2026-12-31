@@ -614,10 +614,14 @@ def evaluate_workspace_retention_records(
             "evaluated_at": inserted["evaluated_at"],
         })
         counts[status] = counts.get(status, 0) + 1
+        matching_holds = active_hold_matches(
+            db, workspace_id=int(workspace_id), record_type_code=code,
+            source_relation=source_relation, source_record_key=source_key,
+        )
         rows.append({
-            "active_legal_hold": bool(hold_matches),
-            "legal_hold_count": len(hold_matches),
-            "legal_holds": hold_matches,
+            "active_legal_hold": bool(matching_holds),
+            "legal_hold_count": len(matching_holds),
+            "legal_holds": matching_holds,
             "active_legal_hold": bool(matching_holds),
             "legal_hold_count": len(matching_holds),
             "legal_holds": matching_holds,
