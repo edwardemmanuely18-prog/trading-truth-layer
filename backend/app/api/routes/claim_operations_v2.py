@@ -3327,20 +3327,20 @@ def materialize_ucs_claim(
 
             try:
                 submit_materialization_operation(
-                operation_id=operation_id,
-                revision_request_id=reservation.request_id,
-                source_claim_hash=source_hash,
-                lease_owner=lease_owner,
-                claim=claim,
-                workspace_id=workspace_id,
-                authorized_user_id=access.user_id,
-                claim_id=claim_id,
-                version_number=canonical_version,
-                claim_type=(
-                    claim.specification.claim_type
-                    if claim_type is None
-                    else claim_type
-                ),
+                    operation_id=operation_id,
+                    revision_request_id=reservation.request_id,
+                    source_claim_hash=source_hash,
+                    lease_owner=lease_owner,
+                    claim=claim,
+                    workspace_id=workspace_id,
+                    authorized_user_id=access.user_id,
+                    claim_id=claim_id,
+                    version_number=canonical_version,
+                    claim_type=(
+                        claim.specification.claim_type
+                        if claim_type is None
+                        else claim_type
+                    ),
                     scope=claim.specification.scope,
                     slot_lease=getattr(_UCS_HEAVY_OPERATION_CONTEXT, "lease", None),
                 )
