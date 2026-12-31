@@ -3237,7 +3237,13 @@ def materialize_ucs_claim(
             "status": "RUNNING", "operation_id": reservation.operation_id,
             "progress_percent": 1, "stage": "Running", "stage_index": 1, "stage_count": 13,
             "message": "The durable materialization request is already owned by an active worker lease.",
-            "metadata": {"request_id": reservation.request_id},
+            "metadata": {
+                **_durable_request_response_fields(db, db.query(UCSClaimSnapshotRequest).filter(
+                    UCSClaimSnapshotRequest.id == reservation.request_id,
+                    UCSClaimSnapshotRequest.workspace_id == workspace_id,
+                ).one()),
+                "request_id": reservation.request_id,
+            },
         })
     if async_materialization and bool(
         getattr(settings, "TTL_UCS_MATERIALIZATION_EXTERNAL_WORKER_ENABLED", False)
@@ -3269,6 +3275,10 @@ def materialize_ucs_claim(
             "message": "The durable request is queued for isolated materialization.",
             "started_at": _now_iso(),
             "metadata": {
+                **_durable_request_response_fields(db, db.query(UCSClaimSnapshotRequest).filter(
+                    UCSClaimSnapshotRequest.id == reservation.request_id,
+                    UCSClaimSnapshotRequest.workspace_id == workspace_id,
+                ).one()),
                 "request_id": reservation.request_id,
                 "execution_mode": "DEDICATED_WORKER",
             },
@@ -3293,7 +3303,13 @@ def materialize_ucs_claim(
             "status": "RUNNING", "operation_id": reservation.operation_id,
             "progress_percent": 1, "stage": "Running", "stage_index": 1, "stage_count": 13,
             "message": "The durable materialization request is owned by an active worker lease.",
-            "metadata": {"request_id": reservation.request_id},
+            "metadata": {
+                **_durable_request_response_fields(db, db.query(UCSClaimSnapshotRequest).filter(
+                    UCSClaimSnapshotRequest.id == reservation.request_id,
+                    UCSClaimSnapshotRequest.workspace_id == workspace_id,
+                ).one()),
+                "request_id": reservation.request_id,
+            },
         })
 
     materialization_started = perf_counter()
@@ -3327,7 +3343,13 @@ def materialize_ucs_claim(
                 "stage_count": 13,
                 "message": "Materialization has been queued.",
                 "started_at": _now_iso(),
-                "metadata": {"request_id": reservation.request_id},
+                "metadata": {
+                    **_durable_request_response_fields(db, db.query(UCSClaimSnapshotRequest).filter(
+                        UCSClaimSnapshotRequest.id == reservation.request_id,
+                        UCSClaimSnapshotRequest.workspace_id == workspace_id,
+                    ).one()),
+                    "request_id": reservation.request_id,
+                },
             }
             _set_materialization_progress(operation_id, queued)
 
