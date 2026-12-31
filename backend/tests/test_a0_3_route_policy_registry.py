@@ -477,12 +477,12 @@ def test_reconciled_inventory_preserves_retired_v1_routes_and_adds_live_routes()
     assert payload["schema_version"] == 2
     assert payload["route_registration_count"] == len(payload["routes"])
     assert payload["unique_method_path_count"] == len({(row["method"], row["path"]) for row in payload["routes"]})
-    assert payload["retired_route_count"] == 41
-    assert len(payload["retired_routes"]) == 41
+    assert payload["retired_route_count"] == 43
+    assert len(payload["retired_routes"]) == 43
     active_ids = {row["route_id"] for row in payload["routes"]}
     retired_ids = {row["route_id"] for row in payload["retired_routes"]}
     assert len(active_ids) == len(payload["routes"])
-    assert len(retired_ids) == 41
+    assert len(retired_ids) == 43
     assert not (active_ids & retired_ids)
     assert sum(row["module"] == "app.api.routes.billing" for row in payload["retired_routes"]) == 15
     import_center_v1_ids = {
@@ -1119,7 +1119,7 @@ def test_mt5_bridge_inventory_tracks_the_live_connection_scoped_authentication_b
     assert len(history["retired_active_routes"]) == 14
     assert payload["route_registration_count"] == 800
     assert payload["unique_method_path_count"] == 796
-    assert payload["retired_route_count"] == 41
+    assert payload["retired_route_count"] == 43
 
 
 def test_ptl_recipient_documentary_evidence_routes_reuse_existing_policies():
@@ -1195,7 +1195,7 @@ def test_ibkr_bridge_inventory_tracks_the_live_connection_scoped_authentication_
     assert payload["router_registration_count"] == 66
     assert payload["route_registration_count"] == 800
     assert payload["unique_method_path_count"] == 796
-    assert payload["retired_route_count"] == 41
+    assert payload["retired_route_count"] == 43
 
     assert not [
         item for item in payload["routes"]
