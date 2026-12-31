@@ -3384,7 +3384,6 @@ export type UCSClaimMaterializationResponse = {
   message?: string | null;
   error?: string | null;
   snapshot_id?: string | null;
-  metadata?: Record<string, unknown>;
 
   composite_snapshot_id?: string | null;
   generated_at?: string | null;
