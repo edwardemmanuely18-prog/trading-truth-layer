@@ -75,8 +75,8 @@ class BridgePathTests(unittest.TestCase):
                 home=home,
                 windows_install_root=install_root,
             ))
-            self.assertIn(versioned / "ibapi", [candidate / "ibapi" for candidate in candidates if candidate.name == "pythonclient"])
-            self.assertEqual(find_ibkr_python_client(candidates[1]), versioned.resolve())
+            self.assertIn(versioned, candidates)
+            self.assertEqual(find_ibkr_python_client(versioned), versioned.resolve())
 
     def test_ibkr_sdk_accepts_direct_ibapi_package_path(self):
         with tempfile.TemporaryDirectory() as tmp:
