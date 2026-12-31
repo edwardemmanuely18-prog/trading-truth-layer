@@ -19,6 +19,7 @@ from .retention_evaluation import (
     RetentionEvaluationNotFound,
     evaluate_workspace_retention_records,
     get_workspace_retention_evaluation_page,
+    get_workspace_retention_evaluation_history_page,
 )
 
 __all__ = [
@@ -37,4 +38,5 @@ __all__ = [
     "RetentionEvaluationNotFound",
     "evaluate_workspace_retention_records",
     "get_workspace_retention_evaluation_page",
+    "get_workspace_retention_evaluation_history_page",
 ]
