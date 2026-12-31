@@ -1,4 +1,4 @@
-import catalogue from "../../../shared/contracts/provider_identity_catalogue.json";
+import catalogue from "../generated/provider_identity_catalogue.json";
 
 export type CanonicalEngineId = "desktop_trading" | "gateway" | "financial";
 export type ProviderEngine = "desktop_engine" | "gateway" | "financial";
