@@ -247,7 +247,10 @@ def main() -> int:
     parser.add_argument("--self-test", action="store_true", help="Validate bundled desktop dependencies without opening a window")
     args = parser.parse_args()
     if args.self_test:
-        import keyring  # noqa: F401
+        # Exercise the real platform backend in the packaged process. Import-only
+        # checks can pass even when PyInstaller omitted a dynamically loaded
+        # Windows Credential Manager or macOS Keychain backend.
+        get_secure_keyring()
         get_profile_path()
         return 0
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
