@@ -7851,7 +7851,7 @@ class ProviderConnectionsService:
                 "bridge_mode": "paired_https",
                 "bridge_pairing_state": "pending",
                 "bridge_name": "TTL IBKR Local Bridge",
-                "bridge_version": "1.0",
+                "bridge_version": "1.1.0",
                 "bridge_download_url": (
                     f"/api/workspaces/{int(workspace_id)}/provider-connections/"
                     f"{quote(str(paired_connection.id), safe='')}/bridge/download"

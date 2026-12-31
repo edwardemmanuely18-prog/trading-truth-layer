@@ -52,16 +52,16 @@ $pythonProbe = "import struct,sys; print(str(sys.version_info.major)+'.'+str(sys
 $pythonCommand = Get-Command python -ErrorAction SilentlyContinue
 if ($pythonCommand) {
     $probeOutput = & $pythonCommand.Source -c $pythonProbe 2>$null
-    if ($LASTEXITCODE -eq 0 -and ($probeOutput -join "").Trim() -match '^3\.(12|13|14)\|64$') {
+    if ($LASTEXITCODE -eq 0 -and ($probeOutput -join "").Trim() -match '^3\.12\|64$') {
         $pythonExecutable = $pythonCommand.Source
     }
 }
 if (-not $pythonExecutable) {
     $launcherCommand = Get-Command py -ErrorAction SilentlyContinue
     if ($launcherCommand) {
-        foreach ($selector in @("-3.14", "-3.13", "-3.12")) {
+        foreach ($selector in @("-3.12")) {
             $probeOutput = & $launcherCommand.Source $selector -c $pythonProbe 2>$null
-            if ($LASTEXITCODE -eq 0 -and ($probeOutput -join "").Trim() -match '^3\.(12|13|14)\|64$') {
+            if ($LASTEXITCODE -eq 0 -and ($probeOutput -join "").Trim() -match '^3\.12\|64$') {
                 $pythonExecutable = $launcherCommand.Source
                 $pythonPrefixArguments = @($selector)
                 break
@@ -69,7 +69,7 @@ if (-not $pythonExecutable) {
         }
     }
 }
-if (-not $pythonExecutable) { throw "Python 3.12, 3.13 or 3.14 (64-bit) is required." }
+if (-not $pythonExecutable) { throw "Python 3.12 (64-bit) is required." }
 if (-not (Test-Path -LiteralPath $venvPython -PathType Leaf)) {
     Write-Host "Creating a private Python environment in the bridge folder..."
     & $pythonExecutable @pythonPrefixArguments -m venv $venvPath
@@ -78,8 +78,8 @@ if (-not (Test-Path -LiteralPath $venvPython -PathType Leaf)) {
     }
 }
 $venvProbe = & $venvPython -c $pythonProbe 2>$null
-if ($LASTEXITCODE -ne 0 -or ($venvProbe -join "").Trim() -notmatch '^3\.(12|13|14)\|64$') {
-    throw "The private bridge environment is not a supported 64-bit Python 3.12–3.14 environment."
+if ($LASTEXITCODE -ne 0 -or ($venvProbe -join "").Trim() -notmatch '^3\.12\|64$') {
+    throw "The private bridge environment is not a supported 64-bit Python 3.12 environment."
 }
 $requirementsHash = (Get-FileHash -LiteralPath $requirementsPath -Algorithm SHA256).Hash.ToLowerInvariant()
 $installedHash = ""

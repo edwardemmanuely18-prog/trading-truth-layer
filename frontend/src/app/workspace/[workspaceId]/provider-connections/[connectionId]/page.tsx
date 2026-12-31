@@ -156,7 +156,7 @@ export default function ProviderConnectionDetailPage() {
             );
             setFeedback({
                 tone: "success",
-                message: "The source-based TTL IBKR Bridge pilot was downloaded. Extract it into a private folder on the same computer as IB Gateway or TWS. Review the included PowerShell launcher and follow the setup instructions; 64-bit Python 3.12–3.14 and internet access are required.",
+                message: "The source-based TTL IBKR Bridge pilot was downloaded. Extract it into a private folder on the same computer as IB Gateway or TWS. Review the included PowerShell launcher and follow the setup instructions; 64-bit Python 3.12 and internet access are required.",
             });
         } catch (caught) {
             setFeedback({
@@ -308,7 +308,7 @@ export default function ProviderConnectionDetailPage() {
                             <li>Keep IB Gateway or Trader Workstation open and manually logged in to the matching {humanize(connection.environment)} environment.</li>
                             <li>Enable socket API clients in IB Gateway or TWS settings and confirm the exact API port shown above. Keep the API listener bound to localhost; do not expose it publicly.</li>
                             <li>Download and extract the source package into a private folder on the same Windows computer as IB Gateway or TWS.</li>
-                            <li>Confirm that 64-bit Python 3.12, 3.13 or 3.14 is installed and internet access is available for the first dependency setup. Review <span className="font-semibold text-slate-800">Start-TTL-IBKR-Bridge.ps1</span>, open PowerShell in the extracted folder, run <code className="rounded bg-slate-100 px-1 py-0.5 text-[11px]">.\Start-TTL-IBKR-Bridge.ps1</code>, and leave the PowerShell window open.</li>
+                            <li>Confirm that 64-bit Python 3.12 is installed and internet access is available for the first dependency setup. Review <span className="font-semibold text-slate-800">Start-TTL-IBKR-Bridge.ps1</span>, open PowerShell in the extracted folder, run <code className="rounded bg-slate-100 px-1 py-0.5 text-[11px]">.\Start-TTL-IBKR-Bridge.ps1</code>, and leave the PowerShell window open.</li>
                             <li>If Windows or an organisation policy blocks the script, do not bypass SmartScreen or change execution policy; stop and use an approved trusted distribution path. Otherwise, return here and select <span className="font-semibold text-slate-800">Verify</span>. TTL verifies only after successful IBKR managed-account discovery.</li>
                             <li>After verification succeeds, select <span className="font-semibold text-slate-800">Synchronize</span> to run the separate Gateway evidence acquisition workflow.</li>
                         </ol>
