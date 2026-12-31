@@ -38,7 +38,12 @@ def _sdk_candidates(configured_path: str | Path | None = None) -> Iterable[Path]
         yield Path(env_path).expanduser()
     home = Path.home()
     if platform.system().lower() == "windows":
+        # The official IBKR Windows installer may append its version to the
+        # default "TWS API" directory (for example, "TWS API 10xx.xx").
+        # Search those installation roots as well as common per-user layouts.
         yield Path("C:/TWS API/source/pythonclient")
+        for install_root in Path("C:/").glob("TWS API*"):
+            yield install_root / "source" / "pythonclient"
         yield home / "TWS API" / "source" / "pythonclient"
         yield home / "Documents" / "TWS API" / "source" / "pythonclient"
         yield home / "Downloads" / "TWS API" / "source" / "pythonclient"
