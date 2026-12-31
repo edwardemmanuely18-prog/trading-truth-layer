@@ -1,7 +1,8 @@
 """Canonical provider and engine identity contract for TTL.
 
-The shared JSON catalogue is the source of truth consumed by backend and
-frontend. Provider identity resolution is intentionally separate from adapter
+The canonical JSON catalogue is generated into this backend package and the
+frontend source tree from the repository-level contract. Provider identity
+resolution is intentionally separate from adapter
 availability, entitlement, connection readiness and evidence verification.
 """
 from __future__ import annotations
@@ -68,9 +69,8 @@ def normalize_identity_key(value: Any) -> str:
 
 
 def _contract_path() -> Path:
-    # Works from the repository checkout in backend and worker deployments.
-    repository_root = Path(__file__).resolve().parents[4]
-    return repository_root / "shared" / "contracts" / "provider_identity_catalogue.json"
+    """Load the generated contract packaged inside the backend application."""
+    return Path(__file__).with_name("provider_identity_catalogue.json")
 
 
 @lru_cache(maxsize=1)
