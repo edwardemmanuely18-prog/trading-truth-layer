@@ -13,6 +13,20 @@ on:
       - "frontend/src/components/provider-connections/**"
       - "frontend/src/lib/providerConnectionRoute.ts"
       - "frontend/src/lib/providerConnectionCatalogue.ts"
+      - "frontend/src/lib/providerIdentity.ts"
+      - "frontend/src/components/provider-connections/forms/registry.ts"
+      - "frontend/tests/providerIdentity.regression.ts"
+      - "shared/contracts/provider_identity_catalogue.json"
+      - "backend/app/services/evidence_acquisition/provider_identity.py"
+      - "backend/tests/test_provider_identity_contract.py"
+      - "backend/app/api/acquisition_entitlement.py"
+      - "frontend/src/lib/providerIdentity.ts"
+      - "frontend/src/components/provider-connections/forms/registry.ts"
+      - "frontend/tests/providerIdentity.regression.ts"
+      - "shared/contracts/provider_identity_catalogue.json"
+      - "backend/app/services/evidence_acquisition/provider_identity.py"
+      - "backend/tests/test_provider_identity_contract.py"
+      - "backend/app/api/acquisition_entitlement.py"
       - "frontend/tests/providerConnectionCatalogue.regression.ts"
       - "frontend/tests/ibkrGatewayFormLayout.regression.mjs"
       - "frontend/tests/mt4EnrollmentSource.regression.mjs"
@@ -145,6 +159,7 @@ jobs:
             tests/provider_connections/test_mt5_bridge_artifact_generator.py \
             tests/desktop_trading_engine/test_mt5_native_bridge_pipeline.py \
             tests/provider_connections/test_tradestation_desktop_client.py \
+            tests/test_provider_identity_contract.py \
             tests/provider_connections/test_provider_enrollment_v2.py \
             tests/provider_connections/test_desktop_agent_binding.py \
             tests/ttl_windows_agent_v1/test_mt5_certification_gate.py \
@@ -177,6 +192,9 @@ jobs:
 
       - name: Provider catalogue visibility regression
         run: npm run test:provider-connection-catalogue
+
+      - name: Canonical provider identity regression
+        run: npm run test:provider-identity
 
       - name: IBKR Gateway form layout regression
         run: npm run test:ibkr-gateway-form-layout
