@@ -144,6 +144,30 @@ def test_workspace_administrator_with_baseline_equivalent_override_can_decide_re
     ) is True
 
 
+def test_workspace_owner_administer_baseline_does_not_make_owner_a_decision_maker():
+    membership = SimpleNamespace(id=29, user_id=24)
+    assignment = SimpleNamespace(
+        id=45,
+        profile_version_id=4,
+        starts_at=None,
+        expires_at=None,
+    )
+    # The canonical system Workspace Owner profile does not satisfy the
+    # distinct Workspace Administrator decision-profile lookup.
+    db = _QueuedSession([
+        [(membership, assignment)],
+        None,
+    ])
+
+    # Owner Administer grants membership governance and request submission,
+    # not the separate delegated Workspace Administrator decision role.
+    assert _workspace_administrator_has_decision_authority(
+        db,
+        workspace_id=1,
+        user_id=24,
+    ) is False
+
+
 def test_workspace_administrator_without_effective_workspace_operating_grant_cannot_decide():
     membership = SimpleNamespace(id=19, user_id=14)
     assignment = SimpleNamespace(
