@@ -221,6 +221,7 @@ def _find_latest_reusable_materialization_request(
             UCSClaimSnapshotRequest.version_number == int(version_number),
             UCSClaimSnapshotRequest.operation_code == "MATERIALIZE",
             UCSClaimSnapshotRequest.requested_by_user_id == int(requested_by_user_id),
+            UCSClaimSnapshotRequest.status.in_(("QUEUED", "RUNNING")),
         )
         .order_by(
             UCSClaimSnapshotRequest.requested_at.desc(),
@@ -3704,27 +3705,6 @@ def get_ucs_claim_materialization_status(
         and int(progress.get("version_number", -1)) != version_number
     ):
         raise HTTPException(status_code=404, detail="Materialization operation not found.")
-
-    # The in-memory progress map is lost on process restart. Always attach the
-    # durable lease expiry so the client can safely resubmit the same semantic
-    # request after an interrupted worker's lease expires.
-    durable_for_lease = db.query(UCSClaimSnapshotRequest).filter(
-        UCSClaimSnapshotRequest.operation_id == operation_id,
-        UCSClaimSnapshotRequest.workspace_id == workspace_id,
-        UCSClaimSnapshotRequest.claim_id == claim_id,
-        UCSClaimSnapshotRequest.operation_code == "MATERIALIZE",
-    ).one_or_none()
-    if durable_for_lease is not None:
-        existing_metadata = progress.get("metadata")
-        if not isinstance(existing_metadata, Mapping):
-            existing_metadata = {}
-        progress = {
-            **progress,
-            "metadata": {
-                **dict(existing_metadata),
-                **_durable_request_response_fields(db, durable_for_lease),
-            },
-        }
 
     return _materialization_progress_response(progress)
 
