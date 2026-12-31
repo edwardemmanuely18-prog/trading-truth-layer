@@ -12,7 +12,8 @@ from app.services.administration_v2.access_catalog import (
     WORKSPACE_OWNER_BASELINE_CODES,
     WORKSPACE_OWNER_DOMAIN_ACCESS_BY_BASELINE,
     WORKSPACE_OWNER_V1_DOMAIN_ACCESS,
-    WORKSPACE_OWNER_DOMAIN_ACCESS_BY_BASELINE,
+    CUSTOMER_PRE_SUBSCRIPTION_BASELINE_CODE,
+    CUSTOMER_PRE_SUBSCRIPTION_BASELINE_DOMAIN_ACCESS,
 )
 from app.services.administration_v2.access_profiles import _owner_profile_baseline_code
 from app.services.authorization_v2.capabilities import (
@@ -63,8 +64,12 @@ def _effective_owner_access(baseline_code=WORKSPACE_OWNER_BASELINE_CODE, *, role
             assignment_id=ASSIGNMENT_ID,
             workspace_id=WORKSPACE_ID,
             domain_key=domain,
-            access_level=WORKSPACE_OWNER_DOMAIN_ACCESS_BY_BASELINE.get(
-                baseline_code, WORKSPACE_OWNER_BASELINE_DOMAIN_ACCESS
+            access_level=(
+                CUSTOMER_PRE_SUBSCRIPTION_BASELINE_DOMAIN_ACCESS
+                if baseline_code == CUSTOMER_PRE_SUBSCRIPTION_BASELINE_CODE
+                else WORKSPACE_OWNER_DOMAIN_ACCESS_BY_BASELINE.get(
+                    baseline_code, WORKSPACE_OWNER_BASELINE_DOMAIN_ACCESS
+                )
             )[domain],
             status="active",
             expires_at=None,
@@ -97,6 +102,17 @@ def test_owner_v2_resolves_to_governance_administer_without_claim_lifecycle_gran
     assert not any(action in access.capabilities for action in {
         "claim_operations.approve", "claim_operations.publish", "claim_operations.lock"
     })
+
+
+def test_pre_subscription_owner_baseline_receives_governance_administer_without_claim_lifecycle_access():
+    access = _effective_owner_access(CUSTOMER_PRE_SUBSCRIPTION_BASELINE_CODE)
+
+    assert access.domain_access["administration"] == "operating"
+    assert access.domain_access["claim_operations"] == "read_only"
+    assert ("administration", "administer") in access.elevated_actions
+    assert ("claim_operations", "verify") not in access.elevated_actions
+    assert ("claim_operations", "publish") not in access.elevated_actions
+    assert ("claim_operations", "lock") not in access.elevated_actions
 
 
 def test_owner_v2_governance_administer_is_limited_to_active_designated_owner():
