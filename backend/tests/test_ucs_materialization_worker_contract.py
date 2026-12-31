@@ -110,6 +110,62 @@ class UCSMaterializationWorkerContractTests(unittest.TestCase):
         self.assertIs(compact.counts, counts)
         self.assertIs(compact.metadata, metadata)
 
+    def test_1152_record_compaction_releases_measurable_detail_memory(self) -> None:
+        import gc
+        import tracemalloc
+
+        from app.services.claim_operations_v2.evidence_eligibility import (
+            ClaimEvidenceEligibilityResult,
+        )
+
+        def build_and_compact():
+            records = tuple(
+                {"evidence_id": index, "payload": "x" * 4096}
+                for index in range(1152)
+            )
+            result = ClaimEvidenceEligibilityResult(
+                claim_type=object(),
+                scope=object(),
+                records=records,
+                eligible_evidence={"TRADES": records[:800]},
+                excluded_evidence={"ORDERS": records[800:]},
+                requirements=("TRADES", "ORDERS"),
+                matched_requirement_keys=("TRADES",),
+                missing_required_requirements=("ORDERS",),
+                counts={
+                    "registered": 1152,
+                    "mapped": 1152,
+                    "eligible": 800,
+                    "excluded": 352,
+                },
+                metadata={"resolver_version": "memory-stress-fixture"},
+                claim_evidence={"ALL": records},
+            )
+            before_release, _ = tracemalloc.get_traced_memory()
+            compact = result.without_detail_payloads()
+            del result
+            del records
+            gc.collect()
+            after_release, _ = tracemalloc.get_traced_memory()
+            return compact, before_release, after_release
+
+        tracemalloc.start()
+        try:
+            compact, before_release, after_release = build_and_compact()
+        finally:
+            tracemalloc.stop()
+
+        self.assertGreater(
+            before_release - after_release,
+            3 * 1024 * 1024,
+            "Expected the 1,152-record detail graph to release at least 3 MiB.",
+        )
+        self.assertEqual(compact.counts["registered"], 1152)
+        self.assertEqual(compact.counts["eligible"], 800)
+        self.assertEqual(compact.counts["excluded"], 352)
+        self.assertEqual(compact.matched_requirement_keys, ("TRADES",))
+        self.assertEqual(compact.missing_required_requirements, ("ORDERS",))
+
     def test_precomputed_temporal_observations_bind_to_final_revision_identity(self) -> None:
         from app.services.claim_operations_v2.claim_materialization import (
             _bind_analytical_observations_to_snapshot,
