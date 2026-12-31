@@ -48,6 +48,13 @@ def _as_json_value(value):
     return value
 
 
+def _validate_retention_start_event(record_type_code: str, event_code: str) -> None:
+    try:
+        validate_retention_start_event(record_type_code, event_code)
+    except ValueError as exc:
+        raise DataGovernanceConflict(str(exc)) from exc
+
+
 def _audit(
     db: Session,
     *,
@@ -504,7 +511,7 @@ def create_retention_policy(
     payload: dict[str, Any],
 ) -> dict[str, Any]:
     code = str(payload["record_type_code"]).strip().upper()
-    validate_retention_start_event(code, str(payload["retention_start_event"]))
+    _validate_retention_start_event(code, str(payload["retention_start_event"]))
     exists = db.execute(text("""
         SELECT record_type_code, scope_kind,
                (effective_from <= STATEMENT_TIMESTAMP()
@@ -594,7 +601,7 @@ def create_retention_policy_version(
         if header is None:
             raise DataGovernanceNotFound("Retention policy was not found in this workspace.")
         header_data = _mapping(header) or {}
-        validate_retention_start_event(str(header_data["record_type_code"]), str(payload["retention_start_event"]))
+        _validate_retention_start_event(str(header_data["record_type_code"]), str(payload["retention_start_event"]))
         _lock_retention_record_family(
             db, workspace_id=workspace_id, record_type_code=str(header_data["record_type_code"])
         )
