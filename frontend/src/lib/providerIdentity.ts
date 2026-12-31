@@ -16,6 +16,7 @@ export type CanonicalProviderRecord = {
   maturity: string;
   pack: string;
   aliases: string[];
+  legacy_provider_code?: string;
 };
 
 type TransportRecord = {
