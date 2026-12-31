@@ -207,7 +207,7 @@ class ClaimMaterializationMemoryReleaseTests(unittest.TestCase):
         self.assertIn("evidence_items.sort(key=lambda item: item[2])", method_source)
         self.assertIn("[UCS DEBUG][ELIGIBILITY][MEMORY_CHECKPOINT]", method_source)
 
-    def test_registry_flat_and_grouped_views_share_serialized_rows(self) -> None:
+    def test_registry_flat_and_grouped_views_share_nested_payloads_not_top_level_rows(self) -> None:
         path = (
             BACKEND_ROOT
             / "app"
@@ -221,8 +221,12 @@ class ClaimMaterializationMemoryReleaseTests(unittest.TestCase):
             if isinstance(node, ast.FunctionDef) and node.name == "_project_claim_registry_records"
         )
         projection_source = ast.get_source_segment(source, projection) or ""
-        self.assertIn("projected_record = serialized_record", projection_source)
-        self.assertNotIn("projected_record = dict(serialized_record)", projection_source)
+        # Separate top-level dictionaries preserve independent annotation
+        # semantics, while dict() shallow-copying retains references to the
+        # large nested canonical/provenance payloads.
+        self.assertIn("projected_record = dict(serialized_record)", projection_source)
+        self.assertIn('"canonical_payload": canonical_payload', source)
+        self.assertIn('"provenance_payload": provenance_payload', source)
 
     def test_normalized_registry_does_not_create_collection_tuple_copies(self) -> None:
         path = (
