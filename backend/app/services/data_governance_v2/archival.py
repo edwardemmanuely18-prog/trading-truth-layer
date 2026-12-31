@@ -18,6 +18,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.services.artifact_integrity_v2.canonical import canonical_json_bytes
+from app.services.artifact_integrity_v2.contracts import SourceLineageReference
 from app.services.artifact_integrity_v2.inventory import (
     inventory_workspace_objects,
 )
@@ -106,6 +107,9 @@ def _source_binding(
     source_relation: str, source_record_key: str, evaluation_id: UUID,
     source_artifact_id: UUID, source_artifact_version: int,
 ) -> dict[str, Any]:
+    contract = get_adapter_contract_definition(record_type_code)
+    if contract is None or source_relation not in {item.relation_name for item in contract.relations}:
+        raise ArchiveNotReady("The source relation is not part of the platform-controlled Data Governance adapter contract.")
     row = db.execute(text("""
         SELECT
           e.evaluation_id,e.evaluation_sha256,e.record_status,e.retention_mode,
@@ -131,6 +135,11 @@ def _source_binding(
           AND e.source_relation=:source_relation
           AND e.source_record_key=:source_record_key
           AND e.evaluation_id=:evaluation_id
+          AND e.retention_mode='FIXED_PERIOD'
+          AND e.record_status='EXPIRY_REACHED'
+          AND c.record_status='EXPIRY_REACHED'
+          AND e.expires_at IS NOT NULL
+          AND e.expires_at<=clock_timestamp()
         FOR UPDATE OF c
     """), {
         "workspace_id": workspace_id, "record_type_code": record_type_code,
@@ -184,6 +193,78 @@ def _assert_no_hold(db: Session, *, workspace_id: int, record_type_code: str,
            "relation": source_relation, "key": source_record_key}).first()
     if row is not None:
         raise ArchiveNotReady("An active or release-pending DG-08 legal hold blocks archival.")
+
+
+
+
+_MAX_ARCHIVE_READ_BYTES = 100 * 1024 * 1024
+
+
+def _is_sha256(value: str) -> bool:
+    return len(value) == 64 and all(ch in "0123456789abcdef" for ch in value)
+
+
+def _aiv2_object_versions(record: dict[str, Any], *, label: str) -> list[dict[str, Any]]:
+    """Resolve both exact immutable AIV2 object versions from its signed manifest."""
+    manifest = record.get("manifest_json")
+    if isinstance(manifest, str):
+        manifest = json.loads(manifest)
+    if not isinstance(manifest, dict):
+        raise ArchiveNotReady(f"The {label} AIV2 manifest is unavailable or malformed.")
+    root = manifest.get("storage_reference")
+    snapshot = manifest.get("canonical_snapshot")
+    snapshot_ref = snapshot.get("storage_reference") if isinstance(snapshot, dict) else None
+    if not isinstance(root, dict) or not isinstance(snapshot, dict) or not isinstance(snapshot_ref, dict):
+        raise ArchiveNotReady(f"The {label} must have original and canonical-snapshot immutable storage references.")
+    provider_id = str(record.get("storage_provider") or "")
+    original = {
+        "kind": "ORIGINAL", "key": str(record.get("storage_key") or ""),
+        "version_id": str(record.get("storage_version_id") or ""),
+        "digest": str(record.get("content_sha256") or "").strip(),
+        "length": int(record.get("byte_length") or 0), "canonical": False,
+    }
+    if (
+        root.get("immutable") is not True or root.get("provider") != provider_id
+        or root.get("key") != original["key"] or root.get("version_id") != original["version_id"]
+    ):
+        raise ArchiveNotReady(f"The {label} root storage columns do not match its signed manifest reference.")
+    metadata = manifest.get("producer_metadata") or {}
+    snapshot_length = metadata.get("_integrity_canonical_snapshot_byte_length")
+    if isinstance(snapshot_length, bool) or not isinstance(snapshot_length, int) or snapshot_length <= 0:
+        raise ArchiveNotReady(f"The {label} canonical snapshot has no authoritative byte length in its signed manifest.")
+    snapshot_item = {
+        "kind": "CANONICAL_SNAPSHOT", "key": snapshot_ref.get("key"),
+        "version_id": snapshot_ref.get("version_id"),
+        "digest": str(snapshot.get("content_sha256") or "").strip(),
+        "length": snapshot_length, "canonical": True,
+    }
+    for item in (original, snapshot_item):
+        if (
+            not item["key"] or not item["version_id"] or not _is_sha256(item["digest"])
+            or item["length"] <= 0 or item["length"] > _MAX_ARCHIVE_READ_BYTES
+        ):
+            raise ArchiveNotReady(f"The {label} contains an invalid exact object reference or exceeds the DG-09 verification byte budget.")
+    if snapshot_ref.get("immutable") is not True or snapshot_ref.get("provider") != provider_id:
+        raise ArchiveNotReady(f"The {label} canonical snapshot is not in the same immutable provider.")
+    return [original, snapshot_item]
+
+
+def _verify_exact_object(provider: Any, reference: dict[str, Any]) -> None:
+    reader = getattr(provider, "get_bounded", None)
+    if not callable(reader):
+        raise ArchiveNotReady("The immutable provider does not implement bounded exact-version reads.")
+    content = reader(reference["key"], reference["version_id"], max_bytes=reference["length"])
+    if not isinstance(content, bytes) or len(content) != reference["length"]:
+        raise ArchiveConflict("An exact immutable object version failed the registered byte-length check.")
+    if hashlib.sha256(content).hexdigest() != reference["digest"]:
+        raise ArchiveConflict("An exact immutable object version failed the registered SHA-256 check.")
+    if reference["canonical"]:
+        try:
+            parsed = json.loads(content.decode("utf-8", errors="strict"))
+            if canonical_json_bytes(parsed) != content:
+                raise ValueError("canonical bytes differ")
+        except Exception as exc:
+            raise ArchiveConflict("An AIV2 canonical snapshot failed exact canonical-byte verification.") from exc
 
 
 def create_record_archive(
@@ -309,8 +390,9 @@ def create_record_archive(
                 "media_type": str(binding["media_type"]),
                 "classification": str(binding["classification"]),
                 "storage_provider": str(binding["storage_provider"]),
-                "storage_key_sha256": hashlib.sha256(str(binding["storage_key"]).encode()).hexdigest(),
-                "storage_version_id_sha256": hashlib.sha256(str(binding["storage_version_id"]).encode()).hexdigest(),
+                "storage_key": str(binding["storage_key"]),
+                "storage_version_id": str(binding["storage_version_id"]),
+                "immutable": True,
             },
             "binding": {
                 "method": "AUTHORIZED_EXPLICIT",
@@ -333,12 +415,32 @@ def create_record_archive(
             classification=str(binding["classification"]),
             content=manifest_bytes,
             actor_user_id=actor_user_id,
-            source_lineage=(),
+            source_lineage=(
+                SourceLineageReference(
+                    source_domain="DG07",
+                    source_type="RETENTION_EVALUATION",
+                    source_ref=str(evaluation_id),
+                    source_version=str(binding["version_number"]),
+                    source_sha256=str(binding["evaluation_sha256"]).strip(),
+                    relationship="PRESERVES",
+                ),
+                SourceLineageReference(
+                    source_domain="AIV2",
+                    source_type="SOURCE_ARTIFACT",
+                    source_ref=str(source_artifact_id),
+                    source_version=str(source_artifact_version),
+                    source_sha256=str(binding["content_sha256"]).strip(),
+                    relationship="PRESERVES",
+                ),
+            ),
             producer_metadata={
                 "archive_id": str(archive_id),
                 "source_artifact_id": str(source_artifact_id),
                 "source_artifact_version": source_artifact_version,
                 "source_content_sha256": str(binding["content_sha256"]).strip(),
+                "source_storage_provider": str(binding["storage_provider"]),
+                "source_storage_key": str(binding["storage_key"]),
+                "source_storage_version_id": str(binding["storage_version_id"]),
                 "retention_evaluation_id": str(evaluation_id),
                 "retention_evaluation_sha256": str(binding["evaluation_sha256"]).strip(),
                 "archive_manifest_schema": "ttl.dg09.record-archive-manifest",
@@ -355,7 +457,7 @@ def create_record_archive(
             raise ArchiveNotReady("The bound immutable provider does not expose version inventory; archive remains PREPARING.")
         manifest_row = inventory_session.execute(text("""
             SELECT storage_key,storage_version_id,byte_length,content_sha256,manifest_sha256,
-                   storage_provider,storage_immutable
+                   storage_provider,storage_immutable,manifest_json
             FROM public.ttl_artifact_integrity_records_v2
             WHERE workspace_id=:w AND artifact_id=:artifact_id AND artifact_version=:version
         """), {"w": workspace_id, "artifact_id": result.artifact_id, "version": result.artifact_version}).mappings().first()
@@ -366,16 +468,8 @@ def create_record_archive(
             page_size=500, max_objects=50000, max_pages=1000,
         )
         inventory_session.commit()
-        required = {
-            (str(binding["storage_key"]), str(binding["storage_version_id"])): {
-                "digest": str(binding["content_sha256"]).strip(),
-                "length": int(binding["byte_length"]),
-            },
-            (str(manifest_row["storage_key"]), str(manifest_row["storage_version_id"])): {
-                "digest": str(manifest_row["content_sha256"]).strip(),
-                "length": int(manifest_row["byte_length"]),
-            },
-        }
+        required = _aiv2_object_versions(binding, label="source artifact")
+        required.extend(_aiv2_object_versions(dict(manifest_row), label="archive manifest"))
         observed = {
             (str(x["object_key"]), str(x["version_id"])): dict(x)
             for x in inventory_session.execute(text("""
@@ -386,21 +480,43 @@ def create_record_archive(
             """), {"w": workspace_id, "run_id": inventory.inventory_run_id}).mappings().all()
         }
         exact_versions_found = True
-        for (key, version), expectation in required.items():
+        exact_metadata_verified = True
+        for expectation in required:
+            key, version = expectation["key"], expectation["version_id"]
             found = observed.get((key, version))
-            if found is None or found["is_delete_marker"] is True or int(found["byte_length"]) != expectation["length"]:
+            if (
+                found is None
+                or found["is_delete_marker"] is True
+                or int(found["byte_length"]) != expectation["length"]
+            ):
                 exact_versions_found = False
+                exact_metadata_verified = False
                 continue
-            if found["retention_mode"] != "COMPLIANCE" or found["legal_hold"] is not False:
-                exact_versions_found = False
-            reader = getattr(provider, "get_bounded", None)
-            if not callable(reader):
-                exact_versions_found = False
-                continue
-            content = reader(key, version, max_bytes=expectation["length"])
-            if len(content) != expectation["length"] or hashlib.sha256(content).hexdigest() != expectation["digest"]:
-                raise ArchiveConflict("An exact immutable source or archive-manifest read failed digest/length verification.")
-        status = "VERIFIED" if exact_versions_found and inventory.inventory_consistency == "STABLE" else "ARCHIVED_UNVERIFIED"
+            if (
+                found["retention_mode"] != "COMPLIANCE"
+                or found["legal_hold"] is not False
+                or (
+                    found["provider_checksum_sha256"] is not None
+                    and str(found["provider_checksum_sha256"]).strip() != expectation["digest"]
+                )
+            ):
+                exact_metadata_verified = False
+            _verify_exact_object(provider, expectation)
+        inventory_has_stable_guarantees = (
+            inventory.inventory_consistency == "STABLE"
+            and inventory.provider_retention_locked is True
+            and inventory.provider_includes_all_versions is True
+            and inventory.provider_includes_delete_markers is True
+        )
+        if not exact_versions_found or not exact_metadata_verified:
+            status = "RECONCILIATION_REQUIRED"
+            event_type = "RECONCILIATION_REQUIRED"
+        elif inventory_has_stable_guarantees:
+            status = "VERIFIED"
+            event_type = "INVENTORY_RECONCILED"
+        else:
+            status = "ARCHIVED_UNVERIFIED"
+            event_type = "INVENTORY_RECONCILED"
         verified_at = datetime.now(timezone.utc) if status == "VERIFIED" else None
         db.execute(text("""
             UPDATE public.ttl_dg_archives_v2
@@ -425,14 +541,23 @@ def create_record_archive(
         })
         _event(
             db, workspace_id=workspace_id, archive_id=archive_id, actor_user_id=actor_user_id,
-            event_type="ARCHIVE_PRESERVED" if status != "RECONCILIATION_REQUIRED" else "RECONCILIATION_REQUIRED",
+            event_type=event_type,
             payload={
                 "archive_manifest_artifact_id": str(result.artifact_id),
                 "archive_manifest_artifact_version": int(result.artifact_version),
                 "archive_manifest_sha256": result.manifest_sha256,
                 "inventory_run_id": str(inventory.inventory_run_id),
                 "inventory_consistency": inventory.inventory_consistency,
-                "exact_source_and_manifest_versions_found": exact_versions_found,
+                "inventory_object_count": int(inventory.object_count),
+                "inventory_consistency_guarantees": {
+                    "stable_snapshot": inventory.inventory_consistency == "STABLE",
+                    "provider_retention_locked": inventory.provider_retention_locked,
+                    "all_versions": inventory.provider_includes_all_versions,
+                    "delete_markers": inventory.provider_includes_delete_markers,
+                },
+                "expected_object_versions": len(required),
+                "exact_object_versions_found": exact_versions_found,
+                "exact_object_metadata_verified": exact_metadata_verified,
                 "archive_status": status,
             },
         )
