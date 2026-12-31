@@ -1783,12 +1783,29 @@ class ClaimMaterializationService:
         )
 
         print("[UCS DEBUG][MATERIALIZE][PHASE_START]", {"phase": "eligibility"}, flush=True)
+        release_unmapped_evidence = (
+            not retain_evidence_details
+            and resolved_claim_type not in {
+                ClaimType.COMPLIANCE,
+                ClaimType.INTEGRITY,
+            }
+        )
+        if (
+            release_unmapped_evidence
+            and isinstance(registry_context, dict)
+        ):
+            # The background worker does not return the raw flat compatibility
+            # list. Compliance is excluded because its account-context overlay
+            # reads that surface after eligibility. Integrity is excluded because
+            # its semantic engine projection intentionally consumes raw evidence.
+            registry_context["records"] = ()
         eligibility = self._resolve_evidence_eligibility_for_claim(
             claim=claim,
             claim_type=resolved_claim_type,
             scope=resolved_scope,
             registry_context=registry_context,
             progress_callback=progress_callback,
+            release_unmapped_evidence=release_unmapped_evidence,
         )
 
         if resolved_claim_type is ClaimType.DUE_DILIGENCE:
@@ -5438,6 +5455,7 @@ class ClaimMaterializationService:
         scope: ClaimScope,
         registry_context: Any,
         progress_callback: Callable[[Mapping[str, Any]], None] | None = None,
+        release_unmapped_evidence: bool = False,
     ) -> Any:
         """Resolve evidence eligibility using the saved, canonical temporal contract.
 
@@ -5463,10 +5481,12 @@ class ClaimMaterializationService:
             supports_profile = "requirement_profile" in parameters or supports_kwargs
             supports_temporal_scope = "temporal_scope" in parameters or supports_kwargs
             supports_progress_callback = "progress_callback" in parameters or supports_kwargs
+            supports_release_unmapped = "release_unmapped_evidence" in parameters or supports_kwargs
         except (TypeError, ValueError):
             supports_profile = False
             supports_temporal_scope = False
             supports_progress_callback = False
+            supports_release_unmapped = False
 
         if supports_profile:
             # Prefer the requirement profile persisted on the existing claim.
@@ -5525,6 +5545,8 @@ class ClaimMaterializationService:
             kwargs["temporal_scope"] = temporal_scope
         if supports_progress_callback and progress_callback is not None:
             kwargs["progress_callback"] = progress_callback
+        if supports_release_unmapped and release_unmapped_evidence:
+            kwargs["release_unmapped_evidence"] = True
 
         print(
             "[UCS DEBUG][MATERIALIZE][TEMPORAL_SCOPE]",
