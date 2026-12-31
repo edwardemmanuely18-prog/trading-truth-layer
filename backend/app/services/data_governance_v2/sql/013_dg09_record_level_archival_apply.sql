@@ -366,6 +366,19 @@ BEGIN
       AND a.producer_artifact_ref=NEW.archive_id::text
       AND a.storage_immutable IS TRUE
       AND a.storage_version_id IS NOT NULL
+      AND a.manifest_json->'producer_metadata'->>'archive_id'=NEW.archive_id::text
+      AND a.manifest_json->'producer_metadata'->>'source_artifact_id'=NEW.source_artifact_id::text
+      AND a.manifest_json->'producer_metadata'->>'source_artifact_version'=NEW.source_artifact_version::text
+      AND a.manifest_json->'producer_metadata'->>'source_content_sha256'=NEW.source_content_sha256
+      AND a.manifest_json->'producer_metadata'->>'source_storage_provider'=NEW.source_storage_provider
+      AND a.manifest_json->'producer_metadata'->>'source_storage_key'=NEW.source_storage_key
+      AND a.manifest_json->'producer_metadata'->>'source_storage_version_id'=NEW.source_storage_version_id
+      AND a.manifest_json->'producer_metadata'->>'retention_evaluation_id'=NEW.evaluation_id::text
+      AND a.manifest_json->'producer_metadata'->>'retention_evaluation_sha256'=NEW.evaluation_sha256
+      AND a.manifest_json->'storage_reference'->>'immutable'='true'
+      AND a.manifest_json->'storage_reference'->>'provider'=a.storage_provider
+      AND a.manifest_json->'storage_reference'->>'key'=a.storage_key
+      AND a.manifest_json->'storage_reference'->>'version_id'=a.storage_version_id
   ) THEN
     RAISE EXCEPTION 'DG-09 archive requires its registered, signed AIV2 manifest';
   END IF;
@@ -417,6 +430,7 @@ BEGIN
      LEFT JOIN public.ttl_artifact_integrity_inventory_objects_v2 observed
        ON observed.workspace_id=NEW.workspace_id
       AND observed.inventory_run_id=NEW.last_inventory_run_id
+      AND observed.provider_id=NEW.source_storage_provider
       AND observed.object_key=expected.object_key
       AND observed.version_id=expected.version_id
      WHERE observed.object_key IS NULL
