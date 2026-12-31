@@ -3349,7 +3349,15 @@ class ClaimEvidenceEligibilityResolver:
             collection_key = SEMANTIC_COLLECTION_ALIASES.get(raw_key, raw_key)
             if values is None:
                 continue
-            sequence = values if isinstance(values, (list, tuple)) else (values,)
+            if isinstance(values, (list, tuple)):
+                sequence = values
+            elif isinstance(values, (set, frozenset)):
+                sequence = tuple(values)
+            else:
+                try:
+                    sequence = tuple(values)
+                except TypeError:
+                    sequence = (values,)
             bucket = normalized_evidence.get(collection_key)
             if bucket is None:
                 bucket = values if isinstance(values, list) else list(sequence)
