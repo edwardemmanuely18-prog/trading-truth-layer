@@ -47,10 +47,18 @@ for (const [engine, ids] of Object.entries(expected)) {
 }
 
 assertEqual(getProviderEngineFromIdentity("MT4"), "desktop_engine", "MT4 maps to Desktop");
-assertEqual(getProviderEngineFromIdentity("IBKR Desktop"), "gateway", "IBKR legacy label maps to Gateway");
+assertEqual(getProviderEngineFromIdentity("IBKR Desktop", "gateway"), "gateway", "IBKR canonical Gateway resolution requires engine context");
+assertEqual(getProviderEngineFromIdentity("IBKR Desktop", "desktop_engine"), "desktop_engine", "legacy IBKR Desktop records remain resolvable with engine context");
 assertEqual(getProviderEngineFromIdentity("Trading Technologies", "gateway"), "gateway", "TT canonical owner is Gateway");
 assertEqual(getProviderEngineFromIdentity("Trading Technologies", "desktop_engine"), "desktop_engine", "legacy TT desktop records remain resolvable with engine context");
 assertEqual(resolveProviderIdentity("FIX")?.kind, "transport", "FIX is a transport, not a provider");
+assertEqual(resolveProviderIdentity("Trading Technologies", "gateway")?.provider_id, "trading_technologies", "canonical TT identity belongs to Gateway");
+assertEqual(resolveProviderIdentity("Trading Technologies", "desktop_engine")?.provider_id, "trading_technologies_desktop_legacy", "legacy TT Desktop identity is retained");
+assertThrows(
+  () => getProviderEngineFromIdentity("Trading Technologies"),
+  AmbiguousProviderIdentityError,
+  "TT legacy Desktop alias must require persisted engine context",
+);
 
 assertThrows(
   () => getProviderEngineFromIdentity("TradeStation"),
