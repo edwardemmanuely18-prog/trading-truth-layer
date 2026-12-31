@@ -30,7 +30,6 @@ from app.services.administration_v2.access_catalog import (
     DOMAIN_KEYS,
     ELEVATED_PERMISSION_ACTIONS,
     WORKSPACE_OWNER_BASELINE_CODES,
-    WORKSPACE_OWNER_GOVERNANCE_BASELINE_CODES,
     is_valid_elevated_permission,
     is_supported_stored_elevated_permission,
     effective_elevated_action,
@@ -598,8 +597,7 @@ def build_effective_member_access(
             and int(getattr(bootstrap, "membership_id", 0) or 0) == int(membership.id)
             and founder_id > 0
             and founder_id == int(getattr(membership, "user_id", 0) or 0)
-            and str(getattr(membership, "role", "") or "").strip().lower() == "owner"
-            and str(getattr(assignment, "baseline_code", "") or "").strip().lower() == "workspace_owner_v2"
+                and str(getattr(assignment, "baseline_code", "") or "").strip().lower() == "workspace_owner_v2"
             and int(getattr(bootstrap, "assignment_id", 0) or 0) == int(assignment.id)
             and int(getattr(bootstrap, "assignment_version", 0) or 0) == int(getattr(assignment, "assignment_version", 0) or 0)
             and int(getattr(grant, "requested_by_user_id", 0) or 0) == founder_id
@@ -639,7 +637,7 @@ def build_effective_member_access(
     # The baseline marker is issued only for the canonical full-workspace owner
     # or pre-subscription baseline; this is not a legacy-role fallback.
     owner_baseline_has_workspace_admin = bool(
-        getattr(assignment, "baseline_code", None) in WORKSPACE_OWNER_GOVERNANCE_BASELINE_CODES
+        getattr(assignment, "baseline_code", None) in WORKSPACE_OWNER_BASELINE_CODES
         and domain_access.get("administration") == "operating"
         and "administration" not in conflicting_domains
         and "administration" not in resource_scoped_domains
