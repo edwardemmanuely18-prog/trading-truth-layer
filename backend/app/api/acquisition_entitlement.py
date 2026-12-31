@@ -25,6 +25,8 @@ from app.core.config import settings
 from app.services.evidence_acquisition.provider_identity import (
     normalize_engine_id,
     normalize_provider_id,
+    resolve_provider_identity,
+    TransportIdentity,
 )
 
 ENGINE_ENTITLEMENTS = {
@@ -136,9 +138,13 @@ def normalize_provider_code(value: Any, *, engine_key: Any = None) -> str:
     identity contract. New provider integrations must pass engine_key.
     """
     if engine_key is not None:
-        canonical = normalize_provider_id(value, engine_hint=engine_key)
-        if canonical:
-            return canonical
+        identity = resolve_provider_identity(value, engine_hint=engine_key)
+        if identity is not None:
+            if isinstance(identity, TransportIdentity):
+                # Retain established generic Gateway transport keys. They are
+                # not canonical provider identities in the shared catalogue.
+                return re.sub(r"[^a-z0-9]+", "_", str(value or "").strip().lower()).strip("_")
+            return identity.legacy_provider_code or identity.provider_id
     raw = str(value or "").strip().lower()
     raw = re.sub(r"[^a-z0-9]+", "_", raw).strip("_")
     return PROVIDER_ALIASES.get(raw, raw)
