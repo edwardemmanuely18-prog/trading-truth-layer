@@ -164,13 +164,21 @@ def _resolve_case_closed_start(
     from app.services.investigation_center_v2.domain.case_closure import CLOSED_CASE_STATUSES, verify_lifecycle_chain
 
     latest = db.execute(text("""
-        SELECT lifecycle_id, lifecycle_type, event_type, lifecycle_event_id,
-               case_event_id, case_event_hash, event_sha256, created_at
-        FROM public.ttl_iis_case_lifecycle_events_v2
-        WHERE workspace_id=:workspace_id
-          AND investigation_id=:investigation_id
-          AND event_type IN ('CASE_CLOSED','CASE_REOPENED')
-        ORDER BY created_at DESC, lifecycle_event_id DESC
+        SELECT lifecycle_event.lifecycle_id, lifecycle_event.lifecycle_type,
+               lifecycle_event.event_type, lifecycle_event.lifecycle_event_id,
+               lifecycle_event.case_event_id, lifecycle_event.case_event_hash,
+               lifecycle_event.event_sha256, lifecycle_event.created_at
+        FROM public.ttl_iis_case_lifecycle_events_v2 AS lifecycle_event
+        JOIN public.ttl_investigation_events_v2 AS case_event
+          ON case_event.workspace_id=lifecycle_event.workspace_id
+         AND case_event.investigation_id=lifecycle_event.investigation_id
+         AND case_event.aggregate_type='CASE'
+         AND case_event.aggregate_id=lifecycle_event.investigation_id
+         AND case_event.event_id=lifecycle_event.case_event_id
+        WHERE lifecycle_event.workspace_id=:workspace_id
+          AND lifecycle_event.investigation_id=:investigation_id
+          AND lifecycle_event.event_type IN ('CASE_CLOSED','CASE_REOPENED')
+        ORDER BY case_event.event_sequence DESC
         LIMIT 1
     """), {"workspace_id": int(workspace_id), "investigation_id": investigation_id}).mappings().first()
 
