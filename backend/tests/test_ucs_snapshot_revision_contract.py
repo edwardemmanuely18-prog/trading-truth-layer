@@ -772,7 +772,11 @@ def test_latest_snapshot_revision_identity_does_not_select_jsonb_payloads():
         def __init__(self, selected):
             self.selected = selected
             self.limit_value = None
-            self.result = (4, "revision-previous", "ucs-v2r:101:3:revision-previous")
+            self.result = SimpleNamespace(
+                revision_number=4,
+                snapshot_revision_id="revision-previous",
+                composite_snapshot_id="ucs-v2r:101:3:revision-previous",
+            )
 
         def filter(self, *criteria):
             return self
@@ -801,7 +805,9 @@ def test_latest_snapshot_revision_identity_does_not_select_jsonb_payloads():
         version_number=3,
     )
 
-    assert result == (4, "revision-previous", "ucs-v2r:101:3:revision-previous")
+    assert result.revision_number == 4
+    assert result.snapshot_revision_id == "revision-previous"
+    assert result.composite_snapshot_id == "ucs-v2r:101:3:revision-previous"
     assert db.query_object.limit_value == 1
     selected_keys = {getattr(column, "key", None) for column in db.selected}
     assert selected_keys == {
