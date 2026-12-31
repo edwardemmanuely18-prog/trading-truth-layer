@@ -520,3 +520,40 @@ export function evaluateDataGovernanceRetentionRecords(
     },
   );
 }
+
+
+export type DataGovernanceRetentionEvaluationHistoryPage = {
+  schema_version: "1.0";
+  workspace_id: number;
+  items: Array<DataGovernanceRetentionEvaluation & {
+    activation_event_id: string;
+    source_event_reference: string | null;
+    source_event_hash: string | null;
+    source_fingerprint: string;
+    evaluation_sha256: string;
+    reason_code: string;
+    engine_version: string;
+    evaluated_by_user_id: number;
+  }>;
+  pagination: DataGovernanceRetentionEvaluationPage["pagination"];
+  history_mode: "IMMUTABLE_APPEND_ONLY";
+  automatic_disposition_enabled: false;
+  archival_execution_enabled: false;
+};
+
+export function getDataGovernanceRetentionEvaluationHistory(
+  workspaceId: number,
+  recordTypeCode: string,
+  pageSize = 50,
+  offset = 0,
+): Promise<DataGovernanceRetentionEvaluationHistoryPage> {
+  const params = new URLSearchParams({
+    record_type_code: recordTypeCode,
+    page_size: String(pageSize),
+    offset: String(offset),
+  });
+  return apiFetch<DataGovernanceRetentionEvaluationHistoryPage>(
+    `/workspaces/${workspaceId}/settings/v2/data-governance/retention-evaluation-history?${params.toString()}`,
+    { cache: "no-store" },
+  );
+}
