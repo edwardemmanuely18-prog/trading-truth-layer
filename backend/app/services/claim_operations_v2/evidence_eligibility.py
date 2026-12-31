@@ -2596,20 +2596,19 @@ class ClaimEvidenceEligibilityResolver:
                     requirement_keys = ()
 
                 if retain_detail_payloads:
-                    if retain_detail_payloads:
-                        detail_rows.append(
-                            {
-                                "section": section,
-                                "field": field_name,
-                                "detail_class": detail_class,
-                                "scope_dimension": scope_dimension,
-                                "state": state,
-                                "observed": present,
-                                "satisfies_requirement": bool(requirement_keys),
-                                "matched_requirement_keys": requirement_keys,
-                                "claim_type": claim_type.value,
-                            }
-                        )
+                    detail_rows.append(
+                        {
+                            "section": section,
+                            "field": field_name,
+                            "detail_class": detail_class,
+                            "scope_dimension": scope_dimension,
+                            "state": state,
+                            "observed": present,
+                            "satisfies_requirement": bool(requirement_keys),
+                            "matched_requirement_keys": requirement_keys,
+                            "claim_type": claim_type.value,
+                        }
+                    )
 
         # Source-adaptive attributes are presentation-only observations from
         # named structured Registry projections. They do not add requirements,
@@ -2633,27 +2632,28 @@ class ClaimEvidenceEligibilityResolver:
                     counts["source_adaptive_attribute_count"] += 1
                     counts["source_adaptive_attribute_present_count"] += 1
                     counts["display_only_source_attribute_count"] += 1
-                    detail_rows.append(
-                        {
-                            "section": "Additional source-reported details",
-                            "field": field_name,
-                            "display_label": attribute.get("display_label"),
-                            "detail_class": "SOURCE_NATIVE_ATTRIBUTE",
-                            "scope_dimension": None,
-                            "state": "PRESENT",
-                            "observed": True,
-                            "source_reported_value": attribute.get("source_reported_value"),
-                            "value_type": attribute.get("value_type"),
-                            "source_container": attribute.get("source_container"),
-                            "presentation_role": "SOURCE_REPORTED_DETAIL",
-                            "semantic_status": "NOT_INFERRED_FROM_FIELD_NAME",
-                            "display_only": True,
-                            "satisfies_requirement": False,
-                            "requirement_eligible": False,
-                            "matched_requirement_keys": (),
-                            "claim_type": claim_type.value,
-                        }
-                    )
+                    if retain_detail_payloads:
+                        detail_rows.append(
+                            {
+                                "section": "Additional source-reported details",
+                                "field": field_name,
+                                "display_label": attribute.get("display_label"),
+                                "detail_class": "SOURCE_NATIVE_ATTRIBUTE",
+                                "scope_dimension": None,
+                                "state": "PRESENT",
+                                "observed": True,
+                                "source_reported_value": attribute.get("source_reported_value"),
+                                "value_type": attribute.get("value_type"),
+                                "source_container": attribute.get("source_container"),
+                                "presentation_role": "SOURCE_REPORTED_DETAIL",
+                                "semantic_status": "NOT_INFERRED_FROM_FIELD_NAME",
+                                "display_only": True,
+                                "satisfies_requirement": False,
+                                "requirement_eligible": False,
+                                "matched_requirement_keys": (),
+                                "claim_type": claim_type.value,
+                            }
+                        )
 
         # Keep the evidence record lightweight: retain the full field contract
         # only on the in-memory eligibility record, while this summary is what
