@@ -218,7 +218,8 @@ class UCSMaterializationWorkerContractTests(unittest.TestCase):
     def test_existing_local_executor_remains_default(self) -> None:
         api = read("backend/app/api/routes/claim_operations_v2.py")
         self.assertIn('getattr(settings, "TTL_UCS_MATERIALIZATION_EXTERNAL_WORKER_ENABLED", False)', api)
-        self.assertIn("_MATERIALIZATION_EXECUTOR.submit", api)
+        self.assertIn("submit_materialization_operation(", api)
+        self.assertIn("_MATERIALIZATION_EXECUTOR = _UCS_HEAVY_OPERATION_EXECUTOR", api)
         self.assertIn("retain_evidence_details=False", api)
 
 
