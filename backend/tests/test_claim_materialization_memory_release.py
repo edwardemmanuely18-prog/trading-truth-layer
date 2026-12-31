@@ -392,6 +392,45 @@ class ClaimMaterializationMemoryReleaseTests(unittest.TestCase):
         self.assertLess(collected, trimmed)
         self.assertLess(trimmed, downstream)
 
+    def test_background_persistence_releases_snapshot_cache_and_trims_heap(self) -> None:
+        source = MATERIALIZER_PATH.read_text(encoding="utf-8")
+        save = source.index("bundle = self.claim_service.save_snapshot(")
+        background_release = source.index(
+            "if not retain_evidence_details:",
+            save,
+        )
+        cache_invalidation = source.index(
+            "self.claim_service.snapshot_cache.invalidate(",
+            background_release,
+        )
+        bundle_release = source.index("bundle = None", cache_invalidation)
+        collected = source.index(
+            "collected_post_persistence_objects = gc.collect()",
+            bundle_release,
+        )
+        trimmed = source.index(
+            "post_persistence_heap_trim_result = trim_process_heap()",
+            collected,
+        )
+        post_trim_memory = source.index(
+            "memory_after_post_persistence_trim = process_memory_snapshot()",
+            trimmed,
+        )
+        completion = source.index(
+            'print("[UCS DEBUG][MATERIALIZE][DONE]"',
+            post_trim_memory,
+        )
+
+        self.assertIn('"[UCS DEBUG][MATERIALIZE][POST_PERSISTENCE_HEAP_RELEASE]"', source)
+        self.assertIn('"snapshot_cache_entry_invalidated": snapshot_cache_entry_invalidated', source)
+        self.assertIn('"heap_trim_result": post_persistence_heap_trim_result', source)
+        self.assertLess(save, cache_invalidation)
+        self.assertLess(cache_invalidation, bundle_release)
+        self.assertLess(bundle_release, collected)
+        self.assertLess(collected, trimmed)
+        self.assertLess(trimmed, post_trim_memory)
+        self.assertLess(post_trim_memory, completion)
+
     def test_snapshot_identity_lookup_does_not_hydrate_previous_revision_payload(self) -> None:
         repository = (
             BACKEND_ROOT
