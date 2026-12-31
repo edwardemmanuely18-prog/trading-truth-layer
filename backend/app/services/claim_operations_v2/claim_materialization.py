@@ -3736,10 +3736,38 @@ class ClaimMaterializationService:
             # Temporal Trust has finished consuming the canonical bundle. The
             # isolated worker returns only durable status and snapshot identity,
             # so release the final full object graph before constructing result.
+            # The cache entry is only a disposable read-through copy: the
+            # immutable revision is committed, so the next reader can safely
+            # reload it from persistence rather than pinning this large bundle
+            # in the process heap after a background materialization.
+            snapshot_cache_entry_invalidated = self.claim_service.snapshot_cache.invalidate(
+                workspace_id=workspace_id,
+                claim_id=claim_id,
+                version_number=version_number,
+            )
             bundle = None
             change_observations = None
             prior_bundle_for_change_observation = None
-            gc.collect()
+            trust_intelligence = None
+            canonical_ti_state_for_temporal = None
+            collected_post_persistence_objects = gc.collect()
+            memory_before_post_persistence_trim = process_memory_snapshot()
+            post_persistence_heap_trim_result = trim_process_heap()
+            memory_after_post_persistence_trim = process_memory_snapshot()
+            print(
+                "[UCS DEBUG][MATERIALIZE][POST_PERSISTENCE_HEAP_RELEASE]",
+                {
+                    "workspace_id": workspace_id,
+                    "claim_id": claim_id,
+                    "version_number": version_number,
+                    "gc_collected_objects": collected_post_persistence_objects,
+                    "snapshot_cache_entry_invalidated": snapshot_cache_entry_invalidated,
+                    "memory_before_heap_trim": memory_before_post_persistence_trim,
+                    "memory_after_heap_trim": memory_after_post_persistence_trim,
+                    "heap_trim_result": post_persistence_heap_trim_result,
+                },
+                flush=True,
+            )
 
         persistence_elapsed = perf_counter() - phase_started
         print("[UCS DEBUG][MATERIALIZE][PHASE_DONE]", {"phase": "persistence", "elapsed_seconds": round(persistence_elapsed, 6)}, flush=True)
