@@ -383,7 +383,10 @@ def evaluate_workspace_retention_records(
     if policy is None:
         raise RetentionEvaluationNotFound("No currently active and independently approved retention policy exists for this record family.")
     policy = dict(policy)
-    validate_retention_start_event(code, str(policy["retention_start_event"]))
+    try:
+        validate_retention_start_event(code, str(policy["retention_start_event"]))
+    except ValueError as exc:
+        raise RetentionEvaluationConflict(str(exc)) from exc
 
     source = get_workspace_source_record_page(
         db,
