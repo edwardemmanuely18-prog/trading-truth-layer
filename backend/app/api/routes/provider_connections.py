@@ -798,6 +798,84 @@ def reconcile_provider_enrollment_authentication_evidence(
 
 
 @router.post(
+    "/connections/{connection_id}/reconcile-authentication-evidence",
+    dependencies=[
+        Depends(_require_workspace_operator),
+        Depends(_DESKTOP_ENGINE_MANAGE),
+    ],
+    summary="Reconcile canonical authentication evidence for a Provider Connection",
+)
+@with_workspace_rls_context
+def reconcile_connection_authentication_evidence(
+    workspace_id: int,
+    connection_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.verify.manage")),
+):
+    """Repair a missing OAuth evidence projection from its persisted binding."""
+    _require_provider_enrollment_enabled()
+    try:
+        from app.models.provider_enrollment import ProviderConnectionAccountBindingModel
+
+        binding = (
+            db.query(ProviderConnectionAccountBindingModel)
+            .filter(
+                ProviderConnectionAccountBindingModel.workspace_id == int(workspace_id),
+                ProviderConnectionAccountBindingModel.provider_connection_id == str(connection_id),
+            )
+            .first()
+        )
+        if binding is None:
+            raise HTTPException(
+                status_code=404,
+                detail={
+                    "code": "provider_connection_enrollment_binding_not_found",
+                    "message": "No provider-enrollment account binding exists for this connection.",
+                },
+            )
+        enrollment = provider_enrollment_service.get_enrollment(
+            db,
+            workspace_id=int(workspace_id),
+            enrollment_id=str(binding.enrollment_id),
+        )
+        if str(enrollment.get("provider_key") or "").lower() != "ctrader":
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "provider_connection_reconciliation_not_supported",
+                    "message": "This reconciliation action is currently available for completed cTrader OAuth connections.",
+                },
+            )
+        ensure_acquisition_engine_entitlement(
+            db,
+            workspace_id=int(workspace_id),
+            engine_key="desktop_trading",
+            provider_code="ctrader",
+        )
+        result = provider_enrollment_service.reconcile_completed_enrollment_authentication_evidence(
+            db,
+            workspace_id=int(workspace_id),
+            enrollment_id=str(binding.enrollment_id),
+            user_id=int(current_user.id),
+        )
+        db.commit()
+        return result
+    except ProviderEnrollmentError as exc:
+        db.rollback()
+        raise _provider_enrollment_error(exc) from None
+    except EntitlementError as exc:
+        db.rollback()
+        raise HTTPException(status_code=403, detail=str(exc)) from None
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception:
+        db.rollback()
+        raise
+
+
+@router.post(
     "/enrollments/{enrollment_id}/cancel",
     dependencies=[
         Depends(_require_workspace_operator),
