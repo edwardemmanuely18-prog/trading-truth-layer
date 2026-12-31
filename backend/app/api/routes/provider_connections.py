@@ -744,6 +744,60 @@ def get_provider_enrollment(
 
 
 @router.post(
+    "/enrollments/{enrollment_id}/reconcile-authentication-evidence",
+    dependencies=[
+        Depends(_require_workspace_operator),
+        Depends(_DESKTOP_ENGINE_MANAGE),
+    ],
+    summary="Reconcile canonical authentication evidence for a completed OAuth enrollment",
+)
+@with_workspace_rls_context
+def reconcile_provider_enrollment_authentication_evidence(
+    workspace_id: int,
+    enrollment_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.verify.manage")),
+):
+    """Materialize the recorded OAuth authorization as canonical evidence.
+
+    This action is idempotent and does not issue new provider credentials,
+    change authorization state, create a second Provider Connection, or
+    bypass the Evidence Registry's governance and capacity checks.
+    """
+    _require_provider_enrollment_enabled()
+    try:
+        enrollment = provider_enrollment_service.get_enrollment(
+            db,
+            workspace_id=int(workspace_id),
+            enrollment_id=str(enrollment_id),
+        )
+        ensure_acquisition_engine_entitlement(
+            db,
+            workspace_id=int(workspace_id),
+            engine_key="desktop_trading",
+            provider_code=str(enrollment.get("provider_key") or ""),
+        )
+        result = provider_enrollment_service.reconcile_completed_enrollment_authentication_evidence(
+            db,
+            workspace_id=int(workspace_id),
+            enrollment_id=str(enrollment_id),
+            user_id=int(current_user.id),
+        )
+        db.commit()
+        return result
+    except ProviderEnrollmentError as exc:
+        db.rollback()
+        raise _provider_enrollment_error(exc) from None
+    except EntitlementError as exc:
+        db.rollback()
+        raise HTTPException(status_code=403, detail=str(exc)) from None
+    except Exception:
+        db.rollback()
+        raise
+
+
+@router.post(
     "/enrollments/{enrollment_id}/cancel",
     dependencies=[
         Depends(_require_workspace_operator),
