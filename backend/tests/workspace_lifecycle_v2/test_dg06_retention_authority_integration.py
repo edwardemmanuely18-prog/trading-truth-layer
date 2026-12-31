@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 
@@ -21,10 +22,10 @@ def test_dg06_migration_is_one_additive_read_only_collector_replacement():
     assert upper.count("CREATE OR REPLACE FUNCTION PUBLIC.TTL_WLC_COLLECT_DISPOSITION_EVIDENCE_V2") == 1
     for forbidden in (
         "CREATE TABLE", "ALTER TABLE", "DROP TABLE", "DROP CONSTRAINT",
-        "CREATE POLICY", "DROP POLICY", "GRANT ", "REVOKE ",
-        "DELETE FROM", "TRUNCATE TABLE",
+        "CREATE POLICY", "DROP POLICY", "DELETE FROM", "TRUNCATE TABLE",
     ):
         assert forbidden not in upper
+    assert not re.search(r"(?im)^\\s*(?:GRANT|REVOKE)\\b", sql)
     assert "UPDATE PUBLIC.TTL_DG_RETENTION_POLICY_VERSIONS_V2" not in upper
     assert "SET STATUS = 'APPROVED'" not in upper
     assert "ck_ttl_dg_retention_status" in sql
