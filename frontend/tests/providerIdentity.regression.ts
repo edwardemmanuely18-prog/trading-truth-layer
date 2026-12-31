@@ -55,6 +55,11 @@ assertThrows(
   "IBKR alias shared with a legacy Desktop record requires engine context",
 );
 assertEqual(getProviderEngineFromIdentity("IBKR Desktop", "desktop_engine"), "desktop_engine", "legacy IBKR Desktop records remain resolvable with engine context");
+assertThrows(
+  () => getProviderEngineFromIdentity("IBKR Desktop"),
+  "AmbiguousProviderIdentityError",
+  "legacy IBKR Desktop alias requires the persisted engine",
+);
 assertEqual(getProviderEngineFromIdentity("Trading Technologies", "gateway"), "gateway", "TT canonical owner is Gateway");
 assertEqual(getProviderEngineFromIdentity("Trading Technologies", "desktop_engine"), "desktop_engine", "legacy TT desktop records remain resolvable with engine context");
 assertEqual(resolveProviderIdentity("FIX")?.kind, "transport", "FIX is a transport, not a provider");
