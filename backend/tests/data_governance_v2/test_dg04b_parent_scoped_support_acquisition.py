@@ -85,7 +85,7 @@ def test_dg04b_every_registered_support_relation_has_exactly_one_reader():
             if relation.role == "SUPPORT":
                 expected.add((code, relation.relation_name))
     assert set(dg_support._SOURCE_SUPPORT_READERS) == expected
-    assert len(dg_support._SOURCE_SUPPORT_READERS) == 33
+    assert len(dg_support._SOURCE_SUPPORT_READERS) == 35
     assert all(reader.record_type_code == code for (code, _), reader in dg_support._SOURCE_SUPPORT_READERS.items())
     assert all(reader.source_relation == relation for (_, relation), reader in dg_support._SOURCE_SUPPORT_READERS.items())
 
@@ -132,7 +132,7 @@ def test_dg04b_sensitive_payload_secret_and_free_text_fields_are_never_projected
     for key, reader in dg_support._SOURCE_SUPPORT_READERS.items():
         sql = str(reader.statement)
         for field in forbidden:
-            assert not re.search(rf"\b{re.escape(field)}\b", sql, flags=re.IGNORECASE), (key, field)
+            assert not re.search(r"(?<![A-Za-z0-9_])" + re.escape(field) + r"(?![A-Za-z0-9_])", sql, flags=re.IGNORECASE)
 
 
 def test_dg04b_administration_profile_reads_exclude_global_profiles_and_follow_custom_profile_lineage():
@@ -263,14 +263,56 @@ def test_dg04b_returns_bounded_support_page_with_parent_key_without_writes(monke
     assert db.commit_called is False and db.flush_called is False
 
 
-def test_dg04b_deferred_provider_report_never_executes_support_source_query(monkeypatch):
-    db = FakeSession()
-    monkeypatch.setattr(dg_support, "resolve_workspace_record_path", lambda *a, **k: _mapping("PROVIDER_REPORT", status="DEFERRED"))
-    with pytest.raises(LookupError, match="SUPPORT_RELATION_NOT_REGISTERED"):
-        dg_support.get_workspace_source_support_record_page(
-            db, workspace_id=12, record_type_code="PROVIDER_REPORT", source_relation="report_registry"
+def test_dg04b_provider_report_components_and_events_use_exact_aiv2_parent_scope():
+    components = str(dg_support._SOURCE_SUPPORT_READERS[
+        ("PROVIDER_REPORT", "ttl_artifact_integrity_components_v2")
+    ].statement)
+    events = str(dg_support._SOURCE_SUPPORT_READERS[
+        ("PROVIDER_REPORT", "ttl_artifact_integrity_events_v2")
+    ].statement)
+    for sql in (components, events):
+        assert "r.workspace_id = " in sql
+        assert "r.artifact_id = " in sql
+        assert "r.artifact_version = " in sql
+        assert "r.producer_domain = 'PROVIDER_REPORTING'" in sql
+        assert "r.producer_kind = 'RAW_PROVIDER_REPORT'" in sql
+        assert "r.artifact_role = 'SOURCE_REPORT'" in sql
+        assert "workspace_id = :workspace_id" in sql
+        for forbidden in ("storage_key", "manifest_json", "producer_metadata_json",
+                          "source_lineage_json", "component_path", "metadata_json",
+                          "event_payload_json"):
+            assert not re.search(r"(?<![A-Za-z0-9_])" + re.escape(forbidden) + r"(?![A-Za-z0-9_])", sql, flags=re.IGNORECASE)
+
+
+def test_dg04b_provider_report_component_and_event_pages_are_workspace_scoped(monkeypatch):
+    for relation, key in (
+        ("ttl_artifact_integrity_components_v2", "component-1"),
+        ("ttl_artifact_integrity_events_v2", "event-1"),
+    ):
+        db = FakeSession(records=[{
+            "record_type_code": "PROVIDER_REPORT",
+            "source_relation": relation,
+            "source_record_key": key,
+            "parent_record_key": "artifact-1:1",
+            "record_metadata": {"workspace_id": 12, "artifact_id": "artifact-1", "artifact_version": 1},
+        }])
+        monkeypatch.setattr(
+            dg_support, "resolve_workspace_record_path",
+            lambda *a, **k: _mapping("PROVIDER_REPORT", status="PARTIAL_METADATA_ONLY"),
         )
-    assert len(db.calls) == 1  # context verification only; no source query
+        result = dg_support.get_workspace_source_support_record_page(
+            db, workspace_id=12, record_type_code="PROVIDER_REPORT", source_relation=relation
+        )
+        assert result["source_acquisition_status"] == "SUPPORT_METADATA_ACQUIRED"
+        assert result["source_relations_acquired"] == [relation]
+        assert result["records"][0]["parent_record_key"] == "artifact-1:1"
+        assert result["activation_enabled"] is False
+        assert result["automatic_disposition_enabled"] is False
+        assert result["archival_execution_enabled"] is False
+        sql, params = db.calls[-1]
+        assert "producer_domain = 'PROVIDER_REPORTING'" in sql
+        assert params == {"workspace_id": 12, "fetch_limit": 51, "offset": 0}
+        assert db.commit_called is False and db.flush_called is False
 
 
 def test_dg04b_unregistered_relation_invalid_input_and_invalid_family_fail_before_source_query():
