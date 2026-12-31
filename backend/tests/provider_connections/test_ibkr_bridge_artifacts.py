@@ -15,7 +15,7 @@ import pytest
 from app.services.provider_connections import ibkr_bridge_artifacts as artifacts
 
 
-RELEASE_TAG = "ttl-ibkr-bridge-v1.0.0"
+RELEASE_TAG = "ttl-ibkr-bridge-v1.0.1"
 ASSET_NAME = "TTL_IBKR_Bridge.exe"
 EXECUTABLE = b"MZ" + (b"portable-ibkr-bridge" * 4096)
 EXECUTABLE_DIGEST = sha256(EXECUTABLE).hexdigest()
@@ -25,6 +25,7 @@ class _Response:
     def __init__(self, *, payload=None, content=b"", url="https://github.com/"):
         self._payload = payload
         self._content = content
+        self.content = content
         self.url = url
 
     def raise_for_status(self):
@@ -39,9 +40,10 @@ class _Response:
 
 
 class _Client:
-    def __init__(self, release, binary=EXECUTABLE, *, final_url=None):
+    def __init__(self, release, binary=EXECUTABLE, *, final_url=None, signing_report=None):
         self.release = release
         self.binary = binary
+        self.signing_report = signing_report if signing_report is not None else _signing_report_bytes()
         self.final_url = final_url or (
             "https://release-assets.githubusercontent.com/asset"
         )
@@ -55,10 +57,13 @@ class _Client:
         return False
 
     def get(self, url, headers=None):
-        assert url.endswith("/" + RELEASE_TAG)
         assert headers["Accept"] == "application/vnd.github+json"
         self.metadata_headers = dict(headers or {})
-        return _Response(payload=self.release)
+        if url.endswith("/" + RELEASE_TAG):
+            return _Response(payload=self.release)
+        if url.endswith("/signing-status.json"):
+            return _Response(content=self.signing_report, url="https://release-assets.githubusercontent.com/signing-status.json")
+        raise AssertionError(f"Unexpected GET: {url}")
 
     @contextmanager
     def stream(self, method, url):
@@ -67,21 +72,49 @@ class _Client:
         yield _Response(content=self.binary, url=self.final_url)
 
 
+def _signing_report_bytes(*, digest=EXECUTABLE_DIGEST, release_tag=RELEASE_TAG):
+    report = {
+        "schema_version": 1,
+        "status": "authenticode_verified",
+        "executable": ASSET_NAME,
+        "executable_sha256": digest,
+        "publisher_subject": "CN=Trading Truth Layer",
+        "publisher_thumbprint": "A" * 40,
+        "timestamp_authority": "http://timestamp.digicert.com",
+        "timestamped": True,
+        "source_commit": "b" * 40,
+        "release_tag": release_tag,
+    }
+    return json.dumps(report, separators=(",", ":")).encode("utf-8")
+
+
 def _release(*, digest=f"sha256:{EXECUTABLE_DIGEST}", size=len(EXECUTABLE), state="uploaded"):
     return {
         "tag_name": RELEASE_TAG,
         "draft": False,
         "prerelease": False,
-        "assets": [{
-            "name": ASSET_NAME,
-            "state": state,
-            "size": size,
-            "digest": digest,
-            "browser_download_url": (
-                "https://github.com/edwardemmanuely18-prog/trading-truth-layer/"
-                f"releases/download/{RELEASE_TAG}/{ASSET_NAME}"
-            ),
-        }],
+        "assets": [
+            {
+                "name": ASSET_NAME,
+                "state": state,
+                "size": size,
+                "digest": digest,
+                "browser_download_url": (
+                    "https://github.com/edwardemmanuely18-prog/trading-truth-layer/"
+                    f"releases/download/{RELEASE_TAG}/{ASSET_NAME}"
+                ),
+            },
+            {
+                "name": "signing-status.json",
+                "state": "uploaded",
+                "size": len(_signing_report_bytes()),
+                "digest": "sha256:" + sha256(_signing_report_bytes()).hexdigest(),
+                "browser_download_url": (
+                    "https://github.com/edwardemmanuely18-prog/trading-truth-layer/"
+                    f"releases/download/{RELEASE_TAG}/signing-status.json"
+                ),
+            },
+        ],
     }
 
 
