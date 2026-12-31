@@ -22,6 +22,13 @@ on:
       - "backend/app/schemas/administration_v2_members.py"
       - "backend/app/services/administration_v2/**"
       - "backend/app/services/authorization_v2/member_access_resolver.py"
+      - "backend/sql/phase1ab/14_workspace_owner_administer_guard_preflight_read_only.sql"
+      - "backend/sql/phase1ab/15_workspace_owner_administer_guard_apply.sql"
+      - "backend/sql/phase1ab/16_workspace_owner_administer_guard_postcheck_read_only.sql"
+      - "backend/tests/test_workspace_owner_v2_baseline.py"
+      - "backend/tests/test_authorization_v2_owner_baseline_settings.py"
+      - "backend/tests/test_authorization_v2_member_assignment_enforcement.py"
+      - "backend/tests/test_founder_bootstrap_catalog_v3.py"
       - "backend/tests/test_administration_v2_*.py"
       - "frontend/src/app/workspace/[workspaceId]/members/page.tsx"
       - "frontend/tests/memberGovernanceColumnPresentation.regression.mjs"
@@ -74,6 +81,10 @@ jobs:
             tests/test_administration_v2_delegated_approval_contract.py \
             tests/test_administration_v2_profile_orm_alignment.py \
             tests/test_administration_v2_foundation_contracts.py \
+            tests/test_workspace_owner_v2_baseline.py \
+            tests/test_authorization_v2_owner_baseline_settings.py \
+            tests/test_authorization_v2_member_assignment_enforcement.py \
+            tests/test_founder_bootstrap_catalog_v3.py \
             tests/test_platform_owner_control_v1_contract.py
 
   frontend-access-governance:
