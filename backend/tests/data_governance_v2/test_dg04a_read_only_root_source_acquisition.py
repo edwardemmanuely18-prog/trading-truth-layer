@@ -139,7 +139,7 @@ def test_dg04_sensitive_columns_are_not_projected_from_workspace_or_provider_sou
         "paddle_subscription_id", "configuration", "statistics", "account_id",
         "broker_account_id", "account_equity", "account_balance", "broker_server",
         "canonical_payload", "provenance_payload", "payload_json", "request_payload",
-        "snapshot_payload", "old_state", "new_state", "metadata_json", "filename",
+        "snapshot_payload", "old_state", "new_state", "filename",
     }
     for code, reader in dg_source._SOURCE_ROOT_READERS.items():
         sql = str(reader.statement).lower()
@@ -280,6 +280,9 @@ def test_dg04_provider_report_reads_only_bound_aiv2_source_report_metadata(monke
     assert "producer_domain = 'PROVIDER_REPORTING'" in sql
     assert "producer_kind = 'RAW_PROVIDER_REPORT'" in sql
     assert "artifact_role = 'SOURCE_REPORT'" in sql
+    assert "r.producer_metadata_json ->> 'provider_id'" in sql
+    assert "r.producer_metadata_json ->> 'report_id'" in sql
+    assert not re.search(r"\\bsource_row\\.producer_metadata_json\\b", sql, flags=re.IGNORECASE)
     assert "workspace_id = :workspace_id" in sql
     assert params == {"workspace_id": 12, "fetch_limit": 11, "offset": 0}
     for forbidden in ("storage_key", "manifest_json", "manifest_signature_base64",
