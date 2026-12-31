@@ -221,7 +221,7 @@ def normalize_provider_id(value: Any, *, engine_hint: Any = None) -> str | None:
     if identity is None:
         return None
     if isinstance(identity, TransportIdentity):
-        return identity.transport_id
+        return None
     return identity.provider_id
 
 
