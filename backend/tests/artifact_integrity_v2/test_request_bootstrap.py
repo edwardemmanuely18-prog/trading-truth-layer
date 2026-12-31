@@ -270,7 +270,7 @@ def test_enforce_mode_rejects_missing_private_key_provider(monkeypatch):
 
 def test_invalid_producer_is_rejected(monkeypatch):
     monkeypatch.setenv("TTL_ARTIFACT_INTEGRITY_V2_MODE", "DISABLED")
-    with pytest.raises(ArtifactIntegrityBootstrapError, match="producer must be PTL, IIS or PROVIDER_REPORTING"):
+    with pytest.raises(ArtifactIntegrityBootstrapError, match="producer must be PTL, IIS, PROVIDER_REPORTING or DG_ARCHIVAL"):
         bootstrap_artifact_integrity_runtime(
             _request(), FakeSession(), _authorization(), producer="REPORTING",
         )
