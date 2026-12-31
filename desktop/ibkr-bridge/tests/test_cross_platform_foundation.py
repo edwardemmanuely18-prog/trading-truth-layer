@@ -256,17 +256,12 @@ class BridgePathTests(unittest.TestCase):
 
     def test_local_transport_rejects_server_authentication_errors(self):
         class FakeResponse:
+            def __init__(self, payload):
+                self.payload = payload
             def raise_for_status(self):
                 return None
             def json(self):
-                return {
-                    "ok": False,
-                    "error": {
-                        "code": "IBKR_BRIDGE_UNAUTHORIZED",
-                        "message": "The IBKR bridge credential or connection identity is invalid.",
-                    },
-                    "data": None,
-                }
+                return self.payload
 
         class FakeHTTP:
             def post(self, _url, content):
@@ -307,7 +302,8 @@ class BridgePathTests(unittest.TestCase):
                 }
 
         class FakeHTTP:
-            def post(self, _url, _content):
+            def post(self, _url, content):
+                self.request = json.loads(content.decode("utf-8"))
                 return FakeResponse()
             def close(self):
                 return None
