@@ -304,7 +304,7 @@ GRANT INSERT (
   policy_id, policy_version_id, version_number, activation_event_id, activated_by_user_id,
   retention_mode, retention_period_days, retention_start_event, record_status,
   retention_start_at, expires_at, source_event_reference, source_event_hash,
-  source_fingerprint, evaluation_sha256, reason_code, reason_detail, engine_version, evaluated_by_user_id
+  source_fingerprint, evaluation_sha256, reason_code, reason_detail, engine_version, evaluated_by_user_id, evaluated_at
 ) ON TABLE public.ttl_dg_retention_evaluations_v2 TO ttl_app_runtime;
 GRANT SELECT ON TABLE public.ttl_dg_retention_current_v2 TO ttl_app_runtime;
 GRANT INSERT (
