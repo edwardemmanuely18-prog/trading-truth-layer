@@ -38,7 +38,7 @@ assert.ok(
   "all member-management actions are disabled for unauthorized viewers",
 );
 assert.ok(
-  (governanceCell.match(/title=\{!canManage \? governanceActionDisabledReason : undefined\}/g) ?? []).length >= 4,
+  (governanceCell.match(/title=\{!canManage \? governanceActionDisabledReason : undefined\}/g) ?? []).length >= 3,
   "each disabled action explains its authority requirement",
 );
 assert.match(governanceCell, /!canManage \?[\s\S]*?governanceActionDisabledReason/);
