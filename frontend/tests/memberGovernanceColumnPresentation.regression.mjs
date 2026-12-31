@@ -96,3 +96,23 @@ assert.match(backendRolesSource, /_reject_self_or_beneficiary_decision\(/);
 assert.match(backendRolesSource, /Only an active Workspace Administrator with workspace-wide Administration Operating access may decide elevated permission requests\./);
 
 console.log("TTL Members Governance action-layout and authorization-boundary regression: PASS");
+
+
+// Access history uses human-readable assignment and approval cards rather than
+// raw identifiers, snake_case domain/action keys or technical baseline codes.
+const historyStart = membersSource.indexOf("Access history & governance");
+assert.notEqual(historyStart, -1, "Members includes the Access history & governance section");
+const historyEnd = membersSource.indexOf("Membership lifecycle", historyStart);
+const historySection = membersSource.slice(historyStart, historyEnd > historyStart ? historyEnd : undefined);
+assert.match(membersSource, /function humanizeGovernanceValue\(/);
+assert.match(membersSource, /function governanceDomainLabel\(/);
+assert.match(membersSource, /function assignmentTitle\(/);
+assert.match(historySection, /Elevated permission requests/);
+assert.match(historySection, /awaiting approval/);
+assert.match(historySection, /Justification/);
+assert.match(historySection, /Decision notes/);
+assert.match(historySection, /scopeDescription\(item\.scope\)/);
+assert.match(historySection, /assignmentTitle\(assignment\)/);
+assert.doesNotMatch(historySection, /Actor #\$\{assignment\.created_by_user_id/);
+assert.doesNotMatch(historySection, /assignment\.baseline_code\}\s*<\/span>/);
+assert.doesNotMatch(historySection, /String\(domain\)\.replace\(\/_\/g/);
