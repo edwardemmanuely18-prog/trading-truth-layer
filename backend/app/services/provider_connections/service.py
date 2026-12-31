@@ -9066,8 +9066,9 @@ START THE BRIDGE
 2. Open IB Gateway or TWS and log in to the same environment as this TTL
    connection. Keep that application running.
 3. Double-click TTL_IBKR_Bridge.exe.
-4. In the TTL IBKR Bridge window, choose "Import TTL connection profile"
-   and select the config.json file from this extracted folder.
+4. The app automatically imports the adjacent config.json profile and
+   stores the pairing credential in Windows Credential Manager. It removes
+   that extracted config.json after a successful import.
 5. If the IBKR API is not detected, use "Browse" to select the official
    IBKR TWS API source/pythonclient folder.
 6. Choose "Start bridge" and keep the bridge window open.
