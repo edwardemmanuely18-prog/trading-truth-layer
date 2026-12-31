@@ -48,7 +48,12 @@ for (const [engine, ids] of Object.entries(expected)) {
 
 assertEqual(getProviderEngineFromIdentity("MT4"), "desktop_engine", "MT4 maps to Desktop");
 assertEqual(getProviderEngineFromIdentity("IBKR Gateway", "gateway"), "gateway", "IBKR canonical Gateway resolution uses explicit engine context");
-assertEqual(getProviderEngineFromIdentity("IBKR"), "gateway", "plain IBKR resolves to canonical Gateway ownership");
+assertEqual(getProviderEngineFromIdentity("IBKR", "gateway"), "gateway", "plain IBKR resolves to canonical Gateway ownership with context");
+assertThrows(
+  () => getProviderEngineFromIdentity("IBKR"),
+  "AmbiguousProviderIdentityError",
+  "IBKR alias shared with a legacy Desktop record requires engine context",
+);
 assertEqual(getProviderEngineFromIdentity("IBKR Desktop", "desktop_engine"), "desktop_engine", "legacy IBKR Desktop records remain resolvable with engine context");
 assertEqual(getProviderEngineFromIdentity("Trading Technologies", "gateway"), "gateway", "TT canonical owner is Gateway");
 assertEqual(getProviderEngineFromIdentity("Trading Technologies", "desktop_engine"), "desktop_engine", "legacy TT desktop records remain resolvable with engine context");
