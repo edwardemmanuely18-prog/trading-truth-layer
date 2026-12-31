@@ -59,6 +59,7 @@ jobs:
             tests/provider_connections/test_ibkr_gateway_lifecycle.py \
             tests/provider_connections/test_ibkr_persistent_bridge.py \
             tests/provider_connections/test_ibkr_bridge_artifacts.py \
+            tests/provider_connections/test_ibkr_customer_download.py \
             tests/provider_connections/test_optional_ibkr_dependencies.py \
             tests/gateway_engine/test_ibkr_adapter_contract.py
 
