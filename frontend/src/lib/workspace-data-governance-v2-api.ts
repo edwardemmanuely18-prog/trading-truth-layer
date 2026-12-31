@@ -584,26 +584,26 @@ export function getDataGovernanceLegalHolds(workspaceId: number, status?: string
 }> {
   const params = new URLSearchParams({ page_size: "50", offset: "0" });
   if (status) params.set("status", status);
-  return apiFetch("/workspaces/" + workspaceId + "/settings/v2/data-governance/legal-holds?" + params.toString(), { cache: "no-store" });
+  return apiFetch<{ workspace_id: number; items: DataGovernanceLegalHold[]; pagination: DataGovernanceRetentionEvaluationPage["pagination"] }>("/workspaces/" + workspaceId + "/settings/v2/data-governance/legal-holds?" + params.toString(), { cache: "no-store" });
 }
 export function createDataGovernanceLegalHold(workspaceId: number, payload: DataGovernanceLegalHoldCreate): Promise<DataGovernanceLegalHold> {
-  return apiFetch("/workspaces/" + workspaceId + "/settings/v2/data-governance/legal-holds", { method: "POST", body: JSON.stringify(payload) });
+  return apiFetch<DataGovernanceLegalHold>("/workspaces/" + workspaceId + "/settings/v2/data-governance/legal-holds", { method: "POST", body: JSON.stringify(payload) });
 }
 export function getDataGovernanceLegalHold(workspaceId: number, holdId: string): Promise<DataGovernanceLegalHold> {
-  return apiFetch("/workspaces/" + workspaceId + "/settings/v2/data-governance/legal-holds/" + encodeURIComponent(holdId), { cache: "no-store" });
+  return apiFetch<DataGovernanceLegalHold>("/workspaces/" + workspaceId + "/settings/v2/data-governance/legal-holds/" + encodeURIComponent(holdId), { cache: "no-store" });
 }
 export function transitionDataGovernanceLegalHold(
   workspaceId: number, holdId: string,
   action: "submit" | "approve" | "activate" | "request-release" | "release", reason: string,
 ): Promise<DataGovernanceLegalHold> {
-  return apiFetch("/workspaces/" + workspaceId + "/settings/v2/data-governance/legal-holds/" + encodeURIComponent(holdId) + "/" + action, {
+  return apiFetch<DataGovernanceLegalHold>("/workspaces/" + workspaceId + "/settings/v2/data-governance/legal-holds/" + encodeURIComponent(holdId) + "/" + action, {
     method: "POST", body: JSON.stringify({ reason }),
   });
 }
 export function acknowledgeDataGovernanceLegalHold(
   workspaceId: number, holdId: string, acknowledgementRole: "CUSTODIAN" | "RECORD_OWNER", acknowledgementText: string,
 ): Promise<Record<string, unknown>> {
-  return apiFetch("/workspaces/" + workspaceId + "/settings/v2/data-governance/legal-holds/" + encodeURIComponent(holdId) + "/acknowledgements", {
+  return apiFetch<Record<string, unknown>>("/workspaces/" + workspaceId + "/settings/v2/data-governance/legal-holds/" + encodeURIComponent(holdId) + "/acknowledgements", {
     method: "POST", body: JSON.stringify({ acknowledgement_role: acknowledgementRole, acknowledgement_text: acknowledgementText }),
   });
 }
