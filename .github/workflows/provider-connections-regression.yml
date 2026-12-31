@@ -20,6 +20,8 @@ on:
       - "frontend/src/components/provider-connections/forms/registry.ts"
       - "frontend/tests/providerIdentity.regression.ts"
       - "shared/contracts/provider_identity_catalogue.json"
+      - "scripts/sync-provider-identity-contract.mjs"
+      - "backend/app/services/evidence_acquisition/provider_identity_catalogue.json"
       - "backend/app/services/evidence_acquisition/provider_identity.py"
       - "backend/tests/test_provider_identity_contract.py"
       - "backend/app/api/acquisition_entitlement.py"
@@ -130,6 +132,9 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
           python -m pip install pytest
+
+      - name: Verify canonical provider identity mirrors
+        run: node ../scripts/sync-provider-identity-contract.mjs --check
 
       - name: Prepare desktop adapter test environment
         run: |
