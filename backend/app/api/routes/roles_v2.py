@@ -8,6 +8,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -18,6 +19,7 @@ from app.api.authorization_v2_deps import (
     require_v2_elevated_permission,
 )
 from app.core.db import get_db
+from app.core.rls_context import set_rls_workspace_context
 from app.services.audit_service import log_audit_event
 from app.services.notifications_v2.administration_membership_publisher import (
     publish_workspace_access_profile_assigned_after_commit,
@@ -304,6 +306,38 @@ def _normalize_datetime(value: datetime | None) -> datetime | None:
     if value is None:
         return None
     return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+def _bind_verified_decision_actor_context(
+    db: Session,
+    *,
+    workspace_id: int,
+    access: V2WorkspaceAuthorization,
+) -> None:
+    """Re-establish and verify the authenticated actor's transaction-local RLS identity.
+
+    The decision endpoint performs the independent Workspace Administrator
+    check first. Before changing a grant, bind the same verified actor and
+    workspace to the exact database transaction used by the SECURITY DEFINER
+    lifecycle trigger. This prevents stale or rolled-over transaction context
+    from being mistaken for the requester/beneficiary by the trigger.
+    """
+    set_rls_workspace_context(db, access.user_id, workspace_id)
+    actor_id, scoped_workspace_id = db.execute(
+        text(
+            "SELECT "
+            "NULLIF(current_setting('ttl.user_id', true), '')::integer, "
+            "NULLIF(current_setting('ttl.workspace_id', true), '')::integer"
+        )
+    ).one()
+    if int(actor_id or 0) != int(access.user_id) or int(scoped_workspace_id or 0) != int(workspace_id):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "elevated_decision_actor_context_mismatch",
+                "message": "The authenticated decision-maker context could not be confirmed for this workspace transaction. No permission change was applied.",
+            },
+        )
 
 
 def _elevated_grant_for_decision(db: Session, workspace_id: int, grant_id: int):
@@ -698,6 +732,7 @@ def approve_workspace_elevated_permission(
     _match_workspace(workspace_id, access)
     _require_extra_capability(access, MEMBERSHIP_MANAGE)
     _require_workspace_administrator_decision_authority(db, workspace_id=workspace_id, user_id=access.user_id)
+    _bind_verified_decision_actor_context(db, workspace_id=workspace_id, access=access)
     grant, assignment, membership, _scope = _elevated_grant_for_decision(db, workspace_id, grant_id)
     if grant.status != "pending_approval":
         raise HTTPException(status_code=409, detail="Only pending elevated permission requests can be approved.")
@@ -760,6 +795,7 @@ def reject_workspace_elevated_permission(
     _match_workspace(workspace_id, access)
     _require_extra_capability(access, MEMBERSHIP_MANAGE)
     _require_workspace_administrator_decision_authority(db, workspace_id=workspace_id, user_id=access.user_id)
+    _bind_verified_decision_actor_context(db, workspace_id=workspace_id, access=access)
     grant, _assignment, membership, _scope = _elevated_grant_for_decision(db, workspace_id, grant_id)
     if grant.status != "pending_approval":
         raise HTTPException(status_code=409, detail="Only pending elevated permission requests can be rejected.")
@@ -807,6 +843,7 @@ def revoke_workspace_elevated_permission(
 ):
     _match_workspace(workspace_id, access)
     _require_extra_capability(access, MEMBERSHIP_MANAGE)
+    _bind_verified_decision_actor_context(db, workspace_id=workspace_id, access=access)
     grant, _assignment, _membership, _scope = _elevated_grant_for_decision(db, workspace_id, grant_id)
     if grant.status != "active":
         raise HTTPException(status_code=409, detail="Only active elevated permission grants can be revoked.")
