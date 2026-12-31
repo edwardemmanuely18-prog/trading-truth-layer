@@ -148,7 +148,9 @@ def test_elevated_grant_update_state_machine_guard_is_least_privilege_and_preser
     assert "runtime_can_call_trigger_function_directly" in postcheck
     assert "bootstrap_history_rows" in postcheck
     assert "historical_claim_approve_rows" in postcheck
-    postcheck_sql = "\\n".join(line.split("--", 1)[0] for line in postcheck.splitlines())
+    assert "customer_pre_subscription_v2" not in postcheck
+    assert "owner_membership.role" not in postcheck
+    postcheck_sql = "\n".join(line.split("--", 1)[0] for line in postcheck.splitlines())
     assert "UPDATE " not in postcheck_sql and "DELETE " not in postcheck_sql
 
 
@@ -209,3 +211,39 @@ def test_claim_lifecycle_routes_require_base_resource_and_action_permissions():
         assert "_MANAGE_CLAIM_OPERATIONS_ACCESS" in source
         assert "_CLAIM_RESOURCE_OPERATING_ACCESS" in source
         assert elevated in source
+
+
+def test_workspace_owner_administer_database_guard_is_additive_and_preserves_rls_and_approval_separation():
+    preflight = (SQL / "14_workspace_owner_administer_guard_preflight_read_only.sql").read_text(encoding="utf-8")
+    migration = (SQL / "15_workspace_owner_administer_guard_apply.sql").read_text(encoding="utf-8")
+    postcheck = (SQL / "16_workspace_owner_administer_guard_postcheck_read_only.sql").read_text(encoding="utf-8")
+
+    assert "PREFLIGHT=PASS" in preflight
+    assert "relrowsecurity" in preflight
+    assert "trg_ttl_elevated_permission_update_guard_v1" in preflight
+    assert "OWNER_ADMINISTER_APPLY_WRONG_DATABASE" in migration
+    assert "BEGIN;" in migration and "COMMIT;" in migration
+    assert "CREATE OR REPLACE FUNCTION public.ttl_guard_workspace_elevated_permission_update_v1()" in migration
+    assert "workspace_owner_v1" in migration
+    assert "workspace_owner_v2" in migration
+    assert "customer_pre_subscription_v2" not in migration
+    assert "owner_membership.role='owner'" not in migration
+    assert "owner_assignment.baseline_code IN ('workspace_owner_v1','workspace_owner_v2')" in migration
+    assert "owner_assignment.assignment_source IN ('manual','profile')" in migration
+    assert "resource_admin_scope.scope_kind <> 'workspace'" in migration
+    assert "v_admin_profile_authorized" in migration
+    assert "_reject_self_or_beneficiary_decision" not in migration
+    assert "ELEVATED_PERMISSION_APPROVAL_NOT_AUTHORIZED_OR_NOT_INDEPENDENT" in migration
+    assert "v_admin_profile_authorized" in migration
+    assert "NOT v_admin_profile_authorized" in migration
+    assert "DROP POLICY" not in migration
+    assert "CREATE POLICY" not in migration
+    assert "GRANT " not in migration and "REVOKE " not in migration
+    assert "CREATE TRIGGER" not in migration
+    assert "UPDATE public.workspace_elevated_permission_grants" not in migration
+    assert "DELETE FROM public.workspace_elevated_permission_grants" not in migration
+    assert "POSTCHECK=PASS" in postcheck
+    assert "RLS_NOT_ENABLED" in postcheck
+    assert "runtime_can_call_trigger_function_directly" in postcheck
+    postcheck_sql = "\\n".join(line.split("--", 1)[0] for line in postcheck.splitlines())
+    assert "UPDATE " not in postcheck_sql and "DELETE " not in postcheck_sql
