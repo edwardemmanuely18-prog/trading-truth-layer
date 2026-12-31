@@ -56,7 +56,6 @@ ENROLLMENT_TABLES = [
     ProviderConnectionAccountBindingModel.__table__,
     ProviderConnectorCommandModel.__table__,
     ProviderSourceConnectionBindingModel.__table__,
-    EvidenceRegistryModel.__table__,
 ]
 
 
@@ -96,6 +95,10 @@ def enrollment_context(monkeypatch):
 
     engine = create_engine("sqlite:///:memory:", future=True)
     Base.metadata.create_all(engine, tables=ENROLLMENT_TABLES)
+    # The canonical evidence registry may be pulled into create_all as a
+    # dependency by another selected test table. Ensure it exists separately
+    # without asking metadata.create_all to schedule it twice.
+    EvidenceRegistryModel.__table__.create(engine, checkfirst=True)
     factory = sessionmaker(bind=engine, expire_on_commit=False, class_=Session)
     db = factory()
     service = ProviderEnrollmentService()
