@@ -106,7 +106,7 @@ CREATE TABLE public.ttl_dg_retention_evaluations_v2 (
         AND (
           (retention_mode = 'FIXED_PERIOD'
            AND record_status IN ('RETENTION_ACTIVE','EXPIRY_REACHED')
-           AND expires_at = retention_start_at + (retention_period_days * INTERVAL '1 day'))
+           AND expires_at = retention_start_at + (retention_period_days * INTERVAL '24 hours'))
           OR
           (retention_mode IN ('INDEFINITE','REVIEW_REQUIRED')
            AND record_status IN ('RETAINED_INDEFINITE','REVIEW_REQUIRED')
