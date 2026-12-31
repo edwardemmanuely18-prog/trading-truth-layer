@@ -69,6 +69,7 @@ from app.services.claim_operations_v2.snapshot_revision_repository import (
     reserve_snapshot_request,
     transition_snapshot_request,
     load_snapshot_request,
+    hash_idempotency_key,
     record_lifecycle_transition,
     lock_and_assert_claim_source_hash,
     assert_snapshot_request_lease,
@@ -176,6 +177,119 @@ def _reserve_durable_snapshot_request(
     except (SnapshotRevisionSourceChanged, SnapshotRevisionResolutionError, ValueError) as exc:
         db.rollback()
         raise HTTPException(status_code=409, detail={"code": "snapshot_request_rejected", "message": str(exc)}) from exc
+
+
+def _find_latest_reusable_materialization_request(
+    db: Session,
+    *,
+    workspace_id: int,
+    claim_id: int,
+    version_number: int,
+    claim_type: ClaimType,
+    source_claim_hash: str,
+    idempotency_key: str | None,
+):
+    """Reuse the latest incomplete request after a browser reload or process restart.
+
+    This is deliberately read/lock-only. It never rewrites request history or
+    snapshot data. The caller still has to revalidate entitlement, acquire a
+    fresh fenced lease, and run the complete materialization pipeline.
+    """
+    supplied_key = str(idempotency_key or "").strip()
+    if supplied_key:
+        key_hash = hash_idempotency_key(supplied_key)
+        matching_key_request = (
+            db.query(UCSClaimSnapshotRequest.id)
+            .filter(
+                UCSClaimSnapshotRequest.workspace_id == int(workspace_id),
+                UCSClaimSnapshotRequest.operation_code == "MATERIALIZE",
+                UCSClaimSnapshotRequest.idempotency_key_sha256 == key_hash,
+            )
+            .one_or_none()
+        )
+        # Let the normal reservation path validate/replay the supplied key,
+        # including rejecting a key already bound to another claim.
+        if matching_key_request is not None:
+            return None
+
+    latest_query = (
+        db.query(UCSClaimSnapshotRequest)
+        .filter(
+            UCSClaimSnapshotRequest.workspace_id == int(workspace_id),
+            UCSClaimSnapshotRequest.claim_id == int(claim_id),
+            UCSClaimSnapshotRequest.version_number == int(version_number),
+            UCSClaimSnapshotRequest.operation_code == "MATERIALIZE",
+        )
+        .order_by(
+            UCSClaimSnapshotRequest.requested_at.desc(),
+            UCSClaimSnapshotRequest.id.desc(),
+        )
+    )
+    lock = getattr(latest_query, "with_for_update", None)
+    latest = (lock() if callable(lock) else latest_query).first()
+    if latest is None or str(latest.status or "").upper() not in {"QUEUED", "RUNNING"}:
+        return None
+
+    reservation = load_snapshot_request(
+        db,
+        workspace_id=int(workspace_id),
+        request_id=str(latest.id),
+    )
+    if reservation is None:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "materialization_recovery_request_unavailable",
+                "message": "The latest incomplete materialization request could not be safely resolved. No new request was created.",
+            },
+        )
+
+    if (
+        not reservation.source_claim_hash
+        or reservation.source_claim_hash.casefold() != str(source_claim_hash).strip().casefold()
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "snapshot_request_source_changed",
+                "message": "The latest incomplete materialization belongs to a different canonical claim source. It was left untouched; no replacement request was created.",
+            },
+        )
+
+    queued_event = (
+        db.query(UCSClaimSnapshotRequestEvent)
+        .filter(
+            UCSClaimSnapshotRequestEvent.request_id == str(latest.id),
+            UCSClaimSnapshotRequestEvent.event_type == "REQUEST_QUEUED",
+        )
+        .order_by(UCSClaimSnapshotRequestEvent.sequence_number.asc())
+        .first()
+    )
+    queued_payload = (
+        queued_event.event_payload_json
+        if queued_event is not None and isinstance(queued_event.event_payload_json, Mapping)
+        else None
+    )
+    semantic_request = (
+        queued_payload.get("semantic_request")
+        if isinstance(queued_payload, Mapping)
+        else None
+    )
+    stored_claim_type = (
+        str(semantic_request.get("claim_type") or "").strip().upper()
+        if isinstance(semantic_request, Mapping)
+        else ""
+    )
+    if stored_claim_type != claim_type.value:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "materialization_request_semantics_mismatch",
+                "message": "The latest incomplete materialization does not match the canonical claim type. It was left untouched; no replacement request was created.",
+            },
+        )
+
+    return reservation
 
 
 SNAPSHOT_REQUEST_LEASE_DURATION = timedelta(minutes=15)
@@ -2980,19 +3094,48 @@ def materialize_ucs_claim(
 
     canonical_version = claim.specification.identity.version_number
     source_hash = _claim_source_hash(claim)
-    reservation = _reserve_durable_snapshot_request(
+    reservation = _find_latest_reusable_materialization_request(
         db,
         workspace_id=workspace_id,
         claim_id=claim_id,
         version_number=canonical_version,
-        operation_code="MATERIALIZE",
+        claim_type=claim.specification.claim_type,
+        source_claim_hash=source_hash,
         idempotency_key=idempotency_key,
-        semantic_request={
-            "source_claim_hash": source_hash,
-            "claim_type": claim.specification.claim_type.value,
-        },
-        actor_user_id=access.user_id,
     )
+    if reservation is not None:
+        print(
+            "[UCS DEBUG][MATERIALIZE][REUSING_INCOMPLETE_REQUEST]",
+            {
+                "workspace_id": workspace_id,
+                "claim_id": claim_id,
+                "version_number": canonical_version,
+                "request_id": reservation.request_id,
+                "operation_id": reservation.operation_id,
+                "prior_status": reservation.status,
+                "prior_attempt_count": reservation.attempt_count,
+                "lease_expires_at": (
+                    reservation.lease_expires_at.isoformat()
+                    if reservation.lease_expires_at is not None
+                    else None
+                ),
+            },
+            flush=True,
+        )
+    else:
+        reservation = _reserve_durable_snapshot_request(
+            db,
+            workspace_id=workspace_id,
+            claim_id=claim_id,
+            version_number=canonical_version,
+            operation_code="MATERIALIZE",
+            idempotency_key=idempotency_key,
+            semantic_request={
+                "source_claim_hash": source_hash,
+                "claim_type": claim.specification.claim_type.value,
+            },
+            actor_user_id=access.user_id,
+        )
     if reservation.status == "COMPLETED":
         revision = db.query(UCSClaimSnapshotRevision).filter(
             UCSClaimSnapshotRevision.snapshot_revision_id == reservation.snapshot_revision_id,
