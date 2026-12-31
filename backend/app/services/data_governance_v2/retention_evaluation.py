@@ -492,6 +492,7 @@ def evaluate_workspace_retention_records(
             "policy_version_id": str(policy["policy_version_id"]),
             "version_number": int(policy["version_number"]),
             "activation_event_id": str(policy["activation_event_id"]),
+            "activated_by_user_id": int(policy["activated_by_user_id"]),
             "retention_mode": str(policy["retention_mode"]),
             "retention_period_days": policy.get("retention_period_days"),
             "retention_start_event": str(policy["retention_start_event"]),
