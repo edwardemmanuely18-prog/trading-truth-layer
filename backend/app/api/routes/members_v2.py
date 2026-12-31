@@ -47,7 +47,7 @@ from app.services.administration_v2.membership_lifecycle import (
     transition_membership,
     normalize_domain_access,
 )
-from app.services.authorization_v2.capabilities import MEMBERSHIP_MANAGE, MEMBERSHIP_READ
+from app.services.authorization_v2.capabilities import MEMBERSHIP_ADMINISTER, MEMBERSHIP_MANAGE, MEMBERSHIP_READ
 from app.services.administration_v2.access_catalog import (
     CUSTOMER_PRE_SUBSCRIPTION_BASELINE_CODE,
     DOMAIN_KEYS,
@@ -65,7 +65,30 @@ from app.services.entitlements_v2.membership_capacity import (
 
 router = APIRouter(tags=["administration-v2-members"])
 
-_ADMINISTER_MEMBERS = require_v2_elevated_permission("administration", "administer")
+def _require_member_governance_authority(
+    access: V2WorkspaceAuthorization = Depends(get_v2_workspace_authorization),
+) -> V2WorkspaceAuthorization:
+    """Require Members governance authority without granting general Roles administration.
+
+    Canonical Workspace Owner V1/V2 assignments receive membership.administer.
+    Existing explicitly approved Administration:Administer grants remain a
+    compatible alternative for other authorized workspace actors.
+    """
+    if (
+        MEMBERSHIP_ADMINISTER not in access.effective_access.capabilities
+        and ("administration", "administer") not in access.effective_access.elevated_actions
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "membership_administer_required",
+                "message": "Membership administration authority is required for this operation.",
+            },
+        )
+    return access
+
+
+_ADMINISTER_MEMBERS = _require_member_governance_authority
 _MEMBERS_MANAGE_ENTITLEMENT = require_v2_optional_mapped_entitlement(
     "feature.administration.members.manage",
     "operation",

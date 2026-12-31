@@ -100,7 +100,10 @@ function WorkspaceMembersPageContent() {
   const canManage = Boolean(
     workspaceAuthorization?.membership_status === "active" &&
     workspaceAuthorization?.capabilities?.includes("membership.manage") &&
-    workspaceAuthorization?.elevated_actions?.some(([domain, action]) => domain === "administration" && action === "administer")
+    (
+      workspaceAuthorization?.capabilities?.includes("membership.administer") ||
+      workspaceAuthorization?.elevated_actions?.some(([domain, action]) => domain === "administration" && action === "administer")
+    )
   );
   const inviteEntitlement = useWorkspacePageAccessV2(
     workspaceId ?? 0,
@@ -131,7 +134,7 @@ function WorkspaceMembersPageContent() {
       ? "Checking governance authority…"
       : !workspaceAuthorization?.capabilities?.includes("membership.manage")
         ? "Membership Manage is required."
-        : "Administration: Administer is required.";
+        : "Membership administration authority is required.";
 
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
@@ -173,6 +176,17 @@ function WorkspaceMembersPageContent() {
     [members, selectedUserId],
   );
 
+  const selectedMemberHasCanonicalOwnerBaseline = Boolean(
+    selectedMember?.access?.baseline_code &&
+    ["workspace_owner_v1", "workspace_owner_v2"].includes(selectedMember.access.baseline_code)
+  );
+  const selectedMemberHasImmutableOwnerBaseline = Boolean(
+    selectedMember?.access?.baseline_code &&
+    ["workspace_owner_v1", "workspace_owner_v2", "customer_pre_subscription_v2"].includes(
+      selectedMember.access.baseline_code,
+    )
+  );
+
   const inviteElevatedActions = ELEVATED_PERMISSION_DOMAIN_ACTIONS[elevatedDomain] as readonly AdministrationV2ElevatedAction[];
   const editElevatedDomainOptions = useMemo(
     () => MEMBER_ELEVATED_DOMAINS.filter((domain) =>
@@ -185,7 +199,15 @@ function WorkspaceMembersPageContent() {
     ),
     [selectedMember],
   );
-  const editElevatedActions = ELEVATED_PERMISSION_DOMAIN_ACTIONS[editElevatedDomain] as readonly AdministrationV2ElevatedAction[];
+  const editElevatedActions = useMemo(
+    () => (ELEVATED_PERMISSION_DOMAIN_ACTIONS[editElevatedDomain] as readonly AdministrationV2ElevatedAction[])
+      .filter((action) => !(
+        selectedMemberHasCanonicalOwnerBaseline &&
+        editElevatedDomain === "administration" &&
+        action === "administer"
+      )),
+    [editElevatedDomain, selectedMemberHasCanonicalOwnerBaseline],
+  );
   const editElevatedScopes = useMemo(() => {
     const byId = new Map<number, any>();
     for (const grant of selectedMember?.access?.domain_grants || []) {
@@ -218,6 +240,12 @@ function WorkspaceMembersPageContent() {
       setEditElevatedAction(ELEVATED_PERMISSION_DOMAIN_ACTIONS[nextDomain][0]);
     }
   }, [editElevatedDomainOptions, editElevatedDomain]);
+
+  useEffect(() => {
+    if (!editElevatedActions.includes(editElevatedAction)) {
+      setEditElevatedAction(editElevatedActions[0] || "export");
+    }
+  }, [editElevatedActions, editElevatedAction]);
 
   useEffect(() => {
     if (!editElevatedScopes.some((scope) => String(scope.id) === editElevatedScopeId)) {
@@ -317,6 +345,10 @@ function WorkspaceMembersPageContent() {
 
   async function handleSaveMemberDomainAccess() {
     if (!workspaceId || !selectedMember || !canManage) return;
+    if (selectedMemberHasImmutableOwnerBaseline) {
+      setEditAccessError(new Error("The current system access baseline is immutable. Request eligible elevated permissions separately; the existing base-access assignment remains unchanged."));
+      return;
+    }
     const reason = editAccessReason.trim();
     if (reason.length < 10) { setEditAccessError(new Error("Provide an auditable reason of at least 10 characters.")); return; }
     const currentMatrix = selectedMember.access?.configured_domain_access || selectedMember.access?.domain_access || {};
@@ -723,8 +755,8 @@ function WorkspaceMembersPageContent() {
                       {member.membership_status === "active" ? (
                         <button
                           type="button"
-                          disabled={saving || !canManage}
-                          title={!canManage ? governanceActionDisabledReason : undefined}
+                          disabled={saving || !canManage || member.user_id === user.id}
+                          title={member.user_id === user.id ? "You cannot suspend your own workspace membership." : !canManage ? governanceActionDisabledReason : undefined}
                           onClick={() => void handleLifecycle(member, "suspended")}
                           className="rounded-lg border border-amber-300 px-3 py-1.5 text-xs font-medium text-amber-800 hover:bg-amber-50 disabled:cursor-not-allowed disabled:opacity-50"
                         >
@@ -773,6 +805,11 @@ function WorkspaceMembersPageContent() {
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
                     <div className="font-semibold">Domain access configuration</div>
+                    {selectedMemberHasImmutableOwnerBaseline ? (
+                      <p className="mt-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs leading-5 text-slate-600">
+                        This canonical system access baseline is immutable and cannot be replaced through ordinary member editing. Eligible elevated-permission requests remain available below and require an independent Workspace Administrator decision.
+                      </p>
+                    ) : null}
                     <p className="mt-1 text-xs text-slate-600">
                       Linked profile: {selectedMember.access?.profile?.profile_name || "Manual / no reusable profile"} · Assignment #{selectedMember.access?.assignment_id ?? "—"} · Version {selectedMember.access?.assignment_version ?? "—"}.
                       These settings apply to this member only; the original TTL-maintained profile is not modified.
@@ -786,7 +823,7 @@ function WorkspaceMembersPageContent() {
                       <span className="mb-2 block font-medium text-slate-800">{domain.label}</span>
                       <select value={editDomainAccess[domain.key]}
                         onChange={(event) => setEditDomainAccess((current) => ({ ...current, [domain.key]: event.target.value as AdministrationV2AccessLevel }))}
-                        disabled={editAccessSubmitting || selectedMember.membership_status !== "active"}
+                        disabled={selectedMemberHasImmutableOwnerBaseline || editAccessSubmitting || selectedMember.membership_status !== "active"}
                         className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 disabled:bg-slate-50">
                         <option value="no_access">No Access</option>
                         <option value="read_only">Read-only</option>
@@ -806,7 +843,7 @@ function WorkspaceMembersPageContent() {
                 </div>
                 <label className="mt-4 block text-sm">
                   <span className="mb-1 block font-medium">Reason for access change *</span>
-                  <textarea value={editAccessReason} onChange={(event) => setEditAccessReason(event.target.value)} minLength={10} maxLength={2000} rows={2}
+                  <textarea value={editAccessReason} disabled={selectedMemberHasImmutableOwnerBaseline} onChange={(event) => setEditAccessReason(event.target.value)} minLength={10} maxLength={2000} rows={2}
                     className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
                     placeholder="Explain the member responsibilities and why these domain access levels are required." />
                 </label>
@@ -814,7 +851,7 @@ function WorkspaceMembersPageContent() {
                 <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
                   <p className="max-w-3xl text-xs leading-5 text-slate-500">Changing the matrix creates a new assignment version and retains the old one in history. Existing elevated permission requests and grants are revoked on the old assignment; protected actions must be requested and independently approved again.</p>
                   <button type="button" onClick={() => void handleSaveMemberDomainAccess()}
-                    disabled={editAccessSubmitting || saving || editAccessReason.trim().length < 10 || selectedMember.membership_status !== "active"}
+                    disabled={selectedMemberHasImmutableOwnerBaseline || editAccessSubmitting || saving || editAccessReason.trim().length < 10 || selectedMember.membership_status !== "active"}
                     className="rounded-xl bg-indigo-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-indigo-800 disabled:cursor-not-allowed disabled:opacity-40">
                     {editAccessSubmitting ? "Saving access revision…" : "Save domain access"}
                   </button>

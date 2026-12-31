@@ -18,6 +18,7 @@ DATA_GOVERNANCE_RETENTION_MANAGE: Final[str] = "data_governance.retention.manage
 
 MEMBERSHIP_READ: Final[str] = "membership.read"
 MEMBERSHIP_MANAGE: Final[str] = "membership.manage"
+MEMBERSHIP_ADMINISTER: Final[str] = "membership.administer"
 
 ROLE_READ: Final[str] = "role.read"
 ROLE_MANAGE: Final[str] = "role.manage"
@@ -139,6 +140,7 @@ ALL_CAPABILITIES: Final[frozenset[str]] = frozenset(
         DATA_GOVERNANCE_RETENTION_MANAGE,
         MEMBERSHIP_READ,
         MEMBERSHIP_MANAGE,
+        MEMBERSHIP_ADMINISTER,
         ROLE_READ,
         ROLE_MANAGE,
         DELEGATION_READ,

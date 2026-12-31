@@ -192,3 +192,27 @@ def test_decision_routes_use_workspace_administrator_delegation_not_generic_appr
     assert "_require_workspace_administrator_decision_authority" in reject
     assert "_reject_self_or_beneficiary_decision" in approve
     assert "_reject_self_or_beneficiary_decision" in reject
+
+
+def test_workspace_owner_administer_baseline_does_not_make_owner_a_decision_maker():
+    membership = SimpleNamespace(id=29, user_id=24)
+    assignment = SimpleNamespace(
+        id=45,
+        profile_version_id=4,
+        starts_at=None,
+        expires_at=None,
+    )
+    # The canonical system Workspace Owner profile does not satisfy the
+    # distinct Workspace Administrator decision-profile lookup.
+    db = _QueuedSession([
+        [(membership, assignment)],
+        None,
+    ])
+
+    # Owner Administer grants membership governance and request submission,
+    # not the separate delegated Workspace Administrator decision role.
+    assert _workspace_administrator_has_decision_authority(
+        db,
+        workspace_id=1,
+        user_id=24,
+    ) is False
