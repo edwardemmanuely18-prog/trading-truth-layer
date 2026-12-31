@@ -175,6 +175,33 @@ def test_package_contains_only_portable_executable_and_connection_config(tmp_pat
     artifacts._download_release_asset_cached.cache_clear()
 
 
+def test_release_download_rejects_signed_report_for_different_binary(tmp_path, monkeypatch):
+    repository_root = _repository(tmp_path)
+    bad_report = _signing_report_bytes(digest="0" * 64)
+    client = _Client(_release(), signing_report=bad_report)
+    monkeypatch.setattr(artifacts.httpx, "Client", lambda **_kwargs: client)
+    artifacts._download_release_asset_cached.cache_clear()
+
+    with pytest.raises(artifacts.IBKRBridgeArtifactError, match="does not verify the executable"):
+        artifacts.load_ibkr_bridge_executable(repository_root=repository_root)
+
+    artifacts._download_release_asset_cached.cache_clear()
+
+
+def test_release_download_rejects_unsigned_status_report(tmp_path, monkeypatch):
+    repository_root = _repository(tmp_path)
+    report = json.loads(_signing_report_bytes())
+    report["status"] = "unsigned"
+    client = _Client(_release(), signing_report=json.dumps(report).encode("utf-8"))
+    monkeypatch.setattr(artifacts.httpx, "Client", lambda **_kwargs: client)
+    artifacts._download_release_asset_cached.cache_clear()
+
+    with pytest.raises(artifacts.IBKRBridgeArtifactError, match="does not verify the executable"):
+        artifacts.load_ibkr_bridge_executable(repository_root=repository_root)
+
+    artifacts._download_release_asset_cached.cache_clear()
+
+
 def test_release_download_is_cached_for_repeated_connection_packages(tmp_path, monkeypatch):
     repository_root = _repository(tmp_path)
     calls = {"clients": 0}
