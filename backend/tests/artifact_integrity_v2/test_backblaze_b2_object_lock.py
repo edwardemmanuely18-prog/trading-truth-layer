@@ -16,6 +16,7 @@ from app.services.artifact_integrity_v2.preservation_store import (
     PreservationStorageError,
 )
 from app.services.artifact_integrity_v2.storage_adapter import ContentAddressedArtifactStorage
+from app.services.artifact_integrity_v2.inventory import InventoryPage, ObjectInventoryError
 
 
 class FakeB2:
@@ -29,6 +30,7 @@ class FakeB2:
         self.objects = {}
         self.put_calls = []
         self.version_counter = 0
+        self.delete_markers = []
 
     def get_bucket_versioning(self, **kwargs):
         return {"Status": "Enabled"}
@@ -70,6 +72,49 @@ class FakeB2:
         selected = next(x for x in self.objects[Key] if x["VersionId"] == VersionId)
         return {"Body": BytesIO(selected["Body"])}
 
+
+    def list_object_versions(self, *, Bucket, Prefix, MaxKeys, KeyMarker=None, VersionIdMarker=None):
+        rows = []
+        for key, versions in self.objects.items():
+            if not key.startswith(Prefix):
+                continue
+            for item in versions:
+                rows.append(("version", key, item))
+        for marker in self.delete_markers:
+            if marker["Key"].startswith(Prefix):
+                rows.append(("marker", marker["Key"], marker))
+        rows.sort(key=lambda x: (x[1], -x[2]["LastModified"].timestamp(), x[2]["VersionId"]))
+        if KeyMarker is not None:
+            rows = [
+                x for x in rows
+                if x[1] > KeyMarker or (
+                    x[1] == KeyMarker and (
+                        VersionIdMarker is None or x[2]["VersionId"] < VersionIdMarker
+                    )
+                )
+            ]
+        page = rows[:MaxKeys]
+        truncated = len(rows) > MaxKeys
+        versions = []
+        markers = []
+        for kind,key,item in page:
+            value = {
+                "Key": key, "VersionId": item["VersionId"],
+                "LastModified": item["LastModified"], "IsLatest": bool(item.get("IsLatest", True)),
+            }
+            if kind == "version":
+                versions.append(value)
+            else:
+                markers.append(value)
+        result = {"Versions": versions, "DeleteMarkers": markers, "IsTruncated": truncated}
+        if truncated and page:
+            result["NextKeyMarker"] = page[-1][1]
+            result["NextVersionIdMarker"] = page[-1][2]["VersionId"]
+        return result
+
+    def get_object_legal_hold(self, *, Bucket, Key, VersionId):
+        return {"LegalHold": {"Status": "OFF"}}
+
     def put_object(self, **kwargs):
         self.put_calls.append(kwargs)
         self.version_counter += 1
@@ -81,6 +126,8 @@ class FakeB2:
             "ServerSideEncryption": "AES256",
             "LastModified": datetime.now(timezone.utc),
             "RetainUntilDate": datetime.now(timezone.utc) + timedelta(days=self.days),
+            "ContentType": kwargs.get("ContentType"),
+            "ETag": '"' + sha256(bytes(kwargs["Body"])).hexdigest() + '"',
         }
         self.objects.setdefault(kwargs["Key"], []).append(record)
         return {"VersionId": version_id, "ServerSideEncryption": "AES256"}
@@ -335,3 +382,62 @@ def test_bucket_preflight_reports_safe_stage_and_provider_status(method, operati
     assert "provider_code=AccessDenied" in message
     assert "http_status=403" in message
     assert "private-test-secret" not in message
+
+
+def test_b2_version_inventory_returns_exact_versions_and_delete_markers_as_best_effort():
+    client = FakeB2()
+    store = make_store(client)
+    content = b"immutable inventory content"
+    digest = sha256(content).hexdigest()
+    key = f"workspaces/5/original/sha256/{digest[:2]}/{digest}"
+    stored = store.put_if_absent(key, content, "application/pdf")
+    marker = {
+        "Key": f"workspaces/5/original/sha256/{'b'*2}/{'b'*64}",
+        "VersionId": "delete-marker/opaque",
+        "LastModified": datetime.now(timezone.utc),
+        "IsLatest": True,
+    }
+    client.delete_markers.append(marker)
+
+    page = store.list_versions(prefix="workspaces/5/", continuation_token=None, page_size=20)
+
+    assert isinstance(page, InventoryPage)
+    assert page.snapshot_id is None
+    assert len(page.objects) == 2
+    object_row = next(x for x in page.objects if not x.is_delete_marker)
+    marker_row = next(x for x in page.objects if x.is_delete_marker)
+    assert object_row.version_id == stored.version_id
+    assert object_row.retention_mode == "COMPLIANCE"
+    assert object_row.legal_hold is False
+    assert object_row.provider_checksum_sha256 == digest
+    assert marker_row.byte_length == 0
+    assert marker_row.retention_mode == "UNKNOWN"
+    assert marker_row.legal_hold is None
+    assert store.inventory_includes_all_versions is True
+    assert store.inventory_includes_delete_markers is True
+
+
+def test_b2_inventory_rejects_non_workspace_prefix():
+    store = make_store()
+    with pytest.raises(ValueError, match="exact workspace object prefix"):
+        store.list_versions(prefix="workspaces/5/original/", continuation_token=None, page_size=10)
+
+
+def test_b2_inventory_rejects_malformed_continuation_token():
+    store = make_store()
+    with pytest.raises(PreservationStorageError, match="continuation token"):
+        store.list_versions(prefix="workspaces/5/", continuation_token="not-a-token", page_size=10)
+
+
+def test_b2_bounded_read_checks_byte_budget_and_exact_version():
+    client = FakeB2()
+    store = make_store(client)
+    content = b"bounded exact object"
+    digest = sha256(content).hexdigest()
+    key = f"workspaces/5/original/sha256/{digest[:2]}/{digest}"
+    stored = store.put_if_absent(key, content, "application/pdf")
+    assert store.get_bounded(key, stored.version_id, max_bytes=len(content)) == content
+    with pytest.raises(PreservationStorageError, match="read budget"):
+        store.get_bounded(key, stored.version_id, max_bytes=len(content)-1)
+    with pytest.raises(PreservationStorageError, match="pointer is malformed"):
+        store.get_bounded(key, "not-a-version", max_bytes=len(content))

@@ -115,7 +115,7 @@ class B2CloudflareArtifactIntegrityProviderFactory:
             raise B2CloudflareArtifactIntegrityConfigurationError("authorized workspace identifier is invalid")
         if isinstance(actor_user_id, bool) or not isinstance(actor_user_id, int) or actor_user_id <= 0:
             raise B2CloudflareArtifactIntegrityConfigurationError("authorized actor identifier is invalid")
-        if str(producer or "").strip().upper() not in {"PTL", "IIS", "PROVIDER_REPORTING"}:
+        if str(producer or "").strip().upper() not in {"PTL", "IIS", "PROVIDER_REPORTING", "DG_ARCHIVAL"}:
             raise B2CloudflareArtifactIntegrityConfigurationError("unsupported artifact producer")
         from .request_bootstrap import ArtifactIntegrityProviderBundle
         return ArtifactIntegrityProviderBundle(

@@ -8,6 +8,7 @@ retention, versioning, ACL, lifecycle or per-object retention cannot be verified
 from __future__ import annotations
 
 import base64
+import json
 import re
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
@@ -355,6 +356,191 @@ class BackblazeB2ObjectLockBlobStore(ImmutableBlobStore):
         digest = self._digest_from_key(key)
         raw_version = _decode_version_id(version_id)
         return self._read_exact(key, raw_version, digest)
+
+
+    @property
+    def inventory_includes_all_versions(self) -> bool:
+        return True
+
+    @property
+    def inventory_includes_delete_markers(self) -> bool:
+        return True
+
+    @staticmethod
+    def _inventory_token_encode(key_marker: str, version_marker: str | None) -> str:
+        value = json.dumps(
+            {"key_marker": key_marker, "version_id_marker": version_marker},
+            sort_keys=True, separators=(",", ":"),
+        ).encode("utf-8")
+        return base64.urlsafe_b64encode(value).decode("ascii").rstrip("=")
+
+    @staticmethod
+    def _inventory_token_decode(token: str | None) -> tuple[str | None, str | None]:
+        if token is None:
+            return None, None
+        if not isinstance(token, str) or not token or len(token) > 2048:
+            raise PreservationStorageError("B2 inventory continuation token is invalid")
+        try:
+            raw = base64.urlsafe_b64decode(token + "=" * (-len(token) % 4))
+            value = json.loads(raw.decode("utf-8"))
+        except Exception:
+            raise PreservationStorageError("B2 inventory continuation token is malformed") from None
+        if not isinstance(value, dict) or set(value) != {"key_marker", "version_id_marker"}:
+            raise PreservationStorageError("B2 inventory continuation token has an invalid shape")
+        key = value["key_marker"]
+        version = value["version_id_marker"]
+        if not isinstance(key, str) or not key or (version is not None and not isinstance(version, str)):
+            raise PreservationStorageError("B2 inventory continuation token values are invalid")
+        return key, version
+
+    def list_versions(self, *, prefix: str, continuation_token: str | None, page_size: int):
+        """Return every concrete B2 version and delete marker for one workspace.
+
+        S3 ListObjectVersions does not expose a stable snapshot token. This
+        adapter intentionally returns snapshot_id=None so B4.1 records
+        BEST_EFFORT consistency and B4.2 will not infer definitive orphans.
+        """
+        from .inventory import InventoryObjectVersion, InventoryPage
+
+        if not self._verified or not self._capabilities.retention_locked:
+            raise PreservationStorageError("B2 bucket must pass provider preflight before inventory")
+        if not isinstance(prefix, str) or re.fullmatch(r"workspaces/[1-9][0-9]*/", prefix) is None:
+            raise ValueError("inventory prefix must be an exact workspace object prefix")
+        if isinstance(page_size, bool) or not isinstance(page_size, int) or not 1 <= page_size <= 5000:
+            raise ValueError("page_size must be between 1 and 5000")
+        key_marker, version_marker = self._inventory_token_decode(continuation_token)
+        args: dict[str, Any] = {"Bucket": self.bucket_name, "Prefix": prefix, "MaxKeys": page_size}
+        if key_marker is not None:
+            args["KeyMarker"] = key_marker
+        if version_marker is not None:
+            args["VersionIdMarker"] = version_marker
+        try:
+            response = self._client.list_object_versions(**args)
+        except Exception:
+            raise PreservationStorageError("B2 version inventory listing failed") from None
+
+        items: list[InventoryObjectVersion] = []
+        versions = response.get("Versions") or []
+        markers = response.get("DeleteMarkers") or []
+        entries = [(False, item) for item in versions] + [(True, item) for item in markers]
+        for is_delete_marker, entry in sorted(
+            entries,
+            key=lambda item: (
+                str(item[1].get("Key") or ""),
+                str(item[1].get("LastModified") or ""),
+                str(item[1].get("VersionId") or ""),
+            ),
+        ):
+            key = str(entry.get("Key") or "")
+            raw_version = str(entry.get("VersionId") or "")
+            if not key.startswith(prefix) or not raw_version or raw_version == "null":
+                raise PreservationStorageError("B2 inventory returned an unsafe key or unversioned object")
+            version = _encode_version_id(raw_version)
+            modified = entry.get("LastModified")
+            if modified is not None and not isinstance(modified, datetime):
+                raise PreservationStorageError("B2 inventory returned an invalid LastModified value")
+            if isinstance(modified, datetime) and modified.tzinfo is None:
+                modified = modified.replace(tzinfo=timezone.utc)
+
+            if is_delete_marker:
+                items.append(InventoryObjectVersion(
+                    provider_id=self.provider_id,
+                    object_key=key,
+                    version_id=version,
+                    byte_length=0,
+                    last_modified_at=modified,
+                    retention_mode="UNKNOWN",
+                    legal_hold=None,
+                    is_latest=bool(entry.get("IsLatest", False)),
+                    is_delete_marker=True,
+                ))
+                continue
+
+            try:
+                head = self._head(key, raw_version)
+            except Exception:
+                raise PreservationStorageError("B2 exact-version inventory metadata could not be read") from None
+            if str(head.get("VersionId") or "") != raw_version:
+                raise PreservationStorageError("B2 inventory HeadObject did not return the exact version")
+            size = head.get("ContentLength")
+            if isinstance(size, bool) or not isinstance(size, int) or size < 0:
+                raise PreservationStorageError("B2 inventory returned an invalid object length")
+            last_modified = head.get("LastModified") or modified
+            if last_modified is not None and not isinstance(last_modified, datetime):
+                raise PreservationStorageError("B2 inventory returned an invalid object modification date")
+            if isinstance(last_modified, datetime) and last_modified.tzinfo is None:
+                last_modified = last_modified.replace(tzinfo=timezone.utc)
+
+            retention_mode = "UNKNOWN"
+            retention_until = None
+            try:
+                retention_mode, retention_until = self._retention(key, raw_version)
+            except Exception:
+                retention_mode = "UNKNOWN"
+                retention_until = None
+
+            legal_hold = None
+            try:
+                hold_response = self._client.get_object_legal_hold(
+                    Bucket=self.bucket_name, Key=key, VersionId=raw_version,
+                )
+                hold_status = str((hold_response.get("LegalHold") or {}).get("Status") or "").upper()
+                if hold_status in {"ON", "OFF"}:
+                    legal_hold = hold_status == "ON"
+            except Exception:
+                legal_hold = None
+
+            metadata = head.get("Metadata") or {}
+            digest = str(metadata.get("ttl-sha256") or "").strip().lower()
+            if re.fullmatch(r"[0-9a-f]{64}", digest) is None:
+                digest = None
+            media_type = str(head.get("ContentType") or "").split(";", 1)[0].strip().lower() or None
+            items.append(InventoryObjectVersion(
+                provider_id=self.provider_id,
+                object_key=key,
+                version_id=version,
+                byte_length=size,
+                media_type=media_type,
+                provider_checksum_sha256=digest,
+                provider_etag=str(head.get("ETag") or "").strip('"') or None,
+                last_modified_at=last_modified,
+                retention_mode=retention_mode,
+                retention_until=retention_until,
+                legal_hold=legal_hold,
+                is_latest=bool(entry.get("IsLatest", False)),
+                is_delete_marker=False,
+            ))
+
+        truncated = bool(response.get("IsTruncated", False))
+        next_token = None
+        if truncated:
+            next_key = response.get("NextKeyMarker")
+            next_version = response.get("NextVersionIdMarker")
+            if not isinstance(next_key, str) or not next_key:
+                raise PreservationStorageError("B2 inventory pagination omitted NextKeyMarker")
+            if next_version is not None and not isinstance(next_version, str):
+                raise PreservationStorageError("B2 inventory pagination returned an invalid NextVersionIdMarker")
+            next_token = self._inventory_token_encode(next_key, next_version)
+        return InventoryPage(objects=tuple(items), next_token=next_token, snapshot_id=None)
+
+    def get_bounded(self, key: str, version_id: str, *, max_bytes: int) -> bytes:
+        """Read one exact B2 version after enforcing the caller's byte budget."""
+        if isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or max_bytes < 1:
+            raise ValueError("max_bytes must be a positive integer")
+        if not self._verified or not self._capabilities.retention_locked:
+            raise PreservationStorageError("B2 bucket must pass provider preflight before exact-version reads")
+        raw_version = _decode_version_id(version_id)
+        try:
+            head = self._head(key, raw_version)
+        except Exception:
+            raise PreservationStorageError("B2 exact-version metadata could not be read") from None
+        length = head.get("ContentLength")
+        if isinstance(length, bool) or not isinstance(length, int) or length < 0 or length > max_bytes:
+            raise PreservationStorageError("B2 exact-version object exceeds the configured read budget")
+        digest = str((head.get("Metadata") or {}).get("ttl-sha256") or "").strip().lower()
+        if re.fullmatch(r"[0-9a-f]{64}", digest) is None:
+            raise PreservationStorageError("B2 exact-version metadata has no valid SHA-256")
+        return self._read_exact(key, raw_version, digest, length)
 
     def verify_write_read_capability(self) -> dict[str, str]:
         """Create or reuse a deterministic month-scoped immutable probe object."""
