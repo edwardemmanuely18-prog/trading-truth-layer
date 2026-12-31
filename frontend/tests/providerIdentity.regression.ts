@@ -15,15 +15,15 @@ function assertEqual(actual: unknown, expected: unknown, message: string): void 
   }
 }
 
-function assertThrows<T extends Error>(
+function assertThrows(
   run: () => unknown,
-  expected: new (...args: string[]) => T,
+  expectedName: string,
   message: string,
 ): void {
   try {
     run();
   } catch (error) {
-    if (error instanceof expected) return;
+    if (error instanceof Error && error.name === expectedName) return;
     throw new Error(`${message}: unexpected error ${String(error)}`);
   }
   throw new Error(`${message}: expected an exception`);
@@ -47,7 +47,8 @@ for (const [engine, ids] of Object.entries(expected)) {
 }
 
 assertEqual(getProviderEngineFromIdentity("MT4"), "desktop_engine", "MT4 maps to Desktop");
-assertEqual(getProviderEngineFromIdentity("IBKR Desktop", "gateway"), "gateway", "IBKR canonical Gateway resolution requires engine context");
+assertEqual(getProviderEngineFromIdentity("IBKR Gateway", "gateway"), "gateway", "IBKR canonical Gateway resolution uses explicit engine context");
+assertEqual(getProviderEngineFromIdentity("IBKR"), "gateway", "plain IBKR resolves to canonical Gateway ownership");
 assertEqual(getProviderEngineFromIdentity("IBKR Desktop", "desktop_engine"), "desktop_engine", "legacy IBKR Desktop records remain resolvable with engine context");
 assertEqual(getProviderEngineFromIdentity("Trading Technologies", "gateway"), "gateway", "TT canonical owner is Gateway");
 assertEqual(getProviderEngineFromIdentity("Trading Technologies", "desktop_engine"), "desktop_engine", "legacy TT desktop records remain resolvable with engine context");
@@ -56,20 +57,20 @@ assertEqual(resolveProviderIdentity("Trading Technologies", "gateway")?.provider
 assertEqual(resolveProviderIdentity("Trading Technologies", "desktop_engine")?.provider_id, "trading_technologies_desktop_legacy", "legacy TT Desktop identity is retained");
 assertThrows(
   () => getProviderEngineFromIdentity("Trading Technologies"),
-  AmbiguousProviderIdentityError,
+  "AmbiguousProviderIdentityError",
   "TT legacy Desktop alias must require persisted engine context",
 );
 
 assertThrows(
   () => getProviderEngineFromIdentity("TradeStation"),
-  AmbiguousProviderIdentityError,
+  "AmbiguousProviderIdentityError",
   "ambiguous TradeStation must require an engine hint",
 );
 assertEqual(getProviderEngineFromIdentity("TradeStation", "desktop_engine"), "desktop_engine", "Desktop TradeStation legacy records retain owner context");
 assertEqual(getProviderEngineFromIdentity("TradeStation", "gateway"), "gateway", "Gateway TradeStation legacy records retain owner context");
 assertThrows(
   () => getProviderEngineFromIdentity("unregistered provider"),
-  UnknownProviderIdentityError,
+  "UnknownProviderIdentityError",
   "unknown providers fail closed rather than defaulting to Desktop",
 );
 
