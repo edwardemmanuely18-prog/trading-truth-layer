@@ -50,10 +50,16 @@ class BridgePathTests(unittest.TestCase):
             __name__ = "WinVaultKeyring"
             priority = 1
         class FakeKeyring:
+            selected = None
             @staticmethod
             def get_keyring():
                 return WinVaultKeyring()
-        self.assertIs(get_secure_keyring(system="Windows", keyring_module=FakeKeyring, backend=WinVaultKeyring()), FakeKeyring)
+            @staticmethod
+            def set_keyring(backend):
+                FakeKeyring.selected = backend
+        selected_backend = WinVaultKeyring()
+        self.assertIs(get_secure_keyring(system="Windows", keyring_module=FakeKeyring, backend=selected_backend), FakeKeyring)
+        self.assertIs(FakeKeyring.selected, selected_backend)
 
     def test_secure_keyring_accepts_macos_keychain_backend(self):
         class Keyring:
@@ -61,10 +67,16 @@ class BridgePathTests(unittest.TestCase):
             __name__ = "Keyring"
             priority = 1
         class FakeKeyring:
+            selected = None
             @staticmethod
             def get_keyring():
                 return Keyring()
-        self.assertIs(get_secure_keyring(system="Darwin", keyring_module=FakeKeyring, backend=Keyring()), FakeKeyring)
+            @staticmethod
+            def set_keyring(backend):
+                FakeKeyring.selected = backend
+        selected_backend = Keyring()
+        self.assertIs(get_secure_keyring(system="Darwin", keyring_module=FakeKeyring, backend=selected_backend), FakeKeyring)
+        self.assertIs(FakeKeyring.selected, selected_backend)
 
     def test_secure_keyring_rejects_plaintext_fallback(self):
         class PlaintextKeyring:
