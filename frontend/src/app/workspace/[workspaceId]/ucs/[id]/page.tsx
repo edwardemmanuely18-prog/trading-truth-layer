@@ -1040,7 +1040,7 @@ export default function InternalClaimViewPage() {
 
         if (expiredLease && expiredLeaseRecoveries < maximumExpiredLeaseRecoveries) {
           expiredLeaseRecoveries += 1;
-          const recoveryKey =
+          const recoveryKey: string =
             materializationIdempotencyKeyRef.current ?? globalThis.crypto.randomUUID();
           materializationIdempotencyKeyRef.current = recoveryKey;
           setMaterializationProgress({
