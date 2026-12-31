@@ -234,9 +234,10 @@ BEGIN
             )
           )
       ) OR EXISTS (
-        -- Canonical active Workspace Owners receive Administration: Administer
-        -- through their immutable owner baseline. This is not available from
-        -- Administration Operating alone or from a delegated administrator profile.
+        -- Canonical Workspace Owner V1/V2 assignments receive Administration:
+        -- Administer from their immutable assignment marker. Membership.role is
+        -- compatibility metadata, not an authorization source. Administration
+        -- Operating alone and delegated administrator profiles are insufficient.
         SELECT 1
         FROM public.workspace_memberships owner_membership
         JOIN public.workspace_member_access_assignments owner_assignment
@@ -247,9 +248,8 @@ BEGIN
           AND owner_membership.workspace_id=OLD.workspace_id
           AND owner_membership.user_id=v_actor_id
           AND owner_membership.membership_status='active'
-          AND owner_membership.role='owner'
           AND owner_assignment.status='active'
-          AND owner_assignment.baseline_code IN ('workspace_owner_v1','workspace_owner_v2','customer_pre_subscription_v2')
+          AND owner_assignment.baseline_code IN ('workspace_owner_v1','workspace_owner_v2')
           AND owner_assignment.assignment_source IN ('manual','profile')
           AND (owner_assignment.starts_at IS NULL OR owner_assignment.starts_at <= now())
           AND (owner_assignment.expires_at IS NULL OR owner_assignment.expires_at > now())
