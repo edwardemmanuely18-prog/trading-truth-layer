@@ -180,14 +180,9 @@ def _resolve_case_closed_start(
         return None, "AWAITING_START_EVENT", "No approved CASE_CLOSED lifecycle event exists for this case.", None, None
 
     latest = dict(latest)
-    if latest["event_type"] != "CASE_CLOSED":
-        if case_status in CLOSED_CASE_STATUSES:
-            return None, "INVALID_SOURCE_EVENT", "The case status is closed but its latest lifecycle event is not CASE_CLOSED.", str(latest["lifecycle_event_id"]), str(latest["event_sha256"])
-        return None, "AWAITING_START_EVENT", "A later CASE_REOPENED lifecycle event supersedes the earlier closure.", str(latest["lifecycle_event_id"]), str(latest["event_sha256"])
-
-    if case_status not in CLOSED_CASE_STATUSES:
-        return None, "INVALID_SOURCE_EVENT", "The latest lifecycle event is CASE_CLOSED but the current case status is not closed.", str(latest["lifecycle_event_id"]), str(latest["event_sha256"])
-
+    # Every latest closure or reopening transition is checked against its own
+    # append-only lifecycle hash chain before it is allowed to start or cancel
+    # retention.
     events = db.execute(text("""
         SELECT lifecycle_id, event_sequence, event_type, event_payload_json,
                event_sha256, previous_event_sha256, actor_user_id, actor_assignment_id
@@ -204,9 +199,51 @@ def _resolve_case_closed_start(
     try:
         verification = verify_lifecycle_chain([dict(item) for item in events])
     except Exception as exc:
-        return None, "INVALID_SOURCE_EVENT", f"The IIS closure lifecycle hash chain failed verification: {exc}", str(latest["lifecycle_event_id"]), str(latest["event_sha256"])
+        return None, "INVALID_SOURCE_EVENT", f"The IIS closure/reopening lifecycle hash chain failed verification: {exc}", str(latest["lifecycle_event_id"]), str(latest["event_sha256"])
     if not verification.get("verified"):
-        return None, "INVALID_SOURCE_EVENT", "The IIS closure lifecycle hash chain was not verified.", str(latest["lifecycle_event_id"]), str(latest["event_sha256"])
+        return None, "INVALID_SOURCE_EVENT", "The IIS closure/reopening lifecycle hash chain was not verified.", str(latest["lifecycle_event_id"]), str(latest["event_sha256"])
+
+    # IIS writes every lifecycle transition to the general case event ledger too.
+    # Verify the exact event ID/hash cross-reference and payload before trusting
+    # a close or reopen event as retention authority.
+    case_event = db.execute(text("""
+        SELECT event_id, event_type, event_hash, payload_json
+        FROM public.ttl_investigation_events_v2
+        WHERE workspace_id=:workspace_id
+          AND aggregate_type='CASE'
+          AND aggregate_id=:investigation_id
+          AND investigation_id=:investigation_id
+          AND event_id=:case_event_id
+    """), {
+        "workspace_id": int(workspace_id),
+        "investigation_id": investigation_id,
+        "case_event_id": str(latest["case_event_id"]),
+    }).mappings().first()
+    if case_event is None:
+        return None, "INVALID_SOURCE_EVENT", "The IIS lifecycle event has no matching case-event ledger entry.", str(latest["case_event_id"]), str(latest["case_event_hash"])
+    case_event = dict(case_event)
+    payload = case_event.get("payload_json") or {}
+    if isinstance(payload, str):
+        try:
+            payload = json.loads(payload)
+        except (TypeError, ValueError):
+            payload = {}
+    if (
+        str(case_event.get("event_type") or "") != f"INVESTIGATION_{latest['event_type']}"
+        or str(case_event.get("event_hash") or "").strip().lower() != str(latest.get("case_event_hash") or "").strip().lower()
+        or str(payload.get("lifecycle_event_id") or "") != str(latest["lifecycle_event_id"])
+        or str(payload.get("lifecycle_event_sha256") or "").strip().lower() != str(latest.get("event_sha256") or "").strip().lower()
+        or str(payload.get("event_type") or "") != str(latest["event_type"])
+    ):
+        return None, "INVALID_SOURCE_EVENT", "The IIS lifecycle event does not match its general case-event ledger reference.", str(latest["case_event_id"]), str(latest["case_event_hash"])
+
+    if latest["event_type"] != "CASE_CLOSED":
+        if case_status in CLOSED_CASE_STATUSES:
+            return None, "INVALID_SOURCE_EVENT", "The case status is closed but its latest lifecycle event is not CASE_CLOSED.", str(latest["lifecycle_event_id"]), str(latest["event_sha256"])
+        return None, "AWAITING_START_EVENT", "A later CASE_REOPENED lifecycle event supersedes the earlier closure.", str(latest["lifecycle_event_id"]), str(latest["event_sha256"])
+
+    if case_status not in CLOSED_CASE_STATUSES:
+        return None, "INVALID_SOURCE_EVENT", "The latest lifecycle event is CASE_CLOSED but the current case status is not closed.", str(latest["lifecycle_event_id"]), str(latest["event_sha256"])
 
     try:
         instant = _parse_instant(latest["created_at"], database_timezone)
