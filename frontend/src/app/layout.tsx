@@ -242,7 +242,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                 </div>
 
                 <div className="mt-11 flex flex-col gap-3 border-t border-slate-800 pt-5 text-xs text-slate-500 sm:flex-row sm:items-center sm:justify-between">
-                  <span>© {new Date().getFullYear()} Trading Truth Layer. All rights reserved.</span>
+                  <span>© 2027 Trading Truth Layer. All rights reserved.</span>
                   <span className="font-semibold tracking-[0.12em] text-slate-600">INSTITUTIONAL EVIDENCE · VERIFICATION · TRUST</span>
                 </div>
               </div>
