@@ -204,7 +204,7 @@ jobs:
           $certificatePath = Join-Path $env:RUNNER_TEMP "ttl-ibkr-bridge-signing.pfx"
           [IO.File]::WriteAllBytes($certificatePath, [Convert]::FromBase64String($env:TTL_WINDOWS_SIGNING_CERTIFICATE_BASE64))
           try {
-            $flags = [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::Exportable
+            $flags = [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::EphemeralKeySet
             $certificate = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new(
               $certificatePath,
               $env:TTL_WINDOWS_SIGNING_CERTIFICATE_PASSWORD,
