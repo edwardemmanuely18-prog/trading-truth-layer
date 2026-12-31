@@ -380,7 +380,7 @@ def test_dg07_schema_is_workspace_scoped_append_only_and_has_no_disposition_priv
     assert "GRANT TRUNCATE" not in sql.upper()
     assert "GRANT ALL PRIVILEGES" not in sql.upper()
     assert "DO $dg07_guard$" in sql
-    assert "runtime unexpectedly has CREATE on public" in sql
+    assert "runtime role unexpectedly has CREATE on public" in sql
 
 
 def test_dg07_preflight_and_postcheck_are_read_only_and_inspect_rls_and_immutable_history():
