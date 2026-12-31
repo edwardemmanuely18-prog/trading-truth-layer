@@ -1432,6 +1432,25 @@ class ProviderEnrollmentService:
         if row.status == "completed" and existing is not None:
             if str(existing.provider_connection_id) != str(provider_connection_id):
                 raise ProviderEnrollmentError("finalization_conflict", "This enrollment was already finalized to a different Provider Connection.")
+            authorization = (
+                db.query(ProviderAuthorizationModel)
+                .filter(
+                    ProviderAuthorizationModel.workspace_id == int(workspace_id),
+                    ProviderAuthorizationModel.enrollment_id == row.id,
+                    ProviderAuthorizationModel.id == existing.authorization_id,
+                )
+                .first()
+                if existing.authorization_id
+                else None
+            )
+            if authorization is not None:
+                self._ensure_oauth_authentication_evidence(
+                    db,
+                    row=row,
+                    binding=existing,
+                    authorization=authorization,
+                )
+                db.flush()
             return {
                 "enrollment_id": row.id,
                 "provider_connection_id": existing.provider_connection_id,
@@ -1446,6 +1465,25 @@ class ProviderEnrollmentService:
             row.status = "completed"
             row.updated_at = _utcnow()
             db.flush()
+            authorization = (
+                db.query(ProviderAuthorizationModel)
+                .filter(
+                    ProviderAuthorizationModel.workspace_id == int(workspace_id),
+                    ProviderAuthorizationModel.enrollment_id == row.id,
+                    ProviderAuthorizationModel.id == existing.authorization_id,
+                )
+                .first()
+                if existing.authorization_id
+                else None
+            )
+            if authorization is not None:
+                self._ensure_oauth_authentication_evidence(
+                    db,
+                    row=row,
+                    binding=existing,
+                    authorization=authorization,
+                )
+                db.flush()
             return {
                 "enrollment_id": row.id,
                 "provider_connection_id": existing.provider_connection_id,
@@ -1551,6 +1589,14 @@ class ProviderEnrollmentService:
         }
         row.updated_at = _utcnow()
         db.flush()
+        if authorization is not None:
+            self._ensure_oauth_authentication_evidence(
+                db,
+                row=row,
+                binding=binding,
+                authorization=authorization,
+            )
+            db.flush()
         return {
             "enrollment_id": row.id,
             "provider_connection_id": str(provider_connection_id),
