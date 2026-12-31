@@ -11,6 +11,7 @@ on:
       - "backend/app/services/claim_operations_v2/snapshot_revision_repository.py"
       - "backend/app/services/claim_operations_v2/claim_service.py"
       - "backend/app/api/routes/claim_operations_v2.py"
+      - "backend/app/api/deps.py"
       - "backend/app/core/db.py"
       - "backend/app/core/config.py"
       - "backend/app/services/claim_operations_v2/sql/materialization_worker/**"
@@ -22,6 +23,7 @@ on:
       - "backend/tests/test_claim_materialization_temporal_scope_v2.py"
       - "backend/tests/test_claim_materialization_tps_tvs_boundary.py"
       - "backend/tests/test_ucs_memory_telemetry.py"
+      - "backend/tests/test_ucs_memory_admission_reclamation.py"
       - "backend/tests/test_ucs_snapshot_revision_contract.py"
       - ".github/workflows/ucs-claim-materialization-memory-regression.yml"
 
@@ -69,11 +71,13 @@ jobs:
             app/services/claim_operations_v2/snapshot_revision_repository.py \
             app/services/claim_operations_v2/claim_service.py \
             app/api/routes/claim_operations_v2.py \
+            app/api/deps.py \
             app/core/db.py \
             app/core/config.py \
             tests/test_claim_materialization_memory_release.py \
             tests/test_ucs_materialization_worker_contract.py \
-            tests/test_ucs_snapshot_revision_contract.py
+            tests/test_ucs_snapshot_revision_contract.py \
+            tests/test_ucs_memory_admission_reclamation.py
 
       - name: Run UCS materialization and memory regressions
         run: |
@@ -86,4 +90,5 @@ jobs:
             tests/test_claim_materialization_temporal_scope_v2.py \
             tests/test_claim_materialization_tps_tvs_boundary.py \
             tests/test_ucs_memory_telemetry.py \
-            tests/test_ucs_snapshot_revision_contract.py
+            tests/test_ucs_snapshot_revision_contract.py \
+            tests/test_ucs_memory_admission_reclamation.py
