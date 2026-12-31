@@ -96,6 +96,7 @@ WORKSPACE_OWNER_DOMAIN_ACCESS_BY_BASELINE: dict[str, dict[str, str]] = {
 # Workspace Owner V1/V2 profile and must never acquire owner-only markers or
 # capabilities by code reuse.
 CUSTOMER_PRE_SUBSCRIPTION_BASELINE_CODE = "customer_pre_subscription_v2"
+
 CUSTOMER_PRE_SUBSCRIPTION_BASELINE_DOMAIN_ACCESS: dict[str, str] = {
     definition.key.value: (
         "operating" if definition.key == TTLDomain.ADMINISTRATION else "read_only"
