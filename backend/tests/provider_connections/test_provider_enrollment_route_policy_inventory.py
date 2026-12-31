@@ -24,7 +24,7 @@ def test_provider_enrollment_routes_are_present_in_authorization_inventory():
         )
     ]
 
-    assert len(provider_routes) == 11
+    assert len(provider_routes) == 10
     assert inventory["router_registration_count"] == 64
     assert inventory["route_registration_count"] == len(routes)
     assert inventory["unique_method_path_count"] == len({
