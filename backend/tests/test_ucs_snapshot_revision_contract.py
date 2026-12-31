@@ -235,7 +235,8 @@ def _snapshot_revision_test_session():
     ddl = (
         """CREATE TABLE ucs_claims (
             id INTEGER PRIMARY KEY, workspace_id INTEGER NOT NULL,
-            version_number INTEGER NOT NULL, claim_hash VARCHAR(64) NOT NULL
+            version_number INTEGER NOT NULL, claim_hash VARCHAR(64) NOT NULL,
+            claim_type VARCHAR(64) NOT NULL DEFAULT 'IDENTITY'
         )""",
         """CREATE TABLE ucs_claim_snapshots (
             workspace_id INTEGER NOT NULL, claim_id INTEGER NOT NULL,
