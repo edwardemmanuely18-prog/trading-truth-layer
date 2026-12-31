@@ -42,6 +42,7 @@ class ProviderIdentity:
             "maturity": self.maturity,
             "pack": self.pack,
             "kind": self.kind,
+            "legacy_provider_code": self.legacy_provider_code,
         }
 
 
