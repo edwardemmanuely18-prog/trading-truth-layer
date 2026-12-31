@@ -185,6 +185,16 @@ class TTLIBKRDesktopApp:
             except OSError:
                 pass
             temporary.replace(target)
+            # The signed distribution ZIP places this one-time profile beside
+            # the executable. After its credential is safely stored in Windows
+            # Credential Manager, remove that extracted plaintext copy.
+            if getattr(sys, "frozen", False):
+                bundled_profile = Path(sys.executable).resolve().parent / "config.json"
+                try:
+                    if source.resolve() == bundled_profile and source.is_file():
+                        source.unlink()
+                except OSError:
+                    LOG.warning("The imported bundle profile could not be removed from the extraction folder.")
             self._refresh_profile_state()
             self.status.set("Connection profile securely imported")
             if not quiet:
