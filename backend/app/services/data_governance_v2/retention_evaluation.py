@@ -661,9 +661,78 @@ def get_workspace_retention_evaluation_page(
     }
 
 
+
+def get_workspace_retention_evaluation_history_page(
+    db: Session,
+    *,
+    workspace_id: int,
+    record_type_code: str | None = None,
+    page_size: int = 50,
+    offset: int = 0,
+) -> dict[str, Any]:
+    """Read immutable DG-07 evaluation history, never the mutable projection."""
+    if isinstance(workspace_id, bool) or int(workspace_id) <= 0:
+        raise ValueError("workspace_id must be a positive integer.")
+    if isinstance(page_size, bool) or not 1 <= int(page_size) <= 100:
+        raise ValueError("page_size must be between 1 and 100.")
+    if isinstance(offset, bool) or not 0 <= int(offset) <= 100000:
+        raise ValueError("offset must be between 0 and 100000.")
+    code = str(record_type_code).strip().upper() if record_type_code else None
+    where = ["workspace_id=:workspace_id"]
+    params: dict[str, Any] = {
+        "workspace_id": int(workspace_id),
+        "page_size": int(page_size) + 1,
+        "offset": int(offset),
+    }
+    if code:
+        where.append("record_type_code=:record_type_code")
+        params["record_type_code"] = code
+    clause = " AND ".join(where)
+    total = db.execute(text(f"""
+        SELECT count(*) FROM public.ttl_dg_retention_evaluations_v2 WHERE {clause}
+    """), params).scalar()
+    rows = db.execute(text(f"""
+        SELECT evaluation_id::text AS evaluation_id, record_type_code,
+               source_relation, source_record_key, policy_id::text AS policy_id,
+               policy_version_id::text AS policy_version_id, version_number,
+               activation_event_id::text AS activation_event_id,
+               retention_mode, retention_period_days, retention_start_event,
+               record_status, retention_start_at, expires_at,
+               source_event_reference, source_event_hash, source_fingerprint,
+               evaluation_sha256, reason_code, reason_detail, engine_version,
+               evaluated_by_user_id, evaluated_at
+        FROM public.ttl_dg_retention_evaluations_v2
+        WHERE {clause}
+        ORDER BY evaluated_at DESC, evaluation_id DESC
+        LIMIT :page_size OFFSET :offset
+    """), params).mappings().all()
+    has_more = len(rows) > int(page_size)
+    items = [dict(row) for row in rows[:int(page_size)]]
+    for item in items:
+        for field in ("retention_start_at", "expires_at", "evaluated_at"):
+            if item.get(field) is not None:
+                item[field] = item[field].isoformat()
+    return {
+        "schema_version": "1.0",
+        "workspace_id": int(workspace_id),
+        "items": items,
+        "pagination": {
+            "offset": int(offset),
+            "page_size": int(page_size),
+            "total_items": int(total or 0),
+            "has_more": has_more,
+            "next_offset": int(offset) + int(page_size) if has_more else None,
+        },
+        "history_mode": "IMMUTABLE_APPEND_ONLY",
+        "automatic_disposition_enabled": False,
+        "archival_execution_enabled": False,
+    }
+
+
 __all__ = [
     "RetentionEvaluationNotFound",
     "RetentionEvaluationConflict",
     "evaluate_workspace_retention_records",
     "get_workspace_retention_evaluation_page",
+    "get_workspace_retention_evaluation_history_page",
 ]
