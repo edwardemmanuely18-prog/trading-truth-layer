@@ -1,8 +1,9 @@
-"""Build connection-specific IBKR bridge ZIPs around a verified Windows binary.
+"""Build connection-specific IBKR bridge ZIPs.
 
-The executable is built on Windows in GitHub Actions and published as a
-versioned GitHub Release asset. The hosted API verifies GitHub's SHA-256 asset
-digest before including the executable in a customer-specific ZIP.
+The module retains the verified executable packaging helpers for compatibility
+and provides a source-based PowerShell/Python pilot package for the paired
+Gateway bridge. Source packages include a connection-scoped configuration and
+a SHA-256 integrity manifest; that manifest is not a publisher signature.
 """
 from __future__ import annotations
 
@@ -309,6 +310,7 @@ __all__ = [
     "IBKRBridgeArtifactError",
     "build_ibkr_bridge_package",
     "load_ibkr_bridge_executable",
+    "build_ibkr_bridge_source_package",
 ]
 
 
