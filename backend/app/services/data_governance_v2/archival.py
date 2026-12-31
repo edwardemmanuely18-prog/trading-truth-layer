@@ -23,6 +23,7 @@ from app.services.artifact_integrity_v2.inventory import (
     inventory_workspace_objects,
 )
 from app.services.artifact_integrity_v2.registration import ProducerArtifactRegistration
+from app.services.data_governance_v2.adapter_registry import get_adapter_contract_definition
 
 
 class ArchiveNotFound(LookupError):
@@ -112,7 +113,7 @@ def _source_binding(
         raise ArchiveNotReady("The source relation is not part of the platform-controlled Data Governance adapter contract.")
     row = db.execute(text("""
         SELECT
-          e.evaluation_id,e.evaluation_sha256,e.record_status,e.retention_mode,
+          e.evaluation_id,e.evaluation_sha256,e.version_number,e.record_status,e.retention_mode,
           e.expires_at,e.evaluated_at,e.record_type_code,e.source_relation,e.source_record_key,
           c.evaluation_id AS current_evaluation_id,c.record_status AS current_record_status,
           a.artifact_id,a.artifact_version,a.producer_domain,a.producer_kind,
@@ -126,6 +127,7 @@ def _source_binding(
          AND c.source_relation=e.source_relation
          AND c.source_record_key=e.source_record_key
          AND c.evaluation_id=e.evaluation_id
+         AND c.evaluation_sha256=e.evaluation_sha256
         JOIN public.ttl_artifact_integrity_records_v2 a
           ON a.workspace_id=e.workspace_id
          AND a.artifact_id=:artifact_id
@@ -366,6 +368,12 @@ def create_record_archive(
             raise ArchiveConflict("The existing archive identity is bound to different immutable source material or rationale.")
 
     if archive["archive_status"] == "PREPARING":
+        # Re-evaluate the authoritative hold register on every retry, immediately
+        # before immutable manifest creation; DB update trigger repeats this guard.
+        _assert_no_hold(
+            db, workspace_id=workspace_id, record_type_code=code,
+            source_relation=relation, source_record_key=record_key,
+        )
         manifest_payload = {
             "schema": "ttl.dg09.record-archive-manifest",
             "schema_version": 1,
