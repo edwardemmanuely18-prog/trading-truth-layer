@@ -1789,6 +1789,9 @@ class ClaimMaterializationService:
                 ClaimType.COMPLIANCE,
                 ClaimType.INTEGRITY,
                 ClaimType.DUE_DILIGENCE,
+                # Trust Intelligence retains its source Registry envelope
+                # through cross-pillar synthesis and historical projection.
+                ClaimType.TRUST_INTELLIGENCE,
             }
         )
         if (
@@ -1796,9 +1799,11 @@ class ClaimMaterializationService:
             and isinstance(registry_context, dict)
         ):
             # The background worker does not return the raw flat compatibility
-            # list. Compliance is excluded because its account-context overlay
-            # reads that surface after eligibility. Integrity is excluded because
-            # its semantic engine projection intentionally consumes raw evidence.
+            # list for claim types whose later stages consume only eligibility
+            # projections. Compliance needs the raw list for its account-context
+            # overlay; Integrity needs raw semantic evidence; Due Diligence needs
+            # native/wrapper identity processing; Trust Intelligence retains its
+            # Registry envelope through cross-pillar synthesis and historical work.
             registry_context["records"] = ()
         eligibility = self._resolve_evidence_eligibility_for_claim(
             claim=claim,
