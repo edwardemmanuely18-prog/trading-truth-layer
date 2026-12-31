@@ -25,6 +25,7 @@ from decimal import Decimal
 from enum import Enum
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -35,6 +36,8 @@ from ttl_ibkr_bridge_security import get_secure_keyring
 LOG = logging.getLogger("ttl_ibkr_bridge")
 PROTOCOL_VERSION = "1.0"
 BRIDGE_VERSION = "1.2.0"
+BRIDGE_ENDPOINT_HOST = "www.tradingtruthlayer.com"
+BRIDGE_ENDPOINT_PATH = "/api/evidence-acquisition/ibkr-bridge"
 HEARTBEAT_SECONDS = 15
 POLL_RETRY_SECONDS = 2
 
@@ -130,8 +133,24 @@ def load_config(path: Path | None = None) -> dict[str, Any]:
     endpoint = data["bridge_endpoint"].strip()
     if len(token) < 32:
         raise BridgeConfigurationError("The bridge pairing credential is invalid.")
-    if not endpoint.startswith("https://"):
-        raise BridgeConfigurationError("The TTL bridge endpoint must use HTTPS.")
+    try:
+        endpoint_parts = urlsplit(endpoint)
+        endpoint_port = endpoint_parts.port
+    except ValueError as exc:
+        raise BridgeConfigurationError("The TTL bridge endpoint is invalid.") from exc
+    if (
+        endpoint_parts.scheme != "https"
+        or endpoint_parts.hostname != BRIDGE_ENDPOINT_HOST
+        or endpoint_parts.path != BRIDGE_ENDPOINT_PATH
+        or endpoint_parts.username is not None
+        or endpoint_parts.password is not None
+        or endpoint_port not in (None, 443)
+        or endpoint_parts.query
+        or endpoint_parts.fragment
+    ):
+        raise BridgeConfigurationError(
+            "The TTL bridge endpoint must be the official Trading Truth Layer HTTPS bridge URL."
+        )
 
     try:
         workspace_id = int(data["workspace_id"])
@@ -212,6 +231,12 @@ class TTLIBKRBridge:
 
         if not isinstance(result, dict):
             raise BridgeTransportError("TTL returned an invalid bridge response.")
+        if str(result.get("protocol_version") or "") != PROTOCOL_VERSION:
+            raise BridgeTransportError("TTL returned an unsupported bridge protocol version.")
+        if str(result.get("request_id") or "") != body["request_id"]:
+            raise BridgeTransportError("TTL returned a response for a different bridge request.")
+        if str(result.get("operation") or "").strip().lower() != operation:
+            raise BridgeTransportError("TTL returned a response for a different bridge operation.")
         if not result.get("ok"):
             error = result.get("error") or {}
             raise BridgeTransportError(str(error.get("message") or "TTL rejected the bridge request."))
