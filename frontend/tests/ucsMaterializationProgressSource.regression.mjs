@@ -43,6 +43,16 @@ assert.match(
   "the paint barrier must await the second animation frame",
 );
 assert(request < unlockRef, "lock must remain held until request/polling completes");
+
+assert.match(handler, /expiredMaterializationLease\(statusMetadata\)/, "durable expired leases must trigger a recovery attempt");
+assert.match(handler, /maximumExpiredLeaseRecoveries = 2/, "automatic recovery attempts must be bounded");
+assert.match(handler, /api\.materializeUcsV2Claim\([\s\S]*?recoveryKey/s, "recovery must resubmit the same semantic materialization request");
+assert.match(handler, /setTimeout\(resolve, 1000\)/, "status polling must be bounded to one-second intervals");
+assert.match(
+  helper,
+  /export function expiredMaterializationLease\([\s\S]*?lease_expires_at[\s\S]*?expiryMs > nowMs/s,
+  "lease recovery must require a valid timestamp that has actually expired",
+);
 assert.match(handler, /setMaterializationProgress\(\{\s*\.\.\.optimisticProgress,\s*\.\.\.queued/s, "server acknowledgement must replace the optimistic progress fields");
 assert.match(handler, /getUcsV2MaterializationStatus\(/, "existing server status polling must remain");
 assert.match(handler, /normalizedStatus === "FAILED"/, "failure handling must remain");
