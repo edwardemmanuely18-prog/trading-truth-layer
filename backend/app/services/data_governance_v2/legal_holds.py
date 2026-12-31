@@ -14,6 +14,10 @@ def _digest(value: dict[str, Any]) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str).encode()).hexdigest()
 
 def _event(db: Session, *, workspace_id: int, hold_id: str, actor_user_id: int, event_type: str, payload: dict[str, Any]) -> dict[str, Any]:
+    # Serialize every append on the parent hold row, including the first event.
+    parent = db.execute(text("SELECT hold_id FROM public.ttl_dg_legal_holds_v2 WHERE workspace_id=:w AND hold_id=:h FOR UPDATE"), {"w": workspace_id, "h": UUID(hold_id)}).first()
+    if parent is None:
+        raise LegalHoldNotFound("Legal hold was not found in this workspace.")
     last = db.execute(text("""SELECT sequence_number,event_sha256 FROM public.ttl_dg_legal_hold_events_v2
       WHERE workspace_id=:w AND hold_id=:h ORDER BY sequence_number DESC LIMIT 1 FOR UPDATE"""),
       {"w":workspace_id,"h":UUID(hold_id)}).mappings().first()
