@@ -19,6 +19,7 @@ from app.services.claim_operations_v2.snapshot_revision_repository import (
     resolve_current_snapshot,
     record_lifecycle_transition,
     load_snapshot_request,
+    _latest_snapshot_revision_identity,
 )
 
 
@@ -741,3 +742,47 @@ def test_stale_worker_cannot_append_revision_after_lease_recovery():
     finally:
         db.close()
         engine.dispose()
+
+
+
+def test_latest_snapshot_revision_identity_does_not_select_jsonb_payloads():
+    class FakeQuery:
+        def __init__(self, selected):
+            self.selected = selected
+            self.limit_value = None
+            self.result = (4, "revision-previous", "ucs-v2r:50:1:revision-previous")
+
+        def filter(self, *criteria):
+            return self
+
+        def order_by(self, *ordering):
+            return self
+
+        def limit(self, value):
+            self.limit_value = value
+            return self
+
+        def first(self):
+            return self.result
+
+    class FakeDB:
+        def query(self, *selected):
+            self.selected = selected
+            self.query_object = FakeQuery(selected)
+            return self.query_object
+
+    db = FakeDB()
+    result = _latest_snapshot_revision_identity(
+        db,
+        workspace_id=1,
+        claim_id=50,
+        version_number=1,
+    )
+
+    assert result == (4, "revision-previous", "ucs-v2r:50:1:revision-previous")
+    assert db.query_object.limit_value == 1
+    selected_keys = {getattr(column, "key", None) for column in db.selected}
+    assert selected_keys == {"revision_number", "snapshot_revision_id", "composite_snapshot_id"}
+    assert "bundle_json" not in selected_keys
+    assert "trust_projection_json" not in selected_keys
+    assert "public_claim_directory_projection_json" not in selected_keys
