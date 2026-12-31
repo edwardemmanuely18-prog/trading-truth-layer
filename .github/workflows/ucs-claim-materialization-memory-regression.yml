@@ -10,7 +10,9 @@ on:
       - "backend/app/services/claim_operations_v2/materialization_worker.py"
       - "backend/app/services/claim_operations_v2/snapshot_revision_repository.py"
       - "backend/app/services/claim_operations_v2/claim_service.py"
+      - "backend/app/services/claim_operations_v2/memory_telemetry.py"
       - "backend/app/api/routes/claim_operations_v2.py"
+      - "backend/app/main.py"
       - "backend/app/api/deps.py"
       - "backend/app/core/db.py"
       - "backend/app/core/config.py"
@@ -70,7 +72,9 @@ jobs:
             app/services/claim_operations_v2/materialization_worker.py \
             app/services/claim_operations_v2/snapshot_revision_repository.py \
             app/services/claim_operations_v2/claim_service.py \
+            app/services/claim_operations_v2/memory_telemetry.py \
             app/api/routes/claim_operations_v2.py \
+            app/main.py \
             app/api/deps.py \
             app/core/db.py \
             app/core/config.py \
