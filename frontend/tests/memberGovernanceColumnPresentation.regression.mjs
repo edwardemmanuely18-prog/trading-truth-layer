@@ -54,6 +54,15 @@ assert.match(
 );
 assert.match(membersSource, /{selectedMember && canManage \?/);
 
+// The effective owner authorization is supplied by canonical baseline resolution,
+// while the member's immutable owner base-access matrix remains protected.
+assert.match(membersSource, /const selectedMemberHasImmutableOwnerBaseline = Boolean\(/);
+assert.match(membersSource, /\["workspace_owner_v1", "workspace_owner_v2", "customer_pre_subscription_v2"\]/);
+assert.match(membersSource, /The canonical Workspace Owner access baseline is immutable/);
+assert.match(membersSource, /disabled=\{selectedMemberHasImmutableOwnerBaseline \|\| editAccessSubmitting/);
+assert.match(membersSource, /!editElevatedActions\.includes\(editElevatedAction\)/);
+assert.match(membersSource, /selectedMemberHasImmutableOwnerBaseline &&/);
+
 // Invitation proposals remain a separate, lower-risk workflow.
 assert.match(membersSource, /const canProposeInvitations = Boolean\([\s\S]*?capabilities\?\.includes\("membership\.manage"\)/);
 assert.match(membersSource, /{canProposeInvitations && canInviteByPlan \?/);
