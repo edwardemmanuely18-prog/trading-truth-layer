@@ -100,7 +100,10 @@ function WorkspaceMembersPageContent() {
   const canManage = Boolean(
     workspaceAuthorization?.membership_status === "active" &&
     workspaceAuthorization?.capabilities?.includes("membership.manage") &&
-    workspaceAuthorization?.elevated_actions?.some(([domain, action]) => domain === "administration" && action === "administer")
+    (
+      workspaceAuthorization?.capabilities?.includes("membership.administer") ||
+      workspaceAuthorization?.elevated_actions?.some(([domain, action]) => domain === "administration" && action === "administer")
+    )
   );
   const inviteEntitlement = useWorkspacePageAccessV2(
     workspaceId ?? 0,
@@ -131,7 +134,7 @@ function WorkspaceMembersPageContent() {
       ? "Checking governance authority…"
       : !workspaceAuthorization?.capabilities?.includes("membership.manage")
         ? "Membership Manage is required."
-        : "Administration: Administer is required.";
+        : "Membership administration authority is required.";
 
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
