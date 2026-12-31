@@ -182,17 +182,37 @@ jobs:
               Sort-Object FullName -Descending |
               Select-Object -First 1
             if (-not $signTool) { throw "Windows SDK signtool.exe was not found." }
-            & $signTool.FullName sign /fd SHA256 /td SHA256 /tr http://timestamp.digicert.com /f $certificatePath /p $env:TTL_WINDOWS_SIGNING_CERTIFICATE_PASSWORD /d "Trading Truth Layer IBKR Bridge" /du "https://www.tradingtruthlayer.com" "dist/TTL_IBKR_Bridge.exe"
+            & $signTool.FullName sign /fd SHA256 /td SHA256 /tr https://timestamp.digicert.com /f $certificatePath /p $env:TTL_WINDOWS_SIGNING_CERTIFICATE_PASSWORD /d "Trading Truth Layer IBKR Bridge" /du "https://www.tradingtruthlayer.com" "dist/TTL_IBKR_Bridge.exe"
             if ($LASTEXITCODE -ne 0) { throw "Authenticode signing or timestamping failed." }
             $verificationOutput = & $signTool.FullName verify /pa /all /v "dist/TTL_IBKR_Bridge.exe" 2>&1
             $verificationExitCode = $LASTEXITCODE
             $verificationText = $verificationOutput -join [Environment]::NewLine
             if ($verificationExitCode -ne 0) { throw "Authenticode signature verification failed: $verificationText" }
             if ($verificationText -notmatch '(?i)timestamp') { throw "Authenticode verification did not report a trusted timestamp." }
-            if ($verificationText -notmatch [regex]::Escape($env:TTL_WINDOWS_SIGNING_PUBLISHER_SUBJECT)) {
-              throw "Verified signature publisher does not match the pinned publisher identity."
+            $authenticode = Get-AuthenticodeSignature -FilePath "dist/TTL_IBKR_Bridge.exe"
+            if ($authenticode.Status -ne [System.Management.Automation.SignatureStatus]::Valid) {
+              throw "Windows Authenticode reports the executable signature is not Valid: $($authenticode.StatusMessage)"
+            }
+            if (-not $authenticode.SignerCertificate) {
+              throw "The signed executable does not expose a signer certificate."
+            }
+            if ($authenticode.SignerCertificate.Subject -cne $env:TTL_WINDOWS_SIGNING_PUBLISHER_SUBJECT) {
+              throw "Verified executable publisher subject does not match the pinned publisher identity."
+            }
+            $verifiedThumbprint = ($authenticode.SignerCertificate.Thumbprint -replace '\s','').ToUpperInvariant()
+            $expectedThumbprint = ($env:TTL_WINDOWS_SIGNING_CERT_THUMBPRINT -replace '\s','').ToUpperInvariant()
+            if ($verifiedThumbprint -cne $expectedThumbprint) {
+              throw "Verified executable publisher certificate does not match the pinned thumbprint."
+            }
+            if (-not $authenticode.TimeStamperCertificate) {
+              throw "Windows Authenticode did not find a trusted timestamp signer."
+            }
+            if ($verificationText -notmatch '(?i)timestamp') {
+              throw "SignTool did not report a trusted Authenticode timestamp."
             }
             Write-Host $verificationText
+            Write-Host "Verified signer: $($authenticode.SignerCertificate.Subject)"
+            Write-Host "Verified timestamp signer: $($authenticode.TimeStamperCertificate.Subject)"
           }
           finally {
             Remove-Item $certificatePath -Force -ErrorAction SilentlyContinue
@@ -215,7 +235,7 @@ jobs:
             executable_sha256 = $digest
             publisher_subject = $env:TTL_WINDOWS_SIGNING_PUBLISHER_SUBJECT
             publisher_thumbprint = ($env:TTL_WINDOWS_SIGNING_CERT_THUMBPRINT -replace '\s','').ToUpperInvariant()
-            timestamp_authority = "http://timestamp.digicert.com"
+            timestamp_authority = "https://timestamp.digicert.com"
             timestamped = $true
             source_commit = $env:SOURCE_SHA
             release_tag = $env:RELEASE_TAG
