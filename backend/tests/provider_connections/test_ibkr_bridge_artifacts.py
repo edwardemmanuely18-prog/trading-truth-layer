@@ -280,7 +280,7 @@ def _source_repository(tmp_path: Path) -> Path:
     adapter_dir.mkdir(parents=True)
     (bridge_dir / "Start-TTL-IBKR-Bridge.ps1").write_text("param([switch]$CheckOnly)\n", encoding="utf-8")
     (bridge_dir / "ttl_ibkr_bridge.py").write_text("print('TTL IBKR Bridge 1.1.0')\n", encoding="utf-8")
-    (bridge_dir / "requirements.txt").write_text("httpx==0.28.1\nibapi==9.81.1.post1\n", encoding="utf-8")
+    (bridge_dir / "requirements.txt").write_text("httpx==0.28.1\n", encoding="utf-8")
     for package in (
         bridge_dir / "app" / "__init__.py",
         bridge_dir / "app" / "services" / "__init__.py",
