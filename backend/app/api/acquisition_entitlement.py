@@ -24,6 +24,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.services.evidence_acquisition.provider_identity import (
     normalize_engine_id,
+    ProviderIdentityError,
     resolve_provider_identity,
     TransportIdentity,
 )
@@ -137,7 +138,12 @@ def normalize_provider_code(value: Any, *, engine_key: Any = None) -> str:
     identity contract. New provider integrations must pass engine_key.
     """
     if engine_key is not None:
-        identity = resolve_provider_identity(value, engine_hint=engine_key)
+        try:
+            identity = resolve_provider_identity(value, engine_hint=engine_key)
+        except ProviderIdentityError:
+            # Reporting and IEC are outside this three-engine identity
+            # catalogue and retain their existing legacy provider aliases.
+            identity = None
         if identity is not None:
             if isinstance(identity, TransportIdentity):
                 # Retain established generic Gateway transport keys. They are
