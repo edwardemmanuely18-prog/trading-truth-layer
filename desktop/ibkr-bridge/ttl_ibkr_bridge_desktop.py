@@ -221,9 +221,14 @@ class TTLIBKRDesktopApp:
     def stop_bridge(self) -> None:
         if self.bridge is not None:
             self.bridge.stop()
-        self.status.set("Stopping bridge…")
-        self.stop_button.configure(state="disabled")
-        self.start_button.configure(state="normal")
+        if self.worker is not None and self.worker.is_alive():
+            self.status.set("Stopping bridge…")
+            self.stop_button.configure(state="disabled")
+            self.start_button.configure(state="disabled")
+        else:
+            self.status.set("Bridge stopped")
+            self.stop_button.configure(state="disabled")
+            self.start_button.configure(state="normal")
 
     def _drain_events(self) -> None:
         while True:
@@ -238,7 +243,7 @@ class TTLIBKRDesktopApp:
         if self.worker is not None and not self.worker.is_alive():
             self.start_button.configure(state="normal")
             self.stop_button.configure(state="disabled")
-            if self.status.get().startswith("Bridge running"):
+            if self.status.get().startswith(("Bridge running", "Stopping bridge")):
                 self.status.set("Bridge stopped")
         self.root.after(150, self._drain_events)
 
