@@ -12,7 +12,6 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-from ttl_ibkr_bridge import BridgeConfigurationError, TTLIBKRBridge, load_config
 from ttl_ibkr_bridge_paths import find_ibkr_python_client, get_profile_path
 from ttl_ibkr_bridge_security import get_secure_keyring
 
@@ -104,6 +103,7 @@ class TTLIBKRDesktopApp:
         ).pack(anchor="w", pady=(10, 0))
 
     def _refresh_profile_state(self) -> None:
+        from ttl_ibkr_bridge import BridgeConfigurationError, load_config
         profile = get_profile_path()
         if profile.is_file():
             try:
@@ -133,6 +133,7 @@ class TTLIBKRDesktopApp:
             self._import_profile(Path(selected), quiet=False)
 
     def _import_profile(self, source: Path, *, quiet: bool) -> None:
+        from ttl_ibkr_bridge import BridgeConfigurationError, load_config
         try:
             raw = json.loads(source.read_text(encoding="utf-8-sig"))
             if not isinstance(raw, dict):
@@ -193,6 +194,7 @@ class TTLIBKRDesktopApp:
                     messagebox.showwarning("Settings not saved", "The SDK path could not be saved.", parent=self.root)
 
     def start_bridge(self) -> None:
+        from ttl_ibkr_bridge import BridgeConfigurationError, TTLIBKRBridge, load_config
         if self.worker is not None and self.worker.is_alive():
             return
         try:
@@ -265,6 +267,7 @@ def main() -> int:
                 except OSError:
                     pass
             return 1
+    from ttl_ibkr_bridge import TTLIBKRBridge  # noqa: F401
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     root = tk.Tk()
     TTLIBKRDesktopApp(root, initial_config=args.config)
