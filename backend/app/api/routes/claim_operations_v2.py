@@ -15,7 +15,7 @@ from uuid import uuid4
 
 import traceback
 import threading
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait as wait_for_futures
 from datetime import datetime, timezone, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Header
@@ -69,6 +69,7 @@ from app.services.claim_operations_v2.snapshot_revision_repository import (
     reserve_snapshot_request,
     transition_snapshot_request,
     load_snapshot_request,
+    hash_idempotency_key,
     record_lifecycle_transition,
     lock_and_assert_claim_source_hash,
     assert_snapshot_request_lease,
@@ -178,8 +179,131 @@ def _reserve_durable_snapshot_request(
         raise HTTPException(status_code=409, detail={"code": "snapshot_request_rejected", "message": str(exc)}) from exc
 
 
-SNAPSHOT_REQUEST_LEASE_DURATION = timedelta(minutes=15)
-SNAPSHOT_REQUEST_HEARTBEAT_SECONDS = 300
+def _find_latest_reusable_materialization_request(
+    db: Session,
+    *,
+    workspace_id: int,
+    claim_id: int,
+    version_number: int,
+    claim_type: ClaimType,
+    source_claim_hash: str,
+    requested_by_user_id: int,
+    idempotency_key: str | None,
+):
+    """Reuse the latest incomplete request after a browser reload or process restart.
+
+    This is deliberately read/lock-only. It never rewrites request history or
+    snapshot data. The caller still has to revalidate entitlement, acquire a
+    fresh fenced lease, and run the complete materialization pipeline.
+    """
+    supplied_key = str(idempotency_key or "").strip()
+    if supplied_key:
+        key_hash = hash_idempotency_key(supplied_key)
+        matching_key_request = (
+            db.query(UCSClaimSnapshotRequest.id)
+            .filter(
+                UCSClaimSnapshotRequest.workspace_id == int(workspace_id),
+                UCSClaimSnapshotRequest.operation_code == "MATERIALIZE",
+                UCSClaimSnapshotRequest.idempotency_key_sha256 == key_hash,
+            )
+            .one_or_none()
+        )
+        # Let the normal reservation path validate/replay the supplied key,
+        # including rejecting a key already bound to another claim.
+        if matching_key_request is not None:
+            return None
+
+    latest_query = (
+        db.query(UCSClaimSnapshotRequest)
+        .filter(
+            UCSClaimSnapshotRequest.workspace_id == int(workspace_id),
+            UCSClaimSnapshotRequest.claim_id == int(claim_id),
+            UCSClaimSnapshotRequest.version_number == int(version_number),
+            UCSClaimSnapshotRequest.operation_code == "MATERIALIZE",
+            UCSClaimSnapshotRequest.status.in_(("QUEUED", "RUNNING")),
+        )
+        .order_by(
+            UCSClaimSnapshotRequest.requested_at.desc(),
+            UCSClaimSnapshotRequest.id.desc(),
+        )
+    )
+    lock = getattr(latest_query, "with_for_update", None)
+    latest = (lock() if callable(lock) else latest_query).first()
+    if latest is None or str(latest.status or "").upper() not in {"QUEUED", "RUNNING"}:
+        return None
+    if int(latest.requested_by_user_id or 0) != int(requested_by_user_id):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "materialization_request_already_owned",
+                "message": "An incomplete materialization was submitted by another workspace member. It was left untouched to prevent duplicate work.",
+            },
+        )
+
+    reservation = load_snapshot_request(
+        db,
+        workspace_id=int(workspace_id),
+        request_id=str(latest.id),
+    )
+    if reservation is None:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "materialization_recovery_request_unavailable",
+                "message": "The latest incomplete materialization request could not be safely resolved. No new request was created.",
+            },
+        )
+
+    if (
+        not reservation.source_claim_hash
+        or reservation.source_claim_hash.casefold() != str(source_claim_hash).strip().casefold()
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "snapshot_request_source_changed",
+                "message": "The latest incomplete materialization belongs to a different canonical claim source. It was left untouched; no replacement request was created.",
+            },
+        )
+
+    queued_event = (
+        db.query(UCSClaimSnapshotRequestEvent)
+        .filter(
+            UCSClaimSnapshotRequestEvent.request_id == str(latest.id),
+            UCSClaimSnapshotRequestEvent.event_type == "REQUEST_QUEUED",
+        )
+        .order_by(UCSClaimSnapshotRequestEvent.sequence_number.asc())
+        .first()
+    )
+    queued_payload = (
+        queued_event.event_payload_json
+        if queued_event is not None and isinstance(queued_event.event_payload_json, Mapping)
+        else None
+    )
+    semantic_request = (
+        queued_payload.get("semantic_request")
+        if isinstance(queued_payload, Mapping)
+        else None
+    )
+    stored_claim_type = (
+        str(semantic_request.get("claim_type") or "").strip().upper()
+        if isinstance(semantic_request, Mapping)
+        else ""
+    )
+    if stored_claim_type != claim_type.value:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "materialization_request_semantics_mismatch",
+                "message": "The latest incomplete materialization does not match the canonical claim type. It was left untouched; no replacement request was created.",
+            },
+        )
+
+    return reservation
+
+
+SNAPSHOT_REQUEST_LEASE_DURATION = timedelta(minutes=3)
+SNAPSHOT_REQUEST_HEARTBEAT_SECONDS = 30
 
 
 def _start_durable_snapshot_request(
@@ -409,6 +533,11 @@ def _durable_request_response_fields(db: Session, request: Any) -> dict[str, Any
         "snapshot_revision_id": str(request.snapshot_revision_id) if request.snapshot_revision_id else None,
         "snapshot_id": str(revision.composite_snapshot_id) if revision is not None else None,
         "durable_status": str(request.status),
+        "lease_expires_at": (
+            request.lease_expires_at.isoformat()
+            if request.lease_expires_at is not None
+            else None
+        ),
     }
 
 
@@ -446,10 +575,69 @@ _UCS_HEAVY_OPERATION_EXECUTOR = ThreadPoolExecutor(
 )
 _MATERIALIZATION_EXECUTOR = _UCS_HEAVY_OPERATION_EXECUTOR
 _LIFECYCLE_EXECUTOR = _UCS_HEAVY_OPERATION_EXECUTOR
+_MATERIALIZATION_FUTURES: set[Any] = set()
+_MATERIALIZATION_FUTURES_LOCK = threading.Lock()
+_MATERIALIZATION_EXECUTOR_DRAINING = False
 _MATERIALIZATION_PROGRESS: dict[str, dict[str, Any]] = {}
 _MATERIALIZATION_PROGRESS_LOCK = threading.Lock()
 _LIFECYCLE_PROGRESS: dict[str, dict[str, Any]] = {}
 _LIFECYCLE_PROGRESS_LOCK = threading.Lock()
+
+
+def submit_materialization_operation(**kwargs: Any):
+    """Submit one materialization unless the API process is draining for shutdown."""
+    global _MATERIALIZATION_EXECUTOR_DRAINING
+    with _MATERIALIZATION_FUTURES_LOCK:
+        if _MATERIALIZATION_EXECUTOR_DRAINING:
+            raise RuntimeError("MATERIALIZATION_EXECUTOR_DRAINING")
+        future = _MATERIALIZATION_EXECUTOR.submit(_run_materialization_operation, **kwargs)
+        _MATERIALIZATION_FUTURES.add(future)
+
+    def discard_completed(done_future) -> None:
+        with _MATERIALIZATION_FUTURES_LOCK:
+            _MATERIALIZATION_FUTURES.discard(done_future)
+
+    future.add_done_callback(discard_completed)
+    return future
+
+
+def drain_materialization_executor(timeout_seconds: int = 25) -> int:
+    """Stop admitting new in-process jobs and give durable work a bounded shutdown window.
+
+    Requests that do not finish in the window are deliberately left in the durable
+    request ledger with their existing lease. A later authorized retry can reclaim
+    the exact same request after lease expiry; this function never mutates request,
+    snapshot, certificate, or evidence rows.
+    """
+    global _MATERIALIZATION_EXECUTOR_DRAINING
+    with _MATERIALIZATION_FUTURES_LOCK:
+        _MATERIALIZATION_EXECUTOR_DRAINING = True
+        pending_futures = tuple(_MATERIALIZATION_FUTURES)
+
+    if not pending_futures:
+        print("[UCS DEBUG][SHUTDOWN][MATERIALIZATION_DRAINED] {'pending': 0}", flush=True)
+        return 0
+
+    timeout = max(0.0, min(float(timeout_seconds), 300.0))
+    _done, pending = wait_for_futures(pending_futures, timeout=timeout)
+    pending_count = len(pending)
+    if pending_count:
+        print(
+            "[UCS DEBUG][SHUTDOWN][MATERIALIZATION_DRAIN_TIMEOUT]",
+            {
+                "pending": pending_count,
+                "timeout_seconds": timeout,
+                "recovery": "durable request retained; retry after lease expiry",
+            },
+            flush=True,
+        )
+    else:
+        print(
+            "[UCS DEBUG][SHUTDOWN][MATERIALIZATION_DRAINED]",
+            {"pending": 0, "waited_seconds": timeout},
+            flush=True,
+        )
+    return pending_count
 
 
 @dataclass
@@ -2980,19 +3168,49 @@ def materialize_ucs_claim(
 
     canonical_version = claim.specification.identity.version_number
     source_hash = _claim_source_hash(claim)
-    reservation = _reserve_durable_snapshot_request(
+    reservation = _find_latest_reusable_materialization_request(
         db,
         workspace_id=workspace_id,
         claim_id=claim_id,
         version_number=canonical_version,
-        operation_code="MATERIALIZE",
+        claim_type=claim.specification.claim_type,
+        source_claim_hash=source_hash,
+        requested_by_user_id=access.user_id,
         idempotency_key=idempotency_key,
-        semantic_request={
-            "source_claim_hash": source_hash,
-            "claim_type": claim.specification.claim_type.value,
-        },
-        actor_user_id=access.user_id,
     )
+    if reservation is not None:
+        print(
+            "[UCS DEBUG][MATERIALIZE][REUSING_INCOMPLETE_REQUEST]",
+            {
+                "workspace_id": workspace_id,
+                "claim_id": claim_id,
+                "version_number": canonical_version,
+                "request_id": reservation.request_id,
+                "operation_id": reservation.operation_id,
+                "prior_status": reservation.status,
+                "prior_attempt_count": reservation.attempt_count,
+                "lease_expires_at": (
+                    reservation.lease_expires_at.isoformat()
+                    if reservation.lease_expires_at is not None
+                    else None
+                ),
+            },
+            flush=True,
+        )
+    else:
+        reservation = _reserve_durable_snapshot_request(
+            db,
+            workspace_id=workspace_id,
+            claim_id=claim_id,
+            version_number=canonical_version,
+            operation_code="MATERIALIZE",
+            idempotency_key=idempotency_key,
+            semantic_request={
+                "source_claim_hash": source_hash,
+                "claim_type": claim.specification.claim_type.value,
+            },
+            actor_user_id=access.user_id,
+        )
     if reservation.status == "COMPLETED":
         revision = db.query(UCSClaimSnapshotRevision).filter(
             UCSClaimSnapshotRevision.snapshot_revision_id == reservation.snapshot_revision_id,
@@ -3026,7 +3244,13 @@ def materialize_ucs_claim(
             "status": "RUNNING", "operation_id": reservation.operation_id,
             "progress_percent": 1, "stage": "Running", "stage_index": 1, "stage_count": 13,
             "message": "The durable materialization request is already owned by an active worker lease.",
-            "metadata": {"request_id": reservation.request_id},
+            "metadata": {
+                **_durable_request_response_fields(db, db.query(UCSClaimSnapshotRequest).filter(
+                    UCSClaimSnapshotRequest.id == reservation.request_id,
+                    UCSClaimSnapshotRequest.workspace_id == workspace_id,
+                ).one()),
+                "request_id": reservation.request_id,
+            },
         })
     if async_materialization and bool(
         getattr(settings, "TTL_UCS_MATERIALIZATION_EXTERNAL_WORKER_ENABLED", False)
@@ -3058,6 +3282,10 @@ def materialize_ucs_claim(
             "message": "The durable request is queued for isolated materialization.",
             "started_at": _now_iso(),
             "metadata": {
+                **_durable_request_response_fields(db, db.query(UCSClaimSnapshotRequest).filter(
+                    UCSClaimSnapshotRequest.id == reservation.request_id,
+                    UCSClaimSnapshotRequest.workspace_id == workspace_id,
+                ).one()),
                 "request_id": reservation.request_id,
                 "execution_mode": "DEDICATED_WORKER",
             },
@@ -3082,7 +3310,13 @@ def materialize_ucs_claim(
             "status": "RUNNING", "operation_id": reservation.operation_id,
             "progress_percent": 1, "stage": "Running", "stage_index": 1, "stage_count": 13,
             "message": "The durable materialization request is owned by an active worker lease.",
-            "metadata": {"request_id": reservation.request_id},
+            "metadata": {
+                **_durable_request_response_fields(db, db.query(UCSClaimSnapshotRequest).filter(
+                    UCSClaimSnapshotRequest.id == reservation.request_id,
+                    UCSClaimSnapshotRequest.workspace_id == workspace_id,
+                ).one()),
+                "request_id": reservation.request_id,
+            },
         })
 
     materialization_started = perf_counter()
@@ -3116,31 +3350,49 @@ def materialize_ucs_claim(
                 "stage_count": 13,
                 "message": "Materialization has been queued.",
                 "started_at": _now_iso(),
-                "metadata": {"request_id": reservation.request_id},
+                "metadata": {
+                    **_durable_request_response_fields(db, db.query(UCSClaimSnapshotRequest).filter(
+                        UCSClaimSnapshotRequest.id == reservation.request_id,
+                        UCSClaimSnapshotRequest.workspace_id == workspace_id,
+                    ).one()),
+                    "request_id": reservation.request_id,
+                },
             }
             _set_materialization_progress(operation_id, queued)
 
             try:
-                _MATERIALIZATION_EXECUTOR.submit(
-                    _run_materialization_operation,
-                operation_id=operation_id,
-                revision_request_id=reservation.request_id,
-                source_claim_hash=source_hash,
-                lease_owner=lease_owner,
-                claim=claim,
-                workspace_id=workspace_id,
-                authorized_user_id=access.user_id,
-                claim_id=claim_id,
-                version_number=canonical_version,
-                claim_type=(
-                    claim.specification.claim_type
-                    if claim_type is None
-                    else claim_type
-                ),
+                submit_materialization_operation(
+                    operation_id=operation_id,
+                    revision_request_id=reservation.request_id,
+                    source_claim_hash=source_hash,
+                    lease_owner=lease_owner,
+                    claim=claim,
+                    workspace_id=workspace_id,
+                    authorized_user_id=access.user_id,
+                    claim_id=claim_id,
+                    version_number=canonical_version,
+                    claim_type=(
+                        claim.specification.claim_type
+                        if claim_type is None
+                        else claim_type
+                    ),
                     scope=claim.specification.scope,
                     slot_lease=getattr(_UCS_HEAVY_OPERATION_CONTEXT, "lease", None),
                 )
             except Exception as exc:
+                if isinstance(exc, RuntimeError) and str(exc) == "MATERIALIZATION_EXECUTOR_DRAINING":
+                    # The API process is being replaced. Do not mark accepted
+                    # work failed or create another request; leave the durable
+                    # RUNNING lease fenced until expiry, then the same request
+                    # can be reclaimed by the next authorized submission.
+                    db.rollback()
+                    raise HTTPException(
+                        status_code=503,
+                        detail={
+                            "code": "materialization_api_shutting_down",
+                            "message": "The API instance is shutting down. Your durable materialization request was preserved; retry the same operation after the service is available.",
+                        },
+                    ) from exc
                 _fail_durable_snapshot_request(
                     db,
                     workspace_id=workspace_id,
@@ -3495,6 +3747,58 @@ def get_ucs_claim_materialization_status(
         and int(progress.get("version_number", -1)) != version_number
     ):
         raise HTTPException(status_code=404, detail="Materialization operation not found.")
+
+    # Read the durable row once per status request. This is the source of truth
+    # for the current lease expiry after heartbeat renewals and process restarts.
+    durable_for_status = db.query(UCSClaimSnapshotRequest).filter(
+        UCSClaimSnapshotRequest.operation_id == operation_id,
+        UCSClaimSnapshotRequest.workspace_id == workspace_id,
+        UCSClaimSnapshotRequest.claim_id == claim_id,
+        UCSClaimSnapshotRequest.operation_code == "MATERIALIZE",
+    ).one_or_none()
+    if durable_for_status is None:
+        raise HTTPException(status_code=404, detail="Materialization operation not found.")
+    existing_metadata = progress.get("metadata")
+    if not isinstance(existing_metadata, Mapping):
+        existing_metadata = {}
+    durable_status = str(durable_for_status.status or "").upper()
+    progress = {
+        **progress,
+        "metadata": {
+            **dict(existing_metadata),
+            **_durable_request_response_fields(db, durable_for_status),
+        },
+    }
+    # The durable ledger is authoritative after an append/commit, including the
+    # narrow window where the process exits before its in-memory progress map
+    # can be marked terminal.
+    if durable_status == "COMPLETED":
+        progress.update({
+            "status": "COMPLETED",
+            "progress_percent": 100,
+            "phase": "completed",
+            "stage": "Materialization complete",
+            "stage_index": 13,
+            "stage_count": 13,
+            "message": "Materialization completed and the immutable snapshot revision is committed.",
+        })
+    elif durable_status == "FAILED":
+        progress.update({
+            "status": "FAILED",
+            "stage": "Materialization failed",
+            "message": durable_for_status.failure_code or progress.get("message") or "Materialization failed.",
+            "error": durable_for_status.failure_code or progress.get("error"),
+        })
+    elif durable_status == "QUEUED":
+        progress.update({
+            "status": "QUEUED",
+            "progress_percent": 0,
+            "phase": "queued",
+            "stage": "Queued",
+            "stage_index": 0,
+            "stage_count": 13,
+        })
+
     return _materialization_progress_response(progress)
 
 

@@ -1,5 +1,6 @@
 import {
   createImmediateUcsMaterializationProgress,
+  expiredMaterializationLease,
   waitForBrowserPaint,
 } from "../src/lib/ucsMaterializationProgress";
 
@@ -34,6 +35,27 @@ assertMatches(progress.message, /authoritative server progress/i, "initial messa
 
 console.log("PASS  optimistic materialization state contains canonical request identity");
 console.log("PASS  optimistic state does not invent a server operation identifier");
+
+assertEqual(
+  expiredMaterializationLease({ lease_expires_at: "2026-12-31T10:00:00Z" }, Date.parse("2026-12-31T10:01:00Z")),
+  "2026-12-31T10:00:00Z",
+  "expired durable lease is recoverable",
+);
+assertEqual(
+  expiredMaterializationLease({ lease_expires_at: "2026-12-31T10:02:00Z" }, Date.parse("2026-12-31T10:01:00Z")),
+  null,
+  "active durable lease must never be displaced",
+);
+assertEqual(
+  expiredMaterializationLease({}, Date.parse("2026-12-31T10:01:00Z")),
+  null,
+  "missing lease metadata must not trigger recovery",
+);
+assertEqual(
+  expiredMaterializationLease({ lease_expires_at: "not-a-date" }, Date.parse("2026-12-31T10:01:00Z")),
+  null,
+  "invalid lease metadata must not trigger recovery",
+);
 console.log("PASS  initial progress is explicitly zero and marked as request submission");
 
 

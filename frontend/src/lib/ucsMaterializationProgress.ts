@@ -52,3 +52,18 @@ export function waitForBrowserPaint(
     });
   });
 }
+
+/**
+ * Return the exact durable lease expiry when an operation can be safely
+ * reclaimed. Missing or invalid metadata is not evidence that a lease expired.
+ */
+export function expiredMaterializationLease(
+  metadata: Record<string, unknown> | null | undefined,
+  nowMs = Date.now(),
+): string | null {
+  const raw = metadata?.lease_expires_at;
+  if (typeof raw !== "string" || !raw.trim()) return null;
+  const expiryMs = Date.parse(raw);
+  if (!Number.isFinite(expiryMs) || expiryMs > nowMs) return null;
+  return raw;
+}

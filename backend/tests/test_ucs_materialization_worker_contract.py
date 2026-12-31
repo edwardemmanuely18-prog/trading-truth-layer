@@ -218,9 +218,94 @@ class UCSMaterializationWorkerContractTests(unittest.TestCase):
     def test_existing_local_executor_remains_default(self) -> None:
         api = read("backend/app/api/routes/claim_operations_v2.py")
         self.assertIn('getattr(settings, "TTL_UCS_MATERIALIZATION_EXTERNAL_WORKER_ENABLED", False)', api)
-        self.assertIn("_MATERIALIZATION_EXECUTOR.submit", api)
+        self.assertIn("submit_materialization_operation(", api)
+        self.assertIn("_MATERIALIZATION_EXECUTOR = _UCS_HEAVY_OPERATION_EXECUTOR", api)
         self.assertIn("retain_evidence_details=False", api)
 
+
+    def test_interrupted_materialization_reuses_same_durable_request(self) -> None:
+        api = read("backend/app/api/routes/claim_operations_v2.py")
+        start = api.index("def _find_latest_reusable_materialization_request(")
+        end = api.index("SNAPSHOT_REQUEST_LEASE_DURATION =", start)
+        recovery = api[start:end]
+        for token in (
+            "claim_id == int(claim_id)",
+            "version_number == int(version_number)",
+            'operation_code == "MATERIALIZE"',
+            'status.in_(("QUEUED", "RUNNING"))',
+            "int(latest.requested_by_user_id or 0) != int(requested_by_user_id)",
+            "reservation.source_claim_hash.casefold()",
+            'semantic_request.get("claim_type")',
+            "load_snapshot_request(",
+        ):
+            self.assertIn(token, recovery)
+        for forbidden in ("db.delete(", "db.add(", "transition_snapshot_request(", "append_snapshot_revision("):
+            self.assertNotIn(forbidden, recovery)
+        self.assertIn("_find_latest_reusable_materialization_request(", api)
+        self.assertIn("REUSING_INCOMPLETE_REQUEST", api)
+
+    def test_materialization_lease_is_short_and_renewed(self) -> None:
+        api = read("backend/app/api/routes/claim_operations_v2.py")
+        self.assertIn("SNAPSHOT_REQUEST_LEASE_DURATION = timedelta(minutes=3)", api)
+        self.assertIn("SNAPSHOT_REQUEST_HEARTBEAT_SECONDS = 30", api)
+        self.assertIn("renew_snapshot_request_lease(", api)
+        self.assertIn("_assert_snapshot_request_lease_owner(request, lease_owner=lease_owner)", read(
+            "backend/app/services/claim_operations_v2/snapshot_revision_repository.py"
+        ))
+
+    def test_api_shutdown_drains_tracked_materialization_jobs_without_database_mutations(self) -> None:
+        api = read("backend/app/api/routes/claim_operations_v2.py")
+        main = read("backend/app/main.py")
+        start = api.index("def drain_materialization_executor(")
+        end = api.index("@dataclass", start)
+        drain = api[start:end]
+        self.assertIn("_MATERIALIZATION_EXECUTOR_DRAINING = True", drain)
+        self.assertIn("wait_for_futures(", drain)
+        self.assertIn("durable request retained; retry after lease expiry", drain)
+        for forbidden in ("db.delete(", "db.add(", "transition_snapshot_request(", "append_snapshot_revision("):
+            self.assertNotIn(forbidden, drain)
+        self.assertIn("drain_materialization_executor(timeout_seconds=20)", main)
+        shutdown_start = main.index('@app.on_event("shutdown")')
+        self.assertLess(
+            main.index("drain_materialization_executor(timeout_seconds=20)"),
+            main.index("stop_embedded_billing_processor(app)", shutdown_start),
+        )
+
+    def test_local_executor_submission_is_tracked_and_rejected_during_shutdown(self) -> None:
+        api = read("backend/app/api/routes/claim_operations_v2.py")
+        start = api.index("def submit_materialization_operation(")
+        end = api.index("def drain_materialization_executor(", start)
+        submit = api[start:end]
+        self.assertIn("_MATERIALIZATION_EXECUTOR_DRAINING", submit)
+        self.assertIn("_MATERIALIZATION_FUTURES.add(future)", submit)
+        self.assertIn("future.add_done_callback(discard_completed)", submit)
+        self.assertIn("submit_materialization_operation(", api)
+        self.assertNotIn("_MATERIALIZATION_EXECUTOR.submit(\n                    _run_materialization_operation", api)
+
+    def test_shutdown_rejection_preserves_the_durable_running_request(self) -> None:
+        api = read("backend/app/api/routes/claim_operations_v2.py")
+        start = api.index("def materialize_ucs_claim(")
+        end = api.index("def get_ucs_claim_materialization_status(", start)
+        route = api[start:end]
+        draining = route.index('str(exc) == "MATERIALIZATION_EXECUTOR_DRAINING"')
+        failed_request = route.index("_fail_durable_snapshot_request(", draining)
+        preserved_path = route[draining:failed_request]
+        self.assertIn("db.rollback()", preserved_path)
+        self.assertIn('"code": "materialization_api_shutting_down"', preserved_path)
+        self.assertIn("durable materialization request was preserved", preserved_path)
+        self.assertNotIn("_fail_durable_snapshot_request(", preserved_path)
+
+    def test_status_exposes_current_durable_lease_expiry(self) -> None:
+        api = read("backend/app/api/routes/claim_operations_v2.py")
+        fields_start = api.index("def _durable_request_response_fields(")
+        fields_end = api.index("def _publish_claim_notification_best_effort(", fields_start)
+        fields = api[fields_start:fields_end]
+        self.assertIn('"lease_expires_at"', fields)
+        status_start = api.index("def get_ucs_claim_materialization_status(")
+        status_end = api.index('@router.get(\n    "/workspaces/{workspace_id}/claims/ucs"', status_start)
+        status = api[status_start:status_end]
+        self.assertIn("_durable_request_response_fields(db, durable_for_status)", status)
+        self.assertIn("_durable_request_response_fields(db, durable_for_status)", status)
 
 if __name__ == "__main__":
     unittest.main()

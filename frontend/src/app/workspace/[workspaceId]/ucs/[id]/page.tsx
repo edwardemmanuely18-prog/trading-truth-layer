@@ -13,7 +13,10 @@ import {
   type UCSClaimType,
   type UCSRequirementStatus,
 } from "@/lib/api";
-import { createImmediateUcsMaterializationProgress } from "@/lib/ucsMaterializationProgress";
+import {
+  createImmediateUcsMaterializationProgress,
+  expiredMaterializationLease,
+} from "@/lib/ucsMaterializationProgress";
 import { readV2SnapshotDisplayTimezone } from "@/components/claim-operations/v2WorkspaceTimezone";
 import { useWorkspaceTime } from "@/components/WorkspaceTimeProvider";
 import { formatWorkspaceDateOnly, formatWorkspaceDateTime } from "@/lib/workspace-time";
@@ -1006,8 +1009,10 @@ export default function InternalClaimViewPage() {
         status: String(queued.status ?? "QUEUED").toUpperCase(),
       });
 
-      const operationId = queued.operation_id;
+      let operationId = queued.operation_id;
       let snapshotRefreshed = false;
+      let expiredLeaseRecoveries = 0;
+      const maximumExpiredLeaseRecoveries = 2;
       if (!operationId) {
         throw new Error(
           "Materialization was accepted but no operation identifier was returned.",
@@ -1025,6 +1030,43 @@ export default function InternalClaimViewPage() {
         setMaterializationProgress(status);
 
         const normalizedStatus = String(status.status ?? "").toUpperCase();
+
+        const statusMetadata = status.metadata && typeof status.metadata === "object"
+          ? status.metadata as Record<string, unknown>
+          : null;
+        const expiredLease = normalizedStatus === "RUNNING"
+          ? expiredMaterializationLease(statusMetadata)
+          : null;
+
+        if (expiredLease && expiredLeaseRecoveries < maximumExpiredLeaseRecoveries) {
+          expiredLeaseRecoveries += 1;
+          const recoveryKey: string =
+            materializationIdempotencyKeyRef.current ?? globalThis.crypto.randomUUID();
+          materializationIdempotencyKeyRef.current = recoveryKey;
+          setMaterializationProgress({
+            ...status,
+            message: "The previous materialization process stopped. Recovering the existing request safely.",
+          });
+          const recovered = await api.materializeUcsV2Claim(
+            workspaceId,
+            claimId,
+            canonicalClaimType,
+            canonicalVersion,
+            true,
+            recoveryKey,
+          );
+          setMaterializationProgress(recovered);
+          if (recovered.operation_id) {
+            operationId = recovered.operation_id;
+          }
+          continue;
+        }
+
+        if (expiredLease && expiredLeaseRecoveries >= maximumExpiredLeaseRecoveries) {
+          throw new Error(
+            "The materialization worker stopped repeatedly. The durable request and previous snapshot were preserved; inspect Render logs before another retry.",
+          );
+        }
 
         const phase = String(status.stage ?? "").toLowerCase();
         const snapshotReady =
@@ -1054,7 +1096,7 @@ export default function InternalClaimViewPage() {
           );
         }
 
-        await new Promise((resolve) => setTimeout(resolve, 250));
+        await new Promise((resolve) => setTimeout(resolve, 1000));
       }
     } catch (error) {
       const message =

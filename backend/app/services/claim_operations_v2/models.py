@@ -7,13 +7,14 @@ from app.services.evidence_contract_v2.registry import CLAIM_ANALYTICAL_CONTRACT
 from .evidence_taxonomy import (
     EVIDENCE_TYPE_SEMANTIC_MAP,
     INSTITUTIONAL_RECORD_TYPE_SEMANTIC_MAP,
+    canonical_evidence_type,
     semantic_types_for_evidence_type,
 )
 from .source_metric_intelligence import SOURCE_METRIC_CLAIM_APPLICABILITY
 from .requirement_metric_alternative_policy import resolve_requirement_metric_keys
 from .claim_type_questions import CANONICAL_QUESTIONS_BY_CLAIM_TYPE
 
-CANONICAL_EVIDENCE_CONTRACT_VERSION = "UCS-V2-EVIDENCE-7"
+CANONICAL_EVIDENCE_CONTRACT_VERSION = "UCS-V2-EVIDENCE-8"
 
 class TrustLayer(str, Enum):
     LAYER_I_FOUNDATIONAL = "LAYER_I_FOUNDATIONAL"
@@ -620,6 +621,10 @@ def normalize_lifecycle_requirement_profile(
         return None
     normalized: list[EvidenceRequirement] = []
     iec_family = "INSTITUTIONAL_SOURCE_ADAPTER"
+    profile_claim_type = str(
+        getattr(getattr(profile, "claim_type", None), "value", getattr(profile, "claim_type", ""))
+        or ""
+    ).strip().upper()
     for index, raw_requirement in enumerate(tuple(getattr(profile, "requirements", ()) or ())):
         # Persisted JSON may retain a nested requirement mapping when the
         # generic hydrator encounters a legacy enum token. Reconstruct it here
@@ -644,6 +649,30 @@ def normalize_lifecycle_requirement_profile(
             pass
 
         changes: dict[str, Any] = {}
+        # Identity AUTHENTICATION is a provider-neutral acquisition fact.
+        # Provider OAuth (Desktop Trading Engine) and gateway handshake
+        # (Gateway Engine) are both legitimate sources. Keep the required
+        # lifecycle obligation intact; only normalize the permitted producer
+        # set for persisted Identity profiles created under older contracts.
+        if (
+            profile_claim_type == ClaimType.IDENTITY.value
+            and canonical_evidence_type(requirement.evidence_type) == "AUTHENTICATION"
+            and origin_token == EvidenceOrigin.ACQUISITION.value
+            and level_token == EvidenceRequirementLevel.REQUIRED.value
+        ):
+            permitted_engines = tuple(dict.fromkeys((
+                *(str(value).strip().upper() for value in (requirement.source_engines or ()) if str(value).strip()),
+                "DESKTOP_TRADING_ENGINE",
+                "GATEWAY_ENGINE",
+            )))
+            current_engines = tuple(
+                str(value).strip().upper()
+                for value in (requirement.source_engines or ())
+                if str(value).strip()
+            )
+            if current_engines != permitted_engines:
+                changes["source_engines"] = permitted_engines
+
         if new_level is not getattr(requirement, "level", None):
             changes["level"] = new_level
         if mode != str(getattr(requirement, "lifecycle_enforcement", "AUTO") or "AUTO").strip().upper():

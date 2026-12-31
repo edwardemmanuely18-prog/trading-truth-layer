@@ -517,11 +517,24 @@ class CTraderEnrollmentAdapter:
             )
             if binding is None:
                 raise ProviderEnrollmentError("finalization_incomplete", "The completed cTrader enrollment has no account binding.", http_status=503)
+            # Completed legacy enrollments may predate the canonical OAuth
+            # AUTHENTICATION projection. Re-run the idempotent reconciliation
+            # so the existing authorization becomes claim-eligible evidence.
+            authentication_evidence = (
+                provider_enrollment_service.reconcile_completed_enrollment_authentication_evidence(
+                    db,
+                    workspace_id=workspace_id,
+                    enrollment_id=enrollment_id,
+                    user_id=user_id,
+                )
+            )
+            db.flush()
             return {
                 "enrollment_id": row.id,
                 "provider_connection_id": binding.provider_connection_id,
                 "status": "completed",
                 "account_ref": binding.account_ref,
+                "authentication_evidence": authentication_evidence,
             }
         if row.status != "account_selected":
             raise ProviderEnrollmentError("account_selection_required", "Select a cTrader account before finalizing.")
