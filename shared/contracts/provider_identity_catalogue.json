@@ -1,0 +1,456 @@
+{
+  "schema_version": 1,
+  "contract_id": "ttl.provider-identity",
+  "contract_version": "1.0.0",
+  "canonical_engine_ids": [
+    "desktop_trading",
+    "gateway",
+    "financial"
+  ],
+  "engines": [
+    {
+      "engine_id": "desktop_trading",
+      "display_name": "Desktop Trading Engine",
+      "aliases": [
+        "desktop",
+        "desktop trading",
+        "desktop trading engine",
+        "desktop_engine",
+        "desktop_trading_engine"
+      ]
+    },
+    {
+      "engine_id": "gateway",
+      "display_name": "Gateway Engine",
+      "aliases": [
+        "gateway",
+        "gateway engine",
+        "gateway_engine",
+        "gateway_trading_engine"
+      ]
+    },
+    {
+      "engine_id": "financial",
+      "display_name": "Financial Engine",
+      "aliases": [
+        "financial",
+        "financial engine",
+        "financial_engine",
+        "financial_infrastructure_engine"
+      ]
+    }
+  ],
+  "providers": [
+    {
+      "provider_id": "mt4",
+      "display_name": "MetaTrader 4",
+      "engine_id": "desktop_trading",
+      "target": true,
+      "maturity": "validated_existing",
+      "pack": "desktop",
+      "aliases": [
+        "mt4",
+        "metatrader 4",
+        "metatrader4",
+        "metatrader_4"
+      ]
+    },
+    {
+      "provider_id": "mt5",
+      "display_name": "MetaTrader 5",
+      "engine_id": "desktop_trading",
+      "target": true,
+      "maturity": "validated_existing",
+      "pack": "desktop",
+      "aliases": [
+        "mt5",
+        "metatrader 5",
+        "metatrader5",
+        "metatrader_5"
+      ]
+    },
+    {
+      "provider_id": "ctrader",
+      "display_name": "cTrader",
+      "engine_id": "desktop_trading",
+      "target": true,
+      "maturity": "validated_existing",
+      "pack": "cloud_first",
+      "aliases": [
+        "ctrader",
+        "c trader",
+        "c-trader"
+      ]
+    },
+    {
+      "provider_id": "ninjatrader",
+      "display_name": "NinjaTrader",
+      "engine_id": "desktop_trading",
+      "target": true,
+      "maturity": "planned",
+      "pack": "desktop",
+      "aliases": [
+        "ninjatrader",
+        "ninja trader"
+      ]
+    },
+    {
+      "provider_id": "ibkr",
+      "display_name": "Interactive Brokers",
+      "engine_id": "gateway",
+      "target": true,
+      "maturity": "in_progress",
+      "pack": "gateway",
+      "aliases": [
+        "ibkr",
+        "interactive brokers",
+        "interactivebrokers",
+        "interactive brokers desktop",
+        "ibkr desktop",
+        "interactive brokers gateway",
+        "interactive_brokers",
+        "interactive_brokers_gateway",
+        "ibkr gateway",
+        "ibkr_gateway",
+        "tws",
+        "trader workstation",
+        "trader workstation tws"
+      ]
+    },
+    {
+      "provider_id": "match_trader",
+      "display_name": "Match-Trader",
+      "engine_id": "gateway",
+      "target": true,
+      "maturity": "planned",
+      "pack": "cloud_first",
+      "aliases": [
+        "match trader",
+        "match-trader",
+        "matchtrader",
+        "match_trader"
+      ]
+    },
+    {
+      "provider_id": "dxtrade",
+      "display_name": "DXtrade",
+      "engine_id": "gateway",
+      "target": true,
+      "maturity": "planned",
+      "pack": "cloud_first",
+      "aliases": [
+        "dxtrade",
+        "dx trade",
+        "dx_trade"
+      ]
+    },
+    {
+      "provider_id": "rithmic",
+      "display_name": "Rithmic",
+      "engine_id": "gateway",
+      "target": true,
+      "maturity": "planned",
+      "pack": "gateway_optional",
+      "aliases": [
+        "rithmic",
+        "r api plus",
+        "r api+"
+      ]
+    },
+    {
+      "provider_id": "cqg",
+      "display_name": "CQG",
+      "engine_id": "gateway",
+      "target": true,
+      "maturity": "planned",
+      "pack": "gateway_optional",
+      "aliases": [
+        "cqg",
+        "cqg api",
+        "cqg webapi",
+        "cqg client api"
+      ]
+    },
+    {
+      "provider_id": "trading_technologies",
+      "display_name": "Trading Technologies",
+      "engine_id": "gateway",
+      "target": true,
+      "maturity": "planned",
+      "pack": "gateway_optional",
+      "aliases": [
+        "trading technologies",
+        "tradingtechnologies",
+        "trading_technologies",
+        "tt"
+      ]
+    },
+    {
+      "provider_id": "addepar",
+      "display_name": "Addepar",
+      "engine_id": "financial",
+      "target": true,
+      "maturity": "planned",
+      "pack": "cloud_first",
+      "aliases": [
+        "addepar"
+      ]
+    },
+    {
+      "provider_id": "fundcount",
+      "display_name": "FundCount",
+      "engine_id": "financial",
+      "target": true,
+      "maturity": "planned",
+      "pack": "financial_optional",
+      "aliases": [
+        "fundcount",
+        "fund count",
+        "fund_count"
+      ]
+    },
+    {
+      "provider_id": "simcorp_one",
+      "display_name": "SimCorp One",
+      "engine_id": "financial",
+      "target": true,
+      "maturity": "planned",
+      "pack": "financial_optional",
+      "aliases": [
+        "simcorp one",
+        "simcorp_one",
+        "simcorp"
+      ]
+    },
+    {
+      "provider_id": "ss_c_geneva",
+      "display_name": "SS&C Geneva",
+      "engine_id": "financial",
+      "target": true,
+      "maturity": "planned",
+      "pack": "financial_optional",
+      "aliases": [
+        "ss&c geneva",
+        "ss c geneva",
+        "ssc geneva",
+        "ss_c_geneva",
+        "geneva"
+      ]
+    },
+    {
+      "provider_id": "bloomberg_aim",
+      "display_name": "Bloomberg AIM",
+      "engine_id": "financial",
+      "target": true,
+      "maturity": "planned",
+      "pack": "financial_optional",
+      "aliases": [
+        "bloomberg aim",
+        "bloomberg_aim",
+        "bloomberg aim"
+      ]
+    },
+    {
+      "provider_id": "motivewave",
+      "display_name": "MotiveWave",
+      "engine_id": "desktop_trading",
+      "target": false,
+      "maturity": "legacy_compatibility",
+      "pack": "desktop",
+      "aliases": [
+        "motivewave",
+        "motive wave"
+      ]
+    },
+    {
+      "provider_id": "multicharts",
+      "display_name": "MultiCharts",
+      "engine_id": "desktop_trading",
+      "target": false,
+      "maturity": "legacy_compatibility",
+      "pack": "desktop",
+      "aliases": [
+        "multicharts",
+        "multi charts",
+        "multi_charts"
+      ]
+    },
+    {
+      "provider_id": "quantower",
+      "display_name": "Quantower",
+      "engine_id": "desktop_trading",
+      "target": false,
+      "maturity": "legacy_compatibility",
+      "pack": "desktop",
+      "aliases": [
+        "quantower"
+      ]
+    },
+    {
+      "provider_id": "sierra_chart",
+      "display_name": "Sierra Chart",
+      "engine_id": "desktop_trading",
+      "target": false,
+      "maturity": "legacy_compatibility",
+      "pack": "desktop",
+      "aliases": [
+        "sierra chart",
+        "sierrachart",
+        "sierra_chart"
+      ]
+    },
+    {
+      "provider_id": "tradestation_desktop",
+      "display_name": "TradeStation (Desktop)",
+      "engine_id": "desktop_trading",
+      "target": false,
+      "maturity": "legacy_compatibility",
+      "pack": "desktop",
+      "aliases": [
+        "tradestation",
+        "trade station",
+        "tradestation desktop",
+        "trade station desktop"
+      ]
+    },
+    {
+      "provider_id": "trading_technologies_desktop_legacy",
+      "display_name": "Trading Technologies (legacy Desktop registration)",
+      "engine_id": "desktop_trading",
+      "target": false,
+      "maturity": "legacy_compatibility",
+      "pack": "desktop",
+      "aliases": [
+        "trading technologies",
+        "tradingtechnologies",
+        "trading_technologies",
+        "tt"
+      ]
+    },
+    {
+      "provider_id": "binance",
+      "display_name": "Binance",
+      "engine_id": "gateway",
+      "target": false,
+      "maturity": "legacy_compatibility",
+      "pack": "cloud_first",
+      "aliases": [
+        "binance",
+        "binance spot"
+      ]
+    },
+    {
+      "provider_id": "bybit",
+      "display_name": "Bybit",
+      "engine_id": "gateway",
+      "target": false,
+      "maturity": "legacy_compatibility",
+      "pack": "cloud_first",
+      "aliases": [
+        "bybit",
+        "bybit v5"
+      ]
+    },
+    {
+      "provider_id": "kraken",
+      "display_name": "Kraken",
+      "engine_id": "gateway",
+      "target": false,
+      "maturity": "legacy_compatibility",
+      "pack": "cloud_first",
+      "aliases": [
+        "kraken",
+        "kraken spot"
+      ]
+    },
+    {
+      "provider_id": "tradestation_gateway",
+      "display_name": "TradeStation (Gateway)",
+      "engine_id": "gateway",
+      "target": false,
+      "maturity": "legacy_compatibility",
+      "pack": "cloud_first",
+      "aliases": [
+        "tradestation",
+        "trade station",
+        "tradestation gateway",
+        "trade station gateway",
+        "tradestation api",
+        "trade station api"
+      ]
+    },
+    {
+      "provider_id": "swift",
+      "display_name": "SWIFT",
+      "engine_id": "financial",
+      "target": false,
+      "maturity": "existing_implementation",
+      "pack": "financial_optional",
+      "aliases": [
+        "swift",
+        "swift api"
+      ]
+    },
+    {
+      "provider_id": "bank",
+      "display_name": "Bank (legacy generic identity)",
+      "engine_id": "financial",
+      "target": false,
+      "maturity": "legacy_compatibility",
+      "pack": "financial_optional",
+      "aliases": [
+        "bank"
+      ]
+    }
+  ],
+  "transports": [
+    {
+      "transport_id": "fix",
+      "display_name": "FIX",
+      "engine_id": "gateway",
+      "aliases": [
+        "fix",
+        "fix protocol"
+      ]
+    },
+    {
+      "transport_id": "rest",
+      "display_name": "REST API",
+      "engine_id": "gateway",
+      "aliases": [
+        "rest",
+        "rest api",
+        "restful api"
+      ]
+    },
+    {
+      "transport_id": "websocket",
+      "display_name": "WebSocket API",
+      "engine_id": "gateway",
+      "aliases": [
+        "websocket",
+        "web socket",
+        "websocket api"
+      ]
+    },
+    {
+      "transport_id": "grpc",
+      "display_name": "gRPC",
+      "engine_id": "gateway",
+      "aliases": [
+        "grpc",
+        "grpc services"
+      ]
+    },
+    {
+      "transport_id": "openapi",
+      "display_name": "OpenAPI",
+      "engine_id": "gateway",
+      "aliases": [
+        "openapi",
+        "open api",
+        "openapi services"
+      ]
+    }
+  ]
+}
