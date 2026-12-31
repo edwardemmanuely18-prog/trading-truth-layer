@@ -224,6 +224,26 @@ class ClaimMaterializationMemoryReleaseTests(unittest.TestCase):
         self.assertNotIn("bucket.extend(tuple(values or ()))", source)
         self.assertNotIn("key: tuple(values) for key, values in normalized_evidence.items()", source)
 
+    def test_background_eligibility_releases_unmapped_payload_references_only_when_enabled(self) -> None:
+        materializer = MATERIALIZER_PATH.read_text(encoding="utf-8")
+        eligibility_path = (
+            BACKEND_ROOT
+            / "app"
+            / "services"
+            / "claim_operations_v2"
+            / "evidence_eligibility.py"
+        )
+        resolver = eligibility_path.read_text(encoding="utf-8")
+        self.assertIn("release_unmapped_evidence: bool = False", materializer)
+        self.assertIn("release_unmapped_evidence=release_unmapped_evidence", materializer)
+        self.assertIn("objects[index] = None", resolver)
+        self.assertIn("registry_context[\"evidence\"] = evidence_map", resolver)
+        self.assertIn("claim_evidence.setdefault(semantic_key, []).append(obj)", resolver)
+        self.assertIn("eligible.setdefault(semantic_key, []).append(obj)", resolver)
+        self.assertIn("excluded.setdefault(semantic_key, []).append(obj)", resolver)
+        self.assertIn("ClaimType.COMPLIANCE", materializer)
+        self.assertIn("ClaimType.INTEGRITY", materializer)
+
 
 if __name__ == "__main__":
     unittest.main()
