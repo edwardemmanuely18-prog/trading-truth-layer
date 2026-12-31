@@ -1318,10 +1318,11 @@ def _project_claim_registry_records(
         if dedupe_key:
             seen_canonical_ids.add(dedupe_key)
 
-        # Share one serialized row between the flat compatibility list and
-        # its canonical type bucket. A second top-level dictionary is
-        # unnecessary because these derived labels are additive on both views.
-        projected_record = serialized_record
+        # Keep the flat and grouped compatibility surfaces as separate
+        # top-level mappings: callers may annotate either view independently.
+        # Their nested canonical/provenance payloads remain shared, avoiding
+        # duplication of the larger evidence object graphs.
+        projected_record = dict(serialized_record)
         projected_record["registry_evidence_type"] = raw_evidence_type
         projected_record["semantic_evidence_type"] = semantic_evidence_type
         semantic_evidence_type_counts[semantic_evidence_type] = (
