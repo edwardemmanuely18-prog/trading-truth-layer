@@ -8,6 +8,7 @@ on:
       - feat/provider-connections-secure-workflow-upgrade-20261213
       - feat/mt5-native-ea-bridge-no-agent-20261228
       - fix/mt5-webrequest-origin-and-form
+      - feat/lpc-02a-canonical-provider-identity-20270101
     paths:
       - "frontend/src/app/workspace/**/provider-connections/**"
       - "frontend/src/components/provider-connections/**"
@@ -59,6 +60,7 @@ on:
   pull_request:
     branches:
       - main
+      - feat/ttl-local-provider-connector-architecture-20270101
     paths:
       - "backend/app/services/provider_connections/**"
       - "backend/app/core/config.py"
