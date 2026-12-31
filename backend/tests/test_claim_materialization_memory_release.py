@@ -4,6 +4,18 @@ import ast
 from pathlib import Path
 import unittest
 
+from app.services.claim_operations_v2.evidence_eligibility import (
+    ClaimEvidenceEligibilityResolver,
+)
+from app.services.claim_operations_v2.models import (
+    ClaimScope,
+    ClaimType,
+    EvidenceOrigin,
+    EvidenceRequirement,
+    EvidenceRequirementLevel,
+    EvidenceRole,
+)
+
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 MATERIALIZER_PATH = (
@@ -243,6 +255,101 @@ class ClaimMaterializationMemoryReleaseTests(unittest.TestCase):
         self.assertIn("excluded.setdefault(semantic_key, []).append(obj)", resolver)
         self.assertIn("ClaimType.COMPLIANCE", materializer)
         self.assertIn("ClaimType.INTEGRITY", materializer)
+
+
+    def test_compact_eligibility_keeps_identical_detail_counts_without_detail_rows(self) -> None:
+        requirement = EvidenceRequirement(
+            evidence_type="trade",
+            level=EvidenceRequirementLevel.REQUIRED,
+            role=EvidenceRole.PRIMARY,
+            origin=EvidenceOrigin.ACQUISITION,
+        )
+        evidence = {
+            "evidence_type": "TRADE",
+            "canonical_evidence_id": "trade-detail-1",
+            "trade_id": "trade-detail-1",
+            "symbol": "EURUSD",
+            "entry_price": 1.1,
+            "exit_price": 1.2,
+        }
+        full_rows, full_summary = ClaimEvidenceEligibilityResolver._map_evidence_details(
+            obj=evidence,
+            claim_type=ClaimType.TRADING,
+            evidence_type="TRADE",
+            matches=(requirement,),
+            custom_surface=None,
+            retain_detail_payloads=True,
+        )
+        compact_rows, compact_summary = ClaimEvidenceEligibilityResolver._map_evidence_details(
+            obj=evidence,
+            claim_type=ClaimType.TRADING,
+            evidence_type="TRADE",
+            matches=(requirement,),
+            custom_surface=None,
+            retain_detail_payloads=False,
+        )
+
+        self.assertTrue(full_rows)
+        self.assertEqual(compact_rows, ())
+        self.assertEqual(compact_summary, full_summary)
+        self.assertGreater(compact_summary["field_total"], 0)
+        self.assertEqual(
+            bool(compact_summary["contract_field_count"]),
+            True,
+        )
+
+    def test_background_eligibility_releases_only_unmapped_raw_registry_items(self) -> None:
+        requirement = EvidenceRequirement(
+            evidence_type="trade",
+            level=EvidenceRequirementLevel.REQUIRED,
+            role=EvidenceRole.PRIMARY,
+            origin=EvidenceOrigin.ACQUISITION,
+            source_engines=("DESKTOP_TRADING_ENGINE",),
+        )
+        resolver = ClaimEvidenceEligibilityResolver(
+            evidence_matrix={ClaimType.TRADING: (requirement,)},
+        )
+        matched = {
+            "canonical_evidence_id": "trade-retained-1",
+            "evidence_id": "trade-retained-1",
+            "evidence_type": "TRADE",
+            "origin": "ACQUISITION",
+            "source_engine": "DESKTOP_TRADING_ENGINE",
+            "workspace_id": 1,
+            "trade_id": "trade-retained-1",
+            "timestamp": "2026-10-12T10:00:00Z",
+            "symbol": "EURUSD",
+        }
+        unmapped = {
+            "canonical_evidence_id": "document-unmapped-1",
+            "evidence_id": "document-unmapped-1",
+            "evidence_type": "DOCUMENT",
+            "origin": "REGISTRY_DERIVED",
+            "workspace_id": 1,
+        }
+        registry_context = {
+            "evidence": {"trade": [matched, unmapped]},
+            "metadata": {},
+        }
+
+        result = resolver.resolve(
+            claim_type=ClaimType.TRADING,
+            scope=ClaimScope(),
+            registry_context=registry_context,
+            release_unmapped_evidence=True,
+            retain_detail_payloads=False,
+        )
+
+        normalized_trade_bucket = registry_context["evidence"]["trades"]
+        self.assertIs(normalized_trade_bucket[0], matched)
+        self.assertIsNone(normalized_trade_bucket[1])
+        self.assertEqual(result.counts["registered"], 2)
+        self.assertEqual(result.counts["mapped"], 1)
+        self.assertEqual(result.counts["eligible"], 1)
+        self.assertIn(matched, result.claim_evidence["trades"])
+        self.assertIn(matched, result.eligible_evidence["trades"])
+        self.assertEqual(len(result.records), 2)
+        self.assertEqual(result.records[0].metadata["detail_fields"], ())
 
 
 if __name__ == "__main__":
