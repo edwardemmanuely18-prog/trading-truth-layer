@@ -3570,6 +3570,16 @@ class ClaimMaterializationService:
                     snapshot_id=composite_id,
                 )
 
+        if not retain_evidence_details:
+            # Temporal Trust has finished consuming the canonical bundle. The
+            # background worker returns durable status/snapshot ID only, so
+            # release the in-memory bundle and observation projections before
+            # constructing the final result object.
+            bundle = None
+            change_observations = None
+            prior_bundle_for_change_observation = None
+            gc.collect()
+
         persistence_elapsed = perf_counter() - phase_started
         print("[UCS DEBUG][MATERIALIZE][PHASE_DONE]", {"phase": "persistence", "elapsed_seconds": round(persistence_elapsed, 6)}, flush=True)
         self._emit_progress(

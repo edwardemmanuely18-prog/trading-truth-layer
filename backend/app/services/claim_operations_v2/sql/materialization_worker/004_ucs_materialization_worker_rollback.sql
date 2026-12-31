@@ -19,7 +19,6 @@ BEGIN
 END;
 $rollback_guard$;
 
-REVOKE ALL ON FUNCTION public.ttl_ucs_materialization_next_request_v1() FROM ttl_app_runtime;
 DROP FUNCTION IF EXISTS public.ttl_ucs_materialization_next_request_v1();
 
 COMMIT;

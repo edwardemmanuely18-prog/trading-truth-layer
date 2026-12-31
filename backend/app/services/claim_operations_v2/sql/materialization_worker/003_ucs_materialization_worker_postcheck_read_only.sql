@@ -24,7 +24,17 @@ BEGIN
        OR pg_catalog.pg_get_userbyid(v_function.proowner) <> 'neondb_owner'
        OR NOT ('search_path=pg_catalog, public' = ANY(COALESCE(v_function.proconfig,ARRAY[]::text[])))
        OR NOT ('statement_timeout=5s' = ANY(COALESCE(v_function.proconfig,ARRAY[]::text[])))
-       OR pg_catalog.has_function_privilege('public','public.ttl_ucs_materialization_next_request_v1()','EXECUTE')
+       OR EXISTS (
+           SELECT 1
+             FROM pg_catalog.aclexplode(
+               COALESCE(
+                 v_function.proacl,
+                 pg_catalog.acldefault('f', v_function.proowner)
+               )
+             ) acl
+            WHERE acl.grantee = 0
+              AND acl.privilege_type = 'EXECUTE'
+       )
        OR NOT pg_catalog.has_function_privilege('ttl_app_runtime','public.ttl_ucs_materialization_next_request_v1()','EXECUTE')
        OR position('session_user <> ''ttl_app_runtime''' in pg_catalog.pg_get_functiondef(v_function.oid)) = 0
     THEN
@@ -38,7 +48,13 @@ SELECT p.oid::regprocedure AS function_signature,
        p.prosecdef AS security_definer,
        p.proconfig AS function_configuration,
        pg_catalog.has_function_privilege('ttl_app_runtime',p.oid,'EXECUTE') AS app_runtime_execute,
-       pg_catalog.has_function_privilege('public',p.oid,'EXECUTE') AS public_execute
+       EXISTS (
+           SELECT 1
+             FROM pg_catalog.aclexplode(
+               COALESCE(p.proacl,pg_catalog.acldefault('f',p.proowner))
+             ) acl
+            WHERE acl.grantee=0 AND acl.privilege_type='EXECUTE'
+       ) AS public_execute
   FROM pg_catalog.pg_proc p
  WHERE p.oid=pg_catalog.to_regprocedure(
    'public.ttl_ucs_materialization_next_request_v1()'

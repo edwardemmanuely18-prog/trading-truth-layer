@@ -23,6 +23,9 @@ class UCSMaterializationWorkerContractTests(unittest.TestCase):
         self.assertIn('"ucs_materialization_worker": ("ttl_app_runtime", 3, 0)', db)
         self.assertIn("def get_worker_db()", db)
         self.assertIn("verified_workspace_rls_scope", worker)
+        self.assertIn("_resolve_v2_workspace_authorization", worker)
+        self.assertIn("set_rls_user_context", worker)
+        self.assertIn('require_capability(access.context, "claims.manage")', worker)
         self.assertIn("_try_claim_durable_snapshot_request", worker)
         self.assertIn("db_factory=get_worker_db", worker)
 
@@ -35,9 +38,17 @@ class UCSMaterializationWorkerContractTests(unittest.TestCase):
         self.assertIn("session_user <> 'ttl_app_runtime'", sql)
         self.assertIn("FOR UPDATE OF r SKIP LOCKED", sql)
         self.assertIn("r.operation_code = 'MATERIALIZE'", sql)
+        self.assertIn("m.membership_status = 'active'", sql)
+        self.assertIn("u.email_verified IS TRUE", sql)
         self.assertIn("r.lease_expires_at <= pg_catalog.clock_timestamp()", sql)
         self.assertIn("REVOKE ALL ON FUNCTION", sql)
         self.assertIn("GRANT EXECUTE", sql)
+        postcheck = read(
+            "backend/app/services/claim_operations_v2/sql/materialization_worker/"
+            "003_ucs_materialization_worker_postcheck_read_only.sql"
+        )
+        self.assertIn("pg_catalog.aclexplode", postcheck)
+        self.assertIn("acl.grantee = 0", postcheck)
 
     def test_compaction_drops_only_detail_graphs(self) -> None:
         eligibility = read("backend/app/services/claim_operations_v2/evidence_eligibility.py")
@@ -56,6 +67,48 @@ class UCSMaterializationWorkerContractTests(unittest.TestCase):
         self.assertIn("_assert_snapshot_request_lease_owner(request, lease_owner=lease_owner)", repository)
         self.assertIn('event_type="REQUEST_PROGRESS"', repository)
         self.assertIn('event_type == "REQUEST_PROGRESS"', api)
+
+    def test_1152_registry_detail_objects_are_released_without_changing_decisions(self) -> None:
+        from app.services.claim_operations_v2.evidence_eligibility import (
+            ClaimEvidenceEligibilityResult,
+        )
+
+        records = tuple({"evidence_id": index} for index in range(1152))
+        requirements = (object(), object())
+        matched = ("TRADES",)
+        missing = ("ORDERS",)
+        counts = {
+            "registered": 1152,
+            "mapped": 1152,
+            "eligible": 800,
+            "excluded": 352,
+        }
+        metadata = {"resolver_version": "test-fixture"}
+        result = ClaimEvidenceEligibilityResult(
+            claim_type=object(),
+            scope=object(),
+            records=records,
+            eligible_evidence={"TRADES": records[:800]},
+            excluded_evidence={"ORDERS": records[800:]},
+            requirements=requirements,
+            matched_requirement_keys=matched,
+            missing_required_requirements=missing,
+            counts=counts,
+            metadata=metadata,
+            claim_evidence={"TRADES": records},
+        )
+
+        compact = result.without_detail_payloads()
+
+        self.assertEqual(compact.records, ())
+        self.assertEqual(compact.eligible_evidence, {})
+        self.assertEqual(compact.excluded_evidence, {})
+        self.assertEqual(compact.claim_evidence, {})
+        self.assertIs(compact.requirements, requirements)
+        self.assertIs(compact.matched_requirement_keys, matched)
+        self.assertIs(compact.missing_required_requirements, missing)
+        self.assertIs(compact.counts, counts)
+        self.assertIs(compact.metadata, metadata)
 
     def test_existing_local_executor_remains_default(self) -> None:
         api = read("backend/app/api/routes/claim_operations_v2.py")

@@ -36,7 +36,17 @@ BEGIN
 END;
 $apply_guard$;
 
-CREATE OR REPLACE FUNCTION public.ttl_ucs_materialization_next_request_v1()
+DO $function_guard$
+BEGIN
+    IF pg_catalog.to_regprocedure(
+        'public.ttl_ucs_materialization_next_request_v1()'
+    ) IS NOT NULL THEN
+        RAISE EXCEPTION 'UCS_MATERIALIZATION_WORKER_LOCATOR_ALREADY_EXISTS';
+    END IF;
+END;
+$function_guard$;
+
+CREATE FUNCTION public.ttl_ucs_materialization_next_request_v1()
 RETURNS TABLE (
     request_id uuid,
     workspace_id integer,
@@ -65,6 +75,19 @@ BEGIN
       FROM public.ucs_claim_snapshot_requests AS r
      WHERE r.operation_code = 'MATERIALIZE'
        AND r.requested_by_user_id IS NOT NULL
+       AND EXISTS (
+           SELECT 1
+             FROM public.users AS u
+            WHERE u.id = r.requested_by_user_id
+              AND u.email_verified IS TRUE
+       )
+       AND EXISTS (
+           SELECT 1
+             FROM public.workspace_memberships AS m
+            WHERE m.workspace_id = r.workspace_id
+              AND m.user_id = r.requested_by_user_id
+              AND m.membership_status = 'active'
+       )
        AND (
            r.status = 'QUEUED'
            OR (

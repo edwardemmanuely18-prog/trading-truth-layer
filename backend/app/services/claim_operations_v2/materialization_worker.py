@@ -4,11 +4,13 @@ import logging
 import signal
 import threading
 from contextlib import ExitStack
+from types import SimpleNamespace
 from typing import Any
 
 from sqlalchemy import text
 
 from app.api.deps import get_ucs_service
+from app.api.authorization_v2_deps import _resolve_v2_workspace_authorization
 from app.api.routes.claim_operations_v2 import (
     _fail_durable_snapshot_request,
     _require_claim_operation_entitlements,
@@ -17,9 +19,13 @@ from app.api.routes.claim_operations_v2 import (
 )
 from app.core.config import settings
 from app.core.db import engine, get_worker_db
-from app.core.rls_context import set_rls_workspace_context, verified_workspace_rls_scope
+from app.core.rls_context import context_values, set_rls_user_context, verified_workspace_rls_scope
 from app.models.ucs_claim_snapshot_revision import UCSClaimSnapshotRequest
-from app.services.claim_operations_v2.snapshot_revision_repository import load_snapshot_request
+from app.models.user import User
+from app.services.claim_operations_v2.snapshot_revision_repository import (
+    load_snapshot_request,
+    transition_snapshot_request,
+)
 
 logger = logging.getLogger(__name__)
 _STOP_REQUESTED = threading.Event()
@@ -81,7 +87,28 @@ def _claim_next_request() -> dict[str, Any] | None:
         actor_user_id = int(candidate["requested_by_user_id"])
         request_id = str(candidate["request_id"])
 
-        set_rls_workspace_context(db, actor_user_id, workspace_id)
+        # Queue metadata identifies the original requester but is not an
+        # authorization credential. Resolve their current membership and V2
+        # access assignment before establishing a verified workspace context.
+        set_rls_user_context(db, actor_user_id)
+        actor = db.query(User).filter(User.id == actor_user_id).one_or_none()
+        if actor is None:
+            raise RuntimeError("MATERIALIZATION_REQUESTER_UNAVAILABLE")
+        worker_request = SimpleNamespace(
+            state=SimpleNamespace(
+                ttl_auth_type="materialization_worker",
+                ttl_session_mfa_verified=False,
+            )
+        )
+        access = _resolve_v2_workspace_authorization(
+            workspace_id,
+            worker_request,
+            db,
+            actor,
+            enforce_workspace_state=True,
+        )
+        access.service.require_capability(access.context, "claims.manage")
+
         scope = ExitStack()
         scope.enter_context(
             verified_workspace_rls_scope(db, workspace_id=workspace_id)
@@ -171,20 +198,42 @@ def _claim_next_request() -> dict[str, Any] | None:
                 db.rollback()
             except Exception:
                 pass
-        if db is not None and candidate is not None and lease_owner is not None:
+        if db is not None and candidate is not None:
             try:
-                _fail_durable_snapshot_request(
-                    db,
-                    workspace_id=int(candidate["workspace_id"]),
-                    request_id=str(candidate["request_id"]),
-                    actor_user_id=int(candidate["requested_by_user_id"]),
-                    failure_code=(
-                        "MATERIALIZATION_SOURCE_CHANGED"
-                        if "SOURCE_CLAIM_CHANGED" in str(exc)
-                        else "MATERIALIZATION_WORKER_PREFLIGHT_FAILED"
-                    ),
-                    lease_owner=lease_owner,
-                )
+                if lease_owner is not None:
+                    _fail_durable_snapshot_request(
+                        db,
+                        workspace_id=int(candidate["workspace_id"]),
+                        request_id=str(candidate["request_id"]),
+                        actor_user_id=int(candidate["requested_by_user_id"]),
+                        failure_code=(
+                            "MATERIALIZATION_SOURCE_CHANGED"
+                            if "SOURCE_CLAIM_CHANGED" in str(exc)
+                            else "MATERIALIZATION_WORKER_PREFLIGHT_FAILED"
+                        ),
+                        lease_owner=lease_owner,
+                    )
+                else:
+                    rls = context_values(db)
+                    authorization_denied = (
+                        isinstance(exc, PermissionError)
+                        or getattr(exc, "status_code", None) in {401, 403, 423}
+                    )
+                    if (
+                        authorization_denied
+                        and rls.get("user_id") == str(int(candidate["requested_by_user_id"]))
+                        and rls.get("workspace_id") == str(int(candidate["workspace_id"]))
+                    ):
+                        transition_snapshot_request(
+                            db,
+                            workspace_id=int(candidate["workspace_id"]),
+                            request_id=str(candidate["request_id"]),
+                            target_status="FAILED",
+                            actor_user_id=int(candidate["requested_by_user_id"]),
+                            failure_code="WORKER_AUTHORIZATION_REVOKED",
+                            event_payload={"worker_kind": "UCS_MATERIALIZATION_WORKER"},
+                        )
+                        db.commit()
             except Exception:
                 db.rollback()
         logger.error("UCS worker preflight failed (error_type=%s)", type(exc).__name__)

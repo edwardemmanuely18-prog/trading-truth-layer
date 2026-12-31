@@ -1089,8 +1089,11 @@ def _run_materialization_operation(
         )
         lease_lost_event = lease_heartbeat[1]
         claim_service = get_ucs_service(db=db)
+        last_durable_progress_phase: str | None = None
+        last_durable_progress_percent = -5
 
         def on_progress(event: Mapping[str, Any]) -> None:
+            nonlocal last_durable_progress_phase, last_durable_progress_percent
             if lease_lost_event.is_set():
                 raise SnapshotRevisionResolutionError("Snapshot materialization worker lost its durable lease.")
             from app.services.claim_operations_v2.memory_telemetry import process_memory_snapshot
@@ -1104,14 +1107,25 @@ def _run_materialization_operation(
                 "memory": process_memory_snapshot(),
             }
             _set_materialization_progress(operation_id, progress_payload)
-            _persist_materialization_progress_event(
-                workspace_id=workspace_id,
-                request_id=revision_request_id,
-                actor_user_id=authorized_user_id,
-                lease_owner=lease_owner,
-                progress=progress_payload,
-                db_factory=open_db,
+            progress_phase = str(progress_payload.get("phase") or "").lower()
+            progress_percent = int(progress_payload.get("progress_percent", 0) or 0)
+            stage_index = int(progress_payload.get("stage_index", 0) or 0)
+            durable_progress_due = (
+                progress_phase != last_durable_progress_phase
+                or progress_percent >= last_durable_progress_percent + 5
             )
+            # Keep stage-13 persistence and completion atomic with revision append.
+            if stage_index < 13 and durable_progress_due:
+                _persist_materialization_progress_event(
+                    workspace_id=workspace_id,
+                    request_id=revision_request_id,
+                    actor_user_id=authorized_user_id,
+                    lease_owner=lease_owner,
+                    progress=progress_payload,
+                    db_factory=open_db,
+                )
+                last_durable_progress_phase = progress_phase
+                last_durable_progress_percent = progress_percent
 
         materializer = ClaimMaterializationService(
             claim_service=claim_service,
