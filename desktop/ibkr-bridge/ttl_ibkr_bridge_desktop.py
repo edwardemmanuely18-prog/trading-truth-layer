@@ -7,6 +7,7 @@ import logging
 import os
 import queue
 import secrets
+import sys
 import traceback
 import uuid
 import threading
@@ -19,6 +20,25 @@ from ttl_ibkr_bridge_security import get_secure_keyring
 
 LOG = logging.getLogger("ttl_ibkr_bridge")
 KEYRING_SERVICE = "com.tradingtruthlayer.ibkrbridge"
+
+
+def resolve_launch_config(
+    explicit_config: Path | None,
+    *,
+    frozen: bool | None = None,
+    executable: Path | None = None,
+    source_file: Path | None = None,
+) -> Path | None:
+    """Use an explicit profile or auto-import config.json beside the desktop app."""
+    if explicit_config is not None:
+        return explicit_config
+    is_frozen = bool(getattr(sys, "frozen", False)) if frozen is None else frozen
+    if is_frozen:
+        app_directory = Path(executable or sys.executable).resolve().parent
+    else:
+        app_directory = Path(source_file or __file__).resolve().parent
+    adjacent_profile = app_directory / "config.json"
+    return adjacent_profile if adjacent_profile.is_file() else None
 
 
 class QueueLogHandler(logging.Handler):
@@ -307,7 +327,7 @@ def main() -> int:
     from ttl_ibkr_bridge import TTLIBKRBridge  # noqa: F401
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     root = tk.Tk()
-    TTLIBKRDesktopApp(root, initial_config=args.config)
+    TTLIBKRDesktopApp(root, initial_config=resolve_launch_config(args.config))
     root.mainloop()
     return 0
 
