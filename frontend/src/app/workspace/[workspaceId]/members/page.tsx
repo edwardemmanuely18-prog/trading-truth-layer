@@ -748,8 +748,8 @@ function WorkspaceMembersPageContent() {
                       {member.membership_status === "active" ? (
                         <button
                           type="button"
-                          disabled={saving || !canManage}
-                          title={!canManage ? governanceActionDisabledReason : undefined}
+                          disabled={saving || !canManage || member.user_id === user.id}
+                          title={member.user_id === user.id ? "You cannot suspend your own workspace membership." : !canManage ? governanceActionDisabledReason : undefined}
                           onClick={() => void handleLifecycle(member, "suspended")}
                           className="rounded-lg border border-amber-300 px-3 py-1.5 text-xs font-medium text-amber-800 hover:bg-amber-50 disabled:cursor-not-allowed disabled:opacity-50"
                         >
