@@ -101,6 +101,7 @@ from .capabilities import (
     INVESTIGATION_TRIAGE,
     MEMBERSHIP_MANAGE,
     MEMBERSHIP_READ,
+    MEMBERSHIP_ADMINISTER,
     PROVIDER_REPORTING_MANAGE,
     PROVIDER_REPORTING_READ,
     ROLE_MANAGE,
@@ -656,7 +657,10 @@ def build_effective_member_access(
         # This does NOT confer delegated Workspace Administrator decision
         # authority: Roles V2 independently validates that canonical profile
         # and enforces requester/beneficiary separation of duties.
-        elevated_actions.add(("administration", "administer"))
+        # Keep Workspace Owner authority scoped to Members governance. The
+        # generic Administration:Administer action also manages Roles & Permissions
+        # and therefore remains separately granted/approved.
+        capabilities.add(MEMBERSHIP_ADMINISTER)
     capabilities = frozenset(capabilities)
     return EffectiveMemberAccess(
         assignment_id=int(assignment.id),
