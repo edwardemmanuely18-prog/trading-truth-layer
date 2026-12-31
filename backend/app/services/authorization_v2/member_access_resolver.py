@@ -634,15 +634,14 @@ def build_effective_member_access(
     # The canonical Workspace Owner baseline carries owner-level workspace
     # governance authority. Administration Operating alone is insufficient:
     # delegated Workspace Administrator profiles also receive that base level.
-    # The baseline marker is issued only for the canonical full-workspace owner
-    # or pre-subscription baseline; this is not a legacy-role fallback.
+    # The immutable assignment marker is the authorization source of truth;
+    # WorkspaceMembership.role remains display/compatibility metadata only.
     owner_baseline_has_workspace_admin = bool(
         getattr(assignment, "baseline_code", None) in WORKSPACE_OWNER_BASELINE_CODES
         and domain_access.get("administration") == "operating"
         and "administration" not in conflicting_domains
         and "administration" not in resource_scoped_domains
         and str(getattr(assignment, "assignment_source", "") or "").strip().lower() in {"manual", "profile"}
-        and str(getattr(membership, "role", "") or "").strip().lower() == "owner"
     )
     if owner_baseline_has_workspace_admin:
         # Preserve the pre-existing workspace-settings capability only for the
@@ -652,8 +651,8 @@ def build_effective_member_access(
         if getattr(assignment, "baseline_code", None) in WORKSPACE_OWNER_BASELINE_CODES:
             capabilities.add(WORKSPACE_SETTINGS_MANAGE)
 
-        # Workspace Owners need membership-governance authority to maintain
-        # their own workspace and submit pending elevated-permission requests.
+        # Canonical Workspace Owner assignments need membership-governance
+        # authority to maintain the workspace and submit pending elevated-permission requests.
         # This does NOT confer delegated Workspace Administrator decision
         # authority: Roles V2 independently validates that canonical profile
         # and enforces requester/beneficiary separation of duties.
