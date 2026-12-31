@@ -1259,6 +1259,7 @@ class ClaimMaterializationService:
             registry_context=registry_context,
             workspace_id=workspace_id,
             topology_db=topology_db,
+            in_place=not retain_evidence_details,
         )
 
         # Due Diligence consumes canonical lower-pillar UCS claims as
@@ -1787,6 +1788,7 @@ class ClaimMaterializationService:
             claim_type=resolved_claim_type,
             scope=resolved_scope,
             registry_context=registry_context,
+            progress_callback=progress_callback,
         )
 
         if resolved_claim_type is ClaimType.DUE_DILIGENCE:
@@ -5435,6 +5437,7 @@ class ClaimMaterializationService:
         claim_type: ClaimType,
         scope: ClaimScope,
         registry_context: Any,
+        progress_callback: Callable[[Mapping[str, Any]], None] | None = None,
     ) -> Any:
         """Resolve evidence eligibility using the saved, canonical temporal contract.
 
@@ -5459,9 +5462,11 @@ class ClaimMaterializationService:
             )
             supports_profile = "requirement_profile" in parameters or supports_kwargs
             supports_temporal_scope = "temporal_scope" in parameters or supports_kwargs
+            supports_progress_callback = "progress_callback" in parameters or supports_kwargs
         except (TypeError, ValueError):
             supports_profile = False
             supports_temporal_scope = False
+            supports_progress_callback = False
 
         if supports_profile:
             # Prefer the requirement profile persisted on the existing claim.
@@ -5518,6 +5523,8 @@ class ClaimMaterializationService:
 
         if supports_temporal_scope:
             kwargs["temporal_scope"] = temporal_scope
+        if supports_progress_callback and progress_callback is not None:
+            kwargs["progress_callback"] = progress_callback
 
         print(
             "[UCS DEBUG][MATERIALIZE][TEMPORAL_SCOPE]",
@@ -5572,6 +5579,7 @@ class ClaimMaterializationService:
         workspace_id: int,
         topology_service: Any | None = None,
         topology_db: Any | None = None,
+        in_place: bool = False,
     ) -> Any:
         """Resolve provider source identity through active Workspace Account bindings.
 
@@ -5584,8 +5592,20 @@ class ClaimMaterializationService:
         if not isinstance(registry_context, Mapping):
             return registry_context
 
-        result = dict(registry_context)
-        registry_metadata = dict(result.get("metadata") or {})
+        # This Registry envelope is owned by the current materialization. The
+        # background path can safely enrich it in place, avoiding an original
+        # payload graph and a nearly identical cloned graph coexisting in RAM.
+        in_place_enabled = bool(in_place and isinstance(registry_context, dict))
+        result = registry_context if in_place_enabled else dict(registry_context)
+        existing_registry_metadata = result.get("metadata")
+        registry_metadata = (
+            existing_registry_metadata
+            if in_place_enabled and isinstance(existing_registry_metadata, dict)
+            else dict(existing_registry_metadata or {})
+        )
+        # Flat and grouped Registry views share dictionary objects. Cache the
+        # enriched result by input identity so each row is evaluated exactly once.
+        enriched_items: dict[int, Any] = {}
         source_binding_to_accounts: dict[tuple[str, str], set[str]] = {}
         topology_error: str | None = None
 
@@ -5712,12 +5732,31 @@ class ClaimMaterializationService:
             if not isinstance(item, Mapping):
                 return item
 
-            clone = dict(item)
-            metadata = dict(mapping(clone.get("metadata")) or {})
+            item_identity = id(item)
+            if item_identity in enriched_items:
+                return enriched_items[item_identity]
+
+            clone = item if in_place_enabled and isinstance(item, dict) else dict(item)
+            existing_metadata = mapping(clone.get("metadata"))
+            metadata = (
+                existing_metadata
+                if in_place_enabled and isinstance(existing_metadata, dict)
+                else dict(existing_metadata or {})
+            )
             canonical = mapping(clone.get("canonical_payload"))
-            canonical_payload = dict(canonical) if canonical else None
+            canonical_payload = (
+                canonical
+                if in_place_enabled and isinstance(canonical, dict)
+                else dict(canonical) if canonical else None
+            )
+            existing_canonical_metadata = (
+                mapping(canonical_payload.get("metadata"))
+                if canonical_payload is not None else None
+            )
             canonical_metadata = (
-                dict(mapping(canonical_payload.get("metadata")) or {})
+                existing_canonical_metadata
+                if in_place_enabled and isinstance(existing_canonical_metadata, dict)
+                else dict(existing_canonical_metadata or {})
                 if canonical_payload is not None else None
             )
 
@@ -5858,25 +5897,38 @@ class ClaimMaterializationService:
             if canonical_payload is not None and canonical_metadata is not None:
                 canonical_payload["metadata"] = canonical_metadata
                 clone["canonical_payload"] = canonical_payload
+            enriched_items[item_identity] = clone
             return clone
+
+        def enrich_collection(collection: Any) -> Any:
+            if isinstance(collection, list):
+                if in_place_enabled:
+                    for index, item in enumerate(collection):
+                        collection[index] = enrich_item(item)
+                    return collection
+                return [enrich_item(item) for item in collection]
+            if isinstance(collection, tuple):
+                enriched = tuple(enrich_item(item) for item in collection)
+                if all(left is right for left, right in zip(enriched, collection)):
+                    return collection
+                return enriched
+            return enrich_item(collection)
 
         evidence = result.get("evidence")
         if isinstance(evidence, Mapping):
-            enriched_evidence: dict[str, Any] = {}
-            for collection_key, collection in evidence.items():
-                if isinstance(collection, tuple):
-                    enriched_evidence[collection_key] = tuple(enrich_item(item) for item in collection)
-                elif isinstance(collection, list):
-                    enriched_evidence[collection_key] = [enrich_item(item) for item in collection]
-                else:
-                    enriched_evidence[collection_key] = enrich_item(collection)
-            result["evidence"] = enriched_evidence
+            if in_place_enabled and isinstance(evidence, dict):
+                for collection_key, collection in tuple(evidence.items()):
+                    evidence[collection_key] = enrich_collection(collection)
+                result["evidence"] = evidence
+            else:
+                result["evidence"] = {
+                    collection_key: enrich_collection(collection)
+                    for collection_key, collection in evidence.items()
+                }
 
         records = result.get("records")
-        if isinstance(records, tuple):
-            result["records"] = tuple(enrich_item(item) for item in records)
-        elif isinstance(records, list):
-            result["records"] = [enrich_item(item) for item in records]
+        if isinstance(records, (list, tuple)):
+            result["records"] = enrich_collection(records)
 
         total = sum(counts.values())
         registry_metadata["canonical_account_identity_enrichment"] = {
