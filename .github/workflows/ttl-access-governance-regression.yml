@@ -101,7 +101,7 @@ jobs:
             tests/data_governance_v2/test_dg05_retention_http_contract.py \
             tests/data_governance_v2/test_dg05_runtime_mock_lifecycle.py \
             tests/workspace_lifecycle_v2/test_dg06_retention_authority_integration.py \
-            tests/test_workspace_settings_v2_contract.py \
+            tests/test_workspace_settings_v2_contract.py
 
   frontend-access-governance:
     name: Frontend type-check and access governance lint
