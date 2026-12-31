@@ -26,6 +26,7 @@ from app.models.provider_enrollment import (
     ProviderConnectionAccountBindingModel,
     ProviderConnectorCommandModel,
 )
+from app.services.provider_source_context.models.persistence import ProviderSourceConnectionBindingModel
 from app.services.provider_connections.credential_references import (
     CredentialReferenceError,
     open_provider_enrollment_credentials,
@@ -54,6 +55,7 @@ ENROLLMENT_TABLES = [
     ProviderConnectorModel.__table__,
     ProviderAccountDiscoverySnapshotModel.__table__,
     ProviderConnectionAccountBindingModel.__table__,
+    ProviderSourceConnectionBindingModel.__table__,
     ProviderConnectorCommandModel.__table__,
 ]
 
@@ -3004,7 +3006,7 @@ def test_oauth_authentication_projection_is_idempotent_and_credential_free(
     from app.services.evidence_registry_v2.persistence import database as registry_database
     from app.services.provider_source_context.service import provider_source_context_service
 
-    created = _create(service, db, provider_key="ctrader", metadata={"environment": "demo"})
+    created = _create(service, db, provider_key="ctrader")
     row = service._get(db, workspace_id=41, enrollment_id=created["enrollment_id"])
     row.status = "completed"
     binding = SimpleNamespace(
