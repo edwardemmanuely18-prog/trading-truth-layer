@@ -720,6 +720,12 @@ class ClaimEvidenceEligibilityResolver:
                 evidence_id = self._evidence_id(obj, collection_key)
                 dedupe_key = (canonical_type, evidence_id)
                 if evidence_id and dedupe_key in seen_registry_objects:
+                    # Preserve duplicate raw aliases in the request-scoped
+                    # Registry context. Existing Financial/Transparency
+                    # projections may still inspect those original collections;
+                    # eligibility itself continues to count/evaluate one object.
+                    if release_unmapped_evidence:
+                        release_current_object[0] = True
                     continue
                 seen_registry_objects.add(dedupe_key)
 
