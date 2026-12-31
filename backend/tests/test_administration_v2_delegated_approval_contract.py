@@ -299,3 +299,51 @@ def test_all_elevated_decision_mutations_rebind_the_verified_actor_context():
         assert function_source.index("_require_extra_capability") < function_source.index("_bind_verified_decision_actor_context")
         if function_name != "revoke_workspace_elevated_permission":
             assert function_source.index("_require_workspace_administrator_decision_authority") < function_source.index("_bind_verified_decision_actor_context")
+
+
+def test_elevated_decisions_use_database_transaction_timestamp():
+    from datetime import datetime, timezone
+    from app.api.routes import roles_v2
+
+    expected = datetime(2026, 12, 31, 9, 58, 54, tzinfo=timezone.utc)
+
+    class Result:
+        def scalar_one(self):
+            return expected
+
+    class DB:
+        def execute(self, statement):
+            assert "transaction_timestamp()" in str(statement)
+            return Result()
+
+    assert roles_v2._database_transaction_timestamp(DB()) == expected
+
+
+def test_approval_rejection_and_revocation_share_database_transaction_clock():
+    source = (
+        Path(__file__).parents[1]
+        / "app"
+        / "api"
+        / "routes"
+        / "roles_v2.py"
+    ).read_text(encoding="utf-8")
+
+    for function_name, next_function_name in (
+        ("approve_workspace_elevated_permission", "reject_workspace_elevated_permission"),
+        ("reject_workspace_elevated_permission", "revoke_workspace_elevated_permission"),
+        ("revoke_workspace_elevated_permission", None),
+    ):
+        start = source.index(f"def {function_name}")
+        end = source.index(f"def {next_function_name}", start) if next_function_name else len(source)
+        function_source = source[start:end]
+        assert "_database_transaction_timestamp(db)" in function_source
+        assert "datetime.now(timezone.utc)" not in function_source
+
+    approve = source[source.index("def approve_workspace_elevated_permission"):source.index("def reject_workspace_elevated_permission")]
+    reject = source[source.index("def reject_workspace_elevated_permission"):source.index("def revoke_workspace_elevated_permission")]
+    revoke = source[source.index("def revoke_workspace_elevated_permission"):]
+    assert "grant.effective_at = decision_at" in approve
+    assert "grant.decided_at = decision_at" in approve
+    assert "grant.decided_at = decision_at" in reject
+    assert "grant.revoked_at = decision_at" in revoke
+    assert "grant.decided_at = decision_at" in revoke
