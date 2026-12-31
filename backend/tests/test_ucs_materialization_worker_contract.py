@@ -120,7 +120,13 @@ class UCSMaterializationWorkerContractTests(unittest.TestCase):
 
         def build_and_compact():
             records = tuple(
-                {"evidence_id": index, "payload": "x" * 4096}
+                {
+                    "evidence_id": index,
+                    # Force a distinct payload allocation per source object;
+                    # a repeated constant string can be shared by CPython and
+                    # would not exercise the intended retained-object graph.
+                    "payload": f"{index:04d}:" + ("x" * 4096),
+                }
                 for index in range(1152)
             )
             result = ClaimEvidenceEligibilityResult(
