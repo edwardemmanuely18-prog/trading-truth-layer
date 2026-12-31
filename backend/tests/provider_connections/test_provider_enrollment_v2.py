@@ -2437,8 +2437,8 @@ def test_ctrader_enrollment_adapter_completes_oauth_discovery_selection_and_fina
     assert "ciphertext" not in str(authentication.canonical_payload).lower()
     assert authentication.canonical_payload["provenance"]["provider_enrollment_id"] == enrollment_id
 
-    # Finalizing an already-completed enrollment is the reconciliation path for
-    # legacy records created before canonical OAuth evidence projection existed.
+    # Repeating completed finalization is idempotent and does not trigger a
+    # separate reconciliation action or rematerialize authentication evidence.
     repeated = ctrader_enrollment_module.ctrader_enrollment_adapter.finalize(
         db,
         workspace_id=41,
@@ -2446,7 +2446,8 @@ def test_ctrader_enrollment_adapter_completes_oauth_discovery_selection_and_fina
         user_id=72,
     )
     assert repeated["status"] == "completed"
-    assert repeated["authentication_evidence"]["status"] == "already_registered"
+    assert repeated["provider_connection_id"] == connection_id
+    assert "authentication_evidence" not in repeated
     assert (
         db.query(EvidenceRegistryModel)
         .filter_by(workspace_id=41, evidence_type="AUTHENTICATION")
@@ -3007,7 +3008,7 @@ def test_oauth_authentication_projection_is_idempotent_and_credential_free(
     from app.services.provider_source_context.service import provider_source_context_service
 
     created = _create(service, db, provider_key="ctrader")
-    row = service._get(db, workspace_id=41, enrollment_id=created["enrollment_id"])
+    row = service._get(db, workspace_id=41, enrollment_id=created["enrollment_id"], lock=False)
     row.status = "completed"
     binding = SimpleNamespace(
         id="binding-id",
