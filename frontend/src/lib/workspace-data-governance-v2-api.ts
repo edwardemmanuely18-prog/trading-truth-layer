@@ -444,6 +444,8 @@ export type DataGovernanceRetentionEvaluation = {
   retention_start_at: string | null;
   expires_at: string | null;
   evaluated_at: string | null;
+  source_event_reference?: string | null;
+  source_event_hash?: string | null;
   reason_code?: string;
   reason_detail?: string;
   evaluation_sha256?: string;
