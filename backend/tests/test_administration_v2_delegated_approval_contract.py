@@ -152,11 +152,11 @@ def test_workspace_owner_administer_baseline_does_not_make_owner_a_decision_make
         starts_at=None,
         expires_at=None,
     )
-    profile_version = SimpleNamespace(id=4)
-    profile = SimpleNamespace(profile_code="workspace_owner")
+    # The canonical system Workspace Owner profile does not satisfy the
+    # distinct Workspace Administrator decision-profile lookup.
     db = _QueuedSession([
         [(membership, assignment)],
-        (profile_version, profile),
+        None,
     ])
 
     # Owner Administer grants membership governance and request submission,
