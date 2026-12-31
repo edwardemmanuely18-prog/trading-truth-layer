@@ -56,6 +56,7 @@ DECLARE
   v_actor_active_assignment_count integer;
   v_admin_profile_authorized boolean := false;
   v_administer_authorized boolean := false;
+  v_membership_administer_authorized boolean := false;
   v_access_row_count integer := 0;
   v_access_level_count integer := 0;
   v_access_level text;
@@ -233,8 +234,10 @@ BEGIN
               )
             )
           )
-      ) OR EXISTS (
-        -- Canonical Workspace Owner V1/V2 assignments receive Administration:
+      ) INTO v_administer_authorized;
+
+      SELECT EXISTS (
+        -- Canonical Workspace Owner V1/V2 assignments receive Membership Administer:
         -- Administer from their immutable assignment marker. Membership.role is
         -- compatibility metadata, not an authorization source. Administration
         -- Operating alone and delegated administrator profiles are insufficient.
@@ -296,7 +299,7 @@ BEGIN
               AND (resource_admin_scope.effective_at IS NULL OR resource_admin_scope.effective_at <= now())
               AND (resource_admin_scope.expires_at IS NULL OR resource_admin_scope.expires_at > now())
           )
-      ) INTO v_administer_authorized;
+      ) INTO v_membership_administer_authorized;
     END IF;
   END IF;
 
@@ -375,7 +378,7 @@ BEGIN
        OR NEW.effective_at IS DISTINCT FROM OLD.effective_at
        OR NEW.revoked_at IS DISTINCT FROM OLD.revoked_at
        OR NEW.revocation_reason IS DISTINCT FROM OLD.revocation_reason
-       OR NOT v_administer_authorized THEN
+       OR NOT (v_administer_authorized OR v_membership_administer_authorized) THEN
       RAISE EXCEPTION 'ELEVATED_PERMISSION_SUSPENSION_REQUIRES_GOVERNED_MEMBERSHIP_LIFECYCLE'
         USING ERRCODE='42501';
     END IF;
@@ -401,7 +404,7 @@ BEGIN
               AND (OLD.approved_by_user_id IS NULL OR OLD.granted_by_user_id IS NULL))
              AND NEW.status <> 'pending_approval')
           )
-       OR NOT v_administer_authorized THEN
+       OR NOT (v_administer_authorized OR v_membership_administer_authorized) THEN
       RAISE EXCEPTION 'ELEVATED_PERMISSION_REACTIVATION_REQUIRES_GOVERNED_MEMBERSHIP_LIFECYCLE'
         USING ERRCODE='42501';
     END IF;
@@ -411,7 +414,7 @@ BEGIN
     IF v_assignment_status='revoked' OR v_membership_status='revoked' THEN
       -- Assignment/member retirement revokes all child grants in the same
       -- Membership V2 transaction. It does not overwrite the original decision.
-      IF NOT v_administer_authorized
+      IF NOT (v_administer_authorized OR v_membership_administer_authorized)
          OR NEW.revoked_at IS NULL OR NEW.revoked_at > now()
          OR length(btrim(COALESCE(NEW.revocation_reason,''))) < 10
          OR NEW.approved_by_user_id IS DISTINCT FROM OLD.approved_by_user_id
