@@ -839,7 +839,6 @@ class ClaimEvidenceEligibilityResolver:
                         claim_scope=scope,
                         source_native_mapping_rules=active_source_native_rules,
                         temporal_scope=normalized_temporal_scope,
-                        retain_detail_payloads=retain_detail_payloads,
                     )
                     record = self._evaluate_object(
                         obj=obj,
