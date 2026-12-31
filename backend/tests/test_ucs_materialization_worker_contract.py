@@ -282,6 +282,19 @@ class UCSMaterializationWorkerContractTests(unittest.TestCase):
         self.assertIn("submit_materialization_operation(", api)
         self.assertNotIn("_MATERIALIZATION_EXECUTOR.submit(\n                    _run_materialization_operation", api)
 
+    def test_shutdown_rejection_preserves_the_durable_running_request(self) -> None:
+        api = read("backend/app/api/routes/claim_operations_v2.py")
+        start = api.index("def materialize_ucs_claim(")
+        end = api.index("def get_ucs_claim_materialization_status(", start)
+        route = api[start:end]
+        draining = route.index('str(exc) == "MATERIALIZATION_EXECUTOR_DRAINING"')
+        failed_request = route.index("_fail_durable_snapshot_request(", draining)
+        preserved_path = route[draining:failed_request]
+        self.assertIn("db.rollback()", preserved_path)
+        self.assertIn('"code": "materialization_api_shutting_down"', preserved_path)
+        self.assertIn("durable materialization request was preserved", preserved_path)
+        self.assertNotIn("_fail_durable_snapshot_request(", preserved_path)
+
     def test_status_exposes_current_durable_lease_expiry(self) -> None:
         api = read("backend/app/api/routes/claim_operations_v2.py")
         fields_start = api.index("def _durable_request_response_fields(")
