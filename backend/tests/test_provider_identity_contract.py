@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from app.api.acquisition_entitlement import (
@@ -176,3 +178,31 @@ def test_non_catalogue_reporting_provider_alias_uses_legacy_fallback():
         "institutional_https_json_v1",
         engine_key="provider_reporting_engine",
     ) == "institutional-https-json-v1"
+
+
+def test_backend_and_frontend_identity_mirrors_match_the_canonical_contract():
+    repository_root = Path(__file__).resolve().parents[2]
+    canonical = (
+        repository_root
+        / "shared"
+        / "contracts"
+        / "provider_identity_catalogue.json"
+    ).read_bytes()
+    backend_mirror = (
+        repository_root
+        / "backend"
+        / "app"
+        / "services"
+        / "evidence_acquisition"
+        / "provider_identity_catalogue.json"
+    ).read_bytes()
+    frontend_mirror = (
+        repository_root
+        / "frontend"
+        / "src"
+        / "generated"
+        / "provider_identity_catalogue.json"
+    ).read_bytes()
+
+    assert backend_mirror == canonical
+    assert frontend_mirror == canonical
