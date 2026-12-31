@@ -5,13 +5,13 @@ from typing import Any
 
 import pytest
 
-from provider_source_context.models.domain import (
+from app.services.provider_source_context.models.domain import (
     ProviderSourceContext,
     SourceIdentity,
     SourceProvenance,
 )
-from provider_source_context.models.enums import PSCState, ProvenanceStatus, SourceRole
-from provider_source_context.service import ProviderSourceContextService
+from app.services.provider_source_context.models.enums import PSCState, ProvenanceStatus, SourceRole
+from app.services.provider_source_context.service import ProviderSourceContextService
 
 
 class RecordingRepository:

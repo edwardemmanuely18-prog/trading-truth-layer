@@ -705,9 +705,17 @@ def test_iis_handlers_attach_the_predeclared_operation_capability_aliases():
             assert "Depends(_IIS_BASE_ACCESS)" in rendered, (row["endpoint"], rendered)
 
 
-def test_reconciled_route_registry_remains_covered_but_not_authorization_ready():
+def test_manual_provider_authentication_reconciliation_routes_are_removed():
     from app.main import app
-    from app.services.authorization_v2.route_coverage_validator import validate_route_coverage
+    from app.services.authorization_v2.route_coverage_validator import (
+        collect_fastapi_route_records,
+        validate_route_coverage,
+    )
+    live_routes = collect_fastapi_route_records(app)
+    assert not any(
+        "reconcile-authentication-evidence" in str(route.get("path") or "")
+        for route in live_routes
+    )
     report = validate_route_coverage(app)
     assert report.coverage_complete
     assert report.missing_from_inventory == ()
