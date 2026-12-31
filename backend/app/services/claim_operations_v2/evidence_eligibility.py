@@ -638,37 +638,30 @@ class ClaimEvidenceEligibilityResolver:
                     evidence_items.append((collection_key, obj, is_projection_wrapper))
             evidence_items.sort(key=lambda item: item[2])
         else:
+            release_current_object = [False]
+
             def iter_registry_evidence_items():
                 for collection_key, objects in evidence_map.items():
                     if release_unmapped_evidence and isinstance(objects, list):
-                        # The eligibility result retains every mapped object in
-                        # claim_evidence / eligible_evidence / excluded_evidence.
-                        # Unmapped objects have no downstream engine consumer, so
-                        # release their raw canonical/provenance payloads now.
+                        # Eligibility determines whether the raw Registry object
+                        # remains needed by later claim-specific projections. The
+                        # loop sets release_current_object after matching; mapped
+                        # and mapped-but-excluded objects remain in this context.
                         for index in range(len(objects)):
                             obj = objects[index]
                             if obj is None:
                                 continue
+                            release_current_object[0] = False
                             try:
                                 yield collection_key, obj, False
                             finally:
-                                objects[index] = None
+                                if not release_current_object[0]:
+                                    objects[index] = None
+                                release_current_object[0] = False
                     else:
                         for obj in objects:
                             yield collection_key, obj, False
             evidence_items = iter_registry_evidence_items()
-
-        if claim_type is ClaimType.DUE_DILIGENCE and release_unmapped_evidence:
-            def drain_due_diligence_items():
-                for index in range(len(evidence_items)):
-                    item = evidence_items[index]
-                    if item is None:
-                        continue
-                    try:
-                        yield item
-                    finally:
-                        evidence_items[index] = None
-            evidence_items = drain_due_diligence_items()
 
         indexed_native_registry_object_ids: set[str] = set()
         processed_evidence_items = 0
@@ -1018,6 +1011,13 @@ class ClaimEvidenceEligibilityResolver:
                         obj=obj,
                     )
                     excluded.setdefault(semantic_key, []).append(obj)
+
+                # The source generator resumes only after this loop body exits.
+                # Retain every object that matched a canonical requirement,
+                # including mapped-but-excluded observations: later claim-specific
+                # projections can still need their raw Registry fields.
+                if release_unmapped_evidence and claim_type is not ClaimType.DUE_DILIGENCE:
+                    release_current_object[0] = bool(matches)
 
         conditional_active_keys: set[str] = set()
         for requirement in requirements:
@@ -2408,7 +2408,10 @@ class ClaimEvidenceEligibilityResolver:
                     if is_cross_pillar_claim_projection
                     else "STANDARD_CLAIM_EVIDENCE_SCOPE"
                 ),
-                "detail_contract_present": bool(detail_mapping),
+                "detail_contract_present": bool(
+                    detail_summary.get("contract_field_count", 0)
+                    or detail_summary.get("source_adaptive_attributes_available", 0)
+                ),
                 "detail_fields": tuple(detail_mapping),
                 "detail_summary": detail_summary,
                 "limitations": tuple(dict.fromkeys(limitations)),
