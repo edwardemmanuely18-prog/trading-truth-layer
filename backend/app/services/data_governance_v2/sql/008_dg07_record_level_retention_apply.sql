@@ -100,11 +100,19 @@ CREATE TABLE public.ttl_dg_retention_evaluations_v2 (
     CHECK (retention_start_event IN ('RECORD_CREATED','RECORD_FINALIZED','RELATIONSHIP_CLOSED','CASE_CLOSED','RECEIVED')),
   CONSTRAINT ck_ttl_dg_retention_evaluation_timing_v2
     CHECK (
-      (retention_start_at IS NULL AND expires_at IS NULL)
-      OR (retention_start_at IS NOT NULL AND
-          ((retention_mode = 'FIXED_PERIOD' AND expires_at = retention_start_at + (retention_period_days * INTERVAL '1 day'))
-           OR (retention_mode = 'FIXED_PERIOD' AND record_status = 'INVALID_SOURCE_EVENT' AND expires_at IS NULL)
-      OR (retention_mode IN ('INDEFINITE','REVIEW_REQUIRED') AND expires_at IS NULL)))
+      (record_status IN ('AWAITING_START_EVENT','INVALID_SOURCE_EVENT') AND expires_at IS NULL)
+      OR (
+        retention_start_at IS NOT NULL
+        AND (
+          (retention_mode = 'FIXED_PERIOD'
+           AND record_status IN ('RETENTION_ACTIVE','EXPIRY_REACHED')
+           AND expires_at = retention_start_at + (retention_period_days * INTERVAL '1 day'))
+          OR
+          (retention_mode IN ('INDEFINITE','REVIEW_REQUIRED')
+           AND record_status IN ('RETAINED_INDEFINITE','REVIEW_REQUIRED')
+           AND expires_at IS NULL)
+        )
+      )
     ),
   CONSTRAINT ck_ttl_dg_retention_evaluation_hashes_v2
     CHECK (source_fingerprint ~ '^[0-9a-f]{64}$' AND evaluation_sha256 ~ '^[0-9a-f]{64}$'
