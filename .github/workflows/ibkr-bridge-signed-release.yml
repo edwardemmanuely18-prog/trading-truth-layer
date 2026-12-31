@@ -84,10 +84,11 @@ jobs:
 
       - name: Compile and run bridge regression tests
         shell: pwsh
+        working-directory: desktop/ibkr-bridge
         run: |
-          python -m compileall -q desktop/ibkr-bridge
+          python -m compileall -q .
           if ($LASTEXITCODE -ne 0) { throw "IBKR bridge source compilation failed." }
-          python -m unittest discover -s desktop/ibkr-bridge/tests -v
+          python -m unittest discover -s tests -v
           if ($LASTEXITCODE -ne 0) { throw "IBKR bridge cross-platform tests failed." }
 
       - name: Build console self-test executable
