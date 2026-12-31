@@ -112,7 +112,9 @@
         "ibkr_gateway",
         "tws",
         "trader workstation",
-        "trader workstation tws"
+        "trader workstation tws",
+        "interactive brokers desktop",
+        "ibkr desktop"
       ]
     },
     {
