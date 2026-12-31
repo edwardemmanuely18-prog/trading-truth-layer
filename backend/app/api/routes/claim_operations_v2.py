@@ -3380,6 +3380,19 @@ def materialize_ucs_claim(
                     slot_lease=getattr(_UCS_HEAVY_OPERATION_CONTEXT, "lease", None),
                 )
             except Exception as exc:
+                if isinstance(exc, RuntimeError) and str(exc) == "MATERIALIZATION_EXECUTOR_DRAINING":
+                    # The API process is being replaced. Do not mark accepted
+                    # work failed or create another request; leave the durable
+                    # RUNNING lease fenced until expiry, then the same request
+                    # can be reclaimed by the next authorized submission.
+                    db.rollback()
+                    raise HTTPException(
+                        status_code=503,
+                        detail={
+                            "code": "materialization_api_shutting_down",
+                            "message": "The API instance is shutting down. Your durable materialization request was preserved; retry the same operation after the service is available.",
+                        },
+                    ) from exc
                 _fail_durable_snapshot_request(
                     db,
                     workspace_id=workspace_id,
