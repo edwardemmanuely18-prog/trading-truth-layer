@@ -283,7 +283,7 @@ def _resolve_case_closed_start(
     if latest["event_type"] != "CASE_CLOSED":
         if case_status in CLOSED_CASE_STATUSES:
             return None, "INVALID_SOURCE_EVENT", "The case status is closed but its latest lifecycle event is not CASE_CLOSED.", str(latest["lifecycle_event_id"]), str(latest["event_sha256"])
-        return None, "AWAITING_START_EVENT", "A later CASE_REOPENED lifecycle event supersedes the earlier closure.", str(latest["lifecycle_event_id"]), str(latest["event_sha256"])
+        return None, "AWAITING_START_EVENT", "A later CASE_REOPENED lifecycle event supersedes the earlier closure.", str(latest["case_event_id"]), str(latest["event_sha256"])
 
     if case_status not in CLOSED_CASE_STATUSES:
         return None, "INVALID_SOURCE_EVENT", "The latest lifecycle event is CASE_CLOSED but the current case status is not closed.", str(latest["lifecycle_event_id"]), str(latest["event_sha256"])
