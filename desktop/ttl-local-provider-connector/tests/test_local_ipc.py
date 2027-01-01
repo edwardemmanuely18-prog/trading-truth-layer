@@ -20,6 +20,7 @@ from ttl_local_provider_connector.runtime.local_ipc import (
     _proof,
     _receive_packet,
     _send_packet,
+    _endpoint_mac,
     provision_local_ipc_secret,
     read_verified_endpoint,
 )
@@ -52,16 +53,17 @@ class FakeSocket:
         return result
 
 
-def test_provision_local_ipc_secret_stores_random_key_once() -> None:
+def test_provision_local_ipc_secret_stores_random_key_once(tmp_path: Path) -> None:
     store = MemoryCredentialStore()
-    provision_local_ipc_secret(store)
+    lock_file = tmp_path / "ipc-credential.lock"
+    provision_local_ipc_secret(store, lock_file=lock_file)
     saved = store.get_secret(IPC_CREDENTIAL_REFERENCE)
 
     assert isinstance(saved, str)
     assert len(saved) == 64
     assert saved != SECRET
     with pytest.raises(LocalIPCError, match="already_provisioned"):
-        provision_local_ipc_secret(store)
+        provision_local_ipc_secret(store, lock_file=lock_file)
     assert store.get_secret(IPC_CREDENTIAL_REFERENCE) == saved
     assert IPC_KEYRING_SERVICE.endswith("local-provider-connector")
 
@@ -252,16 +254,31 @@ def test_shutdown_stops_listener_then_waits_for_active_request_and_can_retry(tmp
     assert endpoint.exists() is False
 
 
-def test_endpoint_pid_must_be_live_and_endpoint_time_must_be_current(tmp_path: Path) -> None:
+def test_endpoint_pid_must_be_live_after_valid_mac(tmp_path: Path) -> None:
     endpoint = tmp_path / "ipc" / "endpoint.json"
     server = LocalIPCServer(lambda _operation: {"connected": True, "account_count": 0}, secret=SECRET, endpoint_file=endpoint)
     server.start()
     try:
         record = json.loads(endpoint.read_text(encoding="utf-8"))
         record["pid"] = 2_000_000_000
-        # The MAC makes modified process identity invalid, rather than trusted.
+        record["mac"] = _endpoint_mac(bytes.fromhex(SECRET), record)
         endpoint.write_text(json.dumps(record), encoding="utf-8")
-        with pytest.raises(LocalIPCError, match="endpoint_authentication_failed"):
+        with pytest.raises(LocalIPCError, match="ipc_server_not_running"):
             read_verified_endpoint(endpoint, secret=SECRET)
+    finally:
+        server.close()
+
+
+def test_endpoint_record_remains_valid_after_multiple_days(tmp_path: Path) -> None:
+    from datetime import datetime, timedelta, timezone
+    endpoint = tmp_path / "ipc" / "endpoint.json"
+    server = LocalIPCServer(lambda _operation: {"connected": True, "account_count": 0}, secret=SECRET, endpoint_file=endpoint)
+    server.start()
+    try:
+        record = json.loads(endpoint.read_text(encoding="utf-8"))
+        record["started_at"] = (datetime.now(timezone.utc) - timedelta(days=10)).isoformat()
+        record["mac"] = _endpoint_mac(bytes.fromhex(SECRET), record)
+        endpoint.write_text(json.dumps(record), encoding="utf-8")
+        assert read_verified_endpoint(endpoint, secret=SECRET)["pid"] == os.getpid()
     finally:
         server.close()
