@@ -268,10 +268,11 @@ class EvidenceAcquisitionService:
             engine = self._overview_engine_key(getattr(provider, "engine", None))
             if not name:
                 continue
-            key = (engine, canonical_provider_key(name))
+            key = (engine, canonical_provider_key(name, engine))
             existing = provider_registry.get(key)
             provider_registry[key] = {
                 **(existing or {}),
+                **identity_projection(name, engine),
                 "name": catalogue_display_names.get(key, name),
                 "engine": engine,
                 "provider_type": str(
