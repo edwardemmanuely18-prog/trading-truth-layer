@@ -5555,7 +5555,16 @@ class ClaimMaterializationService:
             # Reuse the exact contract that was used for Registry retrieval.
             # This prevents the query and eligibility stages from drifting.
             if requirement_profile is None:
-                requirement_profile = self._requirement_profile_for_claim(claim)
+                specification = getattr(claim, "specification", None)
+                requirement_profile = getattr(
+                    specification,
+                    "evidence_requirements",
+                    None,
+                )
+                if requirement_profile is None:
+                    requirement_profile = ClaimContextBuilder.from_existing_claim(
+                        claim
+                    ).evidence_requirements
             kwargs["requirement_profile"] = requirement_profile
 
         temporal_scope: Mapping[str, Any] | None = None
