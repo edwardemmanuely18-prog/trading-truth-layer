@@ -258,7 +258,7 @@ def build_settings_overview(
             "institutional_profile": (
                 "configured" if _institutional_profile_has_values(institutional_profile) else "not_configured"
             ),
-            "public_trust_preferences": "four default-off workspace gates for profile publication, public reports and certificates, registered-recipient file distribution, and public artifact verification",
+            "public_trust_preferences": "four default-off workspace gates; product-wide capability with workspace-specific configuration",
             "notifications": "configured" if notification_policy_configured else "defaults_active",
             "data_governance": "retention_legal_hold_archival_and_controlled_disposition_fail_closed_no_source_adapter_enabled",
             "workspace_lifecycle": "controlled_operations_with_decommission_safety_gates",

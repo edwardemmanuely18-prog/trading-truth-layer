@@ -7,6 +7,8 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.core.db import SessionLocal
+
 from app.models.audit_event import AuditEvent
 from app.models.workspace import Workspace
 from app.models.workspace_public_trust_preferences_v2 import WorkspacePublicTrustPreferencesV2
@@ -102,6 +104,30 @@ def workspace_public_trust_preference_enabled(
     )
     row = _load_preference_row(db, workspace_id=workspace_id)
     return bool(getattr(row, preference, False)) if row is not None else False
+
+
+def workspace_public_trust_preference_enabled_isolated(
+    *,
+    workspace_id: int,
+    preference: str,
+) -> bool:
+    """Read a public gate in its own transaction/session.
+
+    Public UCS verification has already installed an exact claim-scoped RLS
+    context on its canonical session. Do not widen that context for settings.
+    """
+    preference_db = SessionLocal()
+    try:
+        return workspace_public_trust_preference_enabled(
+            preference_db,
+            workspace_id=workspace_id,
+            preference=preference,
+        )
+    finally:
+        try:
+            preference_db.rollback()
+        finally:
+            preference_db.close()
 
 
 def require_workspace_public_trust_preference(

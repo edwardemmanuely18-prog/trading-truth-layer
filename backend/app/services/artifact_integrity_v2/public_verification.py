@@ -1134,6 +1134,7 @@ def resolve_public_artifact_integrity_projection_by_reference(
         if record is None:
             return {
                 "verification_id": str(grant["verification_id"]),
+                **({"_workspace_id": int(grant["workspace_id"])} if include_workspace_id else {}),
                 "verification_status": "NOT_VERIFIED",
                 "signature_valid": False,
                 "signing_key_trusted_at_issuance": False,
@@ -1170,6 +1171,7 @@ def resolve_public_artifact_integrity_projection_by_reference(
             )
             return {
                 "verification_id": str(grant["verification_id"]),
+                **({"_workspace_id": int(grant["workspace_id"])} if include_workspace_id else {}),
                 "verification_status": "VERIFIED" if verified else "NOT_VERIFIED",
                 "signature_valid": result.signature_valid,
                 "signing_key_trusted_at_issuance": bool(result.trusted),
@@ -1192,6 +1194,7 @@ def resolve_public_artifact_integrity_projection_by_reference(
         except Exception:
             return {
                 "verification_id": str(grant["verification_id"]),
+                **({"_workspace_id": int(grant["workspace_id"])} if include_workspace_id else {}),
                 "verification_status": "NOT_VERIFIED",
                 "signature_valid": False,
                 "signing_key_trusted_at_issuance": False,

@@ -99,7 +99,7 @@ class WorkspaceInstitutionalProfileUpdate(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    expected_version: int = Field(ge=0)
+    expected_version: int = Field(ge=0, strict=True)
     change_reason: str = Field(min_length=5, max_length=500)
 
     legal_entity_name: str | None = Field(default=None, max_length=200)

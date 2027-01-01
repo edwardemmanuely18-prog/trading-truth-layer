@@ -14,6 +14,7 @@ from app.services.artifact_integrity_v2.database import get_artifact_integrity_s
 from app.core.rate_limit import limiter
 from app.services.public_trust_layer_v2.services.publication_governance_service import resolve_recipient_content
 from app.services.public_trust_layer_v2.services.recipient_file_access_service import consume_file_access_token, PTLFileAccessError
+from app.services.workspace_settings_v2.public_trust_preferences import WorkspacePublicTrustPreferenceDisabled
 from app.services.public_report_verification_v2.report_publication_approval import (
     PTLReportReviewConflict,
     PTLReportReviewNotFound,
@@ -229,6 +230,12 @@ def get_ptl_recipient_file(
                 "code": "ptl_recipient_file_integrity_unavailable",
                 "message": "Recipient credentials may be valid, but trusted file verification or private storage retrieval could not be completed. The failed transaction was rolled back; contact the issuer before retrying.",
             },
+        ) from exc
+    except WorkspacePublicTrustPreferenceDisabled as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "ptl_recipient_file_credentials_unavailable", "message": "The requested recipient file is unavailable."},
         ) from exc
     except (PTLArtifactNotFound, PTLArtifactConflict, PTLArtifactValidationError, PTLFileAccessError) as exc:
         logger.warning(

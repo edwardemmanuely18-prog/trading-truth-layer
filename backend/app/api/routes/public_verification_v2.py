@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_ucs_service
 from app.core.db import get_db
-from app.services.workspace_settings_v2.public_trust_preferences import workspace_public_trust_preference_enabled
+from app.services.workspace_settings_v2.public_trust_preferences import workspace_public_trust_preference_enabled, workspace_public_trust_preference_enabled_isolated
 from app.core.rls_context import attach_verified_public_verification_rls_context
 from app.services.artifact_integrity_v2.database import (
     ArtifactIntegrityDatabaseUnavailable,
@@ -117,8 +117,8 @@ def get_public_ucs_verification(
     workspace_locator = verifier._locate_snapshot(certificate_id)
     if workspace_locator is None:
         raise HTTPException(status_code=404, detail="The requested TTL verification record could not be located.")
-    public_artifact_proofs_enabled = workspace_public_trust_preference_enabled(
-        db, workspace_id=int(workspace_locator[0]), preference="public_artifact_verification"
+    public_artifact_proofs_enabled = workspace_public_trust_preference_enabled_isolated(
+        workspace_id=int(workspace_locator[0]), preference="public_artifact_verification"
     )
     payload["notices"] = list(record.notices)
     integrity_session_acquire_ms = 0.0
