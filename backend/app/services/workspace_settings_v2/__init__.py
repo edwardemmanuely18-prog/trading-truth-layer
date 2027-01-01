@@ -12,6 +12,8 @@ from .service import (
     update_workspace_regional_preferences,
     get_workspace_institutional_profile,
     update_workspace_institutional_profile,
+    get_workspace_public_trust_preferences,
+    update_workspace_public_trust_preferences,
 )
 
 __all__ = [
@@ -26,4 +28,6 @@ __all__ = [
     "update_workspace_regional_preferences",
     "get_workspace_institutional_profile",
     "update_workspace_institutional_profile",
+    "get_workspace_public_trust_preferences",
+    "update_workspace_public_trust_preferences",
 ]

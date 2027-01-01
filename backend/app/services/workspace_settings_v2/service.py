@@ -246,7 +246,7 @@ def build_settings_overview(
             "workspace_identity": "operational",
             "institutional_profile": "operational",
             "regional_reporting": "operational",
-            "public_trust_preferences": "partial",
+            "public_trust_preferences": "operational",
             "notifications": "operational",
             "data_governance": "operational",
             "workspace_lifecycle": "operational",
@@ -257,7 +257,7 @@ def build_settings_overview(
             "institutional_profile": (
                 "configured" if _institutional_profile_has_values(institutional_profile) else "not_configured"
             ),
-            "public_trust_preferences": "ptl_read_only_subject_and_draft_overview_preferences_not_yet_configurable",
+            "public_trust_preferences": "workspace_publication_and_verification_ceilings_default_deny_with_audited_updates",
             "notifications": "configured" if notification_policy_configured else "defaults_active",
             "data_governance": "retention_legal_hold_archival_and_controlled_disposition_fail_closed_no_source_adapter_enabled",
             "workspace_lifecycle": "controlled_operations_with_decommission_safety_gates",
@@ -792,3 +792,131 @@ def update_workspace_institutional_profile(
         db.rollback()
         raise
     return response
+
+
+
+_PUBLIC_TRUST_PREFERENCE_API_FIELDS = {
+    "ptl_public_profile_publication_enabled": "public_profile_publication_enabled",
+    "ptl_public_report_publication_enabled": "public_report_publication_enabled",
+    "ptl_recipient_file_distribution_enabled": "recipient_file_distribution_enabled",
+    "ptl_public_artifact_verification_enabled": "public_artifact_verification_enabled",
+}
+
+
+def _serialize_public_trust_preferences(preferences: WorkspacePreferences | None, *, workspace_id: int) -> dict[str, Any]:
+    return {
+        "workspace_id": int(workspace_id),
+        "preferences": {
+            api_field: bool(getattr(preferences, db_field, False)) if preferences is not None else False
+            for db_field, api_field in _PUBLIC_TRUST_PREFERENCE_API_FIELDS.items()
+        },
+        "updated_at": _iso(getattr(preferences, "updated_at", None)) if preferences is not None else None,
+        "source": "workspace_preferences" if preferences is not None else "safe_system_defaults",
+        "safety_controls": {
+            "independent_publication_approval_required": True,
+            "immutable_disclosure_snapshot_required": True,
+            "automatic_publication_enabled": False,
+        },
+    }
+
+
+def get_workspace_public_trust_preferences(db: Session, *, workspace_id: int) -> dict[str, Any]:
+    """Read workspace-specific PTL ceilings without inserting a preferences row."""
+    workspace = db.query(Workspace).filter(Workspace.id == workspace_id).first()
+    if workspace is None:
+        raise WorkspaceSettingsNotFound("Workspace not found.")
+    preferences = db.query(WorkspacePreferences).filter(
+        WorkspacePreferences.workspace_id == workspace_id
+    ).first()
+    return _serialize_public_trust_preferences(preferences, workspace_id=workspace_id)
+
+
+def update_workspace_public_trust_preferences(
+    db: Session,
+    *,
+    workspace_id: int,
+    actor_user_id: int,
+    expected_preferences_updated_at: str | None,
+    updates: dict[str, bool],
+    change_reason: str,
+) -> dict[str, Any]:
+    """Atomically save PTL workspace ceilings and their immutable audit event."""
+    normalized: dict[str, bool] = {}
+    for api_field, value in updates.items():
+        db_field = next((key for key, name in _PUBLIC_TRUST_PREFERENCE_API_FIELDS.items() if name == api_field), None)
+        if db_field is None:
+            raise ValueError(f"Unsupported Public Trust preference: {api_field}.")
+        if not isinstance(value, bool):
+            raise ValueError(f"Public Trust preference {api_field} must be a boolean.")
+        normalized[db_field] = value
+    if not normalized:
+        raise ValueError("At least one Public Trust preference must be supplied.")
+    reason = str(change_reason or "").strip()
+    if len(reason) < 5:
+        raise ValueError("A substantive reason for the Public Trust settings change is required.")
+
+    workspace_query = db.query(Workspace).filter(Workspace.id == workspace_id)
+    if hasattr(workspace_query, "with_for_update"):
+        workspace_query = workspace_query.with_for_update()
+    workspace = workspace_query.first()
+    if workspace is None:
+        raise WorkspaceSettingsNotFound("Workspace not found.")
+
+    preferences_query = db.query(WorkspacePreferences).filter(WorkspacePreferences.workspace_id == workspace_id)
+    if hasattr(preferences_query, "with_for_update"):
+        preferences_query = preferences_query.with_for_update()
+    preferences = preferences_query.first()
+    current_updated_at = _iso(getattr(preferences, "updated_at", None)) if preferences is not None else None
+    if expected_preferences_updated_at != current_updated_at:
+        raise WorkspaceSettingsConflict("Public Trust preferences changed after they were loaded. Refresh and retry.")
+
+    old_state = {
+        api_field: bool(getattr(preferences, db_field, False)) if preferences is not None else False
+        for db_field, api_field in _PUBLIC_TRUST_PREFERENCE_API_FIELDS.items()
+    }
+    new_state = dict(old_state)
+    for db_field, value in normalized.items():
+        new_state[_PUBLIC_TRUST_PREFERENCE_API_FIELDS[db_field]] = value
+    changed_fields = [field for field in new_state if new_state[field] != old_state[field]]
+    if not changed_fields:
+        return _serialize_public_trust_preferences(preferences, workspace_id=workspace_id)
+
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    try:
+        if preferences is None:
+            preferences = WorkspacePreferences(
+                workspace_id=workspace_id, timezone="UTC", language="English", currency="USD",
+                date_format="YYYY-MM-DD", auto_refresh=True, auto_save=True,
+                created_at=now, updated_at=now, **normalized,
+            )
+            db.add(preferences)
+        else:
+            for field, value in normalized.items():
+                setattr(preferences, field, value)
+            preferences.updated_at = now
+        db.flush()
+        log_audit_event(
+            db,
+            event_type="workspace.settings.public_trust_preferences.updated",
+            entity_type="workspace",
+            entity_id=str(workspace.id),
+            actor_id=str(actor_user_id),
+            workspace_id=str(workspace.id),
+            old_state={field: old_state[field] for field in changed_fields},
+            new_state={field: new_state[field] for field in changed_fields},
+            metadata={
+                "configuration_group": "public_trust_preferences",
+                "change_reason": reason,
+                "changed_fields": sorted(changed_fields),
+                "independent_publication_approval_required": True,
+                "immutable_disclosure_snapshot_required": True,
+                "automatic_publication_enabled": False,
+            },
+            commit=False,
+        )
+        result = _serialize_public_trust_preferences(preferences, workspace_id=workspace_id)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return result

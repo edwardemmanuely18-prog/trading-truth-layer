@@ -65,6 +65,12 @@ class WorkspacePreferences(Base):
         default=True,
     )
 
+    # Workspace-level Public Trust ceilings; every external release defaults closed.
+    ptl_public_profile_publication_enabled = Column(Boolean, nullable=False, default=False, server_default="false")
+    ptl_public_report_publication_enabled = Column(Boolean, nullable=False, default=False, server_default="false")
+    ptl_recipient_file_distribution_enabled = Column(Boolean, nullable=False, default=False, server_default="false")
+    ptl_public_artifact_verification_enabled = Column(Boolean, nullable=False, default=False, server_default="false")
+
     created_at = Column(
         DateTime,
         default=datetime.utcnow,

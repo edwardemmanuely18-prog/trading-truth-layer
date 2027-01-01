@@ -21,6 +21,7 @@ from app.schemas.workspace_settings_v2 import (
     WorkspaceIdentityUpdate,
     WorkspaceRegionalSettingsUpdate,
     WorkspaceInstitutionalProfileUpdate,
+    WorkspacePublicTrustPreferencesUpdate,
     INSTITUTIONAL_PROFILE_FIELDS,
 )
 from app.services.authorization_v2.capabilities import (
@@ -87,6 +88,8 @@ from app.services.workspace_settings_v2 import (
     update_workspace_regional_preferences,
     get_workspace_institutional_profile,
     update_workspace_institutional_profile,
+    get_workspace_public_trust_preferences,
+    update_workspace_public_trust_preferences,
 )
 
 router = APIRouter(tags=["Institutional Workspace Settings V2"])
@@ -242,6 +245,62 @@ def patch_workspace_settings_regional(
             status_code=409,
             detail={"code": "stale_workspace_regional_settings", "message": str(exc)},
         ) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+
+
+@router.get("/workspaces/{workspace_id}/settings/v2/public-trust-preferences")
+def read_workspace_public_trust_preferences(
+    workspace_id: int,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(
+        require_v2_capability_and_optional_mapped_entitlement(
+            WORKSPACE_ADMIN_READ, "feature.administration.page.settings.access",
+            "subdomain", "administration:settings",
+        )
+    ),
+):
+    try:
+        result = get_workspace_public_trust_preferences(db, workspace_id=workspace_id)
+        result["permissions"] = {
+            "manage": WORKSPACE_SETTINGS_MANAGE in access.effective_access.capabilities,
+        }
+        return result
+    except WorkspaceSettingsNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.patch("/workspaces/{workspace_id}/settings/v2/public-trust-preferences")
+def patch_workspace_public_trust_preferences(
+    workspace_id: int,
+    payload: WorkspacePublicTrustPreferencesUpdate,
+    db: Session = Depends(get_db),
+    access: V2WorkspaceAuthorization = Depends(
+        require_v2_capability_and_optional_mapped_entitlement(
+            WORKSPACE_SETTINGS_MANAGE, "feature.administration.page.settings.access",
+            "subdomain", "administration:settings",
+        )
+    ),
+):
+    fields = {
+        "public_profile_publication_enabled", "public_report_publication_enabled",
+        "recipient_file_distribution_enabled", "public_artifact_verification_enabled",
+    }
+    updates = {field: getattr(payload, field) for field in payload.model_fields_set.intersection(fields)}
+    try:
+        result = update_workspace_public_trust_preferences(
+            db, workspace_id=workspace_id, actor_user_id=access.user_id,
+            expected_preferences_updated_at=payload.expected_preferences_updated_at,
+            updates=updates, change_reason=payload.change_reason,
+        )
+        result["permissions"] = {"manage": True}
+        return result
+    except WorkspaceSettingsNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except WorkspaceSettingsConflict as exc:
+        raise HTTPException(status_code=409, detail={"code": "stale_public_trust_preferences", "message": str(exc)}) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
