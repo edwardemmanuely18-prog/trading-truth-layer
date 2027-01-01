@@ -3533,7 +3533,6 @@ def download_internal_claim_report(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    from app.services.pdf.claim_report.claim_report_pdf_service import build_claim_report_pdf
 
     schema = db.query(ClaimSchema).filter(ClaimSchema.id == claim_schema_id).first()
     if not schema:
@@ -3565,6 +3564,8 @@ def download_internal_claim_report(
         f"/public/verify/{claim_hash}"
     )
 
+    from app.services.pdf.claim_report.claim_report_pdf_service import build_claim_report_pdf
+
     pdf_buffer, filename = build_claim_report_pdf(
         db=db,
         schema=schema,
@@ -3580,7 +3581,6 @@ def download_internal_claim_report(
 
 @router.get("/public/claim-schemas/{claim_schema_id}/claim-report/download")
 def download_public_claim_report(claim_schema_id: int, db: Session = Depends(get_db)):
-    from app.services.pdf.claim_report.claim_report_pdf_service import build_claim_report_pdf
 
     schema = db.query(ClaimSchema).filter(ClaimSchema.id == claim_schema_id).first()
     if not schema:
@@ -3591,6 +3591,8 @@ def download_public_claim_report(claim_schema_id: int, db: Session = Depends(get
     verification_url = (
         f"/public/verify/{compute_claim_hash(schema)}"
     )
+
+    from app.services.pdf.claim_report.claim_report_pdf_service import build_claim_report_pdf
 
     pdf_buffer, filename = build_claim_report_pdf(
         db=db,
@@ -3990,9 +3992,6 @@ def download_claim_pdf(
         )
     ),
 ):
-    _load_claim_pdf_runtime()
-    from app.services.report_service import build_claim_pdf
-
     schema = db.query(ClaimSchema).filter(ClaimSchema.id == claim_id).first()
 
     AuthorizationService.require_capability(
@@ -4013,6 +4012,9 @@ def download_claim_pdf(
         "trade_count": len(trades),
         "net_pnl": sum([t.net_pnl or 0 for t in trades]),
     }
+
+    _load_claim_pdf_runtime()
+    from app.services.report_service import build_claim_pdf
 
     buffer = build_claim_pdf(schema, metrics)
 
