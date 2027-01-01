@@ -1142,7 +1142,7 @@
       "transport_id": "grpc",
       "engine_id": "gateway",
       "adapter": {
-        "status": "present_unverified",
+        "status": "present",
         "module": "app/services/evidence_acquisition/gateway_engine/adapters/grpc_adapter.py",
         "entrypoint": "GRPCAdapter"
       },
@@ -1157,14 +1157,14 @@
       "transport_id": "openapi",
       "engine_id": "gateway",
       "adapter": {
-        "status": "present_unverified",
-        "module": "app/services/evidence_acquisition/gateway_engine/adapters/openapi_adapter.py",
-        "entrypoint": "OpenAPIAdapter"
+        "status": "absent",
+        "module": null,
+        "entrypoint": null
       },
       "verification": {
         "status": "not_verified",
         "evidence": [],
-        "scope": "no_transport_specific_regression_evidence"
+        "scope": "no_adapter_implementation_or_transport_specific_regression_evidence"
       },
       "provider_connection_eligible": false
     }
