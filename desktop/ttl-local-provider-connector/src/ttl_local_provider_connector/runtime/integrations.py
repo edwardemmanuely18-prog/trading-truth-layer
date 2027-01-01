@@ -466,3 +466,87 @@ class IBKRBridgeRuntimeAdapter:
                 raise RuntimeIntegrationError("ibkr_bridge_disconnect_result_invalid")
             return {"connected": False}
         raise RuntimeIntegrationError("ibkr_bridge_operation_not_supported")
+class FakeLocalIPCClient:
+    def __init__(self, results: dict[str, dict]) -> None:
+        self.results = results
+        self.calls: list[str] = []
+        self.closed = False
+
+    def execute(self, operation: str):
+        self.calls.append(operation)
+        return self.results[operation]
+
+    def close(self) -> None:
+        self.closed = True
+
+
+@pytest.mark.asyncio
+async def test_ibkr_local_ipc_adapter_calls_only_approved_gateway_summaries() -> None:
+    client = FakeLocalIPCClient({
+        "health": {"connected": True, "account_count": 2},
+        "discover_accounts": {"account_count": 2},
+        "acquire": {"collection_counts": {"accounts": 2, "positions": 3}},
+    })
+    adapter = IBKRLocalIPCRuntimeAdapter(
+        client,
+        canonical_engine_resolver=lambda provider: "gateway" if provider == "ibkr" else None,
+    )
+    assert await adapter.execute("health_check") == {
+        "connected": True,
+        "account_count": 2,
+    }
+    assert await adapter.execute("discover") == {"account_count": 2}
+    assert await adapter.execute("acquire_summary") == {
+        "collection_counts": {"accounts": 2, "positions": 3},
+    }
+    assert client.calls == ["health", "discover_accounts", "acquire"]
+    assert "DU123456" not in repr(await adapter.execute("health_check"))
+
+
+@pytest.mark.asyncio
+async def test_ibkr_local_ipc_adapter_rejects_unapproved_operations_and_payloads() -> None:
+    client = FakeLocalIPCClient({})
+    adapter = IBKRLocalIPCRuntimeAdapter(
+        client,
+        canonical_engine_resolver=lambda _provider: "gateway",
+    )
+    for operation in ("connect", "disconnect", "place_order", "transfer", "withdraw"):
+        with pytest.raises(RuntimeIntegrationError, match="not_supported"):
+            await adapter.execute(operation)
+    with pytest.raises(RuntimeIntegrationError, match="payload_not_supported"):
+        await adapter.execute("health_check", payload={"account_id": "DU123456"})
+    assert client.calls == []
+
+
+def test_local_provider_connector_host_composes_optional_gateway_ipc_only_explicitly() -> None:
+    client = FakeLocalIPCClient({
+        "health": {"connected": True, "account_count": 1},
+    })
+    resolver = lambda provider: "gateway" if provider == "ibkr" else "desktop_trading"
+
+    host = LocalProviderConnectorHost(
+        worker_definitions={},
+        canonical_engine_resolver=resolver,
+        ibkr_ipc_client=client,
+    )
+    try:
+        assert host.agent_provider_executors == {}
+        assert host.ibkr_gateway_adapter is not None
+    finally:
+        host.close()
+        host.close()
+
+    assert client.closed is True
+    assert host.worker_runner._thread.is_alive() is False
+
+
+def test_local_provider_connector_host_does_not_create_gateway_adapter_by_default() -> None:
+    host = LocalProviderConnectorHost(
+        worker_definitions={},
+        canonical_engine_resolver=lambda _provider: "desktop_trading",
+    )
+    try:
+        assert host.agent_provider_executors == {}
+        assert host.ibkr_gateway_adapter is None
+    finally:
+        host.close()
