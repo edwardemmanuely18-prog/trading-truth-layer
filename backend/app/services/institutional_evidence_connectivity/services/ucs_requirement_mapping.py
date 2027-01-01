@@ -431,6 +431,8 @@ class UCSRequirementMapping:
                 "claim_family": self.claim_family,
                 "pillar_refs": tuple(_token(pillar) for pillar in self.pillar_refs),
                 "conditional_required": bool(self.conditional_required),
+                "requirement_level": _token(self.requirement_level),
+                "requirement_role": _token(self.requirement_role),
                 "applicability_rule_ref": self.applicability_rule_ref,
                 "failure_policy": self.failure_policy,
             },
@@ -480,6 +482,10 @@ class UCSRequirementMapping:
                     MetricPolicy.RAW_AND_SOURCE_METRIC: "RAW_AND_SOURCE_METRIC",
                 }[self.source_metric_policy],
                 "proof_alternative_fingerprint": self.fingerprint,
+                "proof_alternative_contract": (
+                    self.to_proof_alternative().to_payload()
+                    if self.has_source_qualification else None
+                ),
                 "proof_scope_policy_ref": self.scope_policy_ref,
                 "proof_time_coverage_policy_ref": self.time_coverage_policy_ref,
                 "source_profile_id": self.source_profile_id,
