@@ -38,6 +38,12 @@ function resolveEventIcon(sourceDomain: string, sourceEventType: string): { Icon
   }
   if (eventType.includes("EVIDENCE")) return { Icon: FileCheck2, category: "Evidence" };
   if (eventType.includes("CLAIM") || eventType.includes("VERIFICATION")) return { Icon: ShieldCheck, category: "Claims and verification" };
+  if (domain === "temporal_trust") {
+    return { Icon: Activity, category: "Temporal Trust" };
+  }
+  if (domain === "provider_reporting") {
+    return { Icon: FileChartColumn, category: "Provider reports" };
+  }
   if (eventType.includes("REPORT") || eventType.includes("CERTIFICATE") || eventType.includes("PUBLICATION")) {
     return { Icon: FileChartColumn, category: "Reports and publication" };
   }
@@ -82,6 +88,9 @@ export function getNotificationEventPresentation(
 // Kept as an explicit, tested icon contract so UI categories cannot silently drift.
 export const NOTIFICATION_EVENT_ICON_CATEGORIES = Object.freeze({
   provider_connections: "provider",
+  provider_reporting: "provider_reports",
+  claim_operations: "claims",
+  temporal_trust: "temporal_trust",
   market_environment: "market_activity",
   evidence: "evidence",
   administration: "administration",

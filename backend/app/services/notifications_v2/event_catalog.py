@@ -108,6 +108,61 @@ EVENT_CATALOG: tuple[NotificationEventDefinition, ...] = (
         "workspace_elevated_permission_grant", "WORKSPACE", "original_requester",
         "INFO", "security", "SOURCE_PROJECTOR",
     ),
+    NotificationEventDefinition(
+        "provider_reporting", "PROVIDER_REPORT_SYNC_COMPLETED",
+        "provider_reporting_connection", "WORKSPACE", "authenticated_actor",
+        "INFO", "provider_reports", "DIRECT_RECIPIENT_ENQUEUE",
+    ),
+    NotificationEventDefinition(
+        "provider_reporting", "PROVIDER_REPORT_SYNC_COMPLETED_WITH_WARNINGS",
+        "provider_reporting_connection", "WORKSPACE", "authenticated_actor",
+        "MEDIUM", "provider_reports", "DIRECT_RECIPIENT_ENQUEUE",
+    ),
+    NotificationEventDefinition(
+        "provider_reporting", "PROVIDER_REPORT_SYNC_FAILED",
+        "provider_reporting_connection", "WORKSPACE", "authenticated_actor",
+        "HIGH", "provider_reports", "DIRECT_RECIPIENT_ENQUEUE",
+    ),
+    NotificationEventDefinition(
+        "claim_operations", "CLAIM_VERIFIED",
+        "ucs_claim", "WORKSPACE", "authenticated_actor",
+        "INFO", "claims", "DIRECT_RECIPIENT_ENQUEUE",
+    ),
+    NotificationEventDefinition(
+        "claim_operations", "CLAIM_PUBLISHED",
+        "ucs_claim", "WORKSPACE", "authenticated_actor",
+        "INFO", "claims", "DIRECT_RECIPIENT_ENQUEUE",
+    ),
+    NotificationEventDefinition(
+        "claim_operations", "CLAIM_LOCKED",
+        "ucs_claim", "WORKSPACE", "authenticated_actor",
+        "INFO", "claims", "DIRECT_RECIPIENT_ENQUEUE",
+    ),
+    NotificationEventDefinition(
+        "claim_operations", "CLAIM_REVIEW_RECORDED",
+        "ucs_claim_governance", "WORKSPACE", "authenticated_actor",
+        "SOURCE_DEFINED_INFO_MEDIUM_HIGH", "claims", "DIRECT_RECIPIENT_ENQUEUE",
+    ),
+    NotificationEventDefinition(
+        "claim_operations", "CLAIM_DISPUTE_RECORDED",
+        "ucs_claim_governance", "WORKSPACE", "authenticated_actor",
+        "SOURCE_DEFINED_INFO_HIGH", "claims", "DIRECT_RECIPIENT_ENQUEUE",
+    ),
+    NotificationEventDefinition(
+        "claim_operations", "CLAIM_CHALLENGE_RECORDED",
+        "ucs_claim_governance", "WORKSPACE", "authenticated_actor",
+        "SOURCE_DEFINED_INFO_HIGH", "claims", "DIRECT_RECIPIENT_ENQUEUE",
+    ),
+    NotificationEventDefinition(
+        "claim_operations", "CLAIM_GOVERNANCE_STATUS_CHANGED",
+        "ucs_claim_governance", "WORKSPACE", "authenticated_actor",
+        "SOURCE_DEFINED_INFO_MEDIUM_HIGH", "claims", "DIRECT_RECIPIENT_ENQUEUE",
+    ),
+    NotificationEventDefinition(
+        "temporal_trust", "TEMPORAL_REVALIDATION_REQUIRED",
+        "temporal_change_event", "WORKSPACE", "authenticated_actor",
+        "SOURCE_DEFINED_MEDIUM_HIGH", "temporal_trust", "DIRECT_RECIPIENT_ENQUEUE",
+    ),
 )
 
 _by_key = {definition.key: definition for definition in EVENT_CATALOG}

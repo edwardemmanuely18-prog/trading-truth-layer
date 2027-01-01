@@ -14,6 +14,11 @@ for (const marker of [
 ]) assert.ok(presentation.includes(marker), `missing notification icon category ${marker}`);
 
 assert.ok(presentation.includes("sourceDomain") && presentation.includes("sourceEventType"));
+assert.ok(presentation.includes('domain === "provider_reporting"'));
+assert.ok(presentation.includes('category: "Provider reports"'));
+assert.ok(presentation.includes('domain === "temporal_trust"'));
+assert.ok(presentation.includes('category: "Temporal Trust"'));
+assert.ok(presentation.includes('claim_operations: "claims"'));
 assert.ok(presentation.includes("severity"), "severity must control icon treatment separately from category");
 assert.ok(center.includes("getNotificationEventPresentation(") && center.includes("item.source_domain") && center.includes("item.source_event_type"));
 assert.ok(center.includes("presentation.Icon"));
