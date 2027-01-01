@@ -44,10 +44,19 @@ FINANCIAL_PROVIDER_NAMES: tuple[str, ...] = (
     "Bank",
 )
 
+"""Descriptive provider directory projected from the canonical LPC identity contract.
+
+The runtime tuples above remain compatibility catalogues consumed by engine
+registries. This map is the broader identity directory used for read-only
+catalogue visibility; inclusion does not register an adapter or enable a
+provider connection.
+"""
 PROVIDER_NAMES_BY_ENGINE: dict[str, tuple[str, ...]] = {
-    "desktop_trading": DESKTOP_PROVIDER_NAMES,
-    "gateway": GATEWAY_PROVIDER_NAMES,
-    "financial": FINANCIAL_PROVIDER_NAMES,
+    engine_id: tuple(
+        identity.display_name
+        for identity in provider_identities_for_engine(engine_id)
+    )
+    for engine_id in ("desktop_trading", "gateway", "financial")
 }
 
 __all__ = [
