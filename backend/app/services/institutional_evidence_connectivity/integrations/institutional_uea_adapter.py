@@ -77,6 +77,7 @@ class InstitutionalRawEvidenceAdapter:
         proof_alternative_group_id: str | None = None,
         proof_alternative_id: str | None = None,
         proof_alternative_contract: Mapping[str, Any] | None = None,
+        proof_alternative_registry_contracts: Sequence[Mapping[str, Any]] = (),
     ) -> tuple[RawEvidence, ...]:
         if workspace_id <= 0:
             raise ContractValidationError("institutional evidence requires a positive workspace_id")
@@ -124,6 +125,33 @@ class InstitutionalRawEvidenceAdapter:
             if proof_alternative_contract is not None:
                 raise ContractValidationError("proof contract cannot be supplied without a selected proof alternative")
             proof_contract_payload = None
+        registry_payloads = tuple(proof_alternative_registry_contracts or ())
+        if len(registry_payloads) > 500:
+            raise ContractValidationError("institutional proof registry cannot exceed 500 alternatives")
+        if registry_payloads:
+            if proof_contract_payload is None:
+                raise ContractValidationError("institutional proof registry requires a selected proof alternative")
+            from app.services.claim_operations_v2.proof_alternative_registry import ProofAlternative
+            try:
+                registry_alternatives = tuple(
+                    ProofAlternative.from_payload(payload)
+                    for payload in registry_payloads
+                )
+                selected_contract = ProofAlternative.from_payload(proof_contract_payload)
+            except Exception as exc:
+                raise ContractValidationError("institutional proof registry contains an invalid contract") from exc
+            ids = [item.alternative_id for item in registry_alternatives]
+            if len(ids) != len(set(ids)):
+                raise ContractValidationError("institutional proof registry contains duplicate alternative IDs")
+            if len({item.registry_version for item in registry_alternatives}) != 1 or len({item.claim_type for item in registry_alternatives}) != 1:
+                raise ContractValidationError("institutional proof registry must contain one claim type and one registry version")
+            if not any(
+                item.alternative_id == selected_contract.alternative_id
+                and item.fingerprint == selected_contract.fingerprint
+                for item in registry_alternatives
+            ):
+                raise ContractValidationError("selected institutional proof contract is missing from the approved proof registry")
+            registry_payloads = tuple(dict(payload) for payload in registry_payloads)
         acquired_at = acquired_at.astimezone(timezone.utc)
         canonical_environment, preserved_environment_label = normalize_source_environment(
             source_environment,
@@ -229,6 +257,7 @@ class InstitutionalRawEvidenceAdapter:
                     "proof_alternative_group_id": proof_alternative_group_id.strip(),
                     "proof_alternative_id": proof_alternative_id.strip(),
                     "proof_alternative_contract": proof_contract_payload,
+                    "proof_alternative_registry_contracts": registry_payloads,
                 })
             if source_native_family:
                 lineage["source_native_family"] = str(source_native_family).strip().upper()

@@ -94,6 +94,7 @@ class SourceMetric:
     source_native_payload_hash: str | None = None
     proof_integrity_valid: bool = False
     proof_alternative_contract: dict[str, Any] | None = None
+    proof_alternative_registry_contracts: tuple[dict[str, Any], ...] = ()
     source_native_payload: dict[str, Any] = field(default_factory=dict)
     # Canonical institutional runtime/deployment environment, separate from
     # trading-account environment. UNKNOWN is explicit when the source does not
@@ -189,6 +190,37 @@ class SourceMetric:
                 or proof_contract.source_adapter_ref != self.source_adapter_ref
             ):
                 raise ContractValidationError("source metric proof contract does not match its source qualification")
+        registry_payloads = tuple(self.proof_alternative_registry_contracts or ())
+        if len(registry_payloads) > 500:
+            raise ContractValidationError("source metric proof registry cannot exceed 500 alternatives")
+        if registry_payloads:
+            if self.proof_alternative_id is None:
+                raise ContractValidationError("source metric proof registry requires a selected source-qualified alternative")
+            from app.services.claim_operations_v2.proof_alternative_registry import ProofAlternative
+            try:
+                registry_alternatives = tuple(
+                    ProofAlternative.from_payload(payload)
+                    for payload in registry_payloads
+                )
+                selected_contract = ProofAlternative.from_payload(self.proof_alternative_contract or {})
+            except Exception as exc:
+                raise ContractValidationError("source metric proof registry contains an invalid contract") from exc
+            ids = [item.alternative_id for item in registry_alternatives]
+            if len(ids) != len(set(ids)):
+                raise ContractValidationError("source metric proof registry contains duplicate alternative IDs")
+            if len({item.registry_version for item in registry_alternatives}) != 1 or len({item.claim_type for item in registry_alternatives}) != 1:
+                raise ContractValidationError("source metric proof registry must contain one claim type and one registry version")
+            if not any(
+                item.alternative_id == selected_contract.alternative_id
+                and item.fingerprint == selected_contract.fingerprint
+                for item in registry_alternatives
+            ):
+                raise ContractValidationError("selected source metric proof contract is missing from the approved proof registry")
+            registry_payloads = tuple(dict(payload) for payload in registry_payloads)
+        elif self.proof_alternative_id is not None:
+            # Older source connections may still emit the selected contract only.
+            registry_payloads = ()
+        object.__setattr__(self, "proof_alternative_registry_contracts", registry_payloads)
         if bool(self.proof_alternative_group_id) != bool(self.proof_alternative_id):
             raise ContractValidationError("source metric proof group and alternative IDs must be supplied together")
         if self.proof_alternative_id is not None:

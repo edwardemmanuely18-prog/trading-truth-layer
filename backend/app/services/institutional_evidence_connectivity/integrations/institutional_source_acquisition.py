@@ -339,6 +339,9 @@ def _parse_source_metric(
     proof_group_id = requirement.proof_alternative_group_id
     proof_alternative_id = requirement.proof_alternative_id
     proof_alternative_contract = requirement.metadata.get("proof_alternative_contract")
+    proof_alternative_registry_contracts = tuple(
+        requirement.metadata.get("proof_alternative_registry_contracts") or ()
+    )
     proof_contract_payload = None
     if proof_alternative_id is not None:
         from app.services.claim_operations_v2.proof_alternative_registry import ProofAlternative
@@ -450,6 +453,7 @@ def _parse_source_metric(
         source_native_payload_hash=metric_payload_hash,
         proof_integrity_valid=True,
         proof_alternative_contract=proof_contract_payload,
+        proof_alternative_registry_contracts=proof_alternative_registry_contracts,
         source_native_payload=dict(item.get("source_native_payload") or {}),
         source_environment=source_environment,
         source_environment_label=source_environment_label,
@@ -901,6 +905,7 @@ class InstitutionalSourceAcquisitionHandler:
                 "proof_alternative_group_id": requirement.proof_alternative_group_id,
                 "proof_alternative_id": requirement.proof_alternative_id,
                 "proof_alternative_contract": requirement.metadata.get("proof_alternative_contract"),
+                "proof_alternative_registry_contracts": requirement.metadata.get("proof_alternative_registry_contracts", ()),
             })
             perf_logger.info(
                 "TTL_PERF event=raw_evidence_adapter_complete request_id=%s route_id=%s elapsed_ms=%.3f source_record_count=%d adapted_evidence_count=%s",
