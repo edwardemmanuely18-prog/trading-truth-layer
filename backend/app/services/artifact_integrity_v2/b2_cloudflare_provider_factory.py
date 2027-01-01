@@ -171,7 +171,20 @@ class B2CloudflareArtifactIntegrityProviderFactory:
                     "B2 provider factory is closed"
                 )
             if self.immutable_store is None:
-                self.immutable_store = self._create_store()
+                candidate = self._create_store()
+                try:
+                    # Re-run the real immutable write/read probe on the recreated
+                    # client before exposing it to an authorized artifact request.
+                    candidate.verify_write_read_capability()
+                    _emit_provider_memory_checkpoint("b2_lazy_storage_probe_verified")
+                except Exception:
+                    close = getattr(candidate, "close", None)
+                    if callable(close):
+                        close()
+                    raise B2CloudflareArtifactIntegrityConfigurationError(
+                        "B2 storage write/read verification failed during lazy client initialization"
+                    ) from None
+                self.immutable_store = candidate
             return self.immutable_store
 
     def release_startup_client(self) -> None:
