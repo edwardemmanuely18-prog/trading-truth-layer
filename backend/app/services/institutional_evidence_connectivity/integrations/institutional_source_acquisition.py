@@ -338,7 +338,24 @@ def _parse_source_metric(
     proof_adapter_ref = requirement.source_adapter_ref
     proof_group_id = requirement.proof_alternative_group_id
     proof_alternative_id = requirement.proof_alternative_id
+    proof_alternative_contract = requirement.metadata.get("proof_alternative_contract")
+    proof_contract_payload = None
     if proof_alternative_id is not None:
+        from app.services.claim_operations_v2.proof_alternative_registry import ProofAlternative
+        try:
+            proof_contract = ProofAlternative.from_payload(proof_alternative_contract or {})
+        except Exception as exc:
+            raise ContractValidationError("Institutional source metric proof contract is missing or invalid") from exc
+        if (
+            proof_contract.alternative_id != proof_alternative_id
+            or proof_contract.group_id != proof_group_id
+            or proof_contract.source_profile_id != proof_profile_id
+            or proof_contract.source_evidence_profile_version != proof_profile_version
+            or proof_contract.source_schema_version != proof_schema_version
+            or proof_contract.source_adapter_ref != proof_adapter_ref
+        ):
+            raise ContractValidationError("Institutional source metric proof contract does not match its selected mapping")
+        proof_contract_payload = proof_contract.to_payload()
         if str(item.get("source_schema_version") or "") != str(proof_schema_version):
             raise ContractValidationError(
                 "Institutional source metric schema version does not match the approved proof alternative"
@@ -389,7 +406,10 @@ def _parse_source_metric(
         "precision": item.get("precision"),
         "limitations": limitations,
     }
-    digest = hashlib.sha256(json.dumps(metric_material, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")).hexdigest()
+    metric_payload_hash = hashlib.sha256(
+        json.dumps(metric_material, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    ).hexdigest()
+    digest = metric_payload_hash
     return SourceMetric(
         metric_id=f"source-metric:{psc_id}:{digest}",
         metric_key=metric_key,
@@ -426,6 +446,9 @@ def _parse_source_metric(
         source_adapter_ref=proof_adapter_ref,
         proof_alternative_group_id=proof_group_id,
         proof_alternative_id=proof_alternative_id,
+        source_native_payload_hash=metric_payload_hash,
+        proof_integrity_valid=True,
+        proof_alternative_contract=proof_contract_payload,
         source_native_payload=dict(item.get("source_native_payload") or {}),
         source_environment=source_environment,
         source_environment_label=source_environment_label,
@@ -876,6 +899,7 @@ class InstitutionalSourceAcquisitionHandler:
                 "source_adapter_ref": requirement.source_adapter_ref,
                 "proof_alternative_group_id": requirement.proof_alternative_group_id,
                 "proof_alternative_id": requirement.proof_alternative_id,
+                "proof_alternative_contract": requirement.metadata.get("proof_alternative_contract"),
             })
             perf_logger.info(
                 "TTL_PERF event=raw_evidence_adapter_complete request_id=%s route_id=%s elapsed_ms=%.3f source_record_count=%d adapted_evidence_count=%s",
