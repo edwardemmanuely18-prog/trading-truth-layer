@@ -7,6 +7,9 @@ import unittest
 from app.services.claim_operations_v2.evidence_eligibility import (
     ClaimEvidenceEligibilityResolver,
 )
+from app.services.claim_operations_v2.claim_materialization import (
+    ClaimMaterializationService,
+)
 from app.services.claim_operations_v2.models import (
     ClaimScope,
     ClaimType,
@@ -227,6 +230,73 @@ class ClaimMaterializationMemoryReleaseTests(unittest.TestCase):
         self.assertIn("for obj in objects", method_source)
         self.assertIn("evidence_items.sort(key=lambda item: item[2])", method_source)
         self.assertIn("[UCS DEBUG][ELIGIBILITY][MEMORY_CHECKPOINT]", method_source)
+
+    def test_registry_query_uses_saved_claim_requirement_profile_without_record_cap(self) -> None:
+        def requirement(evidence_type: str, origin: EvidenceOrigin = EvidenceOrigin.ACQUISITION):
+            return EvidenceRequirement(
+                evidence_type=evidence_type,
+                level=EvidenceRequirementLevel.SUPPORTING,
+                role=EvidenceRole.SUPPORTING,
+                origin=origin,
+            )
+
+        saved_requirements = (
+            requirement("gateway"),
+            requirement("terminal"),
+            requirement("market_data"),
+            requirement("system_asset"),
+            requirement("incident_record"),
+            requirement("recovery_test"),
+            requirement("source_metric"),
+            requirement("financial_claim", EvidenceOrigin.CROSS_PILLAR),
+        )
+        semantic_types, raw_types = (
+            ClaimMaterializationService._registry_query_evidence_types(
+                ClaimType.INFRASTRUCTURE,
+                saved_requirements,
+            )
+        )
+
+        self.assertEqual(
+            set(semantic_types),
+            {
+                "GATEWAY",
+                "TERMINAL",
+                "MARKET_DATA",
+                "SYSTEM_ASSET",
+                "INCIDENT_RECORD",
+                "RECOVERY_TEST",
+                "SOURCE_METRIC",
+            },
+        )
+        self.assertEqual(
+            set(raw_types),
+            {
+                "GATEWAY",
+                "TERMINAL",
+                "MARKET_DATA",
+                "INSTITUTIONAL_SOURCE_RECORD",
+                "SOURCE_METRIC",
+            },
+        )
+        self.assertNotIn("FINANCIAL_CLAIM", semantic_types)
+
+        # The compatibility path remains the static canonical matrix when no
+        # saved contract is supplied. No maximum-record threshold is applied.
+        _static_semantic, static_raw = (
+            ClaimMaterializationService._registry_query_evidence_types(
+                ClaimType.INFRASTRUCTURE
+            )
+        )
+        self.assertIn("TERMINAL", static_raw)
+
+    def test_materializer_fetch_and_eligibility_share_the_same_requirement_profile(self) -> None:
+        source = MATERIALIZER_PATH.read_text(encoding="utf-8")
+        self.assertIn("requirement_profile = self._requirement_profile_for_claim(claim)", source)
+        self.assertIn("registry_requirements=registry_requirements", source)
+        self.assertIn("requirement_profile=requirement_profile", source)
+        self.assertIn("self._registry_requirements_for_claim(", source)
+        self.assertIn("self._registry_query_evidence_types(", source)
 
     def test_registry_flat_and_grouped_views_share_nested_payloads_not_top_level_rows(self) -> None:
         path = (
