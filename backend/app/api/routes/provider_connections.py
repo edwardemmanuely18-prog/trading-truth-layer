@@ -1371,6 +1371,7 @@ def test_financial_connection(
     db: Session = Depends(get_db),
     _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.financial_test.manage")),
 ):
+    _validate_new_provider_identity(request.provider, engine_key="financial")
     ensure_acquisition_adapter_access(db, workspace_id=workspace_id, engine_key="financial", provider_code=request.provider)
 
 
@@ -1429,6 +1430,7 @@ def create_financial_connection(
     _route_policy: Any = Depends(require_route_policy("workspace.provider_connections.financial_create.manage")),
     current_user: User = Depends(get_current_user),
 ):
+    _validate_new_provider_identity(request.provider, engine_key="financial")
     ensure_acquisition_adapter_access(db, workspace_id=workspace_id, engine_key="financial", provider_code=request.provider)
 
 
