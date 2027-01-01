@@ -5253,6 +5253,13 @@ def get_ucs_claim(
             "When false, return Plane A only without loading the materialized snapshot."
         ),
     ),
+    compact_snapshot: bool = Query(
+        default=False,
+        description=(
+            "When true, return the current immutable claim-page projection with bounded "
+            "diagnostic previews instead of hydrating the full archival bundle."
+        ),
+    ),
     _: Any = Depends(
         _READ_CLAIM_OPERATIONS_ACCESS
     ),
@@ -5275,6 +5282,7 @@ def get_ucs_claim(
         version_number=version_number,
         claim_type=claim_type,
         load_snapshot=include_state,
+        compact_snapshot=bool(include_state and compact_snapshot),
     )
     after_load = perf_counter()
 
