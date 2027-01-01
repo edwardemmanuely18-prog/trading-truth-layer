@@ -18,6 +18,16 @@ elif mode == "stderr":
     sys.stderr.flush()
 elif mode == "exit":
     raise SystemExit(17)
+elif mode == "no-response":
+    raise SystemExit(0)
+elif mode == "malformed":
+    sys.stdout.buffer.write(b"not-json\\n")
+    sys.stdout.buffer.flush()
+    raise SystemExit(0)
+elif mode == "oversized-response":
+    sys.stdout.buffer.write(b"x" * (300 * 1024) + b"\\n")
+    sys.stdout.buffer.flush()
+    raise SystemExit(0)
 
 request_id = "00000000-0000-4000-8000-000000000001" if mode == "wrong-correlation" else request["request_id"]
 response = {
