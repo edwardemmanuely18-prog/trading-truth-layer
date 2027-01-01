@@ -272,16 +272,30 @@ def read_verified_endpoint(
     path = Path(endpoint_file or default_ibkr_endpoint_file())
     if path.is_symlink():
         raise LocalIPCError("ipc_endpoint_file_symlink_rejected")
+    descriptor: int | None = None
     try:
+        flags = os.O_RDONLY
+        if hasattr(os, "O_NOFOLLOW"):
+            flags |= os.O_NOFOLLOW
+        descriptor = os.open(path, flags)
+        metadata = os.fstat(descriptor)
+        if not os.path.isfile(path):
+            raise LocalIPCError("ipc_endpoint_invalid")
+        if metadata.st_size <= 0 or metadata.st_size > IPC_MAX_HANDSHAKE_BYTES:
+            raise LocalIPCError("ipc_endpoint_invalid")
         if os.name != "nt":
-            mode = path.stat().st_mode & 0o777
-            if mode & 0o077:
+            if metadata.st_uid != os.getuid() or (metadata.st_mode & 0o077):
                 raise LocalIPCError("ipc_endpoint_permissions_invalid")
-        raw = path.read_bytes()
+        with os.fdopen(descriptor, "rb", closefd=True) as handle:
+            descriptor = None
+            raw = handle.read(IPC_MAX_HANDSHAKE_BYTES + 1)
     except LocalIPCError:
         raise
     except OSError as exc:
         raise LocalIPCError("ipc_endpoint_unavailable") from exc
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
     if not raw or len(raw) > IPC_MAX_HANDSHAKE_BYTES:
         raise LocalIPCError("ipc_endpoint_invalid")
     try:
@@ -408,7 +422,11 @@ def _validate_summary(operation: str, value: Any) -> dict[str, Any]:
 def _validate_request(value: Mapping[str, Any]) -> tuple[str, str]:
     if set(value) != {"schema_version", "message_type", "request_id", "operation", "payload"}:
         raise LocalIPCError("ipc_request_invalid")
-    if value.get("schema_version") != IPC_PROTOCOL_VERSION or value.get("message_type") != "request":
+    if (
+        isinstance(value.get("schema_version"), bool)
+        or value.get("schema_version") != IPC_PROTOCOL_VERSION
+        or value.get("message_type") != "request"
+    ):
         raise LocalIPCError("ipc_request_invalid")
     try:
         request_id = str(uuid.UUID(str(value.get("request_id"))))
