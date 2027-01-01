@@ -58,6 +58,18 @@ def get_public_report_verification_v2(report_id: str, db: Session = Depends(get_
         workspace_id = result.pop("_workspace_id", None)
         if workspace_id is None or not workspace_public_trust_preference_enabled(db, workspace_id=int(workspace_id), preference="public_reports_and_certificates"):
             raise HTTPException(status_code=404, detail="The public report was not found.")
+        if not workspace_public_trust_preference_enabled(db, workspace_id=int(workspace_id), preference="public_artifact_verification"):
+            result["artifact_integrity"] = {
+                "verification_status": "NOT_VERIFIED",
+                "signature_valid": None,
+                "signing_key_trusted_at_issuance": None,
+                "signature_algorithm": None,
+                "manifest_sha256": None,
+                "content_sha256": None,
+                "byte_length": None,
+                "media_type": None,
+                "artifact_status": "UNRESOLVED",
+            }
         response = PublicReportVerificationResponse(**result)
         return JSONResponse(
             content=jsonable_encoder(response.model_dump()),
