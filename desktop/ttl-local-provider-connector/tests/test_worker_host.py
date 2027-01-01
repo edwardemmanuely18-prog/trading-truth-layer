@@ -315,3 +315,12 @@ def test_runtime_exports_worker_host_contract():
     assert ExportedWorkerLaunchSpec is WorkerLaunchSpec
     assert ExportedWorkerProcessHost is WorkerProcessHost
     assert WorkerHostHealth.__name__ == "WorkerHostHealth"
+
+
+@pytest.mark.asyncio
+async def test_worker_host_terminates_worker_when_stderr_exceeds_limit(tmp_path):
+    host = make_host(tmp_path)
+    with pytest.raises(WorkerExecutionError, match="worker_stderr_limit_exceeded"):
+        await host.execute(make_request(parameters={"mode": "stderr-large"}))
+    assert host.health().active_processes == 0
+    assert host.health().last_error_code == "worker_stderr_limit_exceeded"
