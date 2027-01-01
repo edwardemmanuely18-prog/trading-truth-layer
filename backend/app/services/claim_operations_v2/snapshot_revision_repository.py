@@ -12,7 +12,7 @@ from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 from sqlalchemy import func, text
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from app.models.ucs_claim import UCSClaim
 from app.models.ucs_claim_snapshot import UCSClaimSnapshot
@@ -949,8 +949,15 @@ def append_snapshot_revision(
     generated_at: datetime | str | None = None,
     actor_user_id: int | None = None,
     lease_owner: str | None = None,
+    include_bundle_json: bool = True,
 ) -> SnapshotResolution:
     """Append exactly one immutable revision for a RUNNING durable request.
+
+    include_bundle_json=False is for write callers that only need immutable
+    revision identity/provenance. It keeps the large JSONB payload out of the
+    returned resolution and expires it from the SQLAlchemy identity map after
+    flush. The durable revision remains complete and read APIs still default to
+    returning the full bundle.
 
     The function never commits. Revision insertion, request completion and event
     history remain in the caller's existing transaction. On PostgreSQL, a scoped
@@ -987,12 +994,16 @@ def append_snapshot_revision(
 
     # A completed idempotent replay returns the exact prior revision and never
     # recalculates revision allocation or emits a second completion event.
-    existing = (
+    existing_query = (
         db.query(UCSClaimSnapshotRevision)
         .filter(UCSClaimSnapshotRevision.request_id == request_token)
         .limit(2)
-        .all()
     )
+    if not include_bundle_json:
+        existing_query = existing_query.options(
+            defer(UCSClaimSnapshotRevision.bundle_json)
+        )
+    existing = existing_query.all()
     if existing:
         if len(existing) != 1 or str(request.status).upper() != "COMPLETED":
             raise SnapshotRevisionIdentityConflict("Durable request/revision completion state is inconsistent.")
@@ -1010,7 +1021,13 @@ def append_snapshot_revision(
             claim_id=int(request.claim_id),
             version_number=int(request.version_number),
         )
-        return _revision_resolution(existing[0], current_claim_hash=current_hash)
+        if not include_bundle_json:
+            db.expire(existing[0], ["bundle_json"])
+        return _revision_resolution(
+            existing[0],
+            current_claim_hash=current_hash,
+            include_bundle_json=include_bundle_json,
+        )
 
     if request.lease_owner is not None or lease_owner is not None:
         _assert_snapshot_request_lease_owner(request, lease_owner=lease_owner)
@@ -1112,6 +1129,11 @@ def append_snapshot_revision(
     )
     db.add(revision)
     db.flush()
+    if not include_bundle_json:
+        # The sidecar builder below uses the explicit bundle_json argument.
+        # Expire the ORM attribute so the Session does not pin a second loaded
+        # reference to the large canonical JSON after the revision INSERT.
+        db.expire(revision, ["bundle_json"])
     print(
         "[UCS DEBUG][PERSISTENCE][MEMORY_BOUNDARY]",
         {"stage": "AFTER_IMMUTABLE_REVISION_FLUSH", "workspace_id": workspace_id,
@@ -1201,7 +1223,11 @@ def append_snapshot_revision(
         },
     )
     db.flush()
-    return _revision_resolution(revision, current_claim_hash=current_hash)
+    return _revision_resolution(
+        revision,
+        current_claim_hash=current_hash,
+        include_bundle_json=include_bundle_json,
+    )
 
 def _json_mapping(value: Any, field_name: str) -> Mapping[str, Any]:
     if isinstance(value, str):
@@ -1223,6 +1249,7 @@ def _revision_resolution(
     row: UCSClaimSnapshotRevision,
     *,
     current_claim_hash: str | None,
+    include_bundle_json: bool = True,
 ) -> SnapshotResolution:
     source_hash = str(row.source_claim_hash or "").strip()
     if not _SHA256_RE.fullmatch(source_hash):
@@ -1248,7 +1275,11 @@ def _revision_resolution(
         is_current=is_current,
         generated_at=row.generated_at,
         recorded_at=row.recorded_at,
-        bundle_json=_json_mapping(row.bundle_json, "bundle_json"),
+        bundle_json=(
+            _json_mapping(row.bundle_json, "bundle_json")
+            if include_bundle_json
+            else {}
+        ),
         trust_projection_json=_optional_json_mapping(row.trust_projection_json, "trust_projection_json"),
         public_claim_directory_projection_json=_optional_json_mapping(
             row.public_claim_directory_projection_json,
