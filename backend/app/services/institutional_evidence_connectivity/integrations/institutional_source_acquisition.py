@@ -303,6 +303,8 @@ def _parse_source_metric(
     psc_id: str, system_key: str, system_name: str,
     route: AcquisitionRoute, requirement: EvidenceRequirement,
     source_environment: str = "UNKNOWN", source_environment_label: str | None = None,
+    source_profile_id: str | None = None,
+    source_evidence_profile_version: int | None = None,
 ) -> SourceMetric:
     metric_key = str(item["metric_key"]).strip()
     source_metric_id = item.get("source_metric_id")
@@ -347,6 +349,8 @@ def _parse_source_metric(
         "source_environment": source_environment,
         "metric_key": metric_key,
         "source_metric_id": source_metric_id,
+        "source_profile_id": source_profile_id,
+        "source_evidence_profile_version": source_evidence_profile_version,
         "value": item.get("value"),
         "unit": item.get("unit"),
         "currency": item.get("currency"),
@@ -400,6 +404,8 @@ def _parse_source_metric(
         source_input_refs=source_input_refs,
         source_schema_version=str(item.get("source_schema_version") or "") or None,
         source_system_id=system_key,
+        source_profile_id=source_profile_id,
+        source_evidence_profile_version=source_evidence_profile_version,
         source_native_payload=dict(item.get("source_native_payload") or {}),
         source_environment=source_environment,
         source_environment_label=source_environment_label,
