@@ -39,7 +39,7 @@ _SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 
 _SNAPSHOT_REVISION_INSERT_SQL = text(
     """
-    INSERT INTO ucs_claim_snapshot_revisions (
+    INSERT INTO public.ucs_claim_snapshot_revisions (
         snapshot_revision_id,
         workspace_id,
         claim_id,
