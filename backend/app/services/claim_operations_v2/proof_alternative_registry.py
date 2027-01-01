@@ -269,6 +269,16 @@ class ProofAlternativeRegistry:
                 item.native_record_types,
                 item.required_fields,
                 item.accepted_metric_keys,
+                float(item.minimum_coverage_ratio),
+                int(item.minimum_independent_sources),
+                item.scope_policy_ref,
+                item.time_coverage_policy_ref,
+                item.freshness_policy_ref,
+                item.authority_policy_ref,
+                item.independence_policy_ref,
+                item.integrity_policy_ref,
+                (item.metadata or {}).get("applicability_rule_ref"),
+                (item.metadata or {}).get("failure_policy"),
             )
             seen_qualifications = qualifications.setdefault(key, set())
             if proof_shape in seen_qualifications:
