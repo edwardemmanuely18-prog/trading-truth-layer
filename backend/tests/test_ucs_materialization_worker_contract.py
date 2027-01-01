@@ -81,6 +81,48 @@ class UCSMaterializationWorkerContractTests(unittest.TestCase):
             api,
         )
 
+    def test_worker_persistence_releases_bundle_but_registers_dependencies_by_final_revision(self) -> None:
+        materializer = read("backend/app/services/claim_operations_v2/claim_materialization.py")
+        temporal = read("backend/app/services/temporal_trust_v2/service.py")
+        service = read("backend/app/services/claim_operations_v2/claim_service.py")
+
+        self.assertIn("derive_snapshot_revision_id(revision_request_id)", materializer)
+        self.assertIn("composite_snapshot_id=final_composite_id", materializer)
+        self.assertIn("release_bundle_after_persistence=not retain_evidence_details", materializer)
+        self.assertIn("prepared_dependencies=prepared_temporal_dependencies", materializer)
+        self.assertIn("bundle=(bundle if retain_evidence_details else None)", materializer)
+        self.assertIn("tuple(prepared_dependencies)", temporal)
+        self.assertIn("source_bundle_to_release=(bundle if release_bundle_after_persistence else None)", service)
+        self.assertIn("AFTER_SOURCE_BUNDLE_RELEASE_BEFORE_REVISION_APPEND", service)
+        self.assertIn("return SnapshotPersistenceReceipt(", service)
+
+    def test_temporal_dependency_preparation_binds_final_snapshot_identity(self) -> None:
+        from types import SimpleNamespace
+        from app.services.temporal_trust_v2.service import TemporalTrustService
+
+        final_snapshot_id = "ucs-v2r:101:3:final-revision"
+        bundle = SimpleNamespace(
+            composite_snapshot_id=final_snapshot_id,
+            calculation_run_id="calculation-run-1",
+            evidence={},
+            normalized_calculation_context=None,
+            evidence_reasoning_context=None,
+            trust_intelligence={},
+        )
+        dependencies = TemporalTrustService.dependency_keys_for_bundle(
+            workspace_id=7,
+            claim_id=101,
+            version_number=3,
+            bundle=bundle,
+        )
+        snapshot_dependencies = [
+            item for item in dependencies if item.dependency_type == "SNAPSHOT"
+        ]
+        self.assertEqual(len(snapshot_dependencies), 1)
+        self.assertEqual(snapshot_dependencies[0].dependency_key, f"snapshot:{final_snapshot_id}")
+        self.assertEqual(snapshot_dependencies[0].snapshot_id, final_snapshot_id)
+        self.assertEqual(snapshot_dependencies[0].calculation_run_id, "calculation-run-1")
+
     def test_1152_registry_detail_objects_are_released_without_changing_decisions(self) -> None:
         from app.services.claim_operations_v2.evidence_eligibility import (
             ClaimEvidenceEligibilityResult,
