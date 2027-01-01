@@ -83,6 +83,7 @@ class UCSRequirementMappingRegistryTests(unittest.TestCase):
             "source_metric_policy": MetricPolicy.RAW_EVIDENCE_REQUIRED,
             "accepted_source_metric_keys": (),
             "source_profile_id": "fixture-institution-profile-v1",
+            "source_evidence_profile_version": 1,
             "source_schema_version": "fixture-schema-v1",
             "source_adapter_ref": "fixture-institutional-adapter:v1",
         }
@@ -362,6 +363,7 @@ class UCSRequirementMappingRegistryTests(unittest.TestCase):
             source_metric_policy=MetricPolicy.RAW_EVIDENCE_REQUIRED,
             accepted_source_metric_keys=(),
             source_profile_id="staging-profile-77",
+            source_evidence_profile_version=1,
             source_schema_version="staging-schema-v1",
             source_adapter_ref="staging-adapter:v1",
             metadata={
