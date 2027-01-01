@@ -223,7 +223,11 @@ def _find_latest_reusable_materialization_request(
             UCSClaimSnapshotRequest.operation_code == "MATERIALIZE",
             UCSClaimSnapshotRequest.status.in_(("QUEUED", "RUNNING")),
         )
+        # Replayed/incomplete requests retain their original requested_at.
+        # updated_at is renewed by the active worker's durable lease/progress
+        # transitions and identifies the operation that actually ran most recently.
         .order_by(
+            UCSClaimSnapshotRequest.updated_at.desc(),
             UCSClaimSnapshotRequest.requested_at.desc(),
             UCSClaimSnapshotRequest.id.desc(),
         )
