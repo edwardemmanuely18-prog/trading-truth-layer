@@ -114,30 +114,28 @@ def _active_holds(db: Session, *, workspace_id: int, archive: dict[str, Any]) ->
 
 
 def _active_adapter(db: Session, *, archive: dict[str, Any]) -> dict[str, Any] | None:
-    row = db.execute(text("""
+    rows = db.execute(text("""
         SELECT adapter_key,adapter_version,contract_sha256
         FROM public.ttl_dg_disposition_adapters_v2
         WHERE record_type_code=:code AND source_relation=:relation AND status='ACTIVE'
         ORDER BY created_at DESC,adapter_key
-        LIMIT 1
-    """), {"code": archive["record_type_code"], "relation": archive["source_relation"]}).mappings().first()
-    if row is None:
-        return None
-    adapter = dict(row)
-    # A row in the database is only an administrative approval record. The
-    # application also requires an exact compiled adapter binding.
-    binding = DISPOSITION_ADAPTER_BINDINGS.get(str(adapter["adapter_key"]))
-    if binding is None:
-        return None
-    if (
-        getattr(binding, "record_type_code", None) != archive["record_type_code"]
-        or getattr(binding, "source_relation", None) != archive["source_relation"]
-        or getattr(binding, "adapter_version", None) != adapter["adapter_version"]
-        or getattr(binding, "contract_sha256", None) != str(adapter["contract_sha256"]).strip()
-        or not callable(getattr(binding, "execute_exact", None))
-    ):
-        return None
-    return adapter
+    """), {"code": archive["record_type_code"], "relation": archive["source_relation"]}).mappings().all()
+    # A database row is only an administrative approval record. Select only an
+    # entry for which an exact compiled implementation is shipped.
+    for row in rows:
+        adapter = dict(row)
+        binding = DISPOSITION_ADAPTER_BINDINGS.get(str(adapter["adapter_key"]))
+        if binding is None:
+            continue
+        if (
+            getattr(binding, "record_type_code", None) == archive["record_type_code"]
+            and getattr(binding, "source_relation", None) == archive["source_relation"]
+            and getattr(binding, "adapter_version", None) == adapter["adapter_version"]
+            and getattr(binding, "contract_sha256", None) == str(adapter["contract_sha256"]).strip()
+            and callable(getattr(binding, "execute_exact", None))
+        ):
+            return adapter
+    return None
 
 
 def _eligibility(db: Session, *, workspace_id: int, archive_id: UUID) -> tuple[dict[str, Any], dict[str, Any]]:
