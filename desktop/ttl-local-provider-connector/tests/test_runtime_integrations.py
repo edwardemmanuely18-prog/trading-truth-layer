@@ -43,6 +43,8 @@ class FakeAsyncHost:
         self.started = threading.Event()
         self.block = False
         self.outcome = "succeeded"
+        self.result = {"record_count": 2}
+        self.close_calls = 0
 
     async def execute(self, request: WorkerRequest) -> WorkerResponse:
         self.calls.append(request)
@@ -65,10 +67,12 @@ class FakeAsyncHost:
         return WorkerResponse.successful(
             request,
             evidence_refs=("evidence-ref-1",),
-            result={"record_count": 2},
+            result=self.result,
         )
 
     async def close(self) -> None:
+        self.close_calls += 1
+        await asyncio.sleep(0.05)
         self.closed = True
 
 
@@ -308,3 +312,54 @@ def test_ibkr_adapter_requires_canonical_gateway_owner() -> None:
             bridge,
             canonical_engine_resolver=lambda _provider: "desktop_trading",
         )
+
+
+def test_worker_host_thread_runner_serializes_concurrent_close_calls() -> None:
+    host = FakeAsyncHost()
+    runner = WorkerHostThreadRunner(host)
+    failures: list[BaseException] = []
+
+    def close_runner() -> None:
+        try:
+            runner.close()
+        except BaseException as exc:
+            failures.append(exc)
+
+    first = threading.Thread(target=close_runner)
+    second = threading.Thread(target=close_runner)
+    first.start()
+    second.start()
+    first.join(timeout=3.0)
+    second.join(timeout=3.0)
+
+    assert not first.is_alive()
+    assert not second.is_alive()
+    assert failures == []
+    assert host.close_calls == 1
+    assert runner._thread.is_alive() is False
+
+
+def test_agent_executor_rejects_provider_native_result_fields() -> None:
+    host = FakeAsyncHost()
+    host.result = {"record_count": 2, "account_id": "DU123456"}
+    runner = WorkerHostThreadRunner(host)
+    command_id = str(uuid.uuid4())
+    executor = AgentProviderConnectorExecutor(
+        provider_id="mt5",
+        canonical_engine_resolver=lambda _provider: "desktop_trading",
+        worker_runner=runner,
+        request_factory=lambda command, _state: make_request(request_id=command["command_id"]),
+    )
+    try:
+        result = executor(
+            {"command_id": command_id, "command_type": "mt5.verify", "payload": {}},
+            object(),
+        )
+    finally:
+        runner.close()
+
+    assert result == {
+        "success": False,
+        "verified": False,
+        "error_code": "agent_worker_result_contains_unapproved_field",
+    }
