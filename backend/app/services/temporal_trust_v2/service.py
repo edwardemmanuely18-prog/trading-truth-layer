@@ -439,7 +439,9 @@ class TemporalTrustService:
         workspace_id: int,
         claim_id: int,
         version_number: int,
-        bundle: Any,
+        bundle: Any | None = None,
+        prepared_dependencies: tuple[TemporalDependency, ...] | None = None,
+        calculation_run_id: str | None = None,
         progress_callback: Callable[[Mapping[str, Any]], None] | None = None,
     ) -> tuple[TemporalDependency, ...]:
         """
@@ -457,11 +459,15 @@ class TemporalTrustService:
         """
         started = _utc_now()
         dependencies_started = _utc_now()
-        dependencies = self.dependency_keys_for_bundle(
-            workspace_id=workspace_id,
-            claim_id=claim_id,
-            version_number=version_number,
-            bundle=bundle,
+        dependencies = (
+            tuple(prepared_dependencies)
+            if prepared_dependencies is not None
+            else self.dependency_keys_for_bundle(
+                workspace_id=workspace_id,
+                claim_id=claim_id,
+                version_number=version_number,
+                bundle=bundle,
+            )
         )
         extraction_elapsed_ms = (
             _utc_now() - dependencies_started
@@ -593,9 +599,11 @@ class TemporalTrustService:
             """
         )
 
-        current_calculation_run_id = _text_value(
-            _read(bundle, "calculation_run_id")
-        )
+        current_calculation_run_id = _text_value(calculation_run_id)
+        if current_calculation_run_id is None and bundle is not None:
+            current_calculation_run_id = _text_value(
+                _read(bundle, "calculation_run_id")
+            )
         if current_calculation_run_id is None:
             # Preserve compatibility for direct callers/test bundles that do not
             # carry calculation-run lineage. The canonical materialization path
