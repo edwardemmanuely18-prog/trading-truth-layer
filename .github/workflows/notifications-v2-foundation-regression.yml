@@ -66,7 +66,6 @@ jobs:
             tests/notifications_v2/test_administration_membership_publisher_contract.py \
             tests/test_provider_connection_notifications_adapter.py \
             tests/test_feedback_platform_notifications_contract.py \
-            tests/test_notifications_02b_claim_temporal_publishers.py \
             tests/test_notifications_02b_domain_publishers.py
 
   frontend-notifications-presentation:

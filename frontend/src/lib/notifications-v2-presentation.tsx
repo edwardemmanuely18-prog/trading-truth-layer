@@ -4,7 +4,6 @@ import {
   CreditCard,
   FileCheck2,
   FileChartColumn,
-  LockKeyhole,
   MessageSquare,
   PlugZap,
   ShieldAlert,
