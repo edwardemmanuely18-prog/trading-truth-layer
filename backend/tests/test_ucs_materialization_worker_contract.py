@@ -380,5 +380,43 @@ class UCSMaterializationWorkerContractTests(unittest.TestCase):
         self.assertIn("_durable_request_response_fields(db, durable_for_status)", status)
         self.assertIn("_durable_request_response_fields(db, durable_for_status)", status)
 
+
+    def test_background_materialization_releases_eligibility_result_after_persist(self) -> None:
+        materializer = read("backend/app/services/claim_operations_v2/claim_materialization.py")
+        route = read("backend/app/api/routes/claim_operations_v2.py")
+
+        self.assertIn("eligibility: ClaimEvidenceEligibilityResult | None", materializer)
+        self.assertIn(
+            "eligibility=(eligibility if retain_evidence_details else None)",
+            materializer,
+        )
+        worker_start = route.index("def _run_materialization_operation(")
+        worker_end = route.index("def _run_lifecycle_operation(", worker_start)
+        worker = route[worker_start:worker_end]
+        compact_return = worker.index("materialized = None")
+        service_release = worker.index("materializer = None", compact_return)
+        claim_service_release = worker.index("claim_service = None", service_release)
+        claim_release = worker.index("claim = None", claim_service_release)
+        heap_trim = worker.index("worker_result_heap_trim = trim_process_heap()", claim_release)
+        completed_state = worker.index('"stage": "Materialization complete"', heap_trim)
+
+        self.assertLess(compact_return, service_release)
+        self.assertLess(service_release, claim_service_release)
+        self.assertLess(claim_service_release, claim_release)
+        self.assertLess(claim_release, heap_trim)
+        self.assertLess(heap_trim, completed_state)
+        self.assertIn('"eligibility_result_retained": False', worker)
+
+    def test_background_compaction_does_not_change_synchronous_materialization_result(self) -> None:
+        materializer = read("backend/app/services/claim_operations_v2/claim_materialization.py")
+        route = read("backend/app/api/routes/claim_operations_v2.py")
+        self.assertIn("eligibility=(eligibility if retain_evidence_details else None)", materializer)
+        synchronous_start = route.index("def materialize_ucs_claim(")
+        worker_start = route.index("def _run_materialization_operation(")
+        self.assertLess(synchronous_start, worker_start)
+        synchronous_route = route[synchronous_start:worker_start]
+        self.assertIn("materializer.materialize(", synchronous_route)
+        self.assertNotIn("retain_evidence_details=False", synchronous_route)
+
 if __name__ == "__main__":
     unittest.main()
