@@ -6,6 +6,8 @@ install packages, import code or authorize a provider connection.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import re
 from dataclasses import dataclass
 from typing import Any, Mapping
@@ -28,7 +30,7 @@ READ_ONLY_OPERATIONS = frozenset({
     "discover", "health_check", "connect", "verify", "acquire", "disconnect",
 })
 SUPPORTED_PLATFORM_IDS = frozenset({
-    "windows-x64", "macos-x64", "macos-arm64", "linux-x64",
+    "windows-x64", "macos-x64", "macos-arm64",
 })
 _PERMISSION_PATTERN = re.compile(r"^[a-z][a-z0-9_.:-]{0,63}$")
 _PROVIDER_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
@@ -169,6 +171,12 @@ class ProviderManifest:
         signature_value = _required_string(signature, "value", limit=128)
         if algorithm != "ed25519" or not _SIGNATURE_PATTERN.fullmatch(signature_value):
             raise ProviderManifestError("Provider manifest signature metadata is invalid.")
+        try:
+            decoded_signature = base64.urlsafe_b64decode(signature_value + "=" * (-len(signature_value) % 4))
+        except (ValueError, binascii.Error) as exc:
+            raise ProviderManifestError("Provider manifest signature encoding is invalid.") from exc
+        if len(decoded_signature) != 64:
+            raise ProviderManifestError("An Ed25519 signature must encode exactly 64 bytes.")
 
         return cls(
             manifest_id=manifest_id,
