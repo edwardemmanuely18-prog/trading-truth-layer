@@ -28,7 +28,14 @@ on:
       - "backend/tests/test_workspace_owner_v2_baseline.py"
       - "backend/tests/test_founder_bootstrap_catalog_v3.py"
       - "backend/app/services/data_governance_v2/**"
-      - "backend/app/services/workspace_settings_v2/service.py"
+      - "backend/app/services/workspace_settings_v2/**"
+      - "backend/app/models/workspace_preferences.py"
+      - "backend/app/schemas/workspace_settings_v2.py"
+      - "backend/app/api/routes/workspace_settings_v2.py"
+      - "backend/app/services/public_trust_layer_v2/services/publication_governance_service.py"
+      - "backend/app/api/routes/ptl_report_publication_v2.py"
+      - "backend/app/api/routes/ptl_governance_v2.py"
+      - "backend/tests/test_workspace_public_trust_preferences.py"
       - "backend/app/services/provider_reporting_engine/artifact_integrity_bridge.py"
       - "backend/sql/workspace_lifecycle_v2/batch_4/**"
       - "backend/tests/data_governance_v2/**"
@@ -107,6 +114,9 @@ jobs:
           python -m compileall -q \
             app/services/data_governance_v2 \
             app/services/workspace_settings_v2 \
+            app/services/public_trust_layer_v2/services/publication_governance_service.py \
+            app/api/routes/ptl_report_publication_v2.py \
+            app/api/routes/ptl_governance_v2.py \
             app/services/provider_reporting_engine/artifact_integrity_bridge.py \
             app/services/artifact_integrity_v2/request_bootstrap.py \
             app/services/artifact_integrity_v2/b2_cloudflare_provider_factory.py \
@@ -128,7 +138,8 @@ jobs:
             tests/data_governance_v2/test_dg10_controlled_disposition.py \
             tests/artifact_integrity_v2/test_request_bootstrap.py \
             tests/artifact_integrity_v2/test_b2_cloudflare_provider_factory.py \
-            tests/test_workspace_settings_v2_contract.py
+            tests/test_workspace_settings_v2_contract.py \
+            tests/test_workspace_public_trust_preferences.py
 
   frontend-access-governance:
     name: Frontend type-check and access governance lint
@@ -170,4 +181,6 @@ jobs:
             'src/app/workspace/[workspaceId]/roles/page.tsx' \
             'src/components/settings-v2/DataGovernancePanel.tsx' \
             'src/components/settings-v2/DataGovernanceArchiveDispositionPanel.tsx' \
+            'src/components/settings-v2/PublicTrustSettingsPanel.tsx' \
+            'src/lib/workspace-settings-v2-api.ts' \
             'src/lib/workspace-data-governance-v2-api.ts'

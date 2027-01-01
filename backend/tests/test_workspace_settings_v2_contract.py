@@ -348,14 +348,14 @@ def test_settings_overview_exposes_server_owned_maturity_for_all_settings_domain
         "workspace_identity": "operational",
         "institutional_profile": "operational",
         "regional_reporting": "operational",
-        "public_trust_preferences": "partial",
+        "public_trust_preferences": "operational",
         "notifications": "operational",
         "data_governance": "operational",
         "workspace_lifecycle": "operational",
     }
     assert "workspace_lifecycle" in result["configuration"]
     assert result["configuration"]["data_governance"] == "retention_legal_hold_archival_and_controlled_disposition_fail_closed_no_source_adapter_enabled"
-    assert result["implementation_status"]["public_trust_preferences"] == "partial"
+    assert result["implementation_status"]["public_trust_preferences"] == "operational"
 
 
 from app.schemas.workspace_settings_v2 import WorkspaceRegionalSettingsUpdate
