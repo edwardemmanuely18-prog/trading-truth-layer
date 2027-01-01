@@ -428,6 +428,9 @@ class UCSRequirementMapping:
                 "mapping_registry_version": self.registry_version,
                 "ucs_methodology_version": self.ucs_methodology_version,
                 "mapping_fingerprint": self.fingerprint,
+                "claim_family": self.claim_family,
+                "pillar_refs": tuple(_token(pillar) for pillar in self.pillar_refs),
+                "conditional_required": bool(self.conditional_required),
             },
         )
 
