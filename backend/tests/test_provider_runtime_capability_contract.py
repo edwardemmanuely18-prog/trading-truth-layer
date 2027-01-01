@@ -139,7 +139,7 @@ def test_new_connection_api_gate_uses_the_same_adapter_readiness_contract():
 
     for provider, engine in [
         ("Binance", "gateway"),
-        ("NinjaTrader", "desktop_trading"),
+        ("MotiveWave", "desktop_trading"),
         ("TradeStation", "gateway"),
     ]:
         with pytest.raises(HTTPException) as exc:
