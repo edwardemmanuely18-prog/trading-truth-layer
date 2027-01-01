@@ -717,8 +717,10 @@ export function getDataGovernanceArchives(
   workspaceId: number,
   archiveStatus?: string,
   recordTypeCode?: string,
+  pageSize = 50,
+  offset = 0,
 ): Promise<{ workspace_id: number; items: DataGovernanceArchive[]; pagination: DataGovernancePage; disposition_enabled: false }> {
-  const params = new URLSearchParams({ page_size: "50", offset: "0" });
+  const params = new URLSearchParams({ page_size: String(pageSize), offset: String(offset) });
   if (archiveStatus) params.set("archive_status", archiveStatus);
   if (recordTypeCode) params.set("record_type_code", recordTypeCode);
   return apiFetch<{ workspace_id: number; items: DataGovernanceArchive[]; pagination: DataGovernancePage; disposition_enabled: false }>(
@@ -747,8 +749,10 @@ export function getDataGovernanceDispositionEligibility(
 export function getDataGovernanceDispositions(
   workspaceId: number,
   status?: string,
+  pageSize = 50,
+  offset = 0,
 ): Promise<{ workspace_id: number; items: DataGovernanceDisposition[]; pagination: DataGovernancePage; execution_enabled: false }> {
-  const params = new URLSearchParams({ page_size: "50", offset: "0" });
+  const params = new URLSearchParams({ page_size: String(pageSize), offset: String(offset) });
   if (status) params.set("status", status);
   return apiFetch<{ workspace_id: number; items: DataGovernanceDisposition[]; pagination: DataGovernancePage; execution_enabled: false }>(
     "/workspaces/" + workspaceId + "/settings/v2/data-governance/dispositions?" + params.toString(),

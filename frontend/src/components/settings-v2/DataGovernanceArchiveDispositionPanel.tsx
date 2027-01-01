@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import {
   createDataGovernanceDispositionRequest,
   decideDataGovernanceDisposition,
@@ -72,6 +72,13 @@ export default function DataGovernanceArchiveDispositionPanel({
 }) {
   const [archives, setArchives] = useState<DataGovernanceArchive[]>([]);
   const [dispositions, setDispositions] = useState<DataGovernanceDisposition[]>([]);
+  const [archivePage, setArchivePage] = useState<{ has_more: boolean; next_offset: number | null; offset: number } | null>(null);
+  const [dispositionPage, setDispositionPage] = useState<{ has_more: boolean; next_offset: number | null; offset: number } | null>(null);
+  const [archiveOffset, setArchiveOffset] = useState(0);
+  const [dispositionOffset, setDispositionOffset] = useState(0);
+  const loadSequence = useRef(0);
+  const activeWorkspaceId = useRef(workspaceId);
+  activeWorkspaceId.current = workspaceId;
   const [archiveFilter, setArchiveFilter] = useState("");
   const [dispositionFilter, setDispositionFilter] = useState("");
   const [archiveDetail, setArchiveDetail] = useState<ArchiveDetail | null>(null);
@@ -87,24 +94,48 @@ export default function DataGovernanceArchiveDispositionPanel({
   const [decisionReason, setDecisionReason] = useState("");
 
   const load = useCallback(async () => {
+    const sequence = ++loadSequence.current;
     setLoading(true);
     setError(null);
     try {
-      const [archivePage, dispositionPage] = await Promise.all([
-        getDataGovernanceArchives(workspaceId, archiveFilter || undefined),
-        getDataGovernanceDispositions(workspaceId, dispositionFilter || undefined),
+      const [archiveResult, dispositionResult] = await Promise.all([
+        getDataGovernanceArchives(workspaceId, archiveFilter || undefined, undefined, 50, archiveOffset),
+        getDataGovernanceDispositions(workspaceId, dispositionFilter || undefined, 50, dispositionOffset),
       ]);
-      if (archivePage.workspace_id !== workspaceId || dispositionPage.workspace_id !== workspaceId) {
+      if (sequence !== loadSequence.current || activeWorkspaceId.current !== workspaceId) return;
+      if (archiveResult.workspace_id !== workspaceId || dispositionResult.workspace_id !== workspaceId) {
         throw new Error("Data Governance register returned a different workspace.");
       }
-      setArchives(archivePage.items);
-      setDispositions(dispositionPage.items);
+      setArchives(archiveResult.items);
+      setDispositions(dispositionResult.items);
+      setArchivePage(archiveResult.pagination);
+      setDispositionPage(dispositionResult.pagination);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to load archive and disposition registers.");
+      if (sequence === loadSequence.current && activeWorkspaceId.current === workspaceId) {
+        setError(err instanceof Error ? err.message : "Unable to load archive and disposition registers.");
+      }
     } finally {
-      setLoading(false);
+      if (sequence === loadSequence.current && activeWorkspaceId.current === workspaceId) setLoading(false);
     }
-  }, [workspaceId, archiveFilter, dispositionFilter]);
+  }, [workspaceId, archiveFilter, dispositionFilter, archiveOffset, dispositionOffset]);
+
+  useEffect(() => {
+    setArchives([]);
+    setDispositions([]);
+    setArchivePage(null);
+    setDispositionPage(null);
+    setArchiveOffset(0);
+    setDispositionOffset(0);
+    setArchiveDetail(null);
+    setEligibility(null);
+    setDispositionDetail(null);
+    setError(null);
+    setNotice(null);
+    setRequestReason("");
+    setLegalBasisReference("");
+    setDecisionReason("");
+    loadSequence.current += 1;
+  }, [workspaceId]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -146,7 +177,7 @@ export default function DataGovernanceArchiveDispositionPanel({
     }
   }
 
-  async function submitRequest(event: React.FormEvent<HTMLFormElement>) {
+  async function submitRequest(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!archiveDetail || !eligibility?.eligible_for_review || !permissions.request_disposition) return;
     setBusy(true);
@@ -170,7 +201,7 @@ export default function DataGovernanceArchiveDispositionPanel({
     }
   }
 
-  async function rejectRequest(event: React.FormEvent<HTMLFormElement>) {
+  async function rejectRequest(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!dispositionDetail || dispositionDetail.status !== "PENDING_APPROVAL" || !permissions.decide_disposition) return;
     setBusy(true);
@@ -213,7 +244,7 @@ export default function DataGovernanceArchiveDispositionPanel({
         <div className="min-w-0">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h4 className="text-xs font-semibold text-slate-900">DG-09 · Archive register ({archives.length})</h4>
-            <select aria-label="Filter archives by status" value={archiveFilter} onChange={(event) => setArchiveFilter(event.target.value)} className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-[11px]">
+            <select aria-label="Filter archives by status" value={archiveFilter} onChange={(event) => { setArchiveOffset(0); setArchiveFilter(event.target.value); }} className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-[11px]">
               <option value="">All archive statuses</option>
               {ARCHIVE_STATUSES.map((status) => <option key={status} value={status}>{pretty(status)}</option>)}
             </select>
@@ -226,6 +257,7 @@ export default function DataGovernanceArchiveDispositionPanel({
               </button>
             ))}
             {!loading && archives.length === 0 ? <p className="rounded-lg bg-slate-50 p-3 text-[11px] text-slate-500">No archive records match this workspace and filter.</p> : null}
+            {archivePage ? <div className="flex items-center justify-between gap-2 pt-2 text-[10px] text-slate-500"><span>Showing {archivePage.offset + 1}–{archivePage.offset + archives.length} of {archivePage.has_more ? "more than " : ""}{archivePage.has_more ? archivePage.offset + archives.length + 1 : archivePage.offset + archives.length} records</span><div className="flex gap-2"><button type="button" disabled={loading || archiveOffset === 0} onClick={() => setArchiveOffset((value) => Math.max(0, value - 50))} className="rounded border border-slate-300 px-2 py-1 disabled:opacity-40">Previous</button><button type="button" disabled={loading || !archivePage.has_more} onClick={() => setArchiveOffset(archivePage.next_offset ?? archiveOffset + 50)} className="rounded border border-slate-300 px-2 py-1 disabled:opacity-40">Next</button></div></div> : null}
           </div>
         </div>
 
@@ -267,7 +299,7 @@ export default function DataGovernanceArchiveDispositionPanel({
       <div className="mt-7 border-t border-slate-200 pt-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h4 className="text-xs font-semibold text-slate-900">DG-10 · Disposition review and execution-attempt history ({dispositions.length})</h4>
-          <select aria-label="Filter dispositions by status" value={dispositionFilter} onChange={(event) => setDispositionFilter(event.target.value)} className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-[11px]">
+          <select aria-label="Filter dispositions by status" value={dispositionFilter} onChange={(event) => { setDispositionOffset(0); setDispositionFilter(event.target.value); }} className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-[11px]">
             <option value="">All disposition statuses</option>
             {DISPOSITION_STATUSES.map((status) => <option key={status} value={status}>{pretty(status)}</option>)}
           </select>
@@ -281,6 +313,7 @@ export default function DataGovernanceArchiveDispositionPanel({
               </button>
             ))}
             {!loading && dispositions.length === 0 ? <p className="rounded-lg bg-slate-50 p-3 text-[11px] text-slate-500">No disposition requests match this workspace and filter.</p> : null}
+            {dispositionPage ? <div className="flex items-center justify-between gap-2 pt-2 text-[10px] text-slate-500"><span>Showing {dispositionPage.offset + 1}–{dispositionPage.offset + dispositions.length} of {dispositionPage.has_more ? "more than " : ""}{dispositionPage.has_more ? dispositionPage.offset + dispositions.length + 1 : dispositionPage.offset + dispositions.length} records</span><div className="flex gap-2"><button type="button" disabled={loading || dispositionOffset === 0} onClick={() => setDispositionOffset((value) => Math.max(0, value - 50))} className="rounded border border-slate-300 px-2 py-1 disabled:opacity-40">Previous</button><button type="button" disabled={loading || !dispositionPage.has_more} onClick={() => setDispositionOffset(dispositionPage.next_offset ?? dispositionOffset + 50)} className="rounded border border-slate-300 px-2 py-1 disabled:opacity-40">Next</button></div></div> : null}
           </div>
           <div className="min-w-0">
             {dispositionDetail ? (

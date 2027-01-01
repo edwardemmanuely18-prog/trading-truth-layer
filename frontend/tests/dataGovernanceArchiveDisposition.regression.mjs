@@ -36,7 +36,7 @@ for (const routeName of [
 ]) assert.ok(routes.includes("def " + routeName + "("), "Missing backend handler " + routeName);
 
 assert.match(panel, /<DataGovernanceArchiveDispositionPanel workspaceId=\{workspaceId\} permissions=\{data\.permissions\} \/>/);
-assert.match(operations, /workspaceId !==/);
+assert.match(operations, /workspace_id !== workspaceId/);
 assert.match(operations, /source_record_key_sha256/);
 assert.doesNotMatch(operations, /source_record_key\s*:/);
 assert.match(operations, /Immutable archive event history/);
