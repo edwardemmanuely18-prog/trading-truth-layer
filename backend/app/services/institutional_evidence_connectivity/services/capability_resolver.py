@@ -53,7 +53,7 @@ class CapabilityResolver:
         # capability's explicit identity/schema/adapter facts. Absence is not a
         # wildcard once a selector has been approved on the requirement.
         source_selectors = (
-            ("SOURCE_PROFILE", requirement.source_profile_id, capability.institutional_profile_id),
+            ("SOURCE_PROFILE", requirement.source_profile_id, capability.metadata.get("source_profile_id")),
             (
                 "SOURCE_SCHEMA_VERSION",
                 requirement.source_schema_version,
