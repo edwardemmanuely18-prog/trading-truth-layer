@@ -314,6 +314,17 @@ def _validate_new_provider_identity(provider: str, *, engine_key: str) -> None:
                 "message": "The selected provider does not belong to the requested acquisition engine.",
             },
         )
+    if identity.maturity == "planned":
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "provider_implementation_pending",
+                "message": (
+                    f"{identity.display_name} is registered in the TTL roadmap, "
+                    "but its provider integration has not reached connection-ready implementation."
+                ),
+            },
+        )
 
 
 def _filtered_connections(service: ProviderConnectionsService, db: Session, workspace_id: int) -> list[dict[str, Any]]:
