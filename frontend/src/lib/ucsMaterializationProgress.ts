@@ -67,3 +67,19 @@ export function expiredMaterializationLease(
   if (!Number.isFinite(expiryMs) || expiryMs > nowMs) return null;
   return raw;
 }
+
+/**
+ * A materialization status read is observational: retry transient transport
+ * and availability failures against the same operation ID. Never retry an
+ * explicit validation, authorization, or terminal-operation response here.
+ */
+export function isRetryableMaterializationStatusError(error: unknown): boolean {
+  if (error instanceof TypeError) return true;
+
+  if (!error || typeof error !== "object" || !("status" in error)) {
+    return false;
+  }
+
+  const status = Number((error as { status?: unknown }).status);
+  return [408, 425, 429, 500, 502, 503, 504].includes(status);
+}

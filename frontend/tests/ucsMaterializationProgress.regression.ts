@@ -1,6 +1,7 @@
 import {
   createImmediateUcsMaterializationProgress,
   expiredMaterializationLease,
+  isRetryableMaterializationStatusError,
   waitForBrowserPaint,
 } from "../src/lib/ucsMaterializationProgress";
 
@@ -57,6 +58,34 @@ assertEqual(
   "invalid lease metadata must not trigger recovery",
 );
 console.log("PASS  initial progress is explicitly zero and marked as request submission");
+
+assertEqual(
+  isRetryableMaterializationStatusError(new TypeError("Failed to fetch")),
+  true,
+  "browser transport failures must be retried",
+);
+assertEqual(
+  isRetryableMaterializationStatusError({ status: 503 }),
+  true,
+  "temporary service unavailability must be retried",
+);
+assertEqual(
+  isRetryableMaterializationStatusError({ status: 504 }),
+  true,
+  "gateway timeouts must be retried",
+);
+assertEqual(
+  isRetryableMaterializationStatusError({ status: 401 }),
+  false,
+  "authorization failures must not be treated as transient outages",
+);
+assertEqual(
+  isRetryableMaterializationStatusError({ status: 404 }),
+  false,
+  "unknown operation responses must not be treated as transient outages",
+);
+console.log("PASS  transient status outages retry while permanent API errors remain terminal");
+
 
 
 async function assertPaintBarrierCrossesTwoFrames(): Promise<void> {

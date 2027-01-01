@@ -523,16 +523,21 @@ def _stop_snapshot_request_lease_heartbeat(control) -> None:
 
 
 def _durable_request_response_fields(db: Session, request: Any) -> dict[str, Any]:
-    revision = None
+    # Status polling needs only the immutable revision identity. Loading the ORM
+    # revision here would hydrate its full multi-megabyte JSONB evidence bundle
+    # while the materialization worker may still be releasing its own working set.
+    composite_snapshot_id = None
     if getattr(request, "snapshot_revision_id", None):
-        revision = db.query(UCSClaimSnapshotRevision).filter(
+        composite_snapshot_id = db.query(
+            UCSClaimSnapshotRevision.composite_snapshot_id
+        ).filter(
             UCSClaimSnapshotRevision.snapshot_revision_id == request.snapshot_revision_id,
             UCSClaimSnapshotRevision.workspace_id == request.workspace_id,
-        ).one_or_none()
+        ).scalar()
     return {
         "request_id": str(request.id),
         "snapshot_revision_id": str(request.snapshot_revision_id) if request.snapshot_revision_id else None,
-        "snapshot_id": str(revision.composite_snapshot_id) if revision is not None else None,
+        "snapshot_id": str(composite_snapshot_id) if composite_snapshot_id is not None else None,
         "durable_status": str(request.status),
         "lease_expires_at": (
             request.lease_expires_at.isoformat()
@@ -1379,6 +1384,59 @@ def _run_materialization_operation(
             or "Canonical Plane B snapshot persisted. Refreshing the institutional state."
         )
 
+        completed_snapshot_id = str(materialized.composite_snapshot_id)
+        completed_generated_at = materialized.generated_at
+        completed_elapsed_seconds = materialized.elapsed_seconds
+
+        # The immutable revision and request completion are already committed.
+        # The worker needs only the compact scalar receipt below; release the
+        # service graph, claim model and result before returning to the API loop.
+        materialized = None
+        materializer = None
+        claim_service = None
+        claim = None
+        scope = None
+
+        import gc
+        from app.services.claim_operations_v2.memory_telemetry import (
+            process_memory_snapshot,
+            trim_process_heap,
+        )
+
+        # The request Session is no longer needed after the durable commit.
+        # Expunge its identity map so ORM-held payloads cannot keep the prior
+        # snapshot and projection graphs alive until the worker frame exits.
+        try:
+            if db is not None:
+                db.expunge_all()
+            worker_result_gc_objects = gc.collect()
+            worker_result_memory_before_trim = process_memory_snapshot()
+            worker_result_heap_trim = trim_process_heap()
+            worker_result_memory_after_trim = process_memory_snapshot()
+            print(
+                "[UCS DEBUG][MATERIALIZE][WORKER_RESULT_RELEASE]",
+                {
+                    "workspace_id": workspace_id,
+                    "claim_id": claim_id,
+                    "version_number": version_number,
+                    "gc_collected_objects": worker_result_gc_objects,
+                    "heap_trim_result": worker_result_heap_trim,
+                    "memory_before_trim": worker_result_memory_before_trim,
+                    "memory_after_trim": worker_result_memory_after_trim,
+                    "eligibility_result_retained": False,
+                    "session_identity_map_expunged": True,
+                },
+                flush=True,
+            )
+        except Exception:
+            # Cleanup is best-effort after an already committed revision. A
+            # telemetry/allocator cleanup issue must never reclassify a durable
+            # success as a failed materialization.
+            _LOGGER.warning(
+                "Post-materialization worker memory cleanup failed after durable commit",
+                exc_info=True,
+            )
+
         _set_materialization_progress(
             operation_id,
             {
@@ -1389,9 +1447,9 @@ def _run_materialization_operation(
                 "stage_index": 13,
                 "stage_count": 13,
                 "message": completion_message,
-                "snapshot_id": materialized.composite_snapshot_id,
-                "generated_at": materialized.generated_at,
-                "elapsed_seconds": materialized.elapsed_seconds,
+                "snapshot_id": completed_snapshot_id,
+                "generated_at": completed_generated_at,
+                "elapsed_seconds": completed_elapsed_seconds,
             },
         )
     except Exception as exc:
